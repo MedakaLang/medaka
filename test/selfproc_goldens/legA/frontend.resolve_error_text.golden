@@ -1,0 +1,42 @@
+againOnLines : List Int -> String
+ambigModPhrase : List String -> String
+backticked : String -> String
+contextPhrase : List String -> String
+ctorImport : (String, String) -> String
+declRemedy : String -> (String -> String) -> List AmbigDecl -> String
+dedupResErrors : List ResError -> List ResError
+dottedBare : String -> String
+foreignKeywordNotes : List (String, String)
+haskellNote : String -> String -> String
+importChoices : String -> List String -> Option String
+importHelp : List String -> List String -> Option String
+internalRemedy : TrustClass -> String
+interpolationNote : String
+isHaskellAliasPair : String -> String -> Bool
+isImportSpelling : String -> Bool
+localMember : String -> String -> String
+newtypeCtorRemedy : String
+noExceptionsNote : String
+noNullNote : String
+optStrEq : Option String -> String -> Bool
+orChoices : List String -> String
+otherNames : ResError -> List ResError -> List String
+otherPlaces : ResError -> String
+otherPlacesOf : ResError -> List ResError -> String
+ownDeclText : Option OwnDecl -> String
+placeholderNote : String
+ppResError : ResError -> String
+preludeNameNote : String -> String
+raiseNote : String
+renderBinderSet : List String -> String
+repeatsOf : ResError -> List (ResError, Option String)
+resErrorCode : ResError -> DiagCode
+resErrorDedupKey : ResError -> String
+resErrorHelp : ResError -> Option String
+resErrorText : ResError -> String
+resImportHelp : ResError -> Option String
+resSuggestionAdvice : ResError -> String -> String -> String
+someOf : Int -> (a -> String) -> List a -> String
+spellImports : (String -> String) -> ResError -> ResError
+splitDotted : String -> (String, String)
+withheldCtorRemedy : TypeDeclKind -> String -> String -> String

@@ -1,5 +1,5 @@
 # META
-source_lines=344
+source_lines=339
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_recursion.mdk — the shared reader of self-recursion: the
@@ -40,7 +40,7 @@ import frontend.ast_walk.{childExprs}
 import list.{findMap, get, last}
 import tools.lint_calls.{lastSegment}
 import tools.lint_scope.{Binder(..), BinderKind(..), FileScopes, binderOf}
-import tools.lint_shared.{mentionsVar, unwrapLoc, varSite}
+import tools.lint_shared.{isEVarNamed, mentionsVar, unwrapLoc, varSite}
 
 -- One clause of a function: its name, its parameter patterns and where the
 -- name is bound: `None` at top level, else the span of the name token of the
@@ -225,14 +225,9 @@ boundIndex n (Bound m j _) = if n == m then Some j else None
 
 isSelfCall : FileScopes -> Owner -> Expr -> List Expr -> Bool
 isSelfCall scopes (owner@(Owner name ps _)) hd args =
-  isNamed name hd
+  isEVarNamed name hd
     && length args == length ps
     && bindsOwner scopes owner (varSite hd)
-
-isNamed : String -> Expr -> Bool
-isNamed name e = match unwrapLoc e
-  EVar n => n == name
-  _ => False
 
 bindsOwner : FileScopes -> Owner -> Option Loc -> Bool
 bindsOwner _ _ None = False
@@ -353,7 +348,7 @@ armAppends acc (Arm _ _ body) = tailAppends acc body
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "last" false))))
 (DUse false (UseGroup ("tools" "lint_calls") ((mem "lastSegment" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "binderOf" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "mentionsVar" false) (mem "unwrapLoc" false) (mem "varSite" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "isEVarNamed" false) (mem "mentionsVar" false) (mem "unwrapLoc" false) (mem "varSite" false))))
 (DData Public "Owner" () ((variant "Owner" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "ArgRole" () ((variant "Unchanged" (ConPos (TyCon "Int"))) (variant "Advanced" (ConPos (TyCon "Int"))) (variant "AppendedTo" (ConPos (TyCon "Int"))) (variant "PrependedTo" (ConPos (TyCon "Int"))) (variant "Fresh" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ArgRole")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Unchanged" (PVar "$der$a0")) (PCon "Unchanged" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Advanced" (PVar "$der$a0")) (PCon "Advanced" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "AppendedTo" (PVar "$der$a0")) (PCon "AppendedTo" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "PrependedTo" (PVar "$der$a0")) (PCon "PrependedTo" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Fresh") (PCon "Fresh")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -410,9 +405,7 @@ armAppends acc (Arm _ _ body) = tailAppends acc body
 (DTypeSig false "boundIndex" (TyFun (TyCon "String") (TyFun (TyCon "Bound") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "boundIndex" ((PVar "n") (PCon "Bound" (PVar "m") (PVar "j") PWild)) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EVar "j")) (EVar "None")))
 (DTypeSig false "isSelfCall" (TyFun (TyCon "FileScopes") (TyFun (TyCon "Owner") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Bool"))))))
-(DFunDef false "isSelfCall" ((PVar "scopes") (PAs "owner" (PCon "Owner" (PVar "name") (PVar "ps") PWild)) (PVar "hd") (PVar "args")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isNamed") (EVar "name")) (EVar "hd")) (EBinOp "==" (EApp (EVar "length") (EVar "args")) (EApp (EVar "length") (EVar "ps")))) (EApp (EApp (EApp (EVar "bindsOwner") (EVar "scopes")) (EVar "owner")) (EApp (EVar "varSite") (EVar "hd")))))
-(DTypeSig false "isNamed" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isNamed" ((PVar "name") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "name"))) (arm PWild () (EVar "False"))))
+(DFunDef false "isSelfCall" ((PVar "scopes") (PAs "owner" (PCon "Owner" (PVar "name") (PVar "ps") PWild)) (PVar "hd") (PVar "args")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (EVar "name")) (EVar "hd")) (EBinOp "==" (EApp (EVar "length") (EVar "args")) (EApp (EVar "length") (EVar "ps")))) (EApp (EApp (EApp (EVar "bindsOwner") (EVar "scopes")) (EVar "owner")) (EApp (EVar "varSite") (EVar "hd")))))
 (DTypeSig false "bindsOwner" (TyFun (TyCon "FileScopes") (TyFun (TyCon "Owner") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool")))))
 (DFunDef false "bindsOwner" (PWild PWild (PCon "None")) (EVar "False"))
 (DFunDef false "bindsOwner" ((PVar "scopes") (PCon "Owner" (PVar "name") PWild (PVar "kind")) (PCon "Some" (PVar "l"))) (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EVar "l")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "b")) () (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "b") "binderName") (EVar "name")) (EApp (EApp (EVar "bindsAs") (EVar "kind")) (EVar "b"))))))
@@ -461,7 +454,7 @@ armAppends acc (Arm _ _ body) = tailAppends acc body
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "get" false) (mem "last" false))))
 (DUse false (UseGroup ("tools" "lint_calls") ((mem "lastSegment" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "binderOf" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "mentionsVar" false) (mem "unwrapLoc" false) (mem "varSite" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "isEVarNamed" false) (mem "mentionsVar" false) (mem "unwrapLoc" false) (mem "varSite" false))))
 (DData Public "Owner" () ((variant "Owner" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "ArgRole" () ((variant "Unchanged" (ConPos (TyCon "Int"))) (variant "Advanced" (ConPos (TyCon "Int"))) (variant "AppendedTo" (ConPos (TyCon "Int"))) (variant "PrependedTo" (ConPos (TyCon "Int"))) (variant "Fresh" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ArgRole")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Unchanged" (PVar "$der$a0")) (PCon "Unchanged" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Advanced" (PVar "$der$a0")) (PCon "Advanced" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "AppendedTo" (PVar "$der$a0")) (PCon "AppendedTo" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "PrependedTo" (PVar "$der$a0")) (PCon "PrependedTo" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Fresh") (PCon "Fresh")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -518,9 +511,7 @@ armAppends acc (Arm _ _ body) = tailAppends acc body
 (DTypeSig false "boundIndex" (TyFun (TyCon "String") (TyFun (TyCon "Bound") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "boundIndex" ((PVar "n") (PCon "Bound" (PVar "m") (PVar "j") PWild)) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EVar "j")) (EVar "None")))
 (DTypeSig false "isSelfCall" (TyFun (TyCon "FileScopes") (TyFun (TyCon "Owner") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Bool"))))))
-(DFunDef false "isSelfCall" ((PVar "scopes") (PAs "owner" (PCon "Owner" (PVar "name") (PVar "ps") PWild)) (PVar "hd") (PVar "args")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isNamed") (EVar "name")) (EVar "hd")) (EBinOp "==" (EApp (EMethodRef "length") (EVar "args")) (EApp (EMethodRef "length") (EVar "ps")))) (EApp (EApp (EApp (EVar "bindsOwner") (EVar "scopes")) (EVar "owner")) (EApp (EVar "varSite") (EVar "hd")))))
-(DTypeSig false "isNamed" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isNamed" ((PVar "name") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "name"))) (arm PWild () (EVar "False"))))
+(DFunDef false "isSelfCall" ((PVar "scopes") (PAs "owner" (PCon "Owner" (PVar "name") (PVar "ps") PWild)) (PVar "hd") (PVar "args")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (EVar "name")) (EVar "hd")) (EBinOp "==" (EApp (EMethodRef "length") (EVar "args")) (EApp (EMethodRef "length") (EVar "ps")))) (EApp (EApp (EApp (EVar "bindsOwner") (EVar "scopes")) (EVar "owner")) (EApp (EVar "varSite") (EVar "hd")))))
 (DTypeSig false "bindsOwner" (TyFun (TyCon "FileScopes") (TyFun (TyCon "Owner") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool")))))
 (DFunDef false "bindsOwner" (PWild PWild (PCon "None")) (EVar "False"))
 (DFunDef false "bindsOwner" ((PVar "scopes") (PCon "Owner" (PVar "name") PWild (PVar "kind")) (PCon "Some" (PVar "l"))) (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EVar "l")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "b")) () (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "b") "binderName") (EVar "name")) (EApp (EApp (EVar "bindsAs") (EVar "kind")) (EVar "b"))))))

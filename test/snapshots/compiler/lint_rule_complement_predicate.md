@@ -1,5 +1,5 @@
 # META
-source_lines=148
+source_lines=145
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-complement-predicate: `not (p x)` where `p` has a defined complement predicate. Call the complement directly.
@@ -60,7 +60,6 @@ rule =
 -- `q`, rewritten to `q args…` (the args carried verbatim).  Curated BIDIRECTIONAL
 -- pairs only — the complement must actually exist:
 --   isEmptyL ↔ isNonEmptyL   (compiler `support/util.mdk`)
---   isEmptyList ↔ isNonEmptyList  (a List helper pair some modules define locally)
 --   isSome ↔ isNone          (prelude `core.mdk`)
 --   isOk ↔ isErr             (prelude `core.mdk`)
 -- Matches the `not` prelude-fn form only (see `notArgOf`).  Purely syntactic —
@@ -74,8 +73,6 @@ complementExcl name = name == "isNonEmptyL" || name == "isNonEmptyList"
 complementOf : String -> Option String
 complementOf "isEmptyL" = Some "isNonEmptyL"
 complementOf "isNonEmptyL" = Some "isEmptyL"
-complementOf "isEmptyList" = Some "isNonEmptyList"
-complementOf "isNonEmptyList" = Some "isEmptyList"
 complementOf "isSome" = Some "isNone"
 complementOf "isNone" = Some "isSome"
 complementOf "isOk" = Some "isErr"
@@ -166,8 +163,6 @@ spineName e = match appSpineHead e
 (DTypeSig false "complementOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "complementOf" ((PLit (LString "isEmptyL"))) (EApp (EVar "Some") (ELit (LString "isNonEmptyL"))))
 (DFunDef false "complementOf" ((PLit (LString "isNonEmptyL"))) (EApp (EVar "Some") (ELit (LString "isEmptyL"))))
-(DFunDef false "complementOf" ((PLit (LString "isEmptyList"))) (EApp (EVar "Some") (ELit (LString "isNonEmptyList"))))
-(DFunDef false "complementOf" ((PLit (LString "isNonEmptyList"))) (EApp (EVar "Some") (ELit (LString "isEmptyList"))))
 (DFunDef false "complementOf" ((PLit (LString "isSome"))) (EApp (EVar "Some") (ELit (LString "isNone"))))
 (DFunDef false "complementOf" ((PLit (LString "isNone"))) (EApp (EVar "Some") (ELit (LString "isSome"))))
 (DFunDef false "complementOf" ((PLit (LString "isOk"))) (EApp (EVar "Some") (ELit (LString "isErr"))))
@@ -205,8 +200,6 @@ spineName e = match appSpineHead e
 (DTypeSig false "complementOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "complementOf" ((PLit (LString "isEmptyL"))) (EApp (EVar "Some") (ELit (LString "isNonEmptyL"))))
 (DFunDef false "complementOf" ((PLit (LString "isNonEmptyL"))) (EApp (EVar "Some") (ELit (LString "isEmptyL"))))
-(DFunDef false "complementOf" ((PLit (LString "isEmptyList"))) (EApp (EVar "Some") (ELit (LString "isNonEmptyList"))))
-(DFunDef false "complementOf" ((PLit (LString "isNonEmptyList"))) (EApp (EVar "Some") (ELit (LString "isEmptyList"))))
 (DFunDef false "complementOf" ((PLit (LString "isSome"))) (EApp (EVar "Some") (ELit (LString "isNone"))))
 (DFunDef false "complementOf" ((PLit (LString "isNone"))) (EApp (EVar "Some") (ELit (LString "isSome"))))
 (DFunDef false "complementOf" ((PLit (LString "isOk"))) (EApp (EVar "Some") (ELit (LString "isErr"))))

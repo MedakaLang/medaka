@@ -1,5 +1,5 @@
 # META
-source_lines=108
+source_lines=143
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc}
@@ -110,6 +110,41 @@ shownDiag (Diag sev code msg loc help fix places) =
     AlsoAt clause others => AlsoAt (displayText clause) (map shownDiag others)
     _ => places
   Diag sev code (displayText msg) loc (map displayText help) fix shown
+
+-- THE JSON `kind`, from the code AND the severity together.  Use this, not bare
+-- `diagIdKind`, wherever the severity is not already a literal.
+--
+-- `diagIdKind` reads only the code, so a demoted error that kept its `T-*` code
+-- (a warning authored on the `matchWarnings` channel, see `diagOfTypeWarning`)
+-- would render `"kind":"type"` beside `"severity":2`, and a consumer filtering
+-- the per-stage taxonomy would read it as a type error.  So a `SevWarning`
+-- diagnostic never renders a per-stage kind: it is `warning`.
+--
+-- That is not "severity 2 implies kind `warning`": `lint` is a real severity-2
+-- kind (`medaka lint --json` ships `{"kind":"lint","severity":2}` through this
+-- envelope), so lint stays `lint`.  The code text itself is passed through
+-- unchanged.
+export
+diagKind : Severity -> DiagId -> String
+diagKind SevError code = diagIdKind code
+diagKind SevWarning code
+  | diagIdKind code == "lint" = "lint"
+  | otherwise = "warning"
+
+-- True iff the diagnostic is a hard error (severity 1), not a warning.
+export
+diagIsError : Diag -> Bool
+diagIsError (Diag SevError _ _ _ _ _ _) = True
+diagIsError _ = False
+
+export
+diagIsWarn : Diag -> Bool
+diagIsWarn d = not (diagIsError d)
+
+-- Whether the diagnostics of any file hold an error.
+export
+anyErrorIn : List (String, List Diag) -> Bool
+anyErrorIn buckets = any ((_, diags) => any diagIsError diags) buckets
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
@@ -148,6 +183,16 @@ shownDiag (Diag sev code msg loc help fix places) =
 (DTypeSig true "shownDiag" (TyFun (TyCon "Diag") (TyCon "Diag")))
 (DFunDef false "shownDiag" ((PAs "panicked" (PCon "Diag" PWild (PCon "Coded" (PCon "EPanic")) PWild PWild PWild PWild PWild))) (EVar "panicked"))
 (DFunDef false "shownDiag" ((PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix") (PVar "places"))) (EBlock (DoLet false false (PVar "shown") (EMatch (EVar "places") (arm (PCon "AlsoAt" (PVar "clause") (PVar "others")) () (EApp (EApp (EVar "AlsoAt") (EApp (EVar "displayText") (EVar "clause"))) (EApp (EApp (EVar "map") (EVar "shownDiag")) (EVar "others")))) (arm PWild () (EVar "places")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EApp (EVar "displayText") (EVar "msg"))) (EVar "loc")) (EApp (EApp (EVar "map") (EVar "displayText")) (EVar "help"))) (EVar "fix")) (EVar "shown")))))
+(DTypeSig true "diagKind" (TyFun (TyCon "Severity") (TyFun (TyCon "DiagId") (TyCon "String"))))
+(DFunDef false "diagKind" ((PCon "SevError") (PVar "code")) (EApp (EVar "diagIdKind") (EVar "code")))
+(DFunDef false "diagKind" ((PCon "SevWarning") (PVar "code")) (EIf (EBinOp "==" (EApp (EVar "diagIdKind") (EVar "code")) (ELit (LString "lint"))) (ELit (LString "lint")) (EIf (EVar "otherwise") (ELit (LString "warning")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "diagIsError" (TyFun (TyCon "Diag") (TyCon "Bool")))
+(DFunDef false "diagIsError" ((PCon "Diag" (PCon "SevError") PWild PWild PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "diagIsError" (PWild) (EVar "False"))
+(DTypeSig true "diagIsWarn" (TyFun (TyCon "Diag") (TyCon "Bool")))
+(DFunDef false "diagIsWarn" ((PVar "d")) (EApp (EVar "not") (EApp (EVar "diagIsError") (EVar "d"))))
+(DTypeSig true "anyErrorIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Bool")))
+(DFunDef false "anyErrorIn" ((PVar "buckets")) (EApp (EApp (EVar "any") (ELam ((PTuple PWild (PVar "diags"))) (EApp (EApp (EVar "any") (EVar "diagIsError")) (EVar "diags")))) (EVar "buckets")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" false))))
@@ -186,3 +231,13 @@ shownDiag (Diag sev code msg loc help fix places) =
 (DTypeSig true "shownDiag" (TyFun (TyCon "Diag") (TyCon "Diag")))
 (DFunDef false "shownDiag" ((PAs "panicked" (PCon "Diag" PWild (PCon "Coded" (PCon "EPanic")) PWild PWild PWild PWild PWild))) (EVar "panicked"))
 (DFunDef false "shownDiag" ((PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix") (PVar "places"))) (EBlock (DoLet false false (PVar "shown") (EMatch (EVar "places") (arm (PCon "AlsoAt" (PVar "clause") (PVar "others")) () (EApp (EApp (EVar "AlsoAt") (EApp (EVar "displayText") (EVar "clause"))) (EApp (EApp (EMethodRef "map") (EVar "shownDiag")) (EVar "others")))) (arm PWild () (EVar "places")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EApp (EVar "displayText") (EVar "msg"))) (EVar "loc")) (EApp (EApp (EMethodRef "map") (EVar "displayText")) (EVar "help"))) (EVar "fix")) (EVar "shown")))))
+(DTypeSig true "diagKind" (TyFun (TyCon "Severity") (TyFun (TyCon "DiagId") (TyCon "String"))))
+(DFunDef false "diagKind" ((PCon "SevError") (PVar "code")) (EApp (EVar "diagIdKind") (EVar "code")))
+(DFunDef false "diagKind" ((PCon "SevWarning") (PVar "code")) (EIf (EBinOp "==" (EApp (EVar "diagIdKind") (EVar "code")) (ELit (LString "lint"))) (ELit (LString "lint")) (EIf (EVar "otherwise") (ELit (LString "warning")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "diagIsError" (TyFun (TyCon "Diag") (TyCon "Bool")))
+(DFunDef false "diagIsError" ((PCon "Diag" (PCon "SevError") PWild PWild PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "diagIsError" (PWild) (EVar "False"))
+(DTypeSig true "diagIsWarn" (TyFun (TyCon "Diag") (TyCon "Bool")))
+(DFunDef false "diagIsWarn" ((PVar "d")) (EApp (EVar "not") (EApp (EVar "diagIsError") (EVar "d"))))
+(DTypeSig true "anyErrorIn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Bool")))
+(DFunDef false "anyErrorIn" ((PVar "buckets")) (EApp (EApp (EDictApp "any") (ELam ((PTuple PWild (PVar "diags"))) (EApp (EApp (EDictApp "any") (EVar "diagIsError")) (EVar "diags")))) (EVar "buckets")))

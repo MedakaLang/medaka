@@ -1,5 +1,5 @@
 # META
-source_lines=2678
+source_lines=2664
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -17,6 +17,8 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{generalizeBindingDeclared, quantifiesNothing}
+import types.tc_decls_kinds.{writtenTypeRecovers}
 import support.diag_codes.{DiagCode(..)}
 import list.{findMap, indexed, mapWithIndex, sortBy, zip}
 import types.tc_types.{
@@ -122,23 +124,11 @@ import types.effect_authority.{
   Authority(..), Authvar
 }
 import types.tc_unify.{
-  isPoisoned,
-  dropLiveVars,
-  escapedVariables,
-  freeGenVars,
-  poisonVars,
-  generalizeBindingDeclared,
-  lowerAuthLevels,
-  monoUnboundVarLevels,
-  lowerRowLevels,
-  lowerToCurrent,
-  quantifiesNothing,
-  unifyInto,
-  wantAuthorityWith,
+  isPoisoned, dropLiveVars, escapedVariables, freeGenVars, poisonVars,
+  lowerAuthLevels, monoUnboundVarLevels, lowerRowLevels, lowerToCurrent,
+  unifyInto, wantAuthorityWith
 }
-import types.tc_decls_types.{
-  fromAstTypeE, sigConstraintsOf, writtenTypeRecovers
-}
+import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
 import types.tc_decls.{constraintNameMonos}
 import types.tc_solve_givens.{
   goalGivenAt, lookupPredicateSlots, predicateSlotKnownArgs
@@ -717,7 +707,6 @@ calleeIsValue env name ref
 
 -- Generalize a value RHS; value-restrict (monomorphize, lowering free vars)
 -- otherwise.  monoScheme leaves the mono ungeneralized.
-export
 genBindingRestricted : DynCtx ->
   Map Int Unit ->
   List AuthResidual ->
@@ -2553,12 +2542,9 @@ dedupVecObls xs = dedupBy vecOblKey xs
 -- dedup would collapse them into one, silently dropping half a declared context.  An
 -- ids-only entry contributes a constant empty suffix, so its key is order-equivalent to
 -- the pre-widening one.
--- S-nonlead-arg-identity (#1904) made `oblArgKey` structural and id-carrying.  On THIS
--- channel that is mostly redundant — `voIds` already carries every position's id — but
--- not entirely: `voIds` is a FLATTENED concatenation with no position boundaries, so
--- `Ix (Pair a b) (Pair c d)` and `Ix (Pair a c) (Pair b d)` shared both `voIds` and the
--- old head-name-only suffix.  The partition this key induces is strictly FINER than
--- before and identical on bare-tyvar vectors.
+-- `voIds` alone is not enough: it is a flattened list with no position boundaries, so
+-- `Ix (Pair a b) (Pair c d)` and `Ix (Pair a c) (Pair b d)` differ only in `oblArgKey`,
+-- which is structural and carries the ids.
 vecOblKey : VecObl -> String
 vecOblKey o =
   "\{lenKey (ifaceWordOf o.voIface.irOrigin o.voIface.irName)}\{joinWith "," (map intToString o.voIds)}|\{joinWith "," (map oblArgKey o.voArgs)}"
@@ -2682,6 +2668,8 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
   None => []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "generalizeBindingDeclared" false) (mem "quantifiesNothing" false))))
+(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "writtenTypeRecovers" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "mapWithIndex" false) (mem "sortBy" false) (mem "zip" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "dynFor" false) (mem "OblProjection" true) (mem "GoalReach" true) (mem "BindingRole" true) (mem "BuiltinClass" true) (mem "Predicate" true) (mem "Provenance" true) (mem "RecDictApp" true) (mem "UObligation" true) (mem "ConstraintReg" false) (mem "DeclEnvModule" false) (mem "DynCtx" false) (mem "GoalPayload" true) (mem "GoalWindow" false) (mem "GraphCtx" false) (mem "HeldWrittenGoal" true) (mem "ImplRow" true) (mem "InstRef" true) (mem "ModuleCtx" false) (mem "Obligation" false) (mem "ReqStep" true) (mem "ReqWalk" false) (mem "ScopedMember" false) (mem "SigVars" false) (mem "SiteKind" true) (mem "siteFor" false) (mem "TcEnv" false) (mem "ReqStep" true))))
@@ -2692,8 +2680,8 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authvarId" false) (mem "authvarLevel" false) (mem "authvarName" false) (mem "isClosedLevel" false) (mem "unboundAuthvar" false) (mem "Authority" true) (mem "Authvar" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "isPoisoned" false) (mem "dropLiveVars" false) (mem "escapedVariables" false) (mem "freeGenVars" false) (mem "poisonVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "monoUnboundVarLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false) (mem "writtenTypeRecovers" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "isPoisoned" false) (mem "dropLiveVars" false) (mem "escapedVariables" false) (mem "freeGenVars" false) (mem "poisonVars" false) (mem "lowerAuthLevels" false) (mem "monoUnboundVarLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "constraintNameMonos" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "goalGivenAt" false) (mem "lookupPredicateSlots" false) (mem "predicateSlotKnownArgs" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodIfaceHere" false))))
@@ -2816,7 +2804,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "dictGoalIsValue" ((PVar "env") (PVar "name") (PVar "ref") (PVar "o")) (EMatch (EFieldAccess (EVar "o") "oPayload") (arm (PCon "GPDictApp" (PVar "app")) () (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isEmptyL") (EFieldAccess (EVar "app") "pdaMonos")) (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "app") "pdaIfaces")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "iface") (PVar "args"))) (EApp (EApp (EApp (EVar "goalIsOpen") (EVar "mctx")) (EVar "iface")) (EVar "args")))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "app") "pdaIfaces")) (EFieldAccess (EVar "app") "pdaArgVecs"))))) (EApp (EApp (EVar "quantifiesNothing") (EVar "mctx")) (EFieldAccess (EVar "app") "pdaOccurrence"))) (EApp (EApp (EApp (EVar "calleeIsValue") (EVar "env")) (EVar "name")) (EVar "ref")))))) (arm PWild () (EVar "True"))))
 (DTypeSig false "calleeIsValue" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyCon "Bool")))))
 (DFunDef false "calleeIsValue" ((PVar "env") (PVar "name") (PVar "ref")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EApp (EVar "envAlphaLets") (EVar "env"))) (arm (PCon "Some" (PCon "ALet" (PVar "rhs"))) () (EBinOp "&&" (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "rhs")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "takesEvidence")) (EApp (EVar "valueReferences") (EVar "rhs")))))) (arm (PCon "Some" (PCon "AParam")) () (EVar "True")) (arm PWild () (EVar "False"))) (EIf (EVar "otherwise") (EMatch (EVar "ref") (arm (PCon "Global" (PVar "i")) () (EApp (EApp (EApp (EVar "identIsValue") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "omEmpty")) (EVar "i"))) (arm (PCon "Local" PWild) () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "genBindingRestricted" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
+(DTypeSig false "genBindingRestricted" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
 (DFunDef false "genBindingRestricted" ((PVar "dyn") (PVar "declared") (PVar "residual") (PVar "isValue") (PVar "force") (PVar "t")) (EIf (EVar "isValue") (EApp (EApp (EApp (EApp (EApp (EVar "generalizeBindingDeclared") (EVar "dyn")) (EVar "declared")) (EBinOp "++" (EVar "residual") (EApp (EVar "boundsOf") (EApp (EApp (EApp (EVar "ownBoundedCells") (EVar "dyn")) (EVar "force")) (EVar "t"))))) (EVar "force")) (EVar "t")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "bounded") (EApp (EApp (EApp (EVar "ownBoundedCells") (EVar "dyn")) (EVar "force")) (EVar "t"))) (DoLet false false (PVar "stated") (EApp (EVar "boundsOf") (EVar "bounded"))) (DoExpr (EApp (EApp (EVar "each") (EVar "unboundAuthvar")) (EVar "bounded"))) (DoExpr (EApp (EApp (EApp (EVar "keepOneType") (EVar "dyn")) (EVar "force")) (EVar "t"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "r")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "lowerAuthLevels") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (EFieldAccess (EVar "r") "arLower"))) (DoExpr (EApp (EApp (EApp (EVar "lowerAuthLevels") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (EFieldAccess (EVar "r") "arUpper"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "wantAuthorityWith") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "r") "arExact")) (EFieldAccess (EVar "r") "arLower")) (EFieldAccess (EVar "r") "arUpper")))))) (EBinOp "++" (EVar "residual") (EVar "stated")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit)) (EListLit)) (EListLit)) (EListLit)) (EVar "force")) (EVar "t")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "ownBoundedCells" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))
 (DFunDef false "ownBoundedCells" ((PVar "dyn") (PVar "force") (PVar "t")) (EBlock (DoLet false false (PVar "current") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "cell")) (EBinOp ">" (EApp (EVar "authvarLevel") (EVar "cell")) (EVar "current")))) (EApp (EApp (EVar "boundedCells") (EVar "force")) (EVar "t"))))))
@@ -3238,6 +3226,8 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "ifaceMethodEVars" ((PCon "IfaceMethod" PWild PWild (PVar "d") PWild)) (EMatch (EVar "d") (arm (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) () (EApp (EVar "groupRefs") (EApp (EApp (EVar "map") (EVar "funClausePair")) (EVar "clauses")))) (arm (PCon "None") () (EListLit))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "generalizeBindingDeclared" false) (mem "quantifiesNothing" false))))
+(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "writtenTypeRecovers" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "mapWithIndex" false) (mem "sortBy" false) (mem "zip" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "dynFor" false) (mem "OblProjection" true) (mem "GoalReach" true) (mem "BindingRole" true) (mem "BuiltinClass" true) (mem "Predicate" true) (mem "Provenance" true) (mem "RecDictApp" true) (mem "UObligation" true) (mem "ConstraintReg" false) (mem "DeclEnvModule" false) (mem "DynCtx" false) (mem "GoalPayload" true) (mem "GoalWindow" false) (mem "GraphCtx" false) (mem "HeldWrittenGoal" true) (mem "ImplRow" true) (mem "InstRef" true) (mem "ModuleCtx" false) (mem "Obligation" false) (mem "ReqStep" true) (mem "ReqWalk" false) (mem "ScopedMember" false) (mem "SigVars" false) (mem "SiteKind" true) (mem "siteFor" false) (mem "TcEnv" false) (mem "ReqStep" true))))
@@ -3248,8 +3238,8 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "authvarId" false) (mem "authvarLevel" false) (mem "authvarName" false) (mem "isClosedLevel" false) (mem "unboundAuthvar" false) (mem "Authority" true) (mem "Authvar" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "isPoisoned" false) (mem "dropLiveVars" false) (mem "escapedVariables" false) (mem "freeGenVars" false) (mem "poisonVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "monoUnboundVarLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false) (mem "writtenTypeRecovers" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "isPoisoned" false) (mem "dropLiveVars" false) (mem "escapedVariables" false) (mem "freeGenVars" false) (mem "poisonVars" false) (mem "lowerAuthLevels" false) (mem "monoUnboundVarLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "constraintNameMonos" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "goalGivenAt" false) (mem "lookupPredicateSlots" false) (mem "predicateSlotKnownArgs" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodIfaceHere" false))))
@@ -3372,7 +3362,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "dictGoalIsValue" ((PVar "env") (PVar "name") (PVar "ref") (PVar "o")) (EMatch (EFieldAccess (EVar "o") "oPayload") (arm (PCon "GPDictApp" (PVar "app")) () (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isEmptyL") (EFieldAccess (EVar "app") "pdaMonos")) (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "app") "pdaIfaces")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "iface") (PVar "args"))) (EApp (EApp (EApp (EVar "goalIsOpen") (EVar "mctx")) (EVar "iface")) (EVar "args")))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "app") "pdaIfaces")) (EFieldAccess (EVar "app") "pdaArgVecs"))))) (EApp (EApp (EVar "quantifiesNothing") (EVar "mctx")) (EFieldAccess (EVar "app") "pdaOccurrence"))) (EApp (EApp (EApp (EVar "calleeIsValue") (EVar "env")) (EVar "name")) (EVar "ref")))))) (arm PWild () (EVar "True"))))
 (DTypeSig false "calleeIsValue" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyCon "Bool")))))
 (DFunDef false "calleeIsValue" ((PVar "env") (PVar "name") (PVar "ref")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EApp (EVar "envAlphaLets") (EVar "env"))) (arm (PCon "Some" (PCon "ALet" (PVar "rhs"))) () (EBinOp "&&" (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "rhs")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "takesEvidence")) (EApp (EVar "valueReferences") (EVar "rhs")))))) (arm (PCon "Some" (PCon "AParam")) () (EVar "True")) (arm PWild () (EVar "False"))) (EIf (EVar "otherwise") (EMatch (EVar "ref") (arm (PCon "Global" (PVar "i")) () (EApp (EApp (EApp (EVar "identIsValue") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "omEmpty")) (EVar "i"))) (arm (PCon "Local" PWild) () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "genBindingRestricted" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
+(DTypeSig false "genBindingRestricted" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
 (DFunDef false "genBindingRestricted" ((PVar "dyn") (PVar "declared") (PVar "residual") (PVar "isValue") (PVar "force") (PVar "t")) (EIf (EVar "isValue") (EApp (EApp (EApp (EApp (EApp (EVar "generalizeBindingDeclared") (EVar "dyn")) (EVar "declared")) (EBinOp "++" (EVar "residual") (EApp (EVar "boundsOf") (EApp (EApp (EApp (EVar "ownBoundedCells") (EVar "dyn")) (EVar "force")) (EVar "t"))))) (EVar "force")) (EVar "t")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "bounded") (EApp (EApp (EApp (EVar "ownBoundedCells") (EVar "dyn")) (EVar "force")) (EVar "t"))) (DoLet false false (PVar "stated") (EApp (EVar "boundsOf") (EVar "bounded"))) (DoExpr (EApp (EApp (EDictApp "each") (EVar "unboundAuthvar")) (EVar "bounded"))) (DoExpr (EApp (EApp (EApp (EVar "keepOneType") (EVar "dyn")) (EVar "force")) (EVar "t"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "r")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "lowerAuthLevels") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (EFieldAccess (EVar "r") "arLower"))) (DoExpr (EApp (EApp (EApp (EVar "lowerAuthLevels") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (EFieldAccess (EVar "r") "arUpper"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "wantAuthorityWith") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "r") "arExact")) (EFieldAccess (EVar "r") "arLower")) (EFieldAccess (EVar "r") "arUpper")))))) (EBinOp "++" (EVar "residual") (EVar "stated")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit)) (EListLit)) (EListLit)) (EListLit)) (EVar "force")) (EVar "t")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "ownBoundedCells" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))
 (DFunDef false "ownBoundedCells" ((PVar "dyn") (PVar "force") (PVar "t")) (EBlock (DoLet false false (PVar "current") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "cell")) (EBinOp ">" (EApp (EVar "authvarLevel") (EVar "cell")) (EVar "current")))) (EApp (EApp (EVar "boundedCells") (EVar "force")) (EVar "t"))))))

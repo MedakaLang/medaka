@@ -1,5 +1,5 @@
 # META
-source_lines=460
+source_lines=451
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-walker-wildcard: a self-recursive function over constructor patterns whose final wildcard returns a constant or its input without recursing.
@@ -60,7 +60,8 @@ import tools.lint_index.{
 }
 import tools.lint_recursion.{spineOf}
 import tools.lint_shared.{
-  firstLoc, isCtorName, isName, mentionsVar, ruleNameWalkerWildcard, unwrapLoc
+  firstLoc, isCtorName, isCtorRef, isEVarNamed, isName, mentionsVar,
+  ruleNameWalkerWildcard, unwrapLoc
 }
 
 export
@@ -274,7 +275,7 @@ clauseRecurses name k (FunClause ps body) = match get k ps
 
 forwards : String -> Expr -> Bool
 forwards name e = match spineOf e []
-  (hd, args) => isVar name hd && isNonEmptyL args && allList isName args
+  (hd, args) => isEVarNamed name hd && isNonEmptyL args && allList isName args
 
 varsOfPats : List Pat -> List String
 varsOfPats pats = flatMap varOfPat pats
@@ -351,13 +352,8 @@ wildAt : Pat -> Expr -> List String -> Bool
 wildAt PWild body inputs = constantOrInput inputs body
 wildAt (PVar n _ _) body inputs =
   constantOrInput inputs body
-    && (startsWith "_" n || not (mentionsVar n body) || isVar n body)
+    && (startsWith "_" n || not (mentionsVar n body) || isEVarNamed n body)
 wildAt _ _ _ = False
-
-isVar : String -> Expr -> Bool
-isVar n e = match unwrapLoc e
-  EVar v => v == n
-  _ => False
 
 -- A literal, a constant constructor (also applied to constants), an empty list,
 -- a tuple of constants, or one of the input names.
@@ -371,14 +367,9 @@ constantOrInput inputs e = match unwrapLoc e
   ETuple es => allList (constantOrInput inputs) es
   EUnOp "-" x _ => constantOrInput [] x
   EApp _ _ => match spineOf e []
-    (hd, args) => ctorHead hd && allList (constantOrInput []) args
+    (hd, args) => isCtorRef hd && allList (constantOrInput []) args
   -- Bound: only the forms above can be a constant; any other expression computes, so the wildcard names no constructor.
   -- lint-disable-next-line rule-walker-wildcard
-  _ => False
-
-ctorHead : Expr -> Bool
-ctorHead e = match unwrapLoc e
-  EVar v => isCtorName v
   _ => False
 
 -- ── the message ──────────────────────────────────────────────────────────────
@@ -475,7 +466,7 @@ siblingOf r x =
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "noFix" false) (mem "projectIndexOf" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" false) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "projectRows" false) (mem "projectRowsNamed" false) (mem "stdlibRows" false) (mem "stdlibRowsNamed" false))))
 (DUse false (UseGroup ("tools" "lint_recursion") ((mem "spineOf" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "firstLoc" false) (mem "isCtorName" false) (mem "isName" false) (mem "mentionsVar" false) (mem "ruleNameWalkerWildcard" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "firstLoc" false) (mem "isCtorName" false) (mem "isCtorRef" false) (mem "isEVarNamed" false) (mem "isName" false) (mem "mentionsVar" false) (mem "ruleNameWalkerWildcard" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameWalkerWildcard")) (fa "summary" (ELit (LString "a self-recursive function over constructor patterns ends in a wildcard that returns a constant or its input without recursing: a new constructor is silently skipped"))) (fa "doc" (ELit (LString "A function that calls itself, has at least two clauses or match arms on constructors of one sum, and ends in a wildcard whose body is a literal, a constant constructor or its input unchanged, treats every constructor it does not name as a leaf. When the sum later gains a constructor, nothing goes red: the walker skips its subtree. The rule names the constructors the wildcard swallows, found in the file's own `data` declarations or the project index; when the sum cannot be resolved it says so and reports an unknown count.\n\nName the swallowed constructors in an or-pattern, so adding one is a visible edit, or recurse into them. A wildcard that is a deliberate default for three or more constructors takes a `-- lint-disable-next-line rule-walker-wildcard` that says why. Recursion counts only in a clause whose body also uses a field its constructor pattern binds. A wildcard that swallows only constructors without fields hides no subtree and is not reported. A wildcard that recurses, a function with fewer than two constructor clauses, and a function that is not self-recursive are not reported.\n\nBefore:\n  usesVar x (EVar y) = x == y\n  usesVar x (EApp f a) = usesVar x f || usesVar x a\n  usesVar _ _ = False\nAfter:\n  usesVar x (EVar y) = x == y\n  usesVar x (EApp f a) = usesVar x f || usesVar x a\n  usesVar x (ELam _ body) = usesVar x body\n  usesVar _ (ELit _ | EListLit _) = False"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsProjectIndex")))))) (EVar "ruleWalkerWildcard")) (EVar "None")))
 (DData Private "Env" () ((variant "Env" (ConPos (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "Decl"))))) ())
@@ -535,7 +526,7 @@ siblingOf r x =
 (DTypeSig false "clauseRecurses" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "FunClause") (TyCon "Bool")))))
 (DFunDef false "clauseRecurses" ((PVar "name") (PVar "k") (PCon "FunClause" (PVar "ps") (PVar "body"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "ps")) (arm (PCon "Some" (PVar "p")) () (EApp (EApp (EApp (EVar "reachesSubterm") (EVar "name")) (EVar "p")) (EVar "body"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "forwards" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "forwards" ((PVar "name") (PVar "e")) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isVar") (EVar "name")) (EVar "hd")) (EApp (EVar "isNonEmptyL") (EVar "args"))) (EApp (EApp (EVar "allList") (EVar "isName")) (EVar "args"))))))
+(DFunDef false "forwards" ((PVar "name") (PVar "e")) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (EVar "name")) (EVar "hd")) (EApp (EVar "isNonEmptyL") (EVar "args"))) (EApp (EApp (EVar "allList") (EVar "isName")) (EVar "args"))))))
 (DTypeSig false "varsOfPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "varsOfPats" ((PVar "pats")) (EApp (EApp (EVar "flatMap") (EVar "varOfPat")) (EVar "pats")))
 (DTypeSig false "varOfPat" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
@@ -568,14 +559,10 @@ siblingOf r x =
 (DFunDef false "ctorsOfPat" (PWild) (EListLit))
 (DTypeSig false "wildAt" (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
 (DFunDef false "wildAt" ((PCon "PWild") (PVar "body") (PVar "inputs")) (EApp (EApp (EVar "constantOrInput") (EVar "inputs")) (EVar "body")))
-(DFunDef false "wildAt" ((PCon "PVar" (PVar "n") PWild PWild) (PVar "body") (PVar "inputs")) (EBinOp "&&" (EApp (EApp (EVar "constantOrInput") (EVar "inputs")) (EVar "body")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "_"))) (EVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "n")) (EVar "body")))) (EApp (EApp (EVar "isVar") (EVar "n")) (EVar "body")))))
+(DFunDef false "wildAt" ((PCon "PVar" (PVar "n") PWild PWild) (PVar "body") (PVar "inputs")) (EBinOp "&&" (EApp (EApp (EVar "constantOrInput") (EVar "inputs")) (EVar "body")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "_"))) (EVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "n")) (EVar "body")))) (EApp (EApp (EVar "isEVarNamed") (EVar "n")) (EVar "body")))))
 (DFunDef false "wildAt" (PWild PWild PWild) (EVar "False"))
-(DTypeSig false "isVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isVar" ((PVar "n") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "==" (EVar "v") (EVar "n"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "constantOrInput" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "constantOrInput" ((PVar "inputs") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EWideLit" PWild PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "v")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "v")))) (EVar "inputs")))) (arm (PCon "EListLit" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "es"))) (arm (PCon "ETuple" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EVar "inputs"))) (EVar "es"))) (arm (PCon "EUnOp" (PLit (LString "-")) (PVar "x") PWild) () (EApp (EApp (EVar "constantOrInput") (EListLit)) (EVar "x"))) (arm (PCon "EApp" PWild PWild) () (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "ctorHead") (EVar "hd")) (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "args")))))) (arm PWild () (EVar "False"))))
-(DTypeSig false "ctorHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "ctorHead" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EApp (EVar "isCtorName") (EVar "v"))) (arm PWild () (EVar "False"))))
+(DFunDef false "constantOrInput" ((PVar "inputs") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EWideLit" PWild PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "v")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "v")))) (EVar "inputs")))) (arm (PCon "EListLit" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "es"))) (arm (PCon "ETuple" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EVar "inputs"))) (EVar "es"))) (arm (PCon "EUnOp" (PLit (LString "-")) (PVar "x") PWild) () (EApp (EApp (EVar "constantOrInput") (EListLit)) (EVar "x"))) (arm (PCon "EApp" PWild PWild) () (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "isCtorRef") (EVar "hd")) (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "args")))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "report" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Finding")))))))
 (DFunDef false "report" ((PVar "env") (PVar "name") (PVar "loc") (PVar "named")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "sumOf") (EVar "env"))) (EVar "named")) (arm (PCon "None") () (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EVar "unknownMessage") (EVar "name"))))) (arm (PCon "Some" (PTuple (PVar "ty") (PVar "ctors"))) () (EBlock (DoLet false false (PVar "swallowed") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "fst") (EVar "c"))))) (EVar "named"))))) (EVar "ctors"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp ">=" (EApp (EVar "snd") (EVar "c")) (ELit (LInt 1))))) (EVar "swallowed")) (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EApp (EApp (EVar "swallowMessage") (EVar "name")) (EVar "ty")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "swallowed"))))) (EListLit)))))))
 (DTypeSig false "finding" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Finding"))))
@@ -614,7 +601,7 @@ siblingOf r x =
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "Ctx" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fixability" true) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "mkVisitorRule" false) (mem "noFix" false) (mem "projectIndexOf" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" false) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "projectRows" false) (mem "projectRowsNamed" false) (mem "stdlibRows" false) (mem "stdlibRowsNamed" false))))
 (DUse false (UseGroup ("tools" "lint_recursion") ((mem "spineOf" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "firstLoc" false) (mem "isCtorName" false) (mem "isName" false) (mem "mentionsVar" false) (mem "ruleNameWalkerWildcard" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "firstLoc" false) (mem "isCtorName" false) (mem "isCtorRef" false) (mem "isEVarNamed" false) (mem "isName" false) (mem "mentionsVar" false) (mem "ruleNameWalkerWildcard" false) (mem "unwrapLoc" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkVisitorRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameWalkerWildcard")) (fa "summary" (ELit (LString "a self-recursive function over constructor patterns ends in a wildcard that returns a constant or its input without recursing: a new constructor is silently skipped"))) (fa "doc" (ELit (LString "A function that calls itself, has at least two clauses or match arms on constructors of one sum, and ends in a wildcard whose body is a literal, a constant constructor or its input unchanged, treats every constructor it does not name as a leaf. When the sum later gains a constructor, nothing goes red: the walker skips its subtree. The rule names the constructors the wildcard swallows, found in the file's own `data` declarations or the project index; when the sum cannot be resolved it says so and reports an unknown count.\n\nName the swallowed constructors in an or-pattern, so adding one is a visible edit, or recurse into them. A wildcard that is a deliberate default for three or more constructors takes a `-- lint-disable-next-line rule-walker-wildcard` that says why. Recursion counts only in a clause whose body also uses a field its constructor pattern binds. A wildcard that swallows only constructors without fields hides no subtree and is not reported. A wildcard that recurses, a function with fewer than two constructor clauses, and a function that is not self-recursive are not reported.\n\nBefore:\n  usesVar x (EVar y) = x == y\n  usesVar x (EApp f a) = usesVar x f || usesVar x a\n  usesVar _ _ = False\nAfter:\n  usesVar x (EVar y) = x == y\n  usesVar x (EApp f a) = usesVar x f || usesVar x a\n  usesVar x (ELam _ body) = usesVar x body\n  usesVar _ (ELit _ | EListLit _) = False"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit (EVar "NeedsProjectIndex")))))) (EVar "ruleWalkerWildcard")) (EVar "None")))
 (DData Private "Env" () ((variant "Env" (ConPos (TyCon "ProjectIndex") (TyApp (TyCon "List") (TyCon "Decl"))))) ())
@@ -674,7 +661,7 @@ siblingOf r x =
 (DTypeSig false "clauseRecurses" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "FunClause") (TyCon "Bool")))))
 (DFunDef false "clauseRecurses" ((PVar "name") (PVar "k") (PCon "FunClause" (PVar "ps") (PVar "body"))) (EMatch (EApp (EApp (EVar "get") (EVar "k")) (EVar "ps")) (arm (PCon "Some" (PVar "p")) () (EApp (EApp (EApp (EVar "reachesSubterm") (EVar "name")) (EVar "p")) (EVar "body"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "forwards" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "forwards" ((PVar "name") (PVar "e")) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isVar") (EVar "name")) (EVar "hd")) (EApp (EVar "isNonEmptyL") (EVar "args"))) (EApp (EApp (EVar "allList") (EVar "isName")) (EVar "args"))))))
+(DFunDef false "forwards" ((PVar "name") (PVar "e")) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (EVar "name")) (EVar "hd")) (EApp (EVar "isNonEmptyL") (EVar "args"))) (EApp (EApp (EVar "allList") (EVar "isName")) (EVar "args"))))))
 (DTypeSig false "varsOfPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "varsOfPats" ((PVar "pats")) (EApp (EApp (EDictApp "flatMap") (EVar "varOfPat")) (EVar "pats")))
 (DTypeSig false "varOfPat" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
@@ -707,14 +694,10 @@ siblingOf r x =
 (DFunDef false "ctorsOfPat" (PWild) (EListLit))
 (DTypeSig false "wildAt" (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
 (DFunDef false "wildAt" ((PCon "PWild") (PVar "body") (PVar "inputs")) (EApp (EApp (EVar "constantOrInput") (EVar "inputs")) (EVar "body")))
-(DFunDef false "wildAt" ((PCon "PVar" (PVar "n") PWild PWild) (PVar "body") (PVar "inputs")) (EBinOp "&&" (EApp (EApp (EVar "constantOrInput") (EVar "inputs")) (EVar "body")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "_"))) (EVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "n")) (EVar "body")))) (EApp (EApp (EVar "isVar") (EVar "n")) (EVar "body")))))
+(DFunDef false "wildAt" ((PCon "PVar" (PVar "n") PWild PWild) (PVar "body") (PVar "inputs")) (EBinOp "&&" (EApp (EApp (EVar "constantOrInput") (EVar "inputs")) (EVar "body")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "startsWith") (ELit (LString "_"))) (EVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "mentionsVar") (EVar "n")) (EVar "body")))) (EApp (EApp (EVar "isEVarNamed") (EVar "n")) (EVar "body")))))
 (DFunDef false "wildAt" (PWild PWild PWild) (EVar "False"))
-(DTypeSig false "isVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isVar" ((PVar "n") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "==" (EVar "v") (EVar "n"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "constantOrInput" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "constantOrInput" ((PVar "inputs") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EWideLit" PWild PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "v")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "v")))) (EVar "inputs")))) (arm (PCon "EListLit" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "es"))) (arm (PCon "ETuple" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EVar "inputs"))) (EVar "es"))) (arm (PCon "EUnOp" (PLit (LString "-")) (PVar "x") PWild) () (EApp (EApp (EVar "constantOrInput") (EListLit)) (EVar "x"))) (arm (PCon "EApp" PWild PWild) () (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "ctorHead") (EVar "hd")) (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "args")))))) (arm PWild () (EVar "False"))))
-(DTypeSig false "ctorHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "ctorHead" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "v")) () (EApp (EVar "isCtorName") (EVar "v"))) (arm PWild () (EVar "False"))))
+(DFunDef false "constantOrInput" ((PVar "inputs") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EWideLit" PWild PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "v")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "v")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "v")))) (EVar "inputs")))) (arm (PCon "EListLit" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "es"))) (arm (PCon "ETuple" (PVar "es")) () (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EVar "inputs"))) (EVar "es"))) (arm (PCon "EUnOp" (PLit (LString "-")) (PVar "x") PWild) () (EApp (EApp (EVar "constantOrInput") (EListLit)) (EVar "x"))) (arm (PCon "EApp" PWild PWild) () (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "isCtorRef") (EVar "hd")) (EApp (EApp (EVar "allList") (EApp (EVar "constantOrInput") (EListLit))) (EVar "args")))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "report" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Finding")))))))
 (DFunDef false "report" ((PVar "env") (PVar "name") (PVar "loc") (PVar "named")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "sumOf") (EVar "env"))) (EVar "named")) (arm (PCon "None") () (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EVar "unknownMessage") (EVar "name"))))) (arm (PCon "Some" (PTuple (PVar "ty") (PVar "ctors"))) () (EBlock (DoLet false false (PVar "swallowed") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "fst") (EVar "c"))))) (EVar "named"))))) (EVar "ctors"))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp ">=" (EApp (EVar "snd") (EVar "c")) (ELit (LInt 1))))) (EVar "swallowed")) (EListLit (EApp (EApp (EVar "finding") (EVar "loc")) (EApp (EApp (EApp (EVar "swallowMessage") (EVar "name")) (EVar "ty")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "swallowed"))))) (EListLit)))))))
 (DTypeSig false "finding" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyCon "Finding"))))

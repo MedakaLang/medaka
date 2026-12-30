@@ -1,5 +1,5 @@
 # META
-source_lines=373
+source_lines=370
 stages=DESUGAR,MARK
 # SOURCE
 -- The multi-module LLVM emitter as a program: the body of
@@ -25,24 +25,21 @@ import frontend.ast.{Decl(..), SiblingPair(..)}
 import types.tc_types.{DriveOutputs}
 import ir.core_ir.{CProgram(..), CBind(..)}
 import ir.core_pass.{PassConfig}
-import ir.core_ir_lower.{
-  ifaceImplHeadTable,
-  lowerProgramEmitChecked,
-  ctorFieldTypeNames,
-  validateFfiExternTypeNames,
-  noInlineFnNames,
-}
+import ir.instance_symbols.{ifaceImplHeadTable}
+import ir.core_ir_lower.{lowerProgramEmitChecked}
+import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
+import ir.lower_passes.{noInlineFnNames}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
 import backend.package_identity.{planPackageIdentity}
 import backend.llvm_emit.{
   emitProgram,
   emitProgramWithStats,
   makeEmitInput,
-  preludeImplSymbols,
   withNoInlineFns,
   withProgramProfile,
   withSelfChecks,
 }
+import backend.llvm_emit_impls.{preludeImplSymbols}
 import ir.dce.{dceFilter, valueRoots}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emitter_stamp.{sayEmitterStamp}
@@ -210,7 +207,7 @@ srcNameFromArgs (_ :: _ :: entry :: _) = entry
 srcNameFromArgs _ = ""
 
 -- Which half of the module to emit.  `MEDAKA_EMIT_HALF` is set by `medaka build`
--- (compiler/driver/build_cmd.mdk), never by a user:
+-- (compiler/driver/emitter_call.mdk), never by a user:
 --   unset      0, the whole module
 --   "prelude"  1, core.mdk alone, as the shared `prelude.o`
 --   "program"  2, this program only, declaring what `prelude.o` defines
@@ -387,10 +384,14 @@ packageMain () = match args ()
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" false))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ifaceImplHeadTable" false) (mem "lowerProgramEmitChecked" false) (mem "ctorFieldTypeNames" false) (mem "validateFfiExternTypeNames" false) (mem "noInlineFnNames" false))))
+(DUse false (UseGroup ("ir" "instance_symbols") ((mem "ifaceImplHeadTable" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false))))
+(DUse false (UseGroup ("ir" "method_facts") ((mem "ctorFieldTypeNames" false) (mem "validateFfiExternTypeNames" false))))
+(DUse false (UseGroup ("ir" "lower_passes") ((mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlan" false) (mem "buildEmitPlanWithIdentity" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "planPackageIdentity" false))))
-(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgram" false) (mem "emitProgramWithStats" false) (mem "makeEmitInput" false) (mem "preludeImplSymbols" false) (mem "withNoInlineFns" false) (mem "withProgramProfile" false) (mem "withSelfChecks" false))))
+(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgram" false) (mem "emitProgramWithStats" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false) (mem "withProgramProfile" false) (mem "withSelfChecks" false))))
+(DUse false (UseGroup ("backend" "llvm_emit_impls") ((mem "preludeImplSymbols" false))))
 (DUse false (UseGroup ("ir" "dce") ((mem "dceFilter" false) (mem "valueRoots" false))))
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "emitter_stamp") ((mem "sayEmitterStamp" false))))
@@ -445,10 +446,14 @@ packageMain () = match args ()
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" false))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ifaceImplHeadTable" false) (mem "lowerProgramEmitChecked" false) (mem "ctorFieldTypeNames" false) (mem "validateFfiExternTypeNames" false) (mem "noInlineFnNames" false))))
+(DUse false (UseGroup ("ir" "instance_symbols") ((mem "ifaceImplHeadTable" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false))))
+(DUse false (UseGroup ("ir" "method_facts") ((mem "ctorFieldTypeNames" false) (mem "validateFfiExternTypeNames" false))))
+(DUse false (UseGroup ("ir" "lower_passes") ((mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlan" false) (mem "buildEmitPlanWithIdentity" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "planPackageIdentity" false))))
-(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgram" false) (mem "emitProgramWithStats" false) (mem "makeEmitInput" false) (mem "preludeImplSymbols" false) (mem "withNoInlineFns" false) (mem "withProgramProfile" false) (mem "withSelfChecks" false))))
+(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgram" false) (mem "emitProgramWithStats" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false) (mem "withProgramProfile" false) (mem "withSelfChecks" false))))
+(DUse false (UseGroup ("backend" "llvm_emit_impls") ((mem "preludeImplSymbols" false))))
 (DUse false (UseGroup ("ir" "dce") ((mem "dceFilter" false) (mem "valueRoots" false))))
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "emitter_stamp") ((mem "sayEmitterStamp" false))))

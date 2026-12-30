@@ -1,0 +1,52 @@
+aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
+aliasAbstractCtorMod : Env -> String -> Option String
+ambigDecl : Env -> Ident -> AmbigDecl
+ambigMods : Env -> String -> List String
+ambiguityErrors : Option Loc -> Env -> String -> (NameRung, List Ident) -> List ResError
+ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
+ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
+ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
+ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
+checkEffect : Option Loc -> Env -> String -> List ResError
+checkVar : Option Loc -> Env -> Scope -> String -> List ResError
+ctorHomeIn : Env -> String -> String -> List (String, String)
+ctorHomes : Env -> String -> List (String, String)
+ctorOccurrenceErrs : Env -> String -> Option Loc -> List ResError
+declaresCtor : Env -> String -> (String, TypeDeclKind) -> Bool
+exportedTypeNames : List Decl -> List String
+exportedValueNames : List Decl -> List String
+hintFromExports : List (String, List String) -> ResError -> ResError
+hintableName : ResError -> List String
+hintableUnboundNames : List ResError -> List String
+importsNewtypeCtor : Env -> String -> Bool
+internalAccessError : Env -> String -> Option Loc -> ResError
+isImportedModuleName : Env -> String -> Bool
+isModId : String -> (String, List String) -> Bool
+lowerFirst : String -> String
+matchesExport : String -> (String, List String) -> List String
+memberAfter : String -> String -> Option String
+memberGuesses : String -> List String
+memberSuggestion : Env -> Scope -> ModuleExports -> String -> String -> Option String
+missingMember : Env -> Scope -> ModuleExports -> String -> String -> String -> Option Loc -> ResError
+modulesExportingName : Env -> String -> List String
+preludeAlias : Env -> Scope -> String -> Option String
+publicTwin : List (String, List String) -> String -> Option (String, String)
+qualifiedParts : String -> Option (String, String)
+readsTypeAsModule : Env -> Scope -> String -> String -> Bool
+refusedCtorOccurrence : Env -> String -> Bool
+renamedHint : List (String, List String) -> String -> Option Loc -> Option String -> ResError
+renamedIn : Env -> String -> Option (String, List String)
+repeatShared : Env -> String -> List String -> List String
+surfaceBindsAlone : Env -> String -> String -> Bool
+tailGuesses : List Char -> List String
+twinIn : String -> (String, List String) -> Option (String, String)
+typeDeclarer : Env -> String -> String -> String
+typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
+typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
+unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unboundCtorErrs : Env -> String -> Option Loc -> List ResError
+unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unknownCtorErrors : Env -> String -> Option Loc -> List ResError
+withStdlibExports : List (String, List String) -> List ResError -> List ResError
+withheldCtorOf : Env -> String -> Option (String, String)

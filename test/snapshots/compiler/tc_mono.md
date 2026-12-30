@@ -1,10 +1,10 @@
 # META
-source_lines=2724
+source_lines=2573
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
 -- graph-run counter: head inspection, variable ids (including the live tail ids of effect variables), substitution, one-way matching and overlap, the
--- builtin tycons, the `Scheme` projections (`schemeIds`, `schemeMono`, `schemeBodyOf`,
+-- builtin tycons, the `Scheme` projections (`schemeIds`, `schemeMono`,
 -- `schemeAuthIds`), and the signature-slot and obligation-argument readings of a `Mono`
 -- (`unrigidSig`, `abstractSlotIds`, `declaredOblArgOk`, `oblArgKey`).
 --
@@ -697,32 +697,12 @@ boundTyvarIds boundIds (d :: rest) = match normalize d
 -- passed here must be in `frontend/resolve.mdk`'s `primitiveTypes`; the gate
 -- pins that.
 --
--- why that membership is enough — and it is NOT "the `Ty` layer answers from the same
--- list", which is what this comment said first and is false.  The `Ty` layer answers
--- from the module scope (`frontend/name_scope.mdk`), whose ladder puts the builtin
--- names (`builtinNames`' `bnTypes`) on the LOWEST rung — so membership alone would not
--- stop an own/prelude/import rung from overriding a name this mint still calls builtin.
--- What actually closes it is that `primitiveTypes` is ALSO refused as a type name:
--- `duplicateErrors`' `reservedClashes "built-in type" primitiveTypes` (in every
--- module, `stdlib/core.mdk` included), so none can
--- declare a TYPE of that name.  `data List a = …`, `data Int = Foo`, `data Ref a = …`
--- each give "'<N>' is a built-in type".  The higher rungs are therefore empty at these
--- names: the prelude rung answers core's declarations ahead of the builtin names, and
--- the two are disjoint today.
---
--- "A TYPE of that name" is the load-bearing narrowing, and it needs a SECOND
--- leg.  `primitiveTypes` is refused only as a TYPE name, not as an interface's — so an
--- `interface Int a where …` is ACCEPTED (measured: exit 0, no diagnostic).  It
--- cannot reach this key anyway, because an interface occurrence asks the scope in
--- the interface namespace (`NsIface`) while the builtin names are type names, and
--- the two namespaces are disjoint by construction.  In-tree witness:
--- `test/references_fixtures/iface_ty_collide/`.
---
--- so the property is conditional on that rejection.  Relax duplicate-type rejection —
--- say, a future prelude `data List` — and an occurrence of `List` carries
--- `OriginModule "core"` while this mint still hands out `OriginBuiltin`.  The gate
--- stays GREEN, because it checks MEMBERSHIP, not AGREEMENT.  Whoever relaxes it owes
--- this site.
+-- That is enough because resolve also refuses each of those names as a declared type
+-- (`reservedClashes`), in every module and in `stdlib/core.mdk`.  An occurrence therefore
+-- finds none of them on a rung of the module scope above the builtin names, and carries
+-- `OriginBuiltin` as this does.  An interface may take one of the names, but it lives in
+-- another namespace (`NsIface`).  The gate checks membership and not agreement: to let
+-- the prelude declare one of these types is to change this mint too.
 export
 tconBuiltin : String -> Mono
 tconBuiltin n = TCon n OriginBuiltin
@@ -731,7 +711,6 @@ tconBuiltin n = TCon n OriginBuiltin
 -- same reason and by the same authority as the parser's own
 -- `tyConBuiltin (tupleCtorTyName n)` (`frontend/parser.mdk:2132`) — the tuple
 -- heads sit beside `primitiveTypes` in resolve's `builtinNames`.
-export
 tconTupleHead : Int -> Mono
 tconTupleHead n = TCon (tupleHeadTagTc n) OriginBuiltin
 
@@ -1108,7 +1087,6 @@ substMono gctx subst esub asub t0 = go t0
       TQual inner q => TQual (go inner) (substAuth asub q)
       TAuth q => TAuth (substAuth asub q)
 
-export
 stripEff : Ty -> Ty
 stripEff (TyEffect _ _ t) = t
 stripEff t = t
@@ -1339,12 +1317,6 @@ monoHasArrow t = match normalize t
   TApp a b => monoHasArrow a || monoHasArrow b
   TVar _ | TCon _ _ | TRigid _ | TEff _ | TQual _ _ | TAuth _ => False
 
-export
-monoIsTyvarId : Mono -> Int -> Bool
-monoIsTyvarId m id = match normalize m
-  TVar cell => tyvarId cell == id
-  _ => False
-
 -- the head type name of the scrutinee, for the matrix's column-0 oracle: a
 -- TCon/TApp head gives the type name; a tuple has no TCon head, so it maps to a
 -- synthetic per-arity tuple type (mirrors the reference's col0_type).
@@ -1474,7 +1446,6 @@ groupArgUnboundIds members =
 -- Those of [ids], each the variable of some member's type, that every member's type
 -- mentions.  A group's members take one dictionary prefix, so a member whose own type
 -- lacks a variable has no caller that could supply a dictionary at it.
-export
 idsInEveryMember : List Mono -> List Int -> List Int
 idsInEveryMember ([] | [_]) ids = ids
 idsInEveryMember members ids = fold keepIdsIn (dedupI ids) members
@@ -1518,11 +1489,6 @@ patVarsTc = patBoundNames
 export
 patVarsListTc : List Pat -> List String
 patVarsListTc ps = flatMap patVarsTc ps
-
-export
-nthMono : Int -> List Mono -> Option Mono
-nthMono _ [] = None
-nthMono k (x :: rest) = if k <= 0 then Some x else nthMono (k - 1) rest
 
 -- impls_overlap: do two impl head-arg lists share a common instance?  Every
 -- TVar (fresh per impl, so distinct ids) is a unification wildcard with a shared
@@ -1573,16 +1539,8 @@ cohGoR subst t (TVar c2) = cohBind subst (tyvarId c2) t
 -- conflict is no longer reported between `impl C a.T` and `impl C b.T` — which
 -- is the correct answer: they are different types.
 cohGoR _ (TCon a oa) (TCon b ob) = sameTyConHead a oa b ob
--- #1110: name equality, exactly as the shared `TCon` arm gave, for the
--- cross-population pairs ONLY — A-2.10 deliberately left these two alone.  A
--- `TRigid` carries no origin at all, so routing them through `sameTyConHead`
--- would compute "no conflict" and answer the same thing; that preserved forgery
--- is §8 I6.2(b), a different clause.  not separately probed — armed
--- because the pre-split `TCon` arm answered these pairings with the same
--- `a == b`, and a rigid and a real head CAN share the name `__tupleN__` (see
--- `Mono.TRigid`).  Whether a coherence sweep can actually be reached with such a
--- pair is unmeasured; the arm is answer-preserving either way.  Measured
--- instances of the same forgery are `unifyN` and `matchStep`.
+-- A rigid carries no origin, so these compare names.  A rigid and a constructor share a
+-- name only for `__tupleN__` (`Mono.TRigid`).
 cohGoR _ (TRigid a) (TRigid b) = a == b
 cohGoR _ (TCon a _) (TRigid b) = a == b
 cohGoR _ (TRigid a) (TCon b _) = a == b
@@ -1654,11 +1612,7 @@ cohEqMono a b = cohEqR (normalize a) (normalize b)
 cohEqR : Mono -> Mono -> Bool
 cohEqR (TVar c1) (TVar c2) = tyvarId c1 == tyvarId c2
 cohEqR (TCon a oa) (TCon b ob) = sameTyConHead a oa b ob
--- #1110: same shape as the `cohGoR` arms — name equality on the cross-population
--- pairings, which A-2.10 left alone for the reason given there.
--- Cross-population pairs not separately probed; armed because the pre-split `TCon`
--- arm answered them.  Reached from `matchStep`'s consistency check, so it is not
--- independent of the measured `matchStep` case.  See `Mono.TRigid`.
+-- As the same arms of `cohGoR`.
 cohEqR (TRigid a) (TRigid b) = a == b
 cohEqR (TCon a _) (TRigid b) = a == b
 cohEqR (TRigid a) (TCon b _) = a == b
@@ -1828,10 +1782,8 @@ cohPpEach ctx cnt ms = map (ppGo ctx cnt 0) ms
 -- [generals]?  Only the GENERAL side's TyVars act as wildcards; the SPECIFIC side's
 -- are rigid and match only the same name.
 --
--- n=1 reduction is ALGEBRAIC, not a fixture claim: a KeyEntry's `itys` for a
--- single-param impl is exactly `[hty]` (keyEntryOfRow destructures `tys` as `headTy::_`
--- and stores the SAME `tys` as itys),
--- and `zipL [g] [s] == [(g, s)]`, so
+-- n=1 reduction is ALGEBRAIC, not a fixture claim: a single-param impl's head vector
+-- has one type, and `zipL [g] [s] == [(g, s)]`, so
 --     tySubsumesV [g] [s] == matchOneSided tyStep eqStr tyStructEq [(g, s)] []
 -- which is the REMOVED `tySubsumes g s` body term for term.  Every single-param
 -- decision is therefore unchanged by construction, not by fixture census.  A length
@@ -1868,7 +1820,6 @@ tyStrictlyMoreSpecificV a b = tySubsumesV b a && not (tySubsumesV a b)
 -- identity (`sameTyConHead`), the rule the use site's `matchStep` and coherence's
 -- `cohStep` apply, so a module-local type never matches an imported type it shares a
 -- spelling with.
-export
 tyStep : Ty -> Ty -> MStep String Ty Ty
 tyStep (TyVar gn) _ = MVar gn
 tyStep (TyCon { tyConName = a, tyConOrigin = oa }) (TyCon { tyConName = b, tyConOrigin = ob }) =
@@ -1892,7 +1843,6 @@ tyStep (TyAuth _ _) _ = MOk
 tyStep (TyNamed _ t1 _) s = MKids [(t1, stripTyWrap s)]
 tyStep (TyQual t1 _ _) s = MKids [(t1, stripTyWrap s)]
 
-export
 stripTyWrap : Ty -> Ty
 stripTyWrap (TyEffect _ _ t) = stripTyWrap t
 stripTyWrap (TyConstrained _ t) = stripTyWrap t
@@ -1903,7 +1853,6 @@ stripTyWrap t = t
 -- structural equality of two AST type patterns (rigid; TyVar names must match, type
 -- constructors compare by identity as in `tyStep`).  Rows and authority
 -- terms are transparent here as in `tyStep`, so two bare rows are equal.
-export
 tyStructEq : Ty -> Ty -> Bool
 tyStructEq (TyCon { tyConName = a, tyConOrigin = oa }) (TyCon { tyConName = b, tyConOrigin = ob }) =
   sameTyConHead a oa b ob
@@ -1975,13 +1924,9 @@ headTySpineNode : Ty -> Ty
 headTySpineNode (TyApp a _) = headTySpineNode a
 headTySpineNode t = t
 
--- the head type constructor of an (unelaborated) AST type, as the IMPL-SIDE
--- dispatch key — Stage A-2 unit A-2.2 (#1111).  The result was `Option String`
--- until this unit, which threw away the `tyConOrigin` Stage A-1 put on the very
--- node this matches; `HeadKey` (`types/registry.mdk`) carries it, and its
--- doc-comment derives why `None` had to keep meaning exactly what it meant
--- before ("no head type constructor at all") rather than absorbing "a head with
--- no identity yet".
+-- The head type constructor of a written type, as the key of the impl side of dispatch.
+-- `None` means that the type has no head constructor, never that a head has no identity
+-- yet (`HeadKey`, `types/registry.mdk`).
 --
 -- `TyTuple` is the one arm with no node to read an origin off: the head it
 -- names is the synthetic `__tupleN__` tag, which the LANGUAGE provides.
@@ -1991,22 +1936,12 @@ headTySpineNode t = t
 -- keeps the impl side and the goal side agreeing on tuple heads, the invariant
 -- the `ImplUniverse` comment above already relies on.
 --
--- THE `TyFun` ARM IS #1617's FIX, and `OriginBuiltin` is the same answer by
--- the same authority as `TyTuple`'s: the arrow constructor is provided by the
--- LANGUAGE, not by a declaration.  Before it, two arrow-headed impls of one
--- interface both fell through to `None`, landed in the headless bucket, and —
--- because `goalHeadCon` answered `None` too — `ieSelectRowByMethod` selected
--- NOTHING, so the site was stamped `RNone` and the emitter fell back to arg-tag
--- dispatch over a receiver (a closure) that carries no cell tag.  See
--- `route_key.funHeadTag` for why ONE tag is enough here where tuples needed one
--- per arity.
+-- `TyFun` gets `OriginBuiltin` for the same reason.  Without a key for it, a goal at an
+-- arrow type would select no impl, and the emitter would dispatch on the tag of a closure,
+-- which has none.  `route_key.funHeadTag` says why one tag is enough.
 --
--- #1630 added no arm here, and that is the point.  A constrained head is not
--- a new KIND of head — `Eq a => Int` is an `Int` head behind a wrapper — so the
--- fix is a peel on `headTyNode`, and every arm below classifies the peeled node
--- unchanged.  If you are tempted to add a `TyConstrained` arm here, the shape
--- you want is already handled; adding one would only let this projection and
--- its name-only sibling disagree about which node they classify.
+-- A constrained head is no kind of its own (`Eq a => Int` is an `Int` head behind a
+-- wrapper): `headTyNode` peels it, for this and for its name-only sibling.
 export
 headTyconTy : Ty -> Option HeadKey
 headTyconTy t = match headTyNode t
@@ -2025,7 +1960,6 @@ mergeSubstPreferConcrete acc [] = acc
 mergeSubstPreferConcrete acc ((k, v) :: rest) =
   mergeSubstPreferConcrete (mergeOne acc k v) rest
 
-export
 mergeOne : List (String, Mono) -> String -> Mono -> List (String, Mono)
 mergeOne xs0 k v = go xs0
   where
@@ -2050,7 +1984,7 @@ preferConcrete a b = match headTyconMono a
 -- a↦Int, a↦Bool fails matchEqMono ⇒ None (no false match); a CONSISTENT non-linear
 -- head (`Get (Box Int) Int`, a↦Int twice) still matches (the live canary in
 -- test/eval_typed_fixtures/return_only_param_dispatch.mdk).  The recovered subst
--- is consumed only by key-lookup (fromAstType / paramMonoOf), so dropping the
+-- is consumed only by key-lookup (fromAstTypeE / paramMonoOf), so dropping the
 -- redundant duplicate binding is byte-identical for every previously-accepted
 -- match.
 export
@@ -2102,10 +2036,9 @@ matchStep (TyVar n) _ = MVar n
 matchStep (TyCon { tyConName = n, tyConOrigin = o }) m = match peelQual m
   -- The IMPL-HEAD-vs-GOAL match reads identity too, by the same
   -- `sameTyConHead` rule `unifyN` uses.  This is the dispatch half: `impl C a.T`
-  -- no longer matches a goal whose head is `b.T`.  It does NOT make dispatch
-  -- identity-KEYED — `ImplBuckets`/`obUniv*` are still spelling-keyed (#1274,
-  -- `dispHeadTab`); this narrows the candidates a bucket's scan accepts, which
-  -- is why the two can be landed in either order.
+  -- no longer matches a goal whose head is `b.T`.  The head
+  -- buckets stay keyed by spelling (#1274, `dispHeadTab`); this narrows the rows a
+  -- bucket's scan accepts.
   TCon n2 o2 => if sameTyConHead n o n2 o2 then MOk else MFail
   -- #1110 ANSWER-PRESERVING, and it really does fire — the twin of `tupleSpine`'s
   -- rigid arm.  A real head is uppercase-initial OR one of the four reserved
@@ -2148,33 +2081,6 @@ matchStep (TyRow _ _ _) m = match peelQual m
   TEff _ => MOk
   _ => MFail
 
--- the tyvar in [t] whose id is [id], if any (mirrors the reference's
--- find_tvar_in_mono): recovers the enclosing constraint var the body unified into
--- the recursive call's type
-export
-findTvarInMono : Mono -> Int -> Option Mono
-findTvarInMono t id = findTvarN (normalize t) id
-
-findTvarN : Mono -> Int -> Option Mono
-findTvarN (TVar cell) id = if tyvarId cell == id then Some (TVar cell) else None
-findTvarN (TCon _ _) _ = None
--- #1110: a rigid is not a unification variable, so it holds no tyvar id —
--- same `None` the shared `TCon` arm gave.
-findTvarN (TRigid _) _ = None
-findTvarN (TApp a b) id = firstTvar a b id
-findTvarN (TFun a _ b) id = firstTvar a b id
--- An effect row is reachable here as a KRow type-application argument
--- (`TApp con (TEff row)`); a value-level tyvar id is never inside an effect row
--- (its tail is an effvar, a separate namespace), so the answer is None.
-findTvarN (TEff _) _ = None
-findTvarN (TAuth _) _ = None
-findTvarN (TQual a _) id = findTvarInMono a id
-
-firstTvar : Mono -> Mono -> Int -> Option Mono
-firstTvar a b id = match findTvarInMono a id
-  Some m => Some m
-  None => findTvarInMono b id
-
 -- the head node of a left-spine `TApp`, normalizing at each level (the head may
 -- be a TVar linked to a concrete type after unification — normalize follows only
 -- the top link, so recurse through normalize).  Total (every `Mono` has a head)
@@ -2193,44 +2099,16 @@ peelQual t = match normalize t
   TQual a _ => peelQual a
   other => other
 
--- the head type constructor as the GOAL-SIDE dispatch key — Stage A-2 unit
--- A-2.2 (#1111).  The result was `Option String` until this unit, which threw
--- away the `TyConOrigin` Stage A-1 put on the `TCon` this matches; `HeadKey`
--- (`types/registry.mdk`) carries it, and its doc-comment derives why `None` had
--- to keep meaning exactly what it meant before ("no head type constructor at
--- all") rather than absorbing "a head with no identity yet".
---
--- it is not the only `Mono` HEAD PROJECTION, but it is the only `Mono` one on a dispatch
--- path: `goalHeadCon` and the three impl-existence receiver sites use it, and the
--- name-only consumers use `headTyconNameMono` below.
---
--- The pair meant HERE is the SOURCE-TYPE pair — this and `headTyconNameMono`, the
--- two `Mono` projections, which owe each other the invariant that they classify
--- the same head nodes.  It is distinct from the SIDE pair (`headTyconTy` impl /
--- `headTyconMono` goal).  Neither is a count of the projections in this file: that
--- is four, and the derivation that can actually discover a fifth is in the obituary.
---
--- this is the first site in this file that reads A `Mono.TCon` ORIGIN, which
--- is why `test/typecheck_compiler_source.sh`'s `Mono.TCon` mint ratchet carries
--- this line: its discriminator is a `_` in the origin slot, so a pattern that
--- BINDS the origin is the false positive its own remedy predicts ("a pattern
--- that legitimately BINDS the origin is the expected first false positive; list
--- it, and the list stays the audit").  Nothing is CONSTRUCTED here.
+-- The head type constructor of a type, as the key of the goal side of dispatch.  `None`
+-- means what it does for `headTyconTy`.  It classifies the same head nodes as
+-- `headTyconNameMono`, whose readers want only the name.
 export
 headTyconMono : Mono -> Option HeadKey
 headTyconMono t = match headMonoNode t
   TCon n o => Some (headKeyOfCon o n)
-  -- ANSWER-preserving, not correct — the twin of `headTyconNameMono`'s arm,
-  -- and the load-bearing one: this is the GOAL-side dispatch key (#1110,
-  -- DICT-SEMANTICS §8 I6.1).  A rigid variable has no head type constructor, so
-  -- handing its parameter name out as a bucket key is the residual violation the
-  -- split makes visible.  It reproduced today's answer byte-for-byte and is left
-  -- alone deliberately; changing it is the follow-on semantics PR.
-  --
-  -- A-2.2 does NOT give it one: `HkRigid` is the inhabitant that says "this is
-  -- not a declaration", so the widening carries the violation forward VISIBLY
-  -- instead of minting the identity §8 I6.1 forbids.  The answer is unchanged —
-  -- `headKeyName (HkRigid n) == n`, exactly the `Some n` this arm gave before.
+  -- A rigid variable has no head type constructor, and DICT-SEMANTICS §8 I6.1 forbids
+  -- keying dispatch on its name.  This arm still answers with the name, as
+  -- `headTyconNameMono`'s does, and `HkRigid` marks the answer as no declaration.
   TRigid n => Some (HkRigid n)
   -- #1617, the GOAL half of the same bite — and it MUST land with
   -- `headTyconTy`'s `TyFun` arm, never alone.  This is the projection
@@ -2257,19 +2135,10 @@ hasHeadTycon t = match headMonoNode t
 -- is `None` here by definition.  `inferApp` depends on that `None` (an arrow callee is
 -- applied, not reported as a non-function); a reader asking whether a goal is decidable
 -- or reducible asks CONSTRUCTED and calls `headTyconMono` (`allConcreteHeads`,
--- `anyConcreteHead`).  Allocates one `Some`.  The GOAL-side half of the Stage A-2 ledger
--- is what this prints, a command, never a number copied down here:
+-- `anyConcreteHead`).
 --
---   grep -nw headTyconNameMono compiler/types/typecheck.mdk \
---     | grep -vE '^[0-9]+:[[:space:]]*--' \
---     | grep -vE '^[0-9]+:headTyconNameMono'
---
--- Both filters are load-bearing, for the reason the name-only sibling above
--- gives: the unfiltered command also prints the comments and the definition.
---
--- Deliberately NOT `map headKeyName (headTyconMono t)` — see the same note on
--- the name-only sibling above for why the three duplicated arms are the cheaper of
--- the two prices.  The invariant they owe: these arms and `headTyconMono`'s must
+-- It is written out and not a projection of `headTyconMono t`, which would build a key
+-- to throw it away.  These arms and `headTyconMono`'s must
 -- classify the same NOMINAL head nodes (`TCon`, `TRigid`), so a new nominal `Mono`
 -- head constructor is owed an arm in both (both fall through `_ => None`, the wildcard
 -- hazard `AGENTS.md` names; audit them as a set).  `headTyconMono`'s `TFun` arm has no
@@ -2289,7 +2158,6 @@ export
 tupleMono : List Mono -> Mono
 tupleMono ts = tupleSpineOf (tconTupleHead (listLen ts)) ts
 
-export
 tupleSpineOf : Mono -> List Mono -> Mono
 tupleSpineOf acc [] = acc
 tupleSpineOf acc (t :: rest) = tupleSpineOf (TApp acc t) rest
@@ -2524,10 +2392,6 @@ monoClosed t = match normalize t
   TAuth _ => True
   TQual a _ => monoClosed a
 
-export
-schemeBodyOf : Scheme -> Mono
-schemeBodyOf (Forall _ _ _ _ _ body) = body
-
 -- is this argument's dispatch head a real type CONSTRUCTOR?  `headTyconMono`'s
 -- `TRigid n => Some (HkRigid n)` arm is DICT-SEMANTICS §8 I6.1's known forgery — a type
 -- PARAMETER name handed out as a dispatch key, preserved deliberately for answer
@@ -2601,8 +2465,8 @@ declaredOblArgOk isBound m = match normalize m
   TVar cell => isBound (tyvarId cell)
   _ => allList isBound (monoTyvarIds m)
 
--- S-nonlead-arg-identity (#1904): ONE predicate-argument position, rendered as a
--- PREFIX-FREE PREORDER of the normalized mono, so the key REALISES the sprint's settled
+-- ONE predicate-argument position, rendered as a
+-- PREFIX-FREE PREORDER of the normalized mono, so the key realises the
 -- notion of "same predicate" — pointwise `monoSameGiven` over the vector — rather than a
 -- weaker local one.  Every arm but the authorities' mirrors an arm of `monoSameGiven`:
 --   * `TVar` keys on the tyvar's IDENTITY, not on its mere presence.  This is the whole
@@ -2700,21 +2564,6 @@ rowKeyNaming nameOf row =
   let written = map atomText (atomsNorm atoms)
   let open = map nameOf (sort (map effvarId tails))
   lenKey "\{joinWith "," written}|\{joinWith "," open}"
-
--- test-only observation: declarations whose only callers are tests and probes.
-
-export
-exactReturnRequestOfGoal : Obligation -> Option MethodReturnRequest
-exactReturnRequestOfGoal goal = match goal.oPayload
-  GPSite _ _ (SKExactReturn _ request) => Some request
-  _ => None
-
-export
-allMethodParamsMentioned : List String -> Ty -> Bool
-allMethodParamsMentioned [] _ = True
-allMethodParamsMentioned (param :: rest) ty =
-  argMentions [param] (stripTyConstraints ty)
-    && allMethodParamsMentioned rest ty
 
 -- Impl decls paired with their `requires` (implHeadsOf drops reqs; this keeps them).
 export
@@ -2890,7 +2739,7 @@ implDeclWithReqs _ = []
 (DFunDef false "boundTyvarIds" ((PVar "boundIds") (PCons (PVar "d") (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "d")) (arm (PCon "TVar" (PVar "cell")) ((GBool (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "boundIds")))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "$sec$s")))) (EApp (EApp (EVar "boundTyvarIds") (EVar "boundIds")) (EVar "rest")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "tconBuiltin" (TyFun (TyCon "String") (TyCon "Mono")))
 (DFunDef false "tconBuiltin" ((PVar "n")) (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "OriginBuiltin")))
-(DTypeSig true "tconTupleHead" (TyFun (TyCon "Int") (TyCon "Mono")))
+(DTypeSig false "tconTupleHead" (TyFun (TyCon "Int") (TyCon "Mono")))
 (DFunDef false "tconTupleHead" ((PVar "n")) (EApp (EApp (EVar "TCon") (EApp (EVar "tupleHeadTagTc") (EVar "n"))) (EVar "OriginBuiltin")))
 (DTypeSig true "tconFrom" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "Mono"))))
 (DFunDef false "tconFrom" ((PVar "o") (PVar "n")) (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "o")))
@@ -2985,7 +2834,7 @@ implDeclWithReqs _ = []
 (DFunDef false "authRoots" ((PVar "t") (PVar "roots")) (EApp (EApp (EApp (EVar "IdMap.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EVar "roots")) (EApp (EApp (EVar "authCellsIn") (EVar "t")) (EVar "Map.empty"))))
 (DTypeSig true "substMono" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))) (TyFun (TyCon "Mono") (TyCon "Mono")))))))
 (DFunDef false "substMono" ((PVar "gctx") (PVar "subst") (PVar "esub") (PVar "asub") (PVar "t0")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EVar "optionOr") (EApp (EVar "TVar") (EVar "cell"))) (EApp (EApp (EVar "lookupAssocI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "subst")))) (arm (PAs "c" (PCon "TCon" PWild PWild)) () (EVar "c")) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "TRigid") (EVar "n"))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "TApp") (EApp (EVar "go") (EVar "a"))) (EApp (EVar "go") (EVar "b")))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EApp (EVar "TFun") (EApp (EVar "go") (EVar "a"))) (EApp (EApp (EApp (EApp (EVar "substRow") (EVar "gctx")) (EVar "esub")) (EVar "asub")) (EVar "eff"))) (EApp (EVar "go") (EVar "b")))) (arm (PCon "TEff" (PVar "r")) () (EApp (EVar "TEff") (EApp (EApp (EApp (EApp (EVar "substRow") (EVar "gctx")) (EVar "esub")) (EVar "asub")) (EVar "r")))) (arm (PCon "TQual" (PVar "inner") (PVar "q")) () (EApp (EApp (EVar "TQual") (EApp (EVar "go") (EVar "inner"))) (EApp (EApp (EVar "substAuth") (EVar "asub")) (EVar "q")))) (arm (PCon "TAuth" (PVar "q")) () (EApp (EVar "TAuth") (EApp (EApp (EVar "substAuth") (EVar "asub")) (EVar "q")))))))) (EApp (EVar "go") (EVar "t0"))))
-(DTypeSig true "stripEff" (TyFun (TyCon "Ty") (TyCon "Ty")))
+(DTypeSig false "stripEff" (TyFun (TyCon "Ty") (TyCon "Ty")))
 (DFunDef false "stripEff" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EVar "t"))
 (DFunDef false "stripEff" ((PVar "t")) (EVar "t"))
 (DTypeSig true "tyVarNames" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3063,8 +2912,6 @@ implDeclWithReqs _ = []
 (DFunDef false "monoHasPackedArrow" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "b")) (EApp (EVar "monoHasPackedArrow") (EVar "a")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "a")) (EApp (EVar "monoHasPackedArrow") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig false "monoHasArrow" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasArrow" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "a")) (EApp (EVar "monoHasArrow") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
-(DTypeSig true "monoIsTyvarId" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "monoIsTyvarId" ((PVar "m") (PVar "id")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "id"))) (arm PWild () (EVar "False"))))
 (DTypeSig true "matchCol0Type" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "TabKey"))))
 (DFunDef false "matchCol0Type" ((PVar "ty")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "headTyconNameMono") (EVar "ty"))) (ELam ((PVar "n")) (EMatch (EApp (EVar "headTyconMono") (EVar "ty")) (arm (PCon "Some" (PCon "HkDecl" (PVar "k"))) () (EApp (EVar "Some") (EVar "k"))) (arm (PCon "Some" (PCon "HkRigid" PWild)) () (EApp (EVar "Some") (EApp (EApp (EVar "TkBare") (EVar "NsType")) (EVar "n")))) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EApp (EVar "TkBare") (EVar "NsType")) (EVar "n"))))))))
 (DTypeSig true "nthTy" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Ty")))))
@@ -3095,7 +2942,7 @@ implDeclWithReqs _ = []
 (DFunDef false "monoArgUnboundIds" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoArgUnboundIds") (EVar "b")))) (arm PWild () (EListLit))))
 (DTypeSig true "groupArgUnboundIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "groupArgUnboundIds" ((PVar "members")) (EApp (EApp (EVar "idsInEveryMember") (EVar "members")) (EApp (EApp (EVar "flatMap") (EVar "monoArgUnboundIds")) (EVar "members"))))
-(DTypeSig true "idsInEveryMember" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DTypeSig false "idsInEveryMember" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "idsInEveryMember" ((POr (PList) (PList PWild)) (PVar "ids")) (EVar "ids"))
 (DFunDef false "idsInEveryMember" ((PVar "members") (PVar "ids")) (EApp (EApp (EApp (EVar "fold") (EVar "keepIdsIn")) (EApp (EVar "dedupI") (EVar "ids"))) (EVar "members")))
 (DTypeSig false "keepIdsIn" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
@@ -3115,9 +2962,6 @@ implDeclWithReqs _ = []
 (DFunDef false "patVarsTc" () (EVar "patBoundNames"))
 (DTypeSig true "patVarsListTc" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patVarsListTc" ((PVar "ps")) (EApp (EApp (EVar "flatMap") (EVar "patVarsTc")) (EVar "ps")))
-(DTypeSig true "nthMono" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Mono")))))
-(DFunDef false "nthMono" (PWild (PList)) (EVar "None"))
-(DFunDef false "nthMono" ((PVar "k") (PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "x")) (EApp (EApp (EVar "nthMono") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig true "cohOverlap" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "cohOverlap" ((PVar "xs") (PVar "ys")) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys"))) (EApp (EApp (EVar "cohOverlapGo") (EApp (EVar "Ref") (EListLit))) (EApp (EApp (EVar "zipL") (EVar "xs")) (EVar "ys"))) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "cohCommonInstance" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))
@@ -3215,7 +3059,7 @@ implDeclWithReqs _ = []
 (DFunDef false "tyHeadEqV" ((PVar "a") (PVar "b")) (EBinOp "&&" (EApp (EApp (EVar "tySubsumesV") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "tySubsumesV") (EVar "b")) (EVar "a"))))
 (DTypeSig true "tyStrictlyMoreSpecificV" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Bool"))))
 (DFunDef false "tyStrictlyMoreSpecificV" ((PVar "a") (PVar "b")) (EBinOp "&&" (EApp (EApp (EVar "tySubsumesV") (EVar "b")) (EVar "a")) (EApp (EVar "not") (EApp (EApp (EVar "tySubsumesV") (EVar "a")) (EVar "b")))))
-(DTypeSig true "tyStep" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyApp (TyApp (TyApp (TyCon "MStep") (TyCon "String")) (TyCon "Ty")) (TyCon "Ty")))))
+(DTypeSig false "tyStep" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyApp (TyApp (TyApp (TyCon "MStep") (TyCon "String")) (TyCon "Ty")) (TyCon "Ty")))))
 (DFunDef false "tyStep" ((PCon "TyVar" (PVar "gn")) PWild) (EApp (EVar "MVar") (EVar "gn")))
 (DFunDef false "tyStep" ((PRec "TyCon" ((rf "tyConName" (PVar "a")) (rf "tyConOrigin" (PVar "oa"))) false) (PRec "TyCon" ((rf "tyConName" (PVar "b")) (rf "tyConOrigin" (PVar "ob"))) false)) (EIf (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "a")) (EVar "oa")) (EVar "b")) (EVar "ob")) (EVar "MOk") (EVar "MFail")))
 (DFunDef false "tyStep" ((PRec "TyCon" ((rf "tyConName" PWild)) false) PWild) (EVar "MFail"))
@@ -3231,13 +3075,13 @@ implDeclWithReqs _ = []
 (DFunDef false "tyStep" ((PCon "TyAuth" PWild PWild) PWild) (EVar "MOk"))
 (DFunDef false "tyStep" ((PCon "TyNamed" PWild (PVar "t1") PWild) (PVar "s")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t1") (EApp (EVar "stripTyWrap") (EVar "s"))))))
 (DFunDef false "tyStep" ((PCon "TyQual" (PVar "t1") PWild PWild) (PVar "s")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t1") (EApp (EVar "stripTyWrap") (EVar "s"))))))
-(DTypeSig true "stripTyWrap" (TyFun (TyCon "Ty") (TyCon "Ty")))
+(DTypeSig false "stripTyWrap" (TyFun (TyCon "Ty") (TyCon "Ty")))
 (DFunDef false "stripTyWrap" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "stripTyWrap") (EVar "t")))
 (DFunDef false "stripTyWrap" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "stripTyWrap") (EVar "t")))
 (DFunDef false "stripTyWrap" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "stripTyWrap") (EVar "t")))
 (DFunDef false "stripTyWrap" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "stripTyWrap") (EVar "t")))
 (DFunDef false "stripTyWrap" ((PVar "t")) (EVar "t"))
-(DTypeSig true "tyStructEq" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Bool"))))
+(DTypeSig false "tyStructEq" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "tyStructEq" ((PRec "TyCon" ((rf "tyConName" (PVar "a")) (rf "tyConOrigin" (PVar "oa"))) false) (PRec "TyCon" ((rf "tyConName" (PVar "b")) (rf "tyConOrigin" (PVar "ob"))) false)) (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "a")) (EVar "oa")) (EVar "b")) (EVar "ob")))
 (DFunDef false "tyStructEq" ((PCon "TyVar" (PVar "a")) (PCon "TyVar" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
 (DFunDef false "tyStructEq" ((PCon "TyApp" (PVar "f1") (PVar "a1")) (PCon "TyApp" (PVar "f2") (PVar "a2"))) (EBinOp "&&" (EApp (EApp (EVar "tyStructEq") (EVar "f1")) (EVar "f2")) (EApp (EApp (EVar "tyStructEq") (EVar "a1")) (EVar "a2"))))
@@ -3267,7 +3111,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "mergeSubstPreferConcrete" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))
 (DFunDef false "mergeSubstPreferConcrete" ((PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "mergeSubstPreferConcrete" ((PVar "acc") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EApp (EApp (EVar "mergeSubstPreferConcrete") (EApp (EApp (EApp (EVar "mergeOne") (EVar "acc")) (EVar "k")) (EVar "v"))) (EVar "rest")))
-(DTypeSig true "mergeOne" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
+(DTypeSig false "mergeOne" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
 (DFunDef false "mergeOne" ((PVar "xs0") (PVar "k") (PVar "v")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit (ETuple (EVar "k") (EVar "v")))) (clause ((PCons (PTuple (PVar "k2") (PVar "v2")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k2") (EVar "k")) (EBinOp "::" (ETuple (EVar "k2") (EApp (EApp (EVar "preferConcrete") (EVar "v2")) (EVar "v"))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k2") (EVar "v2")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "preferConcrete" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "preferConcrete" ((PVar "a") (PVar "b")) (EMatch (EApp (EVar "headTyconMono") (EVar "a")) (arm (PCon "Some" PWild) () (EVar "a")) (arm (PCon "None") () (EVar "b"))))
@@ -3289,19 +3133,6 @@ implDeclWithReqs _ = []
 (DFunDef false "matchStep" ((PCon "TyQual" (PVar "t") PWild PWild) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EApp (EVar "peelQual") (EVar "m"))))))
 (DFunDef false "matchStep" ((PCon "TyAuth" PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TAuth" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
 (DFunDef false "matchStep" ((PCon "TyRow" PWild PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TEff" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
-(DTypeSig true "findTvarInMono" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono")))))
-(DFunDef false "findTvarInMono" ((PVar "t") (PVar "id")) (EApp (EApp (EVar "findTvarN") (EApp (EVar "normalize") (EVar "t"))) (EVar "id")))
-(DTypeSig false "findTvarN" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono")))))
-(DFunDef false "findTvarN" ((PCon "TVar" (PVar "cell")) (PVar "id")) (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "id")) (EApp (EVar "Some") (EApp (EVar "TVar") (EVar "cell"))) (EVar "None")))
-(DFunDef false "findTvarN" ((PCon "TCon" PWild PWild) PWild) (EVar "None"))
-(DFunDef false "findTvarN" ((PCon "TRigid" PWild) PWild) (EVar "None"))
-(DFunDef false "findTvarN" ((PCon "TApp" (PVar "a") (PVar "b")) (PVar "id")) (EApp (EApp (EApp (EVar "firstTvar") (EVar "a")) (EVar "b")) (EVar "id")))
-(DFunDef false "findTvarN" ((PCon "TFun" (PVar "a") PWild (PVar "b")) (PVar "id")) (EApp (EApp (EApp (EVar "firstTvar") (EVar "a")) (EVar "b")) (EVar "id")))
-(DFunDef false "findTvarN" ((PCon "TEff" PWild) PWild) (EVar "None"))
-(DFunDef false "findTvarN" ((PCon "TAuth" PWild) PWild) (EVar "None"))
-(DFunDef false "findTvarN" ((PCon "TQual" (PVar "a") PWild) (PVar "id")) (EApp (EApp (EVar "findTvarInMono") (EVar "a")) (EVar "id")))
-(DTypeSig false "firstTvar" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono"))))))
-(DFunDef false "firstTvar" ((PVar "a") (PVar "b") (PVar "id")) (EMatch (EApp (EApp (EVar "findTvarInMono") (EVar "a")) (EVar "id")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (PCon "None") () (EApp (EApp (EVar "findTvarInMono") (EVar "b")) (EVar "id")))))
 (DTypeSig true "headMonoNode" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "headMonoNode" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "headMonoNode") (EVar "a"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "headMonoNode") (EVar "a"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "peelQual" (TyFun (TyCon "Mono") (TyCon "Mono")))
@@ -3314,7 +3145,7 @@ implDeclWithReqs _ = []
 (DFunDef false "headTyconNameMono" ((PVar "t")) (EMatch (EApp (EVar "headMonoNode") (EVar "t")) (arm (PCon "TCon" (PVar "n") PWild) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "tupleMono" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono")))
 (DFunDef false "tupleMono" ((PVar "ts")) (EApp (EApp (EVar "tupleSpineOf") (EApp (EVar "tconTupleHead") (EApp (EVar "listLen") (EVar "ts")))) (EVar "ts")))
-(DTypeSig true "tupleSpineOf" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono"))))
+(DTypeSig false "tupleSpineOf" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono"))))
 (DFunDef false "tupleSpineOf" ((PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "tupleSpineOf" ((PVar "acc") (PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EVar "tupleSpineOf") (EApp (EApp (EVar "TApp") (EVar "acc")) (EVar "t"))) (EVar "rest")))
 (DTypeSig true "cohApply" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyCon "Mono") (TyCon "Mono"))))
@@ -3375,8 +3206,6 @@ implDeclWithReqs _ = []
 (DFunDef false "monoVectorClosed" ((PVar "args")) (EApp (EApp (EVar "allList") (EVar "monoClosed")) (EVar "args")))
 (DTypeSig true "monoClosed" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoClosed" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" PWild) () (EVar "False")) (arm (PCon "TRigid" PWild) () (EVar "False")) (arm (PCon "TCon" PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "&&" (EApp (EVar "monoClosed") (EVar "a")) (EApp (EVar "monoClosed") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "&&" (EApp (EVar "monoClosed") (EVar "a")) (EApp (EVar "monoClosed") (EVar "b")))) (arm (PCon "TEff" PWild) () (EVar "True")) (arm (PCon "TAuth" PWild) () (EVar "True")) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "monoClosed") (EVar "a")))))
-(DTypeSig true "schemeBodyOf" (TyFun (TyCon "Scheme") (TyCon "Mono")))
-(DFunDef false "schemeBodyOf" ((PCon "Forall" PWild PWild PWild PWild PWild (PVar "body"))) (EVar "body"))
 (DTypeSig true "monoHeadIsDecl" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHeadIsDecl" ((PVar "m")) (EMatch (EApp (EVar "headTyconMono") (EVar "m")) (arm (PCon "Some" (PCon "HkRigid" PWild)) () (EVar "False")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "anyConcreteHead" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))
@@ -3407,11 +3236,6 @@ implDeclWithReqs _ = []
 (DFunDef false "authorityKeyNaming" ((PVar "nameOf") (PVar "q")) (EApp (EVar "lenKey") (EApp (EApp (EVar "renderAuthorityWith") (ELam ((PVar "cell")) (EBinOp "++" (EBinOp "++" (ELit (LString "#")) (EApp (EVar "$core.display") (EApp (EVar "nameOf") (EApp (EVar "authvarId") (EVar "cell"))))) (ELit (LString ""))))) (EVar "q"))))
 (DTypeSig false "rowKeyNaming" (TyFun (TyFun (TyCon "Int") (TyCon "String")) (TyFun (TyCon "EffRow") (TyCon "String"))))
 (DFunDef false "rowKeyNaming" ((PVar "nameOf") (PVar "row")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoLet false true (PVar "atomText") (ELam ((PVar "atom")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "atomKey") (EVar "atom"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "authorityKeyNaming") (EVar "nameOf")) (EApp (EVar "atomAuth") (EVar "atom"))))) (ELit (LString ""))))) (DoLet false false (PVar "written") (EApp (EApp (EVar "map") (EVar "atomText")) (EApp (EVar "atomsNorm") (EVar "atoms")))) (DoLet false false (PVar "open") (EApp (EApp (EVar "map") (EVar "nameOf")) (EApp (EVar "sort") (EApp (EApp (EVar "map") (EVar "effvarId")) (EVar "tails"))))) (DoExpr (EApp (EVar "lenKey") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "written")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "open")))) (ELit (LString "")))))))
-(DTypeSig true "exactReturnRequestOfGoal" (TyFun (TyCon "Obligation") (TyApp (TyCon "Option") (TyCon "MethodReturnRequest"))))
-(DFunDef false "exactReturnRequestOfGoal" ((PVar "goal")) (EMatch (EFieldAccess (EVar "goal") "oPayload") (arm (PCon "GPSite" PWild PWild (PCon "SKExactReturn" PWild (PVar "request"))) () (EApp (EVar "Some") (EVar "request"))) (arm PWild () (EVar "None"))))
-(DTypeSig true "allMethodParamsMentioned" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyCon "Bool"))))
-(DFunDef false "allMethodParamsMentioned" ((PList) PWild) (EVar "True"))
-(DFunDef false "allMethodParamsMentioned" ((PCons (PVar "param") (PVar "rest")) (PVar "ty")) (EBinOp "&&" (EApp (EApp (EVar "argMentions") (EListLit (EVar "param"))) (EApp (EVar "stripTyConstraints") (EVar "ty"))) (EApp (EApp (EVar "allMethodParamsMentioned") (EVar "rest")) (EVar "ty"))))
 (DTypeSig true "implDeclsWithReqs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))
 (DFunDef false "implDeclsWithReqs" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "implDeclWithReqs")) (EVar "prog")))
 (DTypeSig false "implDeclWithReqs" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))
@@ -3582,7 +3406,7 @@ implDeclWithReqs _ = []
 (DFunDef false "boundTyvarIds" ((PVar "boundIds") (PCons (PVar "d") (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "d")) (arm (PCon "TVar" (PVar "cell")) ((GBool (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "boundIds")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "$sec$s")))) (EApp (EApp (EVar "boundTyvarIds") (EVar "boundIds")) (EVar "rest")))) (arm PWild () (EVar "None"))))
 (DTypeSig true "tconBuiltin" (TyFun (TyCon "String") (TyCon "Mono")))
 (DFunDef false "tconBuiltin" ((PVar "n")) (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "OriginBuiltin")))
-(DTypeSig true "tconTupleHead" (TyFun (TyCon "Int") (TyCon "Mono")))
+(DTypeSig false "tconTupleHead" (TyFun (TyCon "Int") (TyCon "Mono")))
 (DFunDef false "tconTupleHead" ((PVar "n")) (EApp (EApp (EVar "TCon") (EApp (EVar "tupleHeadTagTc") (EVar "n"))) (EVar "OriginBuiltin")))
 (DTypeSig true "tconFrom" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "Mono"))))
 (DFunDef false "tconFrom" ((PVar "o") (PVar "n")) (EApp (EApp (EVar "TCon") (EVar "n")) (EVar "o")))
@@ -3677,7 +3501,7 @@ implDeclWithReqs _ = []
 (DFunDef false "authRoots" ((PVar "t") (PVar "roots")) (EApp (EApp (EApp (EVar "IdMap.foldWithKey") (ELam ((PVar "acc") (PVar "id") PWild) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "id")) (ELit LUnit)) (EVar "acc")))) (EVar "roots")) (EApp (EApp (EVar "authCellsIn") (EVar "t")) (EVar "Map.empty"))))
 (DTypeSig true "substMono" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))) (TyFun (TyCon "Mono") (TyCon "Mono")))))))
 (DFunDef false "substMono" ((PVar "gctx") (PVar "subst") (PVar "esub") (PVar "asub") (PVar "t0")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EVar "optionOr") (EApp (EVar "TVar") (EVar "cell"))) (EApp (EApp (EVar "lookupAssocI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "subst")))) (arm (PAs "c" (PCon "TCon" PWild PWild)) () (EVar "c")) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "TRigid") (EVar "n"))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "TApp") (EApp (EVar "go") (EVar "a"))) (EApp (EVar "go") (EVar "b")))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EApp (EVar "TFun") (EApp (EVar "go") (EVar "a"))) (EApp (EApp (EApp (EApp (EVar "substRow") (EVar "gctx")) (EVar "esub")) (EVar "asub")) (EVar "eff"))) (EApp (EVar "go") (EVar "b")))) (arm (PCon "TEff" (PVar "r")) () (EApp (EVar "TEff") (EApp (EApp (EApp (EApp (EVar "substRow") (EVar "gctx")) (EVar "esub")) (EVar "asub")) (EVar "r")))) (arm (PCon "TQual" (PVar "inner") (PVar "q")) () (EApp (EApp (EVar "TQual") (EApp (EVar "go") (EVar "inner"))) (EApp (EApp (EVar "substAuth") (EVar "asub")) (EVar "q")))) (arm (PCon "TAuth" (PVar "q")) () (EApp (EVar "TAuth") (EApp (EApp (EVar "substAuth") (EVar "asub")) (EVar "q")))))))) (EApp (EVar "go") (EVar "t0"))))
-(DTypeSig true "stripEff" (TyFun (TyCon "Ty") (TyCon "Ty")))
+(DTypeSig false "stripEff" (TyFun (TyCon "Ty") (TyCon "Ty")))
 (DFunDef false "stripEff" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EVar "t"))
 (DFunDef false "stripEff" ((PVar "t")) (EVar "t"))
 (DTypeSig true "tyVarNames" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3755,8 +3579,6 @@ implDeclWithReqs _ = []
 (DFunDef false "monoHasPackedArrow" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "b")) (EApp (EVar "monoHasPackedArrow") (EVar "a")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "a")) (EApp (EVar "monoHasPackedArrow") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig false "monoHasArrow" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasArrow" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "a")) (EApp (EVar "monoHasArrow") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
-(DTypeSig true "monoIsTyvarId" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "monoIsTyvarId" ((PVar "m") (PVar "id")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "id"))) (arm PWild () (EVar "False"))))
 (DTypeSig true "matchCol0Type" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "TabKey"))))
 (DFunDef false "matchCol0Type" ((PVar "ty")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "headTyconNameMono") (EVar "ty"))) (ELam ((PVar "n")) (EMatch (EApp (EVar "headTyconMono") (EVar "ty")) (arm (PCon "Some" (PCon "HkDecl" (PVar "k"))) () (EApp (EVar "Some") (EVar "k"))) (arm (PCon "Some" (PCon "HkRigid" PWild)) () (EApp (EVar "Some") (EApp (EApp (EVar "TkBare") (EVar "NsType")) (EVar "n")))) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EApp (EVar "TkBare") (EVar "NsType")) (EVar "n"))))))))
 (DTypeSig true "nthTy" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Ty")))))
@@ -3787,7 +3609,7 @@ implDeclWithReqs _ = []
 (DFunDef false "monoArgUnboundIds" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "++" (EApp (EVar "monoUnboundIds") (EVar "a")) (EApp (EVar "monoArgUnboundIds") (EVar "b")))) (arm PWild () (EListLit))))
 (DTypeSig true "groupArgUnboundIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "groupArgUnboundIds" ((PVar "members")) (EApp (EApp (EVar "idsInEveryMember") (EVar "members")) (EApp (EApp (EDictApp "flatMap") (EVar "monoArgUnboundIds")) (EVar "members"))))
-(DTypeSig true "idsInEveryMember" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
+(DTypeSig false "idsInEveryMember" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "idsInEveryMember" ((POr (PList) (PList PWild)) (PVar "ids")) (EVar "ids"))
 (DFunDef false "idsInEveryMember" ((PVar "members") (PVar "ids")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "keepIdsIn")) (EApp (EVar "dedupI") (EVar "ids"))) (EVar "members")))
 (DTypeSig false "keepIdsIn" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
@@ -3807,9 +3629,6 @@ implDeclWithReqs _ = []
 (DFunDef false "patVarsTc" () (EVar "patBoundNames"))
 (DTypeSig true "patVarsListTc" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patVarsListTc" ((PVar "ps")) (EApp (EApp (EDictApp "flatMap") (EVar "patVarsTc")) (EVar "ps")))
-(DTypeSig true "nthMono" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Mono")))))
-(DFunDef false "nthMono" (PWild (PList)) (EVar "None"))
-(DFunDef false "nthMono" ((PVar "k") (PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "x")) (EApp (EApp (EVar "nthMono") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig true "cohOverlap" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "cohOverlap" ((PVar "xs") (PVar "ys")) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "xs")) (EApp (EVar "listLen") (EVar "ys"))) (EApp (EApp (EVar "cohOverlapGo") (EApp (EVar "Ref") (EListLit))) (EApp (EApp (EVar "zipL") (EVar "xs")) (EVar "ys"))) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "cohCommonInstance" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))
@@ -3907,7 +3726,7 @@ implDeclWithReqs _ = []
 (DFunDef false "tyHeadEqV" ((PVar "a") (PVar "b")) (EBinOp "&&" (EApp (EApp (EVar "tySubsumesV") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "tySubsumesV") (EVar "b")) (EVar "a"))))
 (DTypeSig true "tyStrictlyMoreSpecificV" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Bool"))))
 (DFunDef false "tyStrictlyMoreSpecificV" ((PVar "a") (PVar "b")) (EBinOp "&&" (EApp (EApp (EVar "tySubsumesV") (EVar "b")) (EVar "a")) (EApp (EVar "not") (EApp (EApp (EVar "tySubsumesV") (EVar "a")) (EVar "b")))))
-(DTypeSig true "tyStep" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyApp (TyApp (TyApp (TyCon "MStep") (TyCon "String")) (TyCon "Ty")) (TyCon "Ty")))))
+(DTypeSig false "tyStep" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyApp (TyApp (TyApp (TyCon "MStep") (TyCon "String")) (TyCon "Ty")) (TyCon "Ty")))))
 (DFunDef false "tyStep" ((PCon "TyVar" (PVar "gn")) PWild) (EApp (EVar "MVar") (EVar "gn")))
 (DFunDef false "tyStep" ((PRec "TyCon" ((rf "tyConName" (PVar "a")) (rf "tyConOrigin" (PVar "oa"))) false) (PRec "TyCon" ((rf "tyConName" (PVar "b")) (rf "tyConOrigin" (PVar "ob"))) false)) (EIf (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "a")) (EVar "oa")) (EVar "b")) (EVar "ob")) (EVar "MOk") (EVar "MFail")))
 (DFunDef false "tyStep" ((PRec "TyCon" ((rf "tyConName" PWild)) false) PWild) (EVar "MFail"))
@@ -3923,13 +3742,13 @@ implDeclWithReqs _ = []
 (DFunDef false "tyStep" ((PCon "TyAuth" PWild PWild) PWild) (EVar "MOk"))
 (DFunDef false "tyStep" ((PCon "TyNamed" PWild (PVar "t1") PWild) (PVar "s")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t1") (EApp (EVar "stripTyWrap") (EVar "s"))))))
 (DFunDef false "tyStep" ((PCon "TyQual" (PVar "t1") PWild PWild) (PVar "s")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t1") (EApp (EVar "stripTyWrap") (EVar "s"))))))
-(DTypeSig true "stripTyWrap" (TyFun (TyCon "Ty") (TyCon "Ty")))
+(DTypeSig false "stripTyWrap" (TyFun (TyCon "Ty") (TyCon "Ty")))
 (DFunDef false "stripTyWrap" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "stripTyWrap") (EVar "t")))
 (DFunDef false "stripTyWrap" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "stripTyWrap") (EVar "t")))
 (DFunDef false "stripTyWrap" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "stripTyWrap") (EVar "t")))
 (DFunDef false "stripTyWrap" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "stripTyWrap") (EVar "t")))
 (DFunDef false "stripTyWrap" ((PVar "t")) (EVar "t"))
-(DTypeSig true "tyStructEq" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Bool"))))
+(DTypeSig false "tyStructEq" (TyFun (TyCon "Ty") (TyFun (TyCon "Ty") (TyCon "Bool"))))
 (DFunDef false "tyStructEq" ((PRec "TyCon" ((rf "tyConName" (PVar "a")) (rf "tyConOrigin" (PVar "oa"))) false) (PRec "TyCon" ((rf "tyConName" (PVar "b")) (rf "tyConOrigin" (PVar "ob"))) false)) (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EVar "a")) (EVar "oa")) (EVar "b")) (EVar "ob")))
 (DFunDef false "tyStructEq" ((PCon "TyVar" (PVar "a")) (PCon "TyVar" (PVar "b"))) (EBinOp "==" (EVar "a") (EVar "b")))
 (DFunDef false "tyStructEq" ((PCon "TyApp" (PVar "f1") (PVar "a1")) (PCon "TyApp" (PVar "f2") (PVar "a2"))) (EBinOp "&&" (EApp (EApp (EVar "tyStructEq") (EVar "f1")) (EVar "f2")) (EApp (EApp (EVar "tyStructEq") (EVar "a1")) (EVar "a2"))))
@@ -3959,7 +3778,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "mergeSubstPreferConcrete" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))
 (DFunDef false "mergeSubstPreferConcrete" ((PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "mergeSubstPreferConcrete" ((PVar "acc") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EApp (EApp (EVar "mergeSubstPreferConcrete") (EApp (EApp (EApp (EVar "mergeOne") (EVar "acc")) (EVar "k")) (EVar "v"))) (EVar "rest")))
-(DTypeSig true "mergeOne" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
+(DTypeSig false "mergeOne" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
 (DFunDef false "mergeOne" ((PVar "xs0") (PVar "k") (PVar "v")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit (ETuple (EVar "k") (EVar "v")))) (clause ((PCons (PTuple (PVar "k2") (PVar "v2")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k2") (EVar "k")) (EBinOp "::" (ETuple (EVar "k2") (EApp (EApp (EVar "preferConcrete") (EVar "v2")) (EVar "v"))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k2") (EVar "v2")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "preferConcrete" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "preferConcrete" ((PVar "a") (PVar "b")) (EMatch (EApp (EVar "headTyconMono") (EVar "a")) (arm (PCon "Some" PWild) () (EVar "a")) (arm (PCon "None") () (EVar "b"))))
@@ -3981,19 +3800,6 @@ implDeclWithReqs _ = []
 (DFunDef false "matchStep" ((PCon "TyQual" (PVar "t") PWild PWild) (PVar "m")) (EApp (EVar "MKids") (EListLit (ETuple (EVar "t") (EApp (EVar "peelQual") (EVar "m"))))))
 (DFunDef false "matchStep" ((PCon "TyAuth" PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TAuth" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
 (DFunDef false "matchStep" ((PCon "TyRow" PWild PWild PWild) (PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TEff" PWild) () (EVar "MOk")) (arm PWild () (EVar "MFail"))))
-(DTypeSig true "findTvarInMono" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono")))))
-(DFunDef false "findTvarInMono" ((PVar "t") (PVar "id")) (EApp (EApp (EVar "findTvarN") (EApp (EVar "normalize") (EVar "t"))) (EVar "id")))
-(DTypeSig false "findTvarN" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono")))))
-(DFunDef false "findTvarN" ((PCon "TVar" (PVar "cell")) (PVar "id")) (EIf (EBinOp "==" (EApp (EVar "tyvarId") (EVar "cell")) (EVar "id")) (EApp (EVar "Some") (EApp (EVar "TVar") (EVar "cell"))) (EVar "None")))
-(DFunDef false "findTvarN" ((PCon "TCon" PWild PWild) PWild) (EVar "None"))
-(DFunDef false "findTvarN" ((PCon "TRigid" PWild) PWild) (EVar "None"))
-(DFunDef false "findTvarN" ((PCon "TApp" (PVar "a") (PVar "b")) (PVar "id")) (EApp (EApp (EApp (EVar "firstTvar") (EVar "a")) (EVar "b")) (EVar "id")))
-(DFunDef false "findTvarN" ((PCon "TFun" (PVar "a") PWild (PVar "b")) (PVar "id")) (EApp (EApp (EApp (EVar "firstTvar") (EVar "a")) (EVar "b")) (EVar "id")))
-(DFunDef false "findTvarN" ((PCon "TEff" PWild) PWild) (EVar "None"))
-(DFunDef false "findTvarN" ((PCon "TAuth" PWild) PWild) (EVar "None"))
-(DFunDef false "findTvarN" ((PCon "TQual" (PVar "a") PWild) (PVar "id")) (EApp (EApp (EVar "findTvarInMono") (EVar "a")) (EVar "id")))
-(DTypeSig false "firstTvar" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Mono"))))))
-(DFunDef false "firstTvar" ((PVar "a") (PVar "b") (PVar "id")) (EMatch (EApp (EApp (EVar "findTvarInMono") (EVar "a")) (EVar "id")) (arm (PCon "Some" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (PCon "None") () (EApp (EApp (EVar "findTvarInMono") (EVar "b")) (EVar "id")))))
 (DTypeSig true "headMonoNode" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "headMonoNode" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "headMonoNode") (EVar "a"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "headMonoNode") (EVar "a"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "peelQual" (TyFun (TyCon "Mono") (TyCon "Mono")))
@@ -4006,7 +3812,7 @@ implDeclWithReqs _ = []
 (DFunDef false "headTyconNameMono" ((PVar "t")) (EMatch (EApp (EVar "headMonoNode") (EVar "t")) (arm (PCon "TCon" (PVar "n") PWild) () (EApp (EVar "Some") (EVar "n"))) (arm (PCon "TRigid" (PVar "n")) () (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "tupleMono" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono")))
 (DFunDef false "tupleMono" ((PVar "ts")) (EApp (EApp (EVar "tupleSpineOf") (EApp (EVar "tconTupleHead") (EApp (EVar "listLen") (EVar "ts")))) (EVar "ts")))
-(DTypeSig true "tupleSpineOf" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono"))))
+(DTypeSig false "tupleSpineOf" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono"))))
 (DFunDef false "tupleSpineOf" ((PVar "acc") (PList)) (EVar "acc"))
 (DFunDef false "tupleSpineOf" ((PVar "acc") (PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EVar "tupleSpineOf") (EApp (EApp (EVar "TApp") (EVar "acc")) (EVar "t"))) (EVar "rest")))
 (DTypeSig true "cohApply" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyCon "Mono") (TyCon "Mono"))))
@@ -4067,8 +3873,6 @@ implDeclWithReqs _ = []
 (DFunDef false "monoVectorClosed" ((PVar "args")) (EApp (EApp (EVar "allList") (EVar "monoClosed")) (EVar "args")))
 (DTypeSig true "monoClosed" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoClosed" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" PWild) () (EVar "False")) (arm (PCon "TRigid" PWild) () (EVar "False")) (arm (PCon "TCon" PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "&&" (EApp (EVar "monoClosed") (EVar "a")) (EApp (EVar "monoClosed") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "&&" (EApp (EVar "monoClosed") (EVar "a")) (EApp (EVar "monoClosed") (EVar "b")))) (arm (PCon "TEff" PWild) () (EVar "True")) (arm (PCon "TAuth" PWild) () (EVar "True")) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "monoClosed") (EVar "a")))))
-(DTypeSig true "schemeBodyOf" (TyFun (TyCon "Scheme") (TyCon "Mono")))
-(DFunDef false "schemeBodyOf" ((PCon "Forall" PWild PWild PWild PWild PWild (PVar "body"))) (EVar "body"))
 (DTypeSig true "monoHeadIsDecl" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHeadIsDecl" ((PVar "m")) (EMatch (EApp (EVar "headTyconMono") (EVar "m")) (arm (PCon "Some" (PCon "HkRigid" PWild)) () (EVar "False")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "anyConcreteHead" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))
@@ -4099,11 +3903,6 @@ implDeclWithReqs _ = []
 (DFunDef false "authorityKeyNaming" ((PVar "nameOf") (PVar "q")) (EApp (EVar "lenKey") (EApp (EApp (EVar "renderAuthorityWith") (ELam ((PVar "cell")) (EBinOp "++" (EBinOp "++" (ELit (LString "#")) (EApp (EVar "$core.display") (EApp (EVar "nameOf") (EApp (EVar "authvarId") (EVar "cell"))))) (ELit (LString ""))))) (EVar "q"))))
 (DTypeSig false "rowKeyNaming" (TyFun (TyFun (TyCon "Int") (TyCon "String")) (TyFun (TyCon "EffRow") (TyCon "String"))))
 (DFunDef false "rowKeyNaming" ((PVar "nameOf") (PVar "row")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoLet false true (PVar "atomText") (ELam ((PVar "atom")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "atomKey") (EVar "atom"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "authorityKeyNaming") (EVar "nameOf")) (EApp (EVar "atomAuth") (EVar "atom"))))) (ELit (LString ""))))) (DoLet false false (PVar "written") (EApp (EApp (EMethodRef "map") (EVar "atomText")) (EApp (EVar "atomsNorm") (EVar "atoms")))) (DoLet false false (PVar "open") (EApp (EApp (EMethodRef "map") (EVar "nameOf")) (EApp (EVar "sort") (EApp (EApp (EMethodRef "map") (EVar "effvarId")) (EVar "tails"))))) (DoExpr (EApp (EVar "lenKey") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "written")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "open")))) (ELit (LString "")))))))
-(DTypeSig true "exactReturnRequestOfGoal" (TyFun (TyCon "Obligation") (TyApp (TyCon "Option") (TyCon "MethodReturnRequest"))))
-(DFunDef false "exactReturnRequestOfGoal" ((PVar "goal")) (EMatch (EFieldAccess (EVar "goal") "oPayload") (arm (PCon "GPSite" PWild PWild (PCon "SKExactReturn" PWild (PVar "request"))) () (EApp (EVar "Some") (EVar "request"))) (arm PWild () (EVar "None"))))
-(DTypeSig true "allMethodParamsMentioned" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyCon "Bool"))))
-(DFunDef false "allMethodParamsMentioned" ((PList) PWild) (EVar "True"))
-(DFunDef false "allMethodParamsMentioned" ((PCons (PVar "param") (PVar "rest")) (PVar "ty")) (EBinOp "&&" (EApp (EApp (EVar "argMentions") (EListLit (EVar "param"))) (EApp (EVar "stripTyConstraints") (EVar "ty"))) (EApp (EApp (EVar "allMethodParamsMentioned") (EVar "rest")) (EVar "ty"))))
 (DTypeSig true "implDeclsWithReqs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))
 (DFunDef false "implDeclsWithReqs" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "implDeclWithReqs")) (EVar "prog")))
 (DTypeSig false "implDeclWithReqs" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=2208
+source_lines=2174
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doc.mdk — the native `medaka doc` documentation extractor.
@@ -64,7 +64,7 @@ import frontend.ast.{
 import support.foreign_names.{exportAliases, preludeAliases}
 import types.repr.{Scheme(..), ppScheme}
 import types.publish.{pubSchemes}
-import frontend.resolve.{internalExterns}
+import frontend.resolve_trust.{internalExterns}
 import support.util.{
   zipL, joinWith, preludeModuleId, reverseL, escStr, splitNl, lookupAssoc,
   startsWith, dedupBy
@@ -1521,61 +1521,27 @@ renderModulePage : ModuleDoc -> String
 renderModulePage (ModuleDoc kind name header entries _) =
   renderMarkdown kind name header entries
 
--- ── impl rebucketing: file an impl under the TYPE's page (hole (b)) ─────────
+-- ── which page an impl is on ────────────────────────────────────────────────
 --
--- `impl Debug (Array a)` / `Eq (Array a)` / `Display (Array a)` are declared in
--- `stdlib/core.mdk` (which does not even import `array`) and, before this pass,
--- rendered on `core`'s page — where nobody looking up "how do I print an Array"
--- would find them.  This is a LIBRARY-MODE-ONLY correction by construction:
--- single-file `medaka doc core.mdk` has no way to know `array` exists as a
--- sibling page, so `runDoc` never calls this.
+-- `impl Debug (Array a)` is declared in `stdlib/core.mdk`, and a reader looks for
+-- it on `array`'s page.  In library mode an impl entry moves to the page of the
+-- module that owns the head type constructor of its first argument.  Single-file
+-- `medaka doc` knows no other page, so `runDoc` does not call this.
 --
--- THE RULE (decided here, and it is a rule, not a lookup — the packet's
--- suggested mechanism does not reach its own headline example, see MEASUREMENT
--- below).  The OWNER of a head type-constructor name `T` within a library set is:
+-- The owner of a type `T` is:
 --
---   1. the module whose own `data`/`newtype` declares `T` — PUBLIC OR PRIVATE,
---      read off the raw decls (`declaredTypeNames`), never off the rendered
---      entries.  Declaration is the strongest possible evidence and always
---      wins.  (S2-1: reading `KTypeDecl` ENTRIES here instead misses a private
---      `data`, for which `renderSig` renders no entry, so a module that
---      privately declares `T` and publicly writes `impl Debug T` loses that impl
---      to whatever module happens to be named `t` — silently, with no
---      warning.);
---   2. failing that, the module whose page NAME equals `toLowerAscii T` AND which
---      independently MENTIONS `T` in one of its own entries' signatures.  This
---      is the OPAQUE-BUILTIN clause: a type the compiler builds in has no
---      declaration to find, but the module that exists to operate on it is
---      named for it and cannot avoid naming it in its own signatures.  The
---      mention is what makes this evidence rather than a coincidence of
---      spelling (S2-1 again: a bare name match corroborates nothing — a
---      module named "widget" that never says `Widget` is not its home);
---   3. otherwise: no owner.
+--   1. the module that declares it by `data` or `newtype`, public or private,
+--      read off the declarations (`declaredTypeNames`): a private type renders
+--      no entry to read;
+--   2. failing that, the module whose name is `T` in lower case, if a signature of its
+--      own entries mentions `T`.  This is for a type the compiler builds in, such
+--      as `Array`, which no module declares.  The name alone is not enough: a
+--      module called widget may have nothing to do with a type Widget;
+--   3. otherwise none.
 --
--- An impl entry moves to its head type's owner iff that owner is a DIFFERENT
--- module than the one that wrote the `impl`.  An impl whose head type has no
--- owner — a bare type variable (`impl Debug a`), or a builtin with no module
--- named for it (`Bool`, `Ref`, `Unit`) — STAYS where it was declared.
--- An impl with no type arguments at all stays too.
---
--- MEASUREMENT that forced clause 2 (packet §3(b) prescribed clause 1 alone, and
--- separately required `array.md` to carry `Debug (Array a)`; the two cannot both
--- hold, so the rule had to be decided rather than transcribed):
---
---   $ grep -rn 'data Array\|newtype Array' stdlib/ compiler/   # -> no output
---   $ sed -n 14p stdlib/array.mdk
---        2. Opaque builtin vs. typeclass member.  `Array a` cannot be pattern-
---
--- `Array` is declared NOWHERE, so clause 1 alone attributes it to nothing and
--- the impls would have stayed on `core`.  Clause 2 is what makes the array page
--- true.  A builtin with no module named for it keeps its exception: `Bool` has
--- no `bool` module in the set, so `impl Debug Bool` still stays in `core`.
---
--- Clause ordering matters and is not cosmetic: a type that IS declared keeps
--- its impls beside its `data` declaration rather than scattering them to a
--- module that merely operates on it.  The rule is load-bearing for any
--- core-declared type (such as `Option`/`Result`) that an operating module
--- merely mentions.
+-- An impl with no owner stays where it is declared: one over a type variable, one
+-- with no type arguments, one over a builtin with no module named for it (`Bool`,
+-- `Ref`, `Unit`).
 export
 rebucketLibraryImpls : List ModuleDoc -> List ModuleDoc
 rebucketLibraryImpls mds =
@@ -2218,7 +2184,7 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "preludeAliases" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "ppScheme" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "pubSchemes" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "internalExterns" false))))
+(DUse false (UseGroup ("frontend" "resolve_trust") ((mem "internalExterns" false))))
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "joinWith" false) (mem "preludeModuleId" false) (mem "reverseL" false) (mem "escStr" false) (mem "splitNl" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "dedupBy" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
@@ -2765,7 +2731,7 @@ loadFailureText filename roots =
 (DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "preludeAliases" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" true) (mem "ppScheme" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "pubSchemes" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "internalExterns" false))))
+(DUse false (UseGroup ("frontend" "resolve_trust") ((mem "internalExterns" false))))
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "joinWith" false) (mem "preludeModuleId" false) (mem "reverseL" false) (mem "escStr" false) (mem "splitNl" false) (mem "lookupAssoc" false) (mem "startsWith" false) (mem "dedupBy" false))))
 (DUse false (UseGroup ("support" "path") ((mem "baseOf" false) (mem "chopExt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))

@@ -1,5 +1,5 @@
 # META
-source_lines=3103
+source_lines=2622
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_pack.mdk — the gate SCHEDULER: `medaka gate balance`'s bin packing and
@@ -10,7 +10,7 @@ stages=DESUGAR,MARK
    (`Cand`/`Row`/`Place`), the makespan objective and its floor, the packing
    itself, the stability and out-of-sample-error statistics, the rendered
    report, and the budget governor's four clauses.  Nothing here reads or
-   writes a byte — `gate_cmd.mdk` keeps the argv parsers, the file IO, and the
+   writes a byte — `gate_balance.mdk` keeps the argv parsers, the file IO, and the
    `--check` comparison, and calls in at `balNewText` and `budgetOutput`.
 
    `timeoutFor` lives here because the budget governor's tolerance is derived
@@ -81,156 +81,73 @@ timeoutFor override cost
   | cost == "heavy" = 3600
   | otherwise = 900
 
--- ── `gate balance` (#2178) ──────────────────────────────────────────────────
+-- ── `gate balance` ──────────────────────────────────────────────────────────
 --
--- `medaka gate balance` CHOOSES each gate's `shard` row, from the registry's
--- own constraints plus S-1's measured cost baseline
--- (`test/gate_cost_baseline.json`), instead of the hand-assignment the header
--- of `test/gates.toml` describes as "HAND-ASSIGNED DATA, NOT A DERIVED
--- OUTPUT".  After this command the eight row NAMES are still fixed (they are
--- required status-check contexts, `gates (<name>)`, so they are not free to
--- change) — only which gates land in each is computed.
+-- `medaka gate balance` chooses each gate's `shard` row from the registry's
+-- constraints and the measured costs (`test/gate_cost_baseline.json`).  The names
+-- of the rows are fixed, since each is a required status check.  The reasoning
+-- and the measurements are in `docs/ops/GATE-REGISTRY-DESIGN.md` §§10 to 15.
 --
--- THE ASSIGNMENT LIVES IN `test/gates.toml`, by TARGETED LINE REPLACEMENT.
--- The alternative — a second, generated file that overrides the registry's
--- `shard` — was rejected: `gate ci`, `gate list`, `gate verify`,
--- `diff_compiler_ci_shard_coverage.sh` and `test/preflight.sh` all read
--- `shard` from this file today, and a second source of truth is only safe if
--- EVERY one of them learns the override rule.  Any that does not schedules
--- from stale data silently, which is [W-THIRD-CONSUMER] with extra steps; and
--- a `shard` field left present-but-vestigial is a lie that greps true.  So
--- there stays exactly one place a row assignment is written, and this command
--- rewrites it.
---
--- Only the `shard = "…"` lines move.  `stdlib/toml.mdk` is a PARSER with no
--- serializer, so round-tripping 230 hand-written entries through it is not
--- available and would be a formatting-drift trap if it were (`balSplice`).
+-- The assignment is written in `test/gates.toml` and nowhere else, since every
+-- reader of `shard` reads it there.  Only the `shard = "…"` lines are replaced
+-- (`balSplice`): `stdlib/toml.mdk` parses and does not print.
 --
 -- ── The objective ───────────────────────────────────────────────────────────
 --
--- The `gates` job's wall-clock is its SLOWEST row (the pole); its billed
--- runner-time is `rows × pole`.  So the waste a balancer can actually remove
--- is the gap between the pole and the best pole any assignment could reach —
--- the FLOOR — and the enforced statement is `pole / floor` (`balFactorMilli`).
+-- The `gates` job lasts as long as its slowest row, the pole.  What a packing can
+-- lose is the distance from the best pole any assignment could have, so the
+-- enforced figure is `pole / floor` (`balFactorMilli`), at most `balTargetMilli`.
+-- The floor (`balFloor`) is the largest of three things the pole cannot be below:
 --
--- IT USED TO BE `pole / median`, AND THAT METRIC WAS PERVERSE IN BOTH
--- DIRECTIONS (S-4, #2216).  Its denominator is a property of the SUITE, not of
--- the packing, so it moved for reasons the balancer neither caused nor could
--- repair:
+--   1. the most expensive single gate, since a gate is not divided;
+--   2. the heaviest closed row, since the packer moves nothing onto a
+--      `full_cores` row or off it;
+--   3. the open gates' total work divided by the open rows' workers.
 --
---   * The pole is one indivisible gate.  A 16-20% slowdown in that ONE gate
---     raises the pole while the median stands still, so `ci-gen-drift` — a
---     REQUIRED check — goes red with no repair available to anyone who did not
---     write that gate.  `dominating_gate.toml` was that case as a fixture, and
---     it was committed as a REFUSAL.
---   * Worse, the same metric reds when the suite gets FASTER.  Speed up every
---     non-pole gate by 4× and the median falls while the pole does not, so
---     `pole / median` RISES.  `nonpole_speedup.toml` is that measured: an
---     optimally packed 7-gate suite scoring 3.333 against a target of 1.250.
+-- A ratio to the median row would move with the costs and not with the packing: it
+-- rises when every other gate gets faster.  `pole / floor` is 1.000 for the best
+-- packing, whatever the costs.
 --
--- The floor is the ACHIEVABLE pole: the largest of three quantities, each of
--- which the pole provably cannot go below (`balFloor`) —
+-- The floor is a bound that may be out of reach: one gate of 500 s and three of
+-- 300 s over three rows have a floor of 500 and cannot be done before 600.  So
+-- `balEnforce` says which of the two a miss may be.  A fourth bound, the work of
+-- the gates that need Wasm over the rows that have it, is left out; that makes the
+-- floor smaller and the check stricter.
 --
---   1. the most expensive single gate (gates are indivisible, so whichever row
---      holds it has a makespan at least that big);
---   2. the heaviest CLOSED row's makespan (the packer moves nothing onto a
---      `full_cores` row or off it, so that row's load is fixed input);
---   3. the open gates' total work divided by the open rows' worker SLOTS — a
---      row's capacity is its recorded `rjobs` parallel workers, not one
---      (`balJobsFor`), so `sum(rjobs) × pole >= total work`.
+-- ── A row's load ────────────────────────────────────────────────────────────
 --
--- So `pole / floor >= 1.000` always, it is 1.000 exactly when the packing is
--- optimal, and it moves ONLY when the packing changes: both perverse cases
--- above score 1.000 under it, and the classic LPT worst case
--- (`lpt_packing_gap.toml`) still scores 1.222 and is still refused.  It is a
--- budget and not a wish — `balance` and `balance --check` both FAIL when the
--- assignment they would emit misses it.
+-- `test/run_gates.sh` runs a row's gates several at once, so a row's gate time is
+-- not their sum but how long its workers take for them.  `balBucketAdd` gives each
+-- gate to the least loaded worker, the most expensive gate first, and `rgateMs` is
+-- the fullest worker.  How many workers a row has is read from its recorded runs
+-- (`balJobsFor`).  `balCalibLines` prints the recorded wall clock of each row
+-- beside the one predicted, so the model can be checked against CI.
 --
--- The floor is a LOWER BOUND, not always an achievable makespan: 500 + three
--- 300s over three rows floors at 500 and cannot finish before 600.  So a miss
--- can still be indivisibility rather than packing, and `balEnforce` keeps two
--- messages so a reader is never sent to "rebalance harder" when the answer is
--- "this gate has to get FASTER".
---
--- ONE VALID FLOOR TERM IS DELIBERATELY OMITTED: the wasm-constrained gates'
--- own work over the wasm rows' slots.  Leaving a valid term out makes the floor
--- SMALLER and the ratio LARGER, i.e. strictly stricter, so it cannot manufacture
--- a false green; add it if a wasm-only red ever turns out to be unrepairable.
---
--- ── A row's score is its MAKESPAN, and it predicts real wall clock ──────────
---
--- THIS SECTION USED TO SAY THE OPPOSITE, AND THE OLD CLAIM WAS FALSE.  It
--- read "costs are RELATIVE, not predicted wall-clock", and justified scoring a
--- row by the SUM of its gates' medians on the grounds that the sum "is NOT
--- what CI will print for the row" but is still the right relative signal.  It
--- is not.  CI does not run a row's gates one after another: `test/run_gates.sh`
--- fans them out through an `xargs -P $JOBS` pool, so what CI prints for a row
--- is the MAKESPAN over `$JOBS` workers, and a sum over-states every row by
--- roughly `$JOBS`× — unevenly, because a row of one huge gate and a row of
--- many small ones do not shrink by the same factor under the same pool.  A
--- score that is wrong by a per-row-varying factor is not a relative signal
--- either; it is the pole being minimised on the wrong axis.
---
--- So a row's load here is the makespan of scheduling its gates onto `$JOBS`
--- worker buckets, longest-first, mirroring the pool: `balBucketAdd` puts each
--- gate on the least-loaded bucket and `rload` is the fullest bucket.  This is
--- an LPT simulation NESTED inside the LPT across rows (`balSortCands`), which
--- is why both take their candidates cost-descending.
---
--- `$JOBS` IS READ, NEVER ASSUMED.  `run_gates.sh` derives it from the
--- runner's core count (`(NCPU*3+2)/5`), so it is not one fixed number and no
--- literal here can stand in for it.  Since S-1 each row's own run records the
--- `jobs` it actually used, and `balJobsFor` reads that — see its own note for
--- what happens to a row that has never been recorded.
---
--- THE MODEL IS VALIDATED AGAINST SOMETHING OTHER THAN ITSELF.  S-1 also
--- records each row's `rowElapsedMs` — the row's real CI wall clock, spanning
--- the whole fan-out.  `balCalibLines` prints, per row, that recorded number
--- against this model's prediction for the COMMITTED assignment, and the
--- residual between them.  A model whose only evidence is its own arithmetic
--- would be unfalsifiable; this block is what makes it checkable by a reader.
--- Read the caveat in `balCalibLines` before reading the residuals: they are
--- only comparable while the committed assignment is still the one that ran.
---
--- ── A row also pays its SETUP before its first gate starts ──────────────────
---
--- A CI row's job wall is not its gate makespan.  Before `run_gates.sh` starts,
--- the row checks out, installs the toolchain (`balFixedSetupMs`), COLD-builds
--- every SINGLE test oracle its gates read (`test/build_oracles.sh --for`, the
--- oracle cache being keyed per row and per compiler content hash), and on a
--- `wasm_arm` row also builds the Wasm emitter oracle.  The oracles the
--- multicall serves (`build_oracles.sh --multicall-names`) are built once per
--- run by ci.yml's `oracles` job; a row only links them, so they are never
--- charged to a row.  That job's wall is priced separately
--- (`Setup.multicallMs`): see the next section.  So a row's load is
+-- Before its gates a row checks out, installs the toolchain (`balFixedSetupMs`),
+-- builds every single test oracle its gates read, and on a `wasm_arm` row the Wasm
+-- emitter oracle.  So a row's load is
 --
 --   fixed setup + Wasm oracle (wasm_arm rows whose gates need it)
---     + makespan of the UNION of its gates' oracle builds over the build JOBS
---     + makespan of its gates over its recorded workers.
+--     + the time to build the union of its gates' oracles
+--     + the time to run its gates.
 --
--- The oracle set is a UNION, so a gate whose oracles its row already builds
--- costs that row nothing extra; `balCharge` is what placement pays for the
--- rest, which is what makes gates sharing oracles co-locate.
+-- A gate whose oracles the row builds already adds none (`balCharge`), which draws
+-- gates that share oracles together.  The oracles the multicall serves are built
+-- once a run by ci.yml's `oracles` job and are never charged to a row
+-- (`Setup.multicallMs`).  A baseline without `oracles[]` has no setup costs, and
+-- the report then says the model covers gates alone (`balSetup`).
 --
--- The setup terms are priced only from a baseline that carries `oracles[]`
--- (`balSetup`).  One without that section has no setup data at all, and the
--- report says the model is gate-only rather than pricing setup at zero.
+-- ── A row that waits for the oracle job ─────────────────────────────────────
 --
--- ── A row that waits for the oracle job starts later ────────────────────────
+-- A row with `oracle_job = true` is of ci.yml's `gates` job, which starts after
+-- the `oracles` job; one with `oracle_job = false` is of `gates-early`, which needs
+-- only the compiler.  The first kind starts later by that job's wall
+-- (`balWaitMs`), and only it can run a gate that reads an oracle the multicall
+-- serves (`needsOracleJob`).
 --
--- A row with `oracle_job = true` is a row of ci.yml's `gates` job, which
--- `needs` the `oracles` job; a row with `oracle_job = false` is a row of
--- `gates-early`, which needs only the compiler build.  So the first kind starts
--- later than the second by the `oracles` job's wall (`balWaitMs`: the fixed
--- setup that job pays as any job does, plus its multicall build), and only the
--- first kind can run a gate that reads an oracle the multicall serves
--- (`needsOracleJob`), a constraint of the same kind as `needsWasm`.
---
--- What the packer minimises is therefore when the last row is DONE
--- (`balDone`: the wait plus the job wall), measured from the moment the first
--- row may start.  When every row waits, the wait is the same for all of them,
--- moves no placement and is left out (`rwaitMs` is 0 on every row), so the
--- pole is the heaviest job wall as it was before rows could differ.
+-- So what the packer minimises is when the last row is done (`balDone`, the wait
+-- and the load), counted from when the first row may start.  When every row waits,
+-- the wait changes no placement and `rwaitMs` is 0.
 
 -- One schedulable gate, joined with its measured cost.
 --
@@ -261,7 +178,7 @@ data Price = Price { fixedMs : Int, wasmMs : Int, buildJobs : Int }
 
    `gateOrcs` is each schedulable gate's scraped `test/bin/<name>` set,
    `entries` the names `build_oracles.sh` builds, and `multicall` the ones of
-   those the multicall oracle serves; all three are read by `gate_cmd`,
+   those the multicall oracle serves; all three are read by `gate_balance`,
    because this module reads no files. -}
 data Setup = Setup {
   modelled : Bool,
@@ -311,118 +228,45 @@ data Row = Row {
 -- One gate's outcome: where it goes, and where it came from.
 data Place = Place { pname : String, pfrom : String, pto : String }
 
-{- | The sentinel `shard` value for a gate some other workflow job schedules.
-   These never enter the packing (derive the current count, don't trust one
-   pinned here: `grep -c '^shard = "other-job"$' test/gates.toml` — it rots on
-   every enrolment/removal): they never go through `test/run_gates.sh`, and so
-   they structurally cannot appear in the cost baseline either.
-   `diff_compiler_must_fail` is one of them — its INVERTED
-   polarity ([G-MUST-FAIL]) is `compiler-soundness`'s business, and a matrix
-   balancer must never so much as see it. -}
+{- | The `shard` of a gate that some other workflow job runs.  Such a gate is not
+   packed: `test/run_gates.sh` never runs it, so it has no row in the cost baseline
+   either. -}
 export
 balOtherJob : String
 balOtherJob = "other-job"
 
-{- | The enforced `pole / floor` budget, in thousandths.  See "The objective"
-   for what the floor is and why the denominator stopped being the median.
+{- | The enforced `pole / floor` budget, in thousandths.
 
-   1.125 IS DERIVED FROM A MEASUREMENT, NOT CHOSEN.  The arithmetic, in full,
-   so a future reader can redo it rather than trust it:
+   The best ratio is 1.000, so all of the budget is for noise: the costs move at
+   every ingest.  It is one plus the larger of the mean error and the bias of a
+   row's prediction, 12.0% and 12.5% when they were measured over three runs.  Part
+   of that error is common to the pole and the floor and cancels, so the budget is
+   on the high side, which is the safe one: a budget too tight reds a required check
+   that nobody can repair.  It still refuses the worst case of this kind of packing,
+   1.222 at three rows (`lpt_packing_gap.toml`).
 
-     * The metric's own optimum is 1.000, by construction — `balFloor` is a
-       lower bound on the pole, so the ratio cannot go below one and the whole
-       budget is PACKING SLACK.  There is no achieved-value term to leave room
-       for, which is exactly what the old `pole / median` ceiling had to do.
-
-     * What the budget must absorb is therefore only re-ingest NOISE: the
-       baseline's `medianMs` values move on every scheduled ingest, and both
-       the pole and the floor are recomputed from them.  S-2 measured that
-       noise out-of-sample rather than guessing at it — leave-one-run-out over
-       the 3 runs in `runs[]`, across 202 of 202 schedulable gates: per-run
-       errors -21.1% / -6.1% / -9.0%, mean |error| 12.0%, systematic bias
-       -12.5% (the median is deliberately low-side robust —
-       `gate_cost.packStat`).
-
-       THOSE FIVE NUMBERS ARE ONE HISTORICAL MEASUREMENT, NOT A FIGURE THE
-       TOOL RE-DERIVES.  They were taken on the baseline as it stood at S-2,
-       by a `balOosBlock` that inferred each sample's run from its POSITION;
-       FR-1 (#2222 review S0-1) showed that inference is unsound in general
-       and replaced it with a recorded per-sample runId, so the block now
-       reports "not derivable" on any baseline whose samples predate
-       `sampleRuns` — which includes the one these numbers came from.  The
-       budget below therefore stands on the S-2 measurement as a dated
-       observation.  Re-derive it, and this constant with it, once enough
-       attributed ingests have landed for `balOosBlock` to print a figure
-       again.
-
-     * Budget = 1 + max(mean |error|, |bias|) = 1 + max(0.120, 0.125) = 1.125.
-       The LARGER of the two terms, because they are two ways of being wrong
-       about the same prediction and a budget has to cover the worse one.
-
-   THAT IS THE CONSERVATIVE DIRECTION, KNOWINGLY.  Much of the measured error
-   is COMMON MODE — a run that is 12% slow is slow in the numerator and the
-   denominator alike — and a common-mode factor cancels in a ratio, so 12.5% is
-   an upper bound on the noise this metric can actually inherit, not an
-   estimate of it.  Erring high is deliberate: the failure mode of a too-tight
-   budget is a red `ci-gen-drift` with no repair available, which is the exact
-   defect (#2216) this metric exists to remove.  Erring high costs only
-   sensitivity to a packing that is bad by less than an eighth.
-
-   IT IS STILL A REAL CONSTRAINT, WHICH IS WHY IT WAS NOT ROUNDED UP FURTHER.
-   LPT's worst case is `4/3 - 1/(3m)` — 1.222 at three rows, 1.292 at the
-   registry's eight — so a genuinely worst-case packing misses 1.125 and is
-   refused.  `lpt_packing_gap.toml` pins that at 1.222.
-
-   Achieved on the committed registry at the time this landed: 1.000 (pole
-   482.2s = `diff_compiler_dict_semantics` alone, which is also the floor), so
-   the full 12.5% is headroom and no re-ingest noise in that one gate can red
-   it — under the retired metric the same gate's cost WAS the red. -}
+   The derivation is in `docs/ops/GATE-REGISTRY-DESIGN.md` §13.  `balOosBlock`
+   prints the error for the current samples, by which to derive it again. -}
 balTargetMilli : Int
 balTargetMilli = 1125
 
--- Hysteresis threshold, as a percentage of the pole. It no longer decides
--- WHETHER a gate moves (S-4, #2178, see `balBandNote` below) — the emitted
--- assignment is always the derived target. It survives only as the REPORT's
--- account of whether a move was worth its churn: a projected pole gain of
--- this percentage or less is annotated "not reached" rather than "TAKEN",
--- so a one-millisecond drift in one gate's median is visibly noise, not a
--- claimed improvement, even though the target still moves it.
+-- The gain, as a percentage of the pole, below which the report says a move was
+-- not worth its churn (`balBandNote`).  It decides no placement.
 balMarginPct : Int
 balMarginPct = 5
 
-{- | The incumbent row's slack, as a percentage of the LPT pick's current row
-   load.  See `balPickStable` for the mechanism, `balStays` for why the
-   comparison is made before the gate is added rather than after, and
-   `balTarget` for why reading the incumbent at all is sound.
+{- | How much heavier than the packer's pick, as a percentage of the pick's load, a
+   gate's committed row may be for the gate to stay on it (`balPickStable`).
 
-   NOT `balMarginPct`, DELIBERATELY, AND THE TWO MUST NOT BE MERGED.  They
-   are numbers in different units answering different questions:
+   `balMarginPct` has the same value and is another number: that is a percentage of
+   the pole and words the report, this is a percentage of one row's load and decides
+   where one gate goes.
 
-     * `balMarginPct` is 5% OF THE POLE, and it grades the WHOLE assignment
-       after the fact — "was this rebalance worth its churn?" — for the report.
-     * this is a percentage OF ONE ROW'S LOAD at ONE placement step, and it
-       decides a single gate's row.
-
-   Folding them into one constant would mean one edit silently retunes both a
-   scheduling decision and a report's wording, and it would make the report's
-   "a move needs a pole gain of more than 5%" line read as if it described the
-   packer, which is exactly the confusion S-4 of #2178 removed.
-
-   HELD AT 5 ON A MEASUREMENT, NOT A GUESS.  Measured against the committed
-   202-gate registry under three independent ±2% perturbation shapes (index
-   parity, its opposite, and a name-hashed sign), counting gates whose derived
-   `shard` moved: 89 / 128 / 127 without the preference, 0 / 4 / 0 with it, at
-   an achieved pole identical to three significant figures in all three (the
-   printed factor moved by at most 0.005, measured as pole/median, the metric
-   S-4 of #2216 retired).  Table and method:
-   `docs/ops/GATE-REGISTRY-DESIGN.md` §12.
-
-   The pole is not free in general: a slack of p% lets a placement land on a row
-   up to p% heavier than the lightest legal one.  It is exactly free on an
-   UNPERTURBED input — the committed assignment IS the packer's output, so every
-   incumbent already equals the pick and the preference never fires — which is
-   why the cost only ever shows up on a re-ingest, and why `balStabLine` states
-   the realised figure on every run rather than leaving it to this comment. -}
+   At 5 a change of ±2% in the costs moves almost no gate, where without the
+   preference it moved about half of them, and the pole was the same
+   (`docs/ops/GATE-REGISTRY-DESIGN.md` §12).  A placement may land on a row that much
+   heavier than the lightest, and `balStabLine` states what that cost on every
+   run. -}
 balStabPct : Int
 balStabPct = 5
 
@@ -693,14 +537,9 @@ balHasRow n (s :: ss)
   | s.name == n = True
   | otherwise = balHasRow n ss
 
--- Schedulable gates whose `run` script has no row in the cost baseline.
---
--- HARD ERROR, NEVER A ZERO.  A missing cost read as 0 does not make the
--- packing a little worse — it makes the gate free, so the packer piles it onto
--- whatever row is already lightest and the projection it prints is confidently
--- wrong.  `gate_cost.baselineKey` is the join key precisely because the
--- obvious join (on `name`) misses 53 of the 202 schedulable entries in
--- silence; this check is what makes any future drift in that key loud.
+-- Schedulable gates whose `run` script has no row in the cost baseline, which is
+-- an error.  A missing cost read as 0 would make the gate free, and the packer
+-- would pile such gates on the lightest row.
 balUncosted : List GateCost -> List Gate -> List String
 balUncosted _ [] = []
 balUncosted base (g :: gs)
@@ -781,45 +620,14 @@ balRows p wait runs shards0 = go shards0
         }
         :: go ss
 
-{- | The worker count to model this row's fan-out with: the `jobs` its own most
-   recent recorded run actually used (S-1, #2208).
+{- | How many workers to model row [n] with: the `jobs` its latest recorded run used,
+   or one when that run was not parallel.
 
-   NEVER A LITERAL, AND NEVER A GUESS DRESSED AS A MEASUREMENT.  `$JOBS` is
-   `(NCPU*3+2)/5` on whatever runner CI gave the row, so it is a property of
-   the run, not a constant this file may hold.
-
-   Two fallbacks, in order, for a row the baseline has no `jobs` for:
-
-     1. The most recent `jobs` recorded on ANY row.  Every row runs on the same
-        `ubuntu-latest` runner class, so the worker count is a property of the
-        runner and not of the row — borrowing a sibling's is a measurement, not
-        an assumption, and it is what makes a NEWLY ADDED row modellable at all.
-
-     2. Failing that (a baseline with no recorded `jobs` anywhere — every
-        synthetic fixture, and any baseline ingested before S-1), 1: the row is
-        modelled SERIALLY, which is exactly the sum this slice replaced.
-
-   Fallback 2 is deliberately the conservative direction and not merely the
-   convenient one.  Modelling a row with FEWER workers than it has OVER-states
-   its makespan, so the packer moves work OFF it; over-stating `jobs` would
-   under-state the makespan and pile work ON, which is the fail-open direction
-   (`balUncosted`'s "a missing cost is not a cheap gate" argument, one axis
-   over).  A fallback is still a fallback, so `balReport` names every row that
-   used one rather than letting a serial row sit silently among honest ones.
-
-   A hard refusal was considered and rejected: a brand-new `[[shard]]` row has
-   no recorded run BY CONSTRUCTION, and refusing to balance until it has one
-   would deadlock — its first run cannot happen until `ci.yml` schedules gates
-   onto it, and nothing is scheduled onto it until the balancer runs.
-
-   `parallel == Some False` OVERRIDES `jobs` entirely (F-2, #2178 review
-   S3-3).  `run_gates.sh` hardcodes `parallel: true` today, so this is
-   currently vacuous, but a future producer that ran a row's gates serially
-   would have `jobs` describe a worker count the row never actually used —
-   modelling it at that `jobs` would UNDER-state its makespan by roughly
-   `jobs`×, the same fail-open direction fallback 2 above exists to avoid. A
-   row recorded as non-parallel is modelled at 1 worker regardless of what
-   `jobs` says. -}
+   A row with no recorded `jobs` takes the latest of any row, since all rows run on
+   the same class of runner; that is how a new row, which cannot have run before the
+   balancer gives it gates, is modelled at all.  Failing that it takes 1.  Too few
+   workers overstates the row's time and moves work off it, where too many would pile
+   work on it.  `balReport` names each row that fell back. -}
 balJobsFor : String -> List RunRecord -> Int
 balJobsFor n runs = match latestRunForShard n runs
   Some r => match r.parallel
@@ -975,99 +783,44 @@ balUnionOrcsGo ((n, ms) :: os) have names
   | S.has n names = balUnionOrcsGo os have names
   | otherwise = balUnionOrcsGo os ((n, ms) :: have) (S.insert n names)
 
-{- | The row a gate should go on, with the INCUMBENT row given a bounded
-   preference over the LPT pick (S-3, #2218).
+{- | The row a gate should go on: the packer's pick (`balPick`), or the row it is
+   committed to when
 
-   READ `balBandNote` FIRST.  A near-identical-LOOKING mechanism shipped in
-   #2178 and was REVERTED, and the difference between that one and this one is
-   the whole reason this one is allowed to exist.  The reverted mechanism let
-   the COMMITTED ASSIGNMENT stand whenever it was within `balMarginPct` of the
-   target's pole.  That made "the derived assignment" a SET rather than a
-   value, so `--check` could not tell a hysteresis-preserved incumbent from a
-   stale hand edit: moving `diff_compiler_source_bytes` from `tools` to `types`
-   by hand shifted the pole by 0s, and `--check` reported "already balanced".
+     1. that row is open,
+     2. it has what the gate needs (`wasm_arm`, `oracle_job`),
+     3. it is at most `balStabPct` percent heavier than the pick, and
+     4. with the gate on it, it would be done at most `balStabPct` percent later than
+        the pick would be.
 
-   This is not that.  The incumbent is an EXPLICIT INPUT to a placement
-   decision, consulted at a defined point in a defined order, and the result is
-   still a single value that `--check` re-derives from committed data alone.
-   `balTarget` is a pure function of a WIDER argument list — (rows, costs,
-   toolchains, incumbent shards) — not a function with an escape hatch.  The
-   discriminator is mechanical: under the reverted mechanism a hand edit was
-   ACCEPTED because it was never re-derived; here a hand edit is re-derived like
-   everything else, and survives only if the derivation independently produces
-   it, which is what "derived" means.
+   Clause 2 has no slack: a row without the gate's toolchain is never kept for being
+   cheap.
 
-   The rule.  Take the LPT pick (`balPick`) as the baseline, then keep the
-   incumbent instead when all four hold:
+   The committed row is an input of the packing, as the costs are, so the result is
+   one value which `--check` derives again from the committed file, and an edit by
+   hand survives only if the derivation gives it.  (Leaving the committed assignment
+   alone when it is near enough to the derived one would not have that property:
+   `docs/ops/GATE-REGISTRY-DESIGN.md` §12.)
 
-     1. the incumbent row is OPEN (a closed row's members never reach here —
-        `balOpenCands` filtered them — but the predicate is total anyway), and
-     2. the incumbent row is LEGAL for this gate (`wasm_arm`, `oracle_job`),
-        and
-     3. the incumbent row is currently no more than `balStabPct` percent
-        heavier than the LPT pick (`balStays`, which argues for BEFORE-adding
-        rather than after), and
-     4. with this gate on it, the incumbent row would be done no more than
-        `balStabPct` percent later than the pick would be (`balStays`).
-
-   (2) is `balCurrentLegal`'s argument one layer down and is NOT negotiable:
-   cost is what a preference may weigh, and legality is not a cost.  An illegal
-   incumbent fails the predicate and is moved, which is what keeps the
-   wasm_only_row fixture red-on-regression.
-
-   WHY THIS IS STILL A FIXED POINT, which is the property #2178 paid for.
-   Run the balancer on its own output and every candidate's incumbent IS the row
-   the previous run placed it on.  By induction over the (identical) candidate
-   order: if the previous run took the LPT pick, the incumbent equals the pick
-   and clauses (3) and (4) hold trivially with slack 0, so the pick is taken
-   again; if the previous run kept the incumbent, the row states at that step
-   are identical and the same clauses hold, so it is kept again.  Either way
-   the second run emits the first run's assignment, byte for byte —
-   `diff_compiler_gate_balance.sh`'s `_bal_real`-twice assertion. -}
+   Run on its own output the balancer changes nothing: if the last run took the pick,
+   the committed row is the pick and is taken again, and if it kept the committed
+   row, the rows are in the same state at this step and it is kept again. -}
 balPickStable : Cand -> List Row -> Option String
 balPickStable c rs = do
   best <- balPick c rs
   if balStays c best rs then Some c.curRow else Some best
 
-{- | Clauses (1) to (4) of `balPickStable`, in that order.  Kept separate so the
-   legality clause is a readable line rather than a term inside an arithmetic
-   comparison.
+{- | Clauses 1 to 4 of `balPickStable`.
 
-   CLAUSE (3) COMPARES THE ROWS' LOADS BEFORE THIS GATE IS ADDED, NOT AFTER,
-   AND THE TWO ARE NOT THE SAME RULE.  Both were implemented and measured; the
-   before-form is kept, on both counts:
+   Clause 3 compares the loads before this gate is added.  What a hold can add to the
+   pole is the difference of the two rows, and this caps it at a percentage of the
+   lighter; comparing after would let an expensive gate sit on a heavier row than a
+   cheap one.  Two rows that are both empty pass at once, so a gate committed to an
+   empty row stays there, which costs nothing.
 
-     * The bound it gives is the one worth having.  A hold puts this gate on a
-       row already carrying `Lcur` instead of the lightest legal `Lbest`, and
-       the excess it can add to the pole is exactly `Lcur - Lbest`, which this
-       form caps at `balStabPct`% of `Lbest`.  The after-form caps the same
-       excess at `balStabPct`% of `Lbest + cms`, so the slack GROWS with the
-       gate's own cost — an expensive gate would earn more licence to sit on a
-       heavy row, which is backwards for an objective that is the pole.
-     * It measured no worse.  Same three ±2% perturbation shapes, churn out of
-       202 gates: before-form 0 / 4 / 0, after-form 0 / 7 / 5.
-
-   A consequence worth naming rather than discovering: early in the pack every
-   row is near-empty, so `Lbest` is near 0 and the ABSOLUTE slack the
-   preference tolerates is near 0 too — but the comparison is `Lcur * 100 <=
-   Lbest * (100 + balStabPct)`, and when BOTH sides are exactly 0 (curRow and
-   best both still-empty rows) that reduces to `0 <= 0`, which holds
-   UNCONDITIONALLY regardless of `balStabPct`.  So the preference does not
-   sit out the empty-row region — a gate committed to a still-empty row that
-   is not bare LPT's pick is HELD there too, at zero cost either way (a
-   fixed point, since every empty legal row is equally good).  What the
-   biggest gates actually get placed by bare LPT with no preference in
-   practice is the case where `curRow == best` already (ties broken in
-   `[[shard]]` order tend to agree with the incumbent early on), not a
-   genuine "preference disabled below some load" rule.
-
-   Clause (4) is the same slack on when the rows would be done with the gate
-   on them (`balDoneWith`).  On a row of one worker clause (3) implies it, so
-   it changes nothing there.  On a row of several workers a makespan does not
-   say how full the other workers are, and clause (3) alone holds a gate on a
-   row where it has to queue behind another on the same worker while the pick
-   has an idle one: three gates of about 265 s each stayed on one row of two
-   workers and were done 115 s after every other row. -}
+   Clause 4 compares when the rows would be done with the gate on them
+   (`balDoneWith`).  With one worker it follows from clause 3.  With several, a row's
+   load does not say how full its other workers are, and clause 3 alone would hold a
+   gate where it has to queue while the pick has a worker idle. -}
 balStays : Cand -> String -> List Row -> Bool
 balStays c best rs
   | c.curRow == best = True
@@ -1112,15 +865,11 @@ balRowKey c n rs0 = go rs0
       | r.rname == n = balKey c r
       | otherwise = go rs
 
--- Put one gate on a row, and re-derive that row's load.
+-- Puts one gate on a row and derives the row's load again.
 --
--- THE CALLER OWES THIS FUNCTION COST-DESCENDING ORDER.  The within-row
--- schedule is LPT like the across-row one, and LPT's guarantee is a property of
--- the ORDER, not of the placement rule: fed a row's gates smallest-first, the
--- same buckets can end up markedly less even.  Every caller therefore feeds
--- `balSortCands` output — `balPlace`, `balSeedClosed` and `balCurrent` alike —
--- so the committed assignment and the derived one are scored by the same
--- model rather than by two schedules that happen to share a function.
+-- The caller gives a row's gates in the order of `balSortCands`, the most expensive
+-- first: the schedule inside a row depends on the order, and the committed and the
+-- derived assignment must be scored by the same one.
 balAdd : String -> Cand -> List Row -> List Row
 balAdd n c rows0 = go rows0
   where
@@ -1311,34 +1060,13 @@ balRowHasOracle n (r :: rs)
 
 -- ── The closed rows' declared membership ────────────────────────
 
-{- | A CLOSED ROW'S MEMBERSHIP IS A DECLARED INVARIANT, NOT AN OBSERVATION.
+{- | Where the registry disagrees with the declared members of a row.
 
-   `balSeedClosed` seeds a `full_cores` row from whatever gates CURRENTLY name
-   it.  As a packing rule that is right — the packer must move nothing onto a
-   whole-runner row and nothing off it.  On its own, though, it leaves that row
-   as the one place a `shard` value is still hand-assignable, which is exactly
-   what #2178 exists to remove.  Two hand edits pass review,
-   both adopted permanently by one `medaka gate balance` run, after which
-   `--check` reports "already balanced":
-
-     (a) move an unrelated gate ONTO engines.  The seed takes it, the packer
-         repacks the other seven rows around the extra load, and the result is
-         a fixed point of itself.
-     (b) move `diff_compiler_engines` OFF engines.  Same adoption — and the
-         projection printed is BETTER (pole/median 1.005 against 1.073),
-         because idling a whole runner and stacking the suite's heaviest gate
-         onto a shared one is what a cost objective blind to the pin prefers.
-
-   Neither is a cost fact, so neither can be derived.  It is DECLARED per row,
-   in `[[shard]]`'s `pinned_gates`, and checked here against what the registry
-   actually says — in BOTH directions.  Checking both is what makes this an
-   invariant a wrong committed state can FAIL, rather than a fiat under which
-   whatever is committed defines itself as correct.
-
-   An OPEN row must declare `pinned_gates = []`: its membership IS the packer's
-   output, and a non-empty list there would be prose the tool silently ignores.
-   Every violation is reported, not just the first — a membership repair is one
-   edit, and finding out about the second half of it on the next run is not. -}
+   A `full_cores` row keeps the gates that name it (`balSeedClosed`), so its members
+   are not derived, and an edit by hand that moved a gate onto it or off it would be
+   adopted.  `[[shard]]`'s `pinned_gates` declares them, and this checks both
+   directions.  An open row's members are the packer's output, so it must declare
+   `pinned_gates = []`.  Every violation is reported, not only the first. -}
 balPinErrors : List Gate -> List Shard -> List String
 balPinErrors _ [] = []
 balPinErrors gs (s :: ss)
@@ -1404,37 +1132,16 @@ balOpenCands (c :: cs) rs
   | balIsClosed c.curRow rs = balOpenCands cs rs
   | otherwise = c :: balOpenCands cs rs
 
-{- | The target assignment: seed the closed rows from their current members,
-   then pack the rest onto the open rows.
+{- | The derived assignment: the closed rows keep their members, and the other gates
+   are packed onto the open rows.
 
-   A PURE FUNCTION OF (rows, costs, toolchains, INCUMBENT SHARDS).  That
-   fourth input arrived with S-3/#2218's stability preference, and the wording
-   of this paragraph is its own load-bearing claim, so read the change
-   carefully rather than as a widening of scope:
+   It is a function of the rows, the costs, the toolchains and the rows the gates are
+   committed to, all of them committed data, and has one value for given arguments,
+   so `--check` can derive it again and compare.  On its own output it gives that
+   output back (`balPickStable`).
 
-   IT USED TO SAY "it does not read the `shard` of any gate on an OPEN row",
-   and that was the right rule for the mechanism it described.  #2178's reverted
-   hysteresis band did not take the incumbent as an argument — it took the
-   derived target and then DECLINED TO EMIT IT if what happened to be committed
-   scored close enough.  A function that can decline to emit its own output has
-   no single value for `--check` to police, and a hand edit inside the band
-   passed as "already balanced" (`balBandNote`).
-
-   Reading `Cand.curRow` here is the opposite move, not a softening of it.
-   `curRow` is populated from the COMMITTED registry (`balCands`), so it is
-   ordinary committed input, exactly like `cms` and `needsWasm`; the function
-   consumes it and returns ONE assignment, which `--check` re-derives from the
-   same committed bytes and compares. Purity is a property of the argument
-   list, not a property of arguments being few.
-
-   Idempotence — the reason any of this care is spent — is unchanged and argued
-   in `balPickStable`: on the balancer's own output every incumbent is the row
-   the previous run chose, so every placement repeats and the second run is
-   byte-identical.
-
-   `stab` is False for the pure-LPT comparison run that `balCompute` scores the
-   preference's pole cost against; the emitted assignment is always the True
-   one. -}
+   With [stab] False the committed rows are not considered.  `balStabLine` compares
+   that packing with the emitted one, which always has True. -}
 balTarget : Bool ->
   List Cand ->
   List Row ->
@@ -1503,14 +1210,7 @@ balMergeInts (x :: xs) (y :: ys)
   | otherwise = y :: balMergeInts (x :: xs) ys
 
 -- The median of when the rows are done: the mean of the two middle values for
--- an even row count, the middle value for an odd one.
---
--- DESCRIPTIVE ONLY SINCE S-4 (#2216) — it enforces nothing.  It was the
--- denominator of the old `pole / median` target and is kept because it is the
--- one number that tells a reader at a glance how far the typical row sits from
--- the pole, which the per-row table shows but does not summarise.  It is NOT a
--- component of `balFloor`: a median is a property of the suite, and mixing one
--- into the floor would put the perversity this slice removed straight back.
+-- an even row count.  It is for the reader of the report and enforces nothing.
 balMedian : List Row -> Int
 balMedian rs =
   let v = balSortInts (balLoads rs)
@@ -1847,81 +1547,32 @@ balDefaultTag : Bool -> String
 balDefaultTag True = " (DEFAULT: no sample recorded)"
 balDefaultTag False = ""
 
-{- | The model against something that is not the model: each row's recorded CI
-   wall clock (`rowElapsedMs`, S-1/#2208) beside this model's GATE makespan for
-   the COMMITTED assignment, and the residual between them.  `rowElapsedMs`
-   spans `run_gates.sh` alone, so it is graded against `rgateMs`, never the
-   setup-inclusive `rload`; `balJobLine` grades that against `jobWallMs`.
+{- | Each row's recorded wall clock beside the time this model predicts for the gates
+   committed to it, and the difference.  `rowElapsedMs` covers `run_gates.sh` alone, so
+   it is compared with `rgateMs`; `balJobLine` compares `rload` with the job's wall.
 
-   READ THE CAVEAT BEFORE READING THE NUMBERS.  A residual is only meaningful
-   while the recorded run and the committed assignment describe the SAME gate
-   set — that is true right after an ingest and false the moment a rebalance
-   lands, because the next run has not happened yet.  So this block is
-   calibration evidence at ingest time, not a live invariant, and it is
-   reported rather than enforced for exactly that reason.  The line CANNOT
-   detect that on its own — a residual reads identically whether the gate set
-   moved or not — so `balCalibStaleness` annotates the line when the recorded
-   run and the committed row have drifted apart, comparing the recorded
-   `gates` COUNT (F-2, #2178 review S2-1) and, when the run recorded one, the
-   recorded gate-SET digest (S-2, #2223) — because a rebalance that swaps one
-   gate for another leaves the count alone and would otherwise report clean.
+   The difference means something only while the recorded run had the gates the row
+   has now, which is so after an ingest and not after a rebalance.  So it is reported
+   and not enforced, and `balCalibStaleness` marks a line whose gates have changed.
 
-   The residual is expected to be POSITIVE and not zero.  A row's recorded
-   elapsed spans things no per-gate median contains:
+   It is expected to be positive, since the row's wall also covers
 
-     * the pool's own spawn overhead (still real);
-     * the packing statistic is the LOWER MEDIAN of a gate's retained raw
-       samples, which is systematically LOW — and, since S-2 (#2222), by a
-       MEASURED amount rather than an asserted one: leave-one-run-out over
-       the runs recorded in `runs[]` puts the bias at -12.6% of a row's
-       predicted total.  That is the deliberate price of a statistic one wild
-       sample cannot move (`gate_cost.packStat`'s doc-comment carries the
-       comparison that settled it), and `balOosBlock` prints the current
-       figure on every run rather than leaving this prose to rot; and
-     * gates that FAILED, which contribute wall clock to the row but, by the
-       ingester's rule, no sample to the baseline.  Whether this is currently
-       vacuous is DERIVED, not asserted here: `balOosBlock` reports how many
-       schedulable gates carry a run-attributed sample from EVERY recorded
-       run, and it is vacuous exactly when that count is all of them, since a
-       gate that failed a run is a gate short that run's sample.  On a
-       baseline predating `sampleRuns` that count is 0 for want of
-       attribution, not for want of samples, and `balOosBlock` says which —
-       do not read its "not derivable" line as evidence that gates failed.
-       (An earlier version of this comment pinned the state as a fact —
-       "every gate ... at `samples: 2` across both ingested runIds" — and it
-       was stale within two ingests.  Hence the derivation.)
+     * starting the workers,
+     * the low side of the median (`gate_cost.packStat`), and
+     * the gates that failed, which leave no sample.
 
-   The gate's own shebang syntax pre-check is NOT a cause: `test/run_gates.sh`
-   starts the clock BEFORE that check runs (search "clock starts BEFORE the
-   syntax pre-check"), so its cost is already inside each gate's own `ms` and
-   cannot also be part of the residual.
-
-   A residual near zero or negative is the surprising one. -}
+   The syntax check `test/run_gates.sh` makes of a gate is inside that gate's own
+   time. -}
 balCalibLines : List Cand -> List Row -> List RunRecord -> List String
 balCalibLines cs rows0 runs = go rows0
   where
     go [] = []
     go (r :: rs) = balCalibLine cs r runs :: go rs
 
-{- | The recorded run and the committed assignment describe the same gate set
-   only as long as the row has not been rebalanced since that run.  Two
-   independent comparisons answer that, and BOTH are needed:
-
-     1. `rcount` (now) against the run's own recorded `gates` (at ingest).
-     2. The row's current gate-SET digest against the run's recorded
-        `gatesDigest`.
-
-   (1) ALONE IS A COUNT, AND A COUNT IS NOT A SET (#2223).  The commonest
-   rebalance is a SWAP — one gate leaves the row, another arrives — and a swap
-   is invisible to (1) by construction.  The observed instance was a -96%
-   residual printing entirely clean, which reads as "the model is calibrated"
-   when it means "the model is being graded against a gate set that has not
-   existed since the rebalance". (2) is what closes it.
-
-   `None` on either side (a run ingested before that field existed) is
-   silently unannotated — "unknown" is not "stale" — so a baseline predating
-   `gatesDigest` keeps exactly the count-only behaviour it had, and gains the
-   set check at its next ingest. -}
+{- | The mark on a line whose recorded run had other gates than the row has now, by
+   the count of them and by their digest.  The count alone would miss one gate
+   exchanged for another.  A run that recorded neither is not marked, since unknown
+   is not stale. -}
 balCalibStaleness : Int -> Option Int -> Int -> Option Int -> String
 balCalibStaleness _ None _ _ = ""
 balCalibStaleness cur (Some recorded) curDig recDig
@@ -2033,27 +1684,12 @@ balJobSummary cands rows runs =
   let (w, o, u) = balJobTally cands rows runs
   "  job-wall calibration (predicted rload vs Actions job duration, bar ±\{intToString balJobBandPct}%): \{intToString w} within, \{intToString o} outside, \{intToString u} not gradeable of \{intToString (listLen rows)} rows\n"
 
-{- | What the incumbent preference bought, and what it cost — on EVERY run, in
-   ordinary output, derived rather than asserted.
+{- | What keeping gates on their committed rows gained and cost: how many it held, and
+   the pole with it and without (`balTarget False`).
 
-   The trade `balStabPct` makes is churn against pole, and a tool that made it
-   silently would be asking a reader to take both halves on faith.  So the same
-   candidates are packed a SECOND time with the preference off (`balTarget
-   False`) and the two results are compared directly: how many gates the
-   preference held where bare LPT would have moved them, and what the achieved
-   pole is under each.
-
-   ON AN UNPERTURBED, ALREADY-BALANCED REGISTRY BOTH NUMBERS ARE ZERO, AND
-   THAT IS THE HEALTHY READING, NOT A BROKEN COMPARISON.  The committed
-   assignment IS the LPT output, so every incumbent already equals the LPT pick
-   and the preference never fires.  It fires when the baseline moves under it —
-   which is the only situation it exists for.  A reader seeing "0 held, +0.0s"
-   after a re-ingest that moved nothing is being told the truth.
-
-   The comparison arm cannot fail where the emitted arm succeeded
-   (`balPickStable` returns `None` exactly when `balPick` does, and the closed-row
-   seed is identical), but a `Result` is still a `Result`: rather than paper over
-   an impossible case with a zero, say the comparison is unavailable. -}
+   Both are zero when no cost has moved, since the committed assignment is then what
+   the packer gives.  The packing without the preference cannot fail where the other
+   succeeded, and the line says so if it ever does. -}
 balStabLine : List Cand -> List Row -> List Place -> List Row -> String
 balStabLine cs rows0 ps rows = match balTarget False cs rows0
   Err _ =>
@@ -2116,70 +1752,18 @@ balThinLine cs base =
 
 -- ── Out-of-sample error of the packing statistic (S-2, #2222) ───────────────
 
-{- | What the packing statistic's estimates are actually WORTH, printed in
-   ordinary output beside the projection they underwrite.
+{- | How far off the packing statistic is, by leaving out one recorded run at a time:
+   the statistic of every gate over the other runs' samples, summed, against the
+   total the run left out measured.  An estimate is never graded by a sample it was
+   made from.
 
-   Before S-2 the balancer scheduled on `medianMs` with NO STATED ERROR: every
-   number in this report was a point estimate presented as if exact, and the
-   only account of its accuracy was a prose claim in `balCalibLines` that the
-   median "systematically underestimates".  True, as it turns out — but nobody
-   had measured by how much, and the two doc-comments asserting the baseline's
-   sample state had both gone stale within two ingests.  A figure the tool
-   derives on every run cannot rot that way.
+   A gate counts if it has exactly one sample from each recorded run, by
+   `sampleRuns`, so that every line of the table is over the same gates.  When no gate
+   has, which is so of samples older than that field, the block says there is no
+   figure.  It never takes the run from a sample's position.
 
-   THE PROTOCOL, and why it is out-of-sample.  An estimate validated against
-   the samples that defined it is an in-sample residual and is worth nothing:
-   the median of three numbers is trivially close to those three numbers.  So
-   each recorded run is held out in turn, the statistic for every gate is
-   recomputed from the OTHER runs' samples ONLY, and the sum of those
-   estimates is scored against the held-out run's actual total.  No estimate
-   is ever graded against a sample that helped produce it.
-
-   LEAVING OUT A RUN REQUIRES KNOWING WHICH SAMPLE CAME FROM IT, AND THAT
-   IS READ, NEVER INFERRED (FR-1, #2222 review S0-1).  Until FR-1 this block
-   inferred it: `ms[i]` was taken to be the i-th retained run's sample whenever
-   a gate's `samples` equalled the number of distinct runIds in `runs[]`, on
-   the argument that a gate receives at most one sample per run.  The premise
-   is true and the conclusion does not follow.  `test/gate_cost_ingest.sh`
-   trims `runs[]` by total ROW count (`MAX_RUNS`, one row per
-   `runId:runAttempt:shard`) and each gate's `ms` by SAMPLE count
-   (`MAX_SAMPLES`), independently, per gate — the two counters are unrelated,
-   and they agreed only because the committed file happened to hold exactly
-   3 runs x 8 shards with no gate having ever missed one.  One gate failing
-   one run puts that gate's count back to equal with the ALIGNMENT wrong, and
-   every fold then grades one run's estimate against a different run's
-   measurement, at exit 0, with no warning.
-
-   So the join is now by runId, exactly: a gate contributes its sample for
-   fold `i` only if exactly one of its `sampleRuns` entries equals the i-th
-   recorded runId.  Zero matches (a failed gate, a sample older than the
-   retained run window, or a legacy sample with no attribution at all) and
-   ambiguous matches (two samples claiming one runId) both EXCLUDE the gate
-   rather than positioning it.
-
-   THE ADMITTED SET IS THE SAME ACROSS EVERY FOLD, DELIBERATELY.  A gate
-   missing run 2's sample could still be folded into runs 1 and 3, but then
-   each row of the table below would be a sum over a different set of gates
-   and the `predicted`/`actual` columns would not be comparable row to row —
-   a reader would be looking at three totals of three different things.  So
-   the admission is all-or-nothing per gate: a gate is folded in only if it
-   carries an exactly attributed sample for EVERY recorded run, and the
-   header states how many gates that is out of how many are schedulable.
-
-   AND IF NOTHING QUALIFIES, THERE IS NO NUMBER.  A baseline whose samples
-   predate `sampleRuns` (every baseline committed before FR-1) has no
-   attribution to join on, so this block prints what it does not know and how
-   many samples that verdict rests on.  It never falls back to the count-based
-   inference: the whole defect was a plausible number where an absence
-   belonged.
-
-   A gate short a sample is also exactly the case the `balCalibLines` residual
-   blames on failed gates, so the two accounts stay consistent.
-
-   THE FIGURE IS AN UPPER BOUND ON THE PRODUCTION ERROR, NOT AN ESTIMATE OF
-   IT.  Holding out one of N samples trains the statistic at N-1, one below
-   what the committed file actually schedules from, and fewer samples is
-   strictly worse.  Read it as "no worse than this". -}
+   The figure is at worst the error of a real run, since leaving a run out leaves one
+   sample less to take the median of. -}
 balOosBlock : List GateCost -> List Cand -> List RunRecord -> String
 balOosBlock base cs runs =
   let ids = balRunIds runs []
@@ -2434,18 +2018,8 @@ balReport label s cs rs ps runs = stringConcat [
 
 -- ── The decision ────────────────────────────────────────────────────────────
 
--- HYSTERESIS MUST NEVER PRESERVE AN ILLEGAL ASSIGNMENT.
---
--- This is the first test for a reason, and it was not in the first draft: the
--- wasm_only_row fixture caught it.  There, a gate needing wasm-tools sat on
--- a row with `wasm_arm = false`, and moving it to the one legal row changed
--- the pole by 10ms out of 310 — far inside the 5% band.  So the balancer
--- reported "unchanged (within the hysteresis band)", exited 0, and left the
--- gate scheduled on a row where its toolchain is absent.
---
--- A band that damps churn is correct; a band that damps a CORRECTNESS repair
--- is a silent wrong answer.  Cost is what the margin is allowed to weigh, and
--- legality is not a cost.
+-- Whether every gate is on a row that has what it needs.  An assignment that is not
+-- so is replaced whatever the gain in cost would be.
 balCurrentLegal : List Cand -> List Row -> Bool
 balCurrentLegal [] _ = True
 balCurrentLegal (c :: cs) rs
@@ -2453,51 +2027,13 @@ balCurrentLegal (c :: cs) rs
   | c.needsOracleJob && not (balRowHasOracle c.curRow rs) = False
   | otherwise = balCurrentLegal cs rs
 
-{- | THE BAND ANNOTATES; IT NO LONGER DECIDES (S-4, #2178).
+{- | How the report calls the move from the committed assignment to the derived one:
+   the committed one was illegal, the pole gained more than `balMarginPct`, or it
+   gained less.
 
-   S-3 gave the band a THIRD job beyond damping churn: when the committed
-   assignment differed from the target by less than `balMarginPct` of the pole,
-   the balancer kept the committed one and exited 0.  That made "the derived
-   assignment" a SET rather than a value, and a check can only ever police a
-   value.  Measured on the balanced registry, moving `diff_compiler_source_bytes`
-   from `tools` to `types` by hand shifted the pole by 0s, so
-   `medaka gate balance --check` reported *"already balanced"* and exited 0 —
-   the hand edit this slice exists to make red.
-
-   The argument is S-3's own, one step further.  Its comment above says a band
-   that damps a CORRECTNESS repair is a silent wrong answer, because "legality
-   is not a cost".  DERIVEDNESS is not a cost either: the whole point of
-   #2178 is that `shard` stops being data a human may choose, and a band that
-   silently ratifies a human's choice is that property's only hole.
-
-   So the emitted assignment is now always `balTarget` — a pure function of
-   (rows, costs, toolchains).  The band survives as the REPORT's account of how
-   much a move was worth, and `balMarginPct` is still what that account is
-   measured against.
-
-   Idempotence is unaffected and is now trivial rather than argued: the target
-   is a fixed point of itself, so a second run on an unchanged baseline emits
-   byte-identical text and `balWrite` writes nothing.
-
-   What the band cost, and what is paid for it: a baseline re-ingest whose
-   noise moves a gate now moves that gate in `test/gates.toml` too, so a
-   re-ingest commit carries a matrix reshuffle it could otherwise skip.
-   That is the price of the assignment being checkable at all, and the repair
-   is two mechanical commands (`medaka gate balance`, `make gen-ci`), not a
-   judgement call.
-
-   THAT PRICE IS NOW PARTLY PAID BACK, AND NOT BY REINSTATING THIS BAND
-   (S-3, #2218).  Re-ingests became scheduled (S-1), so "a reshuffle per
-   re-ingest" stopped being occasional: measured on this registry, an ordinary
-   ±2% perturbation moved 89–128 of 202 gates.  The response is
-   `balPickStable` — an incumbent preference INSIDE the packing, taking the
-   committed `shard` as an explicit argument — and the distinction from what
-   this comment describes is the entire point.  The band declined to emit a
-   derived value; the preference derives a different value, from a wider input
-   list, and `--check` re-derives it from committed bytes exactly as before.
-   The four annotations below are unchanged and still describe the WHOLE
-   assignment's pole gain; `balStabLine` is where the preference's own
-   arithmetic is reported. -}
+   The derived assignment is emitted in every case.  Keeping the committed one when
+   the gain is small would make `--check` accept an edit by hand that costs little,
+   and `shard` is not for a hand to choose. -}
 balBandNote : Bool -> Bool -> Bool -> String
 balBandNote True _ _ = " — OVERRIDDEN (illegal assignment)"
 balBandNote _ True _ = " — TAKEN"
@@ -2521,26 +2057,9 @@ balMoveLine ps = match balFirstMove ps
   Some p =>
     "  first divergence: '\{p.pname}' is committed on row '\{p.pfrom}' but derives to '\{p.pto}'.\n"
 
-{- | The enforcement.  Distinguishes the two ways the budget can be missed,
-   because they need different repairs: a packing this command could fix, or
-   one gate that has to get faster before any packing can.
-
-   THE SPLIT IS NOW ON WHAT SETS THE FLOOR, NOT ON WHETHER ONE GATE BLOWS THE
-   TARGET (S-4, #2216) — and that is a narrowing, deliberately.  Under
-   `pole / median` the indivisible-gate branch fired whenever one gate was
-   expensive relative to the typical row, which is a fact about the SUITE and
-   was the perverse red (`nonpole_speedup.toml`): that case now scores 1.000 and
-   is not a refusal at all, because the floor moved up with the gate.
-
-   What survives is the case where it is still true: the floor is a lower bound
-   and not always an achievable makespan (500 + three 300s over three rows floors
-   at 500 and cannot beat 600), so a miss whose floor is gate-set is a miss
-   indivisibility caused.  The message keeps the sentence that made the old one
-   worth reading — a reader must leave it knowing the gate has to get FASTER
-   (or be split), not just that a number is renamed — while stating honestly
-   that a repack may still close part of the gap.  Pointing a reader at
-   "rebalance harder" when the answer is "this gate must get faster" costs them
-   the whole investigation; pointing them the other way costs the same. -}
+{- | The refusal of an assignment over the budget.  When one gate sets the floor, the
+   message says that gate has to get faster or be split, since no packing moves the
+   floor while it stands; otherwise that the packing could be better. -}
 balEnforce : List Cand -> List Row -> Option String
 balEnforce cs rs
   | balFactorMilli cs rs <= balTargetMilli = None

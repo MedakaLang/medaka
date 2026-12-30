@@ -1,0 +1,17 @@
+buildFieldOwnerIndex : List (String, (String, String)) -> HashMap String (List (String, String))
+emptyScope : Scope
+guardedPrimitive : Env -> String -> Option String
+hasCtor : Env -> String -> Bool
+hasType : Env -> String -> Bool
+hasValue : Env -> String -> Bool
+indexOwners : List (String, (String, String)) -> HashMap String (List (String, String)) -> Unit
+layerKeys : NameSet -> NameSet -> List String
+localBinding : Env -> Scope -> String -> Bool
+lookupValue : Env -> Scope -> String -> Bool
+mkScope : List String -> Scope
+moduleBindsValue : Env -> String -> Bool
+ownersOf : String -> HashMap String (List (String, String)) -> List (String, String)
+scopeAdd : String -> Scope -> Scope
+scopeExtend : List String -> Scope -> Scope
+scopeMem : String -> Scope -> Bool
+scopeNames : Scope -> List String

@@ -34,7 +34,6 @@ dispatchIdxScoped : ModuleCtx -> String -> List ((IfaceRef, String), Int) -> Opt
 exportedValuesPerMid : List (String, List Decl) -> Map String (List (String, Unit))
 exportsIdentFor : String -> Ident -> List (String, Ident) -> Bool
 graphAliasEntry : String -> QualTable a -> (String, (String, String)) -> List (String, a)
-ieImplExistsForHead : ModuleCtx -> ImplEnv -> String -> HeadKey -> Bool
 ifaceSortKey : IfaceRef -> String
 importFormRows : UsePath -> List (String, a) -> List (String, a)
 importedIfaceRows : Map String (List (String, List String)) -> List Decl -> List (String, List String)
@@ -58,7 +57,6 @@ methodAliasedScope : GraphCtx -> String -> List Decl -> String -> List MethodRow
 methodCandAdmitted : GraphCtx -> String -> List Decl -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
 methodCandImported : GraphCtx -> String -> List Decl -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
 methodCandsAt : String -> Int -> MethodEnv -> List MethodRow
-methodDispatchIdx : ModuleCtx -> String -> Option Int
 methodEntryHere : ModuleCtx -> String -> Option (IfaceRef, List String, Ty, List (String, List Kind))
 methodIfaceHere : ModuleCtx -> String -> Option IfaceRef
 methodImportedScope : GraphCtx -> String -> Bool -> List Decl -> String -> List MethodRow -> MethodScope

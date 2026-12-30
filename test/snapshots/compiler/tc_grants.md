@@ -1,5 +1,5 @@
 # META
-source_lines=1233
+source_lines=1229
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_grants: capability grant recording: which grants a binding records (the top, recursive,
@@ -174,7 +174,6 @@ grantNameIn env n
 -- A scheme's quantified authorities in grant order: first occurrence in the
 -- type read left to right (an arrow's domain, its row, its result), so a
 -- scheme and every copy of it list them alike whatever ids they carry.
-export
 authGrantOrder : Scheme -> List Int
 authGrantOrder (Forall _ _ [] _ _ _) = []
 authGrantOrder (Forall _ _ avars _ force body) =
@@ -197,7 +196,6 @@ grantOrder scheme =
 -- order the type is read.  A body holds a bound of the label beside the variable
 -- only inside a row that covers both, so these are all a binding of the scheme can
 -- need (EFFECTS-SEMANTICS §2.3).
-export
 tailGrantPairs : Scheme -> List (Ref Effvar, String)
 tailGrantPairs (Forall _ [] _ _ _ _) = []
 tailGrantPairs (Forall _ evars _ _ _ body) =
@@ -579,7 +577,6 @@ firstSpanBelow e =
       e
   found.value
 
-export
 fileBoundSite : String -> Loc -> String
 -- Parsed locations may have an empty file field; the module keeps equal
 -- source spans in different modules from sharing a bound.
@@ -1041,7 +1038,6 @@ recordCallBoundAt mctx scope callee row =
 -- its shape from the value met at it, as `push`'s `a` does in
 -- `push (f x) rest`, so it is an arrow only when that value's type is one or
 -- is itself still a variable.
-export
 mayBeFunction : Mono -> Bool
 mayBeFunction t = match normalize t
   TFun _ _ _ => True
@@ -1278,12 +1274,12 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "externCallee" ((PVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "fileGrantExterns")) (EVar "FileExternCallee") (EVar "NoGrantCallee")))
 (DTypeSig true "grantNameIn" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "grantNameIn" ((PVar "env") (PVar "n")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "grantsEnabled") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (ELit LUnit))) (EVar "False") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "n")) (arm (PCon "Some" (PVar "b")) () (EMatch (EFieldAccess (EVar "b") "ebMethodRow") (arm (PCon "Some" PWild) () (EVar "False")) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "grantCalleeOf") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "n")) (arm (PCon "SourceCallee") () (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "schemeAuthIds") (EFieldAccess (EFieldAccess (EVar "b") "ebValue") "vsScheme"))) (EApp (EVar "isNonEmptyL") (EApp (EVar "tailGrantPairs") (EFieldAccess (EFieldAccess (EVar "b") "ebValue") "vsScheme"))))) (arm (PCon "FileExternCallee") () (EApp (EVar "isNonEmptyL") (EApp (EVar "schemeAuthIds") (EFieldAccess (EFieldAccess (EVar "b") "ebValue") "vsScheme")))) (arm (PCon "NoGrantCallee") () (EVar "False")))))) (arm (PCon "None") () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "authGrantOrder" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Int"))))
+(DTypeSig false "authGrantOrder" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "authGrantOrder" ((PCon "Forall" PWild PWild (PList) PWild PWild PWild)) (EListLit))
 (DFunDef false "authGrantOrder" ((PCon "Forall" PWild PWild (PVar "avars") PWild (PVar "force") (PVar "body"))) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "reverseL") (EApp (EApp (EVar "authOrderRow") (EVar "force")) (EApp (EApp (EVar "authOrderIn") (EVar "body")) (EListLit))))) (DoLet false false (PVar "quantified") (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EApp (EVar "containsI") (EVar "i")) (EVar "avars")))) (EVar "seen"))) (DoExpr (EBinOp "++" (EVar "quantified") (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "containsI") (EVar "i")) (EVar "quantified"))))) (EVar "avars"))))))
 (DTypeSig true "grantOrder" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "grantOrder" ((PVar "scheme")) (EBinOp "++" (EApp (EVar "authGrantOrder") (EVar "scheme")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "cell") (PVar "label"))) (EApp (EApp (EVar "tailGrantId") (EApp (EVar "effvarId") (EVar "cell"))) (EVar "label")))) (EApp (EVar "tailGrantPairs") (EVar "scheme")))))
-(DTypeSig true "tailGrantPairs" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "String")))))
+(DTypeSig false "tailGrantPairs" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "String")))))
 (DFunDef false "tailGrantPairs" ((PCon "Forall" PWild (PList) PWild PWild PWild PWild)) (EListLit))
 (DFunDef false "tailGrantPairs" ((PCon "Forall" PWild (PVar "evars") PWild PWild PWild (PVar "body"))) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "tailPairsIn") (ELam ((PVar "i")) (EApp (EApp (EVar "containsI") (EVar "i")) (EVar "evars")))) (EVar "body")) (EListLit))))
 (DTypeSig true "ownTailIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
@@ -1350,7 +1346,7 @@ clausesOf n m = reverse (clausesAt n m)
 (DTypeSig false "firstSpanBelow" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "Int")))))
 (DFunDef false "firstSpanBelow" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (ETuple (EVar "l") (ELit (LInt 0)))))
 (DFunDef false "firstSpanBelow" ((PVar "e")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildExprs") (ELam ((PVar "child")) (EBlock (DoExpr (EMatch (EFieldAccess (EVar "found") "value") (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "found")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "l") (PVar "depth"))) (ETuple (EVar "l") (EBinOp "+" (EVar "depth") (ELit (LInt 1)))))) (EApp (EVar "firstSpanBelow") (EVar "child"))))) (arm (PCon "Some" PWild) () (ELit LUnit)))) (DoExpr (EVar "child"))))) (EVar "e"))) (DoExpr (EFieldAccess (EVar "found") "value"))))
-(DTypeSig true "fileBoundSite" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "String"))))
+(DTypeSig false "fileBoundSite" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "String"))))
 (DFunDef false "fileBoundSite" ((PVar "mid") (PVar "loc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "mid"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "fileBoundKey") (EVar "loc")))) (ELit (LString ""))))
 (DTypeSig true "fileValueKey" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "fileValueKey" ((PVar "mid") (PVar "e")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "loc") (PVar "depth"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "fileBoundSite") (EVar "mid")) (EVar "loc")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "depth")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "fileValueShape") (EVar "e")))) (ELit (LString ""))))) (EApp (EVar "firstSpanAt") (EVar "e"))))
@@ -1456,7 +1452,7 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "callBoundRow" ((PVar "forcing") (PVar "row")) (EIf (EVar "forcing") (EApp (EApp (EVar "EffRow") (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "row")))) (EVar "None")) (EIf (EVar "otherwise") (EVar "row") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "recordCallBoundAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Expr") (TyFun (TyCon "EffRow") (TyCon "Unit"))))))
 (DFunDef false "recordCallBoundAt" ((PVar "mctx") (PVar "scope") (PVar "callee") (PVar "row")) (EBlock (DoLet false false (PVar "unit") (EApp (EVar "tconBuiltin") (ELit (LString "Unit")))) (DoLet false false (PVar "ty") (EApp (EApp (EApp (EVar "TFun") (EVar "unit")) (EVar "row")) (EVar "unit"))) (DoExpr (EIf (EApp (EVar "hasFileBoundValue") (EVar "ty")) (EApp (EApp (EApp (EApp (EVar "recordValueBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "callee")) (EVar "ty")) (ELit LUnit)))))
-(DTypeSig true "mayBeFunction" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DTypeSig false "mayBeFunction" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "mayBeFunction" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm (PCon "TVar" PWild) () (EVar "True")) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "mayBeFunction") (EVar "inner"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "recordValueBoundAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
 (DFunDef false "recordValueBoundAt" ((PVar "mctx") (PVar "scope") (PVar "e") (PVar "ty")) (EBlock (DoLet false false (PVar "mid") (EFieldAccess (EApp (EApp (EVar "Scopes.scopeFrame") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "scope")) "sfModuleId")) (DoLet false false (PVar "key") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "fileUnplacedKey") (EVar "mid")))) (EApp (EApp (EVar "fileValueKey") (EVar "mid")) (EVar "e")))) (DoLet false false (PVar "st") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "grants")) (DoLet false false (PVar "held") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EVar "st") "gsValueBounds") "value")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "bound")) (EApp (EApp (EVar "sameConstantBound") (EVar "ty")) (EApp (EVar "fst") (EVar "bound"))))) (EVar "held"))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "gsValueBounds")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (ETuple (EVar "ty") (EApp (EApp (EVar "grantChainAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "scope"))) (EVar "held"))) (EFieldAccess (EFieldAccess (EVar "st") "gsValueBounds") "value"))) (ELit LUnit)))))
@@ -1539,12 +1535,12 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "externCallee" ((PVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "fileGrantExterns")) (EVar "FileExternCallee") (EVar "NoGrantCallee")))
 (DTypeSig true "grantNameIn" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "grantNameIn" ((PVar "env") (PVar "n")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "grantsEnabled") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (ELit LUnit))) (EVar "False") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "n")) (arm (PCon "Some" (PVar "b")) () (EMatch (EFieldAccess (EVar "b") "ebMethodRow") (arm (PCon "Some" PWild) () (EVar "False")) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "grantCalleeOf") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "n")) (arm (PCon "SourceCallee") () (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EVar "schemeAuthIds") (EFieldAccess (EFieldAccess (EVar "b") "ebValue") "vsScheme"))) (EApp (EVar "isNonEmptyL") (EApp (EVar "tailGrantPairs") (EFieldAccess (EFieldAccess (EVar "b") "ebValue") "vsScheme"))))) (arm (PCon "FileExternCallee") () (EApp (EVar "isNonEmptyL") (EApp (EVar "schemeAuthIds") (EFieldAccess (EFieldAccess (EVar "b") "ebValue") "vsScheme")))) (arm (PCon "NoGrantCallee") () (EVar "False")))))) (arm (PCon "None") () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "authGrantOrder" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Int"))))
+(DTypeSig false "authGrantOrder" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "authGrantOrder" ((PCon "Forall" PWild PWild (PList) PWild PWild PWild)) (EListLit))
 (DFunDef false "authGrantOrder" ((PCon "Forall" PWild PWild (PVar "avars") PWild (PVar "force") (PVar "body"))) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "reverseL") (EApp (EApp (EVar "authOrderRow") (EVar "force")) (EApp (EApp (EVar "authOrderIn") (EVar "body")) (EListLit))))) (DoLet false false (PVar "quantified") (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EApp (EVar "containsI") (EVar "i")) (EVar "avars")))) (EVar "seen"))) (DoExpr (EBinOp "++" (EVar "quantified") (EApp (EApp (EVar "filterList") (ELam ((PVar "i")) (EApp (EVar "not") (EApp (EApp (EVar "containsI") (EVar "i")) (EVar "quantified"))))) (EVar "avars"))))))
 (DTypeSig true "grantOrder" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "grantOrder" ((PVar "scheme")) (EBinOp "++" (EApp (EVar "authGrantOrder") (EVar "scheme")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "cell") (PVar "label"))) (EApp (EApp (EVar "tailGrantId") (EApp (EVar "effvarId") (EVar "cell"))) (EVar "label")))) (EApp (EVar "tailGrantPairs") (EVar "scheme")))))
-(DTypeSig true "tailGrantPairs" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "String")))))
+(DTypeSig false "tailGrantPairs" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyCon "String")))))
 (DFunDef false "tailGrantPairs" ((PCon "Forall" PWild (PList) PWild PWild PWild PWild)) (EListLit))
 (DFunDef false "tailGrantPairs" ((PCon "Forall" PWild (PVar "evars") PWild PWild PWild (PVar "body"))) (EApp (EVar "reverseL") (EApp (EApp (EApp (EVar "tailPairsIn") (ELam ((PVar "i")) (EApp (EApp (EVar "containsI") (EVar "i")) (EVar "evars")))) (EVar "body")) (EListLit))))
 (DTypeSig true "ownTailIds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int")))))
@@ -1611,7 +1607,7 @@ clausesOf n m = reverse (clausesAt n m)
 (DTypeSig false "firstSpanBelow" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "Int")))))
 (DFunDef false "firstSpanBelow" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (ETuple (EVar "l") (ELit (LInt 0)))))
 (DFunDef false "firstSpanBelow" ((PVar "e")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildExprs") (ELam ((PVar "child")) (EBlock (DoExpr (EMatch (EFieldAccess (EVar "found") "value") (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "found")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "l") (PVar "depth"))) (ETuple (EVar "l") (EBinOp "+" (EVar "depth") (ELit (LInt 1)))))) (EApp (EVar "firstSpanBelow") (EVar "child"))))) (arm (PCon "Some" PWild) () (ELit LUnit)))) (DoExpr (EVar "child"))))) (EVar "e"))) (DoExpr (EFieldAccess (EVar "found") "value"))))
-(DTypeSig true "fileBoundSite" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "String"))))
+(DTypeSig false "fileBoundSite" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "String"))))
 (DFunDef false "fileBoundSite" ((PVar "mid") (PVar "loc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "mid"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "fileBoundKey") (EVar "loc")))) (ELit (LString ""))))
 (DTypeSig true "fileValueKey" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "fileValueKey" ((PVar "mid") (PVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "loc") (PVar "depth"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "fileBoundSite") (EVar "mid")) (EVar "loc")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "depth")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "fileValueShape") (EVar "e")))) (ELit (LString ""))))) (EApp (EVar "firstSpanAt") (EVar "e"))))
@@ -1717,7 +1713,7 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "callBoundRow" ((PVar "forcing") (PVar "row")) (EIf (EVar "forcing") (EApp (EApp (EVar "EffRow") (EApp (EVar "fst") (EApp (EVar "rowFlat") (EVar "row")))) (EVar "None")) (EIf (EVar "otherwise") (EVar "row") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "recordCallBoundAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Expr") (TyFun (TyCon "EffRow") (TyCon "Unit"))))))
 (DFunDef false "recordCallBoundAt" ((PVar "mctx") (PVar "scope") (PVar "callee") (PVar "row")) (EBlock (DoLet false false (PVar "unit") (EApp (EVar "tconBuiltin") (ELit (LString "Unit")))) (DoLet false false (PVar "ty") (EApp (EApp (EApp (EVar "TFun") (EVar "unit")) (EVar "row")) (EVar "unit"))) (DoExpr (EIf (EApp (EVar "hasFileBoundValue") (EVar "ty")) (EApp (EApp (EApp (EApp (EVar "recordValueBoundAt") (EVar "mctx")) (EVar "scope")) (EVar "callee")) (EVar "ty")) (ELit LUnit)))))
-(DTypeSig true "mayBeFunction" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DTypeSig false "mayBeFunction" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "mayBeFunction" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm (PCon "TVar" PWild) () (EVar "True")) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "mayBeFunction") (EVar "inner"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "recordValueBoundAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
 (DFunDef false "recordValueBoundAt" ((PVar "mctx") (PVar "scope") (PVar "e") (PVar "ty")) (EBlock (DoLet false false (PVar "mid") (EFieldAccess (EApp (EApp (EVar "Scopes.scopeFrame") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "scope")) "sfModuleId")) (DoLet false false (PVar "key") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EVar "fileUnplacedKey") (EVar "mid")))) (EApp (EApp (EVar "fileValueKey") (EVar "mid")) (EVar "e")))) (DoLet false false (PVar "st") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "grants")) (DoLet false false (PVar "held") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EFieldAccess (EVar "st") "gsValueBounds") "value")))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "bound")) (EApp (EApp (EVar "sameConstantBound") (EVar "ty")) (EApp (EVar "fst") (EVar "bound"))))) (EVar "held"))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "gsValueBounds")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (ETuple (EVar "ty") (EApp (EApp (EVar "grantChainAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "scope"))) (EVar "held"))) (EFieldAccess (EFieldAccess (EVar "st") "gsValueBounds") "value"))) (ELit LUnit)))))

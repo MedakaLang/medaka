@@ -1,5 +1,5 @@
 # META
-source_lines=272
+source_lines=258
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-directive-reason: a `-- lint-disable-*` directive with no comment in its own comment block stating the constraint that forced it. An issue number alone is not a reason.
@@ -14,6 +14,7 @@ import frontend.parser.{
 }
 import driver.diagnostics.{Severity(..)}
 import support.util.{contains, anyList, filterList}
+import list.{zip}
 import string.{toLowerAscii, words}
 import regex.{Regex, compileOrPanic, isMatch}
 import frontend.lexer.{Comment, commentLine, commentText}
@@ -39,7 +40,6 @@ import tools.lint_shared.{
   lineLoc,
   parseDirective,
   ruleNameDirectiveReason,
-  zipDeclPos,
 }
 
 export
@@ -63,28 +63,17 @@ rule =
     None
 
 -- A `-- lint-disable-*` directive with no comment stating the constraint that
--- forced it is itself a finding: the same failure mode the-baseline-goes-down
--- sprint found only by hand.
+-- forced it is itself a finding.
 --
 -- The reason must live in the SAME contiguous comment block as the directive
--- (`factCommentBlocks`, the grouping rule-promissory-reader reads too) —
--- above it, below it, or beside another directive in the
--- same block. Several existing file-scope directives sit on line 1, where
--- nothing can precede them, and state their reason in the lines that follow
--- instead (`compiler/tools/lsp.mdk`, `compiler/backend/wasm_emit.mdk`); the
--- same-block rule (rather than "immediately above only") is what keeps this
--- rule silent on those.
+-- (`factCommentBlocks`): above it, below it, or beside another directive.  A
+-- file-scope directive on line 1 has nothing above it, so its reason stands below.
 --
 -- A `lint-disable-line`/`lint-disable-next-line` directive whose own block
--- has no reason gets ONE fallback: `export\n<name> : <type>` (or a bare
--- signature line alone) can sit between a leading doc comment and the
--- directive, breaking block contiguity even though a reader plainly reads
--- that comment as the declaration's reason (`compiler/tools/lint.mdk`'s own
--- `trimWs`, `compiler/entries/entry_support.mdk`'s `failWith`). The parsed
--- AST already threads `Positions` into every rule, so instead of guessing
--- what a "signature-only" line looks like, find the `DeclPos` the directive's
--- target line falls inside and check the comment block ending immediately
--- before THAT declaration starts.
+-- has no reason gets one fallback: a signature line may stand between a leading
+-- doc comment and the directive, which ends the block although the comment is the
+-- declaration's.  So the block that ends just before the declaration the directive
+-- covers (its `DeclPos`) is read as well.
 --
 -- A block counts as reasoned when some OTHER comment in it (not a directive
 -- line itself) has a "substantive word": a run of at least 4 alphabetic
@@ -100,7 +89,7 @@ ruleDirectiveReason : StdlibIndex ->
 ruleDirectiveReason _ _ facts pos prog =
   let comments = factComments facts
   let blocks = factCommentBlocks facts
-  let declZips = zipDeclPos prog (positionsDecls pos)
+  let declZips = zip prog (positionsDecls pos)
   let dirCmts = filterList (c => isSome (parseDirective c)) comments
   flatMap (directiveReasonCheck comments blocks declZips) dirCmts
 
@@ -141,11 +130,8 @@ directiveReasoned comments blocks declZips c =
 -- Walk backward from `line` through a CHAIN of declarations that abut it
 -- exactly (no blank line between): a signature-only `DTypeSig` (alone or
 -- `export`-prefixed) between a leading doc comment and the directive it
--- explains — `compiler/tools/lint.mdk`'s own `trimWs` a few hundred lines
--- above this rule, `compiler/entries/entry_support.mdk`'s `failWith` — or a
--- one-line-per-clause function whose OWN signature sits one hop further back
--- (`compiler/types/route_key.mdk`'s `rkEffAtom`: directive between its two
--- clauses, reason above the signature two hops up). Each hop requires the
+-- explains, or a function of one-line clauses whose signature sits one hop further
+-- back.  Each hop requires the
 -- PRECEDING declaration to end on the exact line before AND to be the SAME
 -- declaration the directive suppresses — a `DTypeSig`/`DFunDef` sharing the
 -- target's own name — so a real blank line still stops the walk, and so does
@@ -280,15 +266,16 @@ directiveReasonFinding c = Finding {
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "anyList" false) (mem "filterList" false))))
+(DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "toLowerAscii" false) (mem "words" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "CommentBlock" true) (mem "factComments" false) (mem "factCommentBlocks" false) (mem "mkRule" false) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "parseDirective" false) (mem "ruleNameDirectiveReason" false) (mem "zipDeclPos" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "parseDirective" false) (mem "ruleNameDirectiveReason" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDirectiveReason")) (fa "summary" (ELit (LString "a `-- lint-disable-*` directive with no comment in its own comment block stating the constraint that forced it — an issue number alone is not a reason (#2862)"))) (fa "doc" (ELit (LString "A `-- lint-disable-*` directive needs a comment in its own comment block stating the constraint that forced it; an issue number alone is not a reason (#2862). This enforces the repository suppression convention.\n\nBefore:\n  -- lint-disable-next-line rule-x\nAfter:\n  -- bounded: at most 3 fields, so a list lookup is cheaper\n  -- lint-disable-next-line rule-x"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleDirectiveReason")) (EVar "None")))
 (DTypeSig false "ruleDirectiveReason" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleDirectiveReason" (PWild PWild (PVar "facts") (PVar "pos") (PVar "prog")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "factComments") (EVar "facts"))) (DoLet false false (PVar "blocks") (EApp (EVar "factCommentBlocks") (EVar "facts"))) (DoLet false false (PVar "declZips") (EApp (EApp (EVar "zipDeclPos") (EVar "prog")) (EApp (EVar "positionsDecls") (EVar "pos")))) (DoLet false false (PVar "dirCmts") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "isSome") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "comments"))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "directiveReasonCheck") (EVar "comments")) (EVar "blocks")) (EVar "declZips"))) (EVar "dirCmts")))))
+(DFunDef false "ruleDirectiveReason" (PWild PWild (PVar "facts") (PVar "pos") (PVar "prog")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "factComments") (EVar "facts"))) (DoLet false false (PVar "blocks") (EApp (EVar "factCommentBlocks") (EVar "facts"))) (DoLet false false (PVar "declZips") (EApp (EApp (EVar "zip") (EVar "prog")) (EApp (EVar "positionsDecls") (EVar "pos")))) (DoLet false false (PVar "dirCmts") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "isSome") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "comments"))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "directiveReasonCheck") (EVar "comments")) (EVar "blocks")) (EVar "declZips"))) (EVar "dirCmts")))))
 (DTypeSig false "directiveReasonCheck" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyFun (TyApp (TyCon "List") (TyCon "CommentBlock")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "Finding")))))))
 (DFunDef false "directiveReasonCheck" ((PVar "comments") (PVar "blocks") (PVar "declZips") (PVar "c")) (EIf (EApp (EApp (EApp (EApp (EVar "directiveReasoned") (EVar "comments")) (EVar "blocks")) (EVar "declZips")) (EVar "c")) (EListLit) (EListLit (EApp (EVar "directiveReasonFinding") (EVar "c")))))
 (DTypeSig false "directiveReasoned" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyFun (TyApp (TyCon "List") (TyCon "CommentBlock")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyFun (TyCon "Comment") (TyCon "Bool"))))))
@@ -342,15 +329,16 @@ directiveReasonFinding c = Finding {
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "anyList" false) (mem "filterList" false))))
+(DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "toLowerAscii" false) (mem "words" false))))
 (DUse false (UseGroup ("regex") ((mem "Regex" false) (mem "compileOrPanic" false) (mem "isMatch" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "DirScope" true) (mem "Directive" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "CommentBlock" true) (mem "factComments" false) (mem "factCommentBlocks" false) (mem "mkRule" false) (mem "noFix" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "parseDirective" false) (mem "ruleNameDirectiveReason" false) (mem "zipDeclPos" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "lineLoc" false) (mem "parseDirective" false) (mem "ruleNameDirectiveReason" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDirectiveReason")) (fa "summary" (ELit (LString "a `-- lint-disable-*` directive with no comment in its own comment block stating the constraint that forced it — an issue number alone is not a reason (#2862)"))) (fa "doc" (ELit (LString "A `-- lint-disable-*` directive needs a comment in its own comment block stating the constraint that forced it; an issue number alone is not a reason (#2862). This enforces the repository suppression convention.\n\nBefore:\n  -- lint-disable-next-line rule-x\nAfter:\n  -- bounded: at most 3 fields, so a list lookup is cheaper\n  -- lint-disable-next-line rule-x"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleDirectiveReason")) (EVar "None")))
 (DTypeSig false "ruleDirectiveReason" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleDirectiveReason" (PWild PWild (PVar "facts") (PVar "pos") (PVar "prog")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "factComments") (EVar "facts"))) (DoLet false false (PVar "blocks") (EApp (EVar "factCommentBlocks") (EVar "facts"))) (DoLet false false (PVar "declZips") (EApp (EApp (EVar "zipDeclPos") (EVar "prog")) (EApp (EVar "positionsDecls") (EVar "pos")))) (DoLet false false (PVar "dirCmts") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "isSome") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "comments"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "directiveReasonCheck") (EVar "comments")) (EVar "blocks")) (EVar "declZips"))) (EVar "dirCmts")))))
+(DFunDef false "ruleDirectiveReason" (PWild PWild (PVar "facts") (PVar "pos") (PVar "prog")) (EBlock (DoLet false false (PVar "comments") (EApp (EVar "factComments") (EVar "facts"))) (DoLet false false (PVar "blocks") (EApp (EVar "factCommentBlocks") (EVar "facts"))) (DoLet false false (PVar "declZips") (EApp (EApp (EVar "zip") (EVar "prog")) (EApp (EVar "positionsDecls") (EVar "pos")))) (DoLet false false (PVar "dirCmts") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EVar "isSome") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "comments"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "directiveReasonCheck") (EVar "comments")) (EVar "blocks")) (EVar "declZips"))) (EVar "dirCmts")))))
 (DTypeSig false "directiveReasonCheck" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyFun (TyApp (TyCon "List") (TyCon "CommentBlock")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "Finding")))))))
 (DFunDef false "directiveReasonCheck" ((PVar "comments") (PVar "blocks") (PVar "declZips") (PVar "c")) (EIf (EApp (EApp (EApp (EApp (EVar "directiveReasoned") (EVar "comments")) (EVar "blocks")) (EVar "declZips")) (EVar "c")) (EListLit) (EListLit (EApp (EVar "directiveReasonFinding") (EVar "c")))))
 (DTypeSig false "directiveReasoned" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyFun (TyApp (TyCon "List") (TyCon "CommentBlock")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyFun (TyCon "Comment") (TyCon "Bool"))))))

@@ -100,7 +100,6 @@ methodContexts : ModuleCtx -> List MethodSchemeRow -> Map String (List VecObl)
 methodDictArityOf : ModuleCtx -> String -> Int
 methodInterfacePredicateTemplate : List String -> List (String, Mono) -> List (Option Mono)
 methodPredicateSlotsOfType : ModuleCtx -> Ty -> List (String, Mono) -> SigVars -> List Int -> List MethodPredicateSlot
-methodRowNumObservation : ModuleCtx -> String -> List Decl -> List Decl -> NumAnchorTestObservation
 methodSchemeRows : ModuleCtx -> List (String, List Kind) -> IfaceRef -> List String -> List IfaceMethod -> List MethodSchemeRow
 methodSchemesPure : ModuleCtx -> List (String, List Kind) -> List IfaceMethod -> List (String, Scheme)
 mintParamReprs : ModuleCtx -> List String -> List Kind -> List Mono
@@ -148,7 +147,6 @@ restAtoms : List (Option (List Atom)) -> List (Option (List Atom))
 rowArgAtomsApp : ModuleCtx -> List (String, List Kind) -> TyConOrigin -> String -> List Ty -> Option (List (String, List Atom))
 rowArgAtomsIn : ModuleCtx -> List (String, List Kind) -> Ty -> List (String, List Atom)
 rowArgAtomsVarApp : ModuleCtx -> List (String, List Kind) -> String -> List Ty -> Option (List (String, List Atom))
-seedNumLitFromIntAnchor : ModuleCtx -> List MethodSchemeRow -> Unit
 setMethodPredicateSlotEntry : ModuleCtx -> String -> List MethodPredicateSlot -> Unit
 settledDefinerRows : String -> Map String (List (String, String)) -> List (String, (String, String)) -> List (String, (String, String))
 settledPairs : String -> List (String, String) -> List (String, String)

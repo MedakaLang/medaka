@@ -1,5 +1,5 @@
 # META
-source_lines=77
+source_lines=76
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Decl(..), ExternDecl(..), Ty(..)}
@@ -10,7 +10,6 @@ import types.repr.{ppTy}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.util.{listLen, escStr, joinWith, sentinelExternName}
 
-export
 runtimeAbiIndex : OrdMap CallableShape
 runtimeAbiIndex = omFromPairs runtimeAbiRows omEmpty
 
@@ -88,7 +87,7 @@ renderRow (name, s) =
 (DUse false (UseGroup ("types" "repr") ((mem "ppTy" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "escStr" false) (mem "joinWith" false) (mem "sentinelExternName" false))))
-(DTypeSig true "runtimeAbiIndex" (TyApp (TyCon "OrdMap") (TyCon "CallableShape")))
+(DTypeSig false "runtimeAbiIndex" (TyApp (TyCon "OrdMap") (TyCon "CallableShape")))
 (DFunDef false "runtimeAbiIndex" () (EApp (EApp (EVar "omFromPairs") (EVar "runtimeAbiRows")) (EVar "omEmpty")))
 (DTypeSig true "runtimeAbi" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CallableShape"))))
 (DFunDef false "runtimeAbi" ((PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "runtimeAbiIndex")))
@@ -128,7 +127,7 @@ renderRow (name, s) =
 (DUse false (UseGroup ("types" "repr") ((mem "ppTy" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "escStr" false) (mem "joinWith" false) (mem "sentinelExternName" false))))
-(DTypeSig true "runtimeAbiIndex" (TyApp (TyCon "OrdMap") (TyCon "CallableShape")))
+(DTypeSig false "runtimeAbiIndex" (TyApp (TyCon "OrdMap") (TyCon "CallableShape")))
 (DFunDef false "runtimeAbiIndex" () (EApp (EApp (EVar "omFromPairs") (EVar "runtimeAbiRows")) (EVar "omEmpty")))
 (DTypeSig true "runtimeAbi" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CallableShape"))))
 (DFunDef false "runtimeAbi" ((PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "runtimeAbiIndex")))

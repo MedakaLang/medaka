@@ -1,5 +1,5 @@
 # META
-source_lines=992
+source_lines=971
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
@@ -42,7 +42,7 @@ stages=DESUGAR,MARK
 -- are process-global values this codec neither relocates nor interprets, and the
 -- header's high-water is returned for the caller to raise its counters with.  A
 -- quantified id is not counted: it is replaced by a fresh variable when a scheme is
--- instantiated (`tc_unify.mdk:instantiate`).
+-- instantiated (`tc_scheme.mdk:instantiate`).
 -- The scheme-level nodes are `types.interface_sexp`'s; the others are written here:
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)
@@ -375,7 +375,6 @@ export
 encodeModuleFile : FileKey -> Int -> List ModuleSection -> String
 encodeModuleFile = encodeModuleFileWith factsFileCodec
 
-export
 encodeModuleFileWith : ModuleFileCodec ->
   FileKey ->
   Int ->
@@ -743,12 +742,6 @@ keyDifference expected k
 headerFieldCount : Int
 headerFieldCount = 8
 
--- The key a file's header claims, read off that line alone: the version and the
--- header's shape are checked, the digest and the sections are not.
-export
-readModuleFileKey : String -> Result InterfaceFault FileKey
-readModuleFileKey = readModuleFileKeyWith factsFileCodec
-
 export
 readModuleFileKeyWith : ModuleFileCodec ->
   String ->
@@ -945,20 +938,6 @@ decodeModuleFileGatedWith codec gate receiver text = do
   sections <- traverse (readSection codec receiver rest) entries
   Ok (high, sections)
 
--- The writer's high-water and the one interface of the file valid under a join
--- [holds] accepts, read over the receiver's in-process [receiver] key once [gate]
--- has found the header's key fresh; `None` when no section lists such a join.  The
--- order is `decodeModuleFileGated`'s, but the index is the one digest checked
--- before the choice, and only the chosen section is hashed and decoded.
-export
-decodeModuleSectionGated : (FileKey -> Option String) ->
-  (List (List Atom) -> Bool) ->
-  ModuleKey ->
-  String ->
-  Result InterfaceFault (Int, Option ModuleInterface)
-decodeModuleSectionGated =
-  decodeModuleSectionGatedWith (factsFileCodecReading fullSectionReader)
-
 export
 decodeModuleSectionGatedWith : ModuleFileCodec ->
   (FileKey -> Option String) ->
@@ -1070,7 +1049,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "indexLine" ((PVar "high") (PVar "carried") (PVar "lines")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "index"))) (EBinOp "::" (EApp (EVar "intNode") (EApp (EVar "length") (EVar "lines"))) (EBinOp "::" (EApp (EVar "intNode") (EVar "high")) (EBinOp "::" (EApp (EApp (EVar "tagged") (ELit (LString "carried"))) (EListLit (EApp (EVar "intNode") (EApp (EVar "S.byteLength") (EVar "carried"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "carried"))))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "joins") (PVar "text"))) (EApp (EApp (EVar "tagged") (ELit (LString "entry"))) (EListLit (EApp (EVar "joinsNode") (EVar "joins")) (EApp (EVar "intNode") (EApp (EVar "S.byteLength") (EVar "text"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "text"))))))) (EVar "lines"))))))) (ELit (LString "\n"))))
 (DTypeSig true "encodeModuleFile" (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String")))))
 (DFunDef false "encodeModuleFile" () (EApp (EVar "encodeModuleFileWith") (EVar "factsFileCodec")))
-(DTypeSig true "encodeModuleFileWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String"))))))
+(DTypeSig false "encodeModuleFileWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String"))))))
 (DFunDef false "encodeModuleFileWith" ((PVar "codec") (PVar "key") (PVar "high")) (EApp (EApp (EApp (EApp (EVar "encodeModuleFileCarrying") (EVar "codec")) (EVar "key")) (EVar "high")) (EListLit)))
 (DTypeSig true "encodeModuleFileCarrying" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String")))))))
 (DFunDef false "encodeModuleFileCarrying" ((PVar "codec") (PVar "key") (PVar "high") (PVar "carried") (PVar "sections")) (EApp (EApp (EApp (EApp (EApp (EVar "encodeModuleFileOf") (EVar "codec")) (EVar "key")) (EVar "high")) (EApp (EVar "carriedText") (EVar "carried"))) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EVar "s") "msJoins") (EApp (EFieldAccess (EVar "codec") "mfBody") (EFieldAccess (EVar "s") "msInterface"))))) (EVar "sections"))))
@@ -1130,8 +1109,6 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "keyDifference" ((PVar "expected") (PVar "k")) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkModule") (EFieldAccess (EVar "expected") "fkModule")) (EApp (EVar "Some") (ELit (LString "module"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkSource") (EFieldAccess (EVar "expected") "fkSource")) (EApp (EVar "Some") (ELit (LString "source"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkImports") (EFieldAccess (EVar "expected") "fkImports")) (EApp (EVar "Some") (ELit (LString "imports"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkPrelude") (EFieldAccess (EVar "expected") "fkPrelude")) (EApp (EVar "Some") (ELit (LString "prelude"))) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "k") "fkCompiler") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "expected") "fkCompiler") (ELit (LString "")))) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkCompiler") (EFieldAccess (EVar "expected") "fkCompiler")) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkFormat") (EFieldAccess (EVar "expected") "fkFormat")) (EApp (EVar "Some") (ELit (LString "format"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "headerFieldCount" (TyCon "Int"))
 (DFunDef false "headerFieldCount" () (ELit (LInt 8)))
-(DTypeSig true "readModuleFileKey" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "FileKey"))))
-(DFunDef false "readModuleFileKey" () (EApp (EVar "readModuleFileKeyWith") (EVar "factsFileCodec")))
 (DTypeSig true "readModuleFileKeyWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "FileKey")))))
 (DFunDef false "readModuleFileKeyWith" ((PVar "codec") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramed") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EVar "headerFieldCount")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") PWild PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "readHeaderFields") (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") PWild PWild) () (EApp (EVar "Ok") (EVar "key")))))))))))
 (DData Private "IndexEntry" () ((variant "IndexEntry" (ConNamed (field "ieJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "ieLength" (TyCon "Int")) (field "ieDigest" (TyCon "String")) (field "ieOrdinal" (TyCon "Int")) (field "ieOffset" (TyCon "Int"))))) ())
@@ -1160,8 +1137,6 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "decodeModuleFileGated" () (EApp (EVar "decodeModuleFileGatedWith") (EApp (EVar "factsFileCodecReading") (EVar "fullSectionReader"))))
 (DTypeSig true "decodeModuleFileGatedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "ModuleSection")))))))))
 (DFunDef false "decodeModuleFileGatedWith" ((PVar "codec") (PVar "gate") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openGated") (EVar "codec")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "carried") (PVar "entries") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "checkLength") (EVar "carried")) (EVar "entries")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readCarried") (EVar "carried")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "traverse") (EApp (EApp (EApp (EVar "readSection") (EVar "codec")) (EVar "receiver")) (EVar "rest"))) (EVar "entries"))) (ELam ((PVar "sections")) (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "sections"))))))))))))))
-(DTypeSig true "decodeModuleSectionGated" (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ModuleInterface")))))))))
-(DFunDef false "decodeModuleSectionGated" () (EApp (EVar "decodeModuleSectionGatedWith") (EApp (EVar "factsFileCodecReading") (EVar "fullSectionReader"))))
 (DTypeSig true "decodeModuleSectionGatedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ModuleInterface"))))))))))
 (DFunDef false "decodeModuleSectionGatedWith" ((PVar "codec") (PVar "gate") (PVar "holds") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeModuleSectionCarriedWith") (EVar "codec")) (EVar "gate")) (EVar "holds")) (EVar "receiver")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "found")) () (EApp (EVar "Ok") (ETuple (EVar "high") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "found")))))))))
 (DTypeSig true "decodeModuleSectionCarriedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleInterface") (TyApp (TyCon "List") (TyCon "TcDiag"))))))))))))
@@ -1245,7 +1220,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "indexLine" ((PVar "high") (PVar "carried") (PVar "lines")) (EBinOp "++" (EApp (EVar "renderSExp") (EApp (EApp (EVar "tagged") (ELit (LString "index"))) (EBinOp "::" (EApp (EVar "intNode") (EApp (EMethodRef "length") (EVar "lines"))) (EBinOp "::" (EApp (EVar "intNode") (EVar "high")) (EBinOp "::" (EApp (EApp (EVar "tagged") (ELit (LString "carried"))) (EListLit (EApp (EVar "intNode") (EApp (EVar "S.byteLength") (EVar "carried"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "carried"))))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "joins") (PVar "text"))) (EApp (EApp (EVar "tagged") (ELit (LString "entry"))) (EListLit (EApp (EVar "joinsNode") (EVar "joins")) (EApp (EVar "intNode") (EApp (EVar "S.byteLength") (EVar "text"))) (EApp (EVar "SAtom") (EApp (EVar "sha256Hex") (EVar "text"))))))) (EVar "lines"))))))) (ELit (LString "\n"))))
 (DTypeSig true "encodeModuleFile" (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String")))))
 (DFunDef false "encodeModuleFile" () (EApp (EVar "encodeModuleFileWith") (EVar "factsFileCodec")))
-(DTypeSig true "encodeModuleFileWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String"))))))
+(DTypeSig false "encodeModuleFileWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String"))))))
 (DFunDef false "encodeModuleFileWith" ((PVar "codec") (PVar "key") (PVar "high")) (EApp (EApp (EApp (EApp (EVar "encodeModuleFileCarrying") (EVar "codec")) (EVar "key")) (EVar "high")) (EListLit)))
 (DTypeSig true "encodeModuleFileCarrying" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "FileKey") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyFun (TyApp (TyCon "List") (TyCon "ModuleSection")) (TyCon "String")))))))
 (DFunDef false "encodeModuleFileCarrying" ((PVar "codec") (PVar "key") (PVar "high") (PVar "carried") (PVar "sections")) (EApp (EApp (EApp (EApp (EApp (EVar "encodeModuleFileOf") (EVar "codec")) (EVar "key")) (EVar "high")) (EApp (EVar "carriedText") (EVar "carried"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EVar "s") "msJoins") (EApp (EFieldAccess (EVar "codec") "mfBody") (EFieldAccess (EVar "s") "msInterface"))))) (EVar "sections"))))
@@ -1305,8 +1280,6 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "keyDifference" ((PVar "expected") (PVar "k")) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkModule") (EFieldAccess (EVar "expected") "fkModule")) (EApp (EVar "Some") (ELit (LString "module"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkSource") (EFieldAccess (EVar "expected") "fkSource")) (EApp (EVar "Some") (ELit (LString "source"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkImports") (EFieldAccess (EVar "expected") "fkImports")) (EApp (EVar "Some") (ELit (LString "imports"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkPrelude") (EFieldAccess (EVar "expected") "fkPrelude")) (EApp (EVar "Some") (ELit (LString "prelude"))) (EIf (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "k") "fkCompiler") (ELit (LString ""))) (EBinOp "==" (EFieldAccess (EVar "expected") "fkCompiler") (ELit (LString "")))) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkCompiler") (EFieldAccess (EVar "expected") "fkCompiler")) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "k") "fkFormat") (EFieldAccess (EVar "expected") "fkFormat")) (EApp (EVar "Some") (ELit (LString "format"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))))
 (DTypeSig false "headerFieldCount" (TyCon "Int"))
 (DFunDef false "headerFieldCount" () (ELit (LInt 8)))
-(DTypeSig true "readModuleFileKey" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "FileKey"))))
-(DFunDef false "readModuleFileKey" () (EApp (EVar "readModuleFileKeyWith") (EVar "factsFileCodec")))
 (DTypeSig true "readModuleFileKeyWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "FileKey")))))
 (DFunDef false "readModuleFileKeyWith" ((PVar "codec") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "openFramed") (EFieldAccess (EVar "codec") "mfTag")) (EVar "moduleFormatVersion")) (EVar "headerFieldCount")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "fields") PWild PWild) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "readHeaderFields") (EVar "fields")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") PWild PWild) () (EApp (EVar "Ok") (EVar "key")))))))))))
 (DData Private "IndexEntry" () ((variant "IndexEntry" (ConNamed (field "ieJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "ieLength" (TyCon "Int")) (field "ieDigest" (TyCon "String")) (field "ieOrdinal" (TyCon "Int")) (field "ieOffset" (TyCon "Int"))))) ())
@@ -1335,8 +1308,6 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "decodeModuleFileGated" () (EApp (EVar "decodeModuleFileGatedWith") (EApp (EVar "factsFileCodecReading") (EVar "fullSectionReader"))))
 (DTypeSig true "decodeModuleFileGatedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyCon "ModuleSection")))))))))
 (DFunDef false "decodeModuleFileGatedWith" ((PVar "codec") (PVar "gate") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "openGated") (EVar "codec")) (EVar "gate")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "carried") (PVar "entries") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "checkLength") (EVar "carried")) (EVar "entries")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "readCarried") (EVar "carried")) (EVar "rest"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "traverse") (EApp (EApp (EApp (EVar "readSection") (EVar "codec")) (EVar "receiver")) (EVar "rest"))) (EVar "entries"))) (ELam ((PVar "sections")) (EApp (EVar "Ok") (ETuple (EVar "high") (EVar "sections"))))))))))))))
-(DTypeSig true "decodeModuleSectionGated" (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ModuleInterface")))))))))
-(DFunDef false "decodeModuleSectionGated" () (EApp (EVar "decodeModuleSectionGatedWith") (EApp (EVar "factsFileCodecReading") (EVar "fullSectionReader"))))
 (DTypeSig true "decodeModuleSectionGatedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ModuleInterface"))))))))))
 (DFunDef false "decodeModuleSectionGatedWith" ((PVar "codec") (PVar "gate") (PVar "holds") (PVar "receiver") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeModuleSectionCarriedWith") (EVar "codec")) (EVar "gate")) (EVar "holds")) (EVar "receiver")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "high") (PVar "found")) () (EApp (EVar "Ok") (ETuple (EVar "high") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "found")))))))))
 (DTypeSig true "decodeModuleSectionCarriedWith" (TyFun (TyCon "ModuleFileCodec") (TyFun (TyFun (TyCon "FileKey") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "Bool")) (TyFun (TyCon "ModuleKey") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "ModuleInterface") (TyApp (TyCon "List") (TyCon "TcDiag"))))))))))))

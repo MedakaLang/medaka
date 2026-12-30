@@ -1,5 +1,5 @@
 # META
-source_lines=245
+source_lines=224
 stages=DESUGAR,MARK
 # SOURCE
 -- Per-stage wall-clock timing helpers for the self-hosted pipeline.
@@ -128,28 +128,13 @@ emitStats on ((label, count) :: rest) =
   emitStat on label count
   emitStats on rest
 
--- True when MEDAKA_PERF_WASM is set to any value in the environment.
+-- Whether MEDAKA_PERF_WASM is set to anything but the empty string, so that
+-- `MEDAKA_PERF_WASM="$flag"` with an unset flag is off.  (`perfEnabled` counts an
+-- empty value as on.)
 --
--- SEPARATE from perfEnabled, and it gates WORK rather than OUTPUT — that is the
--- whole point. Every other stage is gated only on printing (`emitPhaseAO on ...`),
--- because every other stage is cheap enough to always run. `wasm-emit` is not: it
--- is ~10x llvm_emit and, sampled at the xref shape's resolve-driven N=16000, it
--- cost the `gates (types)` shard ~277 s per run and made it the CI critical path
--- at 12 min against engines' 3.7 min.
---
--- ⚠️ A CALLER MUST BRANCH ON THIS, NOT PASS IT TO emitPhaseAO. Medaka is strict, so
--- `emitPhaseAO (perfWasmEnabled ()) "wasm-emit" ... (wasmText cprog)` still RUNS the
--- emission and saves nothing — it only hides the line. See profile_main.mdk.
---
--- ⚠️ EMPTY IS OFF — a DELIBERATE divergence from perfEnabled's "set to any value",
--- and it is not a style quibble. `getEnv` is C `getenv`: a var set to the EMPTY string
--- is SET, so `MEDAKA_PERF_WASM=` reads `Some ""` and the "any value" rule turns it ON.
--- MEASURED, on the obvious shell spelling of the off-switch:
---   MEDAKA_PERF_WASM="" ... profile_main   =>  wasm-emit RAN
--- Under "any value" this stage is on whenever a caller writes the natural
--- `MEDAKA_PERF_WASM="$flag"` with an unset flag — i.e. the off-switch silently fails
--- OPEN, the ~277 s saving evaporates, and the only symptom is a slow shard. An
--- off-switch whose failure mode is "still on, silently" is not an off-switch.
+-- It decides whether the `wasm-emit` stage runs at all, since that costs about ten
+-- times `emit`.  A caller must branch on it: `wasmText cprog` passed to
+-- `emitPhaseAO` runs whether or not its row is printed.
 export
 perfWasmEnabled : Unit -> <IO> Bool
 perfWasmEnabled () = match getEnv "MEDAKA_PERF_WASM"
@@ -229,18 +214,12 @@ emitTotalA True elapsed allocTotal =
   emitTimerLine
     "[perf] total\t\{floatToString elapsed}s\t\{floatToString (allocTotal / 1048576.0)}MB\t"
 
--- Extended phase emit that ALSO appends the deterministic per-stage OP-COUNT delta
--- (issue #884) as a trailing TAB-delimited 5th column. Format:
+-- One stage's row, with its operation count (`opSnap` after less `opSnap` before)
+-- as the fifth field:
 --   [perf] <label>\t<elapsed>s\t<allocMB>MB\t<ops>\t<opDelta>
 --
--- ⚠️ The op-delta MUST be its own tab-delimited field. The existing `<ops>` field is
--- FREE-FORM and contains spaces ("N decls", "runtime+core"), so the perf gate's
--- op-arm parses this with `awk -F'\t'` and reads field 5. A whitespace split would
--- land inside `<ops>` and read garbage — see diff_compiler_perf_scaling.sh:ops_from.
---
--- No existing consumer breaks: the gate's TIME/ALLOC arms and profile_compiler.sh
--- read whitespace-split fields 2/3/4, none of which move when a 5th tab-field is
--- appended. `opDelta` is a snapshot-subtract of opcount.opSnap across the stage.
+-- `<ops>` is free text with spaces in it, so the count is read by splitting on tabs
+-- (ops_from in test/diff_compiler_perf_scaling.sh).
 export
 emitPhaseAO : Bool -> String -> Float -> Float -> String -> Int -> <IO> Unit
 emitPhaseAO False _ _ _ _ _ = ()

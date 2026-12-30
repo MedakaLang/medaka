@@ -1,5 +1,5 @@
 # META
-source_lines=319
+source_lines=316
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_group.mdk — one compiled probe for several test files.
@@ -39,17 +39,14 @@ import support.stage_count.{stageExit}
 import support.util.{endsWith, joinNl, joinWith, splitNl, testFileSuffix}
 import string.{split}
 import int as Int
-import driver.build_cmd.{
-  BuildOptions(..),
-  BuildPaths(..),
-  ScratchManifestError(..),
-  ScratchProbe(..),
-  ppBuildReport,
-  probeBuildOptions,
-  probeBuildPaths,
-  scratchProbeManifest,
+import driver.build_report.{ppBuildReport}
+import driver.build_request.{
+  BuildOptions(..), BuildPaths(..), probeBuildOptions, probeBuildPaths
 }
-import driver.diagnostics.{standInText}
+import driver.scratch_project.{
+  ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
+}
+import driver.emit_child.{standInText}
 import driver.loader.{targetEntryRoots}
 import tools.probe_backend.{ProbeBackend(..), buildProbe, probeLabel}
 import tools.probe_transcript.{
@@ -328,8 +325,10 @@ offerHolds offer member = match readFile offer.goSource
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "testFileSuffix" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseAlias ("int") "Int"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "ppBuildReport" false) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false) (mem "scratchProbeManifest" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "standInText" false))))
+(DUse false (UseGroup ("driver" "build_report") ((mem "ppBuildReport" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false))))
+(DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
+(DUse false (UseGroup ("driver" "emit_child") ((mem "standInText" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeLabel" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false))))
@@ -403,8 +402,10 @@ offerHolds offer member = match readFile offer.goSource
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinNl" false) (mem "joinWith" false) (mem "splitNl" false) (mem "testFileSuffix" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseAlias ("int") "Int"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "ppBuildReport" false) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false) (mem "scratchProbeManifest" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "standInText" false))))
+(DUse false (UseGroup ("driver" "build_report") ((mem "ppBuildReport" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "BuildOptions" true) (mem "BuildPaths" true) (mem "probeBuildOptions" false) (mem "probeBuildPaths" false))))
+(DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
+(DUse false (UseGroup ("driver" "emit_child") ((mem "standInText" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" true) (mem "buildProbe" false) (mem "probeLabel" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false))))

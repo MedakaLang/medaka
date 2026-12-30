@@ -1,0 +1,7 @@
+builtInEffects : List String
+builtinNames : BuiltinNames
+builtinTypeNames : List String
+isTupleCtorTyName : String -> Bool
+primitiveConstructors : List String
+primitiveTypes : List String
+tupleCtorTyNames : List String

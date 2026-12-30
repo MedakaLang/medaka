@@ -1,5 +1,5 @@
 # META
-source_lines=626
+source_lines=622
 stages=DESUGAR,MARK
 # SOURCE
 import tools.vm_run.{
@@ -10,16 +10,11 @@ import backend.package_interface.{decodeInterfaceWithDigest}
 import tools.stdlib_fingerprint.{stdlibFingerprint}
 import driver.front_gate.{frontGate}
 import frontend.resolve.{
-  openWalk,
-  resolveGraph,
-  resolvedCore,
-  resolvedModules,
-  resolvedRuntime,
+  openWalk, resolveGraph, resolvedCore, resolvedModules, resolvedRuntime
 }
 import types.target_profile.{selectedProfile}
-import driver.diagnostics.{
-  siblingPairsOf, preludeDriveInputs, reportErrorMessages
-}
+import driver.diagnostics.{siblingPairsOf, preludeDriveInputs}
+import driver.diag_text.{reportErrorMessages}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
 }
@@ -34,7 +29,8 @@ import backend.llvm_emit.{
   emitProgramForVmExports, makeEmitInput, withNoInlineFns
 }
 import ir.core_ir.{CProgram(..)}
-import ir.core_ir_lower.{ctorFieldTypeNames, noInlineFnNames}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.lower_passes.{noInlineFnNames}
 import ir.core_pass.{defaultPassConfig}
 import types.tc_types.{ElabResult}
 import frontend.ast.{externDecls}
@@ -636,7 +632,8 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseGroup ("driver" "front_gate") ((mem "frontGate" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveGraph" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRuntime" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "reportErrorMessages" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "reportErrorMessages" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false) (mem "executedMainInputs" false) (mem "executedTrees" false))))
 (DUse false (UseGroup ("backend" "bc_emit") ((mem "NativeSiteEncoding" true) (mem "emitProgramObjectWithNatives" false))))
 (DUse false (UseGroup ("backend" "bc_emit_impls") ((mem "libraryImplFrames" false))))
@@ -647,7 +644,8 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" true) (mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgramForVmExports" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ctorFieldTypeNames" false) (mem "noInlineFnNames" false))))
+(DUse false (UseGroup ("ir" "method_facts") ((mem "ctorFieldTypeNames" false))))
+(DUse false (UseGroup ("ir" "lower_passes") ((mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ElabResult" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false))))
@@ -731,7 +729,8 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseGroup ("driver" "front_gate") ((mem "frontGate" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveGraph" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRuntime" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "reportErrorMessages" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "reportErrorMessages" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "valueMainCandidate" false) (mem "executedMainInputs" false) (mem "executedTrees" false))))
 (DUse false (UseGroup ("backend" "bc_emit") ((mem "NativeSiteEncoding" true) (mem "emitProgramObjectWithNatives" false))))
 (DUse false (UseGroup ("backend" "bc_emit_impls") ((mem "libraryImplFrames" false))))
@@ -742,7 +741,8 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" true) (mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgramForVmExports" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ctorFieldTypeNames" false) (mem "noInlineFnNames" false))))
+(DUse false (UseGroup ("ir" "method_facts") ((mem "ctorFieldTypeNames" false))))
+(DUse false (UseGroup ("ir" "lower_passes") ((mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ElabResult" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false))))

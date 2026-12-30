@@ -1,5 +1,5 @@
 # META
-source_lines=367
+source_lines=328
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_shadow: the standalone value a method-spelled name denotes, the declared-constraint
@@ -13,6 +13,9 @@ stages=DESUGAR,MARK
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{
+  qualConstraintDecl, clampPrefix, predicateSlotCSlots, predicateSlotArgs
+}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   funConstraintDeclaredFor,
@@ -25,14 +28,12 @@ import types.tc_types.{
   ImplEnv,
   MethodTrackedInstantiation,
   ModuleCtx,
-  ShadowDicts(..),
   TcEnv(..),
   ValueScheme,
   siteFor,
 }
 import types.tc_mono.{nthFunDomain, substMono}
 import types.tc_diag_text.{ambiguousShadowHelp, shadowIfaceLabel}
-import types.tc_state.{emptyShadowDicts}
 import types.tc_env.{
   hasImportDefiner,
   lookupIdxById,
@@ -46,13 +47,6 @@ import types.tc_scope.{
   methodAdmittedHere,
   methodEntryHere,
   methodVisibleHere,
-}
-import types.tc_unify.{
-  clampPrefix,
-  predicateSlotArgs,
-  predicateSlotCSlots,
-  qualConstraintDecl,
-  zipSlotVecs,
 }
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve.{admittedSelection}
@@ -189,12 +183,10 @@ localDeclaredConstraintFor mctx name =
 -- Slot-parallel to `callSlotMonos`, and it must stay that way: both walk the same slot
 -- list and drop a slot by the one rule `callSlotMono` states, so slot i of the result describes
 -- slot i of [monos].
--- S-dict-arity-contract: each slot now arrives PAIRED with its own vector — the stored
+-- Each slot arrives paired with its own vector — the stored
 -- signature vector of the declared slot.  A slot whose vector is empty — an
 -- inferred/promoted fn — still yields the singleton `[m]`, the scalar
--- goal `routesOfMonosTop` already used.  A CROSS-module callee is no longer in that
--- LIST: S-xmod-vector-supply (#1868/#1867) gave it a real vector — see the `cdArgs`
--- arms of `declaredConstraintFor` (`grep -n 'cdArgs = predicateSlotArgs'`).
+-- goal `routesOfMonosTop` uses.
 export
 callArgVecsV : GraphCtx ->
   List (CSlot, List Mono) ->
@@ -213,12 +205,11 @@ callArgVecsV gctx slots0 subst = go slots0
 -- tyvar rewritten too, which is what `substMono` does and a top-level id lookup does
 -- not: leave `List b` as a stale signature var and `matchTyMonos` fails against every
 -- `impl Ix Int (List Char)`-shaped head, the candidate set comes back EMPTY, and the
--- route silently degrades to the bare head tag — i.e. first-declared-wins, the very bug
--- this closes, at a different shape.  F-3c cannot catch that class either:
--- `pickMostSpecificEntry []` returns None, not the ambiguity arm.  Regression:
+-- route degrades to the bare head tag, so the first declared impl wins and nothing
+-- reports it (`pickMostSpecificEntry []` is `None`).  Regression:
 -- test/dict_fixtures/s3-nary-sig-constraint-structured-arg.mdk, graded on its
 -- value by diff_compiler_dict_semantics_test.mdk and on its order-freedom by
--- diff_compiler_dict_semantics_permute.sh (no _swapped file needed).
+-- diff_compiler_dict_semantics_permute_test.mdk.
 substArgVec : GraphCtx -> List (Int, Mono) -> Mono -> List Mono -> List Mono
 substArgVec _gctx _ m [] = [m]
 substArgVec gctx subst _ v = map (substMono gctx subst [] []) v
@@ -308,36 +299,6 @@ standaloneValueBinding env name
     lookupStandaloneValue env name
   | otherwise = None
 
--- the standalone's dict ROUTE slots for this call: its declared constraint ids mapped
--- through the call's instantiation subst.  They are the slots as the declaration's
--- registration made them, which `dictArityOf` sizes the definition's leading dict params
--- from, so call and definition agree slot for slot.  [args] comes from the same
--- `declaredConstraintFor` entry as [slots].  Empty on the plain `check` path
--- (funConstraintsRef is empty there) — check stamps no routes, so that is correct;
--- recordStandaloneSigObligations is what gives `check` its reject direction.
-export
-shadowStandaloneDictSlots : GraphCtx ->
-  List CSlot ->
-  List (List Mono) ->
-  List (Int, Mono) ->
-  ShadowDicts
-shadowStandaloneDictSlots gctx slots args subst =
-  if isEmptyL slots then
-    emptyShadowDicts
-  else
-    let expandedV = zipSlotVecs slots args
-    let expanded = map fst expandedV
-    -- the ROUTE half stays a SPELLING, exactly as `inferDictAtFound`'s `pushDictApp`
-    -- does — route words, not identities (see `dispHeadTab`).
-    -- [sdArgVecs] is `callArgVecsV` over the SAME expansion against the SAME subst, so it
-    -- is slot-parallel to [sdMonos] by construction (that function's own header states
-    -- the invariant and the shared drop rule that preserves it).
-    ShadowDicts {
-      sdMonos = callSlotMonos expandedV subst,
-      sdIfaces = map (sl => sl.csIface) expanded,
-      sdArgVecs = callArgVecsV gctx expandedV subst,
-    }
-
 -- The admitted declarations are the only candidates, and the occurrence decides none of
 -- them (`admittedSelection`).  The interface list is sorted, so the message does not
 -- encode import order.
@@ -371,16 +332,15 @@ pushUnroutableAdmitted mctx name ifs sel loc =
     None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "qualConstraintDecl" false) (mem "clampPrefix" false) (mem "predicateSlotCSlots" false) (mem "predicateSlotArgs" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "funConstraintDeclaredFor" false) (mem "AdmittedAnswer" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "EvCell" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "ShadowDicts" true) (mem "TcEnv" true) (mem "ValueScheme" false) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "funConstraintDeclaredFor" false) (mem "AdmittedAnswer" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "EvCell" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "TcEnv" true) (mem "ValueScheme" false) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "nthFunDomain" false) (mem "substMono" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousShadowHelp" false) (mem "shadowIfaceLabel" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "emptyShadowDicts" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "hasImportDefiner" false) (mem "lookupIdxById" false) (mem "lookupStandaloneValue" false) (mem "methodRowIface" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "frozenClash" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "recordOncePerBinding" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "ifaceSortKey" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodVisibleHere" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "clampPrefix" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "qualConstraintDecl" false) (mem "zipSlotVecs" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" true) (mem "Loc" true) (mem "orElseLoc" false))))
@@ -421,24 +381,21 @@ pushUnroutableAdmitted mctx name ifs sel loc =
 (DFunDef false "singleTyparamIfaceMethod" ((PVar "mctx") (PVar "name")) (EMatch (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "name")) (arm (PCon "Some" (PTuple PWild (PVar "typarams") PWild PWild)) () (EBinOp "==" (EApp (EVar "listLen") (EVar "typarams")) (ELit (LInt 1)))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "methodAdmittedHere") (EVar "mctx")) (EVar "name")) (arm (PList) () (EVar "False")) (arm (PVar "ifs") () (EApp (EApp (EVar "allList") (ELam ((PVar "r")) (EMatch (EFieldAccess (EVar "r") "mrEntry") (arm (PTuple PWild (PVar "typarams") PWild PWild) () (EBinOp "==" (EApp (EVar "listLen") (EVar "typarams")) (ELit (LInt 1))))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "ifaceSortKey") (EApp (EVar "methodRowIface") (EVar "r")))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "ir")) (EBinOp "==" (EApp (EVar "ifaceSortKey") (EVar "ir")) (EVar "key")))) (EVar "ifs")))))) (EApp (EApp (EVar "methodVisibleHere") (EVar "mctx")) (EVar "name")))))))))
 (DTypeSig true "standaloneValueBinding" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ValueScheme")))))
 (DFunDef false "standaloneValueBinding" ((PVar "env") (PVar "name")) (EIf (EApp (EApp (EVar "singleTyparamIfaceMethod") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "name")) (EApp (EApp (EVar "lookupStandaloneValue") (EVar "env")) (EVar "name")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "shadowStandaloneDictSlots" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "CSlot")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "ShadowDicts"))))))
-(DFunDef false "shadowStandaloneDictSlots" ((PVar "gctx") (PVar "slots") (PVar "args") (PVar "subst")) (EIf (EApp (EVar "isEmptyL") (EVar "slots")) (EVar "emptyShadowDicts") (EBlock (DoLet false false (PVar "expandedV") (EApp (EApp (EVar "zipSlotVecs") (EVar "slots")) (EVar "args"))) (DoLet false false (PVar "expanded") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "expandedV"))) (DoExpr (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EApp (EApp (EVar "callSlotMonos") (EVar "expandedV")) (EVar "subst"))) (fa "sdIfaces" (EApp (EApp (EVar "map") (ELam ((PVar "sl")) (EFieldAccess (EVar "sl") "csIface"))) (EVar "expanded"))) (fa "sdArgVecs" (EApp (EApp (EApp (EVar "callArgVecsV") (EVar "gctx")) (EVar "expandedV")) (EVar "subst")))))))))
 (DTypeSig false "pushAmbiguousMethod" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit"))))))
 (DFunDef false "pushAmbiguousMethod" ((PVar "mctx") (PVar "name") (PVar "ifs") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TAmbiguousMethod")) (EVar "loc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is ambiguous here: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EVar "map") (EVar "shadowIfaceLabel")) (EVar "ifs"))))) (ELit (LString " each declare a method `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, and this use does not decide which one it means; bring only one of those interfaces into scope")))) (EVar "ambiguousShadowHelp")) (EVar "None")))
 (DTypeSig false "pushUnroutableAdmitted" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit")))))))
 (DFunDef false "pushUnroutableAdmitted" ((PVar "mctx") (PVar "name") (PVar "ifs") (PVar "sel") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TAmbiguousMethod")) (EVar "loc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` names a method of more than one interface here ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EVar "map") (EVar "shadowIfaceLabel")) (EVar "ifs"))))) (ELit (LString "); the one this use selects, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "sel") "irName"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, has method-level constraints, and a use of a name that more than one interface declares cannot supply their dictionaries; bring only one of those interfaces into scope")))) (EVar "ambiguousShadowHelp")) (EVar "None")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "qualConstraintDecl" false) (mem "clampPrefix" false) (mem "predicateSlotCSlots" false) (mem "predicateSlotArgs" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "funConstraintDeclaredFor" false) (mem "AdmittedAnswer" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "EvCell" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "ShadowDicts" true) (mem "TcEnv" true) (mem "ValueScheme" false) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "funConstraintDeclaredFor" false) (mem "AdmittedAnswer" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "EvCell" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "TcEnv" true) (mem "ValueScheme" false) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "nthFunDomain" false) (mem "substMono" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousShadowHelp" false) (mem "shadowIfaceLabel" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "emptyShadowDicts" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "hasImportDefiner" false) (mem "lookupIdxById" false) (mem "lookupStandaloneValue" false) (mem "methodRowIface" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "frozenClash" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "recordOncePerBinding" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "ifaceSortKey" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodVisibleHere" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "clampPrefix" false) (mem "predicateSlotArgs" false) (mem "predicateSlotCSlots" false) (mem "qualConstraintDecl" false) (mem "zipSlotVecs" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" true) (mem "Loc" true) (mem "orElseLoc" false))))
@@ -479,8 +436,6 @@ pushUnroutableAdmitted mctx name ifs sel loc =
 (DFunDef false "singleTyparamIfaceMethod" ((PVar "mctx") (PVar "name")) (EMatch (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "name")) (arm (PCon "Some" (PTuple PWild (PVar "typarams") PWild PWild)) () (EBinOp "==" (EApp (EVar "listLen") (EVar "typarams")) (ELit (LInt 1)))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "methodAdmittedHere") (EVar "mctx")) (EVar "name")) (arm (PList) () (EVar "False")) (arm (PVar "ifs") () (EApp (EApp (EVar "allList") (ELam ((PVar "r")) (EMatch (EFieldAccess (EVar "r") "mrEntry") (arm (PTuple PWild (PVar "typarams") PWild PWild) () (EBinOp "==" (EApp (EVar "listLen") (EVar "typarams")) (ELit (LInt 1))))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "ifaceSortKey") (EApp (EVar "methodRowIface") (EVar "r")))) (DoExpr (EApp (EApp (EVar "anyList") (ELam ((PVar "ir")) (EBinOp "==" (EApp (EVar "ifaceSortKey") (EVar "ir")) (EVar "key")))) (EVar "ifs")))))) (EApp (EApp (EVar "methodVisibleHere") (EVar "mctx")) (EVar "name")))))))))
 (DTypeSig true "standaloneValueBinding" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "ValueScheme")))))
 (DFunDef false "standaloneValueBinding" ((PVar "env") (PVar "name")) (EIf (EApp (EApp (EVar "singleTyparamIfaceMethod") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "name")) (EApp (EApp (EVar "lookupStandaloneValue") (EVar "env")) (EVar "name")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "shadowStandaloneDictSlots" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "CSlot")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "ShadowDicts"))))))
-(DFunDef false "shadowStandaloneDictSlots" ((PVar "gctx") (PVar "slots") (PVar "args") (PVar "subst")) (EIf (EApp (EVar "isEmptyL") (EVar "slots")) (EVar "emptyShadowDicts") (EBlock (DoLet false false (PVar "expandedV") (EApp (EApp (EVar "zipSlotVecs") (EVar "slots")) (EVar "args"))) (DoLet false false (PVar "expanded") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "expandedV"))) (DoExpr (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EApp (EApp (EVar "callSlotMonos") (EVar "expandedV")) (EVar "subst"))) (fa "sdIfaces" (EApp (EApp (EMethodRef "map") (ELam ((PVar "sl")) (EFieldAccess (EVar "sl") "csIface"))) (EVar "expanded"))) (fa "sdArgVecs" (EApp (EApp (EApp (EVar "callArgVecsV") (EVar "gctx")) (EVar "expandedV")) (EVar "subst")))))))))
 (DTypeSig false "pushAmbiguousMethod" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit"))))))
 (DFunDef false "pushAmbiguousMethod" ((PVar "mctx") (PVar "name") (PVar "ifs") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TAmbiguousMethod")) (EVar "loc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is ambiguous here: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EMethodRef "map") (EVar "shadowIfaceLabel")) (EVar "ifs"))))) (ELit (LString " each declare a method `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, and this use does not decide which one it means; bring only one of those interfaces into scope")))) (EVar "ambiguousShadowHelp")) (EVar "None")))
 (DTypeSig false "pushUnroutableAdmitted" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Unit")))))))

@@ -1,0 +1,43 @@
+aliasMisapplied : KindJudge -> HeadApp -> Bool
+appKindError : KindJudge -> Bool -> Option Kind -> HeadApp -> Option KindError
+argKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
+clashingVars : KindJudge -> List Constraint -> List String
+constraintArgKinds : KindJudge -> Constraint -> List (Option Kind, Ty)
+constraintKindError : KindJudge -> List String -> Constraint -> Option KindError
+constraintVarKinds : KindJudge -> Constraint -> List (String, Kind)
+fieldWithType : Field -> Ty -> Field
+firstKindError : List (Unit -> Option KindError) -> Option KindError
+formKindError : KindJudge -> Option Kind -> Ty -> Option KindError
+headAppAt : KindJudge -> TyConOrigin -> String -> Option Loc -> List Ty -> Option HeadApp
+headKindError : KindJudge -> Bool -> Option Kind -> HeadApp -> Option KindError
+headParamKinds : KindScope -> TyConOrigin -> String -> List String -> List (String, Kind)
+ifaceArityError : KindScope -> TyConOrigin -> String -> Option Loc -> Int -> Option KindError
+ifaceTakes : KindScope -> TyConOrigin -> String -> Int -> Bool
+implHeadStands : KindScope -> Decl -> Bool
+isTypeNotRow : Ty -> Bool
+judgedAt : Option Kind -> Bool
+kindAgainst : KindJudge -> Bool -> Option Loc -> (Unit -> String) -> Int -> Kind -> Option Kind -> Option KindError
+kindErrorIn : KindJudge -> Option Kind -> Ty -> Option KindError
+kindJudgeOf : KindScope -> List (String, Kind) -> List (Option Kind, Ty) -> KindJudge
+kindReadsOf : KindScope -> KindReads
+kindScopeOf : ModuleCtx -> KindScope
+lastTyLoc : Ty -> Option Loc
+payloadWithTypes : List Ty -> ConPayload -> ConPayload
+recoverAll : ModuleCtx -> KindJudge -> Int -> List Ty -> (List Ty, Int)
+recoverArgs : ModuleCtx -> KindJudge -> Ty -> List (Option Kind) -> Int -> List Ty -> (Ty, Int)
+recoverForm : ModuleCtx -> KindJudge -> Option Kind -> Int -> Ty -> (Ty, Int)
+recoverIn : ModuleCtx -> KindJudge -> Option Kind -> Int -> Ty -> (Ty, Int)
+recoverVariants : ModuleCtx -> KindJudge -> Int -> List Variant -> (List Variant, Int)
+recoveredName : Int -> String
+recoveredNames : Int -> List String
+recoveredScope : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
+recoveredVariants : ModuleCtx -> TyConOrigin -> String -> List String -> List Variant -> (List Variant, List String)
+recoveredWrittenType : ModuleCtx -> Ty -> (Ty, List String)
+rejectedAlias : ModuleCtx -> KindJudge -> HeadApp -> Bool
+reportIfaceArity : ModuleCtx -> KindScope -> TyConOrigin -> String -> Option Loc -> Int -> Bool
+reportWrittenKinds : ModuleCtx -> KindScope -> List (String, Kind) -> Option Loc -> List (Option Kind, Ty) -> Unit
+spineKindError : KindJudge -> Option Kind -> Ty -> Option KindError
+varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
+varKindError : KindJudge -> Option Kind -> String -> Kind -> List Ty -> Option KindError
+writtenTypeRecovers : ModuleCtx -> Ty -> Bool
+writtenTypeSpan : Option Loc -> Ty -> Option Loc

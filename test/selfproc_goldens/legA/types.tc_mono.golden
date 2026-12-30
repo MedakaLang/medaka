@@ -1,7 +1,6 @@
 abstractSlotIds : List Mono -> List Int
 allArrowEffs : Mono -> List EffRow
 allConcreteHeads : List Mono -> Bool
-allMethodParamsMentioned : List String -> Ty -> Bool
 anyConcreteHead : List Mono -> Bool
 anyContainsI : List Int -> List Int -> Bool
 anyListM : (a -> Bool) -> List a -> Bool
@@ -66,13 +65,9 @@ effvarIdsOnto : List (Ref Effvar) -> List Int -> List Int
 effvarLevel : Ref Effvar -> Int
 entryHeadMatches : Ty -> List Ty -> List Mono -> Bool
 evidenceHolds : List Mono -> List Mono -> Bool
-exactReturnRequestOfGoal : Obligation -> Option MethodReturnRequest
 expectedParamTypes : Mono -> Int -> List Mono
 findTvName : Int -> List (String, Mono) -> Option String
-findTvarInMono : Mono -> Int -> Option Mono
-findTvarN : Mono -> Int -> Option Mono
 firstIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
-firstTvar : Mono -> Mono -> Int -> Option Mono
 foldrFun : List Mono -> Mono -> Mono
 funArity : Mono -> Int
 groupArgUnboundIds : List Mono -> List Int
@@ -138,7 +133,6 @@ monoIndexEffvarIds : Mono -> List Int
 monoIndexEffvarIdsOnto : Mono -> List Int -> List Int
 monoIsApp : Mono -> Bool
 monoIsBool : Mono -> Bool
-monoIsTyvarId : Mono -> Int -> Bool
 monoMintedBefore : MintMarks -> Mono -> Bool
 monoRootIdSet : List Mono -> Map String Unit
 monoSameGiven : Mono -> Mono -> Bool
@@ -156,7 +150,6 @@ monoVecSameTypes : List Mono -> List Mono -> Bool
 monoVectorClosed : List Mono -> Bool
 newEffvarId : GraphCtx -> Unit -> Int
 nthFunDomain : Int -> Mono -> Option Mono
-nthMono : Int -> List Mono -> Option Mono
 nthTy : Int -> List Ty -> Option Ty
 oblArgKey : Mono -> String
 oblArgKeyNaming : (Int -> String) -> (Int -> String) -> Mono -> String
@@ -190,7 +183,6 @@ rowTailId : EffRow -> List Int
 rowTailIdsOnto : EffRow -> List Int -> List Int
 sameRootId : Int -> Mono -> Bool
 schemeAuthIds : Scheme -> List Int
-schemeBodyOf : Scheme -> Mono
 schemeIds : Scheme -> List Int
 schemeMono : Scheme -> Mono
 selectionArgKey : Mono -> String

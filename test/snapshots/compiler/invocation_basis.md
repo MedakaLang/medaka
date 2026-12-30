@@ -1,5 +1,5 @@
 # META
-source_lines=259
+source_lines=257
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -61,7 +61,6 @@ readInvocationView : PublishedInvocationView -> InvocationView
 readInvocationView (PublishedInvocationView ctors pols kinds) =
   frozenInvocationView (InvocationView (map (c => c.psScheme) ctors) pols kinds)
 
-export
 requestedViewModules : List ManifestSelector -> OrdMap Unit
 requestedViewModules =
   fold
@@ -70,7 +69,6 @@ requestedViewModules =
       EntryOverPrelude _ _ => mods)
     omEmpty
 
-export
 requestedWrapperViewModules : List ManifestSelector ->
   Option EntryKey ->
   OrdMap Unit
@@ -287,9 +285,9 @@ completionInvocationViews entry core views =
 (DFunDef false "publishInvocationView" ((PCon "InvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds"))) (EApp (EApp (EApp (EVar "PublishedInvocationView") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EApp (EApp (EVar "freezePub") (EVar "c")) (EListLit)))) (EVar "ctors"))) (EVar "pols")) (EVar "kinds")))
 (DTypeSig true "readInvocationView" (TyFun (TyCon "PublishedInvocationView") (TyCon "InvocationView")))
 (DFunDef false "readInvocationView" ((PCon "PublishedInvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds"))) (EApp (EVar "frozenInvocationView") (EApp (EApp (EApp (EVar "InvocationView") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "psScheme"))) (EVar "ctors"))) (EVar "pols")) (EVar "kinds"))))
-(DTypeSig true "requestedViewModules" (TyFun (TyApp (TyCon "List") (TyCon "ManifestSelector")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
+(DTypeSig false "requestedViewModules" (TyFun (TyApp (TyCon "List") (TyCon "ManifestSelector")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "requestedViewModules" () (EApp (EApp (EVar "fold") (ELam ((PVar "mods") (PVar "selector")) (EMatch (EVar "selector") (arm (PCon "ExactEntry" (PVar "key") PWild) () (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "key") "moduleId")) (ELit LUnit)) (EVar "mods"))) (arm (PCon "EntryOverPrelude" PWild PWild) () (EVar "mods"))))) (EVar "omEmpty")))
-(DTypeSig true "requestedWrapperViewModules" (TyFun (TyApp (TyCon "List") (TyCon "ManifestSelector")) (TyFun (TyApp (TyCon "Option") (TyCon "EntryKey")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DTypeSig false "requestedWrapperViewModules" (TyFun (TyApp (TyCon "List") (TyCon "ManifestSelector")) (TyFun (TyApp (TyCon "Option") (TyCon "EntryKey")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "requestedWrapperViewModules" ((PVar "selectors") (PVar "driver")) (EBlock (DoLet false false (PVar "modules") (EApp (EVar "requestedViewModules") (EVar "selectors"))) (DoLet false false (PVar "executed") (EApp (EApp (EVar "any") (ELam ((PVar "selector")) (EMatch (EVar "selector") (arm (PCon "ExactEntry" PWild (PCon "ExecutedMain")) () (EVar "True")) (arm (PCon "EntryOverPrelude" PWild (PCon "ExecutedMain")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "selectors"))) (DoExpr (EIf (EVar "executed") (EApp (EApp (EApp (EVar "option") (EVar "modules")) (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EAnnot (EVar "key") (TyCon "EntryKey")) "moduleId")) (ELit LUnit)) (EVar "modules")))) (EVar "driver")) (EVar "modules")))))
 (DTypeSig true "captureModulesOf" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "captureModulesOf" ((PVar "inputs") (PVar "executes")) (EApp (EApp (EVar "requestedWrapperViewModules") (EFieldAccess (EVar "inputs") "diManifestRequests")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "executes"))))
@@ -363,9 +361,9 @@ completionInvocationViews entry core views =
 (DFunDef false "publishInvocationView" ((PCon "InvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds"))) (EApp (EApp (EApp (EVar "PublishedInvocationView") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EApp (EApp (EVar "freezePub") (EVar "c")) (EListLit)))) (EVar "ctors"))) (EVar "pols")) (EVar "kinds")))
 (DTypeSig true "readInvocationView" (TyFun (TyCon "PublishedInvocationView") (TyCon "InvocationView")))
 (DFunDef false "readInvocationView" ((PCon "PublishedInvocationView" (PVar "ctors") (PVar "pols") (PVar "kinds"))) (EApp (EVar "frozenInvocationView") (EApp (EApp (EApp (EVar "InvocationView") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "psScheme"))) (EVar "ctors"))) (EVar "pols")) (EVar "kinds"))))
-(DTypeSig true "requestedViewModules" (TyFun (TyApp (TyCon "List") (TyCon "ManifestSelector")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
+(DTypeSig false "requestedViewModules" (TyFun (TyApp (TyCon "List") (TyCon "ManifestSelector")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "requestedViewModules" () (EApp (EApp (EMethodRef "fold") (ELam ((PVar "mods") (PVar "selector")) (EMatch (EVar "selector") (arm (PCon "ExactEntry" (PVar "key") PWild) () (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "key") "moduleId")) (ELit LUnit)) (EVar "mods"))) (arm (PCon "EntryOverPrelude" PWild PWild) () (EVar "mods"))))) (EVar "omEmpty")))
-(DTypeSig true "requestedWrapperViewModules" (TyFun (TyApp (TyCon "List") (TyCon "ManifestSelector")) (TyFun (TyApp (TyCon "Option") (TyCon "EntryKey")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
+(DTypeSig false "requestedWrapperViewModules" (TyFun (TyApp (TyCon "List") (TyCon "ManifestSelector")) (TyFun (TyApp (TyCon "Option") (TyCon "EntryKey")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "requestedWrapperViewModules" ((PVar "selectors") (PVar "driver")) (EBlock (DoLet false false (PVar "modules") (EApp (EVar "requestedViewModules") (EVar "selectors"))) (DoLet false false (PVar "executed") (EApp (EApp (EDictApp "any") (ELam ((PVar "selector")) (EMatch (EVar "selector") (arm (PCon "ExactEntry" PWild (PCon "ExecutedMain")) () (EVar "True")) (arm (PCon "EntryOverPrelude" PWild (PCon "ExecutedMain")) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "selectors"))) (DoExpr (EIf (EVar "executed") (EApp (EApp (EApp (EVar "option") (EVar "modules")) (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EAnnot (EVar "key") (TyCon "EntryKey")) "moduleId")) (ELit LUnit)) (EVar "modules")))) (EVar "driver")) (EVar "modules")))))
 (DTypeSig true "captureModulesOf" (TyFun (TyCon "DriveInputs") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "captureModulesOf" ((PVar "inputs") (PVar "executes")) (EApp (EApp (EVar "requestedWrapperViewModules") (EFieldAccess (EVar "inputs") "diManifestRequests")) (EApp (EApp (EVar "manifestDriverFor") (EVar "inputs")) (EVar "executes"))))

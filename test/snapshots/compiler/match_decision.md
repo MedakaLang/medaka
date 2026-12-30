@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 -- patterns as Core holds them.
 
 import frontend.ast.{
-  Addr(..), Arm(..), Expr(..), Guard(..), Lit(..), Loc(..), Pat(..),
+  unplaced, Addr(..), Arm(..), Expr(..), Guard(..), Lit(..), Loc(..), Pat(..),
   RecPatField(..), guardHasOr, noBinderId, noDeclLoc, orCandidates,
   patBoundNames
 }
@@ -307,7 +307,7 @@ overParts (e :: rest) i done use =
   let name = "$ms$\{intToString i}"
   CLet
     False
-    (PVar name (Loc "" 0 0 0 0) noBinderId)
+    (PVar name unplaced noBinderId)
     e
     (overParts rest (i + 1) (CVar name AGlobal :: done) use)
 
@@ -410,7 +410,7 @@ nodesLeft budget e =
   if budget <= 0 then 0 else foldKids nodesLeft (budget - 1) e
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Arm" true) (mem "Expr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "guardHasOr" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "orCandidates" false) (mem "patBoundNames" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "Addr" true) (mem "Arm" true) (mem "Expr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "guardHasOr" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "orCandidates" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldKids" false) (mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
@@ -517,7 +517,7 @@ nodesLeft budget e =
 (DTypeSig false "overParts" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyCon "CExpr"))))))
 (DFunDef false "overParts" ((PList) PWild (PVar "done") (PVar "use")) (EApp (EVar "use") (EApp (EVar "CTuple") (EApp (EVar "reverseL") (EVar "done")))))
 (DFunDef false "overParts" ((PCons (PAs "e" (PCon "CVar" PWild PWild)) (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "e") (EVar "done"))) (EVar "use")))
-(DFunDef false "overParts" ((PCons (PVar "e") (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (ELit (LString "$ms$")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "AGlobal")) (EVar "done"))) (EVar "use"))))))
+(DFunDef false "overParts" ((PCons (PVar "e") (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (ELit (LString "$ms$")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EVar "unplaced")) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "AGlobal")) (EVar "done"))) (EVar "use"))))))
 (DTypeSig true "eraseBytePat" (TyFun (TyCon "Pat") (TyCon "Pat")))
 (DFunDef false "eraseBytePat" ((PCon "PLit" (PCon "LByte" (PVar "n")))) (EApp (EVar "PLit") (EApp (EVar "LInt") (EVar "n"))))
 (DFunDef false "eraseBytePat" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EVar "map") (EVar "eraseBytePat")) (EVar "ps"))))
@@ -560,7 +560,7 @@ nodesLeft budget e =
 (DFunDef false "nodesLeft" ((PVar "budget") (PVar "e")) (EIf (EBinOp "<=" (EVar "budget") (ELit (LInt 0))) (ELit (LInt 0)) (EApp (EApp (EApp (EVar "foldKids") (EVar "nodesLeft")) (EBinOp "-" (EVar "budget") (ELit (LInt 1)))) (EVar "e"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Arm" true) (mem "Expr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "guardHasOr" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "orCandidates" false) (mem "patBoundNames" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "Addr" true) (mem "Arm" true) (mem "Expr" true) (mem "Guard" true) (mem "Lit" true) (mem "Loc" true) (mem "Pat" true) (mem "RecPatField" true) (mem "guardHasOr" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "orCandidates" false) (mem "patBoundNames" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CExpr" true) (mem "CTBranch" true) (mem "CTree" true) (mem "FailSite" true))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "foldKids" false) (mem "guardBinders" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
@@ -667,7 +667,7 @@ nodesLeft budget e =
 (DTypeSig false "overParts" (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyCon "CExpr"))))))
 (DFunDef false "overParts" ((PList) PWild (PVar "done") (PVar "use")) (EApp (EVar "use") (EApp (EVar "CTuple") (EApp (EVar "reverseL") (EVar "done")))))
 (DFunDef false "overParts" ((PCons (PAs "e" (PCon "CVar" PWild PWild)) (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "e") (EVar "done"))) (EVar "use")))
-(DFunDef false "overParts" ((PCons (PVar "e") (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (ELit (LString "$ms$")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "AGlobal")) (EVar "done"))) (EVar "use"))))))
+(DFunDef false "overParts" ((PCons (PVar "e") (PVar "rest")) (PVar "i") (PVar "done") (PVar "use")) (EBlock (DoLet false false (PVar "name") (EBinOp "++" (EBinOp "++" (ELit (LString "$ms$")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EVar "unplaced")) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EApp (EApp (EVar "overParts") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "AGlobal")) (EVar "done"))) (EVar "use"))))))
 (DTypeSig true "eraseBytePat" (TyFun (TyCon "Pat") (TyCon "Pat")))
 (DFunDef false "eraseBytePat" ((PCon "PLit" (PCon "LByte" (PVar "n")))) (EApp (EVar "PLit") (EApp (EVar "LInt") (EVar "n"))))
 (DFunDef false "eraseBytePat" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EVar "eraseBytePat")) (EVar "ps"))))

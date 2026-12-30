@@ -1,10 +1,9 @@
 # META
-source_lines=65
+source_lines=64
 stages=DESUGAR,MARK
 # SOURCE
-import driver.diagnostics.{
-  Diag, Severity(..), mkDiag, cjFileEntry, cjAllToJsonWith
-}
+import driver.diagnostic_value.{Diag, Severity(..), mkDiag}
+import driver.diag_json.{cjFileEntry, cjAllToJsonWith}
 import frontend.ast.{Loc(..)}
 import support.diag_codes.{DiagCode(..)}
 import json.{Json, render}
@@ -68,7 +67,8 @@ prepareVmReport spec =
         cjAllToJsonWith spec.notices spec.warnings,
   }
 # DESUGAR
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFileEntry" false) (mem "cjAllToJsonWith" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false) (mem "Severity" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjFileEntry" false) (mem "cjAllToJsonWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("json") ((mem "Json" false) (mem "render" false))))
@@ -82,7 +82,8 @@ prepareVmReport spec =
 (DTypeSig true "prepareVmReport" (TyFun (TyCon "VmReportSpec") (TyCon "VmReport")))
 (DFunDef false "prepareVmReport" ((PVar "spec")) (EBlock (DoLet false false (PVar "fallback") (EApp (EApp (EVar "entryTemplate") (EFieldAccess (EVar "spec") "target")) (EVar "None"))) (DoLet false false (PVar "warnings") (EApp (EApp (EVar "stringJoin") (ELit (LString ","))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "file") (PVar "source") (PVar "diags"))) (EApp (EVar "render") (EApp (EApp (EApp (EVar "cjFileEntry") (EVar "file")) (EVar "source")) (EVar "diags"))))) (EFieldAccess (EVar "spec") "warnings")))) (DoLet false false (PVar "prefix") (EIf (EBinOp "==" (EVar "warnings") (ELit (LString ""))) (ELit (LString "")) (EBinOp "++" (EVar "warnings") (ELit (LString ","))))) (DoLet false false (PVar "envelope") (EBinOp "|>" (EApp (EApp (EVar "cjAllToJsonWith") (EFieldAccess (EVar "spec") "notices")) (EListLit)) (EApp (EApp (EVar "replaceFirst") (ELit (LString "\"files\":[]"))) (EBinOp "++" (EBinOp "++" (ELit (LString "\"files\":[")) (EVar "prefix")) (ELit (LString "\u{03}]")))))) (DoExpr (ERecordCreate "VmReport" ((fa "entries" (EArrayLit (ELit (LString "\u{01}range-v1")) (EVar "locatedTemplate"))) (fa "fallback" (EVar "fallback")) (fa "envelope" (EVar "envelope")) (fa "clean" (EIf (EBinOp "&&" (EApp (EVar "isEmpty") (EFieldAccess (EVar "spec") "warnings")) (EApp (EVar "isEmpty") (EFieldAccess (EVar "spec") "notices"))) (EApp (EVar "stringConcat") (EListLit)) (EApp (EApp (EVar "cjAllToJsonWith") (EFieldAccess (EVar "spec") "notices")) (EFieldAccess (EVar "spec") "warnings")))))))))
 # MARK
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFileEntry" false) (mem "cjAllToJsonWith" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false) (mem "Severity" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjFileEntry" false) (mem "cjAllToJsonWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("json") ((mem "Json" false) (mem "render" false))))

@@ -2,7 +2,7 @@
 source_lines=185
 stages=DESUGAR,MARK
 # SOURCE
-import driver.diagnostics.{fixEditsJson}
+import driver.diag_json.{fixEditsJson}
 import driver.diagnostic_value.{
   Diag(..), Places(..), Fix(..), DiagId(..), diagIdText, Severity(..), shownDiag
 }
@@ -189,7 +189,7 @@ parseDiagnosticActions snapshot diagnostics =
     diagnostics
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "fixEditsJson" false))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "fixEditsJson" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Places" true) (mem "Fix" true) (mem "DiagId" true) (mem "diagIdText" false) (mem "Severity" true) (mem "shownDiag" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false) (mem "jRangeOfLoc" false))))
@@ -240,7 +240,7 @@ parseDiagnosticActions snapshot diagnostics =
 (DFunDef false "parseDiagnosticActions" ((PVar "snapshot") (PVar "diagnostics")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EApp (EVar "flatMap") (EApp (EVar "actionForEdit") (EVar "snapshot"))) (EApp (EVar "diagnosticEdits") (EVar "d"))))) (EVar "diagnostics")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "fixEditsJson" false))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "fixEditsJson" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Places" true) (mem "Fix" true) (mem "DiagId" true) (mem "diagIdText" false) (mem "Severity" true) (mem "shownDiag" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "locToLspRange" false) (mem "jRangeOfLoc" false))))

@@ -1,12 +1,11 @@
 # META
-source_lines=2208
+source_lines=2008
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_occurrence: method and literal occurrence inference, operator dispatch-site recording,
--- evidence-site minting, the syntactic-value test on expressions (`isSyntacticValue`), and the
--- method-row and method-return probes (the `methodRow*Probe` and `methodReturn*Probe` rows). The mark pass that
--- rewrites a group's method references into these occurrences, with the constrained-signature set,
--- is `tc_mark`.
+-- evidence-site minting and the syntactic-value test on expressions (`isSyntacticValue`).
+-- The mark pass that rewrites a group's method references into these occurrences, with the
+-- constrained-signature set, is `tc_mark`.
 --
 -- Spec: DICT section 4 (occurrence half), section 5, section 8 I7; SHADOW S2-DECL.
 --
@@ -15,7 +14,12 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_mark`, `tc_groups`,
 -- `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import support.diag_codes.{codeText, DiagCode(..)}
+import types.tc_scheme.{
+  qualConstraintDecl, qualPredicateSlots, qualConstraintKey, instantiateTracked,
+  instantiateMethodTracked, forceInstantiation, instantiateValueTracked,
+  zipSlotVecs, instantiateLegacyVarTracked
+}
+import support.diag_codes.{DiagCode(..)}
 import types.tc_diag.{pushTypeError}
 import types.tc_diag_text.{unboundVarMsg}
 import types.tc_types.{
@@ -45,7 +49,6 @@ import types.tc_types.{
   PredicateSlot(..),
   PredicateSlotArgs(..),
   Provenance(..),
-  SelectedValueOccurrence(..),
   SiteCell(..),
   UObligation(..),
   CDeclared,
@@ -76,26 +79,13 @@ import types.tc_mono.{
   tyVarNames,
 }
 import types.tc_state.{
-  carryModuleCtx,
   currentScopeStore,
-  envAt,
-  freshGraphRun,
-  wAll,
   wPush,
 }
 import types.tc_env.{
-  bindingDeclared,
-  buildFlatImplEnv,
-  buildImplUniverse,
-  builtinIfaceRef,
-  dispatchTyparams,
-  hasImportDefiner,
-  lookupLocalFlag,
-  lookupMethodRow,
-  lookupVar,
-  methodArgs,
-  methodSlotKey,
-  originMethodName,
+  bindingDeclared, builtinIfaceRef, dispatchTyparams, hasImportDefiner,
+  lookupLocalFlag, lookupMethodRow, lookupVar, methodArgs, methodSlotKey,
+  originMethodName
 }
 import types.tc_scope.{
   standaloneValueHere,
@@ -107,47 +97,21 @@ import types.tc_scope.{
   reportAmbiguousAliasUse,
 }
 import types.tc_unify.{
-  captureScope,
-  forceInstantiation,
-  freshVar,
-  instantiateLegacyVarTracked,
-  instantiateMethodTracked,
-  instantiateTracked,
-  instantiateValueTracked,
-  openRow,
-  qualConstraintDecl,
-  qualConstraintKey,
-  qualPredicateSlots,
-  recordObl,
-  recordOblAt,
-  unifyIn,
-  zipSlotVecs,
-}
-import types.tc_decls.{
-  ifaceMethodSchemeRows,
+  captureScope, freshVar, openRow, recordObl, recordOblAt, unifyIn
 }
 import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
 import types.tc_solve_entail.{noteNumericPredicateTrace}
 import types.tc_solve.{
-  builtinClassPresent,
-  localSourceName,
-  methodPredicateTemplateHasAbsent,
-  methodReturnProbeIface,
-  methodReturnProbeOccurrence,
-  methodReturnProbeScope,
-  methodReturnProbeSpelling,
-  noteMethodReturnTrace,
-  pushDictApp,
-  pushGoal,
+  builtinClassPresent, localSourceName, methodPredicateTemplateHasAbsent,
+  noteMethodReturnTrace, pushDictApp, pushGoal
 }
-import types.tc_solve_check.{checkCallObligationsU, dispatchMonosOf}
+import types.tc_solve_check.{dispatchMonosOf}
 import types.tc_shadow.{
   callArgVecsV,
   callSlotMonos,
   declaredConstraintFor,
   declaredEffectsAt,
   declaredRowsAt,
-  shadowStandaloneDictSlots,
   standaloneValueBinding,
 }
 import types.tc_grants.{evOrdinal, recordMethodGrantOcc}
@@ -171,7 +135,6 @@ import frontend.ast.{
   Ty(..),
   isUnminted,
   negateLiteral,
-  tyConBuiltin,
 }
 import types.effect_authority.{Authority}
 import types.effect_rows.{Effvar}
@@ -189,11 +152,9 @@ import support.util.{
   isEmptyL,
   isNonEmptyL,
   listLen,
-  reverseL,
 }
 import list.{get, zip}
 import support.char.{isUpper}
-import types.publish.{tcCode}
 import map as IdMap
 import types.scopes as Scopes
 
@@ -212,7 +173,6 @@ siteObligation k inner node (PendingEntry name tagRef m encl site loc scope ev) 
 
 -- [inner] is the destination's summary: the method cell's `ecInner` when [e]'s route
 -- ref is a cell's, a fresh one otherwise.  [node] is the tree node the goal is for.
-export
 pushSiteGoal : GraphCtx -> GoalKind -> Ref Inner -> EvId -> PendingEntry -> Unit
 pushSiteGoal gctx k inner node e = pushGoal gctx (siteObligation k inner node e)
 
@@ -1131,10 +1091,7 @@ isGrantOnlyEv gctx ev =
 -- re-export / check path (mid ""): inferDictAtFound falls back to the bare funConstraintsRef
 -- + funConstraintIfacesRef path (today's behavior; same slots when no collision, since
 -- the qual entry is the same module's same ids the bare first-match returns sans collision).
--- S-xmod-vector-supply (#1868/#1867): a PROJECTION of `qualConstraintDecl`, which is the
--- ONE qual-entry resolution, which `declaredCrossModuleObls` also reads for the entry's
--- ARGUMENT VECTORS: two readers re-deriving which entry a name resolves to is the drift
--- `qualConstraintKey` exists to prevent.
+-- A projection of `qualConstraintDecl`, which alone decides the entry a name resolves to.
 qualConstraintFor : ModuleCtx -> String -> Option (List CSlot)
 qualConstraintFor mctx name =
   map (d => d.cdSlots) (qualConstraintDecl mctx name)
@@ -1183,10 +1140,7 @@ inferDictAtFound : ModuleCtx ->
 inferDictAtFound mctx name ev occurrence =
   let inst = (occurrence.mtiBody, occurrence.mtiSubstitution.misTypeSubst)
   let q = qualConstraintFor mctx name
-  -- S-xmod-vector-supply (#1868/#1867): ONE resolution, two projections.  The slots and
-  -- the argument vectors `zipSlotVecs` pairs them with below MUST come from the same
-  -- entry decision — reading the slots qual-resolved and the vectors off the bare-name
-  -- table is precisely the cross-module gap this slice closes.
+  -- The slots and the vectors that `zipSlotVecs` pairs them with come from one entry.
   let dc =
     declaredRowsAt mctx.mcGraph occurrence (declaredConstraintFor mctx name)
   -- UNTRUNCATED on purpose — `map (s => s.csId) slots` is NOT the same list when the
@@ -1255,9 +1209,6 @@ inferDeclaredDictAt mctx name ev dc inst =
   let expanded = map fst expandedV
   let monos = callSlotMonos expandedV (snd inst)
   let argVecs = callArgVecsV mctx.mcGraph expandedV (snd inst)
-  -- the ROUTING goal stays a spelling (`resolveDictApps` asks the SPELLING-keyed
-  -- `KeyBuckets` a route-word question — see `dispHeadTab`); only the OBLIGATION goal
-  -- below carries identity.
   pushDictApp
     mctx.mcGraph
     PendingDictApp {
@@ -1353,7 +1304,7 @@ recordCallObligations mctx (s :: ss) (mono :: ms) (args :: rest)
     -- punch-list item 3), which moves emitted arity and is deliberately NOT
     -- done here.  The joint obligation for such a predicate is supplied by the
     -- declared-context path (declaredSchemeOblsFor); this path stays as-is.
-    -- #1161 (F-3a-ii) widened the ROUTING goal (pushDictApp's 4th component) but
+    -- #1161 widened the ROUTING goal (pushDictApp's 4th component) but
     -- deliberately NOT this OBLIGATION channel — measured: making this site n-ary from
     -- the same vector still ACCEPTED an unsatisfiable `Ix a Bool =>` at exit 0, because
     -- the acceptance decision is made upstream in `declaredSchemeOblsFor` →
@@ -1527,19 +1478,13 @@ recordIfaceObligation mctx c lt
       mctx.mcLoc
   | otherwise = ()
 
--- PLAN.md #11 soundness arm: model an integer literal as a `fromInt n` method
--- occurrence so its route cell [dref] gets stamped (RKey ground / RDictFwd poly) by
--- resolveSites — exactly like core.mdk's `fromInt 0` in `sum`.
--- Gated on the prelude (the PRELUDE's `Num`
--- present — `builtinClassPresent BNum` since #1539, was `ifaceRegistered "Num"` — AND
--- `fromInt` bound): with no prelude (bare-HM oracle) fall back to a plain fresh
--- Num-obligated var, leaving [dref] RNone (⇒ a static Int literal at rewrite time).
--- The gate (#1539) and the anchor (#259) both ask the PRELUDE and nothing else (§11's
--- "I7 (literals)" row): the gate is `builtinClassPresent BNum`, the method is the scheme
--- `seedNumLitFromIntAnchor` selected out of the prelude `Num` DECLARATION by identity.
--- A binding spelled `fromInt` in the user's term scope is not consulted, so it cannot
--- re-anchor the literals around it (#259: `fromInt : Int -> Float` made
--- `println (7 / 2)` print `3.5` under `run` and `3` from the built binary, exit 0).
+-- An integer literal is a `fromInt n` method occurrence, so its evidence id [ev] gets
+-- a route like any other occurrence's (`core.mdk`'s `fromInt 0` in `sum`).  With no
+-- prelude it is a plain fresh Num-obligated variable and [ev] keeps no route: a static
+-- Int literal at rewrite time.
+-- The gate (`builtinClassPresent BNum`) and the method (the row `numLitRowIn` selects out
+-- of the prelude's `Num` by identity) ask the prelude and nothing else (DICT section 8
+-- I7), so a binding spelled `fromInt` cannot re-anchor the literals around it.
 export
 inferNumLit : TcEnv -> Int -> EvId -> Mono
 inferNumLit env n ev =
@@ -1715,23 +1660,6 @@ markNumlitOpTaint mctx m =
           (litLocList lits)
       mctx.mcCells.numlitOpen := IdMap.delete id mctx.mcCells.numlitOpen.value
 
--- #11 soundness (native obligation hole, plain check path): a constrained binding used
--- as a plain EVar (`g = f "hello"`) instantiates its DEFERRED obligations at the call.
--- schemeObligationsRef (always-on, unlike funConstraintsRef) records each binding's
--- (iface, quantified-var-id); here we instantiate TRACKED so each obligation var maps
--- to this call's fresh mono, recorded as a call obligation checked after inference.
--- A binding with no recorded obligations takes the plain instantiate path (identical
--- mono).  Re-checks inferred constraints at every use.
--- #837: [id] is the occurrence's binding id (from a `Global` ERef).  When id /= 0 the
--- lookup keys EXACTLY (x, id) — so a top-level `g`'s use can never pick up a
--- where-helper `g`'s obligations.  id == 0 (a `Local` ERef, an imported EVar, or
--- any non-ERef caller) falls to the bare-name scan — byte-identical to today.
-export
-instantiateVarTrackedId : TcEnv -> String -> Int -> Scheme -> Mono
-instantiateVarTrackedId env x id s =
-  let inst = instantiateVarTrackedWithSubst env x id s
-  inst.mtiBody
-
 export
 instantiateVarTrackedWithSubst : TcEnv ->
   String ->
@@ -1791,52 +1719,12 @@ recordImplObligation mctx x mono subst omitted
   | otherwise = match methodEntryHere mctx x
     None => mono
     Some (iface, typarams, mty, _) =>
-      -- U1c (#1507): pass `iface`, NOT `ifaceRefBare iface.irName`.  The live rule,
-      -- not merely a citation: the class a method-occurrence goal names is the interface
-      -- that DECLARES the method the occurrence resolved to, carrying that `interface`
-      -- declaration's I4 identity `(originModule, name)` (`docs/spec/DICT-SEMANTICS.md`
-      -- §8 I4 — identity is assigned once where it is declared, and every occurrence is
-      -- resolved to one such identity before entailment runs).  There is no competing
-      -- "occurrence layer": `DImpl.implOrigin` and `DInterface.ifaceOrigin` are the SAME
-      -- layer — one ASSIGNED at the `interface` decl, one RESOLVED-TO at each occurrence
-      -- — so comparing them is not a category error.  Discarding the identity here
-      -- silently accepts #1438's cross-module collision shape; carrying it REJECTS that
-      -- shape, discriminating METHOD-OCCURRENCE goals the same way the other three
-      -- goal-producer call sites always did.
-      --
-      -- #1288 is a separate fact, and points the other way: do not weld the two.
-      -- It is what carrying identity COSTS: when a re-export merge (`mid.mdk` doing
-      -- `export import p.*` + `export import g.*` over two unrelated `Same` interfaces)
-      -- gives an importer's `impl Same P` an `implOrigin` of `g` while the method it
-      -- defines belongs to `p.Same`, the identity-carrying goal `TkIdent p Same` misses
-      -- the impl's `TkIdent g Same` bucket.  That is a FALSE REJECT at exit 1 —
-      -- `No impl of Same for P` on a program whose `impl Same P` is three lines up, with
-      -- no syntax available to say which `Same` was meant.  #1438: identity turns a
-      -- silent accept into a reject (good).  #1288: identity turns a valid program into
-      -- a rejection (bad, and open).  Both are live; both belong here.
-      --
-      -- Do NOT reinstate a ban on foreign-interface method occurrences here on a bare
-      -- assertion that the two layers are "different" — and
-      -- do NOT cite "resolve already rejects the ambiguous case" as cover either: MEASURED,
-      -- resolve catches a DIRECT double import of a colliding method name but does NOT
-      -- diagnose a RE-EXPORT MERGE of the same collision, which reaches this line as
-      -- `methodScopeAt` as two admitted declarations (the guard above), with no
-      -- diagnostic either way.
-      --
-      -- This is not the only decl-layer goal site.  Four more
-      -- (`recordIfaceObligation`, `inferNumLitBare`, `numCallObls`, `numDictObls`) build
-      -- their goal from `builtinIfaceRef`; the STANDING CONDITION that keeps them safe
-      -- lives at that function's own definition, where it is about them.  And "the third
-      -- and last of the `ifaceRefBare` producers" is a claim about
-      -- `ifaceRefBare` MINTS ONLY — the `ImplUniverse` channel has at least six goal
-      -- producers in total.  Re-derive with `grep -n ifaceRefBare` rather than trust a
-      -- count, and do not read the narrow claim as the broad one.
-      --
-      -- The reason such a ban is wrong, the re-export-merge measurement,
-      -- the `builtinIfaceRef` census, and #1288's verbatim repro:
-      -- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §10.7.  Positive pair:
+      -- The goal carries [iface]'s identity, not only its name: the class a method
+      -- occurrence demands is the interface that declares the method it resolved to
+      -- (DICT section 8 I4).  Two modules may each declare a `Same`, and a goal posed
+      -- by name would accept the other one's impl.  Pair:
       -- `test/dict_fixtures/i4-xmod-method-occurrence-{foreign-iface-rejected,
-      -- own-iface-control}`.
+      -- own-iface-control}`; more in `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §10.7.
       pushPendingObl mctx iface typarams mty mono omitted PMethodOcc mctx.mcLoc
       -- Also record each method-level `=>` constraint slot (e.g.
       -- `Ord b` on `peer : Ord b => a -> b -> b -> Bool`) as its OWN obligation, so an
@@ -2039,54 +1927,18 @@ recordNumLitImplObligation mctx anchor predicate occurrence subst origin scope =
 export
 maybeStandaloneValueMono : TcEnv -> String -> Option Mono
 maybeStandaloneValueMono env name =
-  map
-    (value =>
-      (instantiateStandaloneOccurrence
-        env
-        name
-        ""
-        env.teDyn.dcModule.mcLoc
-        value).svoInstance.mtiBody)
-    (standaloneValueBinding env name)
+  map (standaloneOccurrenceMono env name) (standaloneValueBinding env name)
 
-export
-instantiateStandaloneOccurrence : TcEnv ->
-  String ->
-  String ->
-  Option Loc ->
-  ValueScheme ->
-  SelectedValueOccurrence
-instantiateStandaloneOccurrence outer name sym origin value =
-  let env = envAt origin outer
-  let inst = instantiateValueTracked env.teDyn.dcModule name value.vsScheme
-  let declared =
-    declaredEffectsAt env.teDyn.dcModule.mcGraph inst value.vsDeclared
-  match declared
-    Some dc =>
-      recordDeclaredBindingCall
-        env.teDyn.dcModule
-        dc
-        inst.mtiSubstitution.misTypeSubst
-    None => ()
-  let key = if sym == "" then name else sym
-  let dc =
-    optionOrElse
-      (_ =>
-        declaredRowsAt
-          env.teDyn.dcModule.mcGraph
-          inst
-          (declaredConstraintFor env.teDyn.dcModule key))
-      declared
-  SelectedValueOccurrence {
-    svoScheme = value.vsScheme,
-    svoInstance = inst,
-    svoDicts =
-      shadowStandaloneDictSlots
-        env.teDyn.dcModule.mcGraph
-        dc.cdSlots
-        dc.cdArgs
-        inst.mtiSubstitution.misTypeSubst,
-  }
+-- An occurrence of the standalone [value] contributes its own forcing row and the
+-- goals of its declared context.
+standaloneOccurrenceMono : TcEnv -> String -> ValueScheme -> Mono
+standaloneOccurrenceMono env name value =
+  let mctx = env.teDyn.dcModule
+  let inst = instantiateValueTracked mctx name value.vsScheme
+  each
+    (dc => recordDeclaredBindingCall mctx dc inst.mtiSubstitution.misTypeSubst)
+    (declaredEffectsAt mctx.mcGraph inst value.vsDeclared)
+  inst.mtiBody
 
 -- interface methods carrying a method-level constraint (a `=>` in the method's own
 -- signature over any tyvar, e.g. foldMap's `Monoid m`) — rewritten to EMethodAt
@@ -2158,77 +2010,25 @@ methodOmittedVars mctx name = match (
 export
 evIdModule : EvId -> String
 evIdModule (EvId m _) = m
-
--- Observation declarations exported for readers outside this module: the method-row and
--- method-return probes that `tc_occurrence_test` and `tc_module_test` read.
-
-export
-firstMethodRow : List MethodSchemeRow -> MethodSchemeRow
-firstMethodRow (row :: _) = row
-firstMethodRow [] = panic "method-row observer expected a row"
-
-export
-methodReturnProbeRequest : ModuleCtx -> MethodSchemeRow -> MethodReturnRequest
-methodReturnProbeRequest mctx row =
-  let inst = methodReturnProbeOccurrence mctx row
-  methodReturnRequest
-    mctx
-    row
-    inst.mtiBody
-    inst.mtiSubstitution
-    (Some (freshEvId mctx ()))
-
--- Runs in a carry of [prev], the caller's record, in its graph record with a fresh
--- graph run, and returns it beside the codes: it is the record left current.
-export
-methodReturnProbeCodes : ModuleCtx ->
-  MethodSchemeRow ->
-  List Decl ->
-  (List String, ModuleCtx)
-methodReturnProbeCodes prev ownedRow impls =
-  let gctx = GraphCtx { prev.mcGraph | graphRun = freshGraphRun () }
-  let mctx = carryModuleCtx gctx prev
-  let probeId = "return-owner-checker"
-  let _ = methodReturnProbeScope mctx probeId
-  let foreignRow =
-    firstMethodRow
-      (ifaceMethodSchemeRows mctx [
-        methodReturnProbeIface
-          "return-foreign"
-          "Foreign"
-          (TyFun (tyConBuiltin "Unit" None) (TyVar "a")),
-      ])
-  let request = methodReturnProbeRequest mctx ownedRow
-  methodReturnProbeSpelling mctx foreignRow
-  let _ = recordExactMethodObligation mctx request
-  let universe = buildImplUniverse probeId impls
-  mctx.mcCells.bodyImplEnvRef := buildFlatImplEnv probeId impls
-  checkCallObligationsU mctx True universe (wAll mctx.mcCells.implObls)
-  (
-    map
-      (d => codeText (tcCode d))
-      (reverseL mctx.mcCells.typeErrors.items.value),
-    mctx,
-  )
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false) (mem "DiagCode" true))))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "qualConstraintDecl" false) (mem "qualPredicateSlots" false) (mem "qualConstraintKey" false) (mem "instantiateTracked" false) (mem "instantiateMethodTracked" false) (mem "forceInstantiation" false) (mem "instantiateValueTracked" false) (mem "zipSlotVecs" false) (mem "instantiateLegacyVarTracked" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "unboundVarMsg" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "LitLocs" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SelectedValueOccurrence" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "LitLocs" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "locSpanKey" false) (mem "argMentions" false) (mem "funArity" false) (mem "isMonoScheme" false) (mem "nthFunDomain" false) (mem "litLocList" false) (mem "rootIdOf" false) (mem "stripArrows" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "carryModuleCtx" false) (mem "currentScopeStore" false) (mem "envAt" false) (mem "freshGraphRun" false) (mem "wAll" false) (mem "wPush" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "bindingDeclared" false) (mem "buildFlatImplEnv" false) (mem "buildImplUniverse" false) (mem "builtinIfaceRef" false) (mem "dispatchTyparams" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPush" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "bindingDeclared" false) (mem "builtinIfaceRef" false) (mem "dispatchTyparams" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "standaloneValueHere" false) (mem "admittedIfaceWord" false) (mem "argDispatchOf" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false) (mem "reportAmbiguousAliasUse" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "captureScope" false) (mem "forceInstantiation" false) (mem "freshVar" false) (mem "instantiateLegacyVarTracked" false) (mem "instantiateMethodTracked" false) (mem "instantiateTracked" false) (mem "instantiateValueTracked" false) (mem "openRow" false) (mem "qualConstraintDecl" false) (mem "qualConstraintKey" false) (mem "qualPredicateSlots" false) (mem "recordObl" false) (mem "recordOblAt" false) (mem "unifyIn" false) (mem "zipSlotVecs" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "ifaceMethodSchemeRows" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "captureScope" false) (mem "freshVar" false) (mem "openRow" false) (mem "recordObl" false) (mem "recordOblAt" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotIds" false) (mem "predicateSlotIdsAt" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "noteNumericPredicateTrace" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "builtinClassPresent" false) (mem "localSourceName" false) (mem "methodPredicateTemplateHasAbsent" false) (mem "methodReturnProbeIface" false) (mem "methodReturnProbeOccurrence" false) (mem "methodReturnProbeScope" false) (mem "methodReturnProbeSpelling" false) (mem "noteMethodReturnTrace" false) (mem "pushDictApp" false) (mem "pushGoal" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "dispatchMonosOf" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "callArgVecsV" false) (mem "callSlotMonos" false) (mem "declaredConstraintFor" false) (mem "declaredEffectsAt" false) (mem "declaredRowsAt" false) (mem "shadowStandaloneDictSlots" false) (mem "standaloneValueBinding" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "builtinClassPresent" false) (mem "localSourceName" false) (mem "methodPredicateTemplateHasAbsent" false) (mem "noteMethodReturnTrace" false) (mem "pushDictApp" false) (mem "pushGoal" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "dispatchMonosOf" false))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "callArgVecsV" false) (mem "callSlotMonos" false) (mem "declaredConstraintFor" false) (mem "declaredEffectsAt" false) (mem "declaredRowsAt" false) (mem "standaloneValueBinding" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "recordMethodGrantOcc" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "arithDispatchMethod" false) (mem "binopMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "FieldAssign" true) (mem "ImplSource" false) (mem "Constraint" true) (mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "negateLiteral" false) (mem "tyConBuiltin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "arithDispatchMethod" false) (mem "binopMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "FieldAssign" true) (mem "ImplSource" false) (mem "Constraint" true) (mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "negateLiteral" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Effvar" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
@@ -2236,15 +2036,14 @@ methodReturnProbeCodes prev ownedRow impls =
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "Inner" true) (mem "innerNone" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "contains" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "contains" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "zip" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isUpper" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "tcCode" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DTypeSig false "siteObligation" (TyFun (TyCon "GoalKind") (TyFun (TyApp (TyCon "Ref") (TyCon "Inner")) (TyFun (TyCon "EvId") (TyFun (TyCon "PendingEntry") (TyCon "Obligation"))))))
 (DFunDef false "siteObligation" ((PVar "k") (PVar "inner") (PVar "node") (PCon "PendingEntry" (PVar "name") (PVar "tagRef") (PVar "m") (PVar "encl") (PVar "site") (PVar "loc") (PVar "scope") (PVar "ev"))) (ERecordCreate "Obligation" ((fa "oKind" (EVar "k")) (fa "oDest" (EApp (EVar "EvRoute") (EVar "tagRef"))) (fa "oEv" (EVar "ev")) (fa "oNode" (EVar "node")) (fa "oEncl" (EVar "encl")) (fa "oLoc" (EVar "loc")) (fa "oScope" (EVar "scope")) (fa "oPayload" (EApp (EApp (EApp (EVar "GPSite") (EVar "name")) (EVar "m")) (EVar "site"))) (fa "oInner" (EVar "inner")))))
-(DTypeSig true "pushSiteGoal" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GoalKind") (TyFun (TyApp (TyCon "Ref") (TyCon "Inner")) (TyFun (TyCon "EvId") (TyFun (TyCon "PendingEntry") (TyCon "Unit")))))))
+(DTypeSig false "pushSiteGoal" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GoalKind") (TyFun (TyApp (TyCon "Ref") (TyCon "Inner")) (TyFun (TyCon "EvId") (TyFun (TyCon "PendingEntry") (TyCon "Unit")))))))
 (DFunDef false "pushSiteGoal" ((PVar "gctx") (PVar "k") (PVar "inner") (PVar "node") (PVar "e")) (EApp (EApp (EVar "pushGoal") (EVar "gctx")) (EApp (EApp (EApp (EApp (EVar "siteObligation") (EVar "k")) (EVar "inner")) (EVar "node")) (EVar "e"))))
 (DTypeSig false "pushArithGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EvId") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyFun (TyCon "Mono") (TyFun (TyCon "EvId") (TyCon "Unit")))))))
 (DFunDef false "pushArithGoal" ((PVar "mctx") (PVar "node") (PVar "dref") (PVar "m") (PVar "ev")) (EApp (EApp (EVar "pushGoal") (EFieldAccess (EVar "mctx") "mcGraph")) (ERecordCreate "Obligation" ((fa "oKind" (EVar "GKArithSite")) (fa "oDest" (EApp (EVar "EvRoute") (EVar "dref"))) (fa "oEv" (EVar "ev")) (fa "oNode" (EVar "node")) (fa "oEncl" (ELit (LString ""))) (fa "oLoc" (EVar "None")) (fa "oScope" (EApp (EApp (EVar "captureScope") (EVar "mctx")) (ELit LUnit))) (fa "oPayload" (EApp (EVar "GPArith") (EVar "m"))) (fa "oInner" (EApp (EVar "Ref") (EVar "innerNone")))))))
@@ -2446,8 +2245,6 @@ methodReturnProbeCodes prev ownedRow impls =
 (DFunDef false "recordNumlitLoc" ((PVar "mctx") (PVar "a")) (EMatch (EFieldAccess (EVar "mctx") "mcLoc") (arm (PCon "Some" (PVar "l")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitVarLocs")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "locSpanKey") (EVar "l"))) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitVarLocs") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpen")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "rootIdOf") (EVar "a"))) (EApp (EVar "LitAt") (EVar "l"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpen") "value")))))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "markNumlitOpTaint" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Unit"))))
 (DFunDef false "markNumlitOpTaint" ((PVar "mctx") (PVar "m")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "rootIdOf") (EVar "m"))) (DoExpr (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpen") "value")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "lits")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "spans") (PVar "l")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "locSpanKey") (EVar "l"))) (ELit LUnit)) (EVar "spans")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs") "value")) (EApp (EVar "litLocList") (EVar "lits"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpen")) (EApp (EApp (EVar "IdMap.delete") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpen") "value"))))))))))
-(DTypeSig true "instantiateVarTrackedId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "Mono"))))))
-(DFunDef false "instantiateVarTrackedId" ((PVar "env") (PVar "x") (PVar "id") (PVar "s")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedWithSubst") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EFieldAccess (EVar "inst") "mtiBody"))))
 (DTypeSig true "instantiateVarTrackedWithSubst" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation"))))))
 (DFunDef false "instantiateVarTrackedWithSubst" ((PVar "env") (PVar "x") (PVar "id") (PVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedDeclared") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s")) (EApp (EApp (EVar "bindingDeclared") (EVar "env")) (EVar "x"))))
 (DTypeSig true "instantiateVarTrackedDeclared" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyFun (TyApp (TyCon "Option") (TyCon "CDeclared")) (TyCon "MethodTrackedInstantiation")))))))
@@ -2476,9 +2273,9 @@ methodReturnProbeCodes prev ownedRow impls =
 (DTypeSig false "recordNumLitImplObligation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodSchemeRow") (TyFun (TyCon "ClassPredicate") (TyFun (TyCon "Mono") (TyFun (TyCon "MethodInstantiationSubst") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ScopeId") (TyCon "Mono")))))))))
 (DFunDef false "recordNumLitImplObligation" ((PVar "mctx") (PVar "anchor") (PVar "predicate") (PVar "occurrence") (PVar "subst") (PVar "origin") (PVar "scope")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "pushNumLitObl") (EVar "mctx")) (EVar "predicate")) (EVar "occurrence")) (EVar "origin")) (EVar "scope"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordMethodLevelSlotsOwned") (EVar "mctx")) (EVar "anchor")) (EVar "subst")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "scope"))) (DoExpr (EVar "occurrence"))))
 (DTypeSig true "maybeStandaloneValueMono" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))))
-(DFunDef false "maybeStandaloneValueMono" ((PVar "env") (PVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "value")) (EFieldAccess (EFieldAccess (EApp (EApp (EApp (EApp (EApp (EVar "instantiateStandaloneOccurrence") (EVar "env")) (EVar "name")) (ELit (LString ""))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcLoc")) (EVar "value")) "svoInstance") "mtiBody"))) (EApp (EApp (EVar "standaloneValueBinding") (EVar "env")) (EVar "name"))))
-(DTypeSig true "instantiateStandaloneOccurrence" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ValueScheme") (TyCon "SelectedValueOccurrence")))))))
-(DFunDef false "instantiateStandaloneOccurrence" ((PVar "outer") (PVar "name") (PVar "sym") (PVar "origin") (PVar "value")) (EBlock (DoLet false false (PVar "env") (EApp (EApp (EVar "envAt") (EVar "origin")) (EVar "outer"))) (DoLet false false (PVar "inst") (EApp (EApp (EApp (EVar "instantiateValueTracked") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "name")) (EFieldAccess (EVar "value") "vsScheme"))) (DoLet false false (PVar "declared") (EApp (EApp (EApp (EVar "declaredEffectsAt") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "inst")) (EFieldAccess (EVar "value") "vsDeclared"))) (DoExpr (EMatch (EVar "declared") (arm (PCon "Some" (PVar "dc")) () (EApp (EApp (EApp (EVar "recordDeclaredBindingCall") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "dc")) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misTypeSubst"))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "key") (EIf (EBinOp "==" (EVar "sym") (ELit (LString ""))) (EVar "name") (EVar "sym"))) (DoLet false false (PVar "dc") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EApp (EApp (EVar "declaredRowsAt") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "inst")) (EApp (EApp (EVar "declaredConstraintFor") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "key"))))) (EVar "declared"))) (DoExpr (ERecordCreate "SelectedValueOccurrence" ((fa "svoScheme" (EFieldAccess (EVar "value") "vsScheme")) (fa "svoInstance" (EVar "inst")) (fa "svoDicts" (EApp (EApp (EApp (EApp (EVar "shadowStandaloneDictSlots") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EFieldAccess (EVar "dc") "cdSlots")) (EFieldAccess (EVar "dc") "cdArgs")) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misTypeSubst"))))))))
+(DFunDef false "maybeStandaloneValueMono" ((PVar "env") (PVar "name")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "standaloneOccurrenceMono") (EVar "env")) (EVar "name"))) (EApp (EApp (EVar "standaloneValueBinding") (EVar "env")) (EVar "name"))))
+(DTypeSig false "standaloneOccurrenceMono" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "ValueScheme") (TyCon "Mono")))))
+(DFunDef false "standaloneOccurrenceMono" ((PVar "env") (PVar "name") (PVar "value")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "inst") (EApp (EApp (EApp (EVar "instantiateValueTracked") (EVar "mctx")) (EVar "name")) (EFieldAccess (EVar "value") "vsScheme"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "dc")) (EApp (EApp (EApp (EVar "recordDeclaredBindingCall") (EVar "mctx")) (EVar "dc")) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misTypeSubst")))) (EApp (EApp (EApp (EVar "declaredEffectsAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "inst")) (EFieldAccess (EVar "value") "vsDeclared")))) (DoExpr (EFieldAccess (EVar "inst") "mtiBody"))))
 (DTypeSig true "methodConstraintNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "methodConstraintNames" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "methodConstraintNamesOfDecl")) (EVar "prog")))
 (DTypeSig false "methodConstraintNamesOfDecl" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
@@ -2499,32 +2296,25 @@ methodReturnProbeCodes prev ownedRow impls =
 (DFunDef false "methodOmittedVars" ((PVar "mctx") (PVar "name")) (EMatch (ETuple (EApp (EApp (EVar "argDispatchOf") (EVar "mctx")) (EVar "name")) (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "name"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PTuple PWild (PVar "typarams") (PVar "mty") PWild))) () (EApp (EApp (EApp (EVar "omittedParamVars") (EVar "mctx")) (EVar "typarams")) (EVar "mty"))) (arm PWild () (EListLit))))
 (DTypeSig true "evIdModule" (TyFun (TyCon "EvId") (TyCon "String")))
 (DFunDef false "evIdModule" ((PCon "EvId" (PVar "m") PWild)) (EVar "m"))
-(DTypeSig true "firstMethodRow" (TyFun (TyApp (TyCon "List") (TyCon "MethodSchemeRow")) (TyCon "MethodSchemeRow")))
-(DFunDef false "firstMethodRow" ((PCons (PVar "row") PWild)) (EVar "row"))
-(DFunDef false "firstMethodRow" ((PList)) (EApp (EVar "panic") (ELit (LString "method-row observer expected a row"))))
-(DTypeSig true "methodReturnProbeRequest" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodSchemeRow") (TyCon "MethodReturnRequest"))))
-(DFunDef false "methodReturnProbeRequest" ((PVar "mctx") (PVar "row")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EVar "methodReturnProbeOccurrence") (EVar "mctx")) (EVar "row"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "methodReturnRequest") (EVar "mctx")) (EVar "row")) (EFieldAccess (EVar "inst") "mtiBody")) (EFieldAccess (EVar "inst") "mtiSubstitution")) (EApp (EVar "Some") (EApp (EApp (EVar "freshEvId") (EVar "mctx")) (ELit LUnit)))))))
-(DTypeSig true "methodReturnProbeCodes" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodSchemeRow") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "ModuleCtx"))))))
-(DFunDef false "methodReturnProbeCodes" ((PVar "prev") (PVar "ownedRow") (PVar "impls")) (EBlock (DoLet false false (PVar "gctx") (EVariantUpdate "GraphCtx" (EFieldAccess (EVar "prev") "mcGraph") ((fa "graphRun" (EApp (EVar "freshGraphRun") (ELit LUnit)))))) (DoLet false false (PVar "mctx") (EApp (EApp (EVar "carryModuleCtx") (EVar "gctx")) (EVar "prev"))) (DoLet false false (PVar "probeId") (ELit (LString "return-owner-checker"))) (DoLet false false PWild (EApp (EApp (EVar "methodReturnProbeScope") (EVar "mctx")) (EVar "probeId"))) (DoLet false false (PVar "foreignRow") (EApp (EVar "firstMethodRow") (EApp (EApp (EVar "ifaceMethodSchemeRows") (EVar "mctx")) (EListLit (EApp (EApp (EApp (EVar "methodReturnProbeIface") (ELit (LString "return-foreign"))) (ELit (LString "Foreign"))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Unit"))) (EVar "None"))) (EApp (EVar "TyVar") (ELit (LString "a"))))))))) (DoLet false false (PVar "request") (EApp (EApp (EVar "methodReturnProbeRequest") (EVar "mctx")) (EVar "ownedRow"))) (DoExpr (EApp (EApp (EVar "methodReturnProbeSpelling") (EVar "mctx")) (EVar "foreignRow"))) (DoLet false false PWild (EApp (EApp (EVar "recordExactMethodObligation") (EVar "mctx")) (EVar "request"))) (DoLet false false (PVar "universe") (EApp (EApp (EVar "buildImplUniverse") (EVar "probeId")) (EVar "impls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef")) (EApp (EApp (EVar "buildFlatImplEnv") (EVar "probeId")) (EVar "impls")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkCallObligationsU") (EVar "mctx")) (EVar "True")) (EVar "universe")) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls")))) (DoExpr (ETuple (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EVar "codeText") (EApp (EVar "tcCode") (EVar "d"))))) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrors") "items") "value"))) (EVar "mctx")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "codeText" false) (mem "DiagCode" true))))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "qualConstraintDecl" false) (mem "qualPredicateSlots" false) (mem "qualConstraintKey" false) (mem "instantiateTracked" false) (mem "instantiateMethodTracked" false) (mem "forceInstantiation" false) (mem "instantiateValueTracked" false) (mem "zipSlotVecs" false) (mem "instantiateLegacyVarTracked" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "unboundVarMsg" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "LitLocs" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SelectedValueOccurrence" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "LitLocs" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "locSpanKey" false) (mem "argMentions" false) (mem "funArity" false) (mem "isMonoScheme" false) (mem "nthFunDomain" false) (mem "litLocList" false) (mem "rootIdOf" false) (mem "stripArrows" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "carryModuleCtx" false) (mem "currentScopeStore" false) (mem "envAt" false) (mem "freshGraphRun" false) (mem "wAll" false) (mem "wPush" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "bindingDeclared" false) (mem "buildFlatImplEnv" false) (mem "buildImplUniverse" false) (mem "builtinIfaceRef" false) (mem "dispatchTyparams" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPush" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "bindingDeclared" false) (mem "builtinIfaceRef" false) (mem "dispatchTyparams" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "standaloneValueHere" false) (mem "admittedIfaceWord" false) (mem "argDispatchOf" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false) (mem "reportAmbiguousAliasUse" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "captureScope" false) (mem "forceInstantiation" false) (mem "freshVar" false) (mem "instantiateLegacyVarTracked" false) (mem "instantiateMethodTracked" false) (mem "instantiateTracked" false) (mem "instantiateValueTracked" false) (mem "openRow" false) (mem "qualConstraintDecl" false) (mem "qualConstraintKey" false) (mem "qualPredicateSlots" false) (mem "recordObl" false) (mem "recordOblAt" false) (mem "unifyIn" false) (mem "zipSlotVecs" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "ifaceMethodSchemeRows" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "captureScope" false) (mem "freshVar" false) (mem "openRow" false) (mem "recordObl" false) (mem "recordOblAt" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotIds" false) (mem "predicateSlotIdsAt" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "noteNumericPredicateTrace" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "builtinClassPresent" false) (mem "localSourceName" false) (mem "methodPredicateTemplateHasAbsent" false) (mem "methodReturnProbeIface" false) (mem "methodReturnProbeOccurrence" false) (mem "methodReturnProbeScope" false) (mem "methodReturnProbeSpelling" false) (mem "noteMethodReturnTrace" false) (mem "pushDictApp" false) (mem "pushGoal" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "dispatchMonosOf" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "callArgVecsV" false) (mem "callSlotMonos" false) (mem "declaredConstraintFor" false) (mem "declaredEffectsAt" false) (mem "declaredRowsAt" false) (mem "shadowStandaloneDictSlots" false) (mem "standaloneValueBinding" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "builtinClassPresent" false) (mem "localSourceName" false) (mem "methodPredicateTemplateHasAbsent" false) (mem "noteMethodReturnTrace" false) (mem "pushDictApp" false) (mem "pushGoal" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "dispatchMonosOf" false))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "callArgVecsV" false) (mem "callSlotMonos" false) (mem "declaredConstraintFor" false) (mem "declaredEffectsAt" false) (mem "declaredRowsAt" false) (mem "standaloneValueBinding" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "recordMethodGrantOcc" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "arithDispatchMethod" false) (mem "binopMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "FieldAssign" true) (mem "ImplSource" false) (mem "Constraint" true) (mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "negateLiteral" false) (mem "tyConBuiltin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "arithDispatchMethod" false) (mem "binopMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "FieldAssign" true) (mem "ImplSource" false) (mem "Constraint" true) (mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "negateLiteral" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Effvar" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
@@ -2532,15 +2322,14 @@ methodReturnProbeCodes prev ownedRow impls =
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "Inner" true) (mem "innerNone" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "contains" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "contains" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "zip" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isUpper" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "tcCode" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DTypeSig false "siteObligation" (TyFun (TyCon "GoalKind") (TyFun (TyApp (TyCon "Ref") (TyCon "Inner")) (TyFun (TyCon "EvId") (TyFun (TyCon "PendingEntry") (TyCon "Obligation"))))))
 (DFunDef false "siteObligation" ((PVar "k") (PVar "inner") (PVar "node") (PCon "PendingEntry" (PVar "name") (PVar "tagRef") (PVar "m") (PVar "encl") (PVar "site") (PVar "loc") (PVar "scope") (PVar "ev"))) (ERecordCreate "Obligation" ((fa "oKind" (EVar "k")) (fa "oDest" (EApp (EVar "EvRoute") (EVar "tagRef"))) (fa "oEv" (EVar "ev")) (fa "oNode" (EVar "node")) (fa "oEncl" (EVar "encl")) (fa "oLoc" (EVar "loc")) (fa "oScope" (EVar "scope")) (fa "oPayload" (EApp (EApp (EApp (EVar "GPSite") (EVar "name")) (EVar "m")) (EVar "site"))) (fa "oInner" (EVar "inner")))))
-(DTypeSig true "pushSiteGoal" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GoalKind") (TyFun (TyApp (TyCon "Ref") (TyCon "Inner")) (TyFun (TyCon "EvId") (TyFun (TyCon "PendingEntry") (TyCon "Unit")))))))
+(DTypeSig false "pushSiteGoal" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GoalKind") (TyFun (TyApp (TyCon "Ref") (TyCon "Inner")) (TyFun (TyCon "EvId") (TyFun (TyCon "PendingEntry") (TyCon "Unit")))))))
 (DFunDef false "pushSiteGoal" ((PVar "gctx") (PVar "k") (PVar "inner") (PVar "node") (PVar "e")) (EApp (EApp (EVar "pushGoal") (EVar "gctx")) (EApp (EApp (EApp (EApp (EVar "siteObligation") (EVar "k")) (EVar "inner")) (EVar "node")) (EVar "e"))))
 (DTypeSig false "pushArithGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EvId") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyFun (TyCon "Mono") (TyFun (TyCon "EvId") (TyCon "Unit")))))))
 (DFunDef false "pushArithGoal" ((PVar "mctx") (PVar "node") (PVar "dref") (PVar "m") (PVar "ev")) (EApp (EApp (EVar "pushGoal") (EFieldAccess (EVar "mctx") "mcGraph")) (ERecordCreate "Obligation" ((fa "oKind" (EVar "GKArithSite")) (fa "oDest" (EApp (EVar "EvRoute") (EVar "dref"))) (fa "oEv" (EVar "ev")) (fa "oNode" (EVar "node")) (fa "oEncl" (ELit (LString ""))) (fa "oLoc" (EVar "None")) (fa "oScope" (EApp (EApp (EVar "captureScope") (EVar "mctx")) (ELit LUnit))) (fa "oPayload" (EApp (EVar "GPArith") (EVar "m"))) (fa "oInner" (EApp (EVar "Ref") (EVar "innerNone")))))))
@@ -2742,8 +2531,6 @@ methodReturnProbeCodes prev ownedRow impls =
 (DFunDef false "recordNumlitLoc" ((PVar "mctx") (PVar "a")) (EMatch (EFieldAccess (EVar "mctx") "mcLoc") (arm (PCon "Some" (PVar "l")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitVarLocs")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "locSpanKey") (EVar "l"))) (ELit LUnit)) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitVarLocs") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpen")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "rootIdOf") (EVar "a"))) (EApp (EVar "LitAt") (EVar "l"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpen") "value")))))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig true "markNumlitOpTaint" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Mono") (TyCon "Unit"))))
 (DFunDef false "markNumlitOpTaint" ((PVar "mctx") (PVar "m")) (EBlock (DoLet false false (PVar "id") (EApp (EVar "rootIdOf") (EVar "m"))) (DoExpr (EMatch (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpen") "value")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "lits")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "spans") (PVar "l")) (EApp (EApp (EApp (EVar "IdMap.insert") (EApp (EVar "locSpanKey") (EVar "l"))) (ELit LUnit)) (EVar "spans")))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpLocs") "value")) (EApp (EVar "litLocList") (EVar "lits"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpen")) (EApp (EApp (EVar "IdMap.delete") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "numlitOpen") "value"))))))))))
-(DTypeSig true "instantiateVarTrackedId" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "Mono"))))))
-(DFunDef false "instantiateVarTrackedId" ((PVar "env") (PVar "x") (PVar "id") (PVar "s")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedWithSubst") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s"))) (DoExpr (EFieldAccess (EVar "inst") "mtiBody"))))
 (DTypeSig true "instantiateVarTrackedWithSubst" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation"))))))
 (DFunDef false "instantiateVarTrackedWithSubst" ((PVar "env") (PVar "x") (PVar "id") (PVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "instantiateVarTrackedDeclared") (EVar "env")) (EVar "x")) (EVar "id")) (EVar "s")) (EApp (EApp (EVar "bindingDeclared") (EVar "env")) (EVar "x"))))
 (DTypeSig true "instantiateVarTrackedDeclared" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyFun (TyApp (TyCon "Option") (TyCon "CDeclared")) (TyCon "MethodTrackedInstantiation")))))))
@@ -2772,9 +2559,9 @@ methodReturnProbeCodes prev ownedRow impls =
 (DTypeSig false "recordNumLitImplObligation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodSchemeRow") (TyFun (TyCon "ClassPredicate") (TyFun (TyCon "Mono") (TyFun (TyCon "MethodInstantiationSubst") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ScopeId") (TyCon "Mono")))))))))
 (DFunDef false "recordNumLitImplObligation" ((PVar "mctx") (PVar "anchor") (PVar "predicate") (PVar "occurrence") (PVar "subst") (PVar "origin") (PVar "scope")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "pushNumLitObl") (EVar "mctx")) (EVar "predicate")) (EVar "occurrence")) (EVar "origin")) (EVar "scope"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "recordMethodLevelSlotsOwned") (EVar "mctx")) (EVar "anchor")) (EVar "subst")) (EFieldAccess (EVar "mctx") "mcLoc")) (EVar "scope"))) (DoExpr (EVar "occurrence"))))
 (DTypeSig true "maybeStandaloneValueMono" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Mono")))))
-(DFunDef false "maybeStandaloneValueMono" ((PVar "env") (PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "value")) (EFieldAccess (EFieldAccess (EApp (EApp (EApp (EApp (EApp (EVar "instantiateStandaloneOccurrence") (EVar "env")) (EVar "name")) (ELit (LString ""))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcLoc")) (EVar "value")) "svoInstance") "mtiBody"))) (EApp (EApp (EVar "standaloneValueBinding") (EVar "env")) (EVar "name"))))
-(DTypeSig true "instantiateStandaloneOccurrence" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ValueScheme") (TyCon "SelectedValueOccurrence")))))))
-(DFunDef false "instantiateStandaloneOccurrence" ((PVar "outer") (PVar "name") (PVar "sym") (PVar "origin") (PVar "value")) (EBlock (DoLet false false (PVar "env") (EApp (EApp (EVar "envAt") (EVar "origin")) (EVar "outer"))) (DoLet false false (PVar "inst") (EApp (EApp (EApp (EVar "instantiateValueTracked") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "name")) (EFieldAccess (EVar "value") "vsScheme"))) (DoLet false false (PVar "declared") (EApp (EApp (EApp (EVar "declaredEffectsAt") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "inst")) (EFieldAccess (EVar "value") "vsDeclared"))) (DoExpr (EMatch (EVar "declared") (arm (PCon "Some" (PVar "dc")) () (EApp (EApp (EApp (EVar "recordDeclaredBindingCall") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "dc")) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misTypeSubst"))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "key") (EIf (EBinOp "==" (EVar "sym") (ELit (LString ""))) (EVar "name") (EVar "sym"))) (DoLet false false (PVar "dc") (EApp (EApp (EVar "optionOrElse") (ELam (PWild) (EApp (EApp (EApp (EVar "declaredRowsAt") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "inst")) (EApp (EApp (EVar "declaredConstraintFor") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "key"))))) (EVar "declared"))) (DoExpr (ERecordCreate "SelectedValueOccurrence" ((fa "svoScheme" (EFieldAccess (EVar "value") "vsScheme")) (fa "svoInstance" (EVar "inst")) (fa "svoDicts" (EApp (EApp (EApp (EApp (EVar "shadowStandaloneDictSlots") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EFieldAccess (EVar "dc") "cdSlots")) (EFieldAccess (EVar "dc") "cdArgs")) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misTypeSubst"))))))))
+(DFunDef false "maybeStandaloneValueMono" ((PVar "env") (PVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "standaloneOccurrenceMono") (EVar "env")) (EVar "name"))) (EApp (EApp (EVar "standaloneValueBinding") (EVar "env")) (EVar "name"))))
+(DTypeSig false "standaloneOccurrenceMono" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "ValueScheme") (TyCon "Mono")))))
+(DFunDef false "standaloneOccurrenceMono" ((PVar "env") (PVar "name") (PVar "value")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoLet false false (PVar "inst") (EApp (EApp (EApp (EVar "instantiateValueTracked") (EVar "mctx")) (EVar "name")) (EFieldAccess (EVar "value") "vsScheme"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "dc")) (EApp (EApp (EApp (EVar "recordDeclaredBindingCall") (EVar "mctx")) (EVar "dc")) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misTypeSubst")))) (EApp (EApp (EApp (EVar "declaredEffectsAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "inst")) (EFieldAccess (EVar "value") "vsDeclared")))) (DoExpr (EFieldAccess (EVar "inst") "mtiBody"))))
 (DTypeSig true "methodConstraintNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "methodConstraintNames" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "methodConstraintNamesOfDecl")) (EVar "prog")))
 (DTypeSig false "methodConstraintNamesOfDecl" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
@@ -2795,10 +2582,3 @@ methodReturnProbeCodes prev ownedRow impls =
 (DFunDef false "methodOmittedVars" ((PVar "mctx") (PVar "name")) (EMatch (ETuple (EApp (EApp (EVar "argDispatchOf") (EVar "mctx")) (EVar "name")) (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "name"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PTuple PWild (PVar "typarams") (PVar "mty") PWild))) () (EApp (EApp (EApp (EVar "omittedParamVars") (EVar "mctx")) (EVar "typarams")) (EVar "mty"))) (arm PWild () (EListLit))))
 (DTypeSig true "evIdModule" (TyFun (TyCon "EvId") (TyCon "String")))
 (DFunDef false "evIdModule" ((PCon "EvId" (PVar "m") PWild)) (EVar "m"))
-(DTypeSig true "firstMethodRow" (TyFun (TyApp (TyCon "List") (TyCon "MethodSchemeRow")) (TyCon "MethodSchemeRow")))
-(DFunDef false "firstMethodRow" ((PCons (PVar "row") PWild)) (EVar "row"))
-(DFunDef false "firstMethodRow" ((PList)) (EApp (EVar "panic") (ELit (LString "method-row observer expected a row"))))
-(DTypeSig true "methodReturnProbeRequest" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodSchemeRow") (TyCon "MethodReturnRequest"))))
-(DFunDef false "methodReturnProbeRequest" ((PVar "mctx") (PVar "row")) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EVar "methodReturnProbeOccurrence") (EVar "mctx")) (EVar "row"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "methodReturnRequest") (EVar "mctx")) (EVar "row")) (EFieldAccess (EVar "inst") "mtiBody")) (EFieldAccess (EVar "inst") "mtiSubstitution")) (EApp (EVar "Some") (EApp (EApp (EVar "freshEvId") (EVar "mctx")) (ELit LUnit)))))))
-(DTypeSig true "methodReturnProbeCodes" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodSchemeRow") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "ModuleCtx"))))))
-(DFunDef false "methodReturnProbeCodes" ((PVar "prev") (PVar "ownedRow") (PVar "impls")) (EBlock (DoLet false false (PVar "gctx") (EVariantUpdate "GraphCtx" (EFieldAccess (EVar "prev") "mcGraph") ((fa "graphRun" (EApp (EVar "freshGraphRun") (ELit LUnit)))))) (DoLet false false (PVar "mctx") (EApp (EApp (EVar "carryModuleCtx") (EVar "gctx")) (EVar "prev"))) (DoLet false false (PVar "probeId") (ELit (LString "return-owner-checker"))) (DoLet false false PWild (EApp (EApp (EVar "methodReturnProbeScope") (EVar "mctx")) (EVar "probeId"))) (DoLet false false (PVar "foreignRow") (EApp (EVar "firstMethodRow") (EApp (EApp (EVar "ifaceMethodSchemeRows") (EVar "mctx")) (EListLit (EApp (EApp (EApp (EVar "methodReturnProbeIface") (ELit (LString "return-foreign"))) (ELit (LString "Foreign"))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Unit"))) (EVar "None"))) (EApp (EVar "TyVar") (ELit (LString "a"))))))))) (DoLet false false (PVar "request") (EApp (EApp (EVar "methodReturnProbeRequest") (EVar "mctx")) (EVar "ownedRow"))) (DoExpr (EApp (EApp (EVar "methodReturnProbeSpelling") (EVar "mctx")) (EVar "foreignRow"))) (DoLet false false PWild (EApp (EApp (EVar "recordExactMethodObligation") (EVar "mctx")) (EVar "request"))) (DoLet false false (PVar "universe") (EApp (EApp (EVar "buildImplUniverse") (EVar "probeId")) (EVar "impls"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef")) (EApp (EApp (EVar "buildFlatImplEnv") (EVar "probeId")) (EVar "impls")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkCallObligationsU") (EVar "mctx")) (EVar "True")) (EVar "universe")) (EApp (EVar "wAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls")))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EVar "codeText") (EApp (EVar "tcCode") (EVar "d"))))) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "typeErrors") "items") "value"))) (EVar "mctx")))))

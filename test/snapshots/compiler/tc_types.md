@@ -1,5 +1,5 @@
 # META
-source_lines=4244
+source_lines=3855
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -10,31 +10,10 @@ stages=DESUGAR,MARK
 -- `tc_infer_*` or `tc_solve` module.  Everything here sits below them.
 
 import frontend.ast.{
-  ImplSource,
-  BinderId(..),
-  NameRef(..),
-  Ns,
-  SiblingPair(..),
-  Ty(..),
-  UsePath,
-  TyConOrigin(..),
-  Ident(..),
-  Route(..),
-  EvId(..),
-  EvVal(..),
-  EvTable,
-  Arm(..),
-  Expr(..),
-  Loc(..),
-  Field(..),
-  Variant(..),
-  Require(..),
-  Super(..),
-  ImplMethod(..),
-  DataVis(..),
-  Decl(..),
-  TabKey(..),
-  EffParamTy(..),
+  ImplSource, BinderId(..), NameRef(..), Ns, SiblingPair(..), Ty(..), UsePath,
+  TyConOrigin(..), Ident(..), Route(..), EvId(..), EvVal(..), EvTable, Arm(..),
+  Expr(..), Loc(..), Field(..), Variant(..), Require(..), Super(..),
+  ImplMethod(..), DataVis(..), Decl(..), TabKey(..), EffParamTy(..), Pat(..)
 }
 import types.repr.{
   AuthResidual(..),
@@ -241,7 +220,7 @@ public export data SiteKind =
 public export data PendingEntry =
   -- fields: name/method, route ref to stamp, primary mono, enclosing-fn name, kind,
   -- and the site's own source span.
-  -- #1155 (F-3c): the 6th field is the enclosing construct's span (`mcLoc`)
+  -- #1155: the 6th field is the enclosing construct's span (`mcLoc`)
   -- snapshotted at the RECORD site — during inference, while the construct is live —
   -- exactly as `implObls`' 5th element is (see `pushPendingObl`).  The resolvers run
   -- POST-HM, outside every construct, so only the snapshot can name this expression.
@@ -319,70 +298,36 @@ public export data Obligation = Obligation {
   oInner : Ref Inner,
 }
 
--- ── A-3.1 (#1112): the whole-graph declaration ENVELOPE ──────────────────────
--- Stage A-3's `K` is ONE declaration analysis over the whole loaded module graph,
--- assembled once in the driver preamble instead of marshalled per module
--- (`compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §2 K).  This unit lands the
--- ENVELOPE ONLY — the ordinal-tagged carrier, its whole-graph builder, and the one
--- ordinal filter.  It carries NO `CE`, `IE` or `DataEnv` contents: those are
--- A-3.2 / A-3.3 / A-3.4, which add fields to `DeclEnvs` and populate them inside
--- `buildDeclEnvs`.  Nothing here retires a `universe*`/`obUniv*` marshalling cell,
--- and nothing here re-keys one.
+-- ── the declaration environments of the whole graph ───────────────────────
+-- One analysis of every declaration of the loaded module graph, built once in the
+-- driver's preamble by `buildDeclEnvs` (`compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §2 K).
 --
--- why an ordinal.  §2 K's whole-graph environments are language-VISIBLE: an impl
--- declared in a topo-LATER module becomes usable by an earlier one (an
--- orphan-instance-style acceptance widening, which §5 R2 owns).  The #1112
--- decomposition (2026-08-08) therefore stages that: every entry carries the
--- ordinal of the module that declared it, and every read filters
--- `entryOrd <= currentOrd`: the prior-modules-plus-me universe.  The one predicate
--- has readers on structurally different subjects — the alias table, the ctor overlay
--- pool, the field-owner multimap, the data param-kind table and `CE` — and instance
--- candidacy is not among them: it is the env's scope (`ieScope`, the import
--- closure).  Route every ordinal test through the predicate matching its SUBJECT,
--- and never open-code `<=` at a read site.
+-- Every entry carries the ordinal of the module that declared it: 0 for the prelude, then
+-- the loader's dependency-first order.  A reader sees the entries of its own ordinal and
+-- below.  Instance candidacy is no such question: an env's `ieScope`, the import closure,
+-- decides it.  A read goes through the predicate for its subject (`declEnvVisibleAt`,
+-- `declEnvVisibleTo`, `scopeRows`) and never writes `<=` itself.
 --
--- what is live today, and what is not — this unit's bar is BYTE-IDENTICAL, so
--- it may not move a judgment.  LIVE: `buildDeclEnvs` runs at the ONE Module-mode
--- driver entry, `graphPreamble` (under `driveGraphK`, with `checkModules` reading
--- three of its components), and `deAllDecls` supplies the whole-graph decl list
--- that entry previously concatenated inline, so a mis-built envelope is LOUD
--- (effect-domain population would miss a module's `effect` decls) rather than
--- silent.  The filter is live through the read-side readers (`declEnvRowVisible`,
--- `ceLookupAt`), never through a pre-filtered row list, so no whole-row
--- accessor exists.
---
--- ORDINALS.  The prelude is 0; then each module of the loader's dependency-first
--- list, in that order.
---
--- A-3.2+ will add fields to `DeclEnvs`, so read this before you do.  The one
--- interior comment on each record below is LOAD-BEARING against #829 (REOPENED),
--- and MEASURED on this binary rather than relayed: `medaka fmt --write` renders a
--- multi-line record with NO interior comment as `data X =` / `| X { … }`, and that
--- two-line header is exactly #829's trigger shape — adding one interior comment to
--- a record already in it moved that comment onto the NEXT field (probed on a
--- 5-field synthetic record: the comment written beside field 3 came back beside
--- field 4), and `fmt --check` then reports the damage as clean.  A record that
--- already carries an interior
--- comment formats to the one-line `data X = X {` header instead, which is the safe
--- shape.  Keep at least one interior comment here; do not "tidy" them away.
+-- Each record here keeps a comment between its fields: without one `medaka fmt` prints a
+-- header after which it can move a comment to the next field (#829).
 public export data DeclEnvModule = DeclEnvModule {
   demOrd : Int,  -- 0 = the prelude; then the loader's dependency-first order
   demId : String,
   demDecls : List Decl,
-  demPubDecls : List Decl,  -- A-3.2b (#1512): `publicDataDecls demDecls`, MEMOIZED — see `declEnvRowVisible`
-  demKindEntries : List (TabKey, List Kind),  -- A-3.2b slice 2 (#1512): the KIND-public projection's entries, MEMOIZED — see `declEnvRowKindEntries`
+  demPubDecls : List Decl,  -- `publicDataDecls demDecls`, computed once (`declEnvRowVisible`)
+  demKindEntries : List (TabKey, List Kind),  -- the kinds that are public, computed once (`declEnvRowKindEntries`)
   demSiblingOrd : Option Int,  -- the ordinal of this row's test sibling, which sees every decl of it
 }
 
 public export data DeclEnvs = DeclEnvs {
   deModules : List DeclEnvModule,  -- ordinal order, prelude first
   deOrdIndex : OrdMap Int,
-  deDefiners : OrdMap (List (String, (String, String))),  -- RUN-XMOD-066: `graphPubDefiners`' answer, per module id — see `declEnvDefinerIndex`
+  deDefiners : OrdMap (List (String, (String, String))),  -- `graphPubDefiners`' answer, per module id — see `declEnvDefinerIndex`
   deAmbigValues : OrdMap (List (String, List String)),  -- #1675: value names a module exports under ≥2 DISTINCT definitions, with those definers — see `ambiguousExportRows`
   deAllDecls : List Decl,
-  deData : DataEnv,  -- A-3.2a (#1112) built it; A-3.2b residual 1 (#1512) made it LIVE — `aliasUniverseAt` reads `deAliases`
+  deData : DataEnv,
   deImpls : ImplEnv,
-  deIfaces : ClassEnv,  -- A-3.3 (#1519) built it; A-3.5c (#1557) made it LIVE — three readers, see the `CE` block
+  deIfaces : ClassEnv,
   deMethods : MethodEnv,  -- #2563: the method namespace by declaration identity, read at the reader's ordinal — see `MethodEnv`
   deKindsBefore : OrdMap (List (TabKey, List Kind)),
   deNameIndexBefore : OrdMap (OrdMap (List (TabKey, List Kind))),  -- #2158: `deKindsBefore`'s BARE-NAME twin, the SAME rows bucketed by `tabKeyName` (`tabNameIndex`) — see `declEnvSeedChain`
@@ -447,15 +392,8 @@ public export data DeclEnvAcc = DeclEnvAcc {
 -- ON TOP of this by `registerAllData … prog0`, so the live list still reads
 -- [prog0, overlay, universe]).
 --
--- that ordering is currently unobservable, and is reproduced anyway.  Since
--- A-2.3 a `TabKey` is identity-bearing and `tabKeyEq` never equates `TkIdent` with
--- `TkBare`, so two modules' same-named types cannot share a key: the only
--- duplicate key is ONE declaration seen twice, whose two values are equal because
--- the kind inference is pure over the same inputs.  It goes live the moment a BARE
--- key can enter the same list — the flat-path population, drained by #1115 (E-1) —
--- at which point first-match means "last registered wins" again and the
--- #1069/#1070/#1090 family returns.  It costs a fold direction.  (INFERRED, argued
--- from the keying and the purity, not from a differential run.)
+-- The order shows only between two entries of one key.  Two modules' types have two keys,
+-- so that takes a bare key, which a program checked without a loader has.
 -- The chain itself, walked ONCE over the ordinal-ascending rows.  Before folding
 -- row [m] in, both accumulators hold exactly "every row strictly earlier than
 -- [m]", which IS [m]'s own seed — so it is stamped under [m]'s module id here and
@@ -552,7 +490,7 @@ public export data DataEnv = DataEnv {
   deCtorIdents : OrdMap (List (Ident, String, Variant)),
   deRecordIdents : OrdMap (List (Ident, String, List Field)),
   deFieldOwnerIdents : OrdMap (List (Ident, String)),
-  deAliases : List (TabKey, AliasDecl),  -- A-3.2b residual (#1512): LIVE — the sole cross-module alias source, read by `aliasUniverseAt` and `aliasSeedChain`
+  deAliases : List (TabKey, AliasDecl),  -- the one cross-module source of aliases (`aliasUniverseAt`, `aliasSeedChain`)
 }
 
 -- The aliases a module's types are read through, each with its parameters and
@@ -566,68 +504,19 @@ public export data AliasTable = AliasTable {
   atRowLed : Bool,
 }
 
--- The INSTANCE IDENTITY this tree does not otherwise have.  `cohClassify`'s ledger
--- records the gap verbatim — a per-prefix key numbering restarts at 0 per
--- module, so two distinct impls in different modules share an index.  Minted in
--- exactly ONE place (`implRowsOf`, from the declaring module's id + ordinal + a
--- sequence number within the whole-graph build), so two impls can never share one.
--- Read by no judgment in this unit: it is A-3.7's (coherence) and B-2's (`InstId`)
--- declared input, and it is a deliverable, not a behaviour change.
--- Positional, not a named record, and the reason is a measured emitter trap —
--- see `ImplRow` below, which carries the full derivation.  Fields, in order:
--- the declaring module's loader id (the SCOPE), its ordinal, and the sequence
--- number within the whole-graph build.
+-- The identity of an instance: the declaring module's id, its ordinal, and the
+-- instance's sequence number in the build of the whole graph.  `implRowsOf` alone mints
+-- one, so two impls never share it.
 --
--- unique within one compile — AND **not stable across compiles**.  State both
--- halves or the next author will read the first as the second, because this thing
--- is advertised as "the instance identity this tree does not otherwise have" and
--- is named as B-2's `InstId` input.
---   * `seq` is a WHOLE-GRAPH running counter, so adding one `impl` to ANY earlier
---     module renumbers every later impl in the program.
---   * `ord` is the loader's dependency-first position, so reordering imports moves
---     both components.
--- Uniqueness within a compile is all that is claimed, and it is all A-3.7's
--- coherence needs (it compares two rows of ONE graph).  B-2 is a different
--- matter: it owns the emit-side WORD namespace, where an ordinal-derived serial is
--- a poor name source — a symbol named from `seq` changes when an unrelated earlier
--- module gains an impl, which is a reproducible-build and incremental-rebuild
--- hazard, not a correctness one.  If B-2 wants a NAME, derive it from
--- `(module id, interface identity, head)` — content, not position — and use
--- `InstRef` only as the within-compile discriminator it is.
+-- It is unique within one compile and not stable across compiles: an impl added to an
+-- earlier module renumbers every later one, and reordered imports move the ordinal.  A
+-- name that must be stable is derived from the content (module, interface, head).
 public export data InstRef = InstRef String Int Int
 
--- One impl, with what §2 K specifies — full head, context, method table — plus its
--- identity and the scope its visibility is filtered on.
--- Positional, not a named record — and this is a measured emitter constraint,
--- not a style choice.  §9.4 spells the row with named fields; this is the one place
--- that spelling cannot be honoured, so the reason is written here rather than left
--- for the next reader to rediscover.
+-- One impl: its full head, context and method table, with its identity and the ordinal
+-- its visibility is judged by.
 --
--- The LLVM emitter resolves a record field label to a positional index from a table
--- it builds by scanning the lowered program for construction sites —
--- that scan collects `(name, labels)` from `CRecord` nodes only, never from
--- the `DData` declaration (`compiler/backend/llvm_emit.mdk`'s record-label table
--- and its field-index lookup).  So a record whose
--- CONSTRUCTION is dead-code-eliminated from an entry's closure while a FIELD ACCESS
--- on it survives panics: `llvm: CFieldAccess: unknown field '<label>'`.
---
--- MEASURED on this branch, with the named-record spelling:
---   ./medaka build compiler/entries/wasm_emit_typed_main.mdk   -> exit 1,
---   runtime error [E-PANIC]: llvm: CFieldAccess: unknown field 'ieOrd'
--- reproduced in CI on the wasm job, which cascaded `gates (backend)` into a
--- phantom-skipped `diff_compiler_tmc_parity`. That entry's closure reaches
--- `checkBodyImpl`, which mentions `ImplRow`'s fields, so it contains the field
--- ACCESS — but it never reaches `buildDeclEnvs`, hence never
--- `implRowsOf`, the only `ImplRow` construction site.  A positional constructor is
--- destructured by pattern match and consults no label table, so it cannot hit this.
---
--- `ImplEnv` below KEEPS its named fields, and that is not an inconsistency: its
--- construction site `emptyImplEnv` is reachable from `emptyDeclEnvs` ←
--- `initialGraphCtx`, which the `interners` initializer builds — which is why the panic
--- named an `ImplEnv` field and not an `ImplRow` one.  A later editor who makes `emptyImplEnv`
--- unreachable re-arms the same trap on `ImplEnv`.
---
--- Fields, in order: the declaring module's ordinal (A-3.1's `demOrd` — the scope);
+-- Fields, in order: the declaring module's ordinal (`demOrd`);
 -- the instance identity; the interface identity; the full head, in alias normal
 -- form (`stampGraphDecls` rewrote the `DImpl` before any row was built, so no
 -- reader of it expands an alias); the context; and the explicit/synthesized impl
@@ -643,10 +532,7 @@ public export data ImplRow =
 -- `ieConcrete`/`ieHeadless` are the obligation channel's own two,
 -- with the SAME keys, minted through the SAME `oblIfaceKeys`/`dispHeadTab` calls
 -- (see `ieFileRow`), so `IE` mints no parallel keying scheme; `ieByHead` is
--- `KeyBuckets`' partition, minted through the SAME `headBucketKey` (see
--- `ieFileRowByHead`).  Derive the set rather than trusting a count here — this
--- sentence said "the three buckets" while there were four, which is how
--- a "five stampers" comment elsewhere came to be wrong about seven.
+-- keyed by the head alone (`headBucketKey`, see `ieFileRowByHead`).
 public export data ImplEnv = ImplEnv {
   ieRows : List ImplRow,  -- whole-graph, build order
   -- the rows of `ieRows` with a `requires`, in the same order
@@ -696,99 +582,22 @@ public export data ImplAcc = ImplAcc { iaEnv : ImplEnv, iaSeq : Int }
 -- interface IDENTITY, not instance candidacy, so every `CE` read keeps its
 -- ordinal filter.
 --
--- syntactic, not elaborated — the Step 0 ruling this unit inherits rather
--- than re-derives: *"CE's declaration environments hold the DECLARATION as
--- declared, not as elaborated.  CE stores raw Ty/Variant/Field keyed by
--- identity.  Elaboration to Scheme/Mono/RecordInfo stays where it is today."*
--- Every CE-side table stores raw `Ty`, never an elaborated `Scheme`/`Mono`/`RecordInfo`; derive
--- the live set from `CrossRun` rather than from a list here.  `ceMethodTyAt` (in `compiler/types/typecheck.mdk`) returns raw `Ty`
--- and every use site elaborates on demand via `fromAstTypeE`.  This
--- construction mirrors that exactly, and hits the identical wall A-3.2a's
--- `DataEnv` construction hit: elaborating a method signature would call
--- `fromAstTypeE`/`registerRecordInfoKeyed`-shaped machinery, which MUTATES
--- `ModuleCtx` refs and EMITS diagnostics through a `ModuleCtx`-scoped dedupe —
--- machinery that does not exist yet in the driver PREAMBLE (`tyvarCounter` is a
--- `GraphRun` field, not a global).
--- So this index is deliberately SYNTACTIC: raw `Ty`/
--- `Super`/`Kind` values, keyed by identity, no elaboration performed — see the
--- "why not just call registerAllData/…" block above `DataEnv` for the full
--- derivation, which applies here unchanged.
+-- The rows hold declarations as written (`Ty`, `Super`, `Kind`) and nothing elaborated: a
+-- reader elaborates on demand (`ceMethodTyAt`, then `fromAstTypeE`).  Elaboration writes
+-- cells of a module's context and pushes its diagnostics, and no module's context exists
+-- yet when the preamble builds this.
 --
--- EXCLUDES `universeMethodDispatchIdxByIdRef`, lifted bare and unchanged and NEVER
--- keyed here.  The method-name membership the shadow builders take is not built
--- here either: it is `methodCandsAt`, a read of `deMethods` at the
--- reader's ordinal, and the nameable-interface filter (`nameableIfaceMethodSet`) applies
--- at the read, so a copy here would be a second, differently-shaped answer to a
--- question that already has one live decision point.  `universeMethodDispatchIdxByIdRef`
--- is #1351's (OPEN S0), and `TYPECHECK-TARGET-ARCHITECTURE.md` §9 independently routes
--- it to `IE` channels, not `CE`.
+-- The method-name membership that the shadow builders take is not kept here: it is
+-- `methodCandsAt`, a read of `deMethods` at the reader's ordinal.
 --
--- `ceRowParamKinds` has a production reader (`ceSlotKindsAt` ← `checkGradedImplTys`), so
--- `declEnvsRef.deIfaces` is the one source of interface parameter kinds and no cross-run
--- cell or `ModuleCtx` ref copies it.  `loadDataUniverse` marshals the tables that remain:
--- do not write their count here, derive the survivors from its body, whose own header
--- states the same rule.
+-- Marking the declarations changes nothing here, because it rewrites only the bodies of
+-- default methods and a row keeps none.
 --
--- zero readers no longer holds, and that is the whole point of A-3.5c under
--- RULING 1 (*"A-3a is complete when `CE` and `DataEnv` each have at least one
--- PRODUCTION reader AND the corresponding `universe*` rows are retired"*).  #1519
--- landed this block construction-only and therefore INERT; the three readers are now
--- `ceSlotKindsAt` (graded impl-head kinds), `ceRowsOwnedBy` (phantom methods) and
--- `ceRowsVisibleAt` + `ceLookupAt` (W1 acyclicity, following superinterface edges by
--- identity).  What follows was written when nothing read `deIfaces`; the caveat it
--- states is now historical, kept because the doctests it justifies are still the
--- sharpest evidence this block has:
---
--- AT LANDING, `deIfaces` had ZERO READERS (construction only, per #1519's
--- bar), so "Byte-identical" was WEAK evidence at the time, exactly as
--- A-3.2a's own header says of `deData`: an unread field means the
--- construction could have been wrong without moving any judgment.  The
--- load-bearing checks were the doctests below, which exercise the fold's
--- output directly against a discriminating two-module same-spelled-interface
--- corpus (mirroring `IE`'s `ieProbeEnv`), not the differential gates.
---
--- THE `DL` MEASUREMENT §9.5 OWES — DISCHARGED, not cited-and-skipped.  A-3.4's
--- own block above says A-3.2/A-3.3 "must measure their own projections; they
--- may not cite 'DL is discharged'".  This unit's projection over `demDecls` is
--- prePass-INVARIANT, so there is nothing for the schedule's mark of the tail
--- declarations (`markTailDecls`) to disagree with: `prePassDeclScoped`'s
--- `DInterface` arm rewrites only `methods`, via `prePassIfaceMethodScoped`,
--- which itself rewrites only a method's `MethodDefault` BODY (the `Some (…, e)`
--- arm's `e`) — never `n`/`ty`, and the `None` (no default) arm is untouched
--- outright.  `ceMethodOf`'s `(IfaceMethod n ty _)` pattern discards exactly
--- that third position.  `name`/`typarams`/`supers`/`ifaceOrigin` are untouched
--- by the same arm (only `methods` is record-updated).  So CE's projection over
--- the raw `demDecls` and over the prePass-rewritten module lists
--- agree by construction — the rewrite touches nothing CE reads.
---
--- positional, not a named record — the SAME measured emitter constraint
--- `ImplRow` documents above, not a style echo of it.  `CeRow`'s construction
--- site (`buildDeclEnvs` → `buildClassEnv`) is reachable from every driver
--- entry exactly as `implRowsOf`'s is, while a named-record spelling's field
--- ACCESS can still be linked into an entry whose construction was DCE'd (the
--- `wasm_emit_typed_main.mdk` panic `ImplRow`'s comment reproduces).  A
--- positional constructor is destructured by pattern match and consults no
--- label table, so it cannot hit this.  `ClassEnv` below KEEPS named fields,
--- for the identical reason `ImplEnv` does: its construction site
--- (`emptyClassEnv`) is reachable from `emptyDeclEnvs` ← `initialGraphCtx`,
--- which the `interners` initializer builds.
---
--- Fields, in order: this interface's identity key (`ifaceTabKey` lifted
--- through `regKeyOfTab`, the same mint `oblIfaceKeys` uses);
--- the declaring module's ordinal (A-3.1's `demOrd`, the scope); the interface
--- reference (spelling + identity); its declared type parameters, by name and
--- position; its methods as `(name, raw Ty, graded scope)` triples — the scope
--- is `declGradedScope typarams methods`, computed ONCE per interface exactly
--- as `methodRowsInto` already does, not re-derived
--- per method; its raw `Super` list, unelaborated; its per-typaram kind
--- signature, POSITIONAL with its declared type parameters — each parameter's resolved slot
--- kinds (`ifaceParamKindsDecl`); and, its REQUIRED-method
--- names — `requiredMethodNames methods`, the SAME pure computation the retired
--- required-names writer stored under the
--- SAME `regKeyOfTab (ifaceTabKey ifaceOrigin name)` key, so relocating
--- impl-completeness onto this row is a population/lifetime move on the Module
--- arm and not a re-key (the historical single-program arm was on a
--- bare first-match scan).
+-- Fields, in order: the interface's key (`regKeyOfTab` of `ifaceTabKey`); the declaring
+-- module's ordinal; the interface reference; its type parameters; its methods, each with
+-- its written type and its graded scope (`declGradedScope`, one for the interface); its
+-- supers as written; the kinds of each type parameter (`ifaceParamKindsDecl`), in the
+-- order of the parameters; and the names of its required methods (`requiredMethodNames`).
 --
 -- The last field is the declaration's `ifaceNameLoc`: a whole-program check over
 -- the rows (an interface cycle, a phantom method) has no construct around it, so
@@ -1216,28 +1025,20 @@ public export data Resting a = Resting {
   rsOn : List (Ref Tyvar),
 }
 
--- U1b (#1482): ONE dict slot of a constrained callee — the interface the slot
--- discharges, paired with the scheme-var id it is keyed on.
---
--- This exists so that NO consumer of a callee's constraint slots ever holds two
--- parallel lists again.  `qualConstraintFor` used to return `(List Int, List String)`
--- built from two INDEPENDENT table lookups each defaulting to `[]` — a hit on the ids
--- table with a miss on the ifaces table produced a length mismatch BY CONSTRUCTION, not
--- by corruption, which the downstream zips then silently truncated away.  `CSlot` construction
--- is now the single place an id list meets an iface list, and the mismatch policy lives
--- there, once.
+-- One dictionary slot of a constrained callee: the interface that the slot discharges,
+-- with the scheme variable it is keyed on.  They are one value so that no reader holds
+-- the ids and the interfaces as two lists that could differ in length.
 --
 -- [csId] is 0 for a predicate over no type variable: its lead is its first argument.
 public export data CSlot = CSlot { csIface : IfaceRef, csId : Int }
 
--- B-4 (#1318): a non-authoritative view of ONE predicate-owned dictionary slot.
--- `PSArgsUnknown` is not `PSArgsKnown []`: the former means the legacy argument-vector
--- row was absent or its prefix ended before this slot, while the latter is a known
--- nullary predicate.  [psBoundIds] is likewise the whole ordered id projection for the
--- predicate.  Function slots currently contribute one lead id; impl-`requires` slots
--- contribute every id in their argument vector.
+-- The argument vector of a dictionary slot.  `PSArgsUnknown` says that no vector was
+-- recorded for the slot, and `PSArgsKnown []` that its predicate has no argument; an
+-- `Option` would let `optionOr []` make one of the other.
+-- lint-disable-next-line rule-clone-type
 public export data PredicateSlotArgs = PSArgsUnknown | PSArgsKnown (List Mono)
 
+-- [psBoundIds] holds the predicate's quantified variables in order, the lead one first.
 public export data PredicateSlot = PredicateSlot {
   psIface : IfaceRef,
   psArgs : PredicateSlotArgs,
@@ -1637,102 +1438,22 @@ public export data MethodReturnRequest = MethodReturnRequest {
   mrrResolution : Ref (Option MethodReturnResolution),
 }
 
-public export data NumAnchorTestObservation = NumAnchorTestObservation {
-  natoCase : String,
-  natoHasRow : Bool,
-  natoIface : String,
-  natoSchemeBody : String,
-  natoDeclaredType : String,
-} deriving (Eq, Debug)
-
-public export data MethodRowTestObservation = MethodRowTestObservation {
-  mrtoSchemeIds : List Int,
-  mrtoSlotBoundIds : List (List Int),
-  mrtoSlotPositions : List (List Int),
-  mrtoSlotIdsAtPositions : List (List Int),
-  mrtoSlotArgumentIds : List (List Int),
-  mrtoCounterBefore : Int,
-  mrtoCounterAfterFirst : Int,
-  mrtoCounterAfterSecond : Int,
-  mrtoFirstSchemeIds : List Int,
-  mrtoSecondSchemeIds : List Int,
-  mrtoFirstRowSlotIds : List (List Int),
-  mrtoSecondRowSlotIds : List (List Int),
-  mrtoRegistryAfterSecondSlotIds : List (List Int),
-  mrtoSameNameForward : List (String, String, Int, Int),
-  mrtoSameNameReverse : List (String, String, Int, Int),
-  mrtoConstantRowCount : Int,
-  mrtoConstantSchemeIdCount : Int,
-  mrtoConstantBodyIsFunction : Bool,
-  mrtoConstantSlotCount : Int,
-  mrtoAttributedRowCount : Int,
-  mrtoAttributedParamIface : String,
-  mrtoAttributedParamTyparams : List String,
-  mrtoNumAnchors : List NumAnchorTestObservation,
-} deriving (Eq, Debug)
-
--- B-2.2-f (#1113): how many of a constrained callee's slots were PRESENT BEFORE
--- the transitive super expansion APPENDED any.
--- That wording is the correction, and the direction of the old one matters.  This
--- comment used to say "DECLARED by its own `=>` context", which is FALSE on a live
--- path: `setFunConstraintEntry`'s second caller mints slots from INFERRED constraint
--- ids, with no `=>` context anywhere, and those are recorded as `CDPLen` too.  The
--- BEHAVIOUR is right — the operative property is "not appended by
--- the super expansion", and an inferred slot is not appended — but a reader taking the
--- old definition literally would conclude the inferred path OVER-records and "fix" it
--- by lowering the count, withholding identity from real slots.  Do not.
--- Carried per ENTRY, beside the ids table (never inside `CSlot`) — the
--- recursive-call arm (`realizeRecDictApps` -> `slotRoutes`) reads
--- `funPredicateSlotsRef` as a bare `List Int` and constructs no `CSlot` at all, so a
--- per-slot field could not serve it.
+-- How many of a constrained callee's slots came before those that the transitive super
+-- expansion appended.  An inferred slot counts as well as a written one.
 --
--- two-valued on purpose.  Absence is NOT `0` and NOT `Option Int`:
---   * `0` is a genuinely RECORDED state (`registerMember` guards on the constraint
---     list, not on the surviving slots, so an entry with zero declared slots is real),
---     so spelling absence `0` makes the two indistinguishable;
---   * `Option Int` collapses at the read site through one invisible `optionOr 0`
---     (99 uses of `optionOr` in `compiler/`), which is exactly the erasure this
---     distinction exists to survive.
--- `CDPUnknown` has no prelude eliminator and the token exists nowhere else in the
--- tree, so "is any site collapsing absence into a length?" is one grep.
---
--- FAIL-CLOSED: `CDPUnknown` means WITHHOLD identity (behaves as prefix 0).  The
--- opposite default stamps identity onto APPENDED super slots, which is the defect this
--- sidecar exists to prevent.
+-- `CDPUnknown` says that no count was recorded, which is neither a count of 0, a state
+-- that is recorded, nor an `Option` that `optionOr 0` could turn into one.
+-- lint-disable-next-line rule-clone-type
 public export data CDeclaredPrefix = CDPUnknown | CDPLen Int
 
--- B-2.2-f (#1113): the result of the ONE declared-slot resolution.  The slots and the
--- declared prefix must come from the SAME entry decision (qual hit / known-import miss
--- / bare fallback) — a second accessor re-deriving that choice is the drift
--- `qualConstraintKey` was factored out to remove.  See `declaredConstraintFor`.
---
--- S-xmod-vector-supply (#1868/#1867): [cdArgs] joins the SAME entry decision for the
--- same reason.  It is the callee's slot-parallel predicate ARGUMENT VECTORS — a
--- legitimate PREFIX of [cdSlots], never a parallel list a reader must re-align (a slot
--- past its end reads `[]`, i.e. "no vector recoverable", via `zipSlotVecs`).  Resolving
--- it through a SECOND `qualConstraintKey` call was the available alternative and is
--- exactly the drift this record exists to prevent: the vectors and the slots they
--- describe would then be free to come from different modules' entries.
+-- What one lookup of a callee's constraint gives: its slots, the count before the super
+-- expansion, and the slots' argument vectors.  All three come from one entry, because
+-- separate lookups could take them from different modules' entries.  [cdArgs] is a prefix
+-- of [cdSlots]: a slot past its end has no recoverable vector (`zipSlotVecs`).
 public export data CDeclared = CDeclared {
   cdSlots : List CSlot,
   cdPrefix : CDeclaredPrefix,
   cdArgs : List (List Mono),
-}
-
--- FIX-shadow-arity-skew: the shadow route's expanded dict slots, the SAME three
--- slot-parallel projections `inferDictAtFound` hands `pushDictApp` — monos, route WORDS
--- (iface spellings), and each slot's call-instantiated predicate ARGUMENT VECTOR.  The
--- vectors are the shape `declaredConstraintFor` fills its `cdArgs` from
--- (`predicateSlotArgs`).  Selecting a slot with the SCALAR `routesOfMonosTop` goal would
--- shatter a multi-argument predicate into `Ix Int _`, first-declared-wins.  They travel as ONE record
--- for the reason `CDeclared` does: three parallel lists a reader must re-align is the
--- hazard `CSlot` was introduced to remove, and `callArgVecsV` only guarantees
--- slot-parallelism with the `callSlotMonos` output computed from the same expansion.
--- [sdArgVecs] empty ⇒ `routesOfMonosTopV` IS `routesOfMonosTop`, term for term.
-public export data ShadowDicts = ShadowDicts {
-  sdMonos : List Mono,
-  sdIfaces : List IfaceRef,
-  sdArgVecs : List (List Mono),
 }
 
 public export data Predicate = Predicate { iface : IfaceRef, args : List Mono }
@@ -1808,7 +1529,7 @@ public export data AbsorptionEvent = AbsorptionEvent {
   loc : Option Loc,  -- the enclosing construct's span at the unify, for the diagnostic seam (None-safe)
 }
 
--- #1155 (F-3c): [pdaLoc] is the enclosing construct's span snapshotted at the RECORD
+-- #1155: [pdaLoc] is the enclosing construct's span snapshotted at the RECORD
 -- site, the same reason and the same shape as `PendingEntry`'s 6th field and
 -- `implObls`' 5th element — `resolveDictApps` runs post-HM, outside every
 -- construct.  `resolveDictApps` hands it down as the walk's `sxSite`.
@@ -1934,7 +1655,7 @@ public export data CrossRun = CrossRun {
   -- Constructor and record rows are folded into one population per namespace
   -- instead, because their payload is elaborated and stage K is syntactic.
   builtinClassesRef : Ref BuiltinClasses,  -- #1446 P1 + #1539 / DICT §8 I7: the four operator/literal classes' identities AND presence, read off the PRELUDE's own DInterface decls — see seedBuiltinClasses
-  -- B-4 (#1318): one cross-run row per function, one carrier element per dictionary
+  -- one cross-run row per function, one carrier element per dictionary
   -- slot.  The bare table deliberately stores `PSArgsUnknown`; only the source-exact
   -- qualified table may transport signature-instantiation vectors across modules.
   crossModuleFunPredicateSlotsRef : Ref FunSlotTable,
@@ -2175,9 +1896,8 @@ public export data GraphRun = GraphRun {
   -- given of a sibling scope, or of another module, never answers it.
   gGiven : Ref (Map Int ScopeGivens),
   moduleRanges : Ref (List (String, GraphMarks)),
-  -- #2548: one `StampCtx` per module that finished elaborating, NEWEST FIRST, cut at
-  -- the point that module's stampers used to run.  `drainStampQueue` replays them in
-  -- module order at graph end.  See `StampCtx`.
+  -- one `StampCtx` per module that finished elaborating, newest first; `drainStampQueue`
+  -- reads them in module order at graph end
   stampCtxs : Ref (List StampCtx),
   -- the channel's length, maintained by `pushGoal`, so a mark is
   -- O(1) — `goalsMark` is taken at every `let` and SCC bracket
@@ -2287,7 +2007,7 @@ public export data PendingJoin = PendingJoin {
 }
 
 -- The match oracle and the warnings list a module's check starts from
--- (`seedCheckRun`): the oracle built from the module's decls and an empty list.
+-- (`seedCheckRunOver`): the oracle built from the module's decls and an empty list.
 public export data CheckRunSeed = CheckRunSeed {
   crsOracle : Oracle,
   crsWarnings : List TcDiag,
@@ -2432,7 +2152,7 @@ public export data ModuleCells = ModuleCells {
   recordPopRef : Ref (SpellingPop RecordInfo),
   fieldOwnersRef : Ref (OrdMap (List String)),
   dataParamKindsRef : Ref (List (TabKey, List Kind)),
-  dataParamNameIndexRef : Ref (OrdMap (List (TabKey, List Kind))),  -- #2158: dataParamKindsRef's rows bucketed by `tabKeyName`, each bucket in the list's order (`tabNameIndex`), kept in lockstep at every write site (freshModuleCtx / declEnvSeedDataUniverse / recordParamKinds) so `noImplHintFor`'s bare-name membership test and a head's kind lookup (`kindScopeOf`) are O(log n) instead of an O(n) scan. Same bare-name semantics as `tabHasName` — collapses TkIdent/TkBare and module identity by design (#1111 A-2.3), not a stricter key.
+  dataParamNameIndexRef : Ref (OrdMap (List (TabKey, List Kind))),  -- #2158: dataParamKindsRef's rows bucketed by `tabKeyName`, each bucket in the list's order (`tabNameIndex`), kept in lockstep at every write site (freshModuleCtx / declEnvSeedDataUniverse / recordParamKinds) so `noImplHintFor`'s bare-name membership test and a head's kind lookup (`kindScopeOf`) are O(log n) instead of an O(n) scan. Same bare-name semantics as `tabHasName` — collapses TkIdent/TkBare and module identity by design.
   dataParamPolarityIdxRef : Ref (OrdMap (List (TabKey, List Polarity))),  -- dataParamPolarityRef's entries by bare type name, in table order; written only through the polarity table writers in types/invocation_basis.mdk
   dataParamPolarityRef : Ref (List (TabKey, List Polarity)),  -- #1119 D-2: `dataParamKindsRef`'s VARIANCE twin — same key, same prepend/first-match discipline.  Written ONLY through the polarity table writers in types/invocation_basis.mdk; read through `paramPolaritiesOf` (which seeds the two write channels).
   dataParamRowAtomsRef : Ref (OrdMap (List (TabKey, List (Option (List Atom))))),  -- #2110: the atom-guarantee twin of the two above: per KRow parameter, the atoms this declaration charges at every occurrence of that parameter a value performs, `None` when it performs it nowhere.  Bucketed by `tabKeyName`, each bucket newest first (`tabNameIndexOnto`).  Read ONLY through `paramRowAtomsOf`.
@@ -2459,7 +2179,7 @@ public export data ModuleCells = ModuleCells {
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
   patLitOpen : Ref (List Mono),  -- the types of `patLitDeferred` that were variables when `openPatLits` last read them
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
-  matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
+  matchChecksDeferred : Ref (List (Mono, CheckedArms, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
   wholeLabelReads : Ref (List String, OrdMap WholeLabelRead),  -- each place a text authority still open was read as a whole path or program label, by where it is (`locKey`), and the places whose scope has not closed (`keepWholeLabelRead`)
   bindersWarned : Ref (OrdMap Unit),  -- where each binding with a refutable pattern already warned about is (`locKey`)
   indexDiscardsHeld : Ref (List (Mono, ModuleCtx, Expr)),  -- statements that assign to an index of a container whose type was unknown where they stand, each with its container's type (`settleIndexDiscards`)
@@ -3051,50 +2771,27 @@ public export data CtorFieldConflict =
   | CtorSlotsDiffer String Int String Int
   | CtorTypesDiffer String Mono String Mono
 
--- ── §8 I7: The built-in classes, and why they are a closed enum ─────────────────
--- `DICT-SEMANTICS.md` §8 I7 (ratified 2026-08-10): *an OPERATOR's class, and a numeric
--- literal's class, are fixed by the language definition.  They are not resolved by
--- name, and no user declaration can capture them.*  The eight synthetic occurrences in
--- `compiler/types/typecheck.mdk` (the five operator handlers, `inferNumLitBare`, and the two `Num` gates)
--- have no AST node and no declaration site to read an origin from, so P1 (#1446) needs
--- a supply route for them that is neither invented nor user-writable.
+-- ── the built-in classes ──────────────────────────────────────────────────
+-- An operator's class, and a numeric literal's, are fixed by the language and no
+-- declaration can capture them (`DICT-SEMANTICS.md` §8 I7).  Their occurrences have no
+-- node to read an origin from, so the origin comes from this enumeration.
 --
--- the key is this enum, not a name, and that is the whole point.  The obvious route
--- — re-value the registered-interface table (`OrdMap Unit` → `OrdMap TyConOrigin`) and have the
--- operators read the origin they already gate on — was considered and REJECTED: that
--- table was written by the per-method registrar for every interface, prelude
--- or user, so a user `interface Num` would both satisfy the gate and SUPPLY the origin.
--- That is exactly the capture I7 qualification 4 forbids, reached through the gate.
--- With a four-constructor enum the capture is not merely unlikely, it is
--- UNREPRESENTABLE: there is no way to name a fifth built-in class, and the only
--- population path reads a PRELUDE declaration list (`seedBuiltinClasses`).
+-- It is an enumeration and not a name because a table of interfaces by name holds a
+-- program's own `interface Num` too, which would then supply the operator's class.  Its
+-- only source is the prelude's declarations (`seedBuiltinClasses`).
 --
--- The member set is DERIVED from the synthetic sites, not chosen:
---   grep -n 'recordIfaceObligation B' compiler/types/typecheck.mdk   -- the 5 operators
--- plus `inferNumLitBare`'s direct `Num`.  `Num`/`Eq`/`Ord`/`Semigroup`, and no others —
--- `Display`/`Mappable`/… are ordinary interfaces reached only through a named method
--- occurrence, which is an I4 occurrence resolved by name and needs nothing from here.
+-- The members are the classes that `recordIfaceObligation` is called with.  The other
+-- interfaces are reached through a named method, whose occurrence carries its own origin.
 public export data BuiltinClass = BNum | BEq | BOrd | BSemigroup
 
--- The four classes' identities AND their PRESENCE, read off the PRELUDE's own
--- `DInterface` declarations.  (Named `…Origins` until #1539; it carries the presence
--- half too now, so the name would have lied.)
+-- The four classes' origins, and whether the prelude declares each, read off the
+-- prelude's own `DInterface` declarations.
 --
--- Origin: plain `TyConOrigin` rather than `Option TyConOrigin` because
--- `OriginUnresolved` is the honest answer in both of the cases an `Option` would
--- distinguish — a prelude-free program (nothing declares the class, and nothing
--- implements it either, so any key answers the same) and a prelude whose declarations
--- this pass sees unstamped (the prelude-FLATTENED internal passes) — and in both the
--- impl side keys `TkBare` too, so writer and reader stay symmetric.  No sentinel, no
--- per-site decision about an empty origin (§8 I6.3).
---
--- presence is a separate field and cannot be derived from the origin (#1539).  The
--- second bullet above is exactly why: on the prelude-FLATTENED arms a PRESENT prelude
--- declares `Num` with `OriginUnresolved`, so `bcNum == OriginUnresolved` does NOT mean
--- "no prelude".  A gate that read the origin as a presence test would answer False with
--- the prelude loaded and switch every operator's obligation OFF — no golden would move,
--- because a check that stops firing moves no output, which `AGENTS.md` grades as a
--- severity INCREASE.  The two questions are independent; keep two fields.
+-- An origin is `OriginUnresolved` when no prelude declares the class, and also when the
+-- prelude's declarations are unstamped.  Impls key a `TkBare` in both cases, so the two
+-- sides still meet.  The presence is a field of its own for the second case: a gate that
+-- read it off the origin would switch every operator's obligation off, silently, with the
+-- prelude loaded.
 public export data BuiltinClasses = BuiltinClasses {
   bcNum : TyConOrigin,  -- one field per BuiltinClass constructor; keep these two comments (#829)
   bcEq : TyConOrigin,
@@ -3124,13 +2821,11 @@ public export data AdmittedAnswer =
   | Undecided
   | Unroutable IfaceRef
 
--- A selected standalone value contributes its own forcing row and constraints.
--- Preparing a method candidate must not charge this alternate binding.
-public export data SelectedValueOccurrence = SelectedValueOccurrence {
-  svoScheme : Scheme,
-  svoInstance : MethodTrackedInstantiation,
-  svoDicts : ShadowDicts,
-}
+-- What the match checks judge: the arms a match writes, or the pattern of a `let` or a
+-- lambda parameter, whose warning has no match to add an arm to.  Two kinds of subject,
+-- not a success and a failure, so `Result` would misname both.
+-- lint-disable-next-line rule-clone-type
+public export data CheckedArms = MatchArms (List Arm) | BinderPat Pat
 
 -- The scope an arm or a clause gives the existentials its pattern opened:
 -- its body runs one level deeper, and the opened cells are raised to that
@@ -3255,63 +2950,27 @@ public export data CohImpl = CohImpl IfaceRef (List Mono) String (Option Loc)
 --   MFail    — head mismatch (no match).
 public export data MStep k g s = MVar k | MKids (List (g, s)) | MOk | MFail
 
--- ── F-3d (#614/#311): the declaration-time sweep is CLASSIFIED, not deleted ──
--- DICT-SEMANTICS §6.1 choice-point 2 commits to condition **(c)** — per-goal unique
--- ⊑-minimum — and licenses at most a WARNING at declaration time on (a)-violations
--- ("An implementation MAY additionally warn at declaration time on (a)-violations as
--- an early diagnostic, but acceptance is per-goal").  So the (a) sweep is demoted.
+-- ── the overlap of two impls, judged where they are declared ──────────────
+-- DICT-SEMANTICS §6.1 accepts by the goal: a goal commits to its unique most specific
+-- impl.  So two overlapping impls are sorted here by whether a goal could still choose.
 --
--- BUT the mutual-subsumption arm of `cohClassify` (tc_global) is NOT (a).  It is
--- STRICTLY STRONGER, and the extra strength is exactly the class C1 requires rejecting
--- — so demoting the whole arm would have widened acceptance past the spec, silently.
--- §11's C1 row states the strength (the sweep passes a pair only when one head is
--- `cohStrictlyMoreSpecific` than the other, so mutually-subsuming heads are rejected —
--- closing, in the implementation, the ladder hole §6.1.2's records), and §6.1.2 states why it matters: two **α-equal** heads are mutually ⊑,
--- hence **⊑-COMPARABLE**, hence they SATISFY (a) — while §6 C1 rejects them outright
--- ("so are α-equal duplicate heads (mutually ⊑, hence **two** ⊑-minimal elements,
--- not one)").  **(a) ⇏ (c).**  Demoting an (a)-violation is what the spec licenses;
--- demoting a C1 violation is not, and nothing downstream would catch it — F-3c's
--- goal-site reject cannot see this class either, because `entryCovers` is
--- `tyHeadEqV || tyStrictlyMoreSpecificV`, so two equal heads cover each other,
--- `findMostSpecificEntry` returns `Some`, and `reportAmbiguousOverlap` never runs
--- (that function's own says so: "Only ⊑-INCOMPARABLE OVERLAP lands here").
+--   Hard (the first field, T-CONFLICTING-IMPL): the heads are equal up to renaming.  Each
+--     is as specific as the other, so §6 C1 refuses them at every goal that both match and
+--     no third impl can rank them.  Nothing later would say so, because
+--     `findMostSpecificEntry` answers one of the two.  A pair that no goal poses is
+--     refused all the same: nothing here knows the goals.
 --
--- Hence the two classes, split on mutual subsumption:
+--   Soft (the second field, W-INCOMPARABLE-IMPLS): neither head is more specific.  A third
+--     impl may be more specific than both and win at the goal, and a goal without one is
+--     refused where it stands (`reportAmbiguousOverlap`).  That needs a module whose scope
+--     holds both impls: a pair whose two modules do not import each other is hard
+--     (DICT-SEMANTICS §8 I5.4, `cohUnrelated`).
 --
---   HARD (`CohScan`'s first field, still `T-CONFLICTING-IMPL`) — the two heads are
---     mutually ⊑, i.e. α-equal up to renaming.  A §6 C1 violation at every goal that
---     matches them, and NO third impl can rank the pair.  Unchanged behaviour:
---     `test/typecheck_error_fixtures/{dup_impl,overlapping_impls}.mdk`,
---     `test/check_json_fixtures/conflicting_impl_duplicate.mdk`,
---     `test/dict_fixtures/s6-c1-duplicate-heads-rejected.mdk` and
---     `test/run_check_agreement_fixtures/p0_1_overlapping_impls.mdk` all still reject.
---     Strictly, (c) is per-GOAL, so a duplicate pair no goal ever poses is legal
---     under it; this site is goal-blind and keeps over-rejecting there exactly as it
---     did before F-3d.  That residue is deliberately UNCHANGED — F-3d is a widening
---     and this is the one place it declines to widen, because the widening would be
---     into a class nothing else rejects.
+-- The scan keeps one of each, so that a soft pair found first does not hide a hard one,
+-- and stops when it has both (`cohScanDone`).
 --
---   SOFT (`CohScan`'s second field, the new `W-INCOMPARABLE-IMPLS`) — the two heads
---     are ⊑-INCOMPARABLE.  A condition-(a) violation ALONE.  (c) may well accept the
---     program: the §6.1 separating case adds a third impl that is ⊑ both, and at the
---     goal that third impl is the unique minimum.  Acceptance now belongs to the
---     goal-site `min⊑` reject (F-3c / #1155), which is a HARD error at a closed goal.
---     That reject sees a pair only in a module whose scope holds both impls.  A pair
---     whose two modules do not import each other is in no such module's scope unless
---     a third imports both, and each of the two commits its own open goals to its own
---     impl; that pair is HARD (DICT-SEMANTICS §8 I5.4, `cohUnrelated`).
---
--- the scan now collects one of each class, not "the first conflict".  Returning a
--- single classified verdict would have made a soft pair found first HIDE a hard pair
--- found later — an error → nothing transition, i.e. the loud-to-silent regression
--- this whole stage is gated on not committing.  `cohScanDone` stops the sweep once
--- both slots are filled, so the clean-program cost (the only cost paid on a compile
--- that succeeds) is byte-for-byte the old full O(pairs) scan.
---
--- #414: each payload is the message PLUS the span to blame — the scan runs over a
--- `reverseL`-ed list, so the outer element `e1` is the LATER-declared impl of the
--- pair, which is also the head the message names FIRST.  Blaming it keeps caret and
--- wording consistent.  The two cross-module pushes deliberately drop the span (see
+-- Each payload is the message and the span to blame: the later-declared impl of the pair,
+-- which the message names first.  The two cross-module pushes drop the span (see
 -- `globalCoherenceConflict`) — a span is only useful to a consumer that files the
 -- diagnostic against the span's OWN file, which today only the single-file
 -- `checkCoherence` path does.
@@ -3328,47 +2987,6 @@ public export data CohScan =
 public export data CohSweep =
   | CohSweepOwn
   | CohSweepGlobal (OrdMap (OrdMap Unit))
-
--- ── TYPECHECK-AUDIT C7: canonical-impl-key registry ────────────────────────
--- One entry per USER impl (regardless of `requires`): the methods it defines (to
--- match a method site), its head tycon (to detect a head-tag collision), its
--- head-arg type pattern (matched against the site's concrete result mono), and its
--- canonical impl key.
--- The route normally keeps the bare head tycon (the established head-tag dispatch
--- the native Core-IR/LLVM backend keys symbols by); it is UPGRADED to the full
--- canonical key ONLY when two impls share that head tycon for the method (the C7
--- case, e.g. Pair Int Bool vs Pair Bool Int).  This keeps every single-impl-per-head
--- site — i.e. all existing code and the native backend — byte-identical, while
--- letting eval's narrowMethod pick the right VTypedImpl by its key field when the
--- heads genuinely collide.
--- #203: the last three fields (iface, full impl type-args, requires) were added so
--- this ALL-impls registry (every user impl, requires-bearing or not) can serve as the
--- single most-specific-wins selector for EVERY resolution position (§6 uniform
--- resolution).  ImplBuckets OMITS no-requires impls, so it cannot see the specific
--- `List Int` sibling next to a general `List a`; KeyBuckets carries every impl plus its
--- requires, so `ieSelectRowByIface` / `ieSelectRowByMethod` return the min⊑ winner's OWN
--- requires ([] for a no-requires specific impl — never the general sibling's).
--- #1128 (F-3b): the trailing Int is the entry's DECLARATION INDEX — its position in
--- the flat, forward-ordered entry list this table was built from.  It exists for one
--- reason: a fully-general `impl C a` has NO head tycon, so it buckets under
--- `noneHeadTag` rather than beside its concrete siblings, and every goal-head lookup
--- must now UNION two buckets.  A bare `bucketOf tag ++ bucketOf noneHeadTag` would
--- make "concrete always first" the tie-break `pickMostSpecificEntry` falls back on
--- when no unique min⊑ exists — i.e. an arbitrary internal constant, invisible to the
--- declaration-order permutation differential (which permutes SOURCE order and leaves
--- bucket order untouched, so both permutations agree and the row passes either way).
--- With the index the union is a stable merge on declaration order, which is the
--- tie-break `compiler/types/typecheck.mdk` already documents AND the one that gate can see.
--- The second field is the entry's PROJECTED HEAD, not its head tycon NAME:
--- `keyEntryOfRow` computes a `HeadKey`, and keeping it lets this registry
--- be keyed by the head's IDENTITY instead of its spelling, so two same-named
--- types declared in two modules do not share a bucket.
---
--- The projected head field remains a bare-name bucket key.  Live route producers
--- may choose that short word or the impl's canonical key; eval and both emitters
--- accept both aliases.  Re-keying this table by identity is still a separate change.
-public export data KeyEntry =
-  KeyEntry (List String) (Option HeadKey) Ty String String (List Ty) (List Require) Int
 
 -- Caller-supplied policy for the UNDETERMINED arm of routeOf (the constraint var is
 -- pinned by NEITHER an argument nor the result).  KeepNone (the nested element-dict
@@ -3988,8 +3606,7 @@ public export data MarkCtx = MarkCtx {
 
 -- ── #2548 / DICT §6.2 T4: the stamper order, written once ────────────────────
 -- One step per route-stamping resolver, plus the Float literal stamp.  #1116: the
--- sequence is a VALUE rather than nine hand-copied calls, so the schedule that
--- runs it states its order in one vocabulary.
+-- sequence is a value, so the schedule that runs it states its order in one vocabulary.
 public export data StampStep =
   | SSNumlitFloats
   | SSReturnSites
@@ -4001,20 +3618,14 @@ public export data StampStep =
   | SSDictApps
   | SSMethodDicts
 
--- Everything one module's stampers read, cut at the moment they used to run.
+-- Everything one module's stampers read, taken when the module finished elaborating.
 --
--- `scModuleCtx` is the module record captured by reference, its run fields whole
--- rather than field by field.  `checkBodyImpl` mints a fresh `ModuleCtx` for the next
--- module, so the record captured here is frozen from that point on and replaying it
--- reproduces, exactly, the tables the per-module drain read — including the ones a
--- graph-end read would silently get wrong (`funPredicateSlotsRef` is scoped to its
--- module and its importers, so at graph end it is the ENTRY module's table, missing
--- every earlier module's rows; `realizeRecDictApps` reads it).
--- Naming a subset of fields here would make the drain's correctness depend on a
--- reachability argument over `entail`'s transitive reads, which nothing checks.
--- What is deliberately NOT captured is the tyvar substitution, which is not on
--- `ModuleCtx` at all: the drain therefore resolves every module's goals against the
--- FINAL, whole-graph solution, which is the point of draining at quiescence.
+-- `scModuleCtx` is the whole module record by reference.  The next module gets a fresh
+-- record, so this one no longer changes and the drain reads the module's own tables, such
+-- as `funPredicateSlotsRef`, which at graph end holds the entry module's rows only.  The
+-- whole record and not chosen fields, because nothing checks which ones `entail` reads.
+-- The substitution is not in it, so the drain resolves every module's goals against the
+-- solution of the whole graph.
 --
 -- The module-input fields differ from the live record, because each is a per-module
 -- table whose size grows with the graph, and holding every module's until the drain
@@ -4248,7 +3859,7 @@ public export data FoldPlan e acc = FoldPlan {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" false) (mem "BinderId" true) (mem "NameRef" true) (mem "Ns" false) (mem "SiblingPair" true) (mem "Ty" true) (mem "UsePath" false) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" false) (mem "BinderId" true) (mem "NameRef" true) (mem "Ns" false) (mem "SiblingPair" true) (mem "Ty" true) (mem "UsePath" false) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true) (mem "Pat" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseAlias ("hash_map") "HM"))
@@ -4406,15 +4017,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MethodTrackedInstantiation" () ((variant "MethodTrackedInstantiation" (ConNamed (field "mtiBody" (TyCon "Mono")) (field "mtiForce" (TyCon "EffRow")) (field "mtiResidual" (TyApp (TyCon "List") (TyCon "AuthResidual"))) (field "mtiSubstitution" (TyCon "MethodInstantiationSubst"))))) ())
 (DData Public "MethodReturnResolution" () ((variant "MethodReturnResolution" (ConNamed (field "mrrWanted" (TyCon "Wanted")) (field "mrrOutcome" (TyCon "SolverOutcome")) (field "mrrSelectedRow" (TyApp (TyCon "Option") (TyCon "ImplRow")))))) ())
 (DData Public "MethodReturnRequest" () ((variant "MethodReturnRequest" (ConNamed (field "mrrIface" (TyCon "IfaceRef")) (field "mrrName" (TyCon "String")) (field "mrrTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "mrrType" (TyCon "Ty")) (field "mrrOccurrence" (TyCon "Mono")) (field "mrrEnclosing" (TyCon "String")) (field "mrrLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "mrrScope" (TyCon "ScopeId")) (field "mrrGoalEv" (TyApp (TyCon "Option") (TyCon "EvId"))) (field "mrrQualifiedBody" (TyCon "Mono")) (field "mrrPredicateTemplate" (TyCon "MethodPredicateTemplate")) (field "mrrOmitted" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mrrResolution" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "MethodReturnResolution"))))))) ())
-(DData Public "NumAnchorTestObservation" () ((variant "NumAnchorTestObservation" (ConNamed (field "natoCase" (TyCon "String")) (field "natoHasRow" (TyCon "Bool")) (field "natoIface" (TyCon "String")) (field "natoSchemeBody" (TyCon "String")) (field "natoDeclaredType" (TyCon "String"))))) ())
-(DImpl true "Eq" ((TyCon "NumAnchorTestObservation")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "NumAnchorTestObservation" ((rf "natoCase" (PVar "$der$a0")) (rf "natoHasRow" (PVar "$der$a1")) (rf "natoIface" (PVar "$der$a2")) (rf "natoSchemeBody" (PVar "$der$a3")) (rf "natoDeclaredType" (PVar "$der$a4"))) false) (PRec "NumAnchorTestObservation" ((rf "natoCase" (PVar "$der$b0")) (rf "natoHasRow" (PVar "$der$b1")) (rf "natoIface" (PVar "$der$b2")) (rf "natoSchemeBody" (PVar "$der$b3")) (rf "natoDeclaredType" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
-(DImpl true "Debug" ((TyCon "NumAnchorTestObservation")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "NumAnchorTestObservation" ((rf "natoCase" (PVar "$der$a0")) (rf "natoHasRow" (PVar "$der$a1")) (rf "natoIface" (PVar "$der$a2")) (rf "natoSchemeBody" (PVar "$der$a3")) (rf "natoDeclaredType" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NumAnchorTestObservation {")) (ELit (LString " natoCase = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", natoHasRow = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", natoIface = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", natoSchemeBody = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", natoDeclaredType = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
-(DData Public "MethodRowTestObservation" () ((variant "MethodRowTestObservation" (ConNamed (field "mrtoSchemeIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "mrtoSlotBoundIds" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoSlotPositions" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoSlotIdsAtPositions" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoSlotArgumentIds" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoCounterBefore" (TyCon "Int")) (field "mrtoCounterAfterFirst" (TyCon "Int")) (field "mrtoCounterAfterSecond" (TyCon "Int")) (field "mrtoFirstSchemeIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "mrtoSecondSchemeIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "mrtoFirstRowSlotIds" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoSecondRowSlotIds" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoRegistryAfterSecondSlotIds" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoSameNameForward" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "Int")))) (field "mrtoSameNameReverse" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "Int")))) (field "mrtoConstantRowCount" (TyCon "Int")) (field "mrtoConstantSchemeIdCount" (TyCon "Int")) (field "mrtoConstantBodyIsFunction" (TyCon "Bool")) (field "mrtoConstantSlotCount" (TyCon "Int")) (field "mrtoAttributedRowCount" (TyCon "Int")) (field "mrtoAttributedParamIface" (TyCon "String")) (field "mrtoAttributedParamTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "mrtoNumAnchors" (TyApp (TyCon "List") (TyCon "NumAnchorTestObservation")))))) ())
-(DImpl true "Eq" ((TyCon "MethodRowTestObservation")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "MethodRowTestObservation" ((rf "mrtoSchemeIds" (PVar "$der$a0")) (rf "mrtoSlotBoundIds" (PVar "$der$a1")) (rf "mrtoSlotPositions" (PVar "$der$a2")) (rf "mrtoSlotIdsAtPositions" (PVar "$der$a3")) (rf "mrtoSlotArgumentIds" (PVar "$der$a4")) (rf "mrtoCounterBefore" (PVar "$der$a5")) (rf "mrtoCounterAfterFirst" (PVar "$der$a6")) (rf "mrtoCounterAfterSecond" (PVar "$der$a7")) (rf "mrtoFirstSchemeIds" (PVar "$der$a8")) (rf "mrtoSecondSchemeIds" (PVar "$der$a9")) (rf "mrtoFirstRowSlotIds" (PVar "$der$a10")) (rf "mrtoSecondRowSlotIds" (PVar "$der$a11")) (rf "mrtoRegistryAfterSecondSlotIds" (PVar "$der$a12")) (rf "mrtoSameNameForward" (PVar "$der$a13")) (rf "mrtoSameNameReverse" (PVar "$der$a14")) (rf "mrtoConstantRowCount" (PVar "$der$a15")) (rf "mrtoConstantSchemeIdCount" (PVar "$der$a16")) (rf "mrtoConstantBodyIsFunction" (PVar "$der$a17")) (rf "mrtoConstantSlotCount" (PVar "$der$a18")) (rf "mrtoAttributedRowCount" (PVar "$der$a19")) (rf "mrtoAttributedParamIface" (PVar "$der$a20")) (rf "mrtoAttributedParamTyparams" (PVar "$der$a21")) (rf "mrtoNumAnchors" (PVar "$der$a22"))) false) (PRec "MethodRowTestObservation" ((rf "mrtoSchemeIds" (PVar "$der$b0")) (rf "mrtoSlotBoundIds" (PVar "$der$b1")) (rf "mrtoSlotPositions" (PVar "$der$b2")) (rf "mrtoSlotIdsAtPositions" (PVar "$der$b3")) (rf "mrtoSlotArgumentIds" (PVar "$der$b4")) (rf "mrtoCounterBefore" (PVar "$der$b5")) (rf "mrtoCounterAfterFirst" (PVar "$der$b6")) (rf "mrtoCounterAfterSecond" (PVar "$der$b7")) (rf "mrtoFirstSchemeIds" (PVar "$der$b8")) (rf "mrtoSecondSchemeIds" (PVar "$der$b9")) (rf "mrtoFirstRowSlotIds" (PVar "$der$b10")) (rf "mrtoSecondRowSlotIds" (PVar "$der$b11")) (rf "mrtoRegistryAfterSecondSlotIds" (PVar "$der$b12")) (rf "mrtoSameNameForward" (PVar "$der$b13")) (rf "mrtoSameNameReverse" (PVar "$der$b14")) (rf "mrtoConstantRowCount" (PVar "$der$b15")) (rf "mrtoConstantSchemeIdCount" (PVar "$der$b16")) (rf "mrtoConstantBodyIsFunction" (PVar "$der$b17")) (rf "mrtoConstantSlotCount" (PVar "$der$b18")) (rf "mrtoAttributedRowCount" (PVar "$der$b19")) (rf "mrtoAttributedParamIface" (PVar "$der$b20")) (rf "mrtoAttributedParamTyparams" (PVar "$der$b21")) (rf "mrtoNumAnchors" (PVar "$der$b22"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a7")) (EVar "$der$b7"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a8")) (EVar "$der$b8"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a9")) (EVar "$der$b9"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a10")) (EVar "$der$b10"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a11")) (EVar "$der$b11"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a12")) (EVar "$der$b12"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a13")) (EVar "$der$b13"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a14")) (EVar "$der$b14"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a15")) (EVar "$der$b15"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a16")) (EVar "$der$b16"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a17")) (EVar "$der$b17"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a18")) (EVar "$der$b18"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a19")) (EVar "$der$b19"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a20")) (EVar "$der$b20"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a21")) (EVar "$der$b21"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a22")) (EVar "$der$b22"))))))))
-(DImpl true "Debug" ((TyCon "MethodRowTestObservation")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "MethodRowTestObservation" ((rf "mrtoSchemeIds" (PVar "$der$a0")) (rf "mrtoSlotBoundIds" (PVar "$der$a1")) (rf "mrtoSlotPositions" (PVar "$der$a2")) (rf "mrtoSlotIdsAtPositions" (PVar "$der$a3")) (rf "mrtoSlotArgumentIds" (PVar "$der$a4")) (rf "mrtoCounterBefore" (PVar "$der$a5")) (rf "mrtoCounterAfterFirst" (PVar "$der$a6")) (rf "mrtoCounterAfterSecond" (PVar "$der$a7")) (rf "mrtoFirstSchemeIds" (PVar "$der$a8")) (rf "mrtoSecondSchemeIds" (PVar "$der$a9")) (rf "mrtoFirstRowSlotIds" (PVar "$der$a10")) (rf "mrtoSecondRowSlotIds" (PVar "$der$a11")) (rf "mrtoRegistryAfterSecondSlotIds" (PVar "$der$a12")) (rf "mrtoSameNameForward" (PVar "$der$a13")) (rf "mrtoSameNameReverse" (PVar "$der$a14")) (rf "mrtoConstantRowCount" (PVar "$der$a15")) (rf "mrtoConstantSchemeIdCount" (PVar "$der$a16")) (rf "mrtoConstantBodyIsFunction" (PVar "$der$a17")) (rf "mrtoConstantSlotCount" (PVar "$der$a18")) (rf "mrtoAttributedRowCount" (PVar "$der$a19")) (rf "mrtoAttributedParamIface" (PVar "$der$a20")) (rf "mrtoAttributedParamTyparams" (PVar "$der$a21")) (rf "mrtoNumAnchors" (PVar "$der$a22"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MethodRowTestObservation {")) (ELit (LString " mrtoSchemeIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", mrtoSlotBoundIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", mrtoSlotPositions = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", mrtoSlotIdsAtPositions = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", mrtoSlotArgumentIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", mrtoCounterBefore = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", mrtoCounterAfterFirst = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString ", mrtoCounterAfterSecond = "))) (EApp (EVar "$core.debug") (EVar "$der$a7"))) (ELit (LString ", mrtoFirstSchemeIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a8"))) (ELit (LString ", mrtoSecondSchemeIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a9"))) (ELit (LString ", mrtoFirstRowSlotIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a10"))) (ELit (LString ", mrtoSecondRowSlotIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a11"))) (ELit (LString ", mrtoRegistryAfterSecondSlotIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a12"))) (ELit (LString ", mrtoSameNameForward = "))) (EApp (EVar "$core.debug") (EVar "$der$a13"))) (ELit (LString ", mrtoSameNameReverse = "))) (EApp (EVar "$core.debug") (EVar "$der$a14"))) (ELit (LString ", mrtoConstantRowCount = "))) (EApp (EVar "$core.debug") (EVar "$der$a15"))) (ELit (LString ", mrtoConstantSchemeIdCount = "))) (EApp (EVar "$core.debug") (EVar "$der$a16"))) (ELit (LString ", mrtoConstantBodyIsFunction = "))) (EApp (EVar "$core.debug") (EVar "$der$a17"))) (ELit (LString ", mrtoConstantSlotCount = "))) (EApp (EVar "$core.debug") (EVar "$der$a18"))) (ELit (LString ", mrtoAttributedRowCount = "))) (EApp (EVar "$core.debug") (EVar "$der$a19"))) (ELit (LString ", mrtoAttributedParamIface = "))) (EApp (EVar "$core.debug") (EVar "$der$a20"))) (ELit (LString ", mrtoAttributedParamTyparams = "))) (EApp (EVar "$core.debug") (EVar "$der$a21"))) (ELit (LString ", mrtoNumAnchors = "))) (EApp (EVar "$core.debug") (EVar "$der$a22"))) (ELit (LString " }"))))))))
 (DData Public "CDeclaredPrefix" () ((variant "CDPUnknown" (ConPos)) (variant "CDPLen" (ConPos (TyCon "Int")))) ())
 (DData Public "CDeclared" () ((variant "CDeclared" (ConNamed (field "cdSlots" (TyApp (TyCon "List") (TyCon "CSlot"))) (field "cdPrefix" (TyCon "CDeclaredPrefix")) (field "cdArgs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
-(DData Public "ShadowDicts" () ((variant "ShadowDicts" (ConNamed (field "sdMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "sdIfaces" (TyApp (TyCon "List") (TyCon "IfaceRef"))) (field "sdArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "Predicate" () ((variant "Predicate" (ConNamed (field "iface" (TyCon "IfaceRef")) (field "args" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DData Public "Provenance" () ((variant "POperator" (ConPos)) (variant "PNumLit" (ConPos)) (variant "PMethodOcc" (ConPos)) (variant "PCallSlot" (ConPos)) (variant "PSchemeReinst" (ConPos)) (variant "PMethodLevel" (ConPos))) ())
 (DData Public "OblProjection" () ((variant "OpProjected" (ConPos)) (variant "OpMethodOcc" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "OpExactReturn" (ConPos (TyCon "MethodReturnRequest"))) (variant "OpNumLit" (ConPos (TyCon "Mono")))) ())
@@ -4463,7 +4067,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "LiveMembers" () ((variant "LiveMembers" (ConNamed (field "lmMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "lmCells" (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar")))) (field "lmIds" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "noLiveMembers" (TyCon "LiveMembers"))
 (DFunDef false "noLiveMembers" () (ERecordCreate "LiveMembers" ((fa "lmMonos" (EListLit)) (fa "lmCells" (EListLit)) (fa "lmIds" (EVar "omEmpty")))))
-(DData Public "ModuleCells" () ((variant "ModuleCells" (ConNamed (field "currentScope" (TyApp (TyCon "Ref") (TyCon "ScopeCursor"))) (field "admittedOccObls" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "curEffect" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow")))) (field "effectSummaries" (TyApp (TyCon "SummarySolver") (TyCon "ObligationSite"))) (field "pendingJoinsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "PendingJoin")))) (field "pendingJoinRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "fileValueFlows" (TyApp (TyCon "Windowed") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")))) (field "openEffectScopes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "OpenEffectScope")))) (field "fileBoundCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FileBoundCandidate")))) (field "moduleBoundCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FileBoundCandidate")))) (field "ownCalls" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "OwnCall")))) (field "rigidEffvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "rigidAuthvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "effectSitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "openRowSites" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffRow") (TyCon "Loc"))))) (field "rowFailureReportedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrorKeySetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "escapedExistentialsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "openedAuthvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "indexSubstitutedRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "extendedBindersRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "displayHiddenBindersRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "openedExistentialsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (field "openedExistentialsStackRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))) (field "recordPopRef" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))) (field "fieldOwnersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))) (field "dataParamKindsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "dataParamNameIndexRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) (field "dataParamPolarityIdxRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))) (field "dataParamPolarityRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))) (field "dataParamRowAtomsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Atom"))))))))) (field "aliasTableRef" (TyApp (TyCon "Ref") (TyCon "AliasTable"))) (field "numLitFromIntAnchorRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "MethodSchemeRow")))) (field "bodyImplEnvRef" (TyApp (TyCon "Ref") (TyCon "ImplEnv"))) (field "malformedHeadsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty"))))))) (field "methodAliasEntriesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "NameIndex") (TyCon "MethodEntry")))) (field "methodScopeCtxRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath")) (TyCon "Int"))))) (field "methodScopeMemoRef" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "MethodScope"))) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyCon "MethodScope"))))) (field "aliasMethodOriginsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "NameIndex") (TyCon "String")))) (field "implObls" (TyApp (TyCon "Windowed") (TyCon "UObligation"))) (field "poisonedVars" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "deferrableVarIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "liveMembersRef" (TyApp (TyCon "Ref") (TyCon "LiveMembers"))) (field "quiescentGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "GoalWindow") (TyCon "UObligation"))))) (field "heldLiveGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "GoalWindow") (TyCon "UObligation"))))) (field "heldWrittenGoals" (TyApp (TyCon "Windowed") (TyCon "HeldWrittenGoal"))) (field "annotatedGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "AnnotatedGoal")))) (field "determinedRowsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono"))))))) (field "declaredSigVarIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "tupleCallCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))) (field "numlitVarLocs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "Unit")))) (field "patLitPending" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "patLitOpen" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Mono")))) (field "patLitDeferred" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "matchChecksDeferred" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Arm")) (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "wholeLabelReads" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "WholeLabelRead"))))) (field "bindersWarned" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "indexDiscardsHeld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "ModuleCtx") (TyCon "Expr"))))) (field "fieldReadsHeld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "HeldFieldRead")))) (field "numlitRanges" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "wideLitRanges" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "numlitOpen" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "LitLocs")))) (field "numlitOpLocs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "Unit")))) (field "numlitCtxTags" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "JoinContext")))) (field "localBindRefs" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "LocalBinder")))) (field "localSchemesOut" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ctorsOut" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))) (field "seedOut" (TyApp (TyCon "Ref") (TyCon "ModuleSeed"))) (field "funPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) (field "funPredicateSlotsIdxRef" (TyApp (TyCon "Ref") (TyCon "PredicateSlotIndex"))) (field "statedContextRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "StatedContext")))) (field "funConstraintDeclaredRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix"))))) (field "funConstraintDeclaredMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "CDeclaredPrefix"))))) (field "currentImportDefinersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "currentImportOriginsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "importedSchemeOblsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))))) (field "obls" (TyApp (TyCon "Windowed") (TyCon "UObligation"))) (field "absorptions" (TyApp (TyCon "Windowed") (TyCon "AbsorptionEvent"))) (field "schemeObligationsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl")))))) (field "schemeDefIdsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Int")))) (field "methodPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "methodPredicateSlotsMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "currentFn" (TyApp (TyCon "Ref") (TyCon "String"))) (field "residualUnivRef" (TyApp (TyCon "Ref") (TyCon "ImplUniverse"))) (field "promotedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "fieldOwnerModulesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))) (field "fieldOwnerReachRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrors" (TyApp (TyCon "Windowed") (TyCon "TcDiag"))) (field "typeErrorMsgSetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrorSitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "ReportSites")))) (field "exprPartsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "Loc")))))) (field "ambiguitySitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Bool")))) (field "ambiguityVarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "errorsDetected" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "explainedSpans" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "performingLocals" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "BinderId") (TyCon "String"))))) (field "occursCheckFailed" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "currentLevel" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "markingRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "ModuleMarking")))) (field "standaloneValuesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "methodDispatchIdxByIdRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int"))))) (field "matchOracle" (TyApp (TyCon "Ref") (TyCon "Oracle"))) (field "matchWarnings" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "TcDiag")))) (field "sigNameSetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "sigTyMapRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Ty")))) (field "currentModuleRef" (TyApp (TyCon "Ref") (TyCon "String"))) (field "invocationBasisRef" (TyApp (TyCon "Ref") (TyCon "InvocationBasis"))) (field "ownPopsRef" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))))))) ())
+(DData Public "ModuleCells" () ((variant "ModuleCells" (ConNamed (field "currentScope" (TyApp (TyCon "Ref") (TyCon "ScopeCursor"))) (field "admittedOccObls" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "curEffect" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow")))) (field "effectSummaries" (TyApp (TyCon "SummarySolver") (TyCon "ObligationSite"))) (field "pendingJoinsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "PendingJoin")))) (field "pendingJoinRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "fileValueFlows" (TyApp (TyCon "Windowed") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")))) (field "openEffectScopes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "OpenEffectScope")))) (field "fileBoundCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FileBoundCandidate")))) (field "moduleBoundCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FileBoundCandidate")))) (field "ownCalls" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "OwnCall")))) (field "rigidEffvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "rigidAuthvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "effectSitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "openRowSites" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffRow") (TyCon "Loc"))))) (field "rowFailureReportedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrorKeySetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "escapedExistentialsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "openedAuthvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "indexSubstitutedRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "extendedBindersRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "displayHiddenBindersRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "openedExistentialsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (field "openedExistentialsStackRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))) (field "recordPopRef" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))) (field "fieldOwnersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))) (field "dataParamKindsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "dataParamNameIndexRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) (field "dataParamPolarityIdxRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))) (field "dataParamPolarityRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))) (field "dataParamRowAtomsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Atom"))))))))) (field "aliasTableRef" (TyApp (TyCon "Ref") (TyCon "AliasTable"))) (field "numLitFromIntAnchorRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "MethodSchemeRow")))) (field "bodyImplEnvRef" (TyApp (TyCon "Ref") (TyCon "ImplEnv"))) (field "malformedHeadsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty"))))))) (field "methodAliasEntriesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "NameIndex") (TyCon "MethodEntry")))) (field "methodScopeCtxRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath")) (TyCon "Int"))))) (field "methodScopeMemoRef" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "MethodScope"))) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyCon "MethodScope"))))) (field "aliasMethodOriginsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "NameIndex") (TyCon "String")))) (field "implObls" (TyApp (TyCon "Windowed") (TyCon "UObligation"))) (field "poisonedVars" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "deferrableVarIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "liveMembersRef" (TyApp (TyCon "Ref") (TyCon "LiveMembers"))) (field "quiescentGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "GoalWindow") (TyCon "UObligation"))))) (field "heldLiveGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "GoalWindow") (TyCon "UObligation"))))) (field "heldWrittenGoals" (TyApp (TyCon "Windowed") (TyCon "HeldWrittenGoal"))) (field "annotatedGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "AnnotatedGoal")))) (field "determinedRowsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono"))))))) (field "declaredSigVarIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "tupleCallCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))) (field "numlitVarLocs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "Unit")))) (field "patLitPending" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "patLitOpen" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Mono")))) (field "patLitDeferred" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "matchChecksDeferred" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "CheckedArms") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "wholeLabelReads" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "WholeLabelRead"))))) (field "bindersWarned" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "indexDiscardsHeld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "ModuleCtx") (TyCon "Expr"))))) (field "fieldReadsHeld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "HeldFieldRead")))) (field "numlitRanges" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "wideLitRanges" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "numlitOpen" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "LitLocs")))) (field "numlitOpLocs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "Unit")))) (field "numlitCtxTags" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "JoinContext")))) (field "localBindRefs" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "LocalBinder")))) (field "localSchemesOut" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ctorsOut" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))) (field "seedOut" (TyApp (TyCon "Ref") (TyCon "ModuleSeed"))) (field "funPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) (field "funPredicateSlotsIdxRef" (TyApp (TyCon "Ref") (TyCon "PredicateSlotIndex"))) (field "statedContextRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "StatedContext")))) (field "funConstraintDeclaredRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix"))))) (field "funConstraintDeclaredMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "CDeclaredPrefix"))))) (field "currentImportDefinersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "currentImportOriginsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "importedSchemeOblsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))))) (field "obls" (TyApp (TyCon "Windowed") (TyCon "UObligation"))) (field "absorptions" (TyApp (TyCon "Windowed") (TyCon "AbsorptionEvent"))) (field "schemeObligationsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl")))))) (field "schemeDefIdsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Int")))) (field "methodPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "methodPredicateSlotsMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "currentFn" (TyApp (TyCon "Ref") (TyCon "String"))) (field "residualUnivRef" (TyApp (TyCon "Ref") (TyCon "ImplUniverse"))) (field "promotedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "fieldOwnerModulesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))) (field "fieldOwnerReachRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrors" (TyApp (TyCon "Windowed") (TyCon "TcDiag"))) (field "typeErrorMsgSetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrorSitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "ReportSites")))) (field "exprPartsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "Loc")))))) (field "ambiguitySitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Bool")))) (field "ambiguityVarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "errorsDetected" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "explainedSpans" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "performingLocals" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "BinderId") (TyCon "String"))))) (field "occursCheckFailed" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "currentLevel" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "markingRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "ModuleMarking")))) (field "standaloneValuesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "methodDispatchIdxByIdRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int"))))) (field "matchOracle" (TyApp (TyCon "Ref") (TyCon "Oracle"))) (field "matchWarnings" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "TcDiag")))) (field "sigNameSetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "sigTyMapRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Ty")))) (field "currentModuleRef" (TyApp (TyCon "Ref") (TyCon "String"))) (field "invocationBasisRef" (TyApp (TyCon "Ref") (TyCon "InvocationBasis"))) (field "ownPopsRef" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))))))) ())
 (DData Public "ReqWalk" () ((variant "ReqWalk" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Int"))) (TyCon "Int") (TyCon "WalkMemo")))) ())
 (DData Public "MintMarks" () ((variant "MintMarks" (ConNamed (field "mmTyvars" (TyCon "Int")) (field "mmEffvars" (TyCon "Int"))))) ())
 (DData Public "WalkMemo" () ((variant "WalkMemo" (ConNamed (field "wmMarks" (TyCon "MintMarks")) (field "wmRoutes" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "RouteWalkEntry"))))) (field "wmJudged" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))))) (field "wmSolved" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SolvedGoalEntry"))))) (field "wmFollowed" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))))) (field "wmStopped" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
@@ -4508,7 +4112,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "BuiltinClass" () ((variant "BNum" (ConPos)) (variant "BEq" (ConPos)) (variant "BOrd" (ConPos)) (variant "BSemigroup" (ConPos))) ())
 (DData Public "BuiltinClasses" () ((variant "BuiltinClasses" (ConNamed (field "bcNum" (TyCon "TyConOrigin")) (field "bcEq" (TyCon "TyConOrigin")) (field "bcOrd" (TyCon "TyConOrigin")) (field "bcSemigroup" (TyCon "TyConOrigin")) (field "bcNumPresent" (TyCon "Bool")) (field "bcEqPresent" (TyCon "Bool")) (field "bcOrdPresent" (TyCon "Bool")) (field "bcSemigroupPresent" (TyCon "Bool")) (field "bcPreludeSeeded" (TyCon "Bool"))))) ())
 (DData Public "AdmittedAnswer" () ((variant "Selects" (ConPos (TyCon "IfaceRef") (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono")))) (variant "SelectsNothing" (ConPos)) (variant "Undecided" (ConPos)) (variant "Unroutable" (ConPos (TyCon "IfaceRef")))) ())
-(DData Public "SelectedValueOccurrence" () ((variant "SelectedValueOccurrence" (ConNamed (field "svoScheme" (TyCon "Scheme")) (field "svoInstance" (TyCon "MethodTrackedInstantiation")) (field "svoDicts" (TyCon "ShadowDicts"))))) ())
+(DData Public "CheckedArms" () ((variant "MatchArms" (ConPos (TyApp (TyCon "List") (TyCon "Arm")))) (variant "BinderPat" (ConPos (TyCon "Pat")))) ())
 (DData Public "ExistentialScope" () ((variant "ExistentialScope" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Int")))) ())
 (DData Public "RecordSubst" () ((variant "RecordSubst" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))))) ())
 (DData Public "NumBoundaryDisposition" () ((variant "NumBoundaryOwnedMember" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedGroup" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedScc" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedMethodBody" (ConPos (TyCon "Int")))) ())
@@ -4521,7 +4125,6 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MStep" ("k" "g" "s") ((variant "MVar" (ConPos (TyVar "k"))) (variant "MKids" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "g") (TyVar "s"))))) (variant "MOk" (ConPos)) (variant "MFail" (ConPos))) ())
 (DData Public "CohScan" () ((variant "CohScan" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))) ())
 (DData Public "CohSweep" () ((variant "CohSweepOwn" (ConPos)) (variant "CohSweepGlobal" (ConPos (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
-(DData Public "KeyEntry" () ((variant "KeyEntry" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyCon "Ty") (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyCon "Int")))) ())
 (DData Public "Undetermined" () ((variant "KeepNone" (ConPos)) (variant "CountImpls" (ConPos (TyCon "IfaceRef"))) (variant "CommitSuper" (ConPos))) ())
 (DData Public "EntailKind" () ((variant "EKReturn" (ConPos (TyCon "Mono") (TyCon "Bool"))) (variant "EKNumReturn" (ConPos (TyCon "ClassPredicate") (TyCon "Mono") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "EKNestedTop" (ConPos (TyCon "IfaceRef") (TyCon "Undetermined") (TyCon "ReqWalk") (TyApp (TyCon "List") (TyCon "Mono")))) (variant "EKArg" (ConPos (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "EKOp" (ConPos (TyCon "Bool"))) (variant "EKPredicateOp" (ConPos (TyCon "Bool") (TyCon "ClassPredicate")))) ())
 (DData Public "ImplUniverse" () ((variant "ImplUniverse" (ConPos (TyCon "ImplScope") (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow")) (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))))) ())
@@ -4589,7 +4192,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "FoldPlan" ("e" "acc") ((variant "FoldPlan" (ConNamed (field "fpAccumulate" (TyCon "Accumulate")) (field "fpWorker" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyVar "e") (TyCon "ModuleCtx"))))))))) (field "fpCollect" (TyFun (TyCon "ModulePlace") (TyFun (TyCon "String") (TyFun (TyVar "e") (TyFun (TyVar "acc") (TyVar "acc")))))) (field "fpBaseSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "fpCoreV" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))))) ())
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" false) (mem "BinderId" true) (mem "NameRef" true) (mem "Ns" false) (mem "SiblingPair" true) (mem "Ty" true) (mem "UsePath" false) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" false) (mem "BinderId" true) (mem "NameRef" true) (mem "Ns" false) (mem "SiblingPair" true) (mem "Ty" true) (mem "UsePath" false) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true) (mem "Pat" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseAlias ("hash_map") "HM"))
@@ -4747,15 +4350,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MethodTrackedInstantiation" () ((variant "MethodTrackedInstantiation" (ConNamed (field "mtiBody" (TyCon "Mono")) (field "mtiForce" (TyCon "EffRow")) (field "mtiResidual" (TyApp (TyCon "List") (TyCon "AuthResidual"))) (field "mtiSubstitution" (TyCon "MethodInstantiationSubst"))))) ())
 (DData Public "MethodReturnResolution" () ((variant "MethodReturnResolution" (ConNamed (field "mrrWanted" (TyCon "Wanted")) (field "mrrOutcome" (TyCon "SolverOutcome")) (field "mrrSelectedRow" (TyApp (TyCon "Option") (TyCon "ImplRow")))))) ())
 (DData Public "MethodReturnRequest" () ((variant "MethodReturnRequest" (ConNamed (field "mrrIface" (TyCon "IfaceRef")) (field "mrrName" (TyCon "String")) (field "mrrTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "mrrType" (TyCon "Ty")) (field "mrrOccurrence" (TyCon "Mono")) (field "mrrEnclosing" (TyCon "String")) (field "mrrLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "mrrScope" (TyCon "ScopeId")) (field "mrrGoalEv" (TyApp (TyCon "Option") (TyCon "EvId"))) (field "mrrQualifiedBody" (TyCon "Mono")) (field "mrrPredicateTemplate" (TyCon "MethodPredicateTemplate")) (field "mrrOmitted" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mrrResolution" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "MethodReturnResolution"))))))) ())
-(DData Public "NumAnchorTestObservation" () ((variant "NumAnchorTestObservation" (ConNamed (field "natoCase" (TyCon "String")) (field "natoHasRow" (TyCon "Bool")) (field "natoIface" (TyCon "String")) (field "natoSchemeBody" (TyCon "String")) (field "natoDeclaredType" (TyCon "String"))))) ())
-(DImpl true "Eq" ((TyCon "NumAnchorTestObservation")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "NumAnchorTestObservation" ((rf "natoCase" (PVar "$der$a0")) (rf "natoHasRow" (PVar "$der$a1")) (rf "natoIface" (PVar "$der$a2")) (rf "natoSchemeBody" (PVar "$der$a3")) (rf "natoDeclaredType" (PVar "$der$a4"))) false) (PRec "NumAnchorTestObservation" ((rf "natoCase" (PVar "$der$b0")) (rf "natoHasRow" (PVar "$der$b1")) (rf "natoIface" (PVar "$der$b2")) (rf "natoSchemeBody" (PVar "$der$b3")) (rf "natoDeclaredType" (PVar "$der$b4"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))))))))
-(DImpl true "Debug" ((TyCon "NumAnchorTestObservation")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "NumAnchorTestObservation" ((rf "natoCase" (PVar "$der$a0")) (rf "natoHasRow" (PVar "$der$a1")) (rf "natoIface" (PVar "$der$a2")) (rf "natoSchemeBody" (PVar "$der$a3")) (rf "natoDeclaredType" (PVar "$der$a4"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NumAnchorTestObservation {")) (ELit (LString " natoCase = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", natoHasRow = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", natoIface = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", natoSchemeBody = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", natoDeclaredType = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString " }"))))))))
-(DData Public "MethodRowTestObservation" () ((variant "MethodRowTestObservation" (ConNamed (field "mrtoSchemeIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "mrtoSlotBoundIds" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoSlotPositions" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoSlotIdsAtPositions" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoSlotArgumentIds" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoCounterBefore" (TyCon "Int")) (field "mrtoCounterAfterFirst" (TyCon "Int")) (field "mrtoCounterAfterSecond" (TyCon "Int")) (field "mrtoFirstSchemeIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "mrtoSecondSchemeIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "mrtoFirstRowSlotIds" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoSecondRowSlotIds" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoRegistryAfterSecondSlotIds" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))) (field "mrtoSameNameForward" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "Int")))) (field "mrtoSameNameReverse" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "Int")))) (field "mrtoConstantRowCount" (TyCon "Int")) (field "mrtoConstantSchemeIdCount" (TyCon "Int")) (field "mrtoConstantBodyIsFunction" (TyCon "Bool")) (field "mrtoConstantSlotCount" (TyCon "Int")) (field "mrtoAttributedRowCount" (TyCon "Int")) (field "mrtoAttributedParamIface" (TyCon "String")) (field "mrtoAttributedParamTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "mrtoNumAnchors" (TyApp (TyCon "List") (TyCon "NumAnchorTestObservation")))))) ())
-(DImpl true "Eq" ((TyCon "MethodRowTestObservation")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "MethodRowTestObservation" ((rf "mrtoSchemeIds" (PVar "$der$a0")) (rf "mrtoSlotBoundIds" (PVar "$der$a1")) (rf "mrtoSlotPositions" (PVar "$der$a2")) (rf "mrtoSlotIdsAtPositions" (PVar "$der$a3")) (rf "mrtoSlotArgumentIds" (PVar "$der$a4")) (rf "mrtoCounterBefore" (PVar "$der$a5")) (rf "mrtoCounterAfterFirst" (PVar "$der$a6")) (rf "mrtoCounterAfterSecond" (PVar "$der$a7")) (rf "mrtoFirstSchemeIds" (PVar "$der$a8")) (rf "mrtoSecondSchemeIds" (PVar "$der$a9")) (rf "mrtoFirstRowSlotIds" (PVar "$der$a10")) (rf "mrtoSecondRowSlotIds" (PVar "$der$a11")) (rf "mrtoRegistryAfterSecondSlotIds" (PVar "$der$a12")) (rf "mrtoSameNameForward" (PVar "$der$a13")) (rf "mrtoSameNameReverse" (PVar "$der$a14")) (rf "mrtoConstantRowCount" (PVar "$der$a15")) (rf "mrtoConstantSchemeIdCount" (PVar "$der$a16")) (rf "mrtoConstantBodyIsFunction" (PVar "$der$a17")) (rf "mrtoConstantSlotCount" (PVar "$der$a18")) (rf "mrtoAttributedRowCount" (PVar "$der$a19")) (rf "mrtoAttributedParamIface" (PVar "$der$a20")) (rf "mrtoAttributedParamTyparams" (PVar "$der$a21")) (rf "mrtoNumAnchors" (PVar "$der$a22"))) false) (PRec "MethodRowTestObservation" ((rf "mrtoSchemeIds" (PVar "$der$b0")) (rf "mrtoSlotBoundIds" (PVar "$der$b1")) (rf "mrtoSlotPositions" (PVar "$der$b2")) (rf "mrtoSlotIdsAtPositions" (PVar "$der$b3")) (rf "mrtoSlotArgumentIds" (PVar "$der$b4")) (rf "mrtoCounterBefore" (PVar "$der$b5")) (rf "mrtoCounterAfterFirst" (PVar "$der$b6")) (rf "mrtoCounterAfterSecond" (PVar "$der$b7")) (rf "mrtoFirstSchemeIds" (PVar "$der$b8")) (rf "mrtoSecondSchemeIds" (PVar "$der$b9")) (rf "mrtoFirstRowSlotIds" (PVar "$der$b10")) (rf "mrtoSecondRowSlotIds" (PVar "$der$b11")) (rf "mrtoRegistryAfterSecondSlotIds" (PVar "$der$b12")) (rf "mrtoSameNameForward" (PVar "$der$b13")) (rf "mrtoSameNameReverse" (PVar "$der$b14")) (rf "mrtoConstantRowCount" (PVar "$der$b15")) (rf "mrtoConstantSchemeIdCount" (PVar "$der$b16")) (rf "mrtoConstantBodyIsFunction" (PVar "$der$b17")) (rf "mrtoConstantSlotCount" (PVar "$der$b18")) (rf "mrtoAttributedRowCount" (PVar "$der$b19")) (rf "mrtoAttributedParamIface" (PVar "$der$b20")) (rf "mrtoAttributedParamTyparams" (PVar "$der$b21")) (rf "mrtoNumAnchors" (PVar "$der$b22"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a7")) (EVar "$der$b7"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a8")) (EVar "$der$b8"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a9")) (EVar "$der$b9"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a10")) (EVar "$der$b10"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a11")) (EVar "$der$b11"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a12")) (EVar "$der$b12"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a13")) (EVar "$der$b13"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a14")) (EVar "$der$b14"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a15")) (EVar "$der$b15"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a16")) (EVar "$der$b16"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a17")) (EVar "$der$b17"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a18")) (EVar "$der$b18"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a19")) (EVar "$der$b19"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a20")) (EVar "$der$b20"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a21")) (EVar "$der$b21"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a22")) (EVar "$der$b22"))))))))
-(DImpl true "Debug" ((TyCon "MethodRowTestObservation")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "MethodRowTestObservation" ((rf "mrtoSchemeIds" (PVar "$der$a0")) (rf "mrtoSlotBoundIds" (PVar "$der$a1")) (rf "mrtoSlotPositions" (PVar "$der$a2")) (rf "mrtoSlotIdsAtPositions" (PVar "$der$a3")) (rf "mrtoSlotArgumentIds" (PVar "$der$a4")) (rf "mrtoCounterBefore" (PVar "$der$a5")) (rf "mrtoCounterAfterFirst" (PVar "$der$a6")) (rf "mrtoCounterAfterSecond" (PVar "$der$a7")) (rf "mrtoFirstSchemeIds" (PVar "$der$a8")) (rf "mrtoSecondSchemeIds" (PVar "$der$a9")) (rf "mrtoFirstRowSlotIds" (PVar "$der$a10")) (rf "mrtoSecondRowSlotIds" (PVar "$der$a11")) (rf "mrtoRegistryAfterSecondSlotIds" (PVar "$der$a12")) (rf "mrtoSameNameForward" (PVar "$der$a13")) (rf "mrtoSameNameReverse" (PVar "$der$a14")) (rf "mrtoConstantRowCount" (PVar "$der$a15")) (rf "mrtoConstantSchemeIdCount" (PVar "$der$a16")) (rf "mrtoConstantBodyIsFunction" (PVar "$der$a17")) (rf "mrtoConstantSlotCount" (PVar "$der$a18")) (rf "mrtoAttributedRowCount" (PVar "$der$a19")) (rf "mrtoAttributedParamIface" (PVar "$der$a20")) (rf "mrtoAttributedParamTyparams" (PVar "$der$a21")) (rf "mrtoNumAnchors" (PVar "$der$a22"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "MethodRowTestObservation {")) (ELit (LString " mrtoSchemeIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", mrtoSlotBoundIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", mrtoSlotPositions = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", mrtoSlotIdsAtPositions = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", mrtoSlotArgumentIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", mrtoCounterBefore = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", mrtoCounterAfterFirst = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString ", mrtoCounterAfterSecond = "))) (EApp (EVar "$core.debug") (EVar "$der$a7"))) (ELit (LString ", mrtoFirstSchemeIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a8"))) (ELit (LString ", mrtoSecondSchemeIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a9"))) (ELit (LString ", mrtoFirstRowSlotIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a10"))) (ELit (LString ", mrtoSecondRowSlotIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a11"))) (ELit (LString ", mrtoRegistryAfterSecondSlotIds = "))) (EApp (EVar "$core.debug") (EVar "$der$a12"))) (ELit (LString ", mrtoSameNameForward = "))) (EApp (EVar "$core.debug") (EVar "$der$a13"))) (ELit (LString ", mrtoSameNameReverse = "))) (EApp (EVar "$core.debug") (EVar "$der$a14"))) (ELit (LString ", mrtoConstantRowCount = "))) (EApp (EVar "$core.debug") (EVar "$der$a15"))) (ELit (LString ", mrtoConstantSchemeIdCount = "))) (EApp (EVar "$core.debug") (EVar "$der$a16"))) (ELit (LString ", mrtoConstantBodyIsFunction = "))) (EApp (EVar "$core.debug") (EVar "$der$a17"))) (ELit (LString ", mrtoConstantSlotCount = "))) (EApp (EVar "$core.debug") (EVar "$der$a18"))) (ELit (LString ", mrtoAttributedRowCount = "))) (EApp (EVar "$core.debug") (EVar "$der$a19"))) (ELit (LString ", mrtoAttributedParamIface = "))) (EApp (EVar "$core.debug") (EVar "$der$a20"))) (ELit (LString ", mrtoAttributedParamTyparams = "))) (EApp (EVar "$core.debug") (EVar "$der$a21"))) (ELit (LString ", mrtoNumAnchors = "))) (EApp (EVar "$core.debug") (EVar "$der$a22"))) (ELit (LString " }"))))))))
 (DData Public "CDeclaredPrefix" () ((variant "CDPUnknown" (ConPos)) (variant "CDPLen" (ConPos (TyCon "Int")))) ())
 (DData Public "CDeclared" () ((variant "CDeclared" (ConNamed (field "cdSlots" (TyApp (TyCon "List") (TyCon "CSlot"))) (field "cdPrefix" (TyCon "CDeclaredPrefix")) (field "cdArgs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
-(DData Public "ShadowDicts" () ((variant "ShadowDicts" (ConNamed (field "sdMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "sdIfaces" (TyApp (TyCon "List") (TyCon "IfaceRef"))) (field "sdArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "Predicate" () ((variant "Predicate" (ConNamed (field "iface" (TyCon "IfaceRef")) (field "args" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DData Public "Provenance" () ((variant "POperator" (ConPos)) (variant "PNumLit" (ConPos)) (variant "PMethodOcc" (ConPos)) (variant "PCallSlot" (ConPos)) (variant "PSchemeReinst" (ConPos)) (variant "PMethodLevel" (ConPos))) ())
 (DData Public "OblProjection" () ((variant "OpProjected" (ConPos)) (variant "OpMethodOcc" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "OpExactReturn" (ConPos (TyCon "MethodReturnRequest"))) (variant "OpNumLit" (ConPos (TyCon "Mono")))) ())
@@ -4804,7 +4400,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "LiveMembers" () ((variant "LiveMembers" (ConNamed (field "lmMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "lmCells" (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar")))) (field "lmIds" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "noLiveMembers" (TyCon "LiveMembers"))
 (DFunDef false "noLiveMembers" () (ERecordCreate "LiveMembers" ((fa "lmMonos" (EListLit)) (fa "lmCells" (EListLit)) (fa "lmIds" (EVar "omEmpty")))))
-(DData Public "ModuleCells" () ((variant "ModuleCells" (ConNamed (field "currentScope" (TyApp (TyCon "Ref") (TyCon "ScopeCursor"))) (field "admittedOccObls" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "curEffect" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow")))) (field "effectSummaries" (TyApp (TyCon "SummarySolver") (TyCon "ObligationSite"))) (field "pendingJoinsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "PendingJoin")))) (field "pendingJoinRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "fileValueFlows" (TyApp (TyCon "Windowed") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")))) (field "openEffectScopes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "OpenEffectScope")))) (field "fileBoundCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FileBoundCandidate")))) (field "moduleBoundCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FileBoundCandidate")))) (field "ownCalls" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "OwnCall")))) (field "rigidEffvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "rigidAuthvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "effectSitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "openRowSites" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffRow") (TyCon "Loc"))))) (field "rowFailureReportedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrorKeySetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "escapedExistentialsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "openedAuthvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "indexSubstitutedRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "extendedBindersRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "displayHiddenBindersRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "openedExistentialsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (field "openedExistentialsStackRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))) (field "recordPopRef" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))) (field "fieldOwnersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))) (field "dataParamKindsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "dataParamNameIndexRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) (field "dataParamPolarityIdxRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))) (field "dataParamPolarityRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))) (field "dataParamRowAtomsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Atom"))))))))) (field "aliasTableRef" (TyApp (TyCon "Ref") (TyCon "AliasTable"))) (field "numLitFromIntAnchorRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "MethodSchemeRow")))) (field "bodyImplEnvRef" (TyApp (TyCon "Ref") (TyCon "ImplEnv"))) (field "malformedHeadsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty"))))))) (field "methodAliasEntriesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "NameIndex") (TyCon "MethodEntry")))) (field "methodScopeCtxRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath")) (TyCon "Int"))))) (field "methodScopeMemoRef" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "MethodScope"))) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyCon "MethodScope"))))) (field "aliasMethodOriginsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "NameIndex") (TyCon "String")))) (field "implObls" (TyApp (TyCon "Windowed") (TyCon "UObligation"))) (field "poisonedVars" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "deferrableVarIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "liveMembersRef" (TyApp (TyCon "Ref") (TyCon "LiveMembers"))) (field "quiescentGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "GoalWindow") (TyCon "UObligation"))))) (field "heldLiveGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "GoalWindow") (TyCon "UObligation"))))) (field "heldWrittenGoals" (TyApp (TyCon "Windowed") (TyCon "HeldWrittenGoal"))) (field "annotatedGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "AnnotatedGoal")))) (field "determinedRowsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono"))))))) (field "declaredSigVarIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "tupleCallCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))) (field "numlitVarLocs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "Unit")))) (field "patLitPending" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "patLitOpen" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Mono")))) (field "patLitDeferred" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "matchChecksDeferred" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Arm")) (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "wholeLabelReads" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "WholeLabelRead"))))) (field "bindersWarned" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "indexDiscardsHeld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "ModuleCtx") (TyCon "Expr"))))) (field "fieldReadsHeld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "HeldFieldRead")))) (field "numlitRanges" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "wideLitRanges" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "numlitOpen" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "LitLocs")))) (field "numlitOpLocs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "Unit")))) (field "numlitCtxTags" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "JoinContext")))) (field "localBindRefs" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "LocalBinder")))) (field "localSchemesOut" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ctorsOut" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))) (field "seedOut" (TyApp (TyCon "Ref") (TyCon "ModuleSeed"))) (field "funPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) (field "funPredicateSlotsIdxRef" (TyApp (TyCon "Ref") (TyCon "PredicateSlotIndex"))) (field "statedContextRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "StatedContext")))) (field "funConstraintDeclaredRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix"))))) (field "funConstraintDeclaredMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "CDeclaredPrefix"))))) (field "currentImportDefinersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "currentImportOriginsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "importedSchemeOblsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))))) (field "obls" (TyApp (TyCon "Windowed") (TyCon "UObligation"))) (field "absorptions" (TyApp (TyCon "Windowed") (TyCon "AbsorptionEvent"))) (field "schemeObligationsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl")))))) (field "schemeDefIdsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Int")))) (field "methodPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "methodPredicateSlotsMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "currentFn" (TyApp (TyCon "Ref") (TyCon "String"))) (field "residualUnivRef" (TyApp (TyCon "Ref") (TyCon "ImplUniverse"))) (field "promotedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "fieldOwnerModulesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))) (field "fieldOwnerReachRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrors" (TyApp (TyCon "Windowed") (TyCon "TcDiag"))) (field "typeErrorMsgSetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrorSitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "ReportSites")))) (field "exprPartsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "Loc")))))) (field "ambiguitySitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Bool")))) (field "ambiguityVarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "errorsDetected" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "explainedSpans" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "performingLocals" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "BinderId") (TyCon "String"))))) (field "occursCheckFailed" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "currentLevel" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "markingRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "ModuleMarking")))) (field "standaloneValuesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "methodDispatchIdxByIdRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int"))))) (field "matchOracle" (TyApp (TyCon "Ref") (TyCon "Oracle"))) (field "matchWarnings" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "TcDiag")))) (field "sigNameSetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "sigTyMapRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Ty")))) (field "currentModuleRef" (TyApp (TyCon "Ref") (TyCon "String"))) (field "invocationBasisRef" (TyApp (TyCon "Ref") (TyCon "InvocationBasis"))) (field "ownPopsRef" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))))))) ())
+(DData Public "ModuleCells" () ((variant "ModuleCells" (ConNamed (field "currentScope" (TyApp (TyCon "Ref") (TyCon "ScopeCursor"))) (field "admittedOccObls" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "curEffect" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EffRow")))) (field "effectSummaries" (TyApp (TyCon "SummarySolver") (TyCon "ObligationSite"))) (field "pendingJoinsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "PendingJoin")))) (field "pendingJoinRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "fileValueFlows" (TyApp (TyCon "Windowed") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")))) (field "openEffectScopes" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "OpenEffectScope")))) (field "fileBoundCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FileBoundCandidate")))) (field "moduleBoundCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "FileBoundCandidate")))) (field "ownCalls" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "OwnCall")))) (field "rigidEffvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "rigidAuthvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "effectSitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Authority") (TyApp (TyCon "Option") (TyCon "Loc"))))))) (field "openRowSites" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffRow") (TyCon "Loc"))))) (field "rowFailureReportedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrorKeySetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "escapedExistentialsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "openedAuthvarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "indexSubstitutedRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "extendedBindersRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "displayHiddenBindersRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "openedExistentialsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))))) (field "openedExistentialsStackRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar")))))) (field "recordPopRef" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))) (field "fieldOwnersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))) (field "dataParamKindsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "dataParamNameIndexRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))) (field "dataParamPolarityIdxRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity"))))))) (field "dataParamPolarityRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Polarity")))))) (field "dataParamRowAtomsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Atom"))))))))) (field "aliasTableRef" (TyApp (TyCon "Ref") (TyCon "AliasTable"))) (field "numLitFromIntAnchorRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "MethodSchemeRow")))) (field "bodyImplEnvRef" (TyApp (TyCon "Ref") (TyCon "ImplEnv"))) (field "malformedHeadsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty"))))))) (field "methodAliasEntriesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "NameIndex") (TyCon "MethodEntry")))) (field "methodScopeCtxRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "UsePath")) (TyCon "Int"))))) (field "methodScopeMemoRef" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "MethodScope"))) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyCon "MethodScope"))))) (field "aliasMethodOriginsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "NameIndex") (TyCon "String")))) (field "implObls" (TyApp (TyCon "Windowed") (TyCon "UObligation"))) (field "poisonedVars" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "deferrableVarIds" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "liveMembersRef" (TyApp (TyCon "Ref") (TyCon "LiveMembers"))) (field "quiescentGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "GoalWindow") (TyCon "UObligation"))))) (field "heldLiveGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "GoalWindow") (TyCon "UObligation"))))) (field "heldWrittenGoals" (TyApp (TyCon "Windowed") (TyCon "HeldWrittenGoal"))) (field "annotatedGoalsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "AnnotatedGoal")))) (field "determinedRowsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono"))))))) (field "declaredSigVarIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "tupleCallCandidates" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))) (field "numlitVarLocs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "Unit")))) (field "patLitPending" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "patLitOpen" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Mono")))) (field "patLitDeferred" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "matchChecksDeferred" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "CheckedArms") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "wholeLabelReads" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "WholeLabelRead"))))) (field "bindersWarned" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "indexDiscardsHeld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "ModuleCtx") (TyCon "Expr"))))) (field "fieldReadsHeld" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "HeldFieldRead")))) (field "numlitRanges" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "wideLitRanges" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "numlitOpen" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "LitLocs")))) (field "numlitOpLocs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "Unit")))) (field "numlitCtxTags" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "JoinContext")))) (field "localBindRefs" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "LocalBinder")))) (field "localSchemesOut" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme") (TyApp (TyCon "Option") (TyCon "Loc")))))) (field "ctorsOut" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))) (field "seedOut" (TyApp (TyCon "Ref") (TyCon "ModuleSeed"))) (field "funPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) (field "funPredicateSlotsIdxRef" (TyApp (TyCon "Ref") (TyCon "PredicateSlotIndex"))) (field "statedContextRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "StatedContext")))) (field "funConstraintDeclaredRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix"))))) (field "funConstraintDeclaredMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "CDeclaredPrefix"))))) (field "currentImportDefinersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "currentImportOriginsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "String")))) (field "importedSchemeOblsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))))) (field "obls" (TyApp (TyCon "Windowed") (TyCon "UObligation"))) (field "absorptions" (TyApp (TyCon "Windowed") (TyCon "AbsorptionEvent"))) (field "schemeObligationsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl")))))) (field "schemeDefIdsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Int")))) (field "methodPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "methodPredicateSlotsMemoRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "currentFn" (TyApp (TyCon "Ref") (TyCon "String"))) (field "residualUnivRef" (TyApp (TyCon "Ref") (TyCon "ImplUniverse"))) (field "promotedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "fieldOwnerModulesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))) (field "fieldOwnerReachRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrors" (TyApp (TyCon "Windowed") (TyCon "TcDiag"))) (field "typeErrorMsgSetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "typeErrorSitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "ReportSites")))) (field "exprPartsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "Loc")))))) (field "ambiguitySitesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Bool")))) (field "ambiguityVarsRef" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "errorsDetected" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "explainedSpans" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "performingLocals" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "BinderId") (TyCon "String"))))) (field "occursCheckFailed" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "currentLevel" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "markingRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "ModuleMarking")))) (field "standaloneValuesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "methodDispatchIdxByIdRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int"))))) (field "matchOracle" (TyApp (TyCon "Ref") (TyCon "Oracle"))) (field "matchWarnings" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "TcDiag")))) (field "sigNameSetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "sigTyMapRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Ty")))) (field "currentModuleRef" (TyApp (TyCon "Ref") (TyCon "String"))) (field "invocationBasisRef" (TyApp (TyCon "Ref") (TyCon "InvocationBasis"))) (field "ownPopsRef" (TyApp (TyCon "Ref") (TyTuple (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))))))) ())
 (DData Public "ReqWalk" () ((variant "ReqWalk" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Int"))) (TyCon "Int") (TyCon "WalkMemo")))) ())
 (DData Public "MintMarks" () ((variant "MintMarks" (ConNamed (field "mmTyvars" (TyCon "Int")) (field "mmEffvars" (TyCon "Int"))))) ())
 (DData Public "WalkMemo" () ((variant "WalkMemo" (ConNamed (field "wmMarks" (TyCon "MintMarks")) (field "wmRoutes" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "RouteWalkEntry"))))) (field "wmJudged" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))))) (field "wmSolved" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SolvedGoalEntry"))))) (field "wmFollowed" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))))) (field "wmStopped" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
@@ -4849,7 +4445,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "BuiltinClass" () ((variant "BNum" (ConPos)) (variant "BEq" (ConPos)) (variant "BOrd" (ConPos)) (variant "BSemigroup" (ConPos))) ())
 (DData Public "BuiltinClasses" () ((variant "BuiltinClasses" (ConNamed (field "bcNum" (TyCon "TyConOrigin")) (field "bcEq" (TyCon "TyConOrigin")) (field "bcOrd" (TyCon "TyConOrigin")) (field "bcSemigroup" (TyCon "TyConOrigin")) (field "bcNumPresent" (TyCon "Bool")) (field "bcEqPresent" (TyCon "Bool")) (field "bcOrdPresent" (TyCon "Bool")) (field "bcSemigroupPresent" (TyCon "Bool")) (field "bcPreludeSeeded" (TyCon "Bool"))))) ())
 (DData Public "AdmittedAnswer" () ((variant "Selects" (ConPos (TyCon "IfaceRef") (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono")))) (variant "SelectsNothing" (ConPos)) (variant "Undecided" (ConPos)) (variant "Unroutable" (ConPos (TyCon "IfaceRef")))) ())
-(DData Public "SelectedValueOccurrence" () ((variant "SelectedValueOccurrence" (ConNamed (field "svoScheme" (TyCon "Scheme")) (field "svoInstance" (TyCon "MethodTrackedInstantiation")) (field "svoDicts" (TyCon "ShadowDicts"))))) ())
+(DData Public "CheckedArms" () ((variant "MatchArms" (ConPos (TyApp (TyCon "List") (TyCon "Arm")))) (variant "BinderPat" (ConPos (TyCon "Pat")))) ())
 (DData Public "ExistentialScope" () ((variant "ExistentialScope" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Int")))) ())
 (DData Public "RecordSubst" () ((variant "RecordSubst" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))))) ())
 (DData Public "NumBoundaryDisposition" () ((variant "NumBoundaryOwnedMember" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedGroup" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedScc" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedMethodBody" (ConPos (TyCon "Int")))) ())
@@ -4862,7 +4458,6 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MStep" ("k" "g" "s") ((variant "MVar" (ConPos (TyVar "k"))) (variant "MKids" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "g") (TyVar "s"))))) (variant "MOk" (ConPos)) (variant "MFail" (ConPos))) ())
 (DData Public "CohScan" () ((variant "CohScan" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))) ())
 (DData Public "CohSweep" () ((variant "CohSweepOwn" (ConPos)) (variant "CohSweepGlobal" (ConPos (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
-(DData Public "KeyEntry" () ((variant "KeyEntry" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyCon "Ty") (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyCon "Int")))) ())
 (DData Public "Undetermined" () ((variant "KeepNone" (ConPos)) (variant "CountImpls" (ConPos (TyCon "IfaceRef"))) (variant "CommitSuper" (ConPos))) ())
 (DData Public "EntailKind" () ((variant "EKReturn" (ConPos (TyCon "Mono") (TyCon "Bool"))) (variant "EKNumReturn" (ConPos (TyCon "ClassPredicate") (TyCon "Mono") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "EKNestedTop" (ConPos (TyCon "IfaceRef") (TyCon "Undetermined") (TyCon "ReqWalk") (TyApp (TyCon "List") (TyCon "Mono")))) (variant "EKArg" (ConPos (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "EKOp" (ConPos (TyCon "Bool"))) (variant "EKPredicateOp" (ConPos (TyCon "Bool") (TyCon "ClassPredicate")))) ())
 (DData Public "ImplUniverse" () ((variant "ImplUniverse" (ConPos (TyCon "ImplScope") (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow")) (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))))) ())

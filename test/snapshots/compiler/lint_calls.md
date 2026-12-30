@@ -1,5 +1,5 @@
 # META
-source_lines=329
+source_lines=320
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_calls.mdk — the shared reader of a discarded call: given a
@@ -48,7 +48,7 @@ import tools.lint_scope.{
   binderOf,
   wildImports,
 }
-import tools.lint_shared.{factFilePath, unwrapLoc}
+import tools.lint_shared.{factFilePath, unwrapLoc, varSite}
 
 -- Whether a block is a bare statement block or a `do` block.
 public export data BlockKind = PlainBlock | DoBlock deriving (Eq, Debug)
@@ -203,15 +203,6 @@ spine e n = match unwrapLoc e
   EApp f _ => spine f (n + 1)
   _ => (e, n)
 
--- The span of the identifier a head stands on: the innermost `ELoc` over it.
-siteOf : Expr -> Option Loc
-siteOf (ELoc l inner) = match siteOf inner
-  Some inner2 => Some inner2
-  None => match inner
-    EVar _ => Some l
-    _ => None
-siteOf _ = None
-
 -- The index rows a call's head may name, of any kind (a function, a method, a
 -- constructor), or why the index cannot say.
 export
@@ -221,7 +212,7 @@ headRows : ProjectIndex ->
   Expr ->
   Result AbstainReason (List IndexRow)
 headRows ix scopes file hd = match unwrapLoc hd
-  EVar name => match siteOf hd
+  EVar name => match varSite hd
     None => Err NoSite
     Some l => match binderOf scopes l
       None => unboundRows ix scopes name
@@ -343,7 +334,7 @@ resultAfter n t
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factScopes" false) (mem "projectIndexOf" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "rowHasSig" false) (mem "rowSig" false) (mem "indexKnowsModule" false) (mem "projectRowsNamed" false) (mem "rowsIn" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "binderOf" false) (mem "wildImports" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "factFilePath" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "factFilePath" false) (mem "unwrapLoc" false) (mem "varSite" false))))
 (DData Public "BlockKind" () ((variant "PlainBlock" (ConPos)) (variant "DoBlock" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "BlockKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PlainBlock") (PCon "PlainBlock")) () (EVar "True")) (arm (PTuple (PCon "DoBlock") (PCon "DoBlock")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "BlockKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PlainBlock") () (ELit (LString "PlainBlock"))) (arm (PCon "DoBlock") () (ELit (LString "DoBlock")))))))
@@ -381,11 +372,8 @@ resultAfter n t
 (DFunDef false "headVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "hd") (PVar "n")) (EMatch (EApp (EApp (EApp (EApp (EVar "headRows") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "hd")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Abstain") (EVar "why"))) (arm (PCon "Ok" (PVar "rows")) () (EApp (EApp (EApp (EVar "rowsVerdict") (EVar "ix")) (EVar "n")) (EVar "rows")))))
 (DTypeSig false "spine" (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyTuple (TyCon "Expr") (TyCon "Int")))))
 (DFunDef false "spine" ((PVar "e") (PVar "n")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EApp" (PVar "f") PWild) () (EApp (EApp (EVar "spine") (EVar "f")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (arm PWild () (ETuple (EVar "e") (EVar "n")))))
-(DTypeSig false "siteOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "siteOf" ((PCon "ELoc" (PVar "l") (PVar "inner"))) (EMatch (EApp (EVar "siteOf") (EVar "inner")) (arm (PCon "Some" (PVar "inner2")) () (EApp (EVar "Some") (EVar "inner2"))) (arm (PCon "None") () (EMatch (EVar "inner") (arm (PCon "EVar" PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "None"))))))
-(DFunDef false "siteOf" (PWild) (EVar "None"))
 (DTypeSig true "headRows" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyCon "AbstainReason")) (TyApp (TyCon "List") (TyCon "IndexRow"))))))))
-(DFunDef false "headRows" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "hd")) (EMatch (EApp (EVar "unwrapLoc") (EVar "hd")) (arm (PCon "EVar" (PVar "name")) () (EMatch (EApp (EVar "siteOf") (EVar "hd")) (arm (PCon "None") () (EApp (EVar "Err") (EVar "NoSite"))) (arm (PCon "Some" (PVar "l")) () (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EVar "l")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "unboundRows") (EVar "ix")) (EVar "scopes")) (EVar "name"))) (arm (PCon "Some" (PVar "b")) () (EMatch (EFieldAccess (EVar "b") "binderKind") (arm (PCon "BTopLevel") () (EApp (EVar "Ok") (EApp (EApp (EVar "rowsInFile") (EVar "file")) (EApp (EApp (EApp (EVar "projectRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name"))))) (arm (PCon "BImport") () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EFieldAccess (EVar "b") "binderFrom"))) (EVar "NsValue")) (EFieldAccess (EVar "b") "binderOrigin")))) (arm PWild () (EApp (EVar "Err") (EVar "LocalBinder"))))))))) (arm PWild () (EApp (EVar "Err") (EVar "HeadNotAName")))))
+(DFunDef false "headRows" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "hd")) (EMatch (EApp (EVar "unwrapLoc") (EVar "hd")) (arm (PCon "EVar" (PVar "name")) () (EMatch (EApp (EVar "varSite") (EVar "hd")) (arm (PCon "None") () (EApp (EVar "Err") (EVar "NoSite"))) (arm (PCon "Some" (PVar "l")) () (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EVar "l")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "unboundRows") (EVar "ix")) (EVar "scopes")) (EVar "name"))) (arm (PCon "Some" (PVar "b")) () (EMatch (EFieldAccess (EVar "b") "binderKind") (arm (PCon "BTopLevel") () (EApp (EVar "Ok") (EApp (EApp (EVar "rowsInFile") (EVar "file")) (EApp (EApp (EApp (EVar "projectRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name"))))) (arm (PCon "BImport") () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EFieldAccess (EVar "b") "binderFrom"))) (EVar "NsValue")) (EFieldAccess (EVar "b") "binderOrigin")))) (arm PWild () (EApp (EVar "Err") (EVar "LocalBinder"))))))))) (arm PWild () (EApp (EVar "Err") (EVar "HeadNotAName")))))
 (DTypeSig false "unboundRows" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "AbstainReason")) (TyApp (TyCon "List") (TyCon "IndexRow")))))))
 (DFunDef false "unboundRows" ((PVar "ix") (PVar "scopes") (PVar "name")) (EBlock (DoLet false false (PVar "wild") (EApp (EApp (EVar "map") (EApp (EVar "joinWith") (ELit (LString ".")))) (EApp (EVar "wildImports") (EVar "scopes")))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "indexKnowsModule") (EVar "ix")) (EVar "m"))))) (EVar "wild")) (EApp (EVar "Err") (EVar "NoRows")) (EApp (EVar "Ok") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EVar "m")) (EVar "NsValue")) (EVar "name")))) (EBinOp "::" (ELit (LString "core")) (EBinOp "::" (ELit (LString "runtime")) (EVar "wild")))))))))
 (DTypeSig false "rowsInFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyApp (TyCon "List") (TyCon "IndexRow")))))
@@ -434,7 +422,7 @@ resultAfter n t
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Ctx" true) (mem "FileFacts" true) (mem "Finding" false) (mem "StdlibIndex" false) (mem "Visitor" true) (mem "factScopes" false) (mem "projectIndexOf" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "RowKind" true) (mem "rowHasSig" false) (mem "rowSig" false) (mem "indexKnowsModule" false) (mem "projectRowsNamed" false) (mem "rowsIn" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "Binder" true) (mem "BinderKind" true) (mem "FileScopes" false) (mem "binderOf" false) (mem "wildImports" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "factFilePath" false) (mem "unwrapLoc" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "factFilePath" false) (mem "unwrapLoc" false) (mem "varSite" false))))
 (DData Public "BlockKind" () ((variant "PlainBlock" (ConPos)) (variant "DoBlock" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "BlockKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PlainBlock") (PCon "PlainBlock")) () (EVar "True")) (arm (PTuple (PCon "DoBlock") (PCon "DoBlock")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "BlockKind")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PlainBlock") () (ELit (LString "PlainBlock"))) (arm (PCon "DoBlock") () (ELit (LString "DoBlock")))))))
@@ -472,11 +460,8 @@ resultAfter n t
 (DFunDef false "headVerdict" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "hd") (PVar "n")) (EMatch (EApp (EApp (EApp (EApp (EVar "headRows") (EVar "ix")) (EVar "scopes")) (EVar "file")) (EVar "hd")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Abstain") (EVar "why"))) (arm (PCon "Ok" (PVar "rows")) () (EApp (EApp (EApp (EVar "rowsVerdict") (EVar "ix")) (EVar "n")) (EVar "rows")))))
 (DTypeSig false "spine" (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyTuple (TyCon "Expr") (TyCon "Int")))))
 (DFunDef false "spine" ((PVar "e") (PVar "n")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EApp" (PVar "f") PWild) () (EApp (EApp (EVar "spine") (EVar "f")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (arm PWild () (ETuple (EVar "e") (EVar "n")))))
-(DTypeSig false "siteOf" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "siteOf" ((PCon "ELoc" (PVar "l") (PVar "inner"))) (EMatch (EApp (EVar "siteOf") (EVar "inner")) (arm (PCon "Some" (PVar "inner2")) () (EApp (EVar "Some") (EVar "inner2"))) (arm (PCon "None") () (EMatch (EVar "inner") (arm (PCon "EVar" PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "None"))))))
-(DFunDef false "siteOf" (PWild) (EVar "None"))
 (DTypeSig true "headRows" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyCon "AbstainReason")) (TyApp (TyCon "List") (TyCon "IndexRow"))))))))
-(DFunDef false "headRows" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "hd")) (EMatch (EApp (EVar "unwrapLoc") (EVar "hd")) (arm (PCon "EVar" (PVar "name")) () (EMatch (EApp (EVar "siteOf") (EVar "hd")) (arm (PCon "None") () (EApp (EVar "Err") (EVar "NoSite"))) (arm (PCon "Some" (PVar "l")) () (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EVar "l")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "unboundRows") (EVar "ix")) (EVar "scopes")) (EVar "name"))) (arm (PCon "Some" (PVar "b")) () (EMatch (EFieldAccess (EVar "b") "binderKind") (arm (PCon "BTopLevel") () (EApp (EVar "Ok") (EApp (EApp (EVar "rowsInFile") (EVar "file")) (EApp (EApp (EApp (EVar "projectRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name"))))) (arm (PCon "BImport") () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EFieldAccess (EVar "b") "binderFrom"))) (EVar "NsValue")) (EFieldAccess (EVar "b") "binderOrigin")))) (arm PWild () (EApp (EVar "Err") (EVar "LocalBinder"))))))))) (arm PWild () (EApp (EVar "Err") (EVar "HeadNotAName")))))
+(DFunDef false "headRows" ((PVar "ix") (PVar "scopes") (PVar "file") (PVar "hd")) (EMatch (EApp (EVar "unwrapLoc") (EVar "hd")) (arm (PCon "EVar" (PVar "name")) () (EMatch (EApp (EVar "varSite") (EVar "hd")) (arm (PCon "None") () (EApp (EVar "Err") (EVar "NoSite"))) (arm (PCon "Some" (PVar "l")) () (EMatch (EApp (EApp (EVar "binderOf") (EVar "scopes")) (EVar "l")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "unboundRows") (EVar "ix")) (EVar "scopes")) (EVar "name"))) (arm (PCon "Some" (PVar "b")) () (EMatch (EFieldAccess (EVar "b") "binderKind") (arm (PCon "BTopLevel") () (EApp (EVar "Ok") (EApp (EApp (EVar "rowsInFile") (EVar "file")) (EApp (EApp (EApp (EVar "projectRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name"))))) (arm (PCon "BImport") () (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EFieldAccess (EVar "b") "binderFrom"))) (EVar "NsValue")) (EFieldAccess (EVar "b") "binderOrigin")))) (arm PWild () (EApp (EVar "Err") (EVar "LocalBinder"))))))))) (arm PWild () (EApp (EVar "Err") (EVar "HeadNotAName")))))
 (DTypeSig false "unboundRows" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileScopes") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "AbstainReason")) (TyApp (TyCon "List") (TyCon "IndexRow")))))))
 (DFunDef false "unboundRows" ((PVar "ix") (PVar "scopes") (PVar "name")) (EBlock (DoLet false false (PVar "wild") (EApp (EApp (EMethodRef "map") (EApp (EVar "joinWith") (ELit (LString ".")))) (EApp (EVar "wildImports") (EVar "scopes")))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "m")) (EApp (EVar "not") (EApp (EApp (EVar "indexKnowsModule") (EVar "ix")) (EVar "m"))))) (EVar "wild")) (EApp (EVar "Err") (EVar "NoRows")) (EApp (EVar "Ok") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EVar "rowsIn") (EVar "ix")) (EVar "m")) (EVar "NsValue")) (EVar "name")))) (EBinOp "::" (ELit (LString "core")) (EBinOp "::" (ELit (LString "runtime")) (EVar "wild")))))))))
 (DTypeSig false "rowsInFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyApp (TyCon "List") (TyCon "IndexRow")))))

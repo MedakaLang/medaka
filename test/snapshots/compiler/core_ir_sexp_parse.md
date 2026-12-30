@@ -27,6 +27,7 @@ import ir.extern_lower.{externFactIndex}
 -- CallDynamic.
 
 import frontend.ast.{
+  unplaced,
   noBinderId,
   BinderId(..),
   Lit(..),
@@ -91,12 +92,12 @@ sliceChars cs i0 end = go i0
       | i >= end = []
       | otherwise = charToStr (arrayGetUnsafe i cs) :: go (i + 1)
 
-isSpaceChar : Char -> Bool
-isSpaceChar ' ' = True
-isSpaceChar '\n' = True
-isSpaceChar '\t' = True
-isSpaceChar '\r' = True
-isSpaceChar _ = False
+isSexpBlank : Char -> Bool
+isSexpBlank ' ' = True
+isSexpBlank '\n' = True
+isSexpBlank '\t' = True
+isSexpBlank '\r' = True
+isSexpBlank _ = False
 
 tokFrom : Array Char -> Int -> List SToken
 tokFrom cs i
@@ -109,7 +110,7 @@ tokFrom cs i
       TClose :: tokFrom cs (i + 1)
     else if c == '"' then
       tokQuoted cs (i + 1) []
-    else if isSpaceChar c then
+    else if isSexpBlank c then
       tokFrom cs (i + 1)
     else
       tokWord cs i (i + 1)
@@ -125,7 +126,7 @@ tokWord cs start i0 = go i0
           TAtom (buildSlice cs start i) :: TOpen :: tokFrom cs (i + 1)
         else if c == ')' then
           TAtom (buildSlice cs start i) :: TClose :: tokFrom cs (i + 1)
-        else if isSpaceChar c then
+        else if isSexpBlank c then
           TAtom (buildSlice cs start i) :: tokFrom cs (i + 1)
         else
           go (i + 1)
@@ -291,15 +292,14 @@ toLit other = panic ("core_ir_sexp_parse: bad Lit: " ++ sexprToStr other)
 
 toRecPatField : SExp -> RecPatField
 toRecPatField (SList ((SAtom "rf") :: [f, SAtom "None"])) =
-  RecPatField (toStr f) (Loc "" 0 0 0 0) noBinderId None
+  RecPatField (toStr f) unplaced noBinderId None
 toRecPatField (SList ((SAtom "rf") :: [f, p])) =
-  RecPatField (toStr f) (Loc "" 0 0 0 0) noBinderId (Some (toPat p))
+  RecPatField (toStr f) unplaced noBinderId (Some (toPat p))
 toRecPatField other =
   panic ("core_ir_sexp_parse: bad RecPatField: " ++ sexprToStr other)
 
 toPat : SExp -> Pat
-toPat (SList ((SAtom "PVar") :: [n])) =
-  PVar (toStr n) (Loc "" 0 0 0 0) noBinderId
+toPat (SList ((SAtom "PVar") :: [n])) = PVar (toStr n) unplaced noBinderId
 toPat (SAtom "PWild") = PWild
 toPat (SList ((SAtom "PLit") :: [l])) = PLit (toLit l)
 toPat (SList ((SAtom "PCon") :: name :: args)) =
@@ -308,7 +308,7 @@ toPat (SList ((SAtom "PCons") :: [h, t])) = PCons (toPat h) (toPat t)
 toPat (SList ((SAtom "PTuple") :: ps)) = PTuple (map toPat ps)
 toPat (SList ((SAtom "PList") :: ps)) = PList (map toPat ps)
 toPat (SList ((SAtom "PAs") :: [n, p])) =
-  PAs (toStr n) (Loc "" 0 0 0 0) noBinderId (toPat p)
+  PAs (toStr n) unplaced noBinderId (toPat p)
 toPat (SList ((SAtom "PRng") :: [lo, hi, incl])) =
   PRng (toLit lo) (toLit hi) (toBool incl)
 toPat (SList ((SAtom "PRec") :: [name, SList fields, rest])) =
@@ -914,7 +914,7 @@ toManifestString other =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externFactIndex" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Addr" true) (mem "Route" true) (mem "Loc" true) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Addr" true) (mem "Route" true) (mem "Loc" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true) (mem "ExternProvenance" true))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
@@ -932,16 +932,16 @@ toManifestString other =
 (DFunDef false "buildSlice" ((PVar "cs") (PVar "i") (PVar "end")) (EApp (EVar "stringConcat") (EApp (EApp (EApp (EVar "sliceChars") (EVar "cs")) (EVar "i")) (EVar "end"))))
 (DTypeSig false "sliceChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "sliceChars" ((PVar "cs") (PVar "i0") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "charToStr") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
-(DTypeSig false "isSpaceChar" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isSpaceChar" ((PLit (LChar " "))) (EVar "True"))
-(DFunDef false "isSpaceChar" ((PLit (LChar "\n"))) (EVar "True"))
-(DFunDef false "isSpaceChar" ((PLit (LChar "\t"))) (EVar "True"))
-(DFunDef false "isSpaceChar" ((PLit (LChar "\r"))) (EVar "True"))
-(DFunDef false "isSpaceChar" (PWild) (EVar "False"))
+(DTypeSig false "isSexpBlank" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isSexpBlank" ((PLit (LChar " "))) (EVar "True"))
+(DFunDef false "isSexpBlank" ((PLit (LChar "\n"))) (EVar "True"))
+(DFunDef false "isSexpBlank" ((PLit (LChar "\t"))) (EVar "True"))
+(DFunDef false "isSexpBlank" ((PLit (LChar "\r"))) (EVar "True"))
+(DFunDef false "isSexpBlank" (PWild) (EVar "False"))
 (DTypeSig false "tokFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "SToken")))))
-(DFunDef false "tokFrom" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "::" (EVar "TOpen") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "::" (EVar "TClose") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EVar "tokQuoted") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit)) (EIf (EApp (EVar "isSpaceChar") (EVar "c")) (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "tokWord") (EVar "cs")) (EVar "i")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "tokFrom" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "::" (EVar "TOpen") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "::" (EVar "TClose") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EVar "tokQuoted") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit)) (EIf (EApp (EVar "isSexpBlank") (EVar "c")) (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "tokWord") (EVar "cs")) (EVar "i")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "tokWord" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "SToken"))))))
-(DFunDef false "tokWord" ((PVar "cs") (PVar "start") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EBinOp "::" (EVar "TOpen") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EBinOp "::" (EVar "TClose") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EIf (EApp (EVar "isSpaceChar") (EVar "c")) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "tokWord" ((PVar "cs") (PVar "start") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EBinOp "::" (EVar "TOpen") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EBinOp "::" (EVar "TClose") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EIf (EApp (EVar "isSexpBlank") (EVar "c")) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "tokQuoted" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "SToken"))))))
 (DFunDef false "tokQuoted" ((PVar "cs") (PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit (EApp (EVar "TAtom") (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "stringConcat") (EApp (EVar "reverseL") (EVar "acc")))) (ELit (LString "\""))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "::" (EApp (EVar "TAtom") (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "stringConcat") (EApp (EVar "reverseL") (EVar "acc")))) (ELit (LString "\"")))) (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EVar "arrayLength") (EVar "cs")))) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (DoExpr (EApp (EApp (EApp (EVar "tokQuoted") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "::" (EApp (EVar "escPair") (EVar "next")) (EVar "acc"))))) (EApp (EApp (EApp (EVar "tokQuoted") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EVar "acc"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "escPair" (TyFun (TyCon "Char") (TyCon "String")))
@@ -1004,18 +1004,18 @@ toManifestString other =
 (DFunDef false "toLit" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "LI64"))) (PList (PVar "hi") (PVar "lo"))))) (EApp (EApp (EVar "LI64") (EApp (EVar "toInt") (EVar "hi"))) (EApp (EVar "toInt") (EVar "lo"))))
 (DFunDef false "toLit" ((PVar "other")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "core_ir_sexp_parse: bad Lit: ")) (EApp (EVar "sexprToStr") (EVar "other")))))
 (DTypeSig false "toRecPatField" (TyFun (TyCon "SExp") (TyCon "RecPatField")))
-(DFunDef false "toRecPatField" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "rf"))) (PList (PVar "f") (PCon "SAtom" (PLit (LString "None"))))))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EApp (EVar "toStr") (EVar "f"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EVar "None")))
-(DFunDef false "toRecPatField" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "rf"))) (PList (PVar "f") (PVar "p"))))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EApp (EVar "toStr") (EVar "f"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EApp (EVar "Some") (EApp (EVar "toPat") (EVar "p")))))
+(DFunDef false "toRecPatField" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "rf"))) (PList (PVar "f") (PCon "SAtom" (PLit (LString "None"))))))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EApp (EVar "toStr") (EVar "f"))) (EVar "unplaced")) (EVar "noBinderId")) (EVar "None")))
+(DFunDef false "toRecPatField" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "rf"))) (PList (PVar "f") (PVar "p"))))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EApp (EVar "toStr") (EVar "f"))) (EVar "unplaced")) (EVar "noBinderId")) (EApp (EVar "Some") (EApp (EVar "toPat") (EVar "p")))))
 (DFunDef false "toRecPatField" ((PVar "other")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "core_ir_sexp_parse: bad RecPatField: ")) (EApp (EVar "sexprToStr") (EVar "other")))))
 (DTypeSig false "toPat" (TyFun (TyCon "SExp") (TyCon "Pat")))
-(DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PVar"))) (PList (PVar "n"))))) (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "toStr") (EVar "n"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))
+(DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PVar"))) (PList (PVar "n"))))) (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "toStr") (EVar "n"))) (EVar "unplaced")) (EVar "noBinderId")))
 (DFunDef false "toPat" ((PCon "SAtom" (PLit (LString "PWild")))) (EVar "PWild"))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PLit"))) (PList (PVar "l"))))) (EApp (EVar "PLit") (EApp (EVar "toLit") (EVar "l"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PCon"))) (PCons (PVar "name") (PVar "args"))))) (EApp (EApp (EApp (EVar "PCon") (EApp (EVar "toStr") (EVar "name"))) (EVar "OriginUnresolved")) (EApp (EApp (EVar "map") (EVar "toPat")) (EVar "args"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PCons"))) (PList (PVar "h") (PVar "t"))))) (EApp (EApp (EVar "PCons") (EApp (EVar "toPat") (EVar "h"))) (EApp (EVar "toPat") (EVar "t"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PTuple"))) (PVar "ps")))) (EApp (EVar "PTuple") (EApp (EApp (EVar "map") (EVar "toPat")) (EVar "ps"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PList"))) (PVar "ps")))) (EApp (EVar "PList") (EApp (EApp (EVar "map") (EVar "toPat")) (EVar "ps"))))
-(DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PAs"))) (PList (PVar "n") (PVar "p"))))) (EApp (EApp (EApp (EApp (EVar "PAs") (EApp (EVar "toStr") (EVar "n"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EApp (EVar "toPat") (EVar "p"))))
+(DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PAs"))) (PList (PVar "n") (PVar "p"))))) (EApp (EApp (EApp (EApp (EVar "PAs") (EApp (EVar "toStr") (EVar "n"))) (EVar "unplaced")) (EVar "noBinderId")) (EApp (EVar "toPat") (EVar "p"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PRng"))) (PList (PVar "lo") (PVar "hi") (PVar "incl"))))) (EApp (EApp (EApp (EVar "PRng") (EApp (EVar "toLit") (EVar "lo"))) (EApp (EVar "toLit") (EVar "hi"))) (EApp (EVar "toBool") (EVar "incl"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PRec"))) (PList (PVar "name") (PCon "SList" (PVar "fields")) (PVar "rest"))))) (EApp (EApp (EApp (EApp (EVar "PRec") (EApp (EVar "toStr") (EVar "name"))) (EVar "OriginUnresolved")) (EApp (EApp (EVar "map") (EVar "toRecPatField")) (EVar "fields"))) (EApp (EVar "toBool") (EVar "rest"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "POr"))) (PVar "ps")))) (EApp (EVar "POr") (EApp (EApp (EVar "map") (EVar "toPat")) (EVar "ps"))))
@@ -1240,7 +1240,7 @@ toManifestString other =
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externFactIndex" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Addr" true) (mem "Route" true) (mem "Loc" true) (mem "noDeclLoc" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Addr" true) (mem "Route" true) (mem "Loc" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true) (mem "ExternProvenance" true))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
@@ -1258,16 +1258,16 @@ toManifestString other =
 (DFunDef false "buildSlice" ((PVar "cs") (PVar "i") (PVar "end")) (EApp (EVar "stringConcat") (EApp (EApp (EApp (EVar "sliceChars") (EVar "cs")) (EVar "i")) (EVar "end"))))
 (DTypeSig false "sliceChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "sliceChars" ((PVar "cs") (PVar "i0") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "charToStr") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
-(DTypeSig false "isSpaceChar" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isSpaceChar" ((PLit (LChar " "))) (EVar "True"))
-(DFunDef false "isSpaceChar" ((PLit (LChar "\n"))) (EVar "True"))
-(DFunDef false "isSpaceChar" ((PLit (LChar "\t"))) (EVar "True"))
-(DFunDef false "isSpaceChar" ((PLit (LChar "\r"))) (EVar "True"))
-(DFunDef false "isSpaceChar" (PWild) (EVar "False"))
+(DTypeSig false "isSexpBlank" (TyFun (TyCon "Char") (TyCon "Bool")))
+(DFunDef false "isSexpBlank" ((PLit (LChar " "))) (EVar "True"))
+(DFunDef false "isSexpBlank" ((PLit (LChar "\n"))) (EVar "True"))
+(DFunDef false "isSexpBlank" ((PLit (LChar "\t"))) (EVar "True"))
+(DFunDef false "isSexpBlank" ((PLit (LChar "\r"))) (EVar "True"))
+(DFunDef false "isSexpBlank" (PWild) (EVar "False"))
 (DTypeSig false "tokFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "SToken")))))
-(DFunDef false "tokFrom" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "::" (EVar "TOpen") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "::" (EVar "TClose") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EVar "tokQuoted") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit)) (EIf (EApp (EVar "isSpaceChar") (EVar "c")) (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "tokWord") (EVar "cs")) (EVar "i")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "tokFrom" ((PVar "cs") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "::" (EVar "TOpen") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "::" (EVar "TClose") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EApp (EVar "tokQuoted") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EListLit)) (EIf (EApp (EVar "isSexpBlank") (EVar "c")) (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "tokWord") (EVar "cs")) (EVar "i")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "tokWord" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "SToken"))))))
-(DFunDef false "tokWord" ((PVar "cs") (PVar "start") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EBinOp "::" (EVar "TOpen") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EBinOp "::" (EVar "TClose") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EIf (EApp (EVar "isSpaceChar") (EVar "c")) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "tokWord" ((PVar "cs") (PVar "start") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "("))) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EBinOp "::" (EVar "TOpen") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EBinOp "::" (EVar "TClose") (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EIf (EApp (EVar "isSexpBlank") (EVar "c")) (EBinOp "::" (EApp (EVar "TAtom") (EApp (EApp (EApp (EVar "buildSlice") (EVar "cs")) (EVar "start")) (EVar "i"))) (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "tokQuoted" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "SToken"))))))
 (DFunDef false "tokQuoted" ((PVar "cs") (PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cs"))) (EListLit (EApp (EVar "TAtom") (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "stringConcat") (EApp (EVar "reverseL") (EVar "acc")))) (ELit (LString "\""))))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "::" (EApp (EVar "TAtom") (EBinOp "++" (EBinOp "++" (ELit (LString "\"")) (EApp (EVar "stringConcat") (EApp (EVar "reverseL") (EVar "acc")))) (ELit (LString "\"")))) (EApp (EApp (EVar "tokFrom") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EVar "arrayLength") (EVar "cs")))) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs"))) (DoExpr (EApp (EApp (EApp (EVar "tokQuoted") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "::" (EApp (EVar "escPair") (EVar "next")) (EVar "acc"))))) (EApp (EApp (EApp (EVar "tokQuoted") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EVar "charToStr") (EVar "c")) (EVar "acc"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "escPair" (TyFun (TyCon "Char") (TyCon "String")))
@@ -1330,18 +1330,18 @@ toManifestString other =
 (DFunDef false "toLit" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "LI64"))) (PList (PVar "hi") (PVar "lo"))))) (EApp (EApp (EVar "LI64") (EApp (EVar "toInt") (EVar "hi"))) (EApp (EVar "toInt") (EVar "lo"))))
 (DFunDef false "toLit" ((PVar "other")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "core_ir_sexp_parse: bad Lit: ")) (EApp (EVar "sexprToStr") (EVar "other")))))
 (DTypeSig false "toRecPatField" (TyFun (TyCon "SExp") (TyCon "RecPatField")))
-(DFunDef false "toRecPatField" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "rf"))) (PList (PVar "f") (PCon "SAtom" (PLit (LString "None"))))))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EApp (EVar "toStr") (EVar "f"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EVar "None")))
-(DFunDef false "toRecPatField" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "rf"))) (PList (PVar "f") (PVar "p"))))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EApp (EVar "toStr") (EVar "f"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EApp (EVar "Some") (EApp (EVar "toPat") (EVar "p")))))
+(DFunDef false "toRecPatField" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "rf"))) (PList (PVar "f") (PCon "SAtom" (PLit (LString "None"))))))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EApp (EVar "toStr") (EVar "f"))) (EVar "unplaced")) (EVar "noBinderId")) (EVar "None")))
+(DFunDef false "toRecPatField" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "rf"))) (PList (PVar "f") (PVar "p"))))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EApp (EVar "toStr") (EVar "f"))) (EVar "unplaced")) (EVar "noBinderId")) (EApp (EVar "Some") (EApp (EVar "toPat") (EVar "p")))))
 (DFunDef false "toRecPatField" ((PVar "other")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "core_ir_sexp_parse: bad RecPatField: ")) (EApp (EVar "sexprToStr") (EVar "other")))))
 (DTypeSig false "toPat" (TyFun (TyCon "SExp") (TyCon "Pat")))
-(DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PVar"))) (PList (PVar "n"))))) (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "toStr") (EVar "n"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))
+(DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PVar"))) (PList (PVar "n"))))) (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "toStr") (EVar "n"))) (EVar "unplaced")) (EVar "noBinderId")))
 (DFunDef false "toPat" ((PCon "SAtom" (PLit (LString "PWild")))) (EVar "PWild"))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PLit"))) (PList (PVar "l"))))) (EApp (EVar "PLit") (EApp (EVar "toLit") (EVar "l"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PCon"))) (PCons (PVar "name") (PVar "args"))))) (EApp (EApp (EApp (EVar "PCon") (EApp (EVar "toStr") (EVar "name"))) (EVar "OriginUnresolved")) (EApp (EApp (EMethodRef "map") (EVar "toPat")) (EVar "args"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PCons"))) (PList (PVar "h") (PVar "t"))))) (EApp (EApp (EVar "PCons") (EApp (EVar "toPat") (EVar "h"))) (EApp (EVar "toPat") (EVar "t"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PTuple"))) (PVar "ps")))) (EApp (EVar "PTuple") (EApp (EApp (EMethodRef "map") (EVar "toPat")) (EVar "ps"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PList"))) (PVar "ps")))) (EApp (EVar "PList") (EApp (EApp (EMethodRef "map") (EVar "toPat")) (EVar "ps"))))
-(DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PAs"))) (PList (PVar "n") (PVar "p"))))) (EApp (EApp (EApp (EApp (EVar "PAs") (EApp (EVar "toStr") (EVar "n"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EApp (EVar "toPat") (EVar "p"))))
+(DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PAs"))) (PList (PVar "n") (PVar "p"))))) (EApp (EApp (EApp (EApp (EVar "PAs") (EApp (EVar "toStr") (EVar "n"))) (EVar "unplaced")) (EVar "noBinderId")) (EApp (EVar "toPat") (EVar "p"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PRng"))) (PList (PVar "lo") (PVar "hi") (PVar "incl"))))) (EApp (EApp (EApp (EVar "PRng") (EApp (EVar "toLit") (EVar "lo"))) (EApp (EVar "toLit") (EVar "hi"))) (EApp (EVar "toBool") (EVar "incl"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "PRec"))) (PList (PVar "name") (PCon "SList" (PVar "fields")) (PVar "rest"))))) (EApp (EApp (EApp (EApp (EVar "PRec") (EApp (EVar "toStr") (EVar "name"))) (EVar "OriginUnresolved")) (EApp (EApp (EMethodRef "map") (EVar "toRecPatField")) (EVar "fields"))) (EApp (EVar "toBool") (EVar "rest"))))
 (DFunDef false "toPat" ((PCon "SList" (PCons (PCon "SAtom" (PLit (LString "POr"))) (PVar "ps")))) (EApp (EVar "POr") (EApp (EApp (EMethodRef "map") (EVar "toPat")) (EVar "ps"))))

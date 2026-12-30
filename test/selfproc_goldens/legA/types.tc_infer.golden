@@ -11,11 +11,11 @@ argumentInto : TcEnv -> Option Expr -> Mono -> Mono -> Unit
 argumentIntoOrd : Bool -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
 armIsUnguarded : List Guard -> Bool
 armUnreachable : Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> HeadRows -> Pat -> Bool
+armsOf : CheckedArms -> List Arm
 armsOracle : ModuleCtx -> List Arm -> Oracle
 baseName : Expr -> Option String
 beginsWithSpan : Option Loc -> Loc -> Bool
-binderMarker : String
-binderPlace : List Arm -> Option Loc
+binderPlace : Pat -> Option Loc
 binopOf : TcEnv -> EvId -> String -> Expr -> Expr -> Ref Route -> Mono -> Mono -> Mono
 binopSpanLoc : Expr -> Expr -> Option Loc
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
@@ -32,10 +32,10 @@ checkAnnotatedGoals : TcEnv -> (Ty, List (String, Mono), List PredicateSlot) -> 
 checkAnnotationRow : ModuleCtx -> Ty -> Unit
 checkBinderPat : TcEnv -> Mono -> Pat -> Unit
 checkBinderPats : TcEnv -> List Mono -> List Pat -> Unit
-checkDeferredMatches : ModuleCtx -> List (Mono, List Arm, Option Loc) -> Unit
+checkDeferredMatches : ModuleCtx -> List (Mono, CheckedArms, Option Loc) -> Unit
 checkFixedWidthLiterals : ModuleCtx -> List (Mono, Int, Option Loc) -> Unit
-checkMatchChecks : ModuleCtx -> Mono -> List Arm -> Unit
-checkMatchExhaustive : ModuleCtx -> Mono -> List Arm -> Unit
+checkMatchChecks : ModuleCtx -> Mono -> CheckedArms -> Unit
+checkMatchExhaustive : ModuleCtx -> Mono -> CheckedArms -> Unit
 checkMatchRedundant : ModuleCtx -> Mono -> List Arm -> Unit
 checkRedundantGo : ModuleCtx -> Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> HeadRows -> List Arm -> Unit
 checkStmtNotDiscarded : DynCtx -> List UObligation -> Mono -> Expr -> Unit
@@ -157,7 +157,6 @@ inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
 inferVariantUpdate : TcEnv -> String -> TyConOrigin -> Expr -> List FieldAssign -> Mono
 isApplied : Mono -> Bool
 isArrow : Mono -> Bool
-isBinderArms : List Arm -> Bool
 isDoBindMethod : String -> Bool
 isDoLoweredAndThenCallee : Expr -> Bool
 isDoLoweredAndThenCalleeExpr : Expr -> Bool
@@ -210,7 +209,7 @@ registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> List
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 returningAtSlots : Option Mono -> Mono -> Mono -> Mono
-scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
+scheduleMatchChecks : TcEnv -> Mono -> CheckedArms -> Option Loc -> Unit
 settleIndexDiscards : ModuleCtx -> Bool -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
 settledInBinding : ModuleCtx -> (Unit -> Unit) -> Unit -> Unit

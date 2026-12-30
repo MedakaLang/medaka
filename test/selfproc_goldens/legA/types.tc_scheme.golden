@@ -1,0 +1,40 @@
+clampPrefix : List CSlot -> Option CDeclaredPrefix -> CDeclaredPrefix
+declaredCrossModuleObls : ModuleCtx -> String -> Option (List VecObl)
+defaultSourcelessAuthorities : ModuleCtx -> Map Int Unit -> EffRow -> Mono -> Unit
+forceInstantiation : ModuleCtx -> String -> MethodTrackedInstantiation -> Mono
+freeAuthvars : ModuleCtx -> Mono -> List Int
+freshAuthSubstFor : ModuleCtx -> List Int -> List AuthResidual -> Mono -> EffRow -> List (Int, Authority)
+freshAuthSubstOpening : ModuleCtx -> List Int -> Mono -> (List (Int, Authority), List (Ref Authvar))
+freshAuthSubstOpeningIn : ModuleCtx -> List Int -> Map Int (Ref Authvar) -> (List (Int, Authority), List (Ref Authvar))
+freshEffSubst : ModuleCtx -> List Int -> List (Int, Ref Effvar)
+freshInferenceAuthvar : ModuleCtx -> Int -> Option (Ref Authvar) -> Ref Authvar
+freshRecordRows : ModuleCtx -> Mono -> List (Int, Ref Effvar)
+freshSubst : ModuleCtx -> List Int -> List (Int, Mono)
+generalizableAuthvars : ModuleCtx -> List (Ref Authvar) -> List Int
+generalize : ModuleCtx -> Mono -> Scheme
+generalizeBindingDeclared : DynCtx -> Map Int Unit -> List AuthResidual -> EffRow -> Mono -> Scheme
+instantiate : ModuleCtx -> Scheme -> Mono
+instantiateLegacyVarTracked : ModuleCtx -> String -> Int -> Scheme -> MethodTrackedInstantiation
+instantiateMethodTracked : ModuleCtx -> Scheme -> MethodTrackedInstantiation
+instantiateTracked : ModuleCtx -> Scheme -> (Mono, MethodInstantiationSubst)
+instantiateValueTracked : ModuleCtx -> String -> Scheme -> MethodTrackedInstantiation
+isPreludeDictName : GraphCtx -> String -> Bool
+lookupQualPayload : String -> String -> QualTable a -> Option a
+lookupSchemeObls : String -> Int -> List ((String, Int), List VecObl) -> Option (List VecObl)
+lookupSchemeOblsByName : String -> List ((String, Int), List VecObl) -> Option (List VecObl)
+predicateSlotArgs : List PredicateSlot -> List (List Mono)
+predicateSlotCSlot : PredicateSlot -> CSlot
+predicateSlotCSlots : List PredicateSlot -> List CSlot
+qualConstraintDecl : ModuleCtx -> String -> Option CDeclared
+qualConstraintKey : ModuleCtx -> String -> Option (String, String)
+qualDeclOf : GraphCtx -> String -> String -> List PredicateSlot -> CDeclared
+qualPredicateSlots : GraphCtx -> String -> String -> Option (List PredicateSlot)
+qualSchemeOblsFor : ModuleCtx -> String -> Option (List VecObl)
+quantifiesNothing : ModuleCtx -> Mono -> Bool
+quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
+recordSchemeCallObligations : ModuleCtx -> Int -> List VecObl -> MethodInstantiationSubst -> Unit
+rowFreeAuthvars : ModuleCtx -> EffRow -> List Int
+substVecOblArgs : GraphCtx -> VecObl -> MethodInstantiationSubst -> Option (List Mono)
+vecOblsOfSlotVecs : List (CSlot, List Mono) -> List VecObl
+xmodVecObl : CSlot -> List Mono -> VecObl
+zipSlotVecs : List CSlot -> List (List Mono) -> List (CSlot, List Mono)

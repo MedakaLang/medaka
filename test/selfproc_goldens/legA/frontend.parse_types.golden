@@ -1,0 +1,95 @@
+allNames : List EffParamTy -> List String -> Option (List String)
+annotConstraint : ParseContext -> Int -> Ty -> Int -> Token -> PR Ty
+annotConstraintEnd : Ty -> Int -> Token -> PR Ty
+annotTail : Expr -> ParserE <> Expr
+annotTy : ParserE <> Ty
+annotatedParamFail : PFail -> PFail
+annotatedParamMsg : String -> String
+authJoinTail : ParserE <> (List EffParamTy)
+authJoinTailFor : Token -> ParserE <> (List EffParamTy)
+authTermFor : Token -> Token -> ParserE <> EffParamTy
+authTermP : ParserE <> EffParamTy
+binderDomainP : Token -> Token -> ParserE <> (Option EffAtomTy)
+concatMapC : List Ty -> List Constraint
+constrainedTy : List Constraint -> Ty -> Ty
+constraintTail : Int -> Ty -> ParserE <> Ty
+effAtomP : ParserE <> EffAtomTy
+effHoleRetiredMsg : String
+effParamDispatch : Token -> Token -> ParserE <> EffParamTy
+effParamFor : Token -> ParserE <> EffParamTy
+effParamP : ParserE <> EffParamTy
+effSetLiteralP : ParserE <> EffParamTy
+effectBody : ParserE <> (List EffAtomTy, List String)
+effectBodyFor : Token -> ParserE <> (List EffAtomTy, List String)
+extractConstraints : Ty -> List Constraint
+followsNoAnnotation : Token -> Bool
+isContext : Ty -> Bool
+kindArrowRest : KindAnn -> Token -> ParserE <> KindAnn
+kindAtomEmit : KindAnn -> ParserE <> KindAnn
+kindAtomFor : Token -> ParserE <> KindAnn
+kindAtomP : ParserE <> KindAnn
+kindAuthorityP : ParserE <> KindAnn
+kindExpectedMsg : String
+kindP : ParserE <> KindAnn
+labelledLiteralFor : String -> Token -> ParserE <> EffParamTy
+labelledTermP : ParserE <> EffParamTy
+mkEffect : (List EffAtomTy, List String) -> Ty -> Ty
+mkRow : (List EffAtomTy, List String) -> Loc -> Ty
+namedArgNeedsArrowMsg : String
+namesOrAuthJoin : String -> List EffParamTy -> Option Loc -> Ty
+notContextMsg : String
+parseBareEffectAtom : ParserE <> Ty
+parseEffectTy : ParserE <> Ty
+parseTupleCtorTail : Int -> Int -> ParserE <> Ty
+parseTy : ParserE <> Ty
+parseTyApp : ParserE <> Ty
+parseTyAtom : ParserE <> Ty
+parseTyAtomRaw : ParserE <> Ty
+parseTyAuthJoin : Int -> ParserE <> Ty
+parseTyAuthLit : ParserE <> Ty
+parseTyAuthTop : ParserE <> Ty
+parseTyFun : ParserE <> Ty
+parseTyParen : ParserE <> Ty
+parseTyParenAt : Int -> Token -> Token -> ParserE <> Ty
+parseTyParenBody : Int -> Token -> ParserE <> Ty
+parseTyParenIdent : Token -> ParserE <> Ty
+parseTyParenTuple : ParserE <> Ty
+patternMarkFor : Token -> ParserE <> Bool
+patternMarkP : ParserE <> Bool
+pipeTail : ParserE <> (List String)
+pipeTailFor : Token -> ParserE <> (List String)
+productAxes : Bool -> ParserE <> (List (String, EffParamTy))
+productAxesMore : Bool -> ParserE <> (List (String, EffParamTy))
+productAxesMoreFor : Bool -> Token -> Token -> ParserE <> (List (String, EffParamTy))
+productAxis : Bool -> ParserE <> (String, EffParamTy)
+productAxisVal : Bool -> ParserE <> EffParamTy
+productAxisValFor : Bool -> Token -> ParserE <> EffParamTy
+productParamP : Bool -> ParserE <> EffParamTy
+qualJoinTail : ParserE <> (List EffParamTy)
+qualJoinTailFor : Token -> ParserE <> (List EffParamTy)
+qualTermFor : Token -> Token -> ParserE <> EffParamTy
+qualTermP : ParserE <> EffParamTy
+rowVariablesEnd : Token -> ParserE <> Unit
+sigTy : ParserE <> Ty
+sigTyLayout : Token -> ParserE <> Bool
+tupleCtorTailFor : Int -> Int -> Token -> ParserE <> Ty
+tupleCtorTyName : Int -> String
+tupleCtorTyOfArity : Option Loc -> Int -> ParserE <> Ty
+tyAfterApp : Ty -> ParserE <> Ty
+tyAppSpine : Ty -> Option (String, List Ty, Option Loc)
+tyAppSpineAcc : Ty -> List Ty -> Option (String, List Ty, Option Loc)
+tyApplyAll : Ty -> List Ty -> Ty
+tyArrowSkipLayout : Token -> ParserE <> Bool
+tyArrowTail : Ty -> ParserE <> Ty
+tyFor : Token -> ParserE <> Ty
+tyParamFor : Token -> ParserE <> (String, Option KindAnn)
+tyParamP : ParserE <> (String, Option KindAnn)
+tyParamsP : ParserE <> (List (String, Option KindAnn))
+tyQualDone : Ty -> ParserE <> Ty
+tyQualDoneFor : Ty -> Token -> ParserE <> Ty
+tyQualLabelled : Ty -> Token -> ParserE <> Ty
+tyQualTail : Ty -> ParserE <> Ty
+tyQualTailFor : Ty -> Token -> Token -> ParserE <> Ty
+tyTupleOrSingle : List Ty -> Ty
+tyVarFor : String -> Token -> Token -> ParserE <> Ty
+wrappedLineFollows : Token -> ParserE <> Unit

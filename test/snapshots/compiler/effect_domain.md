@@ -1,5 +1,5 @@
 # META
-source_lines=1309
+source_lines=1298
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -709,7 +709,6 @@ export
 setCardCap : Int
 setCardCap = 16
 
-export
 commonPrefixLen : String -> String -> Int -> Int
 commonPrefixLen a b i = commonPrefixChars (stringToChars a) (stringToChars b) i
 
@@ -728,7 +727,6 @@ export
 drender : Param -> String
 drender p = drenderN (canonParam p)
 
-export
 drenderN : Param -> String
 drenderN PUnit = ""
 drenderN (PPrefix None) = ""
@@ -743,17 +741,14 @@ drenderN (PProduct ax) = match renderProductLit ax
   "" => ""
   r => " " ++ r
 
-export
 quoteStr : String -> String
 quoteStr s = escStr s
 
 -- A Product's axes as written: a top axis is spelled by leaving it out.
-export
 renderProductLit : List (String, Param) -> String
 renderProductLit ax =
   joinWith " " (map renderAxis (filterList (a => not (isSubTop (snd a))) ax))
 
-export
 renderAxis : (String, Param) -> String
 renderAxis (name, p) = "\{name}=\{renderAxisVal p}"
 
@@ -763,7 +758,6 @@ renderAxisVal (PPrefix (Some s)) = quoteStr s
 renderAxisVal (PSet (Some xs)) = "{" ++ joinWith ", " (map quoteStr xs) ++ "}"
 renderAxisVal _ = ""
 
-export
 prefixConcrete : String -> String
 prefixConcrete s =
   let n = stringLength s
@@ -773,7 +767,6 @@ export
 dsub : Param -> Param -> Bool
 dsub p1 p2 = dsubN (canonParam p1) (canonParam p2)
 
-export
 dsubN : Param -> Param -> Bool
 dsubN PUnit PUnit = True
 dsubN _ (PPrefix None) = True
@@ -839,23 +832,19 @@ hasDotted s = anyList (startsWith ".") (splitOnChar '/' s)
 -- A pattern ends in `*` and admits every element it is a prefix of; any
 -- other element is exact and admits only itself: `"/etc/host"` does not
 -- admit `/etc/hostname`.
-export
 isPrefixPattern : String -> Bool
 isPrefixPattern s =
   let n = stringLength s
   n > 0 && stringSlice (n - 1) n s == "*"
 
-export
 axisSub : List (String, Param) -> (String, Param) -> Bool
 axisSub ax (name, bp) = dsubN (lookupAxisOrTop name ax bp) bp
 
-export
 lookupAxisOrTop : String -> List (String, Param) -> Param -> Param
 lookupAxisOrTop name ax bp = match lookupAxis name ax
   Some v => v
   None => subTopOf bp
 
-export
 subsetStr : List String -> List String -> Bool
 subsetStr [] _ = True
 subsetStr (x :: xs) b = if contains x b then subsetStr xs b else False
@@ -1527,13 +1516,13 @@ retagParam _ p = p
 (DFunDef false "isSubTop" (PWild) (EVar "False"))
 (DTypeSig true "setCardCap" (TyCon "Int"))
 (DFunDef false "setCardCap" () (ELit (LInt 16)))
-(DTypeSig true "commonPrefixLen" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DTypeSig false "commonPrefixLen" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "commonPrefixLen" ((PVar "a") (PVar "b") (PVar "i")) (EApp (EApp (EApp (EVar "commonPrefixChars") (EApp (EVar "stringToChars") (EVar "a"))) (EApp (EVar "stringToChars") (EVar "b"))) (EVar "i")))
 (DTypeSig false "commonPrefixChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "commonPrefixChars" ((PVar "xs") (PVar "ys") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "xs"))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "ys")))) (EVar "i") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "xs")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ys"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "i")))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "drender" (TyFun (TyCon "Param") (TyCon "String")))
 (DFunDef false "drender" ((PVar "p")) (EApp (EVar "drenderN") (EApp (EVar "canonParam") (EVar "p"))))
-(DTypeSig true "drenderN" (TyFun (TyCon "Param") (TyCon "String")))
+(DTypeSig false "drenderN" (TyFun (TyCon "Param") (TyCon "String")))
 (DFunDef false "drenderN" ((PCon "PUnit")) (ELit (LString "")))
 (DFunDef false "drenderN" ((PCon "PPrefix" (PCon "None"))) (ELit (LString "")))
 (DFunDef false "drenderN" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EBinOp "++" (ELit (LString " ")) (EApp (EVar "quoteStr") (EVar "s"))))
@@ -1544,21 +1533,21 @@ retagParam _ p = p
 (DFunDef false "drenderN" ((PCon "PSet" (PCon "None"))) (ELit (LString "")))
 (DFunDef false "drenderN" ((PCon "PSet" (PCon "Some" (PVar "xs")))) (EBinOp "++" (EBinOp "++" (ELit (LString " {")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "quoteStr")) (EVar "xs")))) (ELit (LString "}"))))
 (DFunDef false "drenderN" ((PCon "PProduct" (PVar "ax"))) (EMatch (EApp (EVar "renderProductLit") (EVar "ax")) (arm (PLit (LString "")) () (ELit (LString ""))) (arm (PVar "r") () (EBinOp "++" (ELit (LString " ")) (EVar "r")))))
-(DTypeSig true "quoteStr" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "quoteStr" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "quoteStr" ((PVar "s")) (EApp (EVar "escStr") (EVar "s")))
-(DTypeSig true "renderProductLit" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "String")))
+(DTypeSig false "renderProductLit" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "String")))
 (DFunDef false "renderProductLit" ((PVar "ax")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "renderAxis")) (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EApp (EVar "not") (EApp (EVar "isSubTop") (EApp (EVar "snd") (EVar "a")))))) (EVar "ax")))))
-(DTypeSig true "renderAxis" (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "String")))
+(DTypeSig false "renderAxis" (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "String")))
 (DFunDef false "renderAxis" ((PTuple (PVar "name") (PVar "p"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "renderAxisVal") (EVar "p")))) (ELit (LString ""))))
 (DTypeSig true "renderAxisVal" (TyFun (TyCon "Param") (TyCon "String")))
 (DFunDef false "renderAxisVal" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "quoteStr") (EVar "s")))
 (DFunDef false "renderAxisVal" ((PCon "PSet" (PCon "Some" (PVar "xs")))) (EBinOp "++" (EBinOp "++" (ELit (LString "{")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "quoteStr")) (EVar "xs")))) (ELit (LString "}"))))
 (DFunDef false "renderAxisVal" (PWild) (ELit (LString "")))
-(DTypeSig true "prefixConcrete" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "prefixConcrete" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "prefixConcrete" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "*")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
 (DTypeSig true "dsub" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
 (DFunDef false "dsub" ((PVar "p1") (PVar "p2")) (EApp (EApp (EVar "dsubN") (EApp (EVar "canonParam") (EVar "p1"))) (EApp (EVar "canonParam") (EVar "p2"))))
-(DTypeSig true "dsubN" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
+(DTypeSig false "dsubN" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
 (DFunDef false "dsubN" ((PCon "PUnit") (PCon "PUnit")) (EVar "True"))
 (DFunDef false "dsubN" (PWild (PCon "PPrefix" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EIf (EApp (EVar "isPrefixPattern") (EVar "b")) (EApp (EApp (EVar "startsWith") (EApp (EVar "prefixConcrete") (EVar "b"))) (EApp (EVar "prefixConcrete") (EVar "a"))) (EBinOp "==" (EVar "a") (EVar "b"))))
@@ -1585,13 +1574,13 @@ retagParam _ p = p
 (DFunDef false "absorbs" ((PVar "q") (PVar "p")) (EApp (EApp (EVar "dsubN") (EVar "p")) (EVar "q")))
 (DTypeSig false "hasDotted" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasDotted" ((PVar "s")) (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (ELit (LString ".")))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))))
-(DTypeSig true "isPrefixPattern" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isPrefixPattern" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isPrefixPattern" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "*")))))))
-(DTypeSig true "axisSub" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "Bool"))))
+(DTypeSig false "axisSub" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "Bool"))))
 (DFunDef false "axisSub" ((PVar "ax") (PTuple (PVar "name") (PVar "bp"))) (EApp (EApp (EVar "dsubN") (EApp (EApp (EApp (EVar "lookupAxisOrTop") (EVar "name")) (EVar "ax")) (EVar "bp"))) (EVar "bp")))
-(DTypeSig true "lookupAxisOrTop" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "Param") (TyCon "Param")))))
+(DTypeSig false "lookupAxisOrTop" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "Param") (TyCon "Param")))))
 (DFunDef false "lookupAxisOrTop" ((PVar "name") (PVar "ax") (PVar "bp")) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "ax")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EVar "subTopOf") (EVar "bp")))))
-(DTypeSig true "subsetStr" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
+(DTypeSig false "subsetStr" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "subsetStr" ((PList) PWild) (EVar "True"))
 (DFunDef false "subsetStr" ((PCons (PVar "x") (PVar "xs")) (PVar "b")) (EIf (EApp (EApp (EVar "contains") (EVar "x")) (EVar "b")) (EApp (EApp (EVar "subsetStr") (EVar "xs")) (EVar "b")) (EVar "False")))
 (DData Private "PathKey" () ((variant "KAll" (ConPos)) (variant "KExact" (ConPos (TyCon "Root") (TyApp (TyCon "List") (TyCon "String")))) (variant "KPattern" (ConPos (TyCon "Root") (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (variant "KPopped" (ConPos (TyCon "PathKey")))) ())
@@ -1944,13 +1933,13 @@ retagParam _ p = p
 (DFunDef false "isSubTop" (PWild) (EVar "False"))
 (DTypeSig true "setCardCap" (TyCon "Int"))
 (DFunDef false "setCardCap" () (ELit (LInt 16)))
-(DTypeSig true "commonPrefixLen" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
+(DTypeSig false "commonPrefixLen" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "commonPrefixLen" ((PVar "a") (PVar "b") (PVar "i")) (EApp (EApp (EApp (EVar "commonPrefixChars") (EApp (EVar "stringToChars") (EVar "a"))) (EApp (EVar "stringToChars") (EVar "b"))) (EVar "i")))
 (DTypeSig false "commonPrefixChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "commonPrefixChars" ((PVar "xs") (PVar "ys") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "xs"))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "ys")))) (EVar "i") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "xs")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ys"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "i")))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "drender" (TyFun (TyCon "Param") (TyCon "String")))
 (DFunDef false "drender" ((PVar "p")) (EApp (EVar "drenderN") (EApp (EVar "canonParam") (EVar "p"))))
-(DTypeSig true "drenderN" (TyFun (TyCon "Param") (TyCon "String")))
+(DTypeSig false "drenderN" (TyFun (TyCon "Param") (TyCon "String")))
 (DFunDef false "drenderN" ((PCon "PUnit")) (ELit (LString "")))
 (DFunDef false "drenderN" ((PCon "PPrefix" (PCon "None"))) (ELit (LString "")))
 (DFunDef false "drenderN" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EBinOp "++" (ELit (LString " ")) (EApp (EVar "quoteStr") (EVar "s"))))
@@ -1961,21 +1950,21 @@ retagParam _ p = p
 (DFunDef false "drenderN" ((PCon "PSet" (PCon "None"))) (ELit (LString "")))
 (DFunDef false "drenderN" ((PCon "PSet" (PCon "Some" (PVar "xs")))) (EBinOp "++" (EBinOp "++" (ELit (LString " {")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "quoteStr")) (EVar "xs")))) (ELit (LString "}"))))
 (DFunDef false "drenderN" ((PCon "PProduct" (PVar "ax"))) (EMatch (EApp (EVar "renderProductLit") (EVar "ax")) (arm (PLit (LString "")) () (ELit (LString ""))) (arm (PVar "r") () (EBinOp "++" (ELit (LString " ")) (EVar "r")))))
-(DTypeSig true "quoteStr" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "quoteStr" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "quoteStr" ((PVar "s")) (EApp (EVar "escStr") (EVar "s")))
-(DTypeSig true "renderProductLit" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "String")))
+(DTypeSig false "renderProductLit" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "String")))
 (DFunDef false "renderProductLit" ((PVar "ax")) (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "renderAxis")) (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EApp (EVar "not") (EApp (EVar "isSubTop") (EApp (EVar "snd") (EVar "a")))))) (EVar "ax")))))
-(DTypeSig true "renderAxis" (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "String")))
+(DTypeSig false "renderAxis" (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "String")))
 (DFunDef false "renderAxis" ((PTuple (PVar "name") (PVar "p"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "renderAxisVal") (EVar "p")))) (ELit (LString ""))))
 (DTypeSig true "renderAxisVal" (TyFun (TyCon "Param") (TyCon "String")))
 (DFunDef false "renderAxisVal" ((PCon "PPrefix" (PCon "Some" (PVar "s")))) (EApp (EVar "quoteStr") (EVar "s")))
 (DFunDef false "renderAxisVal" ((PCon "PSet" (PCon "Some" (PVar "xs")))) (EBinOp "++" (EBinOp "++" (ELit (LString "{")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "quoteStr")) (EVar "xs")))) (ELit (LString "}"))))
 (DFunDef false "renderAxisVal" (PWild) (ELit (LString "")))
-(DTypeSig true "prefixConcrete" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "prefixConcrete" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "prefixConcrete" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "*")))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s")) (EVar "s")))))
 (DTypeSig true "dsub" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
 (DFunDef false "dsub" ((PVar "p1") (PVar "p2")) (EApp (EApp (EVar "dsubN") (EApp (EVar "canonParam") (EVar "p1"))) (EApp (EVar "canonParam") (EVar "p2"))))
-(DTypeSig true "dsubN" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
+(DTypeSig false "dsubN" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Bool"))))
 (DFunDef false "dsubN" ((PCon "PUnit") (PCon "PUnit")) (EVar "True"))
 (DFunDef false "dsubN" (PWild (PCon "PPrefix" (PCon "None"))) (EVar "True"))
 (DFunDef false "dsubN" ((PCon "PPrefix" (PCon "Some" (PVar "a"))) (PCon "PPrefix" (PCon "Some" (PVar "b")))) (EIf (EApp (EVar "isPrefixPattern") (EVar "b")) (EApp (EApp (EVar "startsWith") (EApp (EVar "prefixConcrete") (EVar "b"))) (EApp (EVar "prefixConcrete") (EVar "a"))) (EBinOp "==" (EVar "a") (EVar "b"))))
@@ -2002,13 +1991,13 @@ retagParam _ p = p
 (DFunDef false "absorbs" ((PVar "q") (PVar "p")) (EApp (EApp (EVar "dsubN") (EVar "p")) (EVar "q")))
 (DTypeSig false "hasDotted" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasDotted" ((PVar "s")) (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (ELit (LString ".")))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))))
-(DTypeSig true "isPrefixPattern" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isPrefixPattern" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isPrefixPattern" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "*")))))))
-(DTypeSig true "axisSub" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "Bool"))))
+(DTypeSig false "axisSub" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "Bool"))))
 (DFunDef false "axisSub" ((PVar "ax") (PTuple (PVar "name") (PVar "bp"))) (EApp (EApp (EVar "dsubN") (EApp (EApp (EApp (EVar "lookupAxisOrTop") (EVar "name")) (EVar "ax")) (EVar "bp"))) (EVar "bp")))
-(DTypeSig true "lookupAxisOrTop" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "Param") (TyCon "Param")))))
+(DTypeSig false "lookupAxisOrTop" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "Param") (TyCon "Param")))))
 (DFunDef false "lookupAxisOrTop" ((PVar "name") (PVar "ax") (PVar "bp")) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "ax")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EVar "subTopOf") (EVar "bp")))))
-(DTypeSig true "subsetStr" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
+(DTypeSig false "subsetStr" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "subsetStr" ((PList) PWild) (EVar "True"))
 (DFunDef false "subsetStr" ((PCons (PVar "x") (PVar "xs")) (PVar "b")) (EIf (EApp (EApp (EVar "contains") (EVar "x")) (EVar "b")) (EApp (EApp (EVar "subsetStr") (EVar "xs")) (EVar "b")) (EVar "False")))
 (DData Private "PathKey" () ((variant "KAll" (ConPos)) (variant "KExact" (ConPos (TyCon "Root") (TyApp (TyCon "List") (TyCon "String")))) (variant "KPattern" (ConPos (TyCon "Root") (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (variant "KPopped" (ConPos (TyCon "PathKey")))) ())

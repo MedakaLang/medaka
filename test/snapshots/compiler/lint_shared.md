@@ -1,5 +1,5 @@
 # META
-source_lines=1464
+source_lines=1488
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -20,7 +20,7 @@ import support.util.{
   contains, filterList, splitOnChar, joinWith, startsWith, listLen, anyList,
   joinNl, dedupBy, insertNames
 }
-import list.{drop, last, reverse, findMap, partition, take}
+import list.{drop, last, reverse, findMap, partition, take, zip}
 import array.{get as arrayGet}
 import string.{words, unwords, trim, trimLeft, lines}
 import support.path.{stripMdk}
@@ -60,6 +60,22 @@ ruleNameStdlibReimpl = "rule-stdlib-reimpl"
 export
 ruleNameDuplicateBody : String
 ruleNameDuplicateBody = "rule-duplicate-body"
+
+export
+ruleNameRenamedTwin : String
+ruleNameRenamedTwin = "rule-renamed-twin"
+
+export
+ruleNameListRecursion : String
+ruleNameListRecursion = "rule-list-recursion"
+
+export
+ruleNameTupleResult : String
+ruleNameTupleResult = "rule-tuple-result"
+
+export
+ruleNameAdjacentBools : String
+ruleNameAdjacentBools = "rule-adjacent-bools"
 
 export
 ruleNameBindThenDestructure : String
@@ -291,12 +307,6 @@ stdlibModuleGo (seg :: rest) found =
     stdlibModuleGo rest found
 
 export
-zipDeclPos : List Decl -> List DeclPos -> List (Decl, DeclPos)
-zipDeclPos [] _ = []
-zipDeclPos _ [] = []
-zipDeclPos (d :: ds) (p :: ps) = (d, p) :: zipDeclPos ds ps
-
-export
 collectDirectives : List Comment -> List Directive
 collectDirectives cmts = flatMap (c => dirToList (parseDirective c)) cmts
 
@@ -310,8 +320,7 @@ declPosSpan p = (declPosLine p, declPosEndLine p)
 -- the clause's attributes: the two lines of a declaration's header.
 export
 signatureHeads : List Decl -> Positions -> List (Int, Int)
-signatureHeads prog pos =
-  headsOf (zipDeclPos (map bareDecl prog) (positionsDecls pos))
+signatureHeads prog pos = headsOf (zip (map bareDecl prog) (positionsDecls pos))
 
 headsOf : List (Decl, DeclPos) -> List (Int, Int)
 headsOf ((DTypeSig _ n _ _, p) :: rest@((DFunDef _ m _ _ (Loc _ l _ _ _) _, _) :: _)) =
@@ -463,7 +472,7 @@ nonEmptyStr n = n /= ""
 -- the non-ASCII spaces) — inputs here are
 -- lint-directive comment bodies, where a stray VT/FF is plausible source
 -- text and swapping to `trim` would silently change what counts as a
--- directive boundary. Kept intentionally; see #2349.
+-- directive boundary.
 export
 trimWs : String -> String
 -- lint-disable-next-line rule-stdlib-reimpl
@@ -621,7 +630,7 @@ export
 ctorIsSingle : Oracle -> String -> Bool
 ctorIsSingle orc c = match oGetCtorSiblings orc c
   -- the constructor's OWN declaration's set, not a round trip through its
-  -- type's spelling, which two same-named types share (#3465)
+  -- type's spelling, which two same-named types share
   Some ctors => listLen ctors == 1
   None => False
 
@@ -662,7 +671,6 @@ topDefNameL (DAttrib _ d, loc) = topDefNameL (d, loc)
 topDefNameL _ = []
 
 -- keep the first (name, loc) per distinct name, preserving order
--- (#242: order-preserving dedup on the name key → shared support.util.dedupBy)
 export
 dedupeNamesLoc : List (String, Option Loc) -> List (String, Option Loc)
 dedupeNamesLoc xs = dedupBy fst xs
@@ -717,9 +725,7 @@ memberLocalIfOrigin stdName (UseMember origin _ _ alias) =
 
 export
 lastSegOf : List String -> String
-lastSegOf [] = ""
-lastSegOf [x] = x
-lastSegOf (_ :: rest) = lastSegOf rest
+lastSegOf segments = optionOr "" (last segments)
 
 -- an `EVar x` leaf (under any ELoc wrapper)
 export
@@ -735,6 +741,14 @@ mentionsVar : String -> Expr -> Bool
 mentionsVar x e = match unwrapLoc e
   EVar w => w == x
   e2 => anyList (mentionsVar x) (childExprs e2)
+
+-- How often `x` occurs in `e`.  A nested binder of the same name only makes this
+-- count more.
+export
+countVar : String -> Expr -> Int
+countVar x e = match unwrapLoc e
+  EVar w => if w == x then 1 else 0
+  e2 => sum (map (countVar x) (childExprs e2))
 
 implMethodsBodyKey : List ImplMethod -> String
 implMethodsBodyKey ms = joinNl (map implMethodBodySexp ms)
@@ -796,7 +810,7 @@ detApply det e = optionOr e (det e)
 -- any node of any body the dispatch walk reaches (clause, impl method, interface
 -- default, test, prop, let-group binding), skipping bodies whose owner name the
 -- exclusion predicate rejects.  `mkFinding loc rewritten` builds the rule's
--- message from the rewritten node; `loc` is the hit's own location (#649), the
+-- message from the rewritten node; `loc` is the hit's own location, the
 -- nearest `ELoc` enclosing it, else the declaration's.
 export
 exprRuleVisitors : (String -> Bool) ->
@@ -866,7 +880,7 @@ declBodyFix tests excl rw d0 = go d0
       if implMethodsBodyKey methods2 == implMethodsBodyKey methods then
         None
       else
-        -- #1110: record UPDATE — re-synthesising would reset the acquired identity.
+        -- An update, since a declaration built anew would lose its identity.
         Some [DImpl { d | methods = methods2 }]
     go (DTest pub name loc body)
       | tests = bodyFix (DTest pub name loc) rw body
@@ -930,11 +944,7 @@ declBodyHeads pick (DeclBody _ body) = collectHeads pick body
 -- `e` is a logical negation `not X`; return the negated operand `X`.  `not` parses
 -- to `EApp (EVar "not") X`.
 --
--- The `EUnOp "!"` arm is GONE (#1739 half A) and must not come back: `!x` is now
--- Ref-DEREFERENCE, so reading it as a negation would make every rule below rewrite a
--- cell read into boolean logic — `!r` would "simplify" to something that no longer
--- reads the Ref at all.  That is a silent-wrongness rewrite, and `--fix` would apply
--- it unprompted.  `not` is the sole boolean negation.
+-- `!x` is no negation: it reads a `Ref`.
 export
 notArgOf : Expr -> Option Expr
 notArgOf (EApp hd x) = if isEVarNamed "not" hd then Some x else None
@@ -1060,6 +1070,20 @@ replaceNodeFix applicability message ctx e rewritten =
 export
 isCtorName : String -> Bool
 isCtorName n = spellingNs n == NsCtor
+
+-- A constructor or a module qualifier standing alone.
+export
+isCtorRef : Expr -> Bool
+isCtorRef e = match unwrapLoc e
+  EVar n => isCtorName n
+  _ => False
+
+-- `C x => x`: the arm hands the payload of `C` back.
+export
+isIdentityArm : String -> Pat -> Expr -> Bool
+isIdentityArm ctor (PCon c _ [PVar x _ _]) body =
+  c == ctor && isEVarNamed x body
+isIdentityArm _ _ _ = False
 
 -- Whether `e` can be passed where a lazily evaluated arm stood without changing
 -- when it is evaluated or whether it is: a literal, a constructor, or a name
@@ -1472,7 +1496,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false) (mem "lines" false))))
 (DUse false (UseGroup ("support" "path") ((mem "stripMdk" false))))
@@ -1496,6 +1520,14 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameStdlibReimpl" () (ELit (LString "rule-stdlib-reimpl")))
 (DTypeSig true "ruleNameDuplicateBody" (TyCon "String"))
 (DFunDef false "ruleNameDuplicateBody" () (ELit (LString "rule-duplicate-body")))
+(DTypeSig true "ruleNameRenamedTwin" (TyCon "String"))
+(DFunDef false "ruleNameRenamedTwin" () (ELit (LString "rule-renamed-twin")))
+(DTypeSig true "ruleNameListRecursion" (TyCon "String"))
+(DFunDef false "ruleNameListRecursion" () (ELit (LString "rule-list-recursion")))
+(DTypeSig true "ruleNameTupleResult" (TyCon "String"))
+(DFunDef false "ruleNameTupleResult" () (ELit (LString "rule-tuple-result")))
+(DTypeSig true "ruleNameAdjacentBools" (TyCon "String"))
+(DFunDef false "ruleNameAdjacentBools" () (ELit (LString "rule-adjacent-bools")))
 (DTypeSig true "ruleNameBindThenDestructure" (TyCon "String"))
 (DFunDef false "ruleNameBindThenDestructure" () (ELit (LString "rule-bind-then-destructure")))
 (DTypeSig true "ruleNameLambdaSection" (TyCon "String"))
@@ -1591,16 +1623,12 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig false "stdlibModuleGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdlibModuleGo" ((PList) (PVar "found")) (EVar "found"))
 (DFunDef false "stdlibModuleGo" ((PCons (PVar "seg") (PVar "rest")) (PVar "found")) (EIf (EBinOp "==" (EVar "seg") (ELit (LString "stdlib"))) (EApp (EApp (EVar "stdlibModuleGo") (EVar "rest")) (EApp (EVar "Some") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "rest")))) (EApp (EApp (EVar "stdlibModuleGo") (EVar "rest")) (EVar "found"))))
-(DTypeSig true "zipDeclPos" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "DeclPos")) (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))))))
-(DFunDef false "zipDeclPos" ((PList) PWild) (EListLit))
-(DFunDef false "zipDeclPos" (PWild (PList)) (EListLit))
-(DFunDef false "zipDeclPos" ((PCons (PVar "d") (PVar "ds")) (PCons (PVar "p") (PVar "ps"))) (EBinOp "::" (ETuple (EVar "d") (EVar "p")) (EApp (EApp (EVar "zipDeclPos") (EVar "ds")) (EVar "ps"))))
 (DTypeSig true "collectDirectives" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "Directive"))))
 (DFunDef false "collectDirectives" ((PVar "cmts")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EVar "dirToList") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "cmts")))
 (DTypeSig true "declPosSpan" (TyFun (TyCon "DeclPos") (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "declPosSpan" ((PVar "p")) (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EApp (EVar "declPosEndLine") (EVar "p"))))
 (DTypeSig true "signatureHeads" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "signatureHeads" ((PVar "prog") (PVar "pos")) (EApp (EVar "headsOf") (EApp (EApp (EVar "zipDeclPos") (EApp (EApp (EVar "map") (EVar "bareDecl")) (EVar "prog"))) (EApp (EVar "positionsDecls") (EVar "pos")))))
+(DFunDef false "signatureHeads" ((PVar "prog") (PVar "pos")) (EApp (EVar "headsOf") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (EVar "bareDecl")) (EVar "prog"))) (EApp (EVar "positionsDecls") (EVar "pos")))))
 (DTypeSig false "headsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "headsOf" ((PCons (PTuple (PCon "DTypeSig" PWild (PVar "n") PWild PWild) (PVar "p")) (PAs "rest" (PCons (PTuple (PCon "DFunDef" PWild (PVar "m") PWild PWild (PCon "Loc" PWild (PVar "l") PWild PWild PWild) PWild) PWild) PWild)))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "::" (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EVar "l")) (EApp (EVar "headsOf") (EVar "rest"))) (EApp (EVar "headsOf") (EVar "rest"))))
 (DFunDef false "headsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "headsOf") (EVar "rest")))
@@ -1738,13 +1766,13 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig true "memberLocalIfOrigin" (TyFun (TyCon "String") (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "memberLocalIfOrigin" ((PVar "stdName") (PCon "UseMember" (PVar "origin") PWild PWild (PVar "alias"))) (EIf (EBinOp "==" (EVar "origin") (EVar "stdName")) (EApp (EVar "Some") (EApp (EApp (EVar "optionOr") (EVar "origin")) (EVar "alias"))) (EVar "None")))
 (DTypeSig true "lastSegOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "lastSegOf" ((PList)) (ELit (LString "")))
-(DFunDef false "lastSegOf" ((PList (PVar "x"))) (EVar "x"))
-(DFunDef false "lastSegOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastSegOf") (EVar "rest")))
+(DFunDef false "lastSegOf" ((PVar "segments")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "segments"))))
 (DTypeSig true "isEVarNamed" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isEVarNamed" ((PVar "x") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "w")) () (EBinOp "==" (EVar "w") (EVar "x"))) (arm PWild () (EVar "False"))))
 (DTypeSig true "mentionsVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "mentionsVar" ((PVar "x") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "w")) () (EBinOp "==" (EVar "w") (EVar "x"))) (arm (PVar "e2") () (EApp (EApp (EVar "anyList") (EApp (EVar "mentionsVar") (EVar "x"))) (EApp (EVar "childExprs") (EVar "e2"))))))
+(DTypeSig true "countVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Int"))))
+(DFunDef false "countVar" ((PVar "x") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "w")) () (EIf (EBinOp "==" (EVar "w") (EVar "x")) (ELit (LInt 1)) (ELit (LInt 0)))) (arm (PVar "e2") () (EApp (EVar "sum") (EApp (EApp (EVar "map") (EApp (EVar "countVar") (EVar "x"))) (EApp (EVar "childExprs") (EVar "e2")))))))
 (DTypeSig false "implMethodsBodyKey" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyCon "String")))
 (DFunDef false "implMethodsBodyKey" ((PVar "ms")) (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "implMethodBodySexp")) (EVar "ms"))))
 (DTypeSig false "implMethodBodySexp" (TyFun (TyCon "ImplMethod") (TyCon "String")))
@@ -1819,6 +1847,11 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "replaceNodeFix" ((PVar "applicability") (PVar "message") (PVar "ctx") (PVar "e") (PVar "rewritten")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "replaceFix") (EVar "applicability")) (EVar "message")) (EApp (EApp (EVar "nodeSpan") (EVar "ctx")) (EVar "e"))) (EApp (EVar "bindingOf") (EVar "rewritten"))) (EVar "ctx")) (EApp (EVar "exprToString") (EVar "rewritten"))))
 (DTypeSig true "isCtorName" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isCtorName" ((PVar "n")) (EBinOp "==" (EApp (EVar "spellingNs") (EVar "n")) (EVar "NsCtor")))
+(DTypeSig true "isCtorRef" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isCtorRef" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EApp (EVar "isCtorName") (EVar "n"))) (arm PWild () (EVar "False"))))
+(DTypeSig true "isIdentityArm" (TyFun (TyCon "String") (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Bool")))))
+(DFunDef false "isIdentityArm" ((PVar "ctor") (PCon "PCon" (PVar "c") PWild (PList (PCon "PVar" (PVar "x") PWild PWild))) (PVar "body")) (EBinOp "&&" (EBinOp "==" (EVar "c") (EVar "ctor")) (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "body"))))
+(DFunDef false "isIdentityArm" (PWild PWild PWild) (EVar "False"))
 (DTypeSig true "movableDefault" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "movableDefault" ((PVar "facts") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "n")) (EApp (EApp (EVar "strictLocal") (EVar "facts")) (EVar "e")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "strictLocal" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyCon "Bool"))))
@@ -1945,7 +1978,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "spellingNs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false) (mem "splitOnChar" false) (mem "joinWith" false) (mem "startsWith" false) (mem "listLen" false) (mem "anyList" false) (mem "joinNl" false) (mem "dedupBy" false) (mem "insertNames" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "reverse" false) (mem "findMap" false) (mem "partition" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("string") ((mem "words" false) (mem "unwords" false) (mem "trim" false) (mem "trimLeft" false) (mem "lines" false))))
 (DUse false (UseGroup ("support" "path") ((mem "stripMdk" false))))
@@ -1969,6 +2002,14 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameStdlibReimpl" () (ELit (LString "rule-stdlib-reimpl")))
 (DTypeSig true "ruleNameDuplicateBody" (TyCon "String"))
 (DFunDef false "ruleNameDuplicateBody" () (ELit (LString "rule-duplicate-body")))
+(DTypeSig true "ruleNameRenamedTwin" (TyCon "String"))
+(DFunDef false "ruleNameRenamedTwin" () (ELit (LString "rule-renamed-twin")))
+(DTypeSig true "ruleNameListRecursion" (TyCon "String"))
+(DFunDef false "ruleNameListRecursion" () (ELit (LString "rule-list-recursion")))
+(DTypeSig true "ruleNameTupleResult" (TyCon "String"))
+(DFunDef false "ruleNameTupleResult" () (ELit (LString "rule-tuple-result")))
+(DTypeSig true "ruleNameAdjacentBools" (TyCon "String"))
+(DFunDef false "ruleNameAdjacentBools" () (ELit (LString "rule-adjacent-bools")))
 (DTypeSig true "ruleNameBindThenDestructure" (TyCon "String"))
 (DFunDef false "ruleNameBindThenDestructure" () (ELit (LString "rule-bind-then-destructure")))
 (DTypeSig true "ruleNameLambdaSection" (TyCon "String"))
@@ -2064,16 +2105,12 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig false "stdlibModuleGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdlibModuleGo" ((PList) (PVar "found")) (EVar "found"))
 (DFunDef false "stdlibModuleGo" ((PCons (PVar "seg") (PVar "rest")) (PVar "found")) (EIf (EBinOp "==" (EVar "seg") (ELit (LString "stdlib"))) (EApp (EApp (EVar "stdlibModuleGo") (EVar "rest")) (EApp (EVar "Some") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EVar "rest")))) (EApp (EApp (EVar "stdlibModuleGo") (EVar "rest")) (EVar "found"))))
-(DTypeSig true "zipDeclPos" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "DeclPos")) (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))))))
-(DFunDef false "zipDeclPos" ((PList) PWild) (EListLit))
-(DFunDef false "zipDeclPos" (PWild (PList)) (EListLit))
-(DFunDef false "zipDeclPos" ((PCons (PVar "d") (PVar "ds")) (PCons (PVar "p") (PVar "ps"))) (EBinOp "::" (ETuple (EVar "d") (EVar "p")) (EApp (EApp (EVar "zipDeclPos") (EVar "ds")) (EVar "ps"))))
 (DTypeSig true "collectDirectives" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "Directive"))))
 (DFunDef false "collectDirectives" ((PVar "cmts")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EVar "dirToList") (EApp (EVar "parseDirective") (EVar "c"))))) (EVar "cmts")))
 (DTypeSig true "declPosSpan" (TyFun (TyCon "DeclPos") (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "declPosSpan" ((PVar "p")) (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EApp (EVar "declPosEndLine") (EVar "p"))))
 (DTypeSig true "signatureHeads" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Positions") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "signatureHeads" ((PVar "prog") (PVar "pos")) (EApp (EVar "headsOf") (EApp (EApp (EVar "zipDeclPos") (EApp (EApp (EMethodRef "map") (EVar "bareDecl")) (EVar "prog"))) (EApp (EVar "positionsDecls") (EVar "pos")))))
+(DFunDef false "signatureHeads" ((PVar "prog") (PVar "pos")) (EApp (EVar "headsOf") (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (EVar "bareDecl")) (EVar "prog"))) (EApp (EVar "positionsDecls") (EVar "pos")))))
 (DTypeSig false "headsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "DeclPos"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "headsOf" ((PCons (PTuple (PCon "DTypeSig" PWild (PVar "n") PWild PWild) (PVar "p")) (PAs "rest" (PCons (PTuple (PCon "DFunDef" PWild (PVar "m") PWild PWild (PCon "Loc" PWild (PVar "l") PWild PWild PWild) PWild) PWild) PWild)))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "::" (ETuple (EApp (EVar "declPosLine") (EVar "p")) (EVar "l")) (EApp (EVar "headsOf") (EVar "rest"))) (EApp (EVar "headsOf") (EVar "rest"))))
 (DFunDef false "headsOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "headsOf") (EVar "rest")))
@@ -2211,13 +2248,13 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DTypeSig true "memberLocalIfOrigin" (TyFun (TyCon "String") (TyFun (TyCon "UseMember") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "memberLocalIfOrigin" ((PVar "stdName") (PCon "UseMember" (PVar "origin") PWild PWild (PVar "alias"))) (EIf (EBinOp "==" (EVar "origin") (EVar "stdName")) (EApp (EVar "Some") (EApp (EApp (EVar "optionOr") (EVar "origin")) (EVar "alias"))) (EVar "None")))
 (DTypeSig true "lastSegOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "lastSegOf" ((PList)) (ELit (LString "")))
-(DFunDef false "lastSegOf" ((PList (PVar "x"))) (EVar "x"))
-(DFunDef false "lastSegOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastSegOf") (EVar "rest")))
+(DFunDef false "lastSegOf" ((PVar "segments")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "segments"))))
 (DTypeSig true "isEVarNamed" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isEVarNamed" ((PVar "x") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "w")) () (EBinOp "==" (EVar "w") (EVar "x"))) (arm PWild () (EVar "False"))))
 (DTypeSig true "mentionsVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "mentionsVar" ((PVar "x") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "w")) () (EBinOp "==" (EVar "w") (EVar "x"))) (arm (PVar "e2") () (EApp (EApp (EVar "anyList") (EApp (EVar "mentionsVar") (EVar "x"))) (EApp (EVar "childExprs") (EVar "e2"))))))
+(DTypeSig true "countVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Int"))))
+(DFunDef false "countVar" ((PVar "x") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "w")) () (EIf (EBinOp "==" (EVar "w") (EVar "x")) (ELit (LInt 1)) (ELit (LInt 0)))) (arm (PVar "e2") () (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (EApp (EVar "countVar") (EVar "x"))) (EApp (EVar "childExprs") (EVar "e2")))))))
 (DTypeSig false "implMethodsBodyKey" (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyCon "String")))
 (DFunDef false "implMethodsBodyKey" ((PVar "ms")) (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "implMethodBodySexp")) (EVar "ms"))))
 (DTypeSig false "implMethodBodySexp" (TyFun (TyCon "ImplMethod") (TyCon "String")))
@@ -2292,6 +2329,11 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "replaceNodeFix" ((PVar "applicability") (PVar "message") (PVar "ctx") (PVar "e") (PVar "rewritten")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "replaceFix") (EVar "applicability")) (EVar "message")) (EApp (EApp (EVar "nodeSpan") (EVar "ctx")) (EVar "e"))) (EApp (EVar "bindingOf") (EVar "rewritten"))) (EVar "ctx")) (EApp (EVar "exprToString") (EVar "rewritten"))))
 (DTypeSig true "isCtorName" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isCtorName" ((PVar "n")) (EBinOp "==" (EApp (EVar "spellingNs") (EVar "n")) (EVar "NsCtor")))
+(DTypeSig true "isCtorRef" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isCtorRef" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EApp (EVar "isCtorName") (EVar "n"))) (arm PWild () (EVar "False"))))
+(DTypeSig true "isIdentityArm" (TyFun (TyCon "String") (TyFun (TyCon "Pat") (TyFun (TyCon "Expr") (TyCon "Bool")))))
+(DFunDef false "isIdentityArm" ((PVar "ctor") (PCon "PCon" (PVar "c") PWild (PList (PCon "PVar" (PVar "x") PWild PWild))) (PVar "body")) (EBinOp "&&" (EBinOp "==" (EVar "c") (EVar "ctor")) (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "body"))))
+(DFunDef false "isIdentityArm" (PWild PWild PWild) (EVar "False"))
 (DTypeSig true "movableDefault" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "movableDefault" ((PVar "facts") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "ELit" PWild) () (EVar "True")) (arm (PCon "ENumLit" PWild PWild PWild) () (EVar "True")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "||" (EApp (EVar "isCtorName") (EVar "n")) (EApp (EApp (EVar "strictLocal") (EVar "facts")) (EVar "e")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "strictLocal" (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyCon "Bool"))))

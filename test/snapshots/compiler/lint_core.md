@@ -1,5 +1,5 @@
 # META
-source_lines=748
+source_lines=746
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_core.mdk — the lint framework's data types: `Finding`,
@@ -405,7 +405,31 @@ public export data RuleCheck =
 -- store; the decoder is not checked, so a missing decode arm makes every shard
 -- holding that summary a miss.  `lint_test.mdk` round-trips every kind.
 public export data Summary =
-  DupOccs (List (Int, String, String))
+  | DupOccs (List (Int, String, String))
+  | TwinFuns String (List TwinFun)
+  deriving (Eq, Debug)
+
+-- One top-level function as `tools/lint_twin.mdk` compares it: `tfShape` is its
+-- clauses with each local name replaced by a number and each function it names by a
+-- blank, `tfLocals` the local names and `tfCalls` the functions, both in the order
+-- the shape meets them.  `tfTypes` is the declared type of a function whose twins have
+-- to have the same one, else empty.  `tfPlain` says that every body is data or a text with names put in, which two functions may share by
+-- chance.  A `TwinFuns` summary holds them with the file's canonical path.
+public export data TwinFun = TwinFun {
+  tfName : String,
+  tfLine : Int,
+  tfShape : String,
+  tfTypes : String,
+  tfLocals : String,
+  tfCalls : List TwinCall,
+  tfPlain : Bool,
+  tfExported : Bool,
+} deriving (Eq, Debug)
+
+-- A function a body names: one of its own file, or an import's module and name.
+public export data TwinCall =
+  | CallsOwn String
+  | CallsImport String String
   deriving (Eq, Debug)
 
 -- A registered PROJECT rule: a relation between files, such as a body repeated
@@ -630,13 +654,6 @@ export
 stdlibAnswersHold : StdlibIndex -> List Answer -> Bool
 stdlibAnswersHold (StdlibIndex ix) recorded = answersHold ix recorded
 
--- How many distinct exported NAMES the index carries (not declarations — a name
--- declared in two modules counts once).  0 means degraded, or an empty stdlib;
--- it is the number an entry point prints to say what it actually got.
-export
-stdlibIndexSize : StdlibIndex -> Int
-stdlibIndexSize (StdlibIndex ix) = listLen (stdlibValueNames ix)
-
 -- Every stdlib module declaring `name`, with the type each one declares, in
 -- stdlib-file order.  `[]` = not a stdlib export (or the index is degraded);
 -- more than one element = the name is ambiguous and the CALLER must decide.
@@ -667,10 +684,7 @@ export
 stdlibSigTextIn : StdlibIndex -> String -> String -> Option String
 stdlibSigTextIn idx modName name = map ppTy (stdlibSigIn idx modName name)
 
--- Every name the index knows, sorted.  `rule-stdlib-reimpl` generates its
--- candidate names from THIS rather than from a curated 15-name list, so the
--- rule cannot drift from the
--- stdlib the way a hand-written list does (#2248 Miss 2).
+-- Every name the index knows, sorted.
 export
 stdlibIndexNames : StdlibIndex -> List String
 stdlibIndexNames (StdlibIndex ix) = stdlibValueNames ix
@@ -700,9 +714,8 @@ public export data StdlibIndexError = StdlibIndexError {
   diagnostic : Diag,
 }
 
--- `public export` (not bare `data`) because a Directive is one of the four
--- things `medaka lint --cache` persists per file (#395): the cache round-trips
--- these values through its sexp codec, so tools/lint_cache.mdk needs the constructors.
+-- `public export` because `medaka lint --cache` stores a file's directives, so
+-- tools/lint_cache.mdk needs the constructors.
 -- `DScopeSpan a b` covers lines `a` to `b`: a next-line directive on a
 -- declaration's first line covers the whole declaration, so it reaches a finding
 -- located at an expression inside it.
@@ -719,30 +732,15 @@ public export data Directive =
   Directive Int DirScope (List String)
   deriving (Eq, Debug)
 
--- ── the per-clause floor blind spot (#2651) ────────────────────────────────────
--- A function written as several pattern clauses is several `DFunDef`s sharing
--- one name.  Judging the complexity floor on ONE clause's body meant a function
--- whose clauses are individually small never reached it, however faithfully the
--- whole set of them duplicated another file's — so a multi-clause recursion, the
--- commonest shape in this codebase, was the shape the rule could not see.
--- Clauses are therefore collected first and the floor ALSO applied to the
--- FUNCTION: complexities summed (`bodyComplexity` counts '(' in the sexp dump,
--- so the units are additive and nothing is re-serialized) and clause keys
--- concatenated in declaration order, so a function matches only when every
--- clause matches, in the same order.
+-- One clause of a top-level function as the duplicate-body rules read it: the text
+-- two equal clauses share (`lint_dup.clauseKey`), its size in nodes, and whether
+-- its body is data.
 --
--- The function grain does not subsume the clause grain, and emitting only the
--- former silently dropped every PARTIAL match: one clause of a multi-clause
--- function duplicating a whole single-clause function elsewhere, or two
--- multi-clause functions sharing some clauses but not all, produce unequal
--- aggregate keys however exactly the shared clauses coincide.  Both grains are
--- therefore emitted, each judged against the floor on its own terms.  A
--- single-clause function's two grains are the same occurrence, so the aggregate
--- is emitted only for a group of two or more clauses.
---
--- The occurrence tuple is what the duplicate-body rule's `DupOccs` summary
--- stores per file, and the aggregation happens strictly inside it, so a cached
--- run joins the identical occurrences a fresh run would.
+-- The clauses of one function are judged twice.  Alone, each clause that is large
+-- enough can match a clause of another file.  Together, their sizes are added and
+-- their keys joined in order, so a function of many small clauses is found when
+-- every clause matches.  Neither covers the other: two functions that share some
+-- clauses have unequal joined keys.  A function of one clause is judged once.
 public export data DupClause = DupClause {
   dcName : String,
   dcLine : Int,
@@ -870,9 +868,15 @@ public export data DupClause = DupClause {
 (DData Public "Ctx" () ((variant "Ctx" (ConNamed (field "ctxDeclName" (TyCon "String")) (field "ctxParams" (TyApp (TyCon "List") (TyCon "Pat"))) (field "ctxInTest" (TyCon "Bool")) (field "ctxParent" (TyApp (TyCon "Option") (TyCon "ExprKind"))) (field "ctxSpan" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "ctxOwn" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "ctxDeclLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "ctxBinding" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))))))) ())
 (DData Public "Visitor" () ((variant "OnExpr" (ConPos (TyApp (TyCon "List") (TyCon "ExprKind")) (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))) (variant "OnAnyExpr" (ConPos (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))) (variant "OnDecl" (ConPos (TyFun (TyCon "Ctx") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding"))))))) ())
 (DData Public "RuleCheck" () ((variant "WholeFile" (ConPos (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))) (variant "Visits" (ConPos (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor")))))))))) ())
-(DData Public "Summary" () ((variant "DupOccs" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))) ())
-(DImpl true "Eq" ((TyCon "Summary")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DupOccs" (PVar "$der$a0")) (PCon "DupOccs" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
-(DImpl true "Debug" ((TyCon "Summary")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DupOccs" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DupOccs ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "Summary" () ((variant "DupOccs" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (variant "TwinFuns" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "TwinFun"))))) ())
+(DImpl true "Eq" ((TyCon "Summary")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DupOccs" (PVar "$der$a0")) (PCon "DupOccs" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TwinFuns" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TwinFuns" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "Summary")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DupOccs" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DupOccs ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TwinFuns" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TwinFuns ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DData Public "TwinFun" () ((variant "TwinFun" (ConNamed (field "tfName" (TyCon "String")) (field "tfLine" (TyCon "Int")) (field "tfShape" (TyCon "String")) (field "tfTypes" (TyCon "String")) (field "tfLocals" (TyCon "String")) (field "tfCalls" (TyApp (TyCon "List") (TyCon "TwinCall"))) (field "tfPlain" (TyCon "Bool")) (field "tfExported" (TyCon "Bool"))))) ())
+(DImpl true "Eq" ((TyCon "TwinFun")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "TwinFun" ((rf "tfName" (PVar "$der$a0")) (rf "tfLine" (PVar "$der$a1")) (rf "tfShape" (PVar "$der$a2")) (rf "tfTypes" (PVar "$der$a3")) (rf "tfLocals" (PVar "$der$a4")) (rf "tfCalls" (PVar "$der$a5")) (rf "tfPlain" (PVar "$der$a6")) (rf "tfExported" (PVar "$der$a7"))) false) (PRec "TwinFun" ((rf "tfName" (PVar "$der$b0")) (rf "tfLine" (PVar "$der$b1")) (rf "tfShape" (PVar "$der$b2")) (rf "tfTypes" (PVar "$der$b3")) (rf "tfLocals" (PVar "$der$b4")) (rf "tfCalls" (PVar "$der$b5")) (rf "tfPlain" (PVar "$der$b6")) (rf "tfExported" (PVar "$der$b7"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a7")) (EVar "$der$b7"))))))))
+(DImpl true "Debug" ((TyCon "TwinFun")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "TwinFun" ((rf "tfName" (PVar "$der$a0")) (rf "tfLine" (PVar "$der$a1")) (rf "tfShape" (PVar "$der$a2")) (rf "tfTypes" (PVar "$der$a3")) (rf "tfLocals" (PVar "$der$a4")) (rf "tfCalls" (PVar "$der$a5")) (rf "tfPlain" (PVar "$der$a6")) (rf "tfExported" (PVar "$der$a7"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TwinFun {")) (ELit (LString " tfName = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", tfLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", tfShape = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", tfTypes = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", tfLocals = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", tfCalls = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", tfPlain = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString ", tfExported = "))) (EApp (EVar "$core.debug") (EVar "$der$a7"))) (ELit (LString " }"))))))))
+(DData Public "TwinCall" () ((variant "CallsOwn" (ConPos (TyCon "String"))) (variant "CallsImport" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "TwinCall")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "CallsOwn" (PVar "$der$a0")) (PCon "CallsOwn" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "CallsImport" (PVar "$der$a0") (PVar "$der$a1")) (PCon "CallsImport" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "TwinCall")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "CallsOwn" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "CallsOwn ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "CallsImport" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "CallsImport ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
 (DData Public "ProjectRule" () ((variant "ProjectRule" (ConNamed (field "meta" (TyCon "RuleMeta")) (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "severity" (TyCon "Severity")) (field "enabled" (TyCon "Bool")) (field "prSummarize" (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Summary")))))) (field "prEvaluate" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Summary"))) (TyApp (TyCon "List") (TyCon "Finding")))))))) ())
 (DData Public "Rule" () ((variant "Rule" (ConNamed (field "meta" (TyCon "RuleMeta")) (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "severity" (TyCon "Severity")) (field "enabled" (TyCon "Bool")) (field "check" (TyCon "RuleCheck")) (field "fix" (TyApp (TyCon "Option") (TyFun (TyCon "Oracle") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))))))))) ())
 (DTypeSig true "mkRule" (TyFun (TyCon "RuleMeta") (TyFun (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))) (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "Oracle") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))))) (TyCon "Rule")))))
@@ -908,8 +912,6 @@ public export data DupClause = DupClause {
 (DFunDef false "stdlibRecorded" ((PCon "StdlibIndex" (PVar "ix"))) (EApp (EVar "recordedAnswers") (EVar "ix")))
 (DTypeSig true "stdlibAnswersHold" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Answer")) (TyCon "Bool"))))
 (DFunDef false "stdlibAnswersHold" ((PCon "StdlibIndex" (PVar "ix")) (PVar "recorded")) (EApp (EApp (EVar "answersHold") (EVar "ix")) (EVar "recorded")))
-(DTypeSig true "stdlibIndexSize" (TyFun (TyCon "StdlibIndex") (TyCon "Int")))
-(DFunDef false "stdlibIndexSize" ((PCon "StdlibIndex" (PVar "ix"))) (EApp (EVar "listLen") (EApp (EVar "stdlibValueNames") (EVar "ix"))))
 (DTypeSig true "stdlibEntriesOf" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))))))
 (DFunDef false "stdlibEntriesOf" ((PCon "StdlibIndex" (PVar "ix")) (PVar "name")) (EApp (EApp (EVar "flatMap") (EVar "exportedSigEntry")) (EApp (EApp (EApp (EVar "stdlibRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name"))))
 (DTypeSig false "exportedSigEntry" (TyFun (TyCon "IndexRow") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))))
@@ -1052,9 +1054,15 @@ public export data DupClause = DupClause {
 (DData Public "Ctx" () ((variant "Ctx" (ConNamed (field "ctxDeclName" (TyCon "String")) (field "ctxParams" (TyApp (TyCon "List") (TyCon "Pat"))) (field "ctxInTest" (TyCon "Bool")) (field "ctxParent" (TyApp (TyCon "Option") (TyCon "ExprKind"))) (field "ctxSpan" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "ctxOwn" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "ctxDeclLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "ctxBinding" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Loc"))))))) ())
 (DData Public "Visitor" () ((variant "OnExpr" (ConPos (TyApp (TyCon "List") (TyCon "ExprKind")) (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))) (variant "OnAnyExpr" (ConPos (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding")))))) (variant "OnDecl" (ConPos (TyFun (TyCon "Ctx") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Finding"))))))) ())
 (DData Public "RuleCheck" () ((variant "WholeFile" (ConPos (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))) (variant "Visits" (ConPos (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor")))))))))) ())
-(DData Public "Summary" () ((variant "DupOccs" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))) ())
-(DImpl true "Eq" ((TyCon "Summary")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DupOccs" (PVar "$der$a0")) (PCon "DupOccs" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
-(DImpl true "Debug" ((TyCon "Summary")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DupOccs" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DupOccs ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "Summary" () ((variant "DupOccs" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (variant "TwinFuns" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "TwinFun"))))) ())
+(DImpl true "Eq" ((TyCon "Summary")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DupOccs" (PVar "$der$a0")) (PCon "DupOccs" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "TwinFuns" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TwinFuns" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "Summary")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "DupOccs" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "DupOccs ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "TwinFuns" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TwinFuns ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
+(DData Public "TwinFun" () ((variant "TwinFun" (ConNamed (field "tfName" (TyCon "String")) (field "tfLine" (TyCon "Int")) (field "tfShape" (TyCon "String")) (field "tfTypes" (TyCon "String")) (field "tfLocals" (TyCon "String")) (field "tfCalls" (TyApp (TyCon "List") (TyCon "TwinCall"))) (field "tfPlain" (TyCon "Bool")) (field "tfExported" (TyCon "Bool"))))) ())
+(DImpl true "Eq" ((TyCon "TwinFun")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "TwinFun" ((rf "tfName" (PVar "$der$a0")) (rf "tfLine" (PVar "$der$a1")) (rf "tfShape" (PVar "$der$a2")) (rf "tfTypes" (PVar "$der$a3")) (rf "tfLocals" (PVar "$der$a4")) (rf "tfCalls" (PVar "$der$a5")) (rf "tfPlain" (PVar "$der$a6")) (rf "tfExported" (PVar "$der$a7"))) false) (PRec "TwinFun" ((rf "tfName" (PVar "$der$b0")) (rf "tfLine" (PVar "$der$b1")) (rf "tfShape" (PVar "$der$b2")) (rf "tfTypes" (PVar "$der$b3")) (rf "tfLocals" (PVar "$der$b4")) (rf "tfCalls" (PVar "$der$b5")) (rf "tfPlain" (PVar "$der$b6")) (rf "tfExported" (PVar "$der$b7"))) false)) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a7")) (EVar "$der$b7"))))))))
+(DImpl true "Debug" ((TyCon "TwinFun")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "TwinFun" ((rf "tfName" (PVar "$der$a0")) (rf "tfLine" (PVar "$der$a1")) (rf "tfShape" (PVar "$der$a2")) (rf "tfTypes" (PVar "$der$a3")) (rf "tfLocals" (PVar "$der$a4")) (rf "tfCalls" (PVar "$der$a5")) (rf "tfPlain" (PVar "$der$a6")) (rf "tfExported" (PVar "$der$a7"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TwinFun {")) (ELit (LString " tfName = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", tfLine = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", tfShape = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString ", tfTypes = "))) (EApp (EVar "$core.debug") (EVar "$der$a3"))) (ELit (LString ", tfLocals = "))) (EApp (EVar "$core.debug") (EVar "$der$a4"))) (ELit (LString ", tfCalls = "))) (EApp (EVar "$core.debug") (EVar "$der$a5"))) (ELit (LString ", tfPlain = "))) (EApp (EVar "$core.debug") (EVar "$der$a6"))) (ELit (LString ", tfExported = "))) (EApp (EVar "$core.debug") (EVar "$der$a7"))) (ELit (LString " }"))))))))
+(DData Public "TwinCall" () ((variant "CallsOwn" (ConPos (TyCon "String"))) (variant "CallsImport" (ConPos (TyCon "String") (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "TwinCall")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "CallsOwn" (PVar "$der$a0")) (PCon "CallsOwn" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "CallsImport" (PVar "$der$a0") (PVar "$der$a1")) (PCon "CallsImport" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "TwinCall")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "CallsOwn" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "CallsOwn ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "CallsImport" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "CallsImport ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
 (DData Public "ProjectRule" () ((variant "ProjectRule" (ConNamed (field "meta" (TyCon "RuleMeta")) (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "severity" (TyCon "Severity")) (field "enabled" (TyCon "Bool")) (field "prSummarize" (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Summary")))))) (field "prEvaluate" (TyFun (TyCon "ProjectIndex") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Summary"))) (TyApp (TyCon "List") (TyCon "Finding")))))))) ())
 (DData Public "Rule" () ((variant "Rule" (ConNamed (field "meta" (TyCon "RuleMeta")) (field "name" (TyCon "String")) (field "descr" (TyCon "String")) (field "severity" (TyCon "Severity")) (field "enabled" (TyCon "Bool")) (field "check" (TyCon "RuleCheck")) (field "fix" (TyApp (TyCon "Option") (TyFun (TyCon "Oracle") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))))))))) ())
 (DTypeSig true "mkRule" (TyFun (TyCon "RuleMeta") (TyFun (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))) (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "Oracle") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))))) (TyCon "Rule")))))
@@ -1090,8 +1098,6 @@ public export data DupClause = DupClause {
 (DFunDef false "stdlibRecorded" ((PCon "StdlibIndex" (PVar "ix"))) (EApp (EVar "recordedAnswers") (EVar "ix")))
 (DTypeSig true "stdlibAnswersHold" (TyFun (TyCon "StdlibIndex") (TyFun (TyApp (TyCon "List") (TyCon "Answer")) (TyCon "Bool"))))
 (DFunDef false "stdlibAnswersHold" ((PCon "StdlibIndex" (PVar "ix")) (PVar "recorded")) (EApp (EApp (EVar "answersHold") (EVar "ix")) (EVar "recorded")))
-(DTypeSig true "stdlibIndexSize" (TyFun (TyCon "StdlibIndex") (TyCon "Int")))
-(DFunDef false "stdlibIndexSize" ((PCon "StdlibIndex" (PVar "ix"))) (EApp (EVar "listLen") (EApp (EVar "stdlibValueNames") (EVar "ix"))))
 (DTypeSig true "stdlibEntriesOf" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))))))
 (DFunDef false "stdlibEntriesOf" ((PCon "StdlibIndex" (PVar "ix")) (PVar "name")) (EApp (EApp (EDictApp "flatMap") (EVar "exportedSigEntry")) (EApp (EApp (EApp (EVar "stdlibRowsNamed") (EVar "ix")) (EVar "NsValue")) (EVar "name"))))
 (DTypeSig false "exportedSigEntry" (TyFun (TyCon "IndexRow") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty")))))

@@ -15,6 +15,7 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_global`, `tc_stamp`,
 -- `tc_module`.
 
+import types.tc_scheme.{lookupQualPayload}
 import frontend.route.{instanceRoute, foldRoutes}
 import types.tc_types.{
   qualRows,
@@ -56,7 +57,6 @@ import types.tc_env.{
   methodSlotKey,
   namesToSet,
 }
-import types.tc_unify.{lookupQualPayload}
 import types.tc_decls.{methodDictArityOf}
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve_entail.{
@@ -2199,12 +2199,12 @@ sigPredicateSlot (iface, _) =
   PredicateSlot { psIface = iface, psArgs = PSArgsUnknown, psBoundIds = [] }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "lookupQualPayload" false))))
 (DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "foldRoutes" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "qualRows" false) (mem "qualModuleRows" false) (mem "QualTable" false) (mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "AdmittedAnswer" true) (mem "EntailKind" true) (mem "GrantBinder" true) (mem "MethodReturnTraceStage" true) (mem "PendingDictApp" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "MethodGrant" false) (mem "MethodReturnRequest" false) (mem "ModuleCtx" false) (mem "PassEvidence" true) (mem "PassMethod" true) (mem "PendingEntry" true) (mem "PendingMethodDict" false) (mem "RecDictApp" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dictParamName" false) (mem "interners" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinClassName" false) (mem "builtinIfaceRef" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "methodSlotKey" false) (mem "namesToSet" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "lookupQualPayload" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "methodDictArityOf" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "entail" false) (mem "implDictRoutesForRow" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false))))
@@ -2605,12 +2605,12 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "sigPredicateSlot" ((PTuple (PVar "iface") PWild)) (ERecordCreate "PredicateSlot" ((fa "psIface" (EVar "iface")) (fa "psArgs" (EVar "PSArgsUnknown")) (fa "psBoundIds" (EListLit)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "lookupQualPayload" false))))
 (DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "foldRoutes" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "qualRows" false) (mem "qualModuleRows" false) (mem "QualTable" false) (mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "AdmittedAnswer" true) (mem "EntailKind" true) (mem "GrantBinder" true) (mem "MethodReturnTraceStage" true) (mem "PendingDictApp" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "GrantOcc" false) (mem "GrantState" false) (mem "grantTopKey" false) (mem "GraphCtx" false) (mem "LocalAbs" false) (mem "MethodGrant" false) (mem "MethodReturnRequest" false) (mem "ModuleCtx" false) (mem "PassEvidence" true) (mem "PassMethod" true) (mem "PendingEntry" true) (mem "PendingMethodDict" false) (mem "RecDictApp" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "dictParamName" false) (mem "interners" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinClassName" false) (mem "builtinIfaceRef" false) (mem "builtinClassOrigin" false) (mem "declTopFnNames" false) (mem "methodSlotKey" false) (mem "namesToSet" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "lookupQualPayload" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "methodDictArityOf" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "entail" false) (mem "implDictRoutesForRow" false) (mem "rowRouteKey" false) (mem "selectedCallSupers" false))))

@@ -1,0 +1,28 @@
+headOrigin : (String -> Option NameRef) -> String -> TyConOrigin -> TyConOrigin
+insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
+insertPat : Pat -> StampEnv -> StampEnv
+letBindBinderId : LetBind -> BinderId
+letBinders : List LetBind -> List (String, BinderId)
+mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
+propParamBinder : PropParam -> (String, BinderId)
+stampArm : StampEnv -> Arm -> Arm
+stampBody : StampEnv -> List Pat -> Expr -> Expr
+stampClause : StampEnv -> FunClause -> FunClause
+stampDecl : StampEnv -> Decl -> Decl
+stampDeclWith : (String -> Option NameRef) -> (String -> Option NameRef) -> Map String NameRef -> Decl -> Decl
+stampExpr : StampEnv -> Expr -> Expr
+stampGuardArm : StampEnv -> GuardArm -> GuardArm
+stampGuards : StampEnv -> List Guard -> (List Guard, StampEnv)
+stampIfaceMethod : StampEnv -> IfaceMethod -> IfaceMethod
+stampImplMethod : StampEnv -> ImplMethod -> ImplMethod
+stampInterp : StampEnv -> InterpPart -> InterpPart
+stampKv : StampEnv -> (Expr, Expr) -> (Expr, Expr)
+stampLet : StampEnv -> Loc -> Bool -> Pat -> Expr -> Expr -> Expr
+stampLetBind : StampEnv -> LetBind -> LetBind
+stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
+stampLookup : String -> StampEnv -> Option NameRef
+stampPat : StampEnv -> Pat -> Pat
+stampSection : StampEnv -> Section -> Section
+stampStmts : StampEnv -> List DoStmt -> List DoStmt
+stampTopScope : String -> List Decl -> (Map String NameRef, List (String, Int))
+topBinderNames : List Decl -> List String

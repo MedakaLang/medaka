@@ -1,5 +1,5 @@
 # META
-source_lines=2229
+source_lines=2231
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_symbols.mdk — symbol search and navigation over one snapshot
@@ -40,7 +40,9 @@ import frontend.ast.{
 import frontend.import_qualifier.{moduleQualifier}
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.parser.{parseWithPositionsOptPairs}
-import frontend.resolve.{builtInEffects, primitiveConstructors, primitiveTypes}
+import frontend.resolve_builtins.{
+  builtInEffects, primitiveConstructors, primitiveTypes
+}
 import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
   keys as hmKeys, new as hmNew, deleteInPlace as hmRemove, values as hmValues
@@ -2240,7 +2242,7 @@ sliceLines rows first last =
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOptPairs" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "builtInEffects" false) (mem "primitiveConstructors" false) (mem "primitiveTypes" false))))
+(DUse false (UseGroup ("frontend" "resolve_builtins") ((mem "builtInEffects" false) (mem "primitiveConstructors" false) (mem "primitiveTypes" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "entries" false "hmEntries") (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "keys" false "hmKeys") (mem "new" false "hmNew") (mem "deleteInPlace" false "hmRemove") (mem "values" false "hmValues"))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "indexed" false) (mem "last" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "lines" false "textLines") (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toLower" false) (mem "trim" false))))
@@ -2642,7 +2644,7 @@ sliceLines rows first last =
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOptPairs" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "builtInEffects" false) (mem "primitiveConstructors" false) (mem "primitiveTypes" false))))
+(DUse false (UseGroup ("frontend" "resolve_builtins") ((mem "builtInEffects" false) (mem "primitiveConstructors" false) (mem "primitiveTypes" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "entries" false "hmEntries") (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "keys" false "hmKeys") (mem "new" false "hmNew") (mem "deleteInPlace" false "hmRemove") (mem "values" false "hmValues"))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "indexed" false) (mem "last" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "lines" false "textLines") (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "toLower" false) (mem "trim" false))))

@@ -1,5 +1,5 @@
 # META
-source_lines=955
+source_lines=948
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-threaded-invariant: a top-level self-recursive function whose self-calls all pass two or more of its own parameters through unchanged. Close over them in a where-local `go`. The notes above `threadFix` say what the `--fix` rewrite cannot check.
@@ -53,9 +53,10 @@ import tools.lint_recursion.{
 }
 import tools.lint_scope.{FileScopes}
 import tools.lint_shared.{
+  countVar,
   indentWidth,
   isCodeText,
-  isCtorName,
+  isCtorRef,
   isEVarNamed,
   mentionsVar,
   ruleNameThreadedInvariant,
@@ -107,7 +108,8 @@ data Group = Group String (Option Loc) (List Clause) Int
 
 -- Adjacent clauses of one name make one function.
 functionGroups : List (Decl, Option Loc) -> List Group
-functionGroups dls = foldRight joinClause [] (flatMap clauseOf (withNext dls))
+functionGroups dls =
+  foldRight joinGroups [] (flatMap clauseGroup (withNext dls))
 
 -- Each declaration with the start line of the one after it.
 withNext : List (Decl, Option Loc) -> List (Decl, Option Loc, Int)
@@ -118,20 +120,21 @@ startOf : List (Decl, Option Loc) -> Int
 startOf ((_, Some (Loc _ l _ _ _)) :: _) = l
 startOf _ = 0
 
-clauseOf : (Decl, Option Loc, Int) -> List (String, Option Loc, Int, Clause)
-clauseOf (DFunDef _ n ps body (Loc _ l _ _ _) _, loc, next) =
-  [(n, loc, next, Clause l ps body)]
-clauseOf (DAttrib _ d, loc, next) = map unplaced (clauseOf (d, loc, next))
-clauseOf _ = []
+-- A clause as a function of its own.
+clauseGroup : (Decl, Option Loc, Int) -> List Group
+clauseGroup (DFunDef _ n ps body (Loc _ l _ _ _) _, loc, next) =
+  [Group n loc [Clause l ps body] next]
+clauseGroup (DAttrib _ d, loc, next) = map unplaced (clauseGroup (d, loc, next))
+clauseGroup _ = []
 
-unplaced : (String, Option Loc, Int, Clause) ->
-  (String, Option Loc, Int, Clause)
-unplaced (n, loc, next, Clause _ ps body) = (n, loc, next, Clause 0 ps body)
+unplaced : Group -> Group
+unplaced (Group n loc cs next) =
+  Group n loc (map ((Clause _ ps body) => Clause 0 ps body) cs) next
 
-joinClause : (String, Option Loc, Int, Clause) -> List Group -> List Group
-joinClause (n, loc, _, c) ((Group m _ cs next) :: rest)
-  | n == m = Group n loc (c :: cs) next :: rest
-joinClause (n, loc, next, c) groups = Group n loc [c] next :: groups
+joinGroups : Group -> List Group -> List Group
+joinGroups (Group n loc cs _) ((Group m _ later next) :: rest)
+  | n == m = Group n loc (cs ++ later) next :: rest
+joinGroups g groups = g :: groups
 
 -- ── one function ─────────────────────────────────────────────────────────────
 
@@ -498,11 +501,6 @@ usedBeyondCalls : Plan -> List Expr -> String -> Bool
 usedBeyondCalls plan bodies v =
   sum (map (countVar v) bodies) > listLen plan.plCalls
 
-countVar : String -> Expr -> Int
-countVar x e = match unwrapLoc e
-  EVar w => if w == x then 1 else 0
-  e2 => sum (map (countVar x) (childExprs e2))
-
 -- Whether the lambda-lift pass may leave the `go` of this function local, as
 -- far as syntax tells: more than `liftArityCap` parameters in total, or a
 -- class constraint, under which the function can be copied per instance.
@@ -523,16 +521,11 @@ consTail : Plan -> Expr -> Bool
 consTail plan (EBinOp "::" _ tl _) = isSelfApp plan tl
 consTail plan (e@(EApp _ _)) = match spineOf e []
   (hd, args) =>
-    isCtorHead hd
+    isCtorRef hd
       && (match last args
         Some a => isSelfApp plan a
         None => False)
 consTail _ _ = False
-
-isCtorHead : Expr -> Bool
-isCtorHead e = match unwrapLoc e
-  EVar c => isCtorName c
-  _ => False
 
 isSelfApp : Plan -> Expr -> Bool
 isSelfApp plan e = match spineOf e []
@@ -972,7 +965,7 @@ dropLine plan l =
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Memo" false) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factLines" false) (mem "factScopes" false) (mem "fixLater" false) (mem "mkRule" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_recursion") ((mem "ArgRole" true) (mem "Owner" true) (mem "SelfCall" true) (mem "selfCalls" false) (mem "spineOf" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "FileScopes" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "indentWidth" false) (mem "isCodeText" false) (mem "isCtorName" false) (mem "isEVarNamed" false) (mem "mentionsVar" false) (mem "ruleNameThreadedInvariant" false) (mem "sourceLine" false) (mem "unwrapLoc" false) (mem "varSite" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "countVar" false) (mem "indentWidth" false) (mem "isCodeText" false) (mem "isCtorRef" false) (mem "isEVarNamed" false) (mem "mentionsVar" false) (mem "ruleNameThreadedInvariant" false) (mem "sourceLine" false) (mem "unwrapLoc" false) (mem "varSite" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameThreadedInvariant")) (fa "summary" (ELit (LString "a self-recursive function passes two or more of its parameters through every self-call unchanged: close over them in a where-local `go`"))) (fa "doc" (ELit (LString "A top-level function that calls itself with the same two or more parameters, in the same positions, in every self-call carries those parameters through the whole recursion for nothing. A local `go` in a `where` closes over them, so the recursion names only what changes. The rule reads each function as a group of clauses: a position counts when every full-arity self-call of every clause that makes one passes that clause's own parameter there, unchanged. One invariant parameter is not reported, nor is a `go` that already closes over its invariants, a partial application, mutual recursion, or a loop local to a `let` or `where`.\n\n`--fix --unsafe-fixes` writes the `go` form when the whole shape is known: a signature whose class constraints the closed-over parameters carry, each invariant parameter a plain name (or ignored) in every clause, no list builder in tail position modulo cons in a function of more than six parameters or under a class constraint, no invariant parameter used only to be passed on, and a `where` of its own only on a single clause. The rest are reported only. Run `medaka fmt --write` after it.\n\nBefore:\n  extractFold bare heads acc (x :: xs) = extractFold bare heads (step bare heads acc x) xs\n  extractFold _ _ acc [] = acc\nAfter:\n  extractFold bare heads acc0 xs0 = go acc0 xs0\n    where\n      go acc [] = acc\n      go acc (x :: xs) = go (step bare heads acc x) xs"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "FixableUnsafe")) (fa "needs" (EListLit (EVar "NeedsScopes")))))) (EVar "ruleThreadedInvariant")) (EVar "None")))
 (DTypeSig false "ruleThreadedInvariant" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
@@ -980,22 +973,22 @@ dropLine plan l =
 (DData Private "Clause" () ((variant "Clause" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) ())
 (DData Private "Group" () ((variant "Group" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "Clause")) (TyCon "Int")))) ())
 (DTypeSig false "functionGroups" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "Group"))))
-(DFunDef false "functionGroups" ((PVar "dls")) (EApp (EApp (EApp (EVar "foldRight") (EVar "joinClause")) (EListLit)) (EApp (EApp (EVar "flatMap") (EVar "clauseOf")) (EApp (EVar "withNext") (EVar "dls")))))
+(DFunDef false "functionGroups" ((PVar "dls")) (EApp (EApp (EApp (EVar "foldRight") (EVar "joinGroups")) (EListLit)) (EApp (EApp (EVar "flatMap") (EVar "clauseGroup")) (EApp (EVar "withNext") (EVar "dls")))))
 (DTypeSig false "withNext" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int")))))
 (DFunDef false "withNext" ((PList)) (EListLit))
 (DFunDef false "withNext" ((PCons (PTuple (PVar "d") (PVar "loc")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "d") (EVar "loc") (EApp (EVar "startOf") (EVar "rest"))) (EApp (EVar "withNext") (EVar "rest"))))
 (DTypeSig false "startOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyCon "Int")))
 (DFunDef false "startOf" ((PCons (PTuple PWild (PCon "Some" (PCon "Loc" PWild (PVar "l") PWild PWild PWild))) PWild)) (EVar "l"))
 (DFunDef false "startOf" (PWild) (ELit (LInt 0)))
-(DTypeSig false "clauseOf" (TyFun (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int") (TyCon "Clause")))))
-(DFunDef false "clauseOf" ((PTuple (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PCon "Loc" PWild (PVar "l") PWild PWild PWild) PWild) (PVar "loc") (PVar "next"))) (EListLit (ETuple (EVar "n") (EVar "loc") (EVar "next") (EApp (EApp (EApp (EVar "Clause") (EVar "l")) (EVar "ps")) (EVar "body")))))
-(DFunDef false "clauseOf" ((PTuple (PCon "DAttrib" PWild (PVar "d")) (PVar "loc") (PVar "next"))) (EApp (EApp (EVar "map") (EVar "unplaced")) (EApp (EVar "clauseOf") (ETuple (EVar "d") (EVar "loc") (EVar "next")))))
-(DFunDef false "clauseOf" (PWild) (EListLit))
-(DTypeSig false "unplaced" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int") (TyCon "Clause")) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int") (TyCon "Clause"))))
-(DFunDef false "unplaced" ((PTuple (PVar "n") (PVar "loc") (PVar "next") (PCon "Clause" PWild (PVar "ps") (PVar "body")))) (ETuple (EVar "n") (EVar "loc") (EVar "next") (EApp (EApp (EApp (EVar "Clause") (ELit (LInt 0))) (EVar "ps")) (EVar "body"))))
-(DTypeSig false "joinClause" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int") (TyCon "Clause")) (TyFun (TyApp (TyCon "List") (TyCon "Group")) (TyApp (TyCon "List") (TyCon "Group")))))
-(DFunDef false "joinClause" ((PTuple (PVar "n") (PVar "loc") PWild (PVar "c")) (PCons (PCon "Group" (PVar "m") PWild (PVar "cs") (PVar "next")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Group") (EVar "n")) (EVar "loc")) (EBinOp "::" (EVar "c") (EVar "cs"))) (EVar "next")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "joinClause" ((PTuple (PVar "n") (PVar "loc") (PVar "next") (PVar "c")) (PVar "groups")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Group") (EVar "n")) (EVar "loc")) (EListLit (EVar "c"))) (EVar "next")) (EVar "groups")))
+(DTypeSig false "clauseGroup" (TyFun (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Group"))))
+(DFunDef false "clauseGroup" ((PTuple (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PCon "Loc" PWild (PVar "l") PWild PWild PWild) PWild) (PVar "loc") (PVar "next"))) (EListLit (EApp (EApp (EApp (EApp (EVar "Group") (EVar "n")) (EVar "loc")) (EListLit (EApp (EApp (EApp (EVar "Clause") (EVar "l")) (EVar "ps")) (EVar "body")))) (EVar "next"))))
+(DFunDef false "clauseGroup" ((PTuple (PCon "DAttrib" PWild (PVar "d")) (PVar "loc") (PVar "next"))) (EApp (EApp (EVar "map") (EVar "unplaced")) (EApp (EVar "clauseGroup") (ETuple (EVar "d") (EVar "loc") (EVar "next")))))
+(DFunDef false "clauseGroup" (PWild) (EListLit))
+(DTypeSig false "unplaced" (TyFun (TyCon "Group") (TyCon "Group")))
+(DFunDef false "unplaced" ((PCon "Group" (PVar "n") (PVar "loc") (PVar "cs") (PVar "next"))) (EApp (EApp (EApp (EApp (EVar "Group") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "map") (ELam ((PCon "Clause" PWild (PVar "ps") (PVar "body"))) (EApp (EApp (EApp (EVar "Clause") (ELit (LInt 0))) (EVar "ps")) (EVar "body")))) (EVar "cs"))) (EVar "next")))
+(DTypeSig false "joinGroups" (TyFun (TyCon "Group") (TyFun (TyApp (TyCon "List") (TyCon "Group")) (TyApp (TyCon "List") (TyCon "Group")))))
+(DFunDef false "joinGroups" ((PCon "Group" (PVar "n") (PVar "loc") (PVar "cs") PWild) (PCons (PCon "Group" (PVar "m") PWild (PVar "later") (PVar "next")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Group") (EVar "n")) (EVar "loc")) (EBinOp "++" (EVar "cs") (EVar "later"))) (EVar "next")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "joinGroups" ((PVar "g") (PVar "groups")) (EBinOp "::" (EVar "g") (EVar "groups")))
 (DData Private "Threaded" () ((variant "Threaded" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "SelfCall"))))) ())
 (DTypeSig false "functionFindings" (TyFun (TyCon "FileFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Group") (TyApp (TyCon "List") (TyCon "Finding"))))))
 (DFunDef false "functionFindings" ((PVar "facts") (PVar "prog") (PAs "g" (PCon "Group" (PVar "name") (PVar "loc") (PVar "clauses") PWild))) (EMatch (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "clauseThreaded") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "name"))) (EVar "clauses")) (arm (PList) () (EListLit)) (arm (PAs "ts" (PCons (PCon "Threaded" (PVar "ps") (PVar "first") PWild) PWild)) () (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "filterList") (EApp (EVar "inAll") (EVar "ts"))) (EVar "first"))) (DoExpr (EIf (EBinOp ">=" (EApp (EVar "listLen") (EVar "shared")) (ELit (LInt 2))) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "paramName") (EVar "ps")) (EVar "i")))) (EVar "shared"))) (DoLet false false (PVar "calls") (EApp (EApp (EVar "flatMap") (EVar "threadedCalls")) (EVar "ts"))) (DoExpr (EListLit (EApp (EApp (EApp (EApp (EVar "report") (EVar "name")) (EVar "loc")) (EVar "names")) (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "threadFix") (EVar "facts")) (EVar "prog")) (EVar "g")) (EVar "shared")) (EVar "names")) (EVar "calls")))))))) (EListLit)))))))
@@ -1066,18 +1059,14 @@ dropLine plan l =
 (DFunDef false "lineFits" ((PVar "plan") (PVar "sp") (PVar "l")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "lineText") (EVar "plan")) (EVar "l"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "\"\"\""))) (EVar "s")) (EApp (EApp (EVar "contains") (ELit (LString "\t"))) (EVar "s")))) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "l") (EFieldAccess (EVar "sp") "spFirst")) (EApp (EVar "not") (EApp (EVar "isCodeText") (EVar "s")))) (EBinOp ">" (EApp (EApp (EVar "indentAt") (EVar "plan")) (EVar "l")) (ELit (LInt 0))))))))
 (DTypeSig false "usedBeyondCalls" (TyFun (TyCon "Plan") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "usedBeyondCalls" ((PVar "plan") (PVar "bodies") (PVar "v")) (EBinOp ">" (EApp (EVar "sum") (EApp (EApp (EVar "map") (EApp (EVar "countVar") (EVar "v"))) (EVar "bodies"))) (EApp (EVar "listLen") (EFieldAccess (EVar "plan") "plCalls"))))
-(DTypeSig false "countVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Int"))))
-(DFunDef false "countVar" ((PVar "x") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "w")) () (EIf (EBinOp "==" (EVar "w") (EVar "x")) (ELit (LInt 1)) (ELit (LInt 0)))) (arm (PVar "e2") () (EApp (EVar "sum") (EApp (EApp (EVar "map") (EApp (EVar "countVar") (EVar "x"))) (EApp (EVar "childExprs") (EVar "e2")))))))
 (DTypeSig false "mayStayUnlifted" (TyFun (TyCon "Plan") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))
 (DFunDef false "mayStayUnlifted" ((PVar "plan") (PVar "prog")) (EBinOp "||" (EBinOp ">" (EFieldAccess (EVar "plan") "plArity") (EVar "liftArityCap")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "sigNamed") (EFieldAccess (EVar "plan") "plName"))) (EVar "prog")) (arm (PCon "Some" (PCon "TyConstrained" PWild PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
 (DTypeSig false "buildsModuloCons" (TyFun (TyCon "Plan") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "buildsModuloCons" ((PVar "plan") (PVar "e")) (EBinOp "||" (EApp (EApp (EVar "consTail") (EVar "plan")) (EApp (EVar "unwrapLoc") (EVar "e"))) (EApp (EApp (EVar "anyList") (EApp (EVar "buildsModuloCons") (EVar "plan"))) (EApp (EVar "childExprs") (EApp (EVar "unwrapLoc") (EVar "e"))))))
 (DTypeSig false "consTail" (TyFun (TyCon "Plan") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "consTail" ((PVar "plan") (PCon "EBinOp" (PLit (LString "::")) PWild (PVar "tl") PWild)) (EApp (EApp (EVar "isSelfApp") (EVar "plan")) (EVar "tl")))
-(DFunDef false "consTail" ((PVar "plan") (PAs "e" (PCon "EApp" PWild PWild))) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "isCtorHead") (EVar "hd")) (EMatch (EApp (EVar "last") (EVar "args")) (arm (PCon "Some" (PVar "a")) () (EApp (EApp (EVar "isSelfApp") (EVar "plan")) (EVar "a"))) (arm (PCon "None") () (EVar "False")))))))
+(DFunDef false "consTail" ((PVar "plan") (PAs "e" (PCon "EApp" PWild PWild))) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "isCtorRef") (EVar "hd")) (EMatch (EApp (EVar "last") (EVar "args")) (arm (PCon "Some" (PVar "a")) () (EApp (EApp (EVar "isSelfApp") (EVar "plan")) (EVar "a"))) (arm (PCon "None") () (EVar "False")))))))
 (DFunDef false "consTail" (PWild PWild) (EVar "False"))
-(DTypeSig false "isCtorHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isCtorHead" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "c")) () (EApp (EVar "isCtorName") (EVar "c"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "isSelfApp" (TyFun (TyCon "Plan") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isSelfApp" ((PVar "plan") (PVar "e")) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (EFieldAccess (EVar "plan") "plName")) (EVar "hd")) (EBinOp "==" (EApp (EVar "listLen") (EVar "args")) (EFieldAccess (EVar "plan") "plArity"))))))
 (DTypeSig false "armGuardReadsInvariant" (TyFun (TyCon "Plan") (TyFun (TyCon "Expr") (TyCon "Bool"))))
@@ -1207,7 +1196,7 @@ dropLine plan l =
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" false) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Memo" false) (mem "Need" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factLines" false) (mem "factScopes" false) (mem "fixLater" false) (mem "mkRule" false) (mem "factDeclLocs" false))))
 (DUse false (UseGroup ("tools" "lint_recursion") ((mem "ArgRole" true) (mem "Owner" true) (mem "SelfCall" true) (mem "selfCalls" false) (mem "spineOf" false))))
 (DUse false (UseGroup ("tools" "lint_scope") ((mem "FileScopes" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "indentWidth" false) (mem "isCodeText" false) (mem "isCtorName" false) (mem "isEVarNamed" false) (mem "mentionsVar" false) (mem "ruleNameThreadedInvariant" false) (mem "sourceLine" false) (mem "unwrapLoc" false) (mem "varSite" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "countVar" false) (mem "indentWidth" false) (mem "isCodeText" false) (mem "isCtorRef" false) (mem "isEVarNamed" false) (mem "mentionsVar" false) (mem "ruleNameThreadedInvariant" false) (mem "sourceLine" false) (mem "unwrapLoc" false) (mem "varSite" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameThreadedInvariant")) (fa "summary" (ELit (LString "a self-recursive function passes two or more of its parameters through every self-call unchanged: close over them in a where-local `go`"))) (fa "doc" (ELit (LString "A top-level function that calls itself with the same two or more parameters, in the same positions, in every self-call carries those parameters through the whole recursion for nothing. A local `go` in a `where` closes over them, so the recursion names only what changes. The rule reads each function as a group of clauses: a position counts when every full-arity self-call of every clause that makes one passes that clause's own parameter there, unchanged. One invariant parameter is not reported, nor is a `go` that already closes over its invariants, a partial application, mutual recursion, or a loop local to a `let` or `where`.\n\n`--fix --unsafe-fixes` writes the `go` form when the whole shape is known: a signature whose class constraints the closed-over parameters carry, each invariant parameter a plain name (or ignored) in every clause, no list builder in tail position modulo cons in a function of more than six parameters or under a class constraint, no invariant parameter used only to be passed on, and a `where` of its own only on a single clause. The rest are reported only. Run `medaka fmt --write` after it.\n\nBefore:\n  extractFold bare heads acc (x :: xs) = extractFold bare heads (step bare heads acc x) xs\n  extractFold _ _ acc [] = acc\nAfter:\n  extractFold bare heads acc0 xs0 = go acc0 xs0\n    where\n      go acc [] = acc\n      go acc (x :: xs) = go (step bare heads acc x) xs"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "FixableUnsafe")) (fa "needs" (EListLit (EVar "NeedsScopes")))))) (EVar "ruleThreadedInvariant")) (EVar "None")))
 (DTypeSig false "ruleThreadedInvariant" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
@@ -1215,22 +1204,22 @@ dropLine plan l =
 (DData Private "Clause" () ((variant "Clause" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) ())
 (DData Private "Group" () ((variant "Group" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "Clause")) (TyCon "Int")))) ())
 (DTypeSig false "functionGroups" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "Group"))))
-(DFunDef false "functionGroups" ((PVar "dls")) (EApp (EApp (EApp (EMethodRef "foldRight") (EVar "joinClause")) (EListLit)) (EApp (EApp (EDictApp "flatMap") (EVar "clauseOf")) (EApp (EVar "withNext") (EVar "dls")))))
+(DFunDef false "functionGroups" ((PVar "dls")) (EApp (EApp (EApp (EMethodRef "foldRight") (EVar "joinGroups")) (EListLit)) (EApp (EApp (EDictApp "flatMap") (EVar "clauseGroup")) (EApp (EVar "withNext") (EVar "dls")))))
 (DTypeSig false "withNext" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int")))))
 (DFunDef false "withNext" ((PList)) (EListLit))
 (DFunDef false "withNext" ((PCons (PTuple (PVar "d") (PVar "loc")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "d") (EVar "loc") (EApp (EVar "startOf") (EVar "rest"))) (EApp (EVar "withNext") (EVar "rest"))))
 (DTypeSig false "startOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyCon "Int")))
 (DFunDef false "startOf" ((PCons (PTuple PWild (PCon "Some" (PCon "Loc" PWild (PVar "l") PWild PWild PWild))) PWild)) (EVar "l"))
 (DFunDef false "startOf" (PWild) (ELit (LInt 0)))
-(DTypeSig false "clauseOf" (TyFun (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int") (TyCon "Clause")))))
-(DFunDef false "clauseOf" ((PTuple (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PCon "Loc" PWild (PVar "l") PWild PWild PWild) PWild) (PVar "loc") (PVar "next"))) (EListLit (ETuple (EVar "n") (EVar "loc") (EVar "next") (EApp (EApp (EApp (EVar "Clause") (EVar "l")) (EVar "ps")) (EVar "body")))))
-(DFunDef false "clauseOf" ((PTuple (PCon "DAttrib" PWild (PVar "d")) (PVar "loc") (PVar "next"))) (EApp (EApp (EMethodRef "map") (EVar "unplaced")) (EApp (EVar "clauseOf") (ETuple (EVar "d") (EVar "loc") (EVar "next")))))
-(DFunDef false "clauseOf" (PWild) (EListLit))
-(DTypeSig false "unplaced" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int") (TyCon "Clause")) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int") (TyCon "Clause"))))
-(DFunDef false "unplaced" ((PTuple (PVar "n") (PVar "loc") (PVar "next") (PCon "Clause" PWild (PVar "ps") (PVar "body")))) (ETuple (EVar "n") (EVar "loc") (EVar "next") (EApp (EApp (EApp (EVar "Clause") (ELit (LInt 0))) (EVar "ps")) (EVar "body"))))
-(DTypeSig false "joinClause" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int") (TyCon "Clause")) (TyFun (TyApp (TyCon "List") (TyCon "Group")) (TyApp (TyCon "List") (TyCon "Group")))))
-(DFunDef false "joinClause" ((PTuple (PVar "n") (PVar "loc") PWild (PVar "c")) (PCons (PCon "Group" (PVar "m") PWild (PVar "cs") (PVar "next")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Group") (EVar "n")) (EVar "loc")) (EBinOp "::" (EVar "c") (EVar "cs"))) (EVar "next")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "joinClause" ((PTuple (PVar "n") (PVar "loc") (PVar "next") (PVar "c")) (PVar "groups")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Group") (EVar "n")) (EVar "loc")) (EListLit (EVar "c"))) (EVar "next")) (EVar "groups")))
+(DTypeSig false "clauseGroup" (TyFun (TyTuple (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Group"))))
+(DFunDef false "clauseGroup" ((PTuple (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PCon "Loc" PWild (PVar "l") PWild PWild PWild) PWild) (PVar "loc") (PVar "next"))) (EListLit (EApp (EApp (EApp (EApp (EVar "Group") (EVar "n")) (EVar "loc")) (EListLit (EApp (EApp (EApp (EVar "Clause") (EVar "l")) (EVar "ps")) (EVar "body")))) (EVar "next"))))
+(DFunDef false "clauseGroup" ((PTuple (PCon "DAttrib" PWild (PVar "d")) (PVar "loc") (PVar "next"))) (EApp (EApp (EMethodRef "map") (EVar "unplaced")) (EApp (EVar "clauseGroup") (ETuple (EVar "d") (EVar "loc") (EVar "next")))))
+(DFunDef false "clauseGroup" (PWild) (EListLit))
+(DTypeSig false "unplaced" (TyFun (TyCon "Group") (TyCon "Group")))
+(DFunDef false "unplaced" ((PCon "Group" (PVar "n") (PVar "loc") (PVar "cs") (PVar "next"))) (EApp (EApp (EApp (EApp (EVar "Group") (EVar "n")) (EVar "loc")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "Clause" PWild (PVar "ps") (PVar "body"))) (EApp (EApp (EApp (EVar "Clause") (ELit (LInt 0))) (EVar "ps")) (EVar "body")))) (EVar "cs"))) (EVar "next")))
+(DTypeSig false "joinGroups" (TyFun (TyCon "Group") (TyFun (TyApp (TyCon "List") (TyCon "Group")) (TyApp (TyCon "List") (TyCon "Group")))))
+(DFunDef false "joinGroups" ((PCon "Group" (PVar "n") (PVar "loc") (PVar "cs") PWild) (PCons (PCon "Group" (PVar "m") PWild (PVar "later") (PVar "next")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "Group") (EVar "n")) (EVar "loc")) (EBinOp "++" (EVar "cs") (EVar "later"))) (EVar "next")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "joinGroups" ((PVar "g") (PVar "groups")) (EBinOp "::" (EVar "g") (EVar "groups")))
 (DData Private "Threaded" () ((variant "Threaded" (ConPos (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "SelfCall"))))) ())
 (DTypeSig false "functionFindings" (TyFun (TyCon "FileFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Group") (TyApp (TyCon "List") (TyCon "Finding"))))))
 (DFunDef false "functionFindings" ((PVar "facts") (PVar "prog") (PAs "g" (PCon "Group" (PVar "name") (PVar "loc") (PVar "clauses") PWild))) (EMatch (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "clauseThreaded") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "name"))) (EVar "clauses")) (arm (PList) () (EListLit)) (arm (PAs "ts" (PCons (PCon "Threaded" (PVar "ps") (PVar "first") PWild) PWild)) () (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "filterList") (EApp (EVar "inAll") (EVar "ts"))) (EVar "first"))) (DoExpr (EIf (EBinOp ">=" (EApp (EVar "listLen") (EVar "shared")) (ELit (LInt 2))) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "paramName") (EVar "ps")) (EVar "i")))) (EVar "shared"))) (DoLet false false (PVar "calls") (EApp (EApp (EDictApp "flatMap") (EVar "threadedCalls")) (EVar "ts"))) (DoExpr (EListLit (EApp (EApp (EApp (EApp (EVar "report") (EVar "name")) (EVar "loc")) (EVar "names")) (EApp (EVar "fixLater") (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "threadFix") (EVar "facts")) (EVar "prog")) (EVar "g")) (EVar "shared")) (EVar "names")) (EVar "calls")))))))) (EListLit)))))))
@@ -1301,18 +1290,14 @@ dropLine plan l =
 (DFunDef false "lineFits" ((PVar "plan") (PVar "sp") (PVar "l")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "lineText") (EVar "plan")) (EVar "l"))) (DoExpr (EBinOp "&&" (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "\"\"\""))) (EVar "s")) (EApp (EApp (EVar "contains") (ELit (LString "\t"))) (EVar "s")))) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "l") (EFieldAccess (EVar "sp") "spFirst")) (EApp (EVar "not") (EApp (EVar "isCodeText") (EVar "s")))) (EBinOp ">" (EApp (EApp (EVar "indentAt") (EVar "plan")) (EVar "l")) (ELit (LInt 0))))))))
 (DTypeSig false "usedBeyondCalls" (TyFun (TyCon "Plan") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "usedBeyondCalls" ((PVar "plan") (PVar "bodies") (PVar "v")) (EBinOp ">" (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (EApp (EVar "countVar") (EVar "v"))) (EVar "bodies"))) (EApp (EVar "listLen") (EFieldAccess (EVar "plan") "plCalls"))))
-(DTypeSig false "countVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Int"))))
-(DFunDef false "countVar" ((PVar "x") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "w")) () (EIf (EBinOp "==" (EVar "w") (EVar "x")) (ELit (LInt 1)) (ELit (LInt 0)))) (arm (PVar "e2") () (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (EApp (EVar "countVar") (EVar "x"))) (EApp (EVar "childExprs") (EVar "e2")))))))
 (DTypeSig false "mayStayUnlifted" (TyFun (TyCon "Plan") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))
 (DFunDef false "mayStayUnlifted" ((PVar "plan") (PVar "prog")) (EBinOp "||" (EBinOp ">" (EFieldAccess (EVar "plan") "plArity") (EVar "liftArityCap")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "sigNamed") (EFieldAccess (EVar "plan") "plName"))) (EVar "prog")) (arm (PCon "Some" (PCon "TyConstrained" PWild PWild)) () (EVar "True")) (arm PWild () (EVar "False")))))
 (DTypeSig false "buildsModuloCons" (TyFun (TyCon "Plan") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "buildsModuloCons" ((PVar "plan") (PVar "e")) (EBinOp "||" (EApp (EApp (EVar "consTail") (EVar "plan")) (EApp (EVar "unwrapLoc") (EVar "e"))) (EApp (EApp (EVar "anyList") (EApp (EVar "buildsModuloCons") (EVar "plan"))) (EApp (EVar "childExprs") (EApp (EVar "unwrapLoc") (EVar "e"))))))
 (DTypeSig false "consTail" (TyFun (TyCon "Plan") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "consTail" ((PVar "plan") (PCon "EBinOp" (PLit (LString "::")) PWild (PVar "tl") PWild)) (EApp (EApp (EVar "isSelfApp") (EVar "plan")) (EVar "tl")))
-(DFunDef false "consTail" ((PVar "plan") (PAs "e" (PCon "EApp" PWild PWild))) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "isCtorHead") (EVar "hd")) (EMatch (EApp (EVar "last") (EVar "args")) (arm (PCon "Some" (PVar "a")) () (EApp (EApp (EVar "isSelfApp") (EVar "plan")) (EVar "a"))) (arm (PCon "None") () (EVar "False")))))))
+(DFunDef false "consTail" ((PVar "plan") (PAs "e" (PCon "EApp" PWild PWild))) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EVar "isCtorRef") (EVar "hd")) (EMatch (EApp (EVar "last") (EVar "args")) (arm (PCon "Some" (PVar "a")) () (EApp (EApp (EVar "isSelfApp") (EVar "plan")) (EVar "a"))) (arm (PCon "None") () (EVar "False")))))))
 (DFunDef false "consTail" (PWild PWild) (EVar "False"))
-(DTypeSig false "isCtorHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isCtorHead" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" (PVar "c")) () (EApp (EVar "isCtorName") (EVar "c"))) (arm PWild () (EVar "False"))))
 (DTypeSig false "isSelfApp" (TyFun (TyCon "Plan") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "isSelfApp" ((PVar "plan") (PVar "e")) (EMatch (EApp (EApp (EVar "spineOf") (EVar "e")) (EListLit)) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (EFieldAccess (EVar "plan") "plName")) (EVar "hd")) (EBinOp "==" (EApp (EVar "listLen") (EVar "args")) (EFieldAccess (EVar "plan") "plArity"))))))
 (DTypeSig false "armGuardReadsInvariant" (TyFun (TyCon "Plan") (TyFun (TyCon "Expr") (TyCon "Bool"))))

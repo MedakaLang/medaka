@@ -1,5 +1,5 @@
 # META
-source_lines=714
+source_lines=702
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted Medaka REPL (Stage 4, Phase B.9)
@@ -38,21 +38,21 @@ import frontend.parser.{
 }
 import frontend.desugar.{desugar}
 import frontend.resolve.{
-  ResolveWalk(..), TrustClass(..), TrustClasses, ownClasses, openWalk,
-  resolveGraph, resolvedErrors
+  ResolveWalk(..), openWalk, resolveGraph, resolvedErrors
 }
+import frontend.resolve_trust.{TrustClass(..), TrustClasses, ownClasses}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes}
 import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
-import driver.diagnostics.{
-  desugaredModPairs, hintResErrors, loadErrorText, resDiagText,
-  stdlibExportsReader, tcDiagText
-}
+import driver.diagnostics.{desugaredModPairs, loadErrorText}
+import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
+import driver.stage_diags.{resDiagText}
+import driver.diag_text.{tcDiagText}
 import driver.loader.{
   EntryTrust(..), LoadedDecls, dropPathTriple, entryTrust, loadErrorMessage,
-  loadProgramFilesLocatedCachedSourcesNotesE, packageFaultsOf, projectTrust,
-  stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
+  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE, packageFaultsOf,
+  projectTrust, stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
 }
 import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
@@ -71,8 +71,12 @@ import support.ordmap.{OrdMap, omEmpty}
 import support.path.{canonicalOrSelf, joinPath}
 import tools.doctest.{hasUseDecls}
 import support.util.{contains, joinWith, startsWith, lookupAssoc}
+import array.{last}
+import char.{isAlphaNumAscii}
 import string.{
   split as splitString,
+  stripSuffix,
+  toChars,
   trimAscii,
   replaceAll,
   contains as hasSubstring,
@@ -129,30 +133,14 @@ initSession stdlibDir runtimeDecls preludeDecls trust =
   userBindingsRef := []
 
 -- ── Multi-line continuation heuristic ────────────────────────────────────
-isIdentChar : String -> Bool
-isIdentChar s =
-  let c = if stringLength s > 0 then stringSlice 0 1 s else ""
-  c >= "a" && c <= "z"
-    || c >= "A" && c <= "Z"
-    || c >= "0" && c <= "9"
-    || c == "_"
-
 endsWithKeyword : String -> String -> Bool
 endsWithKeyword line kw =
-  let s = trimAscii line
-  let ls = stringLength s
-  let lk = stringLength kw
-  if ls < lk then
-    False
-  else
-    let suffix = stringSlice (ls - lk) ls s
-    if suffix == kw then
-      if ls == lk then
-        True
-      else
-        not (isIdentChar (stringSlice (ls - lk - 1) (ls - lk) s))
-    else
-      False
+  let before = map toChars (stripSuffix kw (trimAscii line))
+  match before
+    None => False
+    Some cs => match last cs
+      None => True
+      Some c => not (isAlphaNumAscii c || c == '_')
 
 filterEmpty : List String -> List String
 filterEmpty [] = []
@@ -260,18 +248,18 @@ importedModules : List String ->
   String ->
   <IO> Result String (List LoadedDecls, OrdMap String, List Decl)
 importedModules roots parsed source =
-  let (loaded, sources) =
-    loadProgramFilesLocatedCachedSourcesNotesE
+  let load =
+    loadProgramFilesLocatedCachedSourcesJudgedE
       (_ text => parseLocatedResult text)
       parsed
       (path => if path == stdinEntry then Some source else None)
       stdinEntry
       roots
-  match loaded
+  match load.jlResult
     Err fault => Err (loadErrorMessage fault)
     Ok (modules, _) => Ok (
       filter ((mid, path, _) => path /= stdinEntry && mid /= "core") modules,
-      sources,
+      load.jlSources,
       flatMap thirdOf (filter ((_, path, _) => path == stdinEntry) modules),
     )
 
@@ -721,13 +709,17 @@ printInputError declError exprError =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "DataVis" true) (mem "Ns" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false) (mem "parseResult" false) (mem "ParseError" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "ownClasses" false) (mem "openWalk" false) (mem "resolveGraph" false) (mem "resolvedErrors" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "openWalk" false) (mem "resolveGraph" false) (mem "resolvedErrors" false))))
+(DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClass" true) (mem "TrustClasses" false) (mem "ownClasses" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "elaborateModulesWithSchemes" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "ppPubScheme" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "withHeldPrelude" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "desugaredModPairs" false) (mem "hintResErrors" false) (mem "loadErrorText" false) (mem "resDiagText" false) (mem "stdlibExportsReader" false) (mem "tcDiagText" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true) (mem "LoadedDecls" false) (mem "dropPathTriple" false) (mem "entryTrust" false) (mem "loadErrorMessage" false) (mem "loadProgramFilesLocatedCachedSourcesNotesE" false) (mem "packageFaultsOf" false) (mem "projectTrust" false) (mem "stdinEntry" false) (mem "stdlibOwnership" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "desugaredModPairs" false) (mem "loadErrorText" false))))
+(DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrors" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "stage_diags") ((mem "resDiagText" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "tcDiagText" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true) (mem "LoadedDecls" false) (mem "dropPathTriple" false) (mem "entryTrust" false) (mem "loadErrorMessage" false) (mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false) (mem "packageFaultsOf" false) (mem "projectTrust" false) (mem "stdinEntry" false) (mem "stdlibOwnership" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisionsPair" false))))
@@ -737,7 +729,9 @@ printInputError declError exprError =
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "hasUseDecls" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "joinWith" false) (mem "startsWith" false) (mem "lookupAssoc" false))))
-(DUse false (UseGroup ("string") ((mem "split" false "splitString") (mem "trimAscii" false) (mem "replaceAll" false) (mem "contains" false "hasSubstring") (mem "countOccurrences" false) (mem "repeat" false))))
+(DUse false (UseGroup ("array") ((mem "last" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaNumAscii" false))))
+(DUse false (UseGroup ("string") ((mem "split" false "splitString") (mem "stripSuffix" false) (mem "toChars" false) (mem "trimAscii" false) (mem "replaceAll" false) (mem "contains" false "hasSubstring") (mem "countOccurrences" false) (mem "repeat" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "declaredNames" false))))
 (DTypeSig false "accumulatedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "accumulatedRef" () (EApp (EVar "Ref") (EListLit)))
@@ -748,10 +742,8 @@ printInputError declError exprError =
 (DFunDef false "sessionRef" () (EApp (EVar "Ref") (ERecordCreate "Session" ((fa "seStdlibDir" (ELit (LString ""))) (fa "seParsed" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "seRuntime" (EListLit)) (fa "sePrelude" (EListLit)) (fa "seTrust" (ERecordCreate "EntryTrust" ((fa "etTrusted" (EVar "False")) (fa "etClass" (EVar "TrustNoProject")))))))))
 (DTypeSig true "initSession" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "EntryTrust") (TyCon "Unit"))))))
 (DFunDef false "initSession" ((PVar "stdlibDir") (PVar "runtimeDecls") (PVar "preludeDecls") (PVar "trust")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "sessionRef")) (ERecordCreate "Session" ((fa "seStdlibDir" (EVar "stdlibDir")) (fa "seParsed" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "seRuntime" (EVar "runtimeDecls")) (fa "sePrelude" (EVar "preludeDecls")) (fa "seTrust" (EVar "trust")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "accumulatedRef")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "userBindingsRef")) (EListLit)))))
-(DTypeSig false "isIdentChar" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isIdentChar" ((PVar "s")) (EBlock (DoLet false false (PVar "c") (EIf (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "")))) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "a"))) (EBinOp "<=" (EVar "c") (ELit (LString "z")))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "A"))) (EBinOp "<=" (EVar "c") (ELit (LString "Z"))))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "0"))) (EBinOp "<=" (EVar "c") (ELit (LString "9"))))) (EBinOp "==" (EVar "c") (ELit (LString "_")))))))
 (DTypeSig false "endsWithKeyword" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "endsWithKeyword" ((PVar "line") (PVar "kw")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "trimAscii") (EVar "line"))) (DoLet false false (PVar "ls") (EApp (EVar "stringLength") (EVar "s"))) (DoLet false false (PVar "lk") (EApp (EVar "stringLength") (EVar "kw"))) (DoExpr (EIf (EBinOp "<" (EVar "ls") (EVar "lk")) (EVar "False") (EBlock (DoLet false false (PVar "suffix") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "ls") (EVar "lk"))) (EVar "ls")) (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "suffix") (EVar "kw")) (EIf (EBinOp "==" (EVar "ls") (EVar "lk")) (EVar "True") (EApp (EVar "not") (EApp (EVar "isIdentChar") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EBinOp "-" (EVar "ls") (EVar "lk")) (ELit (LInt 1)))) (EBinOp "-" (EVar "ls") (EVar "lk"))) (EVar "s"))))) (EVar "False"))))))))
+(DFunDef false "endsWithKeyword" ((PVar "line") (PVar "kw")) (EBlock (DoLet false false (PVar "before") (EApp (EApp (EVar "map") (EVar "toChars")) (EApp (EApp (EVar "stripSuffix") (EVar "kw")) (EApp (EVar "trimAscii") (EVar "line"))))) (DoExpr (EMatch (EVar "before") (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "cs")) () (EMatch (EApp (EVar "last") (EVar "cs")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "not") (EBinOp "||" (EApp (EVar "isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))))))))))
 (DTypeSig false "filterEmpty" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "filterEmpty" ((PList)) (EListLit))
 (DFunDef false "filterEmpty" ((PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "x")) (ELit (LString ""))) (EApp (EVar "filterEmpty") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "x") (EApp (EVar "filterEmpty") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -782,7 +774,7 @@ printInputError declError exprError =
 (DTypeSig true "nothingImported" (TyFun (TyCon "EntryTrust") (TyCon "Imported")))
 (DFunDef false "nothingImported" ((PVar "trust")) (ERecordCreate "Imported" ((fa "imports" (EListLit)) (fa "modules" (EListLit)) (fa "trusted" (EListLit)) (fa "classes" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass"))) (fa "owned" (EListLit)))))
 (DTypeSig true "importedModules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PTuple (PVar "loaded") (PVar "sources")) (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesNotesE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EVar "loaded") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EBinOp "&&" (EBinOp "/=" (EVar "path") (EVar "stdinEntry")) (EBinOp "/=" (EVar "mid") (ELit (LString "core")))))) (EVar "modules")) (EVar "sources") (EApp (EApp (EVar "flatMap") (EVar "thirdOf")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "path") PWild)) (EBinOp "==" (EVar "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
+(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EBinOp "&&" (EBinOp "/=" (EVar "path") (EVar "stdinEntry")) (EBinOp "/=" (EVar "mid") (ELit (LString "core")))))) (EVar "modules")) (EFieldAccess (EVar "load") "jlSources") (EApp (EApp (EVar "flatMap") (EVar "thirdOf")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "path") PWild)) (EBinOp "==" (EVar "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
 (DTypeSig true "importRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "importRoots" ((PVar "stdlibDir")) (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "stdinEntry")) (EListLit (EVar "stdlibDir"))))
 (DTypeSig false "sessionImports" (TyFun (TyCon "Session") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Imported"))))))
@@ -880,13 +872,17 @@ printInputError declError exprError =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "DataVis" true) (mem "Ns" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false) (mem "parseResult" false) (mem "ParseError" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "ownClasses" false) (mem "openWalk" false) (mem "resolveGraph" false) (mem "resolvedErrors" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "openWalk" false) (mem "resolveGraph" false) (mem "resolvedErrors" false))))
+(DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClass" true) (mem "TrustClasses" false) (mem "ownClasses" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "elaborateModulesWithSchemes" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "ppPubScheme" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "withHeldPrelude" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "desugaredModPairs" false) (mem "hintResErrors" false) (mem "loadErrorText" false) (mem "resDiagText" false) (mem "stdlibExportsReader" false) (mem "tcDiagText" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true) (mem "LoadedDecls" false) (mem "dropPathTriple" false) (mem "entryTrust" false) (mem "loadErrorMessage" false) (mem "loadProgramFilesLocatedCachedSourcesNotesE" false) (mem "packageFaultsOf" false) (mem "projectTrust" false) (mem "stdinEntry" false) (mem "stdlibOwnership" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "desugaredModPairs" false) (mem "loadErrorText" false))))
+(DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrors" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "stage_diags") ((mem "resDiagText" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "tcDiagText" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true) (mem "LoadedDecls" false) (mem "dropPathTriple" false) (mem "entryTrust" false) (mem "loadErrorMessage" false) (mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false) (mem "packageFaultsOf" false) (mem "projectTrust" false) (mem "stdinEntry" false) (mem "stdlibOwnership" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisionsPair" false))))
@@ -896,7 +892,9 @@ printInputError declError exprError =
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "hasUseDecls" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "joinWith" false) (mem "startsWith" false) (mem "lookupAssoc" false))))
-(DUse false (UseGroup ("string") ((mem "split" false "splitString") (mem "trimAscii" false) (mem "replaceAll" false) (mem "contains" false "hasSubstring") (mem "countOccurrences" false) (mem "repeat" false))))
+(DUse false (UseGroup ("array") ((mem "last" false))))
+(DUse false (UseGroup ("char") ((mem "isAlphaNumAscii" false))))
+(DUse false (UseGroup ("string") ((mem "split" false "splitString") (mem "stripSuffix" false) (mem "toChars" false) (mem "trimAscii" false) (mem "replaceAll" false) (mem "contains" false "hasSubstring") (mem "countOccurrences" false) (mem "repeat" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "declaredNames" false))))
 (DTypeSig false "accumulatedRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "accumulatedRef" () (EApp (EVar "Ref") (EListLit)))
@@ -907,10 +905,8 @@ printInputError declError exprError =
 (DFunDef false "sessionRef" () (EApp (EVar "Ref") (ERecordCreate "Session" ((fa "seStdlibDir" (ELit (LString ""))) (fa "seParsed" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "seRuntime" (EListLit)) (fa "sePrelude" (EListLit)) (fa "seTrust" (ERecordCreate "EntryTrust" ((fa "etTrusted" (EVar "False")) (fa "etClass" (EVar "TrustNoProject")))))))))
 (DTypeSig true "initSession" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "EntryTrust") (TyCon "Unit"))))))
 (DFunDef false "initSession" ((PVar "stdlibDir") (PVar "runtimeDecls") (PVar "preludeDecls") (PVar "trust")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "sessionRef")) (ERecordCreate "Session" ((fa "seStdlibDir" (EVar "stdlibDir")) (fa "seParsed" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "seRuntime" (EVar "runtimeDecls")) (fa "sePrelude" (EVar "preludeDecls")) (fa "seTrust" (EVar "trust")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "accumulatedRef")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "userBindingsRef")) (EListLit)))))
-(DTypeSig false "isIdentChar" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isIdentChar" ((PVar "s")) (EBlock (DoLet false false (PVar "c") (EIf (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "")))) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "a"))) (EBinOp "<=" (EVar "c") (ELit (LString "z")))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "A"))) (EBinOp "<=" (EVar "c") (ELit (LString "Z"))))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LString "0"))) (EBinOp "<=" (EVar "c") (ELit (LString "9"))))) (EBinOp "==" (EVar "c") (ELit (LString "_")))))))
 (DTypeSig false "endsWithKeyword" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "endsWithKeyword" ((PVar "line") (PVar "kw")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "trimAscii") (EVar "line"))) (DoLet false false (PVar "ls") (EApp (EVar "stringLength") (EVar "s"))) (DoLet false false (PVar "lk") (EApp (EVar "stringLength") (EVar "kw"))) (DoExpr (EIf (EBinOp "<" (EVar "ls") (EVar "lk")) (EVar "False") (EBlock (DoLet false false (PVar "suffix") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "ls") (EVar "lk"))) (EVar "ls")) (EVar "s"))) (DoExpr (EIf (EBinOp "==" (EVar "suffix") (EVar "kw")) (EIf (EBinOp "==" (EVar "ls") (EVar "lk")) (EVar "True") (EApp (EVar "not") (EApp (EVar "isIdentChar") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EBinOp "-" (EVar "ls") (EVar "lk")) (ELit (LInt 1)))) (EBinOp "-" (EVar "ls") (EVar "lk"))) (EVar "s"))))) (EVar "False"))))))))
+(DFunDef false "endsWithKeyword" ((PVar "line") (PVar "kw")) (EBlock (DoLet false false (PVar "before") (EApp (EApp (EMethodRef "map") (EVar "toChars")) (EApp (EApp (EVar "stripSuffix") (EVar "kw")) (EApp (EVar "trimAscii") (EVar "line"))))) (DoExpr (EMatch (EVar "before") (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "cs")) () (EMatch (EApp (EVar "last") (EVar "cs")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "not") (EBinOp "||" (EApp (EVar "isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))))))))))
 (DTypeSig false "filterEmpty" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "filterEmpty" ((PList)) (EListLit))
 (DFunDef false "filterEmpty" ((PCons (PVar "x") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "trimAscii") (EVar "x")) (ELit (LString ""))) (EApp (EVar "filterEmpty") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "x") (EApp (EVar "filterEmpty") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -941,7 +937,7 @@ printInputError declError exprError =
 (DTypeSig true "nothingImported" (TyFun (TyCon "EntryTrust") (TyCon "Imported")))
 (DFunDef false "nothingImported" ((PVar "trust")) (ERecordCreate "Imported" ((fa "imports" (EListLit)) (fa "modules" (EListLit)) (fa "trusted" (EListLit)) (fa "classes" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass"))) (fa "owned" (EListLit)))))
 (DTypeSig true "importedModules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PTuple (PVar "loaded") (PVar "sources")) (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesNotesE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EVar "loaded") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EBinOp "&&" (EBinOp "/=" (EVar "path") (EVar "stdinEntry")) (EBinOp "/=" (EVar "mid") (ELit (LString "core")))))) (EVar "modules")) (EVar "sources") (EApp (EApp (EDictApp "flatMap") (EVar "thirdOf")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "path") PWild)) (EBinOp "==" (EVar "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
+(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EBinOp "&&" (EBinOp "/=" (EVar "path") (EVar "stdinEntry")) (EBinOp "/=" (EVar "mid") (ELit (LString "core")))))) (EVar "modules")) (EFieldAccess (EVar "load") "jlSources") (EApp (EApp (EDictApp "flatMap") (EVar "thirdOf")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "path") PWild)) (EBinOp "==" (EVar "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
 (DTypeSig true "importRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "importRoots" ((PVar "stdlibDir")) (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "stdinEntry")) (EListLit (EVar "stdlibDir"))))
 (DTypeSig false "sessionImports" (TyFun (TyCon "Session") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Imported"))))))

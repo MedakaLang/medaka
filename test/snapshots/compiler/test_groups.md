@@ -30,7 +30,7 @@ import list.{indexed, partition, reverse, splitAt, zip}
 import int as Int
 import fs.{makeDirAll}
 import frontend.ast.{Expr}
-import driver.build_cmd.{makeTempDir, cleanupTempDir}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import driver.package_graph.{entryDirOf}
 import tools.doctest.{Engine(..)}
 import tools.target_parse.{parseTargetResult, targetExamples}
@@ -281,7 +281,7 @@ groupNamed group = match group.ggMembers
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
+(DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parseTargetResult" false) (mem "targetExamples" false))))
@@ -349,7 +349,7 @@ groupNamed group = match group.ggMembers
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
+(DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parseTargetResult" false) (mem "targetExamples" false))))

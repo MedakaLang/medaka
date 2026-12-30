@@ -1,5 +1,5 @@
 # META
-source_lines=1328
+source_lines=1316
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration index lint rules query about modules other than the one they
@@ -228,11 +228,8 @@ visExported VisPublic = True
 
 -- `T a b` for a type named `T` with parameters `a b`.
 resultTy : String -> List String -> Ty
-resultTy name params = applyVars (tyConUnresolved name None) params
-
-applyVars : Ty -> List String -> Ty
-applyVars t [] = t
-applyVars t (p :: rest) = applyVars (TyApp t (TyVar p)) rest
+resultTy name params =
+  fold (t p => TyApp t (TyVar p)) (tyConUnresolved name None) params
 
 -- `f1 -> f2 -> ... -> result`.
 funTy : List Ty -> Ty -> Ty
@@ -851,7 +848,10 @@ depNamed roots (name, depRoot) =
 mkScope : String -> List IndexRow -> IndexScope
 mkScope digest rows =
   let m = new ()
-  groupInto (reverse rows) m
+  -- prepending the rows last-first keeps each name's rows in input order
+  each
+    (r => insertInPlace r.ixrName (r :: getOr [] r.ixrName m) m)
+    (reverse rows)
   let signed = filterList isExportedSigValue rows
   IndexScope {
     ixsByName = m,
@@ -891,13 +891,6 @@ rowName r = r.ixrName
 
 rowModule : IndexRow -> String
 rowModule r = r.ixrModule
-
--- Prepending the rows last-first keeps each name's rows in input order.
-groupInto : List IndexRow -> HashMap String (List IndexRow) -> Unit
-groupInto [] _ = ()
-groupInto (r :: rest) m =
-  insertInPlace r.ixrName (r :: getOr [] r.ixrName m) m
-  groupInto rest m
 
 sortedUnique : List String -> List String
 sortedUnique xs = dropRepeats (sortBy stringCompare xs)
@@ -1016,12 +1009,7 @@ answerOf (ProjectIndex _ _ roots _ _) (QOwner path) =
 -- Whether `modId` is a file of the project, where the file's states say; `None`
 -- for a module they do not cover.
 localModState : ProjectIndex -> String -> Option Bool
-localModState (ProjectIndex _ _ _ states _) modId = lookupState modId states
-
-lookupState : String -> List (String, Bool) -> Option Bool
-lookupState _ [] = None
-lookupState modId ((m, present) :: rest) =
-  if m == modId then Some present else lookupState modId rest
+localModState (ProjectIndex _ _ _ states _) modId = lookup modId states
 
 -- What an answer is compared by when a cached finding is checked against
 -- today's index.  Rows are digested in the order returned, every field but the
@@ -1284,7 +1272,7 @@ indexKnowsModule ix modId = yesAsked ix (QKnows modId)
 -- The project root a file belongs to, as the index read it.  Abstract: the
 -- only way to have one is `fileRootOf`, which logs the question, so every
 -- root-scope question in a log is about a root the log names.
-export data FileRoot = FileRoot String
+export data FileRoot = FileRoot String deriving (Eq)
 
 -- The project root of the index that the file at canonical `path` belongs to;
 -- the root "" when the index read none it lies under.  The answer is logged, so
@@ -1380,10 +1368,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "visExported" ((PCon "VisAbstract")) (EVar "True"))
 (DFunDef false "visExported" ((PCon "VisPublic")) (EVar "True"))
 (DTypeSig false "resultTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))
-(DFunDef false "resultTy" ((PVar "name") (PVar "params")) (EApp (EApp (EVar "applyVars") (EApp (EApp (EVar "tyConUnresolved") (EVar "name")) (EVar "None"))) (EVar "params")))
-(DTypeSig false "applyVars" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))
-(DFunDef false "applyVars" ((PVar "t") (PList)) (EVar "t"))
-(DFunDef false "applyVars" ((PVar "t") (PCons (PVar "p") (PVar "rest"))) (EApp (EApp (EVar "applyVars") (EApp (EApp (EVar "TyApp") (EVar "t")) (EApp (EVar "TyVar") (EVar "p")))) (EVar "rest")))
+(DFunDef false "resultTy" ((PVar "name") (PVar "params")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "t") (PVar "p")) (EApp (EApp (EVar "TyApp") (EVar "t")) (EApp (EVar "TyVar") (EVar "p"))))) (EApp (EApp (EVar "tyConUnresolved") (EVar "name")) (EVar "None"))) (EVar "params")))
 (DTypeSig false "funTy" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyCon "Ty") (TyCon "Ty"))))
 (DFunDef false "funTy" ((PList) (PVar "result")) (EVar "result"))
 (DFunDef false "funTy" ((PCons (PVar "t") (PVar "rest")) (PVar "result")) (EApp (EApp (EVar "TyFun") (EVar "t")) (EApp (EApp (EVar "funTy") (EVar "rest")) (EVar "result"))))
@@ -1521,7 +1506,7 @@ localModOfKey key = match readQuery "" key
 (DTypeSig false "depNamed" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ProjectRoot"))))))
 (DFunDef false "depNamed" ((PVar "roots") (PTuple (PVar "name") (PVar "depRoot"))) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (ETuple (EVar "name") (EVar "d")))) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EBinOp "==" (EFieldAccess (EVar "d") "prRoot") (EVar "depRoot")))) (EVar "roots"))))
 (DTypeSig false "mkScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "IndexScope"))))
-(DFunDef false "mkScope" ((PVar "digest") (PVar "rows")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "groupInto") (EApp (EVar "reverse") (EVar "rows"))) (EVar "m"))) (DoLet false false (PVar "signed") (EApp (EApp (EVar "filterList") (EVar "isExportedSigValue")) (EVar "rows"))) (DoExpr (ERecordCreate "IndexScope" ((fa "ixsByName" (EVar "m")) (fa "ixsRows" (EVar "rows")) (fa "ixsNames" (EApp (EVar "sortedUnique") (EApp (EApp (EVar "map") (EVar "rowName")) (EVar "signed")))) (fa "ixsModules" (EApp (EVar "sortedUnique") (EApp (EApp (EVar "map") (EVar "rowModule")) (EVar "signed")))) (fa "ixsWords" (EApp (EVar "Ref") (EVar "None"))) (fa "ixsDigest" (EIf (EBinOp "==" (EVar "digest") (ELit (LString ""))) (EApp (EVar "rowsDigest") (EVar "rows")) (EVar "digest"))))))))
+(DFunDef false "mkScope" ((PVar "digest") (PVar "rows")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "insertInPlace") (EFieldAccess (EVar "r") "ixrName")) (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EFieldAccess (EVar "r") "ixrName")) (EVar "m")))) (EVar "m")))) (EApp (EVar "reverse") (EVar "rows")))) (DoLet false false (PVar "signed") (EApp (EApp (EVar "filterList") (EVar "isExportedSigValue")) (EVar "rows"))) (DoExpr (ERecordCreate "IndexScope" ((fa "ixsByName" (EVar "m")) (fa "ixsRows" (EVar "rows")) (fa "ixsNames" (EApp (EVar "sortedUnique") (EApp (EApp (EVar "map") (EVar "rowName")) (EVar "signed")))) (fa "ixsModules" (EApp (EVar "sortedUnique") (EApp (EApp (EVar "map") (EVar "rowModule")) (EVar "signed")))) (fa "ixsWords" (EApp (EVar "Ref") (EVar "None"))) (fa "ixsDigest" (EIf (EBinOp "==" (EVar "digest") (ELit (LString ""))) (EApp (EVar "rowsDigest") (EVar "rows")) (EVar "digest"))))))))
 (DTypeSig false "scopeWords" (TyFun (TyCon "IndexScope") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "scopeWords" ((PVar "s")) (EMatch (EUnOp "!" (EFieldAccess (EVar "s") "ixsWords")) (arm (PCon "Some" (PVar "words")) () (EVar "words")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "words") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "wordsInto") (ELit (LString ""))) (EFieldAccess (EVar "s") "ixsRows")) (EVar "words"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "s") "ixsWords")) (EApp (EVar "Some") (EVar "words")))) (DoExpr (EVar "words"))))))
 (DTypeSig false "wordsInto" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit")))))
@@ -1533,9 +1518,6 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "rowName" ((PVar "r")) (EFieldAccess (EVar "r") "ixrName"))
 (DTypeSig false "rowModule" (TyFun (TyCon "IndexRow") (TyCon "String")))
 (DFunDef false "rowModule" ((PVar "r")) (EFieldAccess (EVar "r") "ixrModule"))
-(DTypeSig false "groupInto" (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow"))) (TyCon "Unit"))))
-(DFunDef false "groupInto" ((PList) PWild) (ELit LUnit))
-(DFunDef false "groupInto" ((PCons (PVar "r") (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EFieldAccess (EVar "r") "ixrName")) (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EFieldAccess (EVar "r") "ixrName")) (EVar "m")))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "groupInto") (EVar "rest")) (EVar "m")))))
 (DTypeSig false "sortedUnique" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sortedUnique" ((PVar "xs")) (EApp (EVar "dropRepeats") (EApp (EApp (EVar "sortBy") (EVar "stringCompare")) (EVar "xs"))))
 (DTypeSig false "dropRepeats" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1573,10 +1555,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QWord" (PVar "scope") (PVar "word"))) (EApp (EVar "AYes") (EApp (EApp (EVar "has") (EVar "word")) (EApp (EVar "scopeWords") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "scope"))))))
 (DFunDef false "answerOf" ((PCon "ProjectIndex" PWild PWild (PVar "roots") PWild PWild) (PCon "QOwner" (PVar "path"))) (EApp (EVar "AText") (EApp (EApp (EVar "ownerRootOf") (EVar "roots")) (EVar "path"))))
 (DTypeSig false "localModState" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Bool")))))
-(DFunDef false "localModState" ((PCon "ProjectIndex" PWild PWild PWild (PVar "states") PWild) (PVar "modId")) (EApp (EApp (EVar "lookupState") (EVar "modId")) (EVar "states")))
-(DTypeSig false "lookupState" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyApp (TyCon "Option") (TyCon "Bool")))))
-(DFunDef false "lookupState" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupState" ((PVar "modId") (PCons (PTuple (PVar "m") (PVar "present")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "m") (EVar "modId")) (EApp (EVar "Some") (EVar "present")) (EApp (EApp (EVar "lookupState") (EVar "modId")) (EVar "rest"))))
+(DFunDef false "localModState" ((PCon "ProjectIndex" PWild PWild PWild (PVar "states") PWild) (PVar "modId")) (EApp (EApp (EVar "lookup") (EVar "modId")) (EVar "states")))
 (DTypeSig false "answerDigest" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyFun (TyCon "Reply") (TyCon "String")))))
 (DFunDef false "answerDigest" ((PVar "ix") (PCon "QScope" (PVar "scope")) PWild) (EApp (EApp (EVar "scopeDigestOf") (EVar "ix")) (EVar "scope")))
 (DFunDef false "answerDigest" ((PVar "ix") (PCon "QLocalMod" (PVar "modId")) PWild) (EMatch (EApp (EApp (EVar "localModState") (EVar "ix")) (EVar "modId")) (arm (PCon "Some" (PCon "True")) () (ELit (LString "t"))) (arm (PCon "Some" (PCon "False")) () (ELit (LString "f"))) (arm (PCon "None") () (ELit (LString "?")))))
@@ -1665,6 +1644,7 @@ localModOfKey key = match readQuery "" key
 (DTypeSig true "indexKnowsModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "indexKnowsModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QKnows") (EVar "modId"))))
 (DData Abstract "FileRoot" () ((variant "FileRoot" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "FileRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "FileRoot" (PVar "$der$a0")) (PCon "FileRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
 (DTypeSig true "fileRootOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "FileRoot"))))
 (DFunDef false "fileRootOf" ((PVar "ix") (PVar "path")) (EApp (EVar "FileRoot") (EApp (EApp (EVar "textAsked") (EVar "ix")) (EApp (EVar "QOwner") (EVar "path")))))
 (DTypeSig true "rootRowsNamed" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileRoot") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))))
@@ -1727,10 +1707,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "visExported" ((PCon "VisAbstract")) (EVar "True"))
 (DFunDef false "visExported" ((PCon "VisPublic")) (EVar "True"))
 (DTypeSig false "resultTy" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))
-(DFunDef false "resultTy" ((PVar "name") (PVar "params")) (EApp (EApp (EVar "applyVars") (EApp (EApp (EVar "tyConUnresolved") (EVar "name")) (EVar "None"))) (EVar "params")))
-(DTypeSig false "applyVars" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))
-(DFunDef false "applyVars" ((PVar "t") (PList)) (EVar "t"))
-(DFunDef false "applyVars" ((PVar "t") (PCons (PVar "p") (PVar "rest"))) (EApp (EApp (EVar "applyVars") (EApp (EApp (EVar "TyApp") (EVar "t")) (EApp (EVar "TyVar") (EVar "p")))) (EVar "rest")))
+(DFunDef false "resultTy" ((PVar "name") (PVar "params")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "t") (PVar "p")) (EApp (EApp (EVar "TyApp") (EVar "t")) (EApp (EVar "TyVar") (EVar "p"))))) (EApp (EApp (EVar "tyConUnresolved") (EVar "name")) (EVar "None"))) (EVar "params")))
 (DTypeSig false "funTy" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyCon "Ty") (TyCon "Ty"))))
 (DFunDef false "funTy" ((PList) (PVar "result")) (EVar "result"))
 (DFunDef false "funTy" ((PCons (PVar "t") (PVar "rest")) (PVar "result")) (EApp (EApp (EVar "TyFun") (EVar "t")) (EApp (EApp (EVar "funTy") (EVar "rest")) (EVar "result"))))
@@ -1868,7 +1845,7 @@ localModOfKey key = match readQuery "" key
 (DTypeSig false "depNamed" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRoot")) (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ProjectRoot"))))))
 (DFunDef false "depNamed" ((PVar "roots") (PTuple (PVar "name") (PVar "depRoot"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (ETuple (EVar "name") (EVar "d")))) (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EBinOp "==" (EFieldAccess (EVar "d") "prRoot") (EVar "depRoot")))) (EVar "roots"))))
 (DTypeSig false "mkScope" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "IndexScope"))))
-(DFunDef false "mkScope" ((PVar "digest") (PVar "rows")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "groupInto") (EApp (EVar "reverse") (EVar "rows"))) (EVar "m"))) (DoLet false false (PVar "signed") (EApp (EApp (EVar "filterList") (EVar "isExportedSigValue")) (EVar "rows"))) (DoExpr (ERecordCreate "IndexScope" ((fa "ixsByName" (EVar "m")) (fa "ixsRows" (EVar "rows")) (fa "ixsNames" (EApp (EVar "sortedUnique") (EApp (EApp (EMethodRef "map") (EVar "rowName")) (EVar "signed")))) (fa "ixsModules" (EApp (EVar "sortedUnique") (EApp (EApp (EMethodRef "map") (EVar "rowModule")) (EVar "signed")))) (fa "ixsWords" (EApp (EVar "Ref") (EVar "None"))) (fa "ixsDigest" (EIf (EBinOp "==" (EVar "digest") (ELit (LString ""))) (EApp (EVar "rowsDigest") (EVar "rows")) (EVar "digest"))))))))
+(DFunDef false "mkScope" ((PVar "digest") (PVar "rows")) (EBlock (DoLet false false (PVar "m") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "insertInPlace") (EFieldAccess (EVar "r") "ixrName")) (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EFieldAccess (EVar "r") "ixrName")) (EVar "m")))) (EVar "m")))) (EApp (EVar "reverse") (EVar "rows")))) (DoLet false false (PVar "signed") (EApp (EApp (EVar "filterList") (EVar "isExportedSigValue")) (EVar "rows"))) (DoExpr (ERecordCreate "IndexScope" ((fa "ixsByName" (EVar "m")) (fa "ixsRows" (EVar "rows")) (fa "ixsNames" (EApp (EVar "sortedUnique") (EApp (EApp (EMethodRef "map") (EVar "rowName")) (EVar "signed")))) (fa "ixsModules" (EApp (EVar "sortedUnique") (EApp (EApp (EMethodRef "map") (EVar "rowModule")) (EVar "signed")))) (fa "ixsWords" (EApp (EVar "Ref") (EVar "None"))) (fa "ixsDigest" (EIf (EBinOp "==" (EVar "digest") (ELit (LString ""))) (EApp (EVar "rowsDigest") (EVar "rows")) (EVar "digest"))))))))
 (DTypeSig false "scopeWords" (TyFun (TyCon "IndexScope") (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "scopeWords" ((PVar "s")) (EMatch (EUnOp "!" (EFieldAccess (EVar "s") "ixsWords")) (arm (PCon "Some" (PVar "words")) () (EVar "words")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "words") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "wordsInto") (ELit (LString ""))) (EFieldAccess (EVar "s") "ixsRows")) (EVar "words"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "s") "ixsWords")) (EApp (EVar "Some") (EVar "words")))) (DoExpr (EVar "words"))))))
 (DTypeSig false "wordsInto" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit")))))
@@ -1880,9 +1857,6 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "rowName" ((PVar "r")) (EFieldAccess (EVar "r") "ixrName"))
 (DTypeSig false "rowModule" (TyFun (TyCon "IndexRow") (TyCon "String")))
 (DFunDef false "rowModule" ((PVar "r")) (EFieldAccess (EVar "r") "ixrModule"))
-(DTypeSig false "groupInto" (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow"))) (TyCon "Unit"))))
-(DFunDef false "groupInto" ((PList) PWild) (ELit LUnit))
-(DFunDef false "groupInto" ((PCons (PVar "r") (PVar "rest")) (PVar "m")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EFieldAccess (EVar "r") "ixrName")) (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "getOr") (EListLit)) (EFieldAccess (EVar "r") "ixrName")) (EVar "m")))) (EVar "m"))) (DoExpr (EApp (EApp (EVar "groupInto") (EVar "rest")) (EVar "m")))))
 (DTypeSig false "sortedUnique" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sortedUnique" ((PVar "xs")) (EApp (EVar "dropRepeats") (EApp (EApp (EVar "sortBy") (EVar "stringCompare")) (EVar "xs"))))
 (DTypeSig false "dropRepeats" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1920,10 +1894,7 @@ localModOfKey key = match readQuery "" key
 (DFunDef false "answerOf" ((PVar "ix") (PCon "QWord" (PVar "scope") (PVar "word"))) (EApp (EVar "AYes") (EApp (EApp (EVar "has") (EVar "word")) (EApp (EVar "scopeWords") (EApp (EApp (EVar "scopeOf") (EVar "ix")) (EVar "scope"))))))
 (DFunDef false "answerOf" ((PCon "ProjectIndex" PWild PWild (PVar "roots") PWild PWild) (PCon "QOwner" (PVar "path"))) (EApp (EVar "AText") (EApp (EApp (EVar "ownerRootOf") (EVar "roots")) (EVar "path"))))
 (DTypeSig false "localModState" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Bool")))))
-(DFunDef false "localModState" ((PCon "ProjectIndex" PWild PWild PWild (PVar "states") PWild) (PVar "modId")) (EApp (EApp (EVar "lookupState") (EVar "modId")) (EVar "states")))
-(DTypeSig false "lookupState" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool"))) (TyApp (TyCon "Option") (TyCon "Bool")))))
-(DFunDef false "lookupState" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupState" ((PVar "modId") (PCons (PTuple (PVar "m") (PVar "present")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "m") (EVar "modId")) (EApp (EVar "Some") (EVar "present")) (EApp (EApp (EVar "lookupState") (EVar "modId")) (EVar "rest"))))
+(DFunDef false "localModState" ((PCon "ProjectIndex" PWild PWild PWild (PVar "states") PWild) (PVar "modId")) (EApp (EApp (EVar "lookup") (EVar "modId")) (EVar "states")))
 (DTypeSig false "answerDigest" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "Query") (TyFun (TyCon "Reply") (TyCon "String")))))
 (DFunDef false "answerDigest" ((PVar "ix") (PCon "QScope" (PVar "scope")) PWild) (EApp (EApp (EVar "scopeDigestOf") (EVar "ix")) (EVar "scope")))
 (DFunDef false "answerDigest" ((PVar "ix") (PCon "QLocalMod" (PVar "modId")) PWild) (EMatch (EApp (EApp (EVar "localModState") (EVar "ix")) (EVar "modId")) (arm (PCon "Some" (PCon "True")) () (ELit (LString "t"))) (arm (PCon "Some" (PCon "False")) () (ELit (LString "f"))) (arm (PCon "None") () (ELit (LString "?")))))
@@ -2012,6 +1983,7 @@ localModOfKey key = match readQuery "" key
 (DTypeSig true "indexKnowsModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "indexKnowsModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QKnows") (EVar "modId"))))
 (DData Abstract "FileRoot" () ((variant "FileRoot" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "FileRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "FileRoot" (PVar "$der$a0")) (PCon "FileRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
 (DTypeSig true "fileRootOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "FileRoot"))))
 (DFunDef false "fileRootOf" ((PVar "ix") (PVar "path")) (EApp (EVar "FileRoot") (EApp (EApp (EVar "textAsked") (EVar "ix")) (EApp (EVar "QOwner") (EVar "path")))))
 (DTypeSig true "rootRowsNamed" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileRoot") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))))

@@ -18,7 +18,7 @@ import tools.agent_rename.{
 import tools.agent_symbols.{
   Session, Site(..), Snapshot, snapshotId, snapshotRoot
 }
-import tools.change_check.{Toolchain}
+import driver.interface_files.{PreludeInputs}
 import tools.diagnostic_delta.{Finding(..), mistakes}
 import tools.lsp_names.{
   Asked, ProjectDocument, renameTarget, snapshotOfDocument
@@ -49,7 +49,7 @@ renamable asked = do
 {- | The edits of each file that rename what is under the cursor of [document] to [new],
    or why there are none.  Comments that write the name as code follow it. -}
 export
-renameEdits : Toolchain ->
+renameEdits : PreludeInputs ->
   Session ->
   ProjectDocument ->
   Asked ->
@@ -140,7 +140,7 @@ placeText snap (Site path loc) =
 (DUse false (UseGroup ("support" "source_index") ((mem "indexSource" false))))
 (DUse false (UseGroup ("tools" "agent_rename") ((mem "DerivedNames" true) (mem "Refusal" true) (mem "Rename" true) (mem "mayRename" false) (mem "nameOf" false) (mem "withProse" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Session" false) (mem "Site" true) (mem "Snapshot" false) (mem "snapshotId" false) (mem "snapshotRoot" false))))
-(DUse false (UseGroup ("tools" "change_check") ((mem "Toolchain" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Finding" true) (mem "mistakes" false))))
 (DUse false (UseGroup ("tools" "lsp_names") ((mem "Asked" false) (mem "ProjectDocument" false) (mem "renameTarget" false) (mem "snapshotOfDocument" false))))
 (DUse false (UseGroup ("tools" "rename_check") ((mem "checkedRename" false) (mem "errorsAfter" false))))
@@ -152,7 +152,7 @@ placeText snap (Site path loc) =
 (DFunDef false "checkedFiles" () (ELit (LInt 1000)))
 (DTypeSig true "renamable" (TyFun (TyCon "Asked") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "String"))))
 (DFunDef false "renamable" ((PVar "asked")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "renameTarget") (EVar "asked"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "snap") (PVar "target")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EBinOp "<<" (EVar "Some") (EApp (EVar "refusalText") (EVar "snap")))) (EApp (EApp (EApp (EVar "mayRename") (EVar "derivedNames")) (EVar "snap")) (EVar "target")))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EVar "nameOf") (EVar "target"))))))))))
-(DTypeSig true "renameEdits" (TyFun (TyCon "Toolchain") (TyFun (TyCon "Session") (TyFun (TyCon "ProjectDocument") (TyFun (TyCon "Asked") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "FileEdit"))))))))))
+(DTypeSig true "renameEdits" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "Session") (TyFun (TyCon "ProjectDocument") (TyFun (TyCon "Asked") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "FileEdit"))))))))))
 (DFunDef false "renameEdits" ((PVar "toolchain") (PVar "session") (PVar "document") (PVar "asked") (PVar "new")) (EMatch (EApp (EVar "renameTarget") (EVar "asked")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EApp (EVar "optionOr") (ELit (LString "no name of the program is there"))) (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "snap") (PVar "target"))) () (EBlock (DoLet false false (PVar "planned") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedRename") (EVar "derivedNames")) (EVar "toolchain")) (EVar "snap")) (EVar "checkedFiles")) (EApp (EVar "withProse") (EVar "False"))) (EVar "target")) (EVar "new"))) (DoExpr (EMatch (EVar "planned") (arm (PCon "Err" (PVar "refusal")) () (EApp (EVar "Err") (EApp (EApp (EVar "refusalText") (EVar "snap")) (EVar "refusal")))) (arm (PCon "Ok" (PTuple (PVar "plan") (PVar "check"))) () (EMatch (EApp (EVar "errorsAfter") (EVar "check")) (arm (PList) () (EIf (EBinOp "==" (EApp (EVar "snapshotId") (EApp (EApp (EVar "snapshotOfDocument") (EVar "session")) (EVar "document"))) (EApp (EVar "snapshotId") (EVar "snap"))) (EApp (EVar "Ok") (EFieldAccess (EVar "plan") "rnEdits")) (EApp (EVar "Err") (ELit (LString "a file of the project changed in the meantime: try again"))))) (arm (PVar "errors") () (EApp (EVar "Err") (EApp (EApp (EVar "newErrorsText") (EVar "snap")) (EVar "errors"))))))))))))
 (DTypeSig true "documentEdit" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "FileEdit") (TyCon "Json")))))
 (DFunDef false "documentEdit" ((PVar "uri") (PVar "version") (PVar "edit")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EFieldAccess (EVar "edit") "feBefore"))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "textDocument")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (ETuple (ELit (LString "version")) (EApp (EApp (EApp (EVar "option") (EVar "JNull")) (EVar "JInt")) (EVar "version")))))) (ETuple (ELit (LString "edits")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EVar "index")) (EFieldAccess (EVar "e") "teAt"))) (ETuple (ELit (LString "newText")) (EApp (EVar "JString") (EFieldAccess (EVar "e") "teNew"))))))) (EFieldAccess (EVar "edit") "feEdits")))))))))
@@ -174,7 +174,7 @@ placeText snap (Site path loc) =
 (DUse false (UseGroup ("support" "source_index") ((mem "indexSource" false))))
 (DUse false (UseGroup ("tools" "agent_rename") ((mem "DerivedNames" true) (mem "Refusal" true) (mem "Rename" true) (mem "mayRename" false) (mem "nameOf" false) (mem "withProse" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Session" false) (mem "Site" true) (mem "Snapshot" false) (mem "snapshotId" false) (mem "snapshotRoot" false))))
-(DUse false (UseGroup ("tools" "change_check") ((mem "Toolchain" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Finding" true) (mem "mistakes" false))))
 (DUse false (UseGroup ("tools" "lsp_names") ((mem "Asked" false) (mem "ProjectDocument" false) (mem "renameTarget" false) (mem "snapshotOfDocument" false))))
 (DUse false (UseGroup ("tools" "rename_check") ((mem "checkedRename" false) (mem "errorsAfter" false))))
@@ -186,7 +186,7 @@ placeText snap (Site path loc) =
 (DFunDef false "checkedFiles" () (ELit (LInt 1000)))
 (DTypeSig true "renamable" (TyFun (TyCon "Asked") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "String"))))
 (DFunDef false "renamable" ((PVar "asked")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "renameTarget") (EVar "asked"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "snap") (PVar "target")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EBinOp "<<" (EVar "Some") (EApp (EVar "refusalText") (EVar "snap")))) (EApp (EApp (EApp (EVar "mayRename") (EVar "derivedNames")) (EVar "snap")) (EVar "target")))) (ELam (PWild) (EApp (EVar "Ok") (EApp (EVar "nameOf") (EVar "target"))))))))))
-(DTypeSig true "renameEdits" (TyFun (TyCon "Toolchain") (TyFun (TyCon "Session") (TyFun (TyCon "ProjectDocument") (TyFun (TyCon "Asked") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "FileEdit"))))))))))
+(DTypeSig true "renameEdits" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "Session") (TyFun (TyCon "ProjectDocument") (TyFun (TyCon "Asked") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "FileEdit"))))))))))
 (DFunDef false "renameEdits" ((PVar "toolchain") (PVar "session") (PVar "document") (PVar "asked") (PVar "new")) (EMatch (EApp (EVar "renameTarget") (EVar "asked")) (arm (PCon "Err" (PVar "why")) () (EApp (EVar "Err") (EApp (EApp (EVar "optionOr") (ELit (LString "no name of the program is there"))) (EVar "why")))) (arm (PCon "Ok" (PTuple (PVar "snap") (PVar "target"))) () (EBlock (DoLet false false (PVar "planned") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkedRename") (EVar "derivedNames")) (EVar "toolchain")) (EVar "snap")) (EVar "checkedFiles")) (EApp (EVar "withProse") (EVar "False"))) (EVar "target")) (EVar "new"))) (DoExpr (EMatch (EVar "planned") (arm (PCon "Err" (PVar "refusal")) () (EApp (EVar "Err") (EApp (EApp (EVar "refusalText") (EVar "snap")) (EVar "refusal")))) (arm (PCon "Ok" (PTuple (PVar "plan") (PVar "check"))) () (EMatch (EApp (EVar "errorsAfter") (EVar "check")) (arm (PList) () (EIf (EBinOp "==" (EApp (EVar "snapshotId") (EApp (EApp (EVar "snapshotOfDocument") (EVar "session")) (EVar "document"))) (EApp (EVar "snapshotId") (EVar "snap"))) (EApp (EVar "Ok") (EFieldAccess (EVar "plan") "rnEdits")) (EApp (EVar "Err") (ELit (LString "a file of the project changed in the meantime: try again"))))) (arm (PVar "errors") () (EApp (EVar "Err") (EApp (EApp (EVar "newErrorsText") (EVar "snap")) (EVar "errors"))))))))))))
 (DTypeSig true "documentEdit" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "FileEdit") (TyCon "Json")))))
 (DFunDef false "documentEdit" ((PVar "uri") (PVar "version") (PVar "edit")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EFieldAccess (EVar "edit") "feBefore"))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "textDocument")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "uri"))) (ETuple (ELit (LString "version")) (EApp (EApp (EApp (EVar "option") (EVar "JNull")) (EVar "JInt")) (EVar "version")))))) (ETuple (ELit (LString "edits")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EMethodRef "index")) (EFieldAccess (EVar "e") "teAt"))) (ETuple (ELit (LString "newText")) (EApp (EVar "JString") (EFieldAccess (EVar "e") "teNew"))))))) (EFieldAccess (EVar "edit") "feEdits")))))))))

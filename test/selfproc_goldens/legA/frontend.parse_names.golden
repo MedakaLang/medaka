@@ -1,0 +1,28 @@
+aliasAdvice : String -> String -> String
+constructorWanted : String
+identNameFor : Token -> ParserE <> String
+identNameP : ParserE <> String
+ifaceNameWanted : String
+interpolatedNameMsg : String -> String
+isCtorChars : Array Char -> Bool
+isCtorName : String -> Bool
+locatedUpperNameP : String -> ParserE <> (String, Loc)
+lowerNameFor : Token -> ParserE <> String
+lowerNameP : ParserE <> String
+maxNestDepth : Int
+nestTooDeepMsg : String
+operatorPlace : ParserE <> OpPlace
+optTrailingComma : ParserE <> Unit
+optTrailingCommaFor : Token -> ParserE <> Unit
+optTrailingCommaTuple : List a -> ParserE <> Unit
+placeOfToken : ParseContext -> Int -> OpPlace
+skipNewlines : ParserE <> Unit
+skipNlFor : Token -> ParserE <> Unit
+stringLitFor : Token -> ParserE <> String
+stringLitP : ParserE <> String
+typeNameWanted : String
+upperNameFor : String -> Token -> ParserE <> String
+upperNameOr : String -> ParserE <> String
+upperNameP : ParserE <> String
+upperQualFor : String -> Token -> Token -> ParserE <> String
+upperQualTail : String -> ParserE <> String

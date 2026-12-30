@@ -1,5 +1,5 @@
 # META
-source_lines=958
+source_lines=951
 stages=DESUGAR,MARK
 # SOURCE
 -- Core IR evaluator — STAGE2-DESIGN §2.1's "trivial Core-IR tree-walker" that
@@ -31,8 +31,8 @@ stages=DESUGAR,MARK
 
 import frontend.visibility.{ExportView(..)}
 import frontend.ast.{
-  TyConOrigin(..), Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..),
-  Ident(..), Ns(..), Loc(..), noBinderId, identModule
+  unplaced, TyConOrigin(..), Lit(..), Pat(..), Addr(..), Decl, Expr(..),
+  NameRef(..), Ident(..), Ns(..), Loc(..), noBinderId, identModule
 }
 import frontend.desugar.{mapDecl}
 import types.extern_source.{runtimeExternSymbol}
@@ -53,12 +53,8 @@ import ir.core_ir.{
   CHead(..),
   FailSite(..),
 }
-import ir.core_ir_lower.{
-  lowerGroupsWith,
-  lowerImplsWithFacts,
-  instanceReqCounts,
-  declaredMethodArities,
-}
+import ir.core_ir_lower.{lowerGroupsWith, lowerImplsWithFacts}
+import ir.method_facts.{instanceReqCounts, declaredMethodArities}
 import ir.let_group.{cellExterns}
 import types.program_facts.{ProgramFacts(..), emptyFacts}
 import support.util.{dedup, contains, filterList, preludeModuleId}
@@ -388,9 +384,7 @@ headExtract (HCon c a) v = extractWith (PCon c OriginUnresolved (cBinders a)) v
 headExtract (HTuple n) v = extractWith (PTuple (cBinders n)) v
 headExtract HCons v =
   extractWith
-    (PCons
-      (PVar "$d0" (Loc "" 0 0 0 0) noBinderId)
-      (PVar "$d1" (Loc "" 0 0 0 0) noBinderId))
+    (PCons (PVar "$d0" unplaced noBinderId) (PVar "$d1" unplaced noBinderId))
     v
 headExtract HNil v = extractWith (PList []) v
 headExtract HUnit v = extractWith (PLit LUnit) v
@@ -409,8 +403,7 @@ cBindersGo : Int -> Int -> List Pat
 cBindersGo i n
   | i >= n = []
   | otherwise =
-    PVar ("$d" ++ intToString i) (Loc "" 0 0 0 0) noBinderId
-      :: cBindersGo (i + 1) n
+    PVar ("$d" ++ intToString i) unplaced noBinderId :: cBindersGo (i + 1) n
 
 nthArm : List CArm -> Int -> Option CArm
 -- Intentional cross-file duplicate of llvm_emit.mdk's copy. This interpreter is
@@ -963,11 +956,12 @@ cevalModulesOutputFacts facts preludeDecls modules =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "TyConOrigin" true) (mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapDecl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CProgram" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerGroupsWith" false) (mem "lowerImplsWithFacts" false) (mem "instanceReqCounts" false) (mem "declaredMethodArities" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerGroupsWith" false) (mem "lowerImplsWithFacts" false))))
+(DUse false (UseGroup ("ir" "method_facts") ((mem "instanceReqCounts" false) (mem "declaredMethodArities" false))))
 (DUse false (UseGroup ("ir" "let_group") ((mem "cellExterns" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "emptyFacts" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "contains" false) (mem "filterList" false) (mem "preludeModuleId" false))))
@@ -1061,7 +1055,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "headExtract" (TyFun (TyCon "CHead") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "headExtract" ((PCon "HCon" (PVar "c") (PVar "a")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EApp (EVar "cBinders") (EVar "a")))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HTuple" (PVar "n")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PTuple") (EApp (EVar "cBinders") (EVar "n")))) (EVar "v")))
-(DFunDef false "headExtract" ((PCon "HCons") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EVar "PCons") (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d0"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d1"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EVar "v")))
+(DFunDef false "headExtract" ((PCon "HCons") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EVar "PCons") (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d0"))) (EVar "unplaced")) (EVar "noBinderId"))) (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d1"))) (EVar "unplaced")) (EVar "noBinderId")))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HNil") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PList") (EListLit))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HUnit") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PLit") (EVar "LUnit"))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HLit" (PVar "l")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PLit") (EVar "l"))) (EVar "v")))
@@ -1070,7 +1064,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "cBinders" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "cBinders" ((PVar "n")) (EApp (EApp (EVar "cBindersGo") (ELit (LInt 0))) (EVar "n")))
 (DTypeSig false "cBindersGo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Pat")))))
-(DFunDef false "cBindersGo" ((PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "PVar") (EBinOp "++" (ELit (LString "$d")) (EApp (EVar "intToString") (EVar "i")))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EApp (EApp (EVar "cBindersGo") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "cBindersGo" ((PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "PVar") (EBinOp "++" (ELit (LString "$d")) (EApp (EVar "intToString") (EVar "i")))) (EVar "unplaced")) (EVar "noBinderId")) (EApp (EApp (EVar "cBindersGo") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "nthArm" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "CArm")))))
 (DFunDef false "nthArm" ((PCons (PVar "a") PWild) (PLit (LInt 0))) (EApp (EVar "Some") (EVar "a")))
 (DFunDef false "nthArm" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "nthArm") (EVar "rest")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))
@@ -1179,11 +1173,12 @@ cevalModulesOutputFacts facts preludeDecls modules =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "TyConOrigin" true) (mem "Lit" true) (mem "Pat" true) (mem "Addr" true) (mem "Decl" false) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "Loc" true) (mem "noBinderId" false) (mem "identModule" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapDecl" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "runtimeExternSymbol" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "CProgram" true) (mem "CTree" true) (mem "CTBranch" true) (mem "CHead" true) (mem "FailSite" true))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerGroupsWith" false) (mem "lowerImplsWithFacts" false) (mem "instanceReqCounts" false) (mem "declaredMethodArities" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerGroupsWith" false) (mem "lowerImplsWithFacts" false))))
+(DUse false (UseGroup ("ir" "method_facts") ((mem "instanceReqCounts" false) (mem "declaredMethodArities" false))))
 (DUse false (UseGroup ("ir" "let_group") ((mem "cellExterns" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "emptyFacts" false))))
 (DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "contains" false) (mem "filterList" false) (mem "preludeModuleId" false))))
@@ -1277,7 +1272,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "headExtract" (TyFun (TyCon "CHead") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "headExtract" ((PCon "HCon" (PVar "c") (PVar "a")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "OriginUnresolved")) (EApp (EVar "cBinders") (EVar "a")))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HTuple" (PVar "n")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PTuple") (EApp (EVar "cBinders") (EVar "n")))) (EVar "v")))
-(DFunDef false "headExtract" ((PCon "HCons") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EVar "PCons") (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d0"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d1"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EVar "v")))
+(DFunDef false "headExtract" ((PCon "HCons") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EApp (EVar "PCons") (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d0"))) (EVar "unplaced")) (EVar "noBinderId"))) (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$d1"))) (EVar "unplaced")) (EVar "noBinderId")))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HNil") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PList") (EListLit))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HUnit") (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PLit") (EVar "LUnit"))) (EVar "v")))
 (DFunDef false "headExtract" ((PCon "HLit" (PVar "l")) (PVar "v")) (EApp (EApp (EVar "extractWith") (EApp (EVar "PLit") (EVar "l"))) (EVar "v")))
@@ -1286,7 +1281,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "cBinders" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "cBinders" ((PVar "n")) (EApp (EApp (EVar "cBindersGo") (ELit (LInt 0))) (EVar "n")))
 (DTypeSig false "cBindersGo" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Pat")))))
-(DFunDef false "cBindersGo" ((PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "PVar") (EBinOp "++" (ELit (LString "$d")) (EApp (EVar "intToString") (EVar "i")))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EApp (EApp (EVar "cBindersGo") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "cBindersGo" ((PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "PVar") (EBinOp "++" (ELit (LString "$d")) (EApp (EVar "intToString") (EVar "i")))) (EVar "unplaced")) (EVar "noBinderId")) (EApp (EApp (EVar "cBindersGo") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "nthArm" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "CArm")))))
 (DFunDef false "nthArm" ((PCons (PVar "a") PWild) (PLit (LInt 0))) (EApp (EVar "Some") (EVar "a")))
 (DFunDef false "nthArm" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "nthArm") (EVar "rest")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))

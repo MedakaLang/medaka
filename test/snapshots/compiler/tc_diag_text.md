@@ -1,5 +1,5 @@
 # META
-source_lines=2774
+source_lines=2750
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -81,7 +81,6 @@ import types.repr.{
 import types.registry.{HeadKey, headKeyOfCon}
 import types.tc_types.{
   DeclaringBinder(..),
-  KeyEntry(..),
   Kind(..),
   MethodBodyKind(..),
   RecordInfo,
@@ -1881,13 +1880,9 @@ implHeadQualifierMsg : String -> String
 implHeadQualifierMsg written =
   "impl head writes `\{written}`, but an instance is chosen by the type's shape and states no authority: it holds at the unqualified type, where a qualified value is used with its qualifier forgotten; write the type without the qualifier"
 
--- the coherence error string for one conflicting pair (OverlappingImpls).  Reached
--- ONLY by the HARD class since F-3d — two mutually-⊑ (α-equal up to renaming) heads,
--- for which "make them disjoint" really is the fix, because no third impl can rank
--- them.  The ⊑-INCOMPARABLE class takes `cohIncomparableMsg` instead, whose remedy
--- is the opposite one (declare the common instance).  #614 filed the old wording as
--- an S2 precisely because it gave the disjointness advice to the incomparable class,
--- where it is both wrong and ineffective.
+-- The message for two impls whose heads are equal up to renaming.  No third impl can rank
+-- them, so the advice is to make them disjoint.  For two incomparable heads the remedy is
+-- the opposite, to declare the common instance (`cohIncomparableMsg`).
 export
 cohOverlapMsg : String -> List Mono -> List Mono -> String
 cohOverlapMsg iface xs ys = match cohPpPair xs ys
@@ -1982,15 +1977,15 @@ cyclicSuperIfaceMsg path =
 --
 -- Wording is arity-neutral: three mutually incomparable impls are constructible
 -- (`C (T Int b c)` / `C (T a Int c)` / `C (T a b Int)`), so every count-bearing word is
--- derived from `listLen cands`, never hardcoded to two.
+-- derived from `listLen heads`, never hardcoded to two.
 --
 -- The remedy clause suggests annotation rather than editing, because a competing impl
--- may be prelude or imported code the reader does not own — `KeyEntry` carries no
--- module id, so the message cannot name which impl that is.
+-- may be prelude or imported code the reader does not own.  [heads] are the competing
+-- impls' heads.
 export
-ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String
-ambiguousOverlapMsg iface goals cands =
-  "ambiguous instance for `\{iface}`: the goal `\{iface} \{ppPredArgsShared goals}` matches \{joinAnd (map (implHeadLabel iface) cands)}, and \{noMinimumClause (listLen cands)}; make them disjoint, or annotate this expression with a type only one of them matches"
+ambiguousOverlapMsg : String -> List Mono -> List (List Ty) -> String
+ambiguousOverlapMsg iface goals heads =
+  "ambiguous instance for `\{iface}`: the goal `\{iface} \{ppPredArgsShared goals}` matches \{joinAnd (map (headLabel iface) heads)}, and \{noMinimumClause (listLen heads)}; make them disjoint, or annotate this expression with a type only one of them matches"
 
 -- "neither is more specific than the other" reads better than the general form at the
 -- overwhelmingly common arity, and presupposes exactly two, so it is gated on two.
@@ -2005,9 +2000,6 @@ joinAnd [] = ""
 joinAnd [x] = x
 joinAnd [x, y] = "\{x} and \{y}"
 joinAnd (x :: rest) = "\{x}, \{joinAnd rest}"
-
-implHeadLabel : String -> KeyEntry -> String
-implHeadLabel iface (KeyEntry _ _ _ _ _ itys _ _) = headLabel iface itys
 
 headLabel : String -> List Ty -> String
 headLabel iface tys = "`impl \{iface} \{joinWith " " (map ppHeadArg tys)}`"
@@ -2406,22 +2398,6 @@ annotTooGeneralMsg ty =
     ++ ppTy ty
     ++ "` is more polymorphic than the expression: a type variable in it is a specific type, or two of its variables are the same type"
 
--- recover the sig-tyvar NAME for a constraint var id (for a readable message);
--- falls back to "a" if the id isn't found among the member's sig tyvars.
-export
-varNameForId : List (String, Ty, List (String, Mono)) -> String -> Int -> String
-varNameForId sigTvMaps m id = match findSigTvMap m sigTvMaps
-  None => "a"
-  Some tvMap => optionOr "a" (findTvName id tvMap)
-
-findSigTvMap : String ->
-  List (String, Ty, List (String, Mono)) ->
-  Option (List (String, Mono))
-findSigTvMap _ [] = None
-findSigTvMap m ((n, _, tvMap) :: rest)
-  | n == m = Some tvMap
-  | otherwise = findSigTvMap m rest
-
 -- wording mirrors `cohCrossModuleMsg`'s shape — name the thing, then name BOTH owners —
 -- without reusing its sentence, which is about a conflicting `impl` and would misname
 -- this cause.
@@ -2784,7 +2760,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false))))
 (DUse false (UseAlias ("string") "S"))
@@ -3318,8 +3294,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "ordinalSentinelMsg" () (ELit (LString "internal error: this module was checked with an unknown module ordinal, so the checks that read what is in scope for a module (written-type kinds, graded impl heads, coherence, interface cycles, phantom methods, superinterface existence) cannot say what is in scope here. This is a compiler bug, not a problem with this program — please report it. Those checks may be incomplete")))
 (DTypeSig true "cyclicSuperIfaceMsg" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "cyclicSuperIfaceMsg" ((PVar "path")) (EBinOp "++" (ELit (LString "cyclic superinterface: ")) (EApp (EApp (EVar "joinWith") (ELit (LString " requires "))) (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "path")))))
-(DTypeSig true "ambiguousOverlapMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyCon "String")))))
-(DFunDef false "ambiguousOverlapMsg" ((PVar "iface") (PVar "goals") (PVar "cands")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous instance for `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: the goal `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "goals")))) (ELit (LString "` matches "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EVar "map") (EApp (EVar "implHeadLabel") (EVar "iface"))) (EVar "cands"))))) (ELit (LString ", and "))) (EApp (EVar "$core.display") (EApp (EVar "noMinimumClause") (EApp (EVar "listLen") (EVar "cands"))))) (ELit (LString "; make them disjoint, or annotate this expression with a type only one of them matches"))))
+(DTypeSig true "ambiguousOverlapMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Ty"))) (TyCon "String")))))
+(DFunDef false "ambiguousOverlapMsg" ((PVar "iface") (PVar "goals") (PVar "heads")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous instance for `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: the goal `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "goals")))) (ELit (LString "` matches "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EVar "map") (EApp (EVar "headLabel") (EVar "iface"))) (EVar "heads"))))) (ELit (LString ", and "))) (EApp (EVar "$core.display") (EApp (EVar "noMinimumClause") (EApp (EVar "listLen") (EVar "heads"))))) (ELit (LString "; make them disjoint, or annotate this expression with a type only one of them matches"))))
 (DTypeSig false "noMinimumClause" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "noMinimumClause" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 2))) (ELit (LString "neither is more specific than the other")) (EIf (EVar "otherwise") (ELit (LString "none of them is more specific than all the others")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "joinAnd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -3327,8 +3303,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "joinAnd" ((PList (PVar "x"))) (EVar "x"))
 (DFunDef false "joinAnd" ((PList (PVar "x") (PVar "y"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " and "))) (EApp (EVar "$core.display") (EVar "y"))) (ELit (LString ""))))
 (DFunDef false "joinAnd" ((PCons (PVar "x") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EVar "rest")))) (ELit (LString ""))))
-(DTypeSig false "implHeadLabel" (TyFun (TyCon "String") (TyFun (TyCon "KeyEntry") (TyCon "String"))))
-(DFunDef false "implHeadLabel" ((PVar "iface") (PCon "KeyEntry" PWild PWild PWild PWild PWild (PVar "itys") PWild PWild)) (EApp (EApp (EVar "headLabel") (EVar "iface")) (EVar "itys")))
 (DTypeSig false "headLabel" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "String"))))
 (DFunDef false "headLabel" ((PVar "iface") (PVar "tys")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "ppHeadArg")) (EVar "tys"))))) (ELit (LString "`"))))
 (DTypeSig false "ppHeadArg" (TyFun (TyCon "Ty") (TyCon "String")))
@@ -3434,11 +3408,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "annotationRowMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "the row of `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "` bounds nothing here: a row bounds the calls of a function, and the annotated expression is not one; write the row on the signature of the function around it, or annotate a function and call it"))))
 (DTypeSig true "annotTooGeneralMsg" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "annotTooGeneralMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "type annotation `")) (EApp (EVar "ppTy") (EVar "ty"))) (ELit (LString "` is more polymorphic than the expression: a type variable in it is a specific type, or two of its variables are the same type"))))
-(DTypeSig true "varNameForId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "varNameForId" ((PVar "sigTvMaps") (PVar "m") (PVar "id")) (EMatch (EApp (EApp (EVar "findSigTvMap") (EVar "m")) (EVar "sigTvMaps")) (arm (PCon "None") () (ELit (LString "a"))) (arm (PCon "Some" (PVar "tvMap")) () (EApp (EApp (EVar "optionOr") (ELit (LString "a"))) (EApp (EApp (EVar "findTvName") (EVar "id")) (EVar "tvMap"))))))
-(DTypeSig false "findSigTvMap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
-(DFunDef false "findSigTvMap" (PWild (PList)) (EVar "None"))
-(DFunDef false "findSigTvMap" ((PVar "m") (PCons (PTuple (PVar "n") PWild (PVar "tvMap")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EVar "tvMap")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findSigTvMap") (EVar "m")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "ambigReexportMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "ambigReexportMsg" ((PVar "n") (PVar "depId") (PVar "mids")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` imported from `"))) (EApp (EVar "$core.display") (EVar "depId"))) (ELit (LString "`: defined in both "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EVar "map") (EVar "backticked")) (EVar "mids"))))) (ELit (LString ""))))
 (DTypeSig true "ambigReexportHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -3566,7 +3535,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false))))
 (DUse false (UseAlias ("string") "S"))
@@ -4100,8 +4069,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "ordinalSentinelMsg" () (ELit (LString "internal error: this module was checked with an unknown module ordinal, so the checks that read what is in scope for a module (written-type kinds, graded impl heads, coherence, interface cycles, phantom methods, superinterface existence) cannot say what is in scope here. This is a compiler bug, not a problem with this program — please report it. Those checks may be incomplete")))
 (DTypeSig true "cyclicSuperIfaceMsg" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "cyclicSuperIfaceMsg" ((PVar "path")) (EBinOp "++" (ELit (LString "cyclic superinterface: ")) (EApp (EApp (EVar "joinWith") (ELit (LString " requires "))) (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "path")))))
-(DTypeSig true "ambiguousOverlapMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyCon "String")))))
-(DFunDef false "ambiguousOverlapMsg" ((PVar "iface") (PVar "goals") (PVar "cands")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous instance for `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: the goal `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "goals")))) (ELit (LString "` matches "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EMethodRef "map") (EApp (EVar "implHeadLabel") (EVar "iface"))) (EVar "cands"))))) (ELit (LString ", and "))) (EApp (EVar "$core.display") (EApp (EVar "noMinimumClause") (EApp (EVar "listLen") (EVar "cands"))))) (ELit (LString "; make them disjoint, or annotate this expression with a type only one of them matches"))))
+(DTypeSig true "ambiguousOverlapMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Ty"))) (TyCon "String")))))
+(DFunDef false "ambiguousOverlapMsg" ((PVar "iface") (PVar "goals") (PVar "heads")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous instance for `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "`: the goal `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "ppPredArgsShared") (EVar "goals")))) (ELit (LString "` matches "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EMethodRef "map") (EApp (EVar "headLabel") (EVar "iface"))) (EVar "heads"))))) (ELit (LString ", and "))) (EApp (EVar "$core.display") (EApp (EVar "noMinimumClause") (EApp (EVar "listLen") (EVar "heads"))))) (ELit (LString "; make them disjoint, or annotate this expression with a type only one of them matches"))))
 (DTypeSig false "noMinimumClause" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "noMinimumClause" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (ELit (LInt 2))) (ELit (LString "neither is more specific than the other")) (EIf (EVar "otherwise") (ELit (LString "none of them is more specific than all the others")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "joinAnd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -4109,8 +4078,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "joinAnd" ((PList (PVar "x"))) (EVar "x"))
 (DFunDef false "joinAnd" ((PList (PVar "x") (PVar "y"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " and "))) (EApp (EVar "$core.display") (EVar "y"))) (ELit (LString ""))))
 (DFunDef false "joinAnd" ((PCons (PVar "x") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EVar "rest")))) (ELit (LString ""))))
-(DTypeSig false "implHeadLabel" (TyFun (TyCon "String") (TyFun (TyCon "KeyEntry") (TyCon "String"))))
-(DFunDef false "implHeadLabel" ((PVar "iface") (PCon "KeyEntry" PWild PWild PWild PWild PWild (PVar "itys") PWild PWild)) (EApp (EApp (EVar "headLabel") (EVar "iface")) (EVar "itys")))
 (DTypeSig false "headLabel" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "String"))))
 (DFunDef false "headLabel" ((PVar "iface") (PVar "tys")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "ppHeadArg")) (EVar "tys"))))) (ELit (LString "`"))))
 (DTypeSig false "ppHeadArg" (TyFun (TyCon "Ty") (TyCon "String")))
@@ -4216,11 +4183,6 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "annotationRowMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "the row of `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "` bounds nothing here: a row bounds the calls of a function, and the annotated expression is not one; write the row on the signature of the function around it, or annotate a function and call it"))))
 (DTypeSig true "annotTooGeneralMsg" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "annotTooGeneralMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "type annotation `")) (EApp (EVar "ppTy") (EVar "ty"))) (ELit (LString "` is more polymorphic than the expression: a type variable in it is a specific type, or two of its variables are the same type"))))
-(DTypeSig true "varNameForId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
-(DFunDef false "varNameForId" ((PVar "sigTvMaps") (PVar "m") (PVar "id")) (EMatch (EApp (EApp (EVar "findSigTvMap") (EVar "m")) (EVar "sigTvMaps")) (arm (PCon "None") () (ELit (LString "a"))) (arm (PCon "Some" (PVar "tvMap")) () (EApp (EApp (EVar "optionOr") (ELit (LString "a"))) (EApp (EApp (EVar "findTvName") (EVar "id")) (EVar "tvMap"))))))
-(DTypeSig false "findSigTvMap" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
-(DFunDef false "findSigTvMap" (PWild (PList)) (EVar "None"))
-(DFunDef false "findSigTvMap" ((PVar "m") (PCons (PTuple (PVar "n") PWild (PVar "tvMap")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EVar "Some") (EVar "tvMap")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findSigTvMap") (EVar "m")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "ambigReexportMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "ambigReexportMsg" ((PVar "n") (PVar "depId") (PVar "mids")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ambiguous `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` imported from `"))) (EApp (EVar "$core.display") (EVar "depId"))) (ELit (LString "`: defined in both "))) (EApp (EVar "$core.display") (EApp (EVar "joinAnd") (EApp (EApp (EMethodRef "map") (EVar "backticked")) (EVar "mids"))))) (ELit (LString ""))))
 (DTypeSig true "ambigReexportHelp" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))

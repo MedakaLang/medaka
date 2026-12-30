@@ -1,0 +1,256 @@
+annotOpt : Expr -> ParserE <> Expr
+appArg : Expr -> ParserE <> Expr
+appArgChain : Expr -> ParserE <> Expr
+appArgFor : Expr -> Token -> ParseContext -> Int -> PR Expr
+appArgR : Expr -> ParseContext -> Int -> PR Expr
+appArgStops : Token -> Bool
+applyAll : Expr -> List Expr -> Expr
+armGuardFor : Token -> ParserE <> (List Guard)
+armGuardOpt : ParserE <> (List Guard)
+armsAfterFirst : Int -> ParserE <> (List Arm)
+armsCons : Int -> ParserE <> (List Arm)
+armsLoop : Int -> ParserE <> (List Arm)
+arrayAfterComma : Expr -> Token -> ParserE <> Expr
+arrayFor : Token -> ParserE <> Expr
+arrayRangeAfter : Expr -> Bool -> ParserE <> Expr
+arrayRest : Expr -> Token -> ParserE <> Expr
+arrowLineMsg : String
+arrowMissingKind : ParseContext -> Int -> ParseDiagnosticKind
+assignFromLhs : Int -> Expr -> Expr -> ParserE <> DoStmt
+assignOpt : Expr -> ParserE <> Expr
+assignTail : Expr -> ParserE <> Expr
+assignTailRaw : Expr -> ParserE <> Expr
+atLetSite : Loc -> Expr -> Expr
+atSourceEnd : ParseContext -> Int -> Bool
+atomRawLocated : ParseContext -> Int -> PR Expr
+bareMinusSection : ParserE <> Expr
+binLevel : Int -> ParseContext -> Int -> PR Expr
+binLevelOf : Token -> Int
+binLevelRest : Int -> ParseContext -> PR Expr -> PR Expr
+binNext : Int -> ParseContext -> PR Expr -> PR Expr
+binOpName : Token -> String
+binRhs : ParseMark -> Int -> ParseContext -> Expr -> Int -> Token -> PR Expr -> PR Expr
+binRhsLevel : Int -> Int
+binTry : Int -> ParseContext -> PR Expr -> Expr -> Int -> Token -> PR Expr
+bindAnnot : Expr -> Ty -> Option (Expr -> List DoStmt)
+bindStmt : (Expr -> List DoStmt) -> ParserE <> (List DoStmt)
+bindStmts : Expr -> Option (Expr -> List DoStmt)
+bindTo : Pat -> Expr -> List DoStmt
+blockOrExpr : List DoStmt -> Expr
+blockWord : Token -> String
+braceFor : String -> Token -> Token -> ParserE <> Expr
+braceItems : String -> ParserE <> (Int, KvItem) -> ParserE <> Expr
+braceKind : List KvItem -> BraceKind
+braceOf : String -> BraceKind -> (List a -> Expr) -> (KvItem -> Option a) -> List (Int, KvItem) -> ParserE <> Expr
+bracketIndexRest : Expr -> Expr -> Token -> ParserE <> Expr
+bracketIndexTail : Expr -> ParserE <> Expr
+branchBlock : ParserE <> Expr
+capitalAfterDotMsg : Option String -> String -> String
+classifyBrace : String -> List (Int, KvItem) -> ParserE <> Expr
+clauseGuardIf : String
+coalesceClauses : List (String, List Pat, Expr, Loc) -> List LetBind
+coalesceGo : String -> Loc -> List FunClause -> List (String, List Pat, Expr, Loc) -> List LetBind
+coalesceStep : String -> Loc -> List FunClause -> String -> List Pat -> Expr -> Loc -> List (String, List Pat, Expr, Loc) -> List LetBind
+committedErrorPos : ParseContext -> Int -> Int
+committedExpr : String -> ParserE <> Expr -> ParserE <> Expr
+consLevel : Int
+curryLam : List Pat -> Expr -> Expr
+derefArg : ParserE <> Expr
+derefArgFor : Token -> ParserE <> Expr
+doBlockClose : Token -> Int -> List DoStmt -> Token -> ParserE <> Expr
+doBlockResult : Token -> Int -> List DoStmt -> ParserE <> Expr
+doEndsInBindingMsg : Token -> ParseDiagnosticKind
+doStmtsCons : ParserE <> (Int, List DoStmt)
+doStmtsFrom : Int -> ParserE <> (Int, List DoStmt)
+doStmtsLoop : Int -> ParserE <> (Int, List DoStmt)
+dotFor : Expr -> Token -> ParserE <> Expr
+dotTail : Expr -> ParserE <> Expr
+elseBranch : ParserE <> Expr
+elsePresent : ParserE <> Expr
+endsLine : Token -> Bool
+eqGuardIfMsg : ParseDiagnosticKind
+eqGuardShapeFrom : Array Token -> Int -> Int -> Bool
+eqGuardShapeP : ParserE <> Bool
+equalsLineMsg : String
+expandPaths : Expr -> List PathAssign -> Result PathAssign (List FieldAssign)
+expectLetIn : ParserE <> Unit
+expectMinus : ParserE <> Unit
+expectMinusGo : Token -> ParserE <> Unit
+expectWhereIndent : ParserE <> Unit
+exprStmtFor : Int -> Expr -> Token -> ParserE <> (List DoStmt)
+exprThenPat : ParserE <> Expr -> (Token -> Bool) -> (Expr -> Option a) -> ParserE <> a -> (a -> ParserE <> b) -> (Expr -> Int -> PR b) -> ParseContext -> Int -> PR b
+fieldAssignRemovedMsg : String -> List String -> String
+fieldPathExtend : Option (String, List String) -> String -> Option (String, List String)
+finishBracketIndex : Expr -> Expr -> ParserE <> Expr
+finishSingletonArray : Expr -> ParserE <> Expr
+finishSingletonList : Expr -> ParserE <> Expr
+flattenFieldPath : Expr -> Option (String, List String)
+gaveUp : ParseContext -> Int -> PR a -> Bool
+guardArmsCons : ParserE <> (List GuardArm)
+guardArmsLoop : ParserE <> (List GuardArm)
+guardArmsWhereOpt : List GuardArm -> ParserE <> Expr
+guardBind : Pat -> ParserE <> Guard
+guardLineMsg : String
+guardQual : ParserE <> Guard
+guardQualLineMsg : ParseDiagnosticKind
+headIsNumeric : Expr -> Bool
+ifConditionOnItsLine : String
+ifKind : Token -> ParserE <> Expr
+ifLet : ParserE <> Expr
+ifPlain : ParserE <> Expr
+indentedBody : ParserE <> Expr
+indexOrSlice : Expr -> ParserE <> Expr
+indexOrSliceRest : Expr -> Expr -> Token -> ParserE <> Expr
+innerFieldName : ParserE <> String
+intMinAsWide : String -> Expr
+interpOpenFor : Token -> ParserE <> String
+interpOpenStr : ParserE <> String
+interpRest : ParserE <> (List InterpPart)
+interpRestFor : Expr -> Token -> ParserE <> (List InterpPart)
+isFatArrowTok : Token -> Bool
+isLArrowTok : Token -> Bool
+isNestTooDeep : PFail -> Bool
+isPatOnlyTok : Token -> Bool
+itemElem : KvItem -> Option Expr
+itemEntry : KvItem -> Option (Expr, Expr)
+itemField : KvItem -> Option FieldAssign
+kvKVorElemFor : Expr -> Token -> ParserE <> KvItem
+lamBody : List Pat -> ParserE <> Expr
+leftSectionGo : Expr -> Expr -> Expr
+leftSectionOrExpr : Expr -> Expr
+leftSectionRhs : Expr -> String -> Expr -> Loc -> Expr -> Expr
+letExprKind : Token -> ParserE <> Expr
+letFunTailFor : String -> Loc -> List Pat -> Expr -> Token -> ParserE <> DoStmt
+letGuardMsg : String
+letIdent : String -> ParserE <> DoStmt
+letIdentBody : String -> Loc -> List Pat -> Token -> ParserE <> DoStmt
+letIdentExpr : String -> ParserE <> Expr
+letIdentExprRest : String -> Loc -> List Pat -> Token -> ParserE <> Expr
+letIdentRest : String -> Loc -> List Pat -> Expr -> ParserE <> DoStmt
+letInFor : Token -> ParserE <> Unit
+letKind : Token -> ParserE <> DoStmt
+letPat : ParserE <> DoStmt
+letPatExpr : ParserE <> Expr
+letRecExpr : ParserE <> Expr
+letRecStmt : ParserE <> DoStmt
+letStmtAt : Loc -> DoStmt -> DoStmt
+letTailFor : Pat -> Expr -> Token -> ParserE <> DoStmt
+letValue : ParserE <> Expr
+letWithoutBody : Token -> Option String
+listAfterComma : Expr -> Token -> ParserE <> Expr
+listFor : Token -> ParserE <> Expr
+listRest : Expr -> Token -> ParserE <> Expr
+localSignatureMsg : String
+localTypeEquals : ParserE <> Unit
+located : ParserE <> Expr -> ParserE <> Expr
+matchArrow : ParserE <> Unit
+matchBody : ParserE <> Expr
+misplacedItemMsg : String -> BraceKind -> KvItem -> String
+missingOperandMsg : Token -> Token -> String
+mulLevel : Int
+negLitArg : Expr -> ParserE <> Expr
+negLitArgFor : Token -> Token -> ParserE <> Expr
+negLitArgGate : Expr -> Token -> ParserE <> Expr
+negLitArgTight : ParserE <> Expr
+negUnary : ParserE <> Expr
+negUnaryFor : Token -> ParserE <> Expr
+operatorToken : OpPlace -> Loc
+orAltExpr : ParserE <> Expr
+orExprOf : Expr -> List Expr -> Expr
+ownLineWhereFor : Expr -> Token -> ParserE <> Expr
+parenFor : Token -> ParserE <> Expr
+parenResult : List Expr -> Expr
+parenSectionOr : Token -> ParserE <> Expr
+parseApp : ParserE <> Expr
+parseArm : Int -> ParserE <> Arm
+parseArmRest : Int -> Pat -> ParserE <> Arm
+parseArms : Int -> ParserE <> (List Arm)
+parseArray : ParserE <> Expr
+parseAspat : ParserE <> Expr
+parseAspatAt : ParserE <> Expr
+parseAspatAtRaw : ParserE <> Expr
+parseAssign : ParserE <> Expr
+parseAtom : ParserE <> Expr
+parseAtomRaw : ParserE <> Expr
+parseBody : ParserE <> Expr
+parseBodyExpr : ParserE <> Expr
+parseBraceItem : ParserE <> (Int, KvItem)
+parseBracketBlock : ParserE <> Expr
+parseBracketElem : ParserE <> Expr
+parseBranch : ParserE <> Expr
+parseDefer : ParserE <> Expr
+parseDo : ParserE <> Expr
+parseDoBlock : Token -> Bool -> ParserE <> Expr
+parseExpr : ParserE <> Expr
+parseExprStmt : ParserE <> (List DoStmt)
+parseGuard : ParserE <> Guard
+parseGuardArm : ParserE <> GuardArm
+parseGuardArmBody : ParserE <> GuardArm
+parseGuardArmFor : Token -> ParserE <> GuardArm
+parseGuardArmIf : Bool -> ParserE <> GuardArm
+parseGuardArms : ParserE <> (List GuardArm)
+parseIf : ParserE <> Expr
+parseInfix : ParserE <> Expr
+parseInterp : ParserE <> Expr
+parseKvBlockElem : ParserE <> KvItem
+parseKvField : ParserE <> KvItem
+parseKvKVorElem : ParserE <> KvItem
+parseKvOrE : ParserE <> KvItem
+parseLam : ParserE <> Expr
+parseLet : ParserE <> Expr
+parseLetStmt : ParserE <> DoStmt
+parseListE : ParserE <> Expr
+parseMatch : ParserE <> Expr
+parseOrAltsExpr : ParserE <> Expr
+parseParen : ParserE <> Expr
+parseParenExpr : ParserE <> Expr
+parsePipe : ParserE <> Expr
+parsePostfix : ParserE <> Expr
+parseRecordUpdate : ParserE <> Expr
+parseRhsExpr : ParserE <> Expr
+parseSectionOp : String -> ParserE <> Expr
+parseStmt : ParserE <> (List DoStmt)
+parseStmts : ParserE <> (List DoStmt)
+parseUnary : ParserE <> Expr
+parseUpperAtom : String -> ParserE <> Expr
+parseWhereBinding : ParserE <> (String, List Pat, Expr, Loc)
+parseWhereBindings : ParserE <> (List (String, List Pat, Expr, Loc))
+patBefore : ParseContext -> ParseMark -> (Token -> Bool) -> ParserE <> a -> Int -> Result Int (a, Int)
+pathsThrough : String -> List PathAssign -> (List PathAssign, List PathAssign)
+pipeLevel : Int
+plainName : Expr -> Option String
+postfixTail : Expr -> ParserE <> Expr
+postfixTailR : Expr -> ParseContext -> Int -> PR Expr
+punName : Expr -> Option String
+rangeAfter : Expr -> Bool -> ParserE <> Expr
+rangeHi : ParserE <> Expr
+rangeHiFor : Token -> ParserE <> Expr
+recordFieldExpr : ParserE <> PathAssign
+recordFieldValue : Loc -> String -> List String -> Token -> ParserE <> Expr
+recordUpdateBar : Token -> ParserE <> Unit
+recordUpdateText : String -> List String -> String
+repeatedFieldMsg : String -> String
+sectionOpStr : Token -> Option String
+sectionTail : String -> Loc -> Token -> ParserE <> Expr
+sliceHi : Expr -> Expr -> Bool -> ParserE <> Expr
+steppedRangeMsg : ParseDiagnosticKind
+stmtFor : Token -> ParserE <> (List DoStmt)
+stmtsCons : ParserE <> (List DoStmt)
+stmtsLoop : ParserE <> (List DoStmt)
+stopOf : PR a -> Int
+thenPR : PR a -> (a -> Int -> PR b) -> PR b
+unaryFor : Token -> ParserE <> Expr
+unrecordSoleStmt : List DoStmt -> ParserE <> Unit
+updateAssigns : Expr -> List PathAssign -> ParserE <> (List FieldAssign)
+updateBase : ParserE <> Expr -> ParserE <> Expr
+updateBaseFrom : Int -> ParserE <> Expr -> ParserE <> Expr
+upperBrace : String -> ParserE <> Expr
+upperTail : String -> Token -> ParserE <> Expr
+variantUpdateTail : String -> ParserE <> Expr -> ParserE <> Expr
+whereBindRest : String -> List Pat -> Token -> ParserE <> (String, List Pat, Expr)
+whereBindingsCons : ParserE <> (List (String, List Pat, Expr, Loc))
+whereBindingsLoop : ParserE <> (List (String, List Pat, Expr, Loc))
+whereEol : Expr -> ParserE <> Expr
+whereIndentFor : Token -> ParserE <> Unit
+whereTail : Expr -> ParserE <> Expr
+withBindSite : Loc -> (String, List Pat, Expr) -> (String, List Pat, Expr, Loc)

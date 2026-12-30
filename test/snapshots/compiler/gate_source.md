@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
    `medaka gate verify` reads gate scripts and gate modules as text, without
    building them.  Here are the readings that need no registry: a Medaka source
    without its comments, the modules it imports, and the paths a file writes from
-   the tree's root.  `gate_cmd.mdk` compares them with the registry's rows. -}
+   the tree's root.  `gate_inputs.mdk` compares them with the registry's rows. -}
 
 import support.char.{isIdentChar}
 import support.util.{endsWith, filterList, splitNl, startsWith}

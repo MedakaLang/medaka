@@ -1,7 +1,6 @@
 blankModuleCtx : GraphCtx -> String -> ModuleCtx
 builtinCtors : SpellingPop Scheme
 callUOblsWindow : ModuleCtx -> Int -> List UObligation
-carryModuleCtx : GraphCtx -> ModuleCtx -> ModuleCtx
 checkRunResidue : ModuleCtx -> CheckRunSeed
 currentScopeStore : GraphCtx -> Unit -> ScopeStore
 defaultReceiverOrdinal : Int
@@ -18,7 +17,6 @@ emptyDeclEnvs : DeclEnvs
 emptyImplEnv : ImplEnv
 emptyImplUniverse : ImplUniverse
 emptyMethodEnv : MethodEnv
-emptyShadowDicts : ShadowDicts
 emptySigVars : SigVars
 emptyTcConfig : TcConfig
 enterStampCtx : ModuleCtx -> StampCtx -> ModuleCtx
@@ -30,7 +28,6 @@ freshGraphRun : Unit -> GraphRun
 freshLocalAbsState : Unit -> LocalAbsState
 freshModuleCells : CheckRunSeed -> String -> ModuleCells
 freshModuleCtx : GraphCtx -> CheckRunSeed -> String -> ModuleCtx
-freshSubRecordsOf : GraphCtx -> GraphCtx
 graphLineageRun : Lineage -> GraphRun
 initialGraphCtx : SpellingPop Scheme -> GraphRun -> GraphCtx
 initialModuleCtx : GraphCtx -> ModuleCtx
@@ -42,8 +39,8 @@ liveSince : ModuleCtx -> Windowed a -> Int -> (List a, List (Ref Tyvar), List a)
 mctxAt : Option Loc -> ModuleCtx -> ModuleCtx
 mctxAtIfSome : Option Loc -> ModuleCtx -> ModuleCtx
 mintGraphCtx : DriveInputs -> GraphCtx
-moduleCellsFrom : Bool -> ModuleCells -> ModuleCells -> ModuleCells -> ModuleCells -> ModuleCells -> ModuleCells
-moduleCtxFrom : Bool -> ModuleCtx -> ModuleCtx -> ModuleCtx -> ModuleCtx -> ModuleCtx -> ModuleCtx
+moduleCellsFrom : ModuleCells -> ModuleCells -> ModuleCells -> ModuleCells -> ModuleCells -> ModuleCells
+moduleCtxFrom : ModuleCtx -> ModuleCtx -> ModuleCtx -> ModuleCtx -> ModuleCtx -> ModuleCtx
 moduleWindow : Int -> Int -> List a -> List a
 noteHighWater : GraphCtx -> Unit
 noteInterners : GraphCtx -> Unit
@@ -51,11 +48,9 @@ plainModuleSeed : List (String, Scheme) -> ModuleSeed
 probeGraphCtx : Unit -> GraphCtx
 raiseHighWaterTo : Int -> Unit
 raiseToHighWater : GraphCtx -> Unit
-refFrom : Bool -> Ref a -> Ref a
 renderEvidenceBinder : GraphCtx -> EvidenceBinderId -> String
 reserveModuleEvidence : Int -> Int -> Int
 sameSpan : Option Loc -> Option Loc -> Bool
-seedCheckRun : List Decl -> CheckRunSeed
 seedCheckRunOver : OracleAcc -> List Decl -> CheckRunSeed
 tcConfigOf : List Atom -> DriveInputs -> TcConfig
 wAll : Windowed a -> List a

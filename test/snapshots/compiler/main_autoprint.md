@@ -1,5 +1,5 @@
 # META
-source_lines=534
+source_lines=504
 stages=DESUGAR,MARK
 # SOURCE
 import string.{split}
@@ -165,7 +165,7 @@ isMainTypeSig _ = False
 -- Medaka identifier can never begin with a digit, so no user declaration — top
 -- level, interface method, or local — can be spelled this way, which is what
 -- makes a reference to it uncapturable rather than merely unlikely to be
--- captured.  (`sanitizeId` is applied to the MODULE id, not the name, so this
+-- captured.  (`mangledName` encodes the MODULE id and keeps the name, so this
 -- reaches the backends verbatim as the tail of `mdk_<core>__0autoprintln`;
 -- digits are legal there, unlike `#`/`$`.)
 export
@@ -180,47 +180,21 @@ autoPrintPinRef =
       "autoPrintPinRef: core is a module origin"
       (mkIdent NsValue (OriginModule "core") autoPrintPinName))
 
--- Re-bind the PRELUDE's own `println` under `autoPrintPinName`, by COPYING its
--- declarations out of the core decl list the caller already holds.
+-- The core declarations with a copy of the prelude's `println` under
+-- `autoPrintPinName`, which no source can spell.
 --
--- 🚨 #2185 / F1 / F2 — WHY A PRELUDE-SIDE RE-BINDING AND NOT A RESPELLING.
--- Slice 1 "fixed" #2185 by respelling the wrap from `EVar "println"` to
--- `EApp (EVar "putStrLn") (EApp (EVar "display") …)`.  Both spellings are bare
--- `EVar`s synthesized INTO THE ENTRY MODULE, and every bare name synthesized
--- there is resolved against the ENTRY MODULE's scope — where a user's own
--- `interface Ifc c where display : c -> String` outranks the prelude's `Display`
--- (`ownMethodIdent`, `methodOwnScope` in `compiler/types/typecheck.mdk`:
--- an OWN declaration wins outright).  So the identical S0 simply moved from
--- `println` to `display`, a name users declare constantly, plus an S1 false
--- reject (`No impl of Ifc for Int`) on a program that declares such an
--- interface and never implements it.  There is no safe SPELLING; the wrap has
--- to stop resolving in the user's scope at all.
+-- The wrap must not name `println`, `putStrLn` or `display` in the entry module:
+-- a name written there is resolved in the entry's scope, where a declaration of
+-- the user's own, such as an interface with a method `display`, comes first.  The
+-- copy was elaborated in the prelude's scope, so what its body names is the
+-- prelude's, and nothing in the entry can capture the reference to it.
 --
--- MEASURED (the discriminator this fix is built on): a user-written
--- `main = println 7` beside `interface Ifc c where display : c -> String` +
--- `impl Ifc Int` prints `7`, not `HIJACKED` — the prelude's `println` body
--- (`putStrLn (display x)`, stdlib/core.mdk) resolves its `display` in the
--- PRELUDE's scope, where `Display` is the one own declaration and no user
--- interface can outrank it.  Only the synthesized occurrence was ever broken.
+-- [coreDecls] is the elaborated prelude, so the copied signature and clauses take
+-- the dictionary parameter, and `executedTrees` applies the copy to the one the
+-- drive's evidence names (`EDictAt autoPrintPinName ev`).
 --
--- So the wrap denotes THAT declaration: [coreDecls] is the ELABORATED
--- prelude, and this copies its `println : Display a => a -> <IO> Unit`
--- signature and clauses, dict parameter included, under an unspellable name
--- and appends them to the core decl list.  `executedTrees` applies the copy to
--- `main`'s body as `EDictAt autoPrintPinName ev`, the dictionary the drive's
--- evidence names.  The copied body was elaborated in the PRELUDE's scope, so its
--- `display`/`putStrLn` resolve exactly as `println`'s own do, and the reference
--- cannot be captured because the name cannot be declared.  No name the wrap
--- synthesizes is resolved in user scope — including `putStrLn`, whose
--- (narrower) capture vector goes with it.
---
--- Copies, not a hand-built AST: no second spelling of
--- `Display a => a -> <IO> Unit` is minted that could drift from the prelude's.
---
--- Fires ONLY when the wrap fires (`shouldAutoPrintMain`, which already requires
--- `definesPrintln`), so a program with a Unit/Async/function `main` — the
--- compiler's own graph included — gets an unchanged core decl list and the
--- self-compile fixpoint is untouched.
+-- The declarations change only for a `main` that is wrapped
+-- (`shouldAutoPrintMain`).
 export
 autoPrintPinCore : List Decl -> List Decl
 autoPrintPinCore coreDecls = coreDecls ++ pinnedPrintlnDecls coreDecls
@@ -373,20 +347,16 @@ wrapCall : Expr -> Loc -> Expr -> Expr
 wrapCall callee _ (ELoc l inner) = ELoc l (EApp callee (ELoc l inner))
 wrapCall callee site body = ELoc site (EApp callee body)
 
--- ── `main : Async _` driver wrap (ASYNC-DESIGN D5, ASYNC-RUNTIME-DESIGN §4.4) ──
--- A `main` whose type heads in `Async` is an inert VALUE until a driver forces
--- it, so forcing it alone runs nothing (#2506).  Every engine drives it through
--- the same rewrite the auto-print wrap uses:
+-- ── the drive of a `main : Async _` ─────────────────────────────────────────
+-- (docs/design/ASYNC-RUNTIME-DESIGN.md §4.4)
+-- A `main` of type `Async _` is a value that runs nothing until something drives
+-- it.  Every engine drives it by one rewrite:
 --   main = <e>   ⟶   main = 0runasync <e>
--- where `0runasync` is the `async` module's own entry driver (`runMain` on
--- every target; it declares a `Unit` result so no backend auto-prints it)
--- re-bound under an unspellable name and
--- imported into the entry module by a synthesized `import async.{0runasync}`.
--- The pinned copy is a DECLARATION OF THE ASYNC MODULE, so its body resolves
--- in that module's scope and no user name can capture the reference — the
--- same argument `autoPrintPinCore` makes for `println`.  The driver's own row
--- is applied here, not in user source, so a program's manifest still lists
--- only what the program performs.
+-- where `0runasync` is a copy of the `async` module's `runMain`, added to that
+-- module and imported by the entry.  Its body resolves in the async module's
+-- scope and its name cannot be spelled, as for `autoPrintPinCore`.  The driver's
+-- own effect row is added here and not in the source, so a program's manifest
+-- lists only what the program performs.
 export
 asyncMainPinName : String
 asyncMainPinName = "0runasync"

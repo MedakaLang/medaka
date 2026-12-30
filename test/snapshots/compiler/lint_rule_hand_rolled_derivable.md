@@ -1,5 +1,5 @@
 # META
-source_lines=188
+source_lines=184
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-hand-rolled-derivable: hand-written Eq/Ord/Debug impl that could be `deriving` (STYLE §6).
@@ -28,6 +28,7 @@ import tools.lint_core.{
   factDeclLocs,
 }
 import tools.lint_shared.{
+  isEVarNamed,
   isStdlibFile,
   ruleNameDerivable,
   tyHeadName,
@@ -133,15 +134,10 @@ comparesFields [] _ = False
 
 comparesVars : String -> String -> String -> Expr -> Bool
 comparesVars method x y e = match stripLocE e
-  EBinOp "==" a b _ => method == "eq" && isVar x a && isVar y b
+  EBinOp "==" a b _ => method == "eq" && isEVarNamed x a && isEVarNamed y b
   EApp f b => match stripLocE f
-    EApp g a => isVar method g && isVar x a && isVar y b
+    EApp g a => isEVarNamed method g && isEVarNamed x a && isEVarNamed y b
     _ => False
-  _ => False
-
-isVar : String -> Expr -> Bool
-isVar x e = match stripLocE e
-  EVar n => n == x
   _ => False
 
 -- A constructor pattern whose arguments are all plain variables.
@@ -198,7 +194,7 @@ singleNamedType _ = None
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false) (mem "oGetCtors" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" true) (mem "mkRule" false) (mem "factOracle" false) (mem "noFix" false) (mem "factDeclLocs" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "isStdlibFile" false) (mem "ruleNameDerivable" false) (mem "tyHeadName" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "isEVarNamed" false) (mem "isStdlibFile" false) (mem "ruleNameDerivable" false) (mem "tyHeadName" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDerivable")) (fa "summary" (ELit (LString "hand-written Eq/Ord/Debug impl that could be `deriving` (STYLE §6)"))) (fa "doc" (ELit (LString "A hand-written `Eq`, `Ord` or `Debug` impl that does exactly what `deriving` would generate is code that can drift from the type. Derive it instead. An impl that does anything else, such as an order of its own, is not reported.\n\nBefore:\n  impl Eq Color where\n    eq Red Red = True\n    eq Green Green = True\n    eq _ _ = False\nAfter:\n  data Color = Red | Green deriving (Eq)"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleDerivable")) (EVar "None")))
 (DTypeSig false "derivableIfaces" (TyApp (TyCon "List") (TyCon "String")))
@@ -225,9 +221,7 @@ singleNamedType _ = None
 (DFunDef false "comparesFields" ((PCons (PTuple (PVar "x") (PVar "y")) (PVar "rest")) (PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "&&")) (PVar "before") (PVar "last") PWild) () (EBinOp "&&" (EApp (EApp (EApp (EApp (EVar "comparesVars") (ELit (LString "eq"))) (EVar "x")) (EVar "y")) (EVar "last")) (EApp (EApp (EVar "comparesFields") (EVar "rest")) (EVar "before")))) (arm PWild () (EVar "False"))))
 (DFunDef false "comparesFields" ((PList) PWild) (EVar "False"))
 (DTypeSig false "comparesVars" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))))
-(DFunDef false "comparesVars" ((PVar "method") (PVar "x") (PVar "y") (PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "==")) (PVar "a") (PVar "b") PWild) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "method") (ELit (LString "eq"))) (EApp (EApp (EVar "isVar") (EVar "x")) (EVar "a"))) (EApp (EApp (EVar "isVar") (EVar "y")) (EVar "b")))) (arm (PCon "EApp" (PVar "f") (PVar "b")) () (EMatch (EApp (EVar "stripLocE") (EVar "f")) (arm (PCon "EApp" (PVar "g") (PVar "a")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isVar") (EVar "method")) (EVar "g")) (EApp (EApp (EVar "isVar") (EVar "x")) (EVar "a"))) (EApp (EApp (EVar "isVar") (EVar "y")) (EVar "b")))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
-(DTypeSig false "isVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isVar" ((PVar "x") (PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "x"))) (arm PWild () (EVar "False"))))
+(DFunDef false "comparesVars" ((PVar "method") (PVar "x") (PVar "y") (PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "==")) (PVar "a") (PVar "b") PWild) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "method") (ELit (LString "eq"))) (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "a"))) (EApp (EApp (EVar "isEVarNamed") (EVar "y")) (EVar "b")))) (arm (PCon "EApp" (PVar "f") (PVar "b")) () (EMatch (EApp (EVar "stripLocE") (EVar "f")) (arm (PCon "EApp" (PVar "g") (PVar "a")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (EVar "method")) (EVar "g")) (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "a"))) (EApp (EApp (EVar "isEVarNamed") (EVar "y")) (EVar "b")))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "ctorVars" (TyFun (TyCon "Pat") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ctorVars" ((PCon "PCon" (PVar "c") PWild (PVar "args"))) (EApp (EApp (EVar "map") (ELam ((PVar "xs")) (ETuple (EVar "c") (EVar "xs")))) (EApp (EApp (EVar "traverse") (EBinOp "<<" (EVar "varName") (EVar "stripLocP"))) (EVar "args"))))
 (DFunDef false "ctorVars" (PWild) (EVar "None"))
@@ -249,7 +243,7 @@ singleNamedType _ = None
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false) (mem "reverseL" false) (mem "zipL" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false) (mem "oGetCtors" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" true) (mem "mkRule" false) (mem "factOracle" false) (mem "noFix" false) (mem "factDeclLocs" false))))
-(DUse false (UseGroup ("tools" "lint_shared") ((mem "isStdlibFile" false) (mem "ruleNameDerivable" false) (mem "tyHeadName" false))))
+(DUse false (UseGroup ("tools" "lint_shared") ((mem "isEVarNamed" false) (mem "isStdlibFile" false) (mem "ruleNameDerivable" false) (mem "tyHeadName" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameDerivable")) (fa "summary" (ELit (LString "hand-written Eq/Ord/Debug impl that could be `deriving` (STYLE §6)"))) (fa "doc" (ELit (LString "A hand-written `Eq`, `Ord` or `Debug` impl that does exactly what `deriving` would generate is code that can drift from the type. Derive it instead. An impl that does anything else, such as an order of its own, is not reported.\n\nBefore:\n  impl Eq Color where\n    eq Red Red = True\n    eq Green Green = True\n    eq _ _ = False\nAfter:\n  data Color = Red | Green deriving (Eq)"))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Universal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "NotFixable")) (fa "needs" (EListLit))))) (EVar "ruleDerivable")) (EVar "None")))
 (DTypeSig false "derivableIfaces" (TyApp (TyCon "List") (TyCon "String")))
@@ -276,9 +270,7 @@ singleNamedType _ = None
 (DFunDef false "comparesFields" ((PCons (PTuple (PVar "x") (PVar "y")) (PVar "rest")) (PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "&&")) (PVar "before") (PVar "last") PWild) () (EBinOp "&&" (EApp (EApp (EApp (EApp (EVar "comparesVars") (ELit (LString "eq"))) (EVar "x")) (EVar "y")) (EVar "last")) (EApp (EApp (EVar "comparesFields") (EVar "rest")) (EVar "before")))) (arm PWild () (EVar "False"))))
 (DFunDef false "comparesFields" ((PList) PWild) (EVar "False"))
 (DTypeSig false "comparesVars" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))))
-(DFunDef false "comparesVars" ((PVar "method") (PVar "x") (PVar "y") (PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "==")) (PVar "a") (PVar "b") PWild) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "method") (ELit (LString "eq"))) (EApp (EApp (EVar "isVar") (EVar "x")) (EVar "a"))) (EApp (EApp (EVar "isVar") (EVar "y")) (EVar "b")))) (arm (PCon "EApp" (PVar "f") (PVar "b")) () (EMatch (EApp (EVar "stripLocE") (EVar "f")) (arm (PCon "EApp" (PVar "g") (PVar "a")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isVar") (EVar "method")) (EVar "g")) (EApp (EApp (EVar "isVar") (EVar "x")) (EVar "a"))) (EApp (EApp (EVar "isVar") (EVar "y")) (EVar "b")))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
-(DTypeSig false "isVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isVar" ((PVar "x") (PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EBinOp "==" (EVar "n") (EVar "x"))) (arm PWild () (EVar "False"))))
+(DFunDef false "comparesVars" ((PVar "method") (PVar "x") (PVar "y") (PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EBinOp" (PLit (LString "==")) (PVar "a") (PVar "b") PWild) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "method") (ELit (LString "eq"))) (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "a"))) (EApp (EApp (EVar "isEVarNamed") (EVar "y")) (EVar "b")))) (arm (PCon "EApp" (PVar "f") (PVar "b")) () (EMatch (EApp (EVar "stripLocE") (EVar "f")) (arm (PCon "EApp" (PVar "g") (PVar "a")) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (EVar "method")) (EVar "g")) (EApp (EApp (EVar "isEVarNamed") (EVar "x")) (EVar "a"))) (EApp (EApp (EVar "isEVarNamed") (EVar "y")) (EVar "b")))) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "ctorVars" (TyFun (TyCon "Pat") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ctorVars" ((PCon "PCon" (PVar "c") PWild (PVar "args"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "xs")) (ETuple (EVar "c") (EVar "xs")))) (EApp (EApp (EMethodRef "traverse") (EBinOp "<<" (EVar "varName") (EVar "stripLocP"))) (EVar "args"))))
 (DFunDef false "ctorVars" (PWild) (EVar "None"))

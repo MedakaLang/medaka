@@ -1,0 +1,24 @@
+aliasName : ParserE <> String
+aliasNameFor : Token -> ParserE <> String
+failIfAliasedMember : List UseMember -> ParserE <> Unit
+importIdent : ParserE <> String
+importIdentFor : Token -> ParserE <> String
+importMember : ParserE <> UseMember
+importMemberFor : Int -> Token -> ParserE <> UseMember
+importPathFor : List String -> ParserE <> UsePath
+importPathForT : List String -> Token -> ParserE <> UsePath
+importQualRest : ParserE <> (List String)
+importQualRestFor : Token -> ParserE <> (List String)
+importQuals : ParserE <> (List String)
+memberAliasFor : Int -> String -> Bool -> Token -> ParserE <> UseMember
+memberAliasName : ParserE <> String
+memberAliasNameFor : Token -> ParserE <> String
+memberAliasOrNot : Int -> String -> Bool -> ParserE <> UseMember
+noExportedAlias : Bool -> UsePath -> ParserE <> Unit
+noMemberAlias : String -> ParserE <> Unit
+noMemberAliasFor : String -> Token -> ParserE <> Unit
+noTrailingAlias : String -> ParserE <> Unit
+noTrailingAliasFor : String -> Token -> ParserE <> Unit
+parseImport : Bool -> ParserE <> Decl
+withAllFor : Int -> String -> Token -> ParserE <> UseMember
+withAllOrNot : Int -> String -> ParserE <> UseMember

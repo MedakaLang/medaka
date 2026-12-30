@@ -29,7 +29,8 @@ import args.{
 }
 import list.{zip, unique, unsnoc}
 import string as S
-import driver.build_cmd.{readPreludeFile, defaultMedakaRoot}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeFile}
 import driver.prelude_write.{elaborateCore}
 import support.replace_file.{writeAllAtomically}
 import driver.interface_files.{
@@ -40,12 +41,14 @@ import driver.interface_files.{
 }
 import driver.diagnostic_value.{Diag}
 import driver.diagnostics.{
-  stdlibExportsReader, analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery,
-  ppDiagCliSrc, diagIsError, chainKeyOf, desugaredModPairs, graphIdOf,
-  GraphId(..), frontEnd, FrontDriveIn(..), FrontInput(..), FrontOutput(..),
-  FrontPolicy(..), FrontProgram(..), ChainSteps(..), preludeDriveInputs,
-  siblingPairsOf, rawPassRows
+  analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery, diagIsError,
+  chainKeyOf, desugaredModPairs, graphIdOf, GraphId(..), frontEnd,
+  FrontDriveIn(..), FrontInput(..), FrontOutput(..), FrontPolicy(..),
+  FrontProgram(..), ChainSteps(..), preludeDriveInputs, siblingPairsOf,
+  rawPassRows
 }
+import driver.stdlib_exports.{stdlibExportsReader}
+import driver.diag_text.{ppDiagCliSrc}
 import driver.loader.{
   isPreludeFile, loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust,
   dropPathTriple
@@ -56,7 +59,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromNames
 }
 import support.stage_count.{failWith, stageExit}
-import support.util.{joinNl, joinWith, lookupAssoc, envOr, preludeModuleId}
+import support.util.{joinNl, joinWith, lookupAssoc, preludeModuleId}
 import types.effect_rows.{Atom, renderAtom}
 import types.interface_frame.{KeyGate, noGate}
 import types.module_interface.{
@@ -1245,10 +1248,7 @@ verifyArgs argv = withArgs verifySpec argv (a => match askedModules verifySpec a
 -- every stdlib module below the stdlib directory this binary resolves.
 askedModules : ArgSpec -> Args -> <IO> Result String (List String)
 askedModules sp a = match (flag "--stdlib" a, a.positionals)
-  (True, []) =>
-    Ok
-      (stdlibModulePaths
-        (envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"))
+  (True, []) => Ok (stdlibModulePaths (installedRoot () ++ "/stdlib"))
   (True, extra :: _) =>
     Err "medaka \{sp.verb}: `--stdlib` takes no module, got `\{extra}`"
   (False, []) => Err "usage: medaka \{sp.verb} (<module.mdk>... | --stdlib)"
@@ -1285,18 +1285,21 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("args") ((mem "Args" false) (mem "ArgSpec" false) (mem "FlagSpec" false) (mem "spec" false) (mem "switch" false) (mem "valueList" false) (mem "withStrictDash" false) (mem "parse" false) (mem "flag" false) (mem "flagValues" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false) (mem "unique" false) (mem "unsnoc" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
+(DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeFile" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false) (mem "FileVerdict" true) (mem "LoadedModule" true) (mem "Probe" true) (mem "moduleInterfacePath" false) (mem "stdlibRootOf" false) (mem "moduleIdUnder" false) (mem "withProbe" false) (mem "loadModuleClosure" false) (mem "moduleFileKeys" false) (mem "moduleFileVerdicts" false) (mem "driveJoin" false) (mem "stdlibModulePaths" false) (mem "highWaterOfSections" false) (mem "savedSyntaxFile" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "stdlibExportsReader" false) (mem "analyzeFrom" false) (mem "analyzeProjectKeyed" false) (mem "freshLoad" false) (mem "openQuery" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false) (mem "chainKeyOf" false) (mem "desugaredModPairs" false) (mem "graphIdOf" false) (mem "GraphId" true) (mem "frontEnd" false) (mem "FrontDriveIn" true) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "ChainSteps" true) (mem "preludeDriveInputs" false) (mem "siblingPairsOf" false) (mem "rawPassRows" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "analyzeFrom" false) (mem "analyzeProjectKeyed" false) (mem "freshLoad" false) (mem "openQuery" false) (mem "diagIsError" false) (mem "chainKeyOf" false) (mem "desugaredModPairs" false) (mem "graphIdOf" false) (mem "GraphId" true) (mem "frontEnd" false) (mem "FrontDriveIn" true) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "ChainSteps" true) (mem "preludeDriveInputs" false) (mem "siblingPairsOf" false) (mem "rawPassRows" false))))
+(DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliSrc" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "isPreludeFile" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "stdlibOwnership" false) (mem "projectTrust" false) (mem "dropPathTriple" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "failWith" false) (mem "stageExit" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "envOr" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "renderAtom" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "KeyGate" false) (mem "noGate" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "ModuleInterface" true) (mem "ModuleTrees" true) (mem "ModuleKey" true) (mem "currentModuleInterfaces" false) (mem "retainModuleInterfaces" false))))
@@ -1491,7 +1494,7 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "verifyArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "verifyArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "verifySpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EApp (EApp (EVar "askedModules") (EVar "verifySpec")) (EVar "a")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PVar "paths")) () (EApp (EVar "verifyCmd") (EVar "paths")))))))
 (DTypeSig false "askedModules" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "Args") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "askedModules" ((PVar "sp") (PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flag") (ELit (LString "--stdlib"))) (EVar "a")) (EFieldAccess (EVar "a") "positionals")) (arm (PTuple (PCon "True") (PList)) () (EApp (EVar "Ok") (EApp (EVar "stdlibModulePaths") (EBinOp "++" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))) (ELit (LString "/stdlib")))))) (arm (PTuple (PCon "True") (PCons (PVar "extra") PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString ": `--stdlib` takes no module, got `"))) (EApp (EVar "$core.display") (EVar "extra"))) (ELit (LString "`"))))) (arm (PTuple (PCon "False") (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " (<module.mdk>... | --stdlib)"))))) (arm (PTuple (PCon "False") (PVar "paths")) () (EApp (EVar "Ok") (EVar "paths")))))
+(DFunDef false "askedModules" ((PVar "sp") (PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flag") (ELit (LString "--stdlib"))) (EVar "a")) (EFieldAccess (EVar "a") "positionals")) (arm (PTuple (PCon "True") (PList)) () (EApp (EVar "Ok") (EApp (EVar "stdlibModulePaths") (EBinOp "++" (EApp (EVar "installedRoot") (ELit LUnit)) (ELit (LString "/stdlib")))))) (arm (PTuple (PCon "True") (PCons (PVar "extra") PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString ": `--stdlib` takes no module, got `"))) (EApp (EVar "$core.display") (EVar "extra"))) (ELit (LString "`"))))) (arm (PTuple (PCon "False") (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " (<module.mdk>... | --stdlib)"))))) (arm (PTuple (PCon "False") (PVar "paths")) () (EApp (EVar "Ok") (EVar "paths")))))
 (DTypeSig false "writeArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))
 (DFunDef false "writeArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "writeSpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EApp (EApp (EVar "askedModules") (EVar "writeSpec")) (EVar "a")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PVar "paths")) () (EBlock (DoLet false false (PVar "targets") (EApp (EApp (EVar "flagValues") (ELit (LString "--target"))) (EVar "a"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "p")) (EApp (EApp (EVar "writeCmd") (EVar "p")) (EVar "targets")))) (EApp (EApp (EVar "filter") (EVar "isCore")) (EVar "paths")))) (DoExpr (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isCore") (EVar "p"))))) (EVar "paths")) (arm (PList) () (ELit LUnit)) (arm (PVar "others") () (EApp (EApp (EVar "writeModules") (EVar "others")) (EVar "targets")))))))))))
 (DTypeSig true "runInterfaceCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))
@@ -1506,18 +1509,21 @@ runInterfaceCmd (sub :: _) =
 (DUse false (UseGroup ("args") ((mem "Args" false) (mem "ArgSpec" false) (mem "FlagSpec" false) (mem "spec" false) (mem "switch" false) (mem "valueList" false) (mem "withStrictDash" false) (mem "parse" false) (mem "flag" false) (mem "flagValues" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false) (mem "unique" false) (mem "unsnoc" false))))
 (DUse false (UseAlias ("string") "S"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeFile" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
+(DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeFile" false))))
 (DUse false (UseGroup ("driver" "prelude_write") ((mem "elaborateCore" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "preludeInterfaceKey" false) (mem "faultComponent" false) (mem "FileVerdict" true) (mem "LoadedModule" true) (mem "Probe" true) (mem "moduleInterfacePath" false) (mem "stdlibRootOf" false) (mem "moduleIdUnder" false) (mem "withProbe" false) (mem "loadModuleClosure" false) (mem "moduleFileKeys" false) (mem "moduleFileVerdicts" false) (mem "driveJoin" false) (mem "stdlibModulePaths" false) (mem "highWaterOfSections" false) (mem "savedSyntaxFile" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "stdlibExportsReader" false) (mem "analyzeFrom" false) (mem "analyzeProjectKeyed" false) (mem "freshLoad" false) (mem "openQuery" false) (mem "ppDiagCliSrc" false) (mem "diagIsError" false) (mem "chainKeyOf" false) (mem "desugaredModPairs" false) (mem "graphIdOf" false) (mem "GraphId" true) (mem "frontEnd" false) (mem "FrontDriveIn" true) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "ChainSteps" true) (mem "preludeDriveInputs" false) (mem "siblingPairsOf" false) (mem "rawPassRows" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "analyzeFrom" false) (mem "analyzeProjectKeyed" false) (mem "freshLoad" false) (mem "openQuery" false) (mem "diagIsError" false) (mem "chainKeyOf" false) (mem "desugaredModPairs" false) (mem "graphIdOf" false) (mem "GraphId" true) (mem "frontEnd" false) (mem "FrontDriveIn" true) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "ChainSteps" true) (mem "preludeDriveInputs" false) (mem "siblingPairsOf" false) (mem "rawPassRows" false))))
+(DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliSrc" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "isPreludeFile" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "stdlibOwnership" false) (mem "projectTrust" false) (mem "dropPathTriple" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "failWith" false) (mem "stageExit" false))))
-(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "envOr" false) (mem "preludeModuleId" false))))
+(DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false) (mem "renderAtom" false))))
 (DUse false (UseGroup ("types" "interface_frame") ((mem "KeyGate" false) (mem "noGate" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "FileKey" true) (mem "ModuleInterface" true) (mem "ModuleTrees" true) (mem "ModuleKey" true) (mem "currentModuleInterfaces" false) (mem "retainModuleInterfaces" false))))
@@ -1712,7 +1718,7 @@ runInterfaceCmd (sub :: _) =
 (DTypeSig false "verifyArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "verifyArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "verifySpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EApp (EApp (EVar "askedModules") (EVar "verifySpec")) (EVar "a")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PVar "paths")) () (EApp (EVar "verifyCmd") (EVar "paths")))))))
 (DTypeSig false "askedModules" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "Args") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "askedModules" ((PVar "sp") (PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flag") (ELit (LString "--stdlib"))) (EVar "a")) (EFieldAccess (EVar "a") "positionals")) (arm (PTuple (PCon "True") (PList)) () (EApp (EVar "Ok") (EApp (EVar "stdlibModulePaths") (EBinOp "++" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))) (ELit (LString "/stdlib")))))) (arm (PTuple (PCon "True") (PCons (PVar "extra") PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString ": `--stdlib` takes no module, got `"))) (EApp (EVar "$core.display") (EVar "extra"))) (ELit (LString "`"))))) (arm (PTuple (PCon "False") (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " (<module.mdk>... | --stdlib)"))))) (arm (PTuple (PCon "False") (PVar "paths")) () (EApp (EVar "Ok") (EVar "paths")))))
+(DFunDef false "askedModules" ((PVar "sp") (PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flag") (ELit (LString "--stdlib"))) (EVar "a")) (EFieldAccess (EVar "a") "positionals")) (arm (PTuple (PCon "True") (PList)) () (EApp (EVar "Ok") (EApp (EVar "stdlibModulePaths") (EBinOp "++" (EApp (EVar "installedRoot") (ELit LUnit)) (ELit (LString "/stdlib")))))) (arm (PTuple (PCon "True") (PCons (PVar "extra") PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString ": `--stdlib` takes no module, got `"))) (EApp (EVar "$core.display") (EVar "extra"))) (ELit (LString "`"))))) (arm (PTuple (PCon "False") (PList)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "usage: medaka ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString " (<module.mdk>... | --stdlib)"))))) (arm (PTuple (PCon "False") (PVar "paths")) () (EApp (EVar "Ok") (EVar "paths")))))
 (DTypeSig false "writeArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))
 (DFunDef false "writeArgs" ((PVar "argv")) (EApp (EApp (EApp (EVar "withArgs") (EVar "writeSpec")) (EVar "argv")) (ELam ((PVar "a")) (EMatch (EApp (EApp (EVar "askedModules") (EVar "writeSpec")) (EVar "a")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "failWith") (EVar "e"))) (arm (PCon "Ok" (PVar "paths")) () (EBlock (DoLet false false (PVar "targets") (EApp (EApp (EVar "flagValues") (ELit (LString "--target"))) (EVar "a"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "p")) (EApp (EApp (EVar "writeCmd") (EVar "p")) (EVar "targets")))) (EApp (EApp (EMethodRef "filter") (EVar "isCore")) (EVar "paths")))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isCore") (EVar "p"))))) (EVar "paths")) (arm (PList) () (ELit LUnit)) (arm (PVar "others") () (EApp (EApp (EVar "writeModules") (EVar "others")) (EVar "targets")))))))))))
 (DTypeSig true "runInterfaceCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))

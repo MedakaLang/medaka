@@ -1,5 +1,5 @@
 # META
-source_lines=143
+source_lines=138
 stages=DESUGAR,MARK
 # SOURCE
 -- Composed self-hosted front-end LOGIC — wires the stage ports into one
@@ -24,7 +24,7 @@ stages=DESUGAR,MARK
 -- lives in `compiler/entries/check_main.mdk`.  A private `main` here could not be
 -- imported, and an exported value `main` would initialise eagerly in every
 -- program that references it.  This module exposes only `runCheck` + its
--- helpers, so it composes cleanly into compiler/driver/medaka_cli.mdk and the
+-- helpers, so it composes cleanly into compiler/tools/check_verb.mdk and the
 -- batch/modules harnesses.
 
 import frontend.ast.{Decl}
@@ -33,15 +33,10 @@ import frontend.parse_cache.{parsePrelude}
 import frontend.desugar.{desugar, desugarPrelude}
 import support.util.{joinNl, joinNonEmpty, isNonEmptyL}
 import frontend.resolve.{
-  userModuleId,
-  resolveErrorsReport,
-  ResolvedProgram,
-  openWalk,
-  resolveFile,
-  resolvedErrors,
-  singleFileImportErrors,
-  resErrorText,
+  userModuleId, resolveErrorsReport, ResolvedProgram, openWalk, resolveFile,
+  resolvedErrors, singleFileImportErrors
 }
+import frontend.resolve_error_text.{resErrorText}
 import driver.diagnostics.{checkedGuardLines, internalFrontWalk}
 import frontend.desugar_cache.{desugaredPrelude}
 import types.typecheck.{
@@ -54,7 +49,7 @@ import types.publish.{TcReport}
 
 -- exported so the batch typecheck harness's synthetic entry can pull this
 -- module into a single union closure (does not change its inferred schemes),
--- and so compiler/entries/check_main.mdk + compiler/driver/medaka_cli.mdk can drive it.
+-- and so compiler/entries/check_main.mdk + compiler/tools/check_verb.mdk can drive it.
 export
 runCheck : String -> String -> String -> String
 runCheck rsrc csrc tsrc = runCheckFromDecls rsrc csrc (parse tsrc)
@@ -151,7 +146,8 @@ checkModulesReport report = entryReportFromDiags report
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "parsePrelude" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarPrelude" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinNonEmpty" false) (mem "isNonEmptyL" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false) (mem "resErrorText" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false))))
+(DUse false (UseGroup ("frontend" "resolve_error_text") ((mem "resErrorText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "checkedGuardLines" false) (mem "internalFrontWalk" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkOneToLinesWithRuntimeK" false) (mem "checkOneErrorsWithRuntime" false) (mem "entryReportFromDiags" false))))
@@ -175,7 +171,8 @@ checkModulesReport report = entryReportFromDiags report
 (DUse false (UseGroup ("frontend" "parse_cache") ((mem "parsePrelude" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarPrelude" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "joinNonEmpty" false) (mem "isNonEmptyL" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false) (mem "resErrorText" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "userModuleId" false) (mem "resolveErrorsReport" false) (mem "ResolvedProgram" false) (mem "openWalk" false) (mem "resolveFile" false) (mem "resolvedErrors" false) (mem "singleFileImportErrors" false))))
+(DUse false (UseGroup ("frontend" "resolve_error_text") ((mem "resErrorText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "checkedGuardLines" false) (mem "internalFrontWalk" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "defaultDriveInputs" false) (mem "checkOneToLinesWithRuntimeK" false) (mem "checkOneErrorsWithRuntime" false) (mem "entryReportFromDiags" false))))

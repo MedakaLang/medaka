@@ -9,9 +9,9 @@ import support.diag_codes.{DiagCode(..)}
 import eval.eval.{currentEvalFile, seedRunRng, runJsonMode}
 import tools.doctest.{Engine}
 import tools.probe_transcript.{testSeedRef}
-import driver.diagnostics.{
-  mkDiag, Severity(..), cjAllToJsonWith, abortEnvelopeFields
-}
+import driver.diagnostic_value.{mkDiag, Severity(..)}
+import driver.diag_json.{cjAllToJsonWith}
+import driver.run_envelope.{abortEnvelopeFields}
 import string.{replaceAll}
 import list.{take}
 import tools.test_options.{hasInterpEngine}
@@ -107,7 +107,9 @@ dropSeedLine out = match !testSeedRef
 (DUse false (UseGroup ("eval" "eval") ((mem "currentEvalFile" false) (mem "seedRunRng" false) (mem "runJsonMode" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "mkDiag" false) (mem "Severity" true) (mem "cjAllToJsonWith" false) (mem "abortEnvelopeFields" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "mkDiag" false) (mem "Severity" true))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJsonWith" false))))
+(DUse false (UseGroup ("driver" "run_envelope") ((mem "abortEnvelopeFields" false))))
 (DUse false (UseGroup ("string") ((mem "replaceAll" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "hasInterpEngine" false))))
@@ -136,7 +138,9 @@ dropSeedLine out = match !testSeedRef
 (DUse false (UseGroup ("eval" "eval") ((mem "currentEvalFile" false) (mem "seedRunRng" false) (mem "runJsonMode" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "mkDiag" false) (mem "Severity" true) (mem "cjAllToJsonWith" false) (mem "abortEnvelopeFields" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "mkDiag" false) (mem "Severity" true))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJsonWith" false))))
+(DUse false (UseGroup ("driver" "run_envelope") ((mem "abortEnvelopeFields" false))))
 (DUse false (UseGroup ("string") ((mem "replaceAll" false))))
 (DUse false (UseGroup ("list") ((mem "take" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "hasInterpEngine" false))))

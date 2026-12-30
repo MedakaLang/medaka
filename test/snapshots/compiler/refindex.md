@@ -1,62 +1,36 @@
 # META
-source_lines=3458
+source_lines=3397
 stages=DESUGAR,MARK
 # SOURCE
--- compiler/tools/refindex.mdk — cross-file reference index (#254 Stage 0).
+-- compiler/tools/refindex.mdk — where each name of a project is declared and
+-- used, for `tools/lsp.mdk` and `tools/agent_symbols.mdk`.
 --
--- The LINEAR SUBSTRATE for references / rename: one whole-project walk that
--- turns the loader's dependency-ordered `(modId, path, decls)` list into two
--- binder-keyed hash maps —
+-- One walk over the loader's `(modId, path, decls)` list in dependency order fills
+-- three hash maps:
 --
---   defIndex : BinderKey -> Ref (List (uri, defLoc))         -- where it is defined
---   refIndex : BinderKey -> Ref (List (uri, useLoc))         -- everywhere it is used
+--   defs : binder key -> its declarations, as (uri, span)
+--   refs : binder key -> its uses, as (uri, span)
+--   occ  : uri -> the uses and declarations in that file, with their keys
 --
--- The definition map holds a LIST, not a single entry, because one binder can have MANY def
--- sites: a multi-clause top-level function is N separate `DFunDef` decls that all
--- share one `mkKey mid nsVal n`, so `describe 0 = … / describe 1 = … / describe n
--- = …` contributes THREE clause heads under one key.  Holding only the last (what
--- a plain `hmSet` does) under-reports references and would let a rename orphan
--- every earlier clause under the OLD name — which still compiles, and silently
--- changes runtime behaviour (#964).  `defsOf` returns them all in source order.
--- The list is a SET of def sites, never a bag: `pushDef` refuses a (uri, span) it
--- already holds, so no key can ever yield the same location twice (see `pushDef`
--- for why a bag would corrupt source through a rename).
+-- A key has a list of declarations because each clause of a function is one: a
+-- rename that knew only the last would leave the others under the old name.  The
+-- list holds no declaration twice (`pushDef`).
 --
--- plus an `occIndex : uri -> Ref (List (useLoc, BinderKey))` so a click at a
--- (uri, line, col) resolves to a `BinderKey` by scanning ONLY the clicked file.
+-- ── binder keys ─────────────────────────────────────────────────────────────
+-- A key comes from what a name resolves to, never from its spelling:
+-- `"<module>\t<namespace>\t<name>"` for a top-level name, by the module that
+-- declares it, and `"<module>\tlocal\t<name>\t<fresh id>"` for a local one.  So an
+-- inner `g` is not the outer `g`, a name reached through `import m as A`, through
+-- `import m.{f as g}` or through a re-export has the key of its declaration, and
+-- equal names of two modules or two namespaces have two keys.
 --
--- This module ships no tool wiring.  It builds the index and exposes the query API
--- `tools/lsp.mdk` and `tools/agent_symbols.mdk` call.
---
--- ── the whole correctness idea: MATCH BINDERS, NOT STRINGS ───────────────────
--- A `BinderKey` is derived from RESOLUTION, never from spelling.  It is a String
--- `"<definingModuleId>\t<namespace>\t<name>"` for a top-level / exported binder,
--- and `"<moduleId>\tlocal\t<name>\t<freshId>"` for a local (let / lambda param /
--- match-pattern binder).  Because the key carries the DEFINING module and a
--- per-binder fresh id, it is correct under:
---   * shadowing            — an inner `g` gets a distinct `local` key, so a use
---                            of the inner `g` never returns the top-level `g`;
---   * `import m as A`; A.f  — resolves through the alias to m's origin key;
---   * `import m.{f as g}`   — local `g` maps to m's origin key for `f`;
---   * re-export chains      — `pub import` threads the true origin key forward;
---   * same name, two modules— the module id prefix keeps them distinct;
---   * val/ty/ctor clash     — the namespace field separates them.
---
--- ── linearity (the HARD requirement) ────────────────────────────────────────
--- Build is O(N tokens × D), where D = the MAX LEXICAL NESTING DEPTH — i.e. linear
--- in project size under bounded nesting.  Every hash membership/lookup/insert is
--- O(1) amortized (NEVER a `List` used as a set/map) and every append is an O(1)
--- `Ref`-list push (NEVER `xs ++ [x]`).  The one NON-hash step is the innermost-
--- first scope-frame walk (`lookupScope`/`assocFind`): resolving a local occurrence
--- costs O(D), the lexical nesting depth of its site — bounded by nesting, NOT by
--- project size, exactly the bound `resolve.mdk`'s stamp walk lives with.
--- That walk IS `bump`-counted, so a regression that let a frame grow to O(project)
--- (e.g. one flat frame accumulating every binder) shows up in the ratio.  A
--- `usesOf` query is O(1)+O(#uses) and `defsOf` is O(1)+O(#def sites) (both reverse
--- their bucket once); `binderAt` is O(size of the clicked
--- file), never O(project).  `riOps` is graded N-vs-2N by
--- test/diff_compiler_references_scaling.sh (the alloc gate is BLIND to a
--- non-allocating scan-quadratic, so op-count is the discriminator).
+-- ── cost ────────────────────────────────────────────────────────────────────
+-- The build is linear in the project's size: every lookup is a hash probe and
+-- every append a push.  The one scan is of the scopes a local name is in
+-- (`lookupScope`), which is bounded by how deeply the source nests and is counted
+-- by `bump`.  `defsOf` and `usesOf` cost what they answer, and `binderAt` the size
+-- of the one file.  test/diff_compiler_references_scaling.sh grades `riOps` at N
+-- and 2N.
 
 import frontend.ast.{
   guardMissName,
@@ -116,7 +90,7 @@ import frontend.parser.{
 }
 import driver.loader.{
   siblingPairsOf,
-  loadProgramFilesLocatedCached,
+  loadProgramFilesLocatedCachedE,
   canonicalPathId,
 }
 import frontend.import_qualifier.{qualifierAliases}
@@ -133,7 +107,7 @@ import frontend.visibility.{
 import support.util.{zipL, startsWith, endsWith, splitOnChar}
 import support.path.{joinPath}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}
-import list.{drop, findMap, sort, take, unique}
+import list.{drop, findMap, reverse, sort, take, unique}
 import support.char.{isUpper}
 import array.{get as arrayGet}
 import hash_map.{
@@ -662,33 +636,13 @@ clashKeys (w@(W ctx _ _ _ _ clash)) ns name =
     Some ([q], bare) => drop 1 (qualifiedKeys w [ns] q bare)
     _ => optionOr [] (hmGetC ctx clash (scopeSlot ns name))
 
--- ACCUMULATE, never last-write-wins (#964): a multi-clause top-level fn records
--- one def per clause head under the SAME key, and dropping all but the last is a
--- silent-wrongness bug (see the module header).  Same O(1) `Ref`-list push shape
--- as `pushRef`/`pushOcc` — newest-first, reversed to source order on read, so N
--- clause heads cost O(N) to record, never O(N²).
+-- Records one declaration under [key], newest first; `defsOf` reverses.
 --
--- ...but NEVER the SAME (uri, span) twice.  `defsOfDecl` records one def per
--- record FIELD PER VARIANT — all at the enclosing `data` decl's own name `Loc`,
--- all under one `mkKey mid nsField fn` with no variant discriminator — so
--- `data T = A { x : Int } | B { x : Int }` records `x` twice at byte-identical
--- spans (`frontend/ast.mdk`'s own `Decl` does this for `pub` and `methods`, shared
--- by its `DInterface` and `DImpl` variants).  A plain `hmSet` was idempotent under
--- that; an unconditional append is not.  Two edits over an IDENTICAL range in one
--- LSP `WorkspaceEdit` is rejected by strict clients and DOUBLE-APPLIED by lenient
--- ones (labellabel) — the exact silent source corruption #964 exists to close.
--- Dedup HERE rather than in one consumer, so "no key ever holds the same def site
--- twice" is a property of the index itself and every caller inherits it.
---
--- (uri, span) is precisely the observable identity: `defsOf`'s tuple, the dump's
--- `showUL`, and the location JSON's `{uri, range}` all project to exactly that, and
--- a `Loc`'s embedded uri is always the same `uri` it is recorded under — every
--- `recordDef` call site passes `withUri uri …`.
---
--- The membership test is an O(1) hash probe on that identity, NOT a scan of the
--- key's own def list: a List-as-a-set would be O(#defs-per-key²) and INVISIBLE to
--- the N-vs-2N scaling ratio (doubling a project doubles MODULES, not clause heads
--- per binder), i.e. exactly the shape compiler/AGENTS.md's ONE RULE bans.
+-- A (uri, span) is recorded once.  `defsOfDecl` records a record's field once per
+-- variant, each time at the span of the type's name, so the field `x` of
+-- `A { x : Int } | B { x : Int }` comes twice, and a rename that edited one range
+-- twice would corrupt the source.  The check is a hash probe and not a scan of the
+-- key's list, whose cost would grow with the square of a function's clauses.
 pushDef : Ctx -> String -> String -> Loc -> Unit
 pushDef ctx key uri loc =
   let site = defSiteId key uri loc
@@ -1307,7 +1261,7 @@ mkNamedFrameGo : W ->
   List (String, String) ->
   List (String, Loc) ->
   List (String, String)
-mkNamedFrameGo _ acc [] = reverseList acc
+mkNamedFrameGo _ acc [] = reverse acc
 -- Bound: `acc` holds the distinct binder names of one binding group: a clause's parameter patterns, a let group's binders, or a property's parameters.
 -- lint-disable-next-line rule-list-as-set
 mkNamedFrameGo w acc ((n, l) :: rest) = match assocFind (ctxOf w) n acc
@@ -2769,7 +2723,7 @@ buildRefIndex : (String -> Option String) ->
   <IO> RefIndex
 buildRefIndex read entry roots runtimeSrc coreSrc =
   let parseCache = Ref omEmpty
-  match loadProgramFilesLocatedCached parseCache read entry roots
+  match loadProgramFilesLocatedCachedE parseCache read entry roots
     Err _ => emptyIndex ()
     Ok mods =>
       let ctx = newCtx (siblingPairsOf roots mods)
@@ -2794,7 +2748,7 @@ noOverride _ = None
 
 -- ── WHOLE-PROJECT index build (#254 Stage 1.1) ───────────────────────────────
 --
--- `buildRefIndex` above is ENTRY-ROOTED: `loadProgramFilesLocatedCached` walks
+-- `buildRefIndex` above is ENTRY-ROOTED: `loadProgramFilesLocatedCachedE` walks
 -- only the clicked file's OWN imports (downward), so a references query on a
 -- leaf module's definition misses every use in a file that IMPORTS it (a
 -- reverse-dependent is never on the entry's own import closure). This section
@@ -3020,7 +2974,7 @@ topoOrderModules ctx read parse first midPaths =
   let visited = hmNew ()
   let acc = Ref []
   topoVisitAll ctx read parse byMid visited acc (first ++ midsOf midPaths)
-  reverseList !acc
+  reverse !acc
 
 -- Build the reference index over EVERY `.mdk` file under `projectRoot` — true
 -- whole-project scope (see the section header above for why this differs
@@ -3212,7 +3166,7 @@ orderModules ctx plan first midPaths =
   let visited = hmNew ()
   let acc = Ref []
   each (orderVisit ctx plan byMid visited acc) (first ++ midsOf midPaths)
-  reverseList !acc
+  reverse !acc
 
 orderVisit : Ctx ->
   Plan ->
@@ -3333,7 +3287,7 @@ indexFile ctx plan library roles prelude (mid, path, imports) =
     srcs.siWalked (depth == Whole) (indexOf own) path
     let made = Indexed {
       ixImports = imports,
-      ixScope = reverseList !own.scopeLog,
+      ixScope = reverse !own.scopeLog,
       ixReads = distinctReads !own.scopeReads,
     }
     srcs.siKeep path Held { hdText = text, hdKey = key, hdIndexed = made }
@@ -3373,14 +3327,14 @@ buildRefIndexProjectDisk projectRoot runtimeSrc coreSrc =
 export
 defsOf : RefIndex -> String -> List (String, Loc)
 defsOf idx key = match hmGet key idx.defs
-  Some r => reverseList !r
+  Some r => reverse !r
   None => []
 
 -- Every use site of a binder, in source order.  O(#uses).
 export
 usesOf : RefIndex -> String -> List (String, Loc)
 usesOf idx key = match hmGet key idx.refs
-  Some r => reverseList !r
+  Some r => reverse !r
   None => []
 
 -- The binder referenced/defined at (uri, line, col).  O(size of THAT file) — a
@@ -3424,7 +3378,7 @@ allDefKeys idx = hmKeys idx.defs
 -- Count of use sites recorded for a key.  O(#uses).
 export
 usesCount : RefIndex -> String -> Int
-usesCount idx key = listLength (usesOf idx key)
+usesCount idx key = length (usesOf idx key)
 
 -- The number of occurrences a `binderAt` on `uri` would scan (that file's own
 -- occurrence-list length).  This is the exact work a query does — a per-query
@@ -3433,23 +3387,8 @@ usesCount idx key = listLength (usesOf idx key)
 export
 occCountFor : RefIndex -> String -> Int
 occCountFor idx uri = match hmGet uri idx.occ
-  Some r => listLength !r
+  Some r => length !r
   None => 0
-
--- ── tiny local list helpers (no stdlib list import needed) ───────────────────
-reverseList : List a -> List a
-reverseList xs = reverseGo xs []
-
-reverseGo : List a -> List a -> List a
-reverseGo [] acc = acc
-reverseGo (x :: xs) acc = reverseGo xs (x :: acc)
-
-listLength : List a -> Int
-listLength xs = lengthGo xs 0
-
-lengthGo : List a -> Int -> Int
-lengthGo [] n = n
-lengthGo (_ :: xs) n = lengthGo xs (n + 1)
 
 joinDotL : List String -> String
 joinDotL [] = ""
@@ -3465,13 +3404,13 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "implIfaceLoc" false) (mem "patAnnotTys" false) (mem "variantName" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLoc" false) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "SiblingPair" true) (mem "FieldAssign" true) (mem "Constraint" true) (mem "Require" true) (mem "Super" true) (mem "DeriveRef" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "Attr" true) (mem "ExternBind" true) (mem "OpPlace" true) (mem "Section" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOpt" false) (mem "positionsDecls" false) (mem "DeclPos" false) (mem "Positions" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "siblingPairsOf" false) (mem "loadProgramFilesLocatedCached" false) (mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "siblingPairsOf" false) (mem "loadProgramFilesLocatedCachedE" false) (mem "canonicalPathId" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "qualifierAliases" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "carriedRows" false) (mem "explicitOverWild" false) (mem "importPathOf" false) (mem "useModId" false) (mem "useModuleIds" false) (mem "viewFor" false) (mem "isSubjectIn" false) (mem "ExportView" true))))
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "sort" false) (mem "take" false) (mem "unique" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "reverse" false) (mem "sort" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isUpper" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false "hmNew") (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "keys" false "hmKeys"))))
@@ -3775,7 +3714,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "mkNamedFrame" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "mkNamedFrame" ((PVar "w") (PVar "binds")) (EApp (EApp (EApp (EVar "mkNamedFrameGo") (EVar "w")) (EListLit)) (EVar "binds")))
 (DTypeSig false "mkNamedFrameGo" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "mkNamedFrameGo" (PWild (PVar "acc") (PList)) (EApp (EVar "reverseList") (EVar "acc")))
+(DFunDef false "mkNamedFrameGo" (PWild (PVar "acc") (PList)) (EApp (EVar "reverse") (EVar "acc")))
 (DFunDef false "mkNamedFrameGo" ((PVar "w") (PVar "acc") (PCons (PTuple (PVar "n") (PVar "l")) (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "assocFind") (EApp (EVar "ctxOf") (EVar "w"))) (EVar "n")) (EVar "acc")) (arm (PCon "Some" (PVar "key")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "recordLocal") (EVar "w")) (EVar "key")) (EVar "n")) (EVar "l"))) (DoExpr (EApp (EApp (EApp (EVar "mkNamedFrameGo") (EVar "w")) (EVar "acc")) (EVar "rest"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "mkNamedFrameGo") (EVar "w")) (EBinOp "::" (EApp (EApp (EApp (EVar "mkOneLocal") (EVar "w")) (EVar "n")) (EVar "l")) (EVar "acc"))) (EVar "rest")))))
 (DTypeSig false "recordLocal" (TyFun (TyCon "W") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "Unit"))))))
 (DFunDef false "recordLocal" ((PAs "w" (PCon "W" (PVar "ctx") PWild (PVar "uri") PWild PWild PWild)) (PVar "key") (PVar "name") (PVar "loc")) (EIf (EBinOp ">" (EApp (EVar "startLineOf") (EVar "loc")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "recordDef") (EVar "ctx")) (EVar "key")) (EVar "uri")) (EApp (EApp (EVar "withUri") (EVar "uri")) (EVar "loc"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushDef") (EVar "ctx")) (EVar "key")) (EVar "uri")) (EApp (EApp (EVar "withUri") (EVar "uri")) (EVar "loc")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "pushLoose") (EVar "w")) (EVar "key")) (EVar "name")) (EVar "None")) (EVar "True"))))))
@@ -4071,7 +4010,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "indexOf" (TyFun (TyCon "Ctx") (TyCon "RefIndex")))
 (DFunDef false "indexOf" ((PVar "ctx")) (ERecordCreate "RefIndex" ((fa "defs" (EFieldAccess (EVar "ctx") "defs")) (fa "refs" (EFieldAccess (EVar "ctx") "refs")) (fa "occ" (EFieldAccess (EVar "ctx") "occ")) (fa "looseIn" (EFieldAccess (EVar "ctx") "looseIn")) (fa "declared" (EUnOp "!" (EFieldAccess (EVar "ctx") "declared"))) (fa "impls" (EUnOp "!" (EFieldAccess (EVar "ctx") "impls"))) (fa "imports" (EFieldAccess (EVar "ctx") "imports")) (fa "modules" (EFieldAccess (EVar "ctx") "modules")) (fa "aliases" (EFieldAccess (EVar "ctx") "aliases")) (fa "renames" (EFieldAccess (EVar "ctx") "renames")) (fa "spans" (EFieldAccess (EVar "ctx") "spans")) (fa "ops" (EUnOp "!" (EFieldAccess (EVar "ctx") "opCnt"))))))
 (DTypeSig true "buildRefIndex" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex"))))))))
-(DFunDef false "buildRefIndex" ((PVar "read") (PVar "entry") (PVar "roots") (PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PVar "parseCache") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCached") (EVar "parseCache")) (EVar "read")) (EVar "entry")) (EVar "roots")) (arm (PCon "Err" PWild) () (EApp (EVar "emptyIndex") (ELit LUnit))) (arm (PCon "Ok" (PVar "mods")) () (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "newCtx") (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "runtime"))) (EVar "runtimeSrc"))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "core"))) (EVar "coreSrc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "opCnt")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "processModules") (EVar "ctx")) (EVar "read")) (EVar "mods"))) (DoExpr (EApp (EVar "indexOf") (EVar "ctx")))))))))
+(DFunDef false "buildRefIndex" ((PVar "read") (PVar "entry") (PVar "roots") (PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PVar "parseCache") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedE") (EVar "parseCache")) (EVar "read")) (EVar "entry")) (EVar "roots")) (arm (PCon "Err" PWild) () (EApp (EVar "emptyIndex") (ELit LUnit))) (arm (PCon "Ok" (PVar "mods")) () (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "newCtx") (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "runtime"))) (EVar "runtimeSrc"))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "core"))) (EVar "coreSrc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "opCnt")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "processModules") (EVar "ctx")) (EVar "read")) (EVar "mods"))) (DoExpr (EApp (EVar "indexOf") (EVar "ctx")))))))))
 (DTypeSig true "buildRefIndexDisk" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex")))))))
 (DFunDef false "buildRefIndexDisk" ((PVar "entry") (PVar "roots") (PVar "runtimeSrc") (PVar "coreSrc")) (EApp (EApp (EApp (EApp (EApp (EVar "buildRefIndex") (EVar "noOverride")) (EVar "entry")) (EVar "roots")) (EVar "runtimeSrc")) (EVar "coreSrc")))
 (DTypeSig false "noOverride" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -4106,7 +4045,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "topoVisit" (TyFun (TyCon "Ctx") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))))))
 (DFunDef false "topoVisit" ((PVar "ctx") (PVar "read") (PVar "parse") (PVar "byMid") (PVar "visited") (PVar "acc") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "visited")) (EVar "mid")) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "byMid")) (EVar "mid")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "hmSetC") (EVar "ctx")) (EVar "visited")) (EVar "mid")) (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "getSrc") (EVar "read")) (EVar "path")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "src")) () (EMatch (EApp (EApp (EVar "parse") (EVar "path")) (EVar "src")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PTuple (PVar "decls") (PVar "positions"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "topoVisitAll") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EVar "byMid")) (EVar "visited")) (EVar "acc")) (EApp (EVar "directImportIds") (EVar "decls")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "acc")) (EBinOp "::" (ETuple (EVar "mid") (EVar "path") (EVar "decls") (EVar "positions")) (EUnOp "!" (EVar "acc")))))))))))))))))
 (DTypeSig false "topoOrderModules" (TyFun (TyCon "Ctx") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions"))))))))))
-(DFunDef false "topoOrderModules" ((PVar "ctx") (PVar "read") (PVar "parse") (PVar "first") (PVar "midPaths")) (EBlock (DoLet false false (PVar "byMid") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "registerMidPaths") (EVar "ctx")) (EVar "byMid")) (EVar "midPaths"))) (DoLet false false (PVar "visited") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "topoVisitAll") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EVar "byMid")) (EVar "visited")) (EVar "acc")) (EBinOp "++" (EVar "first") (EApp (EVar "midsOf") (EVar "midPaths"))))) (DoExpr (EApp (EVar "reverseList") (EUnOp "!" (EVar "acc"))))))
+(DFunDef false "topoOrderModules" ((PVar "ctx") (PVar "read") (PVar "parse") (PVar "first") (PVar "midPaths")) (EBlock (DoLet false false (PVar "byMid") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "registerMidPaths") (EVar "ctx")) (EVar "byMid")) (EVar "midPaths"))) (DoLet false false (PVar "visited") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "topoVisitAll") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EVar "byMid")) (EVar "visited")) (EVar "acc")) (EBinOp "++" (EVar "first") (EApp (EVar "midsOf") (EVar "midPaths"))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "acc"))))))
 (DTypeSig true "buildRefIndexProject" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex")))))))
 (DFunDef false "buildRefIndexProject" ((PVar "read") (PVar "projectRoot") (PVar "runtimeSrc") (PVar "coreSrc")) (EApp (EApp (EApp (EApp (EApp (EVar "buildRefIndexOver") (ELam ((PVar "_path") (PVar "src")) (EApp (EVar "parseWithPositionsOpt") (EVar "src")))) (EVar "projectRoot")) (EApp (EApp (EVar "projectSources") (EVar "read")) (EVar "projectRoot"))) (EVar "runtimeSrc")) (EVar "coreSrc")))
 (DData Abstract "ProjectSource" () ((variant "ProjectSource" (ConNamed (field "psModule" (TyCon "String")) (field "psPath" (TyCon "String")) (field "psText" (TyApp (TyCon "Option") (TyCon "String")))))) ())
@@ -4138,7 +4077,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "importsOf" (TyFun (TyCon "Plan") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "importsOf" ((PVar "plan") (PVar "path")) (EMatch (EApp (EFieldAccess (EFieldAccess (EVar "plan") "plSources") "siHeld") (EVar "path")) (arm (PCon "Some" (PVar "held")) ((GBool (EBinOp "==" (EFieldAccess (EVar "held") "hdText") (EApp (EApp (EVar "textDigest") (EVar "plan")) (EVar "path"))))) (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "held") "hdIndexed") "ixImports"))) (arm PWild () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "decls") PWild)) (EApp (EVar "directImportIds") (EVar "decls")))) (EApp (EApp (EVar "parseOf") (EVar "plan")) (EVar "path"))))))
 (DTypeSig false "orderModules" (TyFun (TyCon "Ctx") (TyFun (TyCon "Plan") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "orderModules" ((PVar "ctx") (PVar "plan") (PVar "first") (PVar "midPaths")) (EBlock (DoLet false false (PVar "byMid") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "registerMidPaths") (EVar "ctx")) (EVar "byMid")) (EVar "midPaths"))) (DoLet false false (PVar "visited") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EApp (EVar "orderVisit") (EVar "ctx")) (EVar "plan")) (EVar "byMid")) (EVar "visited")) (EVar "acc"))) (EBinOp "++" (EVar "first") (EApp (EVar "midsOf") (EVar "midPaths"))))) (DoExpr (EApp (EVar "reverseList") (EUnOp "!" (EVar "acc"))))))
+(DFunDef false "orderModules" ((PVar "ctx") (PVar "plan") (PVar "first") (PVar "midPaths")) (EBlock (DoLet false false (PVar "byMid") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "registerMidPaths") (EVar "ctx")) (EVar "byMid")) (EVar "midPaths"))) (DoLet false false (PVar "visited") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EApp (EVar "orderVisit") (EVar "ctx")) (EVar "plan")) (EVar "byMid")) (EVar "visited")) (EVar "acc"))) (EBinOp "++" (EVar "first") (EApp (EVar "midsOf") (EVar "midPaths"))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "acc"))))))
 (DTypeSig false "orderVisit" (TyFun (TyCon "Ctx") (TyFun (TyCon "Plan") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))))
 (DFunDef false "orderVisit" ((PVar "ctx") (PVar "plan") (PVar "byMid") (PVar "visited") (PVar "acc") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "visited")) (EVar "mid")) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "byMid")) (EVar "mid")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "hmSetC") (EVar "ctx")) (EVar "visited")) (EVar "mid")) (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "importsOf") (EVar "plan")) (EVar "path")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "imports")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EApp (EVar "orderVisit") (EVar "ctx")) (EVar "plan")) (EVar "byMid")) (EVar "visited")) (EVar "acc"))) (EVar "imports"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "acc")) (EBinOp "::" (ETuple (EVar "mid") (EVar "path") (EVar "imports")) (EUnOp "!" (EVar "acc")))))))))))))))
 (DTypeSig true "buildSymbolIndex" (TyFun (TyCon "SymbolSources") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4154,13 +4093,13 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "noteValue" (TyFun (TyCon "Ctx") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Decl") (TyCon "Unit")))))
 (DFunDef false "noteValue" ((PVar "ctx") (PVar "s") (PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DFunDef" PWild (PVar "name") PWild PWild PWild PWild) () (EApp (EApp (EApp (EApp (EVar "hmSetC") (EVar "ctx")) (EVar "s")) (EVar "name")) (ELit LUnit))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "indexFile" (TyFun (TyCon "Ctx") (TyFun (TyCon "Plan") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyEffect ("IO") None (TyCon "Unit")))))))))
-(DFunDef false "indexFile" ((PVar "ctx") (PVar "plan") (PVar "library") (PVar "roles") (PVar "prelude") (PTuple (PVar "mid") (PVar "path") (PVar "imports"))) (EBlock (DoLet false false (PVar "srcs") (EFieldAccess (EVar "plan") "plSources")) (DoLet false false (PVar "text") (EApp (EApp (EVar "textDigest") (EVar "plan")) (EVar "path"))) (DoLet false false (PVar "depth") (EIf (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "library")) (EVar "mid"))) (EVar "Surface") (EVar "Whole"))) (DoLet false false (PVar "shape") (EIf (EBinOp "==" (EVar "depth") (EVar "Whole")) (ELit (LString "whole")) (ELit (LString "surface")))) (DoLet false false (PVar "role") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "roles")) (EVar "mid")))) (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "prelude"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "shape"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString "")))) (DoLet false false (PVar "isPrelude") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "mid")))) (EVar "preludeModules"))) (DoLet false true (PVar "fresh") (ELam ((PTuple (PVar "decls") (PVar "positions"))) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "ownRows") (EVar "ctx")) (EVar "mid"))) (DoLet false false (PVar "examples") (EIf (EBinOp "==" (EVar "depth") (EVar "Whole")) (EApp (EFieldAccess (EVar "srcs") "siExamples") (EVar "path")) (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexAs") (EVar "depth")) (EVar "own")) (EVar "mid")) (EVar "path")) (EVar "decls")) (EVar "positions")) (EVar "examples"))) (DoExpr (EIf (EVar "isPrelude") (EApp (EVar "fillPrelude") (EVar "ctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EFieldAccess (EVar "srcs") "siWalked") (EBinOp "==" (EVar "depth") (EVar "Whole"))) (EApp (EVar "indexOf") (EVar "own"))) (EVar "path"))) (DoLet false false (PVar "made") (ERecordCreate "Indexed" ((fa "ixImports" (EVar "imports")) (fa "ixScope" (EApp (EVar "reverseList") (EUnOp "!" (EFieldAccess (EVar "own") "scopeLog")))) (fa "ixReads" (EApp (EVar "distinctReads") (EUnOp "!" (EFieldAccess (EVar "own") "scopeReads"))))))) (DoExpr (EApp (EApp (EFieldAccess (EVar "srcs") "siKeep") (EVar "path")) (ERecordCreate "Held" ((fa "hdText" (EVar "text")) (fa "hdKey" (EVar "key")) (fa "hdIndexed" (EVar "made"))))))))) (DoLet false true (PVar "answered") (ELam ((PTuple (PVar "read") (PVar "was"))) (EBinOp "==" (EApp (EApp (EVar "answerNow") (EVar "ctx")) (EVar "read")) (EVar "was")))) (DoExpr (EMatch (EApp (EFieldAccess (EVar "srcs") "siHeld") (EVar "path")) (arm (PCon "Some" (PVar "held")) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "held") "hdKey") (EVar "key")) (EApp (EVar "not") (EVar "isPrelude"))) (EApp (EApp (EVar "all") (EVar "answered")) (EFieldAccess (EFieldAccess (EVar "held") "hdIndexed") "ixReads"))))) (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "applyScope") (EVar "ctx"))) (EFieldAccess (EFieldAccess (EVar "held") "hdIndexed") "ixScope"))) (DoExpr (EApp (EFieldAccess (EVar "srcs") "siReused") (EVar "path"))))) (arm PWild () (EApp (EApp (EVar "each") (EVar "fresh")) (EApp (EVar "toList") (EApp (EApp (EVar "parseOf") (EVar "plan")) (EVar "path")))))))))
+(DFunDef false "indexFile" ((PVar "ctx") (PVar "plan") (PVar "library") (PVar "roles") (PVar "prelude") (PTuple (PVar "mid") (PVar "path") (PVar "imports"))) (EBlock (DoLet false false (PVar "srcs") (EFieldAccess (EVar "plan") "plSources")) (DoLet false false (PVar "text") (EApp (EApp (EVar "textDigest") (EVar "plan")) (EVar "path"))) (DoLet false false (PVar "depth") (EIf (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "library")) (EVar "mid"))) (EVar "Surface") (EVar "Whole"))) (DoLet false false (PVar "shape") (EIf (EBinOp "==" (EVar "depth") (EVar "Whole")) (ELit (LString "whole")) (ELit (LString "surface")))) (DoLet false false (PVar "role") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "roles")) (EVar "mid")))) (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "prelude"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "shape"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString "")))) (DoLet false false (PVar "isPrelude") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "mid")))) (EVar "preludeModules"))) (DoLet false true (PVar "fresh") (ELam ((PTuple (PVar "decls") (PVar "positions"))) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "ownRows") (EVar "ctx")) (EVar "mid"))) (DoLet false false (PVar "examples") (EIf (EBinOp "==" (EVar "depth") (EVar "Whole")) (EApp (EFieldAccess (EVar "srcs") "siExamples") (EVar "path")) (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexAs") (EVar "depth")) (EVar "own")) (EVar "mid")) (EVar "path")) (EVar "decls")) (EVar "positions")) (EVar "examples"))) (DoExpr (EIf (EVar "isPrelude") (EApp (EVar "fillPrelude") (EVar "ctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EFieldAccess (EVar "srcs") "siWalked") (EBinOp "==" (EVar "depth") (EVar "Whole"))) (EApp (EVar "indexOf") (EVar "own"))) (EVar "path"))) (DoLet false false (PVar "made") (ERecordCreate "Indexed" ((fa "ixImports" (EVar "imports")) (fa "ixScope" (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "own") "scopeLog")))) (fa "ixReads" (EApp (EVar "distinctReads") (EUnOp "!" (EFieldAccess (EVar "own") "scopeReads"))))))) (DoExpr (EApp (EApp (EFieldAccess (EVar "srcs") "siKeep") (EVar "path")) (ERecordCreate "Held" ((fa "hdText" (EVar "text")) (fa "hdKey" (EVar "key")) (fa "hdIndexed" (EVar "made"))))))))) (DoLet false true (PVar "answered") (ELam ((PTuple (PVar "read") (PVar "was"))) (EBinOp "==" (EApp (EApp (EVar "answerNow") (EVar "ctx")) (EVar "read")) (EVar "was")))) (DoExpr (EMatch (EApp (EFieldAccess (EVar "srcs") "siHeld") (EVar "path")) (arm (PCon "Some" (PVar "held")) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "held") "hdKey") (EVar "key")) (EApp (EVar "not") (EVar "isPrelude"))) (EApp (EApp (EVar "all") (EVar "answered")) (EFieldAccess (EFieldAccess (EVar "held") "hdIndexed") "ixReads"))))) (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "applyScope") (EVar "ctx"))) (EFieldAccess (EFieldAccess (EVar "held") "hdIndexed") "ixScope"))) (DoExpr (EApp (EFieldAccess (EVar "srcs") "siReused") (EVar "path"))))) (arm PWild () (EApp (EApp (EVar "each") (EVar "fresh")) (EApp (EVar "toList") (EApp (EApp (EVar "parseOf") (EVar "plan")) (EVar "path")))))))))
 (DTypeSig true "buildRefIndexProjectDisk" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex"))))))
 (DFunDef false "buildRefIndexProjectDisk" ((PVar "projectRoot") (PVar "runtimeSrc") (PVar "coreSrc")) (EApp (EApp (EApp (EApp (EVar "buildRefIndexProject") (EVar "noOverride")) (EVar "projectRoot")) (EVar "runtimeSrc")) (EVar "coreSrc")))
 (DTypeSig true "defsOf" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))))))
-(DFunDef false "defsOf" ((PVar "idx") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "idx") "defs")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "reverseList") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "defsOf" ((PVar "idx") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "idx") "defs")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "reverse") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "usesOf" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))))))
-(DFunDef false "usesOf" ((PVar "idx") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "idx") "refs")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "reverseList") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "usesOf" ((PVar "idx") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "idx") "refs")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "reverse") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "binderAt" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "binderAt" ((PVar "idx") (PVar "uri") (PVar "line") (PVar "col")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "hmGet") (EVar "uri")) (EFieldAccess (EVar "idx") "occ"))) (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "scanOcc") (EVar "line")) (EVar "col")) (EUnOp "!" (EVar "r"))))))
 (DTypeSig false "scanOcc" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -4172,19 +4111,9 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig true "allDefKeys" (TyFun (TyCon "RefIndex") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "allDefKeys" ((PVar "idx")) (EApp (EVar "hmKeys") (EFieldAccess (EVar "idx") "defs")))
 (DTypeSig true "usesCount" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "usesCount" ((PVar "idx") (PVar "key")) (EApp (EVar "listLength") (EApp (EApp (EVar "usesOf") (EVar "idx")) (EVar "key"))))
+(DFunDef false "usesCount" ((PVar "idx") (PVar "key")) (EApp (EVar "length") (EApp (EApp (EVar "usesOf") (EVar "idx")) (EVar "key"))))
 (DTypeSig true "occCountFor" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "occCountFor" ((PVar "idx") (PVar "uri")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "uri")) (EFieldAccess (EVar "idx") "occ")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "listLength") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (ELit (LInt 0)))))
-(DTypeSig false "reverseList" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "reverseList" ((PVar "xs")) (EApp (EApp (EVar "reverseGo") (EVar "xs")) (EListLit)))
-(DTypeSig false "reverseGo" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "reverseGo" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "reverseGo" ((PCons (PVar "x") (PVar "xs")) (PVar "acc")) (EApp (EApp (EVar "reverseGo") (EVar "xs")) (EBinOp "::" (EVar "x") (EVar "acc"))))
-(DTypeSig false "listLength" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")))
-(DFunDef false "listLength" ((PVar "xs")) (EApp (EApp (EVar "lengthGo") (EVar "xs")) (ELit (LInt 0))))
-(DTypeSig false "lengthGo" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "lengthGo" ((PList) (PVar "n")) (EVar "n"))
-(DFunDef false "lengthGo" ((PCons PWild (PVar "xs")) (PVar "n")) (EApp (EApp (EVar "lengthGo") (EVar "xs")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))))
+(DFunDef false "occCountFor" ((PVar "idx") (PVar "uri")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "uri")) (EFieldAccess (EVar "idx") "occ")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "length") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (ELit (LInt 0)))))
 (DTypeSig false "joinDotL" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinDotL" ((PList)) (ELit (LString "")))
 (DFunDef false "joinDotL" ((PList (PVar "x"))) (EVar "x"))
@@ -4198,13 +4127,13 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DUse false (UseGroup ("frontend" "ast") ((mem "guardMissName" false) (mem "implIfaceLoc" false) (mem "patAnnotTys" false) (mem "variantName" false) (mem "Loc" true) (mem "Ty" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "GuardArm" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLoc" false) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "SiblingPair" true) (mem "FieldAssign" true) (mem "Constraint" true) (mem "Require" true) (mem "Super" true) (mem "DeriveRef" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "Attr" true) (mem "ExternBind" true) (mem "OpPlace" true) (mem "Section" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOpt" false) (mem "positionsDecls" false) (mem "DeclPos" false) (mem "Positions" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "siblingPairsOf" false) (mem "loadProgramFilesLocatedCached" false) (mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "siblingPairsOf" false) (mem "loadProgramFilesLocatedCachedE" false) (mem "canonicalPathId" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "qualifierAliases" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "carriedRows" false) (mem "explicitOverWild" false) (mem "importPathOf" false) (mem "useModId" false) (mem "useModuleIds" false) (mem "viewFor" false) (mem "isSubjectIn" false) (mem "ExportView" true))))
 (DUse false (UseGroup ("support" "util") ((mem "zipL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "sort" false) (mem "take" false) (mem "unique" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "reverse" false) (mem "sort" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isUpper" false))))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayGet"))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false "hmNew") (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "keys" false "hmKeys"))))
@@ -4508,7 +4437,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "mkNamedFrame" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "mkNamedFrame" ((PVar "w") (PVar "binds")) (EApp (EApp (EApp (EVar "mkNamedFrameGo") (EVar "w")) (EListLit)) (EVar "binds")))
 (DTypeSig false "mkNamedFrameGo" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
-(DFunDef false "mkNamedFrameGo" (PWild (PVar "acc") (PList)) (EApp (EVar "reverseList") (EVar "acc")))
+(DFunDef false "mkNamedFrameGo" (PWild (PVar "acc") (PList)) (EApp (EVar "reverse") (EVar "acc")))
 (DFunDef false "mkNamedFrameGo" ((PVar "w") (PVar "acc") (PCons (PTuple (PVar "n") (PVar "l")) (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "assocFind") (EApp (EVar "ctxOf") (EVar "w"))) (EVar "n")) (EVar "acc")) (arm (PCon "Some" (PVar "key")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "recordLocal") (EVar "w")) (EVar "key")) (EVar "n")) (EVar "l"))) (DoExpr (EApp (EApp (EApp (EVar "mkNamedFrameGo") (EVar "w")) (EVar "acc")) (EVar "rest"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "mkNamedFrameGo") (EVar "w")) (EBinOp "::" (EApp (EApp (EApp (EVar "mkOneLocal") (EVar "w")) (EVar "n")) (EVar "l")) (EVar "acc"))) (EVar "rest")))))
 (DTypeSig false "recordLocal" (TyFun (TyCon "W") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "Unit"))))))
 (DFunDef false "recordLocal" ((PAs "w" (PCon "W" (PVar "ctx") PWild (PVar "uri") PWild PWild PWild)) (PVar "key") (PVar "name") (PVar "loc")) (EIf (EBinOp ">" (EApp (EVar "startLineOf") (EVar "loc")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EVar "recordDef") (EVar "ctx")) (EVar "key")) (EVar "uri")) (EApp (EApp (EVar "withUri") (EVar "uri")) (EVar "loc"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushDef") (EVar "ctx")) (EVar "key")) (EVar "uri")) (EApp (EApp (EVar "withUri") (EVar "uri")) (EVar "loc")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "pushLoose") (EVar "w")) (EVar "key")) (EVar "name")) (EVar "None")) (EVar "True"))))))
@@ -4804,7 +4733,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "indexOf" (TyFun (TyCon "Ctx") (TyCon "RefIndex")))
 (DFunDef false "indexOf" ((PVar "ctx")) (ERecordCreate "RefIndex" ((fa "defs" (EFieldAccess (EVar "ctx") "defs")) (fa "refs" (EFieldAccess (EVar "ctx") "refs")) (fa "occ" (EFieldAccess (EVar "ctx") "occ")) (fa "looseIn" (EFieldAccess (EVar "ctx") "looseIn")) (fa "declared" (EUnOp "!" (EFieldAccess (EVar "ctx") "declared"))) (fa "impls" (EUnOp "!" (EFieldAccess (EVar "ctx") "impls"))) (fa "imports" (EFieldAccess (EVar "ctx") "imports")) (fa "modules" (EFieldAccess (EVar "ctx") "modules")) (fa "aliases" (EFieldAccess (EVar "ctx") "aliases")) (fa "renames" (EFieldAccess (EVar "ctx") "renames")) (fa "spans" (EFieldAccess (EVar "ctx") "spans")) (fa "ops" (EUnOp "!" (EFieldAccess (EVar "ctx") "opCnt"))))))
 (DTypeSig true "buildRefIndex" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex"))))))))
-(DFunDef false "buildRefIndex" ((PVar "read") (PVar "entry") (PVar "roots") (PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PVar "parseCache") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCached") (EVar "parseCache")) (EVar "read")) (EVar "entry")) (EVar "roots")) (arm (PCon "Err" PWild) () (EApp (EVar "emptyIndex") (ELit LUnit))) (arm (PCon "Ok" (PVar "mods")) () (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "newCtx") (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "runtime"))) (EVar "runtimeSrc"))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "core"))) (EVar "coreSrc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "opCnt")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "processModules") (EVar "ctx")) (EVar "read")) (EVar "mods"))) (DoExpr (EApp (EVar "indexOf") (EVar "ctx")))))))))
+(DFunDef false "buildRefIndex" ((PVar "read") (PVar "entry") (PVar "roots") (PVar "runtimeSrc") (PVar "coreSrc")) (EBlock (DoLet false false (PVar "parseCache") (EApp (EVar "Ref") (EVar "omEmpty"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedE") (EVar "parseCache")) (EVar "read")) (EVar "entry")) (EVar "roots")) (arm (PCon "Err" PWild) () (EApp (EVar "emptyIndex") (ELit LUnit))) (arm (PCon "Ok" (PVar "mods")) () (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "newCtx") (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "mods")))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "runtime"))) (EVar "runtimeSrc"))) (DoExpr (EApp (EApp (EApp (EVar "seedPrelude") (EVar "ctx")) (ELit (LString "core"))) (EVar "coreSrc"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "opCnt")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "processModules") (EVar "ctx")) (EVar "read")) (EVar "mods"))) (DoExpr (EApp (EVar "indexOf") (EVar "ctx")))))))))
 (DTypeSig true "buildRefIndexDisk" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex")))))))
 (DFunDef false "buildRefIndexDisk" ((PVar "entry") (PVar "roots") (PVar "runtimeSrc") (PVar "coreSrc")) (EApp (EApp (EApp (EApp (EApp (EVar "buildRefIndex") (EVar "noOverride")) (EVar "entry")) (EVar "roots")) (EVar "runtimeSrc")) (EVar "coreSrc")))
 (DTypeSig false "noOverride" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -4839,7 +4768,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "topoVisit" (TyFun (TyCon "Ctx") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))))))
 (DFunDef false "topoVisit" ((PVar "ctx") (PVar "read") (PVar "parse") (PVar "byMid") (PVar "visited") (PVar "acc") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "visited")) (EVar "mid")) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "byMid")) (EVar "mid")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "hmSetC") (EVar "ctx")) (EVar "visited")) (EVar "mid")) (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "getSrc") (EVar "read")) (EVar "path")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "src")) () (EMatch (EApp (EApp (EVar "parse") (EVar "path")) (EVar "src")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PTuple (PVar "decls") (PVar "positions"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "topoVisitAll") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EVar "byMid")) (EVar "visited")) (EVar "acc")) (EApp (EVar "directImportIds") (EVar "decls")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "acc")) (EBinOp "::" (ETuple (EVar "mid") (EVar "path") (EVar "decls") (EVar "positions")) (EUnOp "!" (EVar "acc")))))))))))))))))
 (DTypeSig false "topoOrderModules" (TyFun (TyCon "Ctx") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions")))))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions"))))))))))
-(DFunDef false "topoOrderModules" ((PVar "ctx") (PVar "read") (PVar "parse") (PVar "first") (PVar "midPaths")) (EBlock (DoLet false false (PVar "byMid") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "registerMidPaths") (EVar "ctx")) (EVar "byMid")) (EVar "midPaths"))) (DoLet false false (PVar "visited") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "topoVisitAll") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EVar "byMid")) (EVar "visited")) (EVar "acc")) (EBinOp "++" (EVar "first") (EApp (EVar "midsOf") (EVar "midPaths"))))) (DoExpr (EApp (EVar "reverseList") (EUnOp "!" (EVar "acc"))))))
+(DFunDef false "topoOrderModules" ((PVar "ctx") (PVar "read") (PVar "parse") (PVar "first") (PVar "midPaths")) (EBlock (DoLet false false (PVar "byMid") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "registerMidPaths") (EVar "ctx")) (EVar "byMid")) (EVar "midPaths"))) (DoLet false false (PVar "visited") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "topoVisitAll") (EVar "ctx")) (EVar "read")) (EVar "parse")) (EVar "byMid")) (EVar "visited")) (EVar "acc")) (EBinOp "++" (EVar "first") (EApp (EVar "midsOf") (EVar "midPaths"))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "acc"))))))
 (DTypeSig true "buildRefIndexProject" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex")))))))
 (DFunDef false "buildRefIndexProject" ((PVar "read") (PVar "projectRoot") (PVar "runtimeSrc") (PVar "coreSrc")) (EApp (EApp (EApp (EApp (EApp (EVar "buildRefIndexOver") (ELam ((PVar "_path") (PVar "src")) (EApp (EVar "parseWithPositionsOpt") (EVar "src")))) (EVar "projectRoot")) (EApp (EApp (EVar "projectSources") (EVar "read")) (EVar "projectRoot"))) (EVar "runtimeSrc")) (EVar "coreSrc")))
 (DData Abstract "ProjectSource" () ((variant "ProjectSource" (ConNamed (field "psModule" (TyCon "String")) (field "psPath" (TyCon "String")) (field "psText" (TyApp (TyCon "Option") (TyCon "String")))))) ())
@@ -4871,7 +4800,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "importsOf" (TyFun (TyCon "Plan") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "importsOf" ((PVar "plan") (PVar "path")) (EMatch (EApp (EFieldAccess (EFieldAccess (EVar "plan") "plSources") "siHeld") (EVar "path")) (arm (PCon "Some" (PVar "held")) ((GBool (EBinOp "==" (EFieldAccess (EVar "held") "hdText") (EApp (EApp (EVar "textDigest") (EVar "plan")) (EVar "path"))))) (EApp (EVar "Some") (EFieldAccess (EFieldAccess (EVar "held") "hdIndexed") "ixImports"))) (arm PWild () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "decls") PWild)) (EApp (EVar "directImportIds") (EVar "decls")))) (EApp (EApp (EVar "parseOf") (EVar "plan")) (EVar "path"))))))
 (DTypeSig false "orderModules" (TyFun (TyCon "Ctx") (TyFun (TyCon "Plan") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))))
-(DFunDef false "orderModules" ((PVar "ctx") (PVar "plan") (PVar "first") (PVar "midPaths")) (EBlock (DoLet false false (PVar "byMid") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "registerMidPaths") (EVar "ctx")) (EVar "byMid")) (EVar "midPaths"))) (DoLet false false (PVar "visited") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EApp (EVar "orderVisit") (EVar "ctx")) (EVar "plan")) (EVar "byMid")) (EVar "visited")) (EVar "acc"))) (EBinOp "++" (EVar "first") (EApp (EVar "midsOf") (EVar "midPaths"))))) (DoExpr (EApp (EVar "reverseList") (EUnOp "!" (EVar "acc"))))))
+(DFunDef false "orderModules" ((PVar "ctx") (PVar "plan") (PVar "first") (PVar "midPaths")) (EBlock (DoLet false false (PVar "byMid") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "registerMidPaths") (EVar "ctx")) (EVar "byMid")) (EVar "midPaths"))) (DoLet false false (PVar "visited") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "acc") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EApp (EVar "orderVisit") (EVar "ctx")) (EVar "plan")) (EVar "byMid")) (EVar "visited")) (EVar "acc"))) (EBinOp "++" (EVar "first") (EApp (EVar "midsOf") (EVar "midPaths"))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "acc"))))))
 (DTypeSig false "orderVisit" (TyFun (TyCon "Ctx") (TyFun (TyCon "Plan") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))))
 (DFunDef false "orderVisit" ((PVar "ctx") (PVar "plan") (PVar "byMid") (PVar "visited") (PVar "acc") (PVar "mid")) (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "visited")) (EVar "mid")) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "byMid")) (EVar "mid")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "hmSetC") (EVar "ctx")) (EVar "visited")) (EVar "mid")) (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "importsOf") (EVar "plan")) (EVar "path")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "imports")) () (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EApp (EVar "orderVisit") (EVar "ctx")) (EVar "plan")) (EVar "byMid")) (EVar "visited")) (EVar "acc"))) (EVar "imports"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "acc")) (EBinOp "::" (ETuple (EVar "mid") (EVar "path") (EVar "imports")) (EUnOp "!" (EVar "acc")))))))))))))))
 (DTypeSig true "buildSymbolIndex" (TyFun (TyCon "SymbolSources") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4887,13 +4816,13 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "noteValue" (TyFun (TyCon "Ctx") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "Decl") (TyCon "Unit")))))
 (DFunDef false "noteValue" ((PVar "ctx") (PVar "s") (PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DFunDef" PWild (PVar "name") PWild PWild PWild PWild) () (EApp (EApp (EApp (EApp (EVar "hmSetC") (EVar "ctx")) (EVar "s")) (EVar "name")) (ELit LUnit))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "indexFile" (TyFun (TyCon "Ctx") (TyFun (TyCon "Plan") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyEffect ("IO") None (TyCon "Unit")))))))))
-(DFunDef false "indexFile" ((PVar "ctx") (PVar "plan") (PVar "library") (PVar "roles") (PVar "prelude") (PTuple (PVar "mid") (PVar "path") (PVar "imports"))) (EBlock (DoLet false false (PVar "srcs") (EFieldAccess (EVar "plan") "plSources")) (DoLet false false (PVar "text") (EApp (EApp (EVar "textDigest") (EVar "plan")) (EVar "path"))) (DoLet false false (PVar "depth") (EIf (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "library")) (EVar "mid"))) (EVar "Surface") (EVar "Whole"))) (DoLet false false (PVar "shape") (EIf (EBinOp "==" (EVar "depth") (EVar "Whole")) (ELit (LString "whole")) (ELit (LString "surface")))) (DoLet false false (PVar "role") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "roles")) (EVar "mid")))) (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "prelude"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "shape"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString "")))) (DoLet false false (PVar "isPrelude") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "mid")))) (EVar "preludeModules"))) (DoLet false true (PVar "fresh") (ELam ((PTuple (PVar "decls") (PVar "positions"))) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "ownRows") (EVar "ctx")) (EVar "mid"))) (DoLet false false (PVar "examples") (EIf (EBinOp "==" (EVar "depth") (EVar "Whole")) (EApp (EFieldAccess (EVar "srcs") "siExamples") (EVar "path")) (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexAs") (EVar "depth")) (EVar "own")) (EVar "mid")) (EVar "path")) (EVar "decls")) (EVar "positions")) (EVar "examples"))) (DoExpr (EIf (EVar "isPrelude") (EApp (EVar "fillPrelude") (EVar "ctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EFieldAccess (EVar "srcs") "siWalked") (EBinOp "==" (EVar "depth") (EVar "Whole"))) (EApp (EVar "indexOf") (EVar "own"))) (EVar "path"))) (DoLet false false (PVar "made") (ERecordCreate "Indexed" ((fa "ixImports" (EVar "imports")) (fa "ixScope" (EApp (EVar "reverseList") (EUnOp "!" (EFieldAccess (EVar "own") "scopeLog")))) (fa "ixReads" (EApp (EVar "distinctReads") (EUnOp "!" (EFieldAccess (EVar "own") "scopeReads"))))))) (DoExpr (EApp (EApp (EFieldAccess (EVar "srcs") "siKeep") (EVar "path")) (ERecordCreate "Held" ((fa "hdText" (EVar "text")) (fa "hdKey" (EVar "key")) (fa "hdIndexed" (EVar "made"))))))))) (DoLet false true (PVar "answered") (ELam ((PTuple (PVar "read") (PVar "was"))) (EBinOp "==" (EApp (EApp (EVar "answerNow") (EVar "ctx")) (EVar "read")) (EVar "was")))) (DoExpr (EMatch (EApp (EFieldAccess (EVar "srcs") "siHeld") (EVar "path")) (arm (PCon "Some" (PVar "held")) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "held") "hdKey") (EVar "key")) (EApp (EVar "not") (EVar "isPrelude"))) (EApp (EApp (EDictApp "all") (EVar "answered")) (EFieldAccess (EFieldAccess (EVar "held") "hdIndexed") "ixReads"))))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "applyScope") (EVar "ctx"))) (EFieldAccess (EFieldAccess (EVar "held") "hdIndexed") "ixScope"))) (DoExpr (EApp (EFieldAccess (EVar "srcs") "siReused") (EVar "path"))))) (arm PWild () (EApp (EApp (EDictApp "each") (EVar "fresh")) (EApp (EMethodRef "toList") (EApp (EApp (EVar "parseOf") (EVar "plan")) (EVar "path")))))))))
+(DFunDef false "indexFile" ((PVar "ctx") (PVar "plan") (PVar "library") (PVar "roles") (PVar "prelude") (PTuple (PVar "mid") (PVar "path") (PVar "imports"))) (EBlock (DoLet false false (PVar "srcs") (EFieldAccess (EVar "plan") "plSources")) (DoLet false false (PVar "text") (EApp (EApp (EVar "textDigest") (EVar "plan")) (EVar "path"))) (DoLet false false (PVar "depth") (EIf (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "library")) (EVar "mid"))) (EVar "Surface") (EVar "Whole"))) (DoLet false false (PVar "shape") (EIf (EBinOp "==" (EVar "depth") (EVar "Whole")) (ELit (LString "whole")) (ELit (LString "surface")))) (DoLet false false (PVar "role") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EApp (EVar "hmGetC") (EVar "ctx")) (EVar "roles")) (EVar "mid")))) (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "text"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "prelude"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "shape"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString "")))) (DoLet false false (PVar "isPrelude") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "mid")))) (EVar "preludeModules"))) (DoLet false true (PVar "fresh") (ELam ((PTuple (PVar "decls") (PVar "positions"))) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "ownRows") (EVar "ctx")) (EVar "mid"))) (DoLet false false (PVar "examples") (EIf (EBinOp "==" (EVar "depth") (EVar "Whole")) (EApp (EFieldAccess (EVar "srcs") "siExamples") (EVar "path")) (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "indexAs") (EVar "depth")) (EVar "own")) (EVar "mid")) (EVar "path")) (EVar "decls")) (EVar "positions")) (EVar "examples"))) (DoExpr (EIf (EVar "isPrelude") (EApp (EVar "fillPrelude") (EVar "ctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EFieldAccess (EVar "srcs") "siWalked") (EBinOp "==" (EVar "depth") (EVar "Whole"))) (EApp (EVar "indexOf") (EVar "own"))) (EVar "path"))) (DoLet false false (PVar "made") (ERecordCreate "Indexed" ((fa "ixImports" (EVar "imports")) (fa "ixScope" (EApp (EVar "reverse") (EUnOp "!" (EFieldAccess (EVar "own") "scopeLog")))) (fa "ixReads" (EApp (EVar "distinctReads") (EUnOp "!" (EFieldAccess (EVar "own") "scopeReads"))))))) (DoExpr (EApp (EApp (EFieldAccess (EVar "srcs") "siKeep") (EVar "path")) (ERecordCreate "Held" ((fa "hdText" (EVar "text")) (fa "hdKey" (EVar "key")) (fa "hdIndexed" (EVar "made"))))))))) (DoLet false true (PVar "answered") (ELam ((PTuple (PVar "read") (PVar "was"))) (EBinOp "==" (EApp (EApp (EVar "answerNow") (EVar "ctx")) (EVar "read")) (EVar "was")))) (DoExpr (EMatch (EApp (EFieldAccess (EVar "srcs") "siHeld") (EVar "path")) (arm (PCon "Some" (PVar "held")) ((GBool (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "held") "hdKey") (EVar "key")) (EApp (EVar "not") (EVar "isPrelude"))) (EApp (EApp (EDictApp "all") (EVar "answered")) (EFieldAccess (EFieldAccess (EVar "held") "hdIndexed") "ixReads"))))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "applyScope") (EVar "ctx"))) (EFieldAccess (EFieldAccess (EVar "held") "hdIndexed") "ixScope"))) (DoExpr (EApp (EFieldAccess (EVar "srcs") "siReused") (EVar "path"))))) (arm PWild () (EApp (EApp (EDictApp "each") (EVar "fresh")) (EApp (EMethodRef "toList") (EApp (EApp (EVar "parseOf") (EVar "plan")) (EVar "path")))))))))
 (DTypeSig true "buildRefIndexProjectDisk" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "RefIndex"))))))
 (DFunDef false "buildRefIndexProjectDisk" ((PVar "projectRoot") (PVar "runtimeSrc") (PVar "coreSrc")) (EApp (EApp (EApp (EApp (EVar "buildRefIndexProject") (EVar "noOverride")) (EVar "projectRoot")) (EVar "runtimeSrc")) (EVar "coreSrc")))
 (DTypeSig true "defsOf" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))))))
-(DFunDef false "defsOf" ((PVar "idx") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "idx") "defs")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "reverseList") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "defsOf" ((PVar "idx") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "idx") "defs")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "reverse") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "usesOf" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Loc"))))))
-(DFunDef false "usesOf" ((PVar "idx") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "idx") "refs")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "reverseList") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "usesOf" ((PVar "idx") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "idx") "refs")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "reverse") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "binderAt" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "binderAt" ((PVar "idx") (PVar "uri") (PVar "line") (PVar "col")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "hmGet") (EVar "uri")) (EFieldAccess (EVar "idx") "occ"))) (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "scanOcc") (EVar "line")) (EVar "col")) (EUnOp "!" (EVar "r"))))))
 (DTypeSig false "scanOcc" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Loc") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -4905,19 +4834,9 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig true "allDefKeys" (TyFun (TyCon "RefIndex") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "allDefKeys" ((PVar "idx")) (EApp (EVar "hmKeys") (EFieldAccess (EVar "idx") "defs")))
 (DTypeSig true "usesCount" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "usesCount" ((PVar "idx") (PVar "key")) (EApp (EVar "listLength") (EApp (EApp (EVar "usesOf") (EVar "idx")) (EVar "key"))))
+(DFunDef false "usesCount" ((PVar "idx") (PVar "key")) (EApp (EMethodRef "length") (EApp (EApp (EVar "usesOf") (EVar "idx")) (EVar "key"))))
 (DTypeSig true "occCountFor" (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "occCountFor" ((PVar "idx") (PVar "uri")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "uri")) (EFieldAccess (EVar "idx") "occ")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "listLength") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (ELit (LInt 0)))))
-(DTypeSig false "reverseList" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "reverseList" ((PVar "xs")) (EApp (EApp (EVar "reverseGo") (EVar "xs")) (EListLit)))
-(DTypeSig false "reverseGo" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "reverseGo" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "reverseGo" ((PCons (PVar "x") (PVar "xs")) (PVar "acc")) (EApp (EApp (EVar "reverseGo") (EVar "xs")) (EBinOp "::" (EVar "x") (EVar "acc"))))
-(DTypeSig false "listLength" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")))
-(DFunDef false "listLength" ((PVar "xs")) (EApp (EApp (EVar "lengthGo") (EVar "xs")) (ELit (LInt 0))))
-(DTypeSig false "lengthGo" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "lengthGo" ((PList) (PVar "n")) (EVar "n"))
-(DFunDef false "lengthGo" ((PCons PWild (PVar "xs")) (PVar "n")) (EApp (EApp (EVar "lengthGo") (EVar "xs")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))))
+(DFunDef false "occCountFor" ((PVar "idx") (PVar "uri")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "uri")) (EFieldAccess (EVar "idx") "occ")) (arm (PCon "Some" (PVar "r")) () (EApp (EMethodRef "length") (EUnOp "!" (EVar "r")))) (arm (PCon "None") () (ELit (LInt 0)))))
 (DTypeSig false "joinDotL" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinDotL" ((PList)) (ELit (LString "")))
 (DFunDef false "joinDotL" ((PList (PVar "x"))) (EVar "x"))
