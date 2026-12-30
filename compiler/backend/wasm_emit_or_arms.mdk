@@ -1,0 +1,94 @@
+-- Arms of a decision that an or-pattern's alternatives share: each such body is
+-- emitted once, in a block its alternatives branch to.
+
+import backend.wasm_demand.{Env, envBindPat}
+import ir.core_walk.{guardBinders, patBinders}
+import ir.match_decision.{sharedArms}
+import frontend.ast.{Pat(..)}
+import ir.core_ir.{CArm(..), CExpr(..), CGuard(..), CTree(..)}
+import support.ordmap.{OrdMap, omHasKey, omSize}
+import support.util.{joinWith, reverseL}
+import backend.wasm_emit_lines.{gname, indent}
+
+-- [tree] in the blocks of the arms [shared], the first arm's innermost, and each arm's
+-- body after the `end` of its block.  [leave] ends the tree and each body, so none
+-- falls into the next.  The blocks open side by side: nesting the text of one in the
+-- next would copy the tree once for each arm.
+export
+withOrBodies : List String ->
+  (OrArm -> List String) ->
+  List String ->
+  List OrArm ->
+  List String
+withOrBodies _ _ tree [] = tree
+withOrBodies leave bodyOf tree shared =
+  flatMap orBlockOpen (reverseL shared)
+    ++ indent (tree ++ leave)
+    ++ flatMap (a => orBlockClose a ++ bodyOf a ++ leave) shared
+
+-- An arm whose body several leaves share (`sharedArms`): its index, its block's
+-- label, the variables a candidate's leaf carries out of the block, in order,
+-- and the arm's pattern, guards and body.  The variables leave the block as its
+-- results rather than as locals set inside it, because a non-nullable local
+-- set inside a block is unset again after the block's `end`.
+public export data OrArm = OrArm {
+  oaIndex : Int,
+  oaLabel : String,
+  oaVars : List String,
+  oaPat : Pat,
+  oaGuards : List CGuard,
+  oaBody : CExpr,
+}
+
+-- The arms of [arms] whose body is emitted once behind a block, in arm order, their
+-- blocks named under [prefix].
+export
+orArms : String -> List CArm -> CTree -> List OrArm
+orArms prefix arms tree =
+  let owners = sharedArms arms tree
+  if omSize owners == 0 then [] else orArmsFrom prefix owners 0 arms
+
+orArmsFrom : String -> OrdMap Unit -> Int -> List CArm -> List OrArm
+orArmsFrom prefix owners i0 arms = go i0 arms
+  where
+    go _ [] = []
+    go i ((CArm pat guards body) :: rest)
+      | omHasKey (intToString i) owners =
+        let a = OrArm {
+          oaIndex = i,
+          oaLabel = "\{prefix}_\{intToString i}",
+          oaVars = patBinders pat ++ flatMap guardBinders guards,
+          oaPat = pat,
+          oaGuards = guards,
+          oaBody = body,
+        }
+        a :: go (i + 1) rest
+    go i (_ :: rest) = go (i + 1) rest
+
+orBlockOpen : OrArm -> List String
+orBlockOpen a = match a.oaVars
+  [] => ["block " ++ a.oaLabel]
+  vars =>
+    let results = joinWith " " (map (_ => "(ref eq)") vars)
+    ["block \{a.oaLabel} (result \{results})"]
+
+-- The block's `end`, then its results back into the arm's variables.
+orBlockClose : OrArm -> List String
+orBlockClose a =
+  "end" :: map (x => "local.set $" ++ gname x) (reverseL a.oaVars)
+
+-- A shared arm's leaf, its variables bound: carry them out of the shared block.
+export
+orBlockExit : OrArm -> List String
+orBlockExit a =
+  map (x => "local.get $" ++ gname x) a.oaVars ++ ["br " ++ a.oaLabel]
+
+-- The scope a shared body sees: [env] with the variables the arm's pattern and
+-- guards bind.
+export
+orBodyEnv : Env -> OrArm -> Env
+orBodyEnv env a = fold guardBindEnv (envBindPat a.oaPat env) a.oaGuards
+
+guardBindEnv : Env -> CGuard -> Env
+guardBindEnv env (CGBind p _) = envBindPat p env
+guardBindEnv env (CGBool _) = env
