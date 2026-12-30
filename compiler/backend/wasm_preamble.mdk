@@ -69,17 +69,6 @@ preambleHeadLines = [
   "(module",
 ]
 
--- the §6 host-import IO seam (emitted AFTER the type section, since some engines /
--- the binary format want imports grouped, but WAT order here is fine either way —
--- kept after the rec group for readability of the emitted module).
-export
-importLines : List String
-importLines = [
-  "  ;; ── §6 host-import IO seam (§10 fork e — custom import) ──",
-  "  (import \"env\" \"mdk_write_int\" (func $mdk_write_int (param i32)))",
-  "  (import \"env\" \"mdk_write_bool\" (func $mdk_write_bool (param i32)))",
-]
-
 -- ── W4 closure / TCO preamble (WASMGC-DESIGN §4) ─────────────────────────────
 -- The closure ABI types + the universal apply runtime.  Emitted (by wasm_emit's
 -- `emitTypeSection`) only when a program uses closures / higher-order application
@@ -131,7 +120,6 @@ closTypeLines closures =
 -- application N operands short: env[0] is the original closure, env[1..] the operands
 -- it was given.  `$mdk_pap` is the same past `directArityMax`, on an args array.
 -- A function, or an arm of one, that no application in [reach] takes is left out.
-export
 closApplyLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   ClosureReach ->
@@ -282,39 +270,6 @@ papByArrayLines tailW n =
       [0..n]
     ++ ["    (\{tailW "__mdk_apply" 2} (local.get $f) (local.get $total)))"]
 
--- the SCALAR-only preamble (no ADTs in the program): the W2 shape verbatim — an
--- empty forward-compat rec group + the imports.  Kept byte-identical to the W2
--- output so the 15 scalar fixtures do not move.
-export
-preambleScalarLines : List String
-preambleScalarLines =
-  preambleHeadLines
-    ++ [
-      "  ;; ── §3 type section (one rec group, iso-recursive / nominal-modulo-canon) ──",
-      "  ;; This program uses no ADTs — the scalar subset computes in raw i32 and only",
-      "  ;; the print boundary is reached; the unitype scaffolding is declared unused.",
-      "  (rec",
-      "    ;; boxed Int outside the i31 range (§3.2) — declared, unused.",
-      "    (type $boxint (sub final (struct (field i64))))",
-      "    ;; boxed Float (§3.3) — declared, unused until a Float fixture needs it.",
-      "    (type $float (sub final (struct (field f64))))", "  )"
-    ]
-    ++ importLines
-
--- ── W6 byte-level IO seam (§6 / §10 fork e) ──────────────────────────────────
--- The scaffold-collapse: instead of importing `mdk_write_int`/`mdk_write_bool` (which
--- made the JS runner do the decimal / true|false / newline FORMATTING), the module
--- now produces the bytes ITSELF (real intToString/string codegen, this slice) and
--- writes them one byte at a time through ONE custom host import — the §6 stdout seam,
--- engine-portable (no GC-array↔JS interop needed).  The JS runner just accumulates
--- raw bytes and UTF-8-decodes them.
-export
-ioByteImportLines : List String
-ioByteImportLines = [
-  "  ;; ── §6 host-import IO seam (§10 fork e — byte-level custom import) ──",
-  "  (import \"env\" \"mdk_write_byte\" (func $mdk_write_byte (param i32)))",
-]
-
 -- the §3.3 String aggregate types — emitted into the rec group only when a program
 -- uses strings.  `$str` caches the codepoint count so `stringLength`
 -- is O(1) (RUNTIME-DESIGN §7 decision 2 / §5 INTRINSIC).  `$u8arr` is the UTF-8 byte
@@ -341,7 +296,6 @@ strTypeLines = [
 --                     so the WasmGC direct value-main auto-print must agree).
 --   $mdk_int_to_str — render an i64 in decimal into a fresh $str (intToString; the
 --                     LEAF extern).  cp_count == byte_len (all ASCII digits/sign).
-export
 ioRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -411,7 +365,6 @@ ioRuntimeLines callW _tailW = [
 --   $mdk_print_strln— write a $str's bytes + a trailing '\n' (putStrLn / String main).
 --   $mdk_int_to_str — render an i64 in decimal into a fresh $str (intToString; the
 --                     LEAF extern).  cp_count == byte_len (all ASCII digits/sign).
-export
 ioStrRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -477,21 +430,6 @@ ioStrRuntimeLines callW _tailW = [
   "    (struct.new $str (local.get $len) (local.get $buf)))",
 ]
 
--- ── W8 stderr byte-write seam (§6 — ePutStr/ePutStrLn) ───────────────────────
--- A second host import for stderr, parallel to `mdk_write_byte`. Emitted when an
--- ePut/panic body needs the stderr runtime or a coded trap needs the byte writer.
--- The native oracle
--- (`mdk_eputstr`) writes a String's UTF-8 bytes to fd 2; the JS runner accumulates
--- these into a separate buffer it prints on `process.stderr`; focused gates assert
--- stderr directly.
-export
-stderrByteImportLines : (String -> Int -> String) ->
-  (String -> Int -> String) ->
-  List String
-stderrByteImportLines _callW _tailW = [
-  "  (import \"env\" \"mdk_write_err_byte\" (func $mdk_write_err_byte (param i32)))",
-]
-
 -- How many bytes of a fixed text one `$mdk_write_err_word` call writes: as many as
 -- a positive `Int` holds, since the emitter packs them in one.
 textWordBytes : Int
@@ -516,7 +454,6 @@ writeTextLines callW indent bytes =
     (textWords bytes)
 
 -- writes the bytes of a text word, low byte first, up to its first zero byte
-export
 stderrWordLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -540,7 +477,6 @@ stderrWordLines callW _tailW = [
    corpus it is effectively always set, because the prelude's `Index`/`IndexMut`
    impls are emitted whether or not the program indexes anything; ~15 lines of
    WAT.  Measure before assuming otherwise. -}
-export
 trapIntRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -569,7 +505,6 @@ trapIntRuntimeLines callW _tailW = [
    number order, so a program pays for each path once and a trap for one i64.
    `nonexh` adds the whole non-exhaustive-match trap as one helper, which is
    what every located match miss calls.  Needs `(trapIntRuntimeLines callW tailW)`. -}
-export
 siteRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List (Int, List Int) ->
@@ -763,7 +698,6 @@ siteFileArmW callW _tailW (n, bytes) =
    of 63 or more shifts every bit out, where `i64.shl`/`i64.shr_s` alone would
    take it modulo 64; `shiftRight` is arithmetic.  `shiftLeft` never traps: the
    caller's `$mdk_box_int` drops the bits past bit 62. -}
-export
 intRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String ->
@@ -930,7 +864,6 @@ intShiftHeadW callW tailW dir name =
 -- the stderr byte-write runtime ($str-dependent).  Peer of $mdk_print_str/_strln but
 -- routing each byte through $mdk_write_err_byte (matches medaka_rt.c mdk_eputstr /
 -- mdk_eputstrln: payload bytes verbatim, optional trailing '\n').
-export
 stderrRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -973,7 +906,6 @@ stderrRuntimeLines callW _tailW = [
 --   $mdk_str_upper /
 --   $mdk_str_lower    — ASCII-only case map over BYTES (mdk_string_to_upper/lower).
 --   $mdk_cp_count     — count codepoints in a byte range (UTF-8 non-continuation bytes).
-export
 strLeafRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -1262,7 +1194,6 @@ strLeafRuntimeLines callW _tailW = [
 -- only when the program uses BOTH strings AND lists (`useStrLeafRef && useListRef`),
 -- so $C_Cons is in scope.  A Nil is an i31 immediate (ordinal 0); a Cons is a
 -- $C_Cons struct.  We detect Nil by `ref.test (ref $C_Cons)` being false.
-export
 strConcatRuntimeLines : List String
 strConcatRuntimeLines = [
   "  ;; ── W8 stringConcat (List String) — walk the W7 cons list ──",
@@ -1301,7 +1232,6 @@ strConcatRuntimeLines = [
 -- each digit checked against the limit before the multiply and the add.  Int results
 -- go through $mdk_box_int (i31 or $boxint).  Emitted only when a program demands
 -- stringToInt (`useStrToInt`).
-export
 strToIntRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -1349,7 +1279,6 @@ strToIntRuntimeLines callW _tailW = [
 -- Copies the UTF-8 bytes from the end: each codepoint's lead byte is found by
 -- skipping continuation bytes (0b10xxxxxx), and the whole sequence is copied.  The
 -- codepoint count is the operand's, unchanged.  Emitted when `useStrReverse`.
-export
 strReverseRuntimeLines : List String
 strReverseRuntimeLines = [
   "  ;; ── W8d stringReverse — copy each UTF-8 sequence whole, last first ──",
@@ -1380,7 +1309,6 @@ strReverseRuntimeLines = [
 -- Nil is an i31 immediate, so a Cons is detected by `ref.test (ref $C_Cons)`.  Emitted
 -- when `useStrJoin`; the catalog row also demands the list (UseList), so $C_Cons is in
 -- scope.
-export
 strJoinRuntimeLines : List String
 strJoinRuntimeLines = [
   "  ;; ── W8d stringJoin — two passes over the cons list, separator between pieces ──",
@@ -1431,7 +1359,6 @@ strJoinRuntimeLines = [
 -- List append walks the left list into a fixed array, then conses back-to-front
 -- onto `b` so cell identity/order matches the W7 cons rep.  Gated by useStrLeafRef
 -- && useListRef (both demanded by `++` in the plan's walk, `emit_plan.noteBinop`), so $str + $C_Cons are in scope.
-export
 appendRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -1577,7 +1504,6 @@ divArmW ty instr trap =
 -- `minBound / -1`, whose two's complement answer is `minBound`: a divisor of -1
 -- is negation, which wraps there.  `i64.rem_s` is already 0 for that pair.  The
 -- divisor is nonzero here: the caller's guard has run.
-export
 i64RuntimeLines : List String
 i64RuntimeLines = [
   "  ;; -- I64 kernel: signed division that wraps at minBound / -1 --",
@@ -1593,7 +1519,6 @@ i64RuntimeLines = [
 -- the high half of the 128-bit product from the four 32x32 partial products,
 -- each of which fits an i64: the middle column sums three values below 2^32, so
 -- its carry is `mid >> 32`.
-export
 u64RuntimeLines : List String
 u64RuntimeLines = [
   "  ;; -- U64 kernels: range-checked shifts and the high half of the product --",
@@ -1623,7 +1548,6 @@ u64RuntimeLines = [
   "      (i64.shr_u (local.get $mid) (i64.const 32))))",
 ]
 
-export
 valueEqRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   Wide64W ->
@@ -1762,7 +1686,6 @@ valueModZeroTrapW callW tailW =
 -- functions — was one flat list spliced whole on a single blanket flag
 -- (useValueArith). See wasm_emit.mdk's valueAddRt/valueSubRt/valueMulRt/
 -- valueDivRt/valueModRt bindings for the per-flag gating this backs.
-export
 valueAddRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   Wide64W ->
@@ -1781,7 +1704,6 @@ valueAddRuntimeLines callW _tailW w =
       "      (else (\{callW "mdk_box_int" 1} (\{callW "mdk_int_add" 3} (\{callW "mdk_unbox_int" 1} (local.get $a)) (\{callW "mdk_unbox_int" 1} (local.get $b)) (i64.const 0))))))",
     ]
 
-export
 valueSubRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   Wide64W ->
@@ -1799,7 +1721,6 @@ valueSubRuntimeLines callW _tailW w =
       "      (else (\{callW "mdk_box_int" 1} (\{callW "mdk_int_sub" 3} (\{callW "mdk_unbox_int" 1} (local.get $a)) (\{callW "mdk_unbox_int" 1} (local.get $b)) (i64.const 0))))))",
     ]
 
-export
 valueMulRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   Wide64W ->
@@ -1817,7 +1738,6 @@ valueMulRuntimeLines callW _tailW w =
       "      (else (\{callW "mdk_box_int" 1} (\{callW "mdk_int_mul" 3} (\{callW "mdk_unbox_int" 1} (local.get $a)) (\{callW "mdk_unbox_int" 1} (local.get $b)) (i64.const 0))))))",
     ]
 
-export
 valueDivRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   Wide64W ->
@@ -1848,7 +1768,6 @@ valueDivRuntimeLines callW tailW w =
       "        (\{callW "mdk_box_int" 1} (\{callW "mdk_int_div" 3} (\{callW "mdk_unbox_int" 1} (local.get $a)) (local.get $vdr) (i64.const 0))))))",
     ]
 
-export
 valueModRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   Wide64W ->
@@ -1883,7 +1802,6 @@ valueModRuntimeLines callW tailW w =
 -- (WasmEmit.useValueCmpNum) — independent of which arith op(s) above are
 -- demanded, since the isCmpOp poly-num routing branch (wasm_emit.mdk) never
 -- touches $mdk_value_add/sub/mul/div/mod.
-export
 valueCmpNumRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   Wide64W ->
@@ -1961,7 +1879,6 @@ rngStateGlobalLines = [
   "  (global $mdk_rng_seeded (mut i32) (i32.const 0))",
 ]
 
-export
 rngRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -2021,7 +1938,6 @@ rngRuntimeLines callW _tailW = [
 -- hashInt/hashChar : SplitMix64 finalizer (mix64) of the value, masked to [0,2^30).
 -- hashBool : 0/1 direct.  hashString : the UTF-8 bytes eight at a time.  hashFloat
 -- is DEFERRED (W8b, Float work).  Mask 0x3FFFFFFF = 2^30-1 fits i31 (non-negative).
-export
 hashRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -2052,7 +1968,6 @@ hashRuntimeLines callW _tailW = [
 -- finalizer of $mdk_hash_mix64 is written out so that this group needs no other.
 -- Emitted only when the program uses strings (a hashInt-only program never names
 -- the absent `$str`).
-export
 hashStringRuntimeLines : List String
 hashStringRuntimeLines = [
   "  ;; hashString : the UTF-8 bytes eight at a time, then the mix64 finalizer and the mask.",
@@ -2089,7 +2004,6 @@ hashStringRuntimeLines = [
 -- Each takes an UNBOXED i32 codepoint (caller does ref.cast + i31.get_u first)
 -- and returns an i32 (0/1 for predicates; codepoint for case-mappers).
 -- The caller wraps the result with ref.i31.
-export
 charClassRuntimeLines : List String
 charClassRuntimeLines = [
   "  ;; ── W11b ASCII char classification + case mapping (byte-identical to medaka_rt.c) ──",
@@ -2144,68 +2058,10 @@ charClassRuntimeLines = [
   "      (else (local.get $c))))"
 ]
 
--- ── W8b Float externs (RUNTIME-DESIGN §5 Float / WASMGC-DESIGN §3.3 boxed Float) ──
--- The §3.3 boxed Float is `(struct $float (field f64))`, declared unconditionally in
--- the rec group.  A Float value is a boxed (ref eq) struct; a Float LITERAL emits
--- `(struct.new $float (f64.const <floatToString-text>))` — the SAME rendering the LLVM
--- oracle bakes into its IR const, so the parsed double is byte-identical across clang
--- and wasm-tools (verified: identical i64.reinterpret_f64 bit patterns).
---
--- floatToString is the CRUX. ⚠️ #361/#383: the algorithm described below as "%.12g" is
--- STALE — REVISED 2026-07-15 (issue #57) to SHORTEST-ROUND-TRIP (medaka_rt.c:235,
--- `mdk_float_lexeme`): digit count is the fewest significant digits whose `strtod`
--- round-trips bit-exact, so `debug (0.1 + 0.2)` renders "0.30000000000000004", not the
--- old "%.12g" truncation "0.3". What DID survive from the historical %.12g rule is only
--- the EXPONENT THRESHOLD (scientific iff decimal exponent < -4 or >= 12) and the `.0`
--- append/trailing-zero-trim shape — not the digit count. Reproducing that in pure WAT
--- means reimplementing dtoa (no printf available), so per the W8b plan's authorized
--- fallback, floatToString is a HOST IMPORT: the JS host reproduces the SAME
--- shortest-round-trip algorithm byte-for-byte via `toExponential()` (no arg — JS's own
--- shortest half-even dtoa) re-formatted through the %.12g-style exponent threshold +
--- trailing-zero trim + the `.0` rule (test/wasm/run.js, function fmt12g, which
--- implements shortest-round-trip together with medaka_rt.c — see its own
--- header comment). This is the ONE host-dependent formatter — a clean parallel to the
--- deferred IO/WASI host surface; a non-JS wedge target would later need the in-WAT
--- dtoa. The host caches the formatted bytes and exposes them as (length, byte-at-index)
--- so the module rebuilds a $str without GC<->JS interop.
-export
-floatFmtImportLines : List String
-floatFmtImportLines = [
-  "  ;; -- W8b floatToString host seam (shortest-round-trip since #57 — reproduced JS-side, see run.js) --",
-  "  (import \"env\" \"mdk_float_fmt\" (func $mdk_float_fmt (param f64) (result i32)))",
-  "  (import \"env\" \"mdk_float_fmt_byte\" (func $mdk_float_fmt_byte (param i32) (result i32)))"
-]
-
--- One `env` import per host key of `EmitPlan.hostKeys`, in the plan's order.  A
--- key is an import some reached extern's lowering calls, at its own call site or
--- in a WAT runtime helper (`extern_catalog.wasmHostKeys`), so a module imports
--- exactly what it calls.
-export
-hostImportLines : List String -> List String
-hostImportLines [] = []
-hostImportLines (key :: rest) =
-  if key == stderrByteKey then
-    -- declared once, at the late trap-import site, where body emission can add
-    -- the coded traps' need
-    hostImportLines rest
-  else
-    hostImportLine key :: hostImportLines rest
-
 -- the stderr byte writer's host key (`stderrByteImportLines`)
 export
 stderrByteKey : String
 stderrByteKey = "mdk_write_err_byte"
-
-hostImportLine : String -> String
-hostImportLine key =
-  "  (import \"env\" \"\{key}\" (func $\{key}\{hostImportSig key}))"
-
-hostImportSig : String -> String
-hostImportSig key = match hostImportSigOf key
-  Some sig => sig
-  None =>
-    panic
-      "internal error: host key \{key} has no wasm import signature in wasm_preamble.mdk"
 
 -- the signature each host binds a key with, written after the function's name,
 -- or `None` for a key it does not bind
@@ -2296,32 +2152,6 @@ hostImportSigOf "mdk_file_bound_enter" =
 hostImportSigOf "mdk_file_bound_exit" = Some ""
 hostImportSigOf _ = None
 
--- stringToFloat host seam: the guest pushes the string's bytes via the path channel
--- (mdk_path_reset + mdk_path_push, shared with IO) then calls mdk_str_to_float, which
--- reads pathBuf as a UTF-8 string, parses it with the strtod acceptance set and returns
--- the f64; mdk_str_to_float_ok then reports whether that parse SUCCEEDED.
--- #370: two channels, not one.  `Some nan` is a legal strtod result ("nan" parses), so
--- NaN cannot double as the failure signal — the old single-f64 seam mapped every NaN to
--- None and lost it.  The host parser (test/wasm/run.js + playground/worker.js, kept
--- byte-identical per WH3) reproduces medaka_rt.c mdk_string_to_float: strtod + a full-
--- consumption endptr check + an empty-string reject. Gated on
--- the plan's `mdk_str_to_float` host key.
--- $mdk_string_to_float : (ref $str) -> (ref eq)  (= Option Float = Some(boxed $float) | None)
--- Protocol: reset the path buffer, push each UTF-8 byte of the string, call
--- mdk_str_to_float (which parses the pathBuf bytes and LATCHES an ok flag), then
--- mdk_str_to_float_ok.  ok=0 -> None (i31 ordinal 1); ok=1 -> Some(boxed f64), even
--- when that f64 is NaN.  The host sees the pushed bytes via the shared pathBuf.
--- #370: the ok channel exists because the acceptance set and the value are independent
--- — strtod("nan") SUCCEEDS with a NaN value, while strtod("") and strtod("1.5 ") fail.
--- Testing the f64 for NaN can distinguish neither.
-export
-floatStrRuntimeLines : (String -> Int -> String) ->
-  (String -> Int -> String) ->
-  List String ->
-  List String
-floatStrRuntimeLines callW tailW keys =
-  gatedOn "mdk_str_to_float" keys (floatStrLines callW tailW)
-
 floatStrLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -2405,7 +2235,6 @@ floatSigLines callW _tailW = [
 -- it fits.  Each subtraction is Sterbenz-exact (t <= x < 2t) and each halving of t is
 -- exact, so the remainder is the exact IEEE fmod.  Guards reproduce fmod's NaN cases
 -- (b==0, a inf, a/b NaN); b==inf with finite a returns a (via x<y).  No host import.
-export
 floatRemRuntimeLines : List String
 floatRemRuntimeLines = [
   "  (func $mdk_float_rem (param $a f64) (param $b f64) (result f64)",
@@ -2439,7 +2268,6 @@ floatRemRuntimeLines = [
   "        (f64.copysign (local.get $x) (local.get $a)))))"
 ]
 
-export
 floatRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -2503,7 +2331,6 @@ floatRuntimeLines callW _tailW = [
 -- the float HASH ($mdk_hash_float) — bit-reinterpret f64 -> i64 then mix64 & mask.
 -- Emitted only when the program uses BOTH Float and a per-type hasher (so the shared
 -- $mdk_hash_mix64 from hashRuntimeLines is in scope).
-export
 hashFloatRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -2526,7 +2353,6 @@ hashFloatRuntimeLines callW _tailW = [
 -- randomFloat ($mdk_random_float) — SplitMix64 draw -> f64 in [-1,1).  Needs the W8
 -- $mdk_next_u64 from rngRuntimeLines (gated on float+rng co-use).  `(next>>11)` is the
 -- top 53 bits; * 2^-53 gives [0,1); * 2 - 1 gives [-1,1) — EXACTLY medaka_rt.c.
-export
 randomFloatRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -2604,67 +2430,6 @@ asciiConstsW cs n i0 = go i0
       else
         " (i32.const \{intToString (charCode (arrayGetUnsafe i cs))})"
           ++ go (i + 1)
-
--- the IO host-surface runtime: the byte-channel marshalers + the five extern bodies.
--- $str-dependent (every path/result is a $str) and $C_Ok/$C_Err/$C_Some/$T_List are
--- always declared in ref-mode, so these are always in scope when emitted.
-export
-ioHostRuntimeLines : (String -> Int -> String) ->
-  (String -> Int -> String) ->
-  List String ->
-  List String
-ioHostRuntimeLines callW tailW keys =
-  gatedOn "mdk_path_push" keys (ioPushPathLines callW tailW)
-    ++ gatedOn "mdk_rename" keys (ioPushPathMoreLines callW tailW)
-    ++ gatedOn "mdk_grant_push" keys (ioPushGrantLines callW tailW)
-    ++ gatedOn "mdk_rename" keys (ioPushGrantMoreLines callW tailW)
-    ++ gatedOn "mdk_result_len" keys (ioResultLines callW tailW)
-    ++ (if contains "mdk_file_exists" keys
-      || contains "mdk_path_entry_exists" keys
-      || contains "mdk_os_entropy" keys then
-      ioRefusedPanicLines callW tailW
-    else
-      [])
-    ++ gatedOn "mdk_read_file" keys (ioReadFileLines callW tailW)
-    ++ gatedOn "mdk_fetch_text" keys (ioFetchTextLines callW tailW)
-    ++ gatedOn
-      "mdk_file_exists"
-      keys
-      (ioPathPresenceLines "mdk_file_exists" callW)
-    ++ gatedOn
-      "mdk_path_entry_exists"
-      keys
-      (ioPathPresenceLines "mdk_path_entry_exists" callW)
-    ++ gatedOn "mdk_canonicalize_path" keys (ioCanonicalizeLines callW tailW)
-    ++ gatedOn "mdk_write_file" keys (ioWriteFileLines callW tailW)
-    ++ gatedOn "mdk_append_file" keys (ioAppendFileLines callW tailW)
-    ++ gatedOn "mdk_rename" keys (ioRenameLines callW tailW)
-    ++ gatedOn "mdk_list_dir" keys (ioListDirLines callW tailW)
-    ++ gatedOn "mdk_stat_file" keys (ioStatFileLines callW tailW)
-    ++ gatedOn
-      "mdk_create_private_entry"
-      keys
-      (ioCreatePrivateEntryLines callW tailW)
-    ++ gatedOn "mdk_make_dir" keys (ioMakeDirLines callW tailW)
-    ++ gatedOn "mdk_remove_file" keys (ioRemoveFileLines callW tailW)
-    ++ gatedOn "mdk_remove_dir" keys (ioRemoveDirLines callW tailW)
-    ++ gatedOn "mdk_fsync" keys (ioFsyncLines callW tailW)
-    ++ gatedOn "mdk_file_mode" keys (ioFileModeLines callW tailW)
-    ++ gatedOn "mdk_write_file_mode" keys (ioWriteFileModeLines callW tailW)
-    ++ gatedOn "mdk_is_symlink" keys (ioIsSymlinkLines callW tailW)
-    ++ gatedOn "mdk_set_file_mode" keys (ioSetFileModeLines callW tailW)
-    ++ gatedOn "mdk_make_temp_dir" keys (ioMakeTempDirLines callW tailW)
-    ++ gatedOn "mdk_read_link" keys (ioReadLinkLines callW tailW)
-    ++ gatedOn "mdk_create_symlink" keys (ioCreateSymlinkLines callW tailW)
-    ++ gatedOn "mdk_set_modified_time" keys (ioSetModifiedTimeLines callW tailW)
-    ++ gatedOn "mdk_get_env" keys (ioGetEnvLines callW tailW)
-    ++ gatedOn "mdk_read_line" keys (ioReadLineLines callW tailW)
-    ++ gatedOn "mdk_read_all" keys (ioReadAllLines callW tailW)
-    ++ gatedOn "mdk_read_exactly" keys (ioReadExactlyLines callW tailW)
-    ++ gatedOn "mdk_executable_path" keys (ioExecutablePathLines callW tailW)
-
-gatedOn : String -> List String -> List String -> List String
-gatedOn key keys block = if contains key keys then block else []
 
 ioPushPathLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
@@ -2798,23 +2563,10 @@ ioResultLines callW _tailW = [
   "    (\{callW "mdk_u8_to_str_lossy" 1} (\{callW "mdk_io_result_bytes" 1} (i32.const 0))))",
 ]
 
--- ── user `js` bindings: the `jsffi` import module (WASM-SEMANTICS.md §3.1) ──
--- One import per reached binding, named by its JS name and its declared heads,
--- so the host reads each signature off the module.
-export
-jsffiImportLines : List JsImport -> List String
-jsffiImportLines imps = map jsffiImportLine imps
-
-jsffiImportLine : JsImport -> String
-jsffiImportLine imp =
-  let params = joinWith "" (map jsWireParam imp.params)
-  "  (import \"jsffi\" \"\{jsImportField imp}\" (func $\{jsffiImportId imp.medakaName}\{params}\{jsWireResult imp.result}))"
-
 -- The WAT identifiers of an extern's import and of its wrapper, without the
 -- `$`.  The two prefixes differ, so no import can share a wrapper's identifier
 -- whatever the names, and a Medaka name never holds a `.`, so no function the
 -- program defines under its own name can share either.
-export
 jsffiImportId : String -> String
 jsffiImportId name = WN.wasmName (WN.WJSImport name)
 
@@ -3002,31 +2754,6 @@ jsUnwire _callW _tailW "I64" _ _ = ["    (struct.new $i64 (local.get $r))"]
 jsUnwire callW _tailW "String" _ _ =
   ["    (\{callW "mdk_jsffi_result_str" 1} (local.get $off))"]
 jsUnwire _callW _tailW _ _ _ = ["    (ref.i31 (i32.const 0))"]
-
--- The helpers the reached bindings' wrappers call, each emitted when one of
--- them needs it.  `keys` are the plan's host keys: `rename` already emits
--- `$mdk_push_path_more`.
-export
-jsffiRuntimeLines : (String -> Int -> String) ->
-  (String -> Int -> String) ->
-  List String ->
-  List JsImport ->
-  List String
-jsffiRuntimeLines callW tailW keys imps =
-  let heads = flatMap (imp => imp.params) imps
-  let pushMore =
-    if anyList isChannelHead heads && not (contains "mdk_rename" keys) then
-      ioPushPathMoreLines callW tailW
-    else
-      []
-  let arrays =
-    if contains "Array" heads then jsffiArrayLines callW tailW else []
-  let strs =
-    if anyList (imp => imp.result == "String") imps then
-      jsffiResultStrLines callW tailW
-    else
-      []
-  pushMore ++ arrays ++ strs
 
 -- An `Array Int` argument crosses as 8 little-endian bytes per element, and its
 -- copy-back is read the same way.  `$mdk_jsffi_copy_back` checks every word
@@ -3543,18 +3270,6 @@ ioExecutablePathLines callW _tailW = [
   "    (\{callW "mdk_io_result_to_str" 0}))",
 ]
 
--- the `args` extern body — split out from ioHostRuntimeLines because it references
--- the cons-list types ($C_Cons / Nil), which are only declared when the program uses
--- a list. Gated on the `mdk_args_count` host key; the `args` extern's catalog
--- demand brings the list types with it.
-export
-ioArgsRuntimeLines : (String -> Int -> String) ->
-  (String -> Int -> String) ->
-  List String ->
-  List String
-ioArgsRuntimeLines callW tailW keys =
-  gatedOn "mdk_args_count" keys (ioArgsLines callW tailW)
-
 ioArgsLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -3582,31 +3297,6 @@ ioArgsLines callW _tailW = [
   "      (local.set $i (i32.sub (local.get $i) (i32.const 1))) (br $l)))",
   "    (local.get $acc))",
 ]
-
--- ── stage-D: byte-clean file I/O host surface (readFileBytes / writeFileBytes) ─
--- The FILE seam for the bytes-first sqlite lib.  readFileBytes reuses the existing
--- read byte-channel ($mdk_read_file + $mdk_result_len/$mdk_result_word) but rebuilds
--- an $arr of i31 Int bytes (NOT a UTF-8 $str), so it needs no new host import — only
--- the runtime body ($mdk_read_file_bytes_io).  writeFileBytes is the genuinely NEW
--- direction: three new host imports stream the path (reuse $mdk_push_path) + the byte
--- array OUT to a JS write buffer, then commit a Node `fs.writeFileSync`.  Both return
--- a Result String (…) byte-identical to the native runtime (medaka_rt.c
--- mdk_read_file_bytes / mdk_write_file_bytes).  The write body is gated on the
--- `mdk_write_file_commit` key.  The read body shares its keys with readFile, so
--- it also needs `readsBytes` (the extern's `useFileBytes` demand, which brings $arr).
-export
-fileBytesRuntimeLines : (String -> Int -> String) ->
-  (String -> Int -> String) ->
-  Bool ->
-  List String ->
-  List String
-fileBytesRuntimeLines callW tailW readsBytes keys =
-  gatedOn "mdk_write_file_commit" keys (writeFileBytesLines callW tailW)
-    ++ gatedOn "mdk_os_entropy" keys (osEntropyLines callW tailW)
-    ++ (if readsBytes then
-      gatedOn "mdk_read_file" keys (readFileBytesLines callW tailW)
-    else
-      [])
 
 copyFileLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
@@ -3711,7 +3401,6 @@ writeFileBytesLines callW _tailW = [
 -- ref-mode.)  $mdk_str_compare(a, b) -> Ordering (ref eq): memcmp the common prefix,
 -- tie-break by length, return Lt/Eq/Gt (i31 0/1/2).  Both byte-identical to medaka_rt.c
 -- (mdk_string_index_of / mdk_string_compare).  Needs $mdk_cp_count from strLeafRuntime.
-export
 strSearchRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -3856,7 +3545,6 @@ strSearchRuntimeLines callW _tailW = [
 --     subpart becomes U+FFFD (bytes ef bf bd), as `bytes.decodeUtf8Lossy` does.
 -- Emitted whenever a producer of outside bytes is: the byte codec (useStrCodec),
 -- `byteBlockToString` (useByteBlock), and the IO host surface (useIO).
-export
 utf8LossyRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -3954,7 +3642,6 @@ utf8LossyRuntimeLines callW _tailW = [
 --   $mdk_chars_to_str : two-pass — sum encoded byte length, alloc $u8arr, encode each
 --     codepoint in place (same lead/continuation masks as $mdk_char_to_str), cp_count
 --     = array.len.
-export
 strCodecRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -4085,7 +3772,6 @@ strCodecRuntimeLines callW _tailW = [
 -- zero-extends, so a read is always in range.
 -- Gated by `WasmEmit.useByteBlock`, which also forces useStr ($u8arr/$str) and
 -- useArray ($arr), the two reps these bodies name.
-export
 byteBlockRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   List String
@@ -4336,7 +4022,6 @@ sha256RuntimeLines callW _tailW =
 -- Int: one outside i31 is `None`, not a trap.  The reserved Option ctors ($C_Some / the
 -- Option root) are emitted unconditionally in ref-mode. Gated independently by
 -- `WasmEmit.useCharFromCode` — needs no $str/$arr.
-export
 charFromCodeRuntimeLines : List String
 charFromCodeRuntimeLines = [
   "  ;; -- W11b charFromCode (byte-identical to medaka_rt.c mdk_char_from_code) --",
