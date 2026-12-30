@@ -203,6 +203,7 @@ keepNotIn pool xs = filterList (x => not (contains x pool)) xs
 -- Yields one `ShadowedMethod` per collision, in
 -- declaration order.  A module with no collision yields `[]`, so its output is
 -- byte-identical to before.
+
 -- an interface method named like a prelude function: its interface, its name and
 -- the name's location
 public export data ShadowedMethod = ShadowedMethod String String (Option Loc)

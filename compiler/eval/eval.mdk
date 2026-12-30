@@ -126,6 +126,7 @@ import frontend.visibility.{
 import list.{drop, findMap, last, take, zip, zipWith, lookup}
 import eval.u64_halves as H
 import eval.file_place.{
+  Leaf(..),
   Held,
   Said(..),
   Authority(..),
@@ -2811,7 +2812,7 @@ grantedCopy f = VPrim
         VList grants =>
           match (confineFileBounds
             True
-            False
+            Followed
             (map unString grants)
             (unString dst))
             Goes => f src dst
@@ -2953,9 +2954,10 @@ confinedBy write mode elems path k =
   let grant = map unString elems
   let verdict = match mode
     Entry => confineEntry write grant name
-    Inspect => confineFileBounds write (endsInName name) grant name
-    Presence True => confineFileBounds write (endsInName name) grant name
-    _ => confineFileBounds write False grant name
+    Inspect => confineFileBounds write (leafOf (endsInName name)) grant name
+    Presence True =>
+      confineFileBounds write (leafOf (endsInName name)) grant name
+    _ => confineFileBounds write Followed grant name
   match verdict
     Goes => k ()
     RefusedWith msg => match mode
@@ -2966,35 +2968,39 @@ confinedBy write mode elems path k =
       Presence _ => VBool False
       _ => tokenErr token "\{unString path}: \{said}"
 
+leafOf : Bool -> Leaf
+leafOf True = AsEntry
+leafOf False = Followed
+
 -- What the check says of a file call: it goes on, it is refused with a
 -- message, or it fails with the host's own token and what the host says.
 data Confined = Goes | RefusedWith String | FailsWith String String
 
 confineFileBounds : Bool ->
-  Bool ->
+  Leaf ->
   List String ->
   String ->
   <FileRead, FileWrite | e> Confined
-confineFileBounds write entry grant path = asEvaluator
+confineFileBounds write leaf grant path = asEvaluator
   (_ =>
     let asked = authorities write grant
     -- With no grant and no bound of the call's kind, nothing judges the call.
     if isEmptyL asked then
       Goes
     else
-      confinedAs write entry grant path (judge path entry write asked))
+      confinedAs write leaf grant path (judge path leaf write asked))
 
 -- What `judge` said of `path`, or of a part of it, as the call's answer.
 confinedAs : Bool ->
-  Bool ->
+  Leaf ->
   List String ->
   String ->
   Judged ->
   <FileRead | e> Confined
 confinedAs _ _ _ _ Admitted = Goes
 confinedAs _ _ _ _ Plain = Goes
-confinedAs write entry grant path ByCanonical =
-  refusal (confineCanonical path write entry grant path)
+confinedAs write leaf grant path ByCanonical =
+  refusal (confineCanonical path write leaf grant path)
 confinedAs _ _ _ path (Refused elems why) =
   RefusedWith (refusalText path elems why)
 confinedAs _ _ _ _ (HostFailed token said) = FailsWith token said
@@ -3013,19 +3019,19 @@ confineEntry : Bool ->
   String ->
   <FileRead, FileWrite | e> Confined
 confineEntry write grant path = match spelt path
-  SpeltName => confineFileBounds write True grant path
-  SpeltDots => confineFileBounds write False grant path
+  SpeltName => confineFileBounds write AsEntry grant path
+  SpeltDots => confineFileBounds write Followed grant path
   SpeltSlash stem => asEvaluator (_ =>
     let asked = authorities write grant
     if isEmptyL asked then
       Goes
     else
-      let judged = match judge path True write asked
-        Admitted => judge stem True write asked
+      let judged = match judge path AsEntry write asked
+        Admitted => judge stem AsEntry write asked
         first => first
       match judged
         ByCanonical => refusal (canonicalEntry write grant path stem)
-        other => confinedAs write True grant path other)
+        other => confinedAs write AsEntry grant path other)
 
 -- `mdk_entry_hold` after `mdk_confine_canonical`, for a path that ends in `/`
 -- after a name: the path as written is judged by its canonical form, and then
@@ -3037,9 +3043,9 @@ canonicalEntry : Bool ->
   String ->
   <FileRead | e> Option String
 canonicalEntry write grant path stem =
-  match confineCanonical path write True grant path
+  match confineCanonical path write AsEntry grant path
     Some msg => Some msg
-    None => confineCanonical path write True grant stem
+    None => confineCanonical path write AsEntry grant stem
 
 -- The call's own grant, its elements read now, and then the bounds of the
 -- kind from the innermost out: the order `mdk_judge` asks them in.
@@ -3078,28 +3084,33 @@ refusalText path elems why =
 -- refusal names [shown]: the call's own path, of which [path] can be a part.
 confineCanonical : String ->
   Bool ->
-  Bool ->
+  Leaf ->
   List String ->
   String ->
   <FileRead | e> Option String
-confineCanonical shown write entry grant path =
-  match if isEmptyL grant then None else confinePath shown entry grant path
+confineCanonical shown write leaf grant path =
+  let own =
+    if isEmptyL grant then
+      None
+    else
+      confinePath shown (leaf == AsEntry) grant path
+  match own
     Some msg => Some msg
-    None => confineEnclosing shown write entry path fileBounds.value
+    None => confineEnclosing shown write leaf path fileBounds.value
 
 confineEnclosing : String ->
   Bool ->
-  Bool ->
+  Leaf ->
   String ->
   List (Bool, List String, List ElementForm, List Held) ->
   <FileRead | e> Option String
-confineEnclosing shown write entry path modes0 = go modes0
+confineEnclosing shown write leaf path modes0 = go modes0
   where
     go [] = None
     go ((mode, grant, forms, _) :: rest) =
       let refused =
         if mode == write && isNonEmptyL grant then
-          confineForms shown entry grant forms path
+          confineForms shown (leaf == AsEntry) grant forms path
         else
           None
       match refused
@@ -5515,7 +5526,7 @@ streamConfined write (VList elems) path k =
     nulStreamErr
   else
     streamAnswer
-      (confineFileBounds write False (map unString elems) (unString path))
+      (confineFileBounds write Followed (map unString elems) (unString path))
       k
 streamConfined _ _ _ _ =
   panic "file stream: the granted authority is not a List"
@@ -5592,7 +5603,7 @@ streamNamed write (VList elems) path k =
   else
     let named = asEvaluator (_ =>
       let text = unString path
-      confineCanonical text write False (map unString elems) text)
+      confineCanonical text write Followed (map unString elems) text)
     streamAnswer (refusal named) k
 streamNamed _ _ _ _ = panic "file stream: the granted authority is not a List"
 
