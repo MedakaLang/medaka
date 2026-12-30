@@ -1,0 +1,165 @@
+-- Questions about Core shapes that need no emission state.
+
+import backend.llvm_emit_types.{dedupS}
+import backend.trmc_analysis.{lengthS, freeVarsClauses, bindName}
+import frontend.ast.{Pat(..)}
+import ir.core_ir.{CExpr(..), CBind(..), CClause(..)}
+import support.ordmap.{omInsert, omEmpty}
+
+-- the operands of a LEFT-nested `++` spine, left to right, given the already
+-- collected `rest` (the right-hand operands of the enclosing nodes).  Descends only
+-- through the left operand; any other node is one operand.  Inner nodes' tag/site
+-- are not used by `++`, so they are ignored.
+export
+flattenConcat : CExpr -> List CExpr -> List CExpr
+flattenConcat (CBinPrim "++" x y _ _) rest = flattenConcat x (y :: rest)
+flattenConcat other rest = other :: rest
+
+-- the `let` shapes `bindLet` lowers: every non-recursive pattern, and a recursive
+-- `let` only when it binds a function.
+export
+letBinds : Bool -> Pat -> CExpr -> Bool
+letBinds False _ _ = True
+letBinds True (PVar _ _ _) (CLam _ _) = True
+letBinds True _ _ = False
+
+-- the maximal leading run of LOCAL FUNCTION bindings (non-empty params) — a nullary
+-- VALUE binding (`CBind _ [CClause [] _]`) ends the run.
+export
+takeFnRun : List CBind -> List CBind
+takeFnRun [] = []
+takeFnRun ((CBind _ [CClause [] _] _ _) :: _) = []
+takeFnRun (b :: rest) = b :: takeFnRun rest
+
+export
+dropS : Int -> List a -> List a
+dropS _ [] = []
+dropS n (x :: xs) = if n <= 0 then x :: xs else dropS (n - 1) xs
+
+-- The names a local function reads that are neither its own nor its clauses'
+-- parameters, each once.
+export
+clausesReads : String -> List CClause -> List String
+clausesReads self clauses =
+  dedupS (freeVarsClauses (omInsert self () omEmpty) clauses)
+
+-- A lifted define is a FRESH function: its clause chain's last-clause
+-- fallthrough must be @mdk_oob (non-exhaustive abort), NOT the enclosing
+-- function's leftover next-clause label.  Without this the lifted `go`'s final
+-- clause would `br label %clauseN` to a block defined in the PARENT function —
+-- invalid LLVM once functions are concatenated in the multi-module output
+-- (issue #53).  Hence the "" outer argument `emitTailClauseTree` passes to
+-- emitClauseTree — which since issue #354 is a parameter, so a fresh define states
+-- its own contract instead of depending on nulling ambient state.
+
+export
+clauseList : List CClause -> List (List Pat, CExpr)
+clauseList [] = []
+clauseList ((CClause pats body) :: rest) = (pats, body) :: clauseList rest
+
+export
+hasArgs : List CExpr -> Bool
+hasArgs [] = False
+hasArgs _ = True
+
+export
+nthStr : List String -> Int -> String
+nthStr (x :: _) 0 = x
+nthStr (_ :: rest) i = nthStr rest (i - 1)
+nthStr [] _ = panic "llvm: discriminating arg index out of range"
+
+export
+maxInt : Int -> Int -> Int
+-- Intentional: this IS the compiler's hot monomorphic Int max (AGENTS.md
+-- anti-pattern: don't delegate hot inner-loop helpers to the dict-passed
+-- prelude Ord method).
+-- lint-disable-next-line rule-if-max-min
+maxInt a b = if a >= b then a else b
+
+export
+listContains : List Int -> Int -> Bool
+listContains [] _ = False
+listContains (x :: rest) v
+  | x == v = True
+  | otherwise = listContains rest v
+
+export
+clauseArity : List (List Pat, CExpr) -> Int
+clauseArity ((pats, _) :: _) = lengthS pats
+clauseArity [] = 0
+
+-- the first clause's patterns (for counting leading dict params); [] when no clause.
+export
+firstClausePats : List (List Pat, CExpr) -> List Pat
+firstClausePats ((pats, _) :: _) = pats
+firstClausePats [] = []
+
+-- ── small list helpers ────────────────────────────────────────────
+export
+takeS : Int -> List a -> List a
+takeS n xs
+  | n <= 0 = []
+  | otherwise = match xs
+    [] => []
+    y :: ys => y :: takeS (n - 1) ys
+
+export
+tailS : List a -> List a
+tailS [] = []
+tailS (_ :: xs) = xs
+
+-- a readable tag for the unsupported-pattern panic.
+export
+ptag : Pat -> String
+ptag (PTuple _) = "PTuple"
+ptag (PCons _ _) = "PCons"
+ptag (PList _) = "PList"
+ptag (PAs _ _ _ _) = "PAs"
+ptag (PRng _ _ _) = "PRng"
+ptag (PRec _ _ _ _) = "PRec"
+ptag _ = "?"
+
+-- every clause's params are all plain PVars (the single-clause TRMC ABI shape).
+export
+allClausesPVar : List (List Pat, CExpr) -> Bool
+allClausesPVar [] = True
+allClausesPVar ((pats, _) :: rest) = allPVar pats && allClausesPVar rest
+
+-- the (List Pat, CExpr) clause pairs of a fn-bind, in source order.
+export
+clausePairs : List CClause -> List (List Pat, CExpr)
+clausePairs [] = []
+clausePairs ((CClause pats body) :: rest) = (pats, body) :: clausePairs rest
+
+-- every parameter is a plain variable pattern (the slice-2 ABI requirement).
+export
+allPVar : List Pat -> Bool
+allPVar [] = True
+allPVar ((PVar _ _ _) :: rest) = allPVar rest
+allPVar _ = False
+
+-- ── classifying top-level bindings ──────────────────────────────────────────
+-- a function binding = non-`main`, first clause has at least one parameter.
+export
+isFnBind : CBind -> Bool
+isFnBind (CBind "main" _ _ _) = False
+isFnBind (CBind _ ((CClause (_ :: _) _) :: _) _ _) = True
+isFnBind _ = False
+
+export
+collectFns : List CBind -> List String
+collectFns [] = []
+collectFns (b :: rest) =
+  if isFnBind b then bindName b :: collectFns rest else collectFns rest
+
+export
+fnBinds : List CBind -> List CBind
+fnBinds [] = []
+fnBinds (b :: rest) = if isFnBind b then b :: fnBinds rest else fnBinds rest
+
+-- the nullary value bindings (non-`main`, no parameters), in source order.
+export
+valBinds : List CBind -> List CBind
+valBinds [] = []
+valBinds ((CBind "main" _cs _ _) :: rest) = valBinds rest
+valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest

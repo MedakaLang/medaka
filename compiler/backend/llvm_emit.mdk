@@ -152,6 +152,12 @@ import backend.llvm_emit_literals.{
 import backend.llvm_emit_ops.{
   isArithOp, isEqOp, intOp, floatOp, numOp, intPred, floatPred, isCmpOp
 }
+import backend.llvm_emit_shapes.{
+  flattenConcat, letBinds, takeFnRun, dropS, clausesReads, clauseList, hasArgs,
+  nthStr, maxInt, listContains, clauseArity, firstClausePats, takeS, tailS,
+  ptag, allClausesPVar, clausePairs, allPVar, isFnBind, collectFns, fnBinds,
+  valBinds
+}
 import backend.llvm_emit_sigs.{
   installKnownFnMap, installSigMap, definedArity, isKnownFn, canonFnName,
   sigLookup, fnRetTy, rawWorkerRet, rawWorkerCall, rawWorkerReturning,
@@ -217,11 +223,11 @@ import backend.package_plan.{
 }
 import backend.runtime_layout.{abiVersion, closureCodeSlot, closureCaptureStart}
 import backend.trmc_analysis.{
-  SelfRef(..), methodSelf, flattenApp, lengthS, freeVars, freeVarsClauses,
-  bindName, bindNames, isCtorTail, isSelfSatApp, selfFree, consTailArgs,
-  ctorTailName, ctorTailLeadFields, ctorTailSelfIdx, DispGroup, dispRootOf,
-  dispMembersOf, dispEntriesOf, dispGroupOf, dispIsBaseLeaf, dispSpineParts,
-  dispCallee, dispSaturates, dropFirstN, clauseArityOf, lastStmtExpr
+  SelfRef(..), methodSelf, flattenApp, lengthS, freeVars, bindName, bindNames,
+  isCtorTail, isSelfSatApp, selfFree, consTailArgs, ctorTailName,
+  ctorTailLeadFields, ctorTailSelfIdx, DispGroup, dispRootOf, dispMembersOf,
+  dispEntriesOf, dispGroupOf, dispIsBaseLeaf, dispSpineParts, dispCallee,
+  dispSaturates, dropFirstN, clauseArityOf, lastStmtExpr
 }
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 import frontend.ast.{
@@ -2248,14 +2254,6 @@ emitBin e env op l r tag site
   | op == "++" = emitConcatChain e env (flattenConcat l [r])
   | otherwise = gapE e ("unsupported binary operator '" ++ op ++ "'")
 
--- the operands of a LEFT-nested `++` spine, left to right, given the already
--- collected `rest` (the right-hand operands of the enclosing nodes).  Descends only
--- through the left operand; any other node is one operand.  Inner nodes' tag/site
--- are not used by `++`, so they are ignored.
-flattenConcat : CExpr -> List CExpr -> List CExpr
-flattenConcat (CBinPrim "++" x y _ _) rest = flattenConcat x (y :: rest)
-flattenConcat other rest = other :: rest
-
 -- `a ++ b ++ ...` (>= 2 operands, left to right).  The head's static LTy decides
 -- the lowering, and it is known only after the head is emitted, so the head is
 -- emitted first.  A String head with >= 3 operands becomes ONE
@@ -3315,13 +3313,6 @@ emitLet e env recF pat e1 e2 =
       e
       "unsupported let (only non-recursive let var/_/tuple = e, or function-let)"
 
--- the `let` shapes `bindLet` lowers: every non-recursive pattern, and a recursive
--- `let` only when it binds a function.
-letBinds : Bool -> Pat -> CExpr -> Bool
-letBinds False _ _ = True
-letBinds True (PVar _ _ _) (CLam _ _) = True
-letBinds True _ _ = False
-
 -- emit a `let pat = e1`'s binding and return the env `e2` (its scope) sees.
 -- Callers gate on `letBinds`.  Shared by the value path (`emitLet`) and the
 -- tail-position descents (`emitFnBody`, `emitTailArm`), so a let emits the
@@ -3467,23 +3458,6 @@ emitKnotRun e env binds body =
     let env2 = emitLetGroupKnot e env withReads runNames
     bindLetGroup e env2 after body
 
--- the maximal leading run of LOCAL FUNCTION bindings (non-empty params) — a nullary
--- VALUE binding (`CBind _ [CClause [] _]`) ends the run.
-takeFnRun : List CBind -> List CBind
-takeFnRun [] = []
-takeFnRun ((CBind _ [CClause [] _] _ _) :: _) = []
-takeFnRun (b :: rest) = b :: takeFnRun rest
-
-dropS : Int -> List a -> List a
-dropS _ [] = []
-dropS n (x :: xs) = if n <= 0 then x :: xs else dropS (n - 1) xs
-
--- The names a local function reads that are neither its own nor its clauses'
--- parameters, each once.
-clausesReads : String -> List CClause -> List String
-clausesReads self clauses =
-  dedupS (freeVarsClauses (omInsert self () omEmpty) clauses)
-
 -- lambda-lift a LOCAL FUNCTION binding from a `let`/`where` group into a (possibly
 -- self-recursive) closure.  Captures are the free variables across all clauses
 -- present in the emit env, MINUS the binding's own name (it is the closure cell
@@ -3556,19 +3530,6 @@ emitGroupBindDefine e env lamName name arity clauses captured site =
   lamsRef e := lamLines ++ (lamsRef e).value
   endDefine e scope
   bufRef e := saved
-
--- A lifted define is a FRESH function: its clause chain's last-clause
--- fallthrough must be @mdk_oob (non-exhaustive abort), NOT the enclosing
--- function's leftover next-clause label.  Without this the lifted `go`'s final
--- clause would `br label %clauseN` to a block defined in the PARENT function —
--- invalid LLVM once functions are concatenated in the multi-module output
--- (issue #53).  Hence the "" outer argument `emitTailClauseTree` passes to
--- emitClauseTree — which since issue #354 is a parameter, so a fresh define states
--- its own contract instead of depending on nulling ambient state.
-
-clauseList : List CClause -> List (List Pat, CExpr)
-clauseList [] = []
-clauseList ((CClause pats body) :: rest) = (pats, body) :: clauseList rest
 
 -- ── knot-tying: forward/mutual local function bindings ──────────────────────
 -- Tie the knot for a RUN of mutually/forward-referencing local function bindings
@@ -4067,10 +4028,6 @@ indirectRetTy : Emit -> String -> CExpr -> LTy
 indirectRetTy e cw hd = match lookupAssoc cw !e.closureRetTy
   Some t => t
   None => indirectResultTy e hd
-
-hasArgs : List CExpr -> Bool
-hasArgs [] = False
-hasArgs _ = True
 
 -- emit each argument expression (left-to-right); collect the i64 operand words.
 emitArgs : Emit -> OrdMap (String, LTy) -> List CExpr -> List String
@@ -5734,11 +5691,6 @@ headPos : List Int -> Int
 headPos (p :: _) = p
 headPos [] = 0
 
-nthStr : List String -> Int -> String
-nthStr (x :: _) 0 = x
-nthStr (_ :: rest) i = nthStr rest (i - 1)
-nthStr [] _ = panic "llvm: discriminating arg index out of range"
-
 -- a constrained-function occurrence (CDict): `name` is a `=>`-constrained function
 -- that dict_pass gave leading dict PARAMETERS; the routes give the dict values for
 -- this call site.  Lower to a direct call passing the dict words FOLLOWED by the
@@ -6029,13 +5981,6 @@ trmcImplTry e fname method tag key positions arity clauses =
   else
     False
 
-maxInt : Int -> Int -> Int
--- Intentional: this IS the compiler's hot monomorphic Int max (AGENTS.md
--- anti-pattern: don't delegate hot inner-loop helpers to the dict-passed
--- prelude Ord method).
--- lint-disable-next-line rule-if-max-min
-maxInt a b = if a >= b then a else b
-
 -- the PVar names bound at the self-fn positions, taken from the FIRST clause that
 -- binds a plain variable there (impl callback params are PVars across clauses; a
 -- non-PVar position contributes no name and is simply not typed specially).
@@ -6117,12 +6062,6 @@ implParamEnvByPos tag positions n i0 = go i0
     go i =
       let ty = if listContains positions i then tagToLTy tag else LTInt
       omInsert (clauseParamName i) ("%arg" ++ intToString i, ty) (go (i + 1))
-
-listContains : List Int -> Int -> Bool
-listContains [] _ = False
-listContains (x :: rest) v
-  | x == v = True
-  | otherwise = listContains rest v
 
 emitGroupBody : Emit ->
   String ->
@@ -6387,15 +6326,6 @@ resolveImplGroup e index group =
 numberGroups : Int -> List ImplGroup -> List (String, ImplGroup)
 numberGroups _ [] = []
 numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
-
-clauseArity : List (List Pat, CExpr) -> Int
-clauseArity ((pats, _) :: _) = lengthS pats
-clauseArity [] = 0
-
--- the first clause's patterns (for counting leading dict params); [] when no clause.
-firstClausePats : List (List Pat, CExpr) -> List Pat
-firstClausePats ((pats, _) :: _) = pats
-firstClausePats [] = []
 
 -- ── closures + higher-order functions ─────────────────────────────
 -- Closure cells hold [arity, native entry, vector entry, captures...].
@@ -8136,28 +8066,6 @@ emitFloatLitEq e v f =
   emit e "  \{r} = fcmp oeq double \{d}, \{ensureFloatDot (floatToString f)}"
   r
 
--- ── small list helpers ────────────────────────────────────────────
-takeS : Int -> List a -> List a
-takeS n xs
-  | n <= 0 = []
-  | otherwise = match xs
-    [] => []
-    y :: ys => y :: takeS (n - 1) ys
-
-tailS : List a -> List a
-tailS [] = []
-tailS (_ :: xs) = xs
-
--- a readable tag for the unsupported-pattern panic.
-ptag : Pat -> String
-ptag (PTuple _) = "PTuple"
-ptag (PCons _ _) = "PCons"
-ptag (PList _) = "PList"
-ptag (PAs _ _ _ _) = "PAs"
-ptag (PRng _ _ _) = "PRng"
-ptag (PRec _ _ _ _) = "PRec"
-ptag _ = "?"
-
 -- ── top-level function definitions ────────────────────────────────
 -- Each non-`main` top-level binding with parameters becomes an LLVM function
 -- `@mdk_<name>(i64 %arg0, …) -> i64`.  Parameters bind to %argN at their
@@ -8247,11 +8155,6 @@ trmcTryFn e name clauses forceSingle site =
   else
     False
 
--- every clause's params are all plain PVars (the single-clause TRMC ABI shape).
-allClausesPVar : List (List Pat, CExpr) -> Bool
-allClausesPVar [] = True
-allClausesPVar ((pats, _) :: rest) = allPVar pats && allClausesPVar rest
-
 -- E1a — multi-clause / patterned top-level fns.  Route ordinary fn-binds whose
 -- clauses don't all reduce to plain-variable params through the SAME
 -- clause-coalescing + decision-tree lowering the impl methods use
@@ -8283,11 +8186,6 @@ emitMultiClauseFn e name clauses site =
     site
   closeDefine e
   emit e ""
-
--- the (List Pat, CExpr) clause pairs of a fn-bind, in source order.
-clausePairs : List CClause -> List (List Pat, CExpr)
-clausePairs [] = []
-clausePairs ((CClause pats body) :: rest) = (pats, body) :: clausePairs rest
 
 -- ── TRMC emit (destination-passing loop) ────────────────────────────────────
 -- emit a TRMC-eligible function as an O(1)-stack destination-passing loop.
@@ -9682,12 +9580,6 @@ emitFnClause e name pats body =
   closeDefine e
   emit e ""
 
--- every parameter is a plain variable pattern (the slice-2 ABI requirement).
-allPVar : List Pat -> Bool
-allPVar [] = True
-allPVar ((PVar _ _ _) :: rest) = allPVar rest
-allPVar _ = False
-
 -- default param types when no signature was inferred (every param Int).
 allInt : List Pat -> List LTy
 allInt [] = []
@@ -10064,28 +9956,6 @@ emitValueRet : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
 emitValueRet e env ex =
   let (v, _) = emitExpr e env ex
   emit e ("  ret i64 " ++ v)
-
--- ── classifying top-level bindings ──────────────────────────────────────────
--- a function binding = non-`main`, first clause has at least one parameter.
-isFnBind : CBind -> Bool
-isFnBind (CBind "main" _ _ _) = False
-isFnBind (CBind _ ((CClause (_ :: _) _) :: _) _ _) = True
-isFnBind _ = False
-
-collectFns : List CBind -> List String
-collectFns [] = []
-collectFns (b :: rest) =
-  if isFnBind b then bindName b :: collectFns rest else collectFns rest
-
-fnBinds : List CBind -> List CBind
-fnBinds [] = []
-fnBinds (b :: rest) = if isFnBind b then b :: fnBinds rest else fnBinds rest
-
--- the nullary value bindings (non-`main`, no parameters), in source order.
-valBinds : List CBind -> List CBind
-valBinds [] = []
-valBinds ((CBind "main" _cs _ _) :: rest) = valBinds rest
-valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 
 -- ── static types from binder stamps ────────────────────────────────────────
 -- Core carries what every binder holds at run time (`DeclFacts.factBinders`, as
