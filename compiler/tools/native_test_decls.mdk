@@ -1,51 +1,29 @@
--- compiler/tools/native_test_decls.mdk — the NATIVE execution engine for
--- `test "…"` declarations (`medaka test --native`, issue #2588 / epic #2600).
+-- compiler/tools/native_test_decls.mdk — runs a module's `test "…"` declarations
+-- in a compiled probe, on either backend (`tools/probe_backend.mdk`).
 --
--- ⚠️ NOT named `native_test.mdk`.  A compiler path ending in `_test.mdk` is a
--- TEST SIBLING by convention ([P-TEST-SIBLING]) and three computations subtract
--- that suffix: both source fingerprints in `test/build_native_medaka.sh`, their
--- mirror `liveSourceFingerprint` in `compiler/driver/staleness_guard.mdk`, and the
--- compiler family of `test/diff_compiler_snapshot_frontend_test.mdk`.  Under the
--- shorter name this production module would neither trigger an emitter rebuild
--- nor mark a binary stale when edited, and would owe no blessed snapshot —
--- MEASURED: `find compiler -name '*.mdk' -not -name '*_test.mdk'` excludes it.
+-- The file is not called `native_test.mdk` because a name ending in `_test.mdk` is
+-- a test sibling, which the source fingerprints and the snapshot corpus leave out.
 --
--- It builds the probe for either backend (`tools/probe_backend.mdk`).
+-- `compiler/tools/native_doctest.mdk` does the same for doctests, with the same
+-- build, run and resume.  What the two put in the probe differs: a doctest has the
+-- text of its expression (`synthSrcNamed`), a test has an `Expr`.
 --
--- `compiler/tools/native_doctest.mdk` does this for DOCTESTS.  This module is
--- its sibling for the `test "…"` phase: it is the TEMPLATE, not shared code.
--- The two arms differ in what they have to synthesize — a doctest already owns
--- a source expression (`synthSrcNamed`), a `test "…"` decl owns an `Expr` — so the
--- probe programs are generated differently even though the build/run/abort
--- machinery has the same shape.
+-- The probe only prints: for each test the constructor of its `Expectation` and
+-- the rendered operands, between sentinel lines.  The driver judges them, so that
+-- a miscompiled `String ==` cannot pass its own tests.
 --
--- ── the contract ────────────────────────────────────────────────────────────
--- The probe only ever PRINTS.  It prints, per test, the `Expectation`'s
--- constructor tag and its rendered operands, each between sentinel lines; the
--- DRIVER decides pass/fail.  A compiled program that printed its own `ok`/`FAIL`
--- lines would let a miscompiled `String ==` mark its own homework green — the
--- precise class of bug a native arm exists to catch.
+-- ── one probe per file ──────────────────────────────────────────────────────
+-- One program holds the target's source as written, a binding `__ts_i__` and a
+-- printer `__tse_i__` for each test, and a `main`.  A test's body is printed from
+-- its tree (`printer.declToString`), since a `DTest` body is not emitted
+-- (`compiler/ir/dce.mdk`).
 --
--- ── one build per FILE, not per test ────────────────────────────────────────
--- `medaka build` is clang-bound (seconds), so the whole file becomes ONE
--- program: the target's verbatim source ++ one `__ts_i__` binding per test ++
--- one `__tse_i__` printer per test ++ a synthesized `main`.
---
--- VERBATIM source for the module, printed source for the BODIES: a `test "…"`
--- decl's body is only reachable as an `Expr` (a `DTest` body does not emit —
--- `compiler/ir/dce.mdk`), so it is re-rendered through `printer.declToString`
--- as an ordinary binding.  The module around it is never round-tripped.
---
--- ── the abort rule ──────────────────────────────────────────────────────────
--- If the probe dies partway (a `panic` in test 9 of 64), every test whose
--- chunks are missing or unterminated is reported `Errored` naming the abort —
--- never dropped, never counted as passing.  "This didn't run" must never look
--- like "this passed".
---
--- ── resuming ────────────────────────────────────────────────────────────────
--- The probe's `main` enters a chain of per-test runners at the test its program
--- arguments name (`runnerDecls`, `entryLines`), so a run that ended inside a
--- test is resumed at the next one (`resumeAfter`, `tools/probe_transcript.mdk`).
+-- ── a probe that dies ───────────────────────────────────────────────────────
+-- Every test whose fields are not complete is `Errored` with the way the probe
+-- ended, never dropped and never passed.  `main` enters a chain of per-test
+-- runners at the test its arguments name (`runnerDecls`, `entryLines`), so a run
+-- that ended inside one test is resumed at the next (`resumeAfter`,
+-- `tools/probe_transcript.mdk`).
 
 import support.path.{hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..), Expr, Pat(..), noDeclLoc, noBinderId}
@@ -415,26 +393,14 @@ testResultsResumed backend nonce first tests ran rerun =
     Ok results => results
 
 -- ── the probe program ───────────────────────────────────────────────────────
--- THE PROBE MAY NOT NAME `Pass` OR `Fail`.  The target's source is spliced
--- into THIS module's scope, so a target that declares constructors of its own
--- spelled `Pass`/`Fail` (a real shape — `test/compiler_test_fixtures/
--- ctor_collision_test_seam/verdict.mdk` declares exactly that, pinning the
--- analogous eval-engine exemption) wins the bare name over anything this file
--- imports, and the printers below stop being about `Expectation` at all.  So
--- `test` is imported UNDER AN ALIAS and the result is read through the
--- accessors in `stdlib/test.mdk`, which resolve those constructors in the one
--- module where they are unambiguous.  An alias-qualified name cannot be
--- shadowed by anything the target declares.  The alias is Uppercase because the
--- parser requires it of every module alias.
+-- The probe's own lines are in the target's module, where a name the target
+-- declares comes before an imported one, and a target may declare constructors
+-- called `Pass` and `Fail`.  So the probe imports `test` under an alias, which
+-- nothing can shadow, and reads a result through the accessors of
+-- `stdlib/test.mdk`.  A second `import test` beside the target's own is accepted.
 --
--- A second `import test` line beside the target's own is accepted (imports are
--- name lists, not module claims), and the target must already import `test` or
--- its bodies could not have produced an `Expectation`.
---
--- ⚠️ `main` MUST be a zero-arg VALUE. `main () = …` is a silent no-op
--- ([T-MAIN-ZERO-ARG]), which here would present as every test aborting.
--- Referencing every `__tse_i__` from `main` is also what keeps `dceFilter` from
--- dropping them.
+-- `main` is a value, since a `main` that takes an argument is never applied, and
+-- reaches every `__tse_i__`, since `dceFilter` drops the others.
 expectationAlias : String -> String
 expectationAlias nonce = "NpTest_\{probeNameNonce nonce}"
 
@@ -656,10 +622,8 @@ forgedTranscript : ProbeBackend -> String
 forgedTranscript backend =
   "\{probeLabel backend} test runner: the probe printed a sentinel line this engine did not write, so the transcript no longer says which test each value belongs to. No verdict was read from it."
 
--- ⚠️ THE ABORT RULE.  A test whose four fields are not all complete is
--- `Errored` NAMING the abort.  It is never dropped and never treated as a pass.
--- A test that had STARTED when the probe died is named as the one that died in;
--- one that never started is named as never reached.
+-- The error of a test whose four fields are not all complete: the test the probe
+-- died in, if it had started, else one that was never reached.
 abortNote : ProbeBackend -> Int -> String -> String
 abortNote backend code detail =
   let suffix = if detail == "" then "" else " — " ++ detail

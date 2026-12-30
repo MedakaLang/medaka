@@ -1,58 +1,32 @@
--- compiler/tools/refindex.mdk — cross-file reference index (#254 Stage 0).
+-- compiler/tools/refindex.mdk — where each name of a project is declared and
+-- used, for `tools/lsp.mdk` and `tools/agent_symbols.mdk`.
 --
--- The LINEAR SUBSTRATE for references / rename: one whole-project walk that
--- turns the loader's dependency-ordered `(modId, path, decls)` list into two
--- binder-keyed hash maps —
+-- One walk over the loader's `(modId, path, decls)` list in dependency order fills
+-- three hash maps:
 --
---   defIndex : BinderKey -> Ref (List (uri, defLoc))         -- where it is defined
---   refIndex : BinderKey -> Ref (List (uri, useLoc))         -- everywhere it is used
+--   defs : binder key -> its declarations, as (uri, span)
+--   refs : binder key -> its uses, as (uri, span)
+--   occ  : uri -> the uses and declarations in that file, with their keys
 --
--- The definition map holds a LIST, not a single entry, because one binder can have MANY def
--- sites: a multi-clause top-level function is N separate `DFunDef` decls that all
--- share one `mkKey mid nsVal n`, so `describe 0 = … / describe 1 = … / describe n
--- = …` contributes THREE clause heads under one key.  Holding only the last (what
--- a plain `hmSet` does) under-reports references and would let a rename orphan
--- every earlier clause under the OLD name — which still compiles, and silently
--- changes runtime behaviour (#964).  `defsOf` returns them all in source order.
--- The list is a SET of def sites, never a bag: `pushDef` refuses a (uri, span) it
--- already holds, so no key can ever yield the same location twice (see `pushDef`
--- for why a bag would corrupt source through a rename).
+-- A key has a list of declarations because each clause of a function is one: a
+-- rename that knew only the last would leave the others under the old name.  The
+-- list holds no declaration twice (`pushDef`).
 --
--- plus an `occIndex : uri -> Ref (List (useLoc, BinderKey))` so a click at a
--- (uri, line, col) resolves to a `BinderKey` by scanning ONLY the clicked file.
+-- ── binder keys ─────────────────────────────────────────────────────────────
+-- A key comes from what a name resolves to, never from its spelling:
+-- `"<module>\t<namespace>\t<name>"` for a top-level name, by the module that
+-- declares it, and `"<module>\tlocal\t<name>\t<fresh id>"` for a local one.  So an
+-- inner `g` is not the outer `g`, a name reached through `import m as A`, through
+-- `import m.{f as g}` or through a re-export has the key of its declaration, and
+-- equal names of two modules or two namespaces have two keys.
 --
--- This module ships no tool wiring.  It builds the index and exposes the query API
--- `tools/lsp.mdk` and `tools/agent_symbols.mdk` call.
---
--- ── the whole correctness idea: MATCH BINDERS, NOT STRINGS ───────────────────
--- A `BinderKey` is derived from RESOLUTION, never from spelling.  It is a String
--- `"<definingModuleId>\t<namespace>\t<name>"` for a top-level / exported binder,
--- and `"<moduleId>\tlocal\t<name>\t<freshId>"` for a local (let / lambda param /
--- match-pattern binder).  Because the key carries the DEFINING module and a
--- per-binder fresh id, it is correct under:
---   * shadowing            — an inner `g` gets a distinct `local` key, so a use
---                            of the inner `g` never returns the top-level `g`;
---   * `import m as A`; A.f  — resolves through the alias to m's origin key;
---   * `import m.{f as g}`   — local `g` maps to m's origin key for `f`;
---   * re-export chains      — `pub import` threads the true origin key forward;
---   * same name, two modules— the module id prefix keeps them distinct;
---   * val/ty/ctor clash     — the namespace field separates them.
---
--- ── linearity (the HARD requirement) ────────────────────────────────────────
--- Build is O(N tokens × D), where D = the MAX LEXICAL NESTING DEPTH — i.e. linear
--- in project size under bounded nesting.  Every hash membership/lookup/insert is
--- O(1) amortized (NEVER a `List` used as a set/map) and every append is an O(1)
--- `Ref`-list push (NEVER `xs ++ [x]`).  The one NON-hash step is the innermost-
--- first scope-frame walk (`lookupScope`/`assocFind`): resolving a local occurrence
--- costs O(D), the lexical nesting depth of its site — bounded by nesting, NOT by
--- project size, exactly the bound `resolve.mdk`'s stamp walk lives with.
--- That walk IS `bump`-counted, so a regression that let a frame grow to O(project)
--- (e.g. one flat frame accumulating every binder) shows up in the ratio.  A
--- `usesOf` query is O(1)+O(#uses) and `defsOf` is O(1)+O(#def sites) (both reverse
--- their bucket once); `binderAt` is O(size of the clicked
--- file), never O(project).  `riOps` is graded N-vs-2N by
--- test/diff_compiler_references_scaling.sh (the alloc gate is BLIND to a
--- non-allocating scan-quadratic, so op-count is the discriminator).
+-- ── cost ────────────────────────────────────────────────────────────────────
+-- The build is linear in the project's size: every lookup is a hash probe and
+-- every append a push.  The one scan is of the scopes a local name is in
+-- (`lookupScope`), which is bounded by how deeply the source nests and is counted
+-- by `bump`.  `defsOf` and `usesOf` cost what they answer, and `binderAt` the size
+-- of the one file.  test/diff_compiler_references_scaling.sh grades `riOps` at N
+-- and 2N.
 
 import frontend.ast.{
   guardMissName,
@@ -129,7 +103,7 @@ import frontend.visibility.{
 import support.util.{zipL, startsWith, endsWith, splitOnChar}
 import support.path.{joinPath}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}
-import list.{drop, findMap, sort, take, unique}
+import list.{drop, findMap, reverse, sort, take, unique}
 import support.char.{isUpper}
 import array.{get as arrayGet}
 import hash_map.{
@@ -658,33 +632,13 @@ clashKeys (w@(W ctx _ _ _ _ clash)) ns name =
     Some ([q], bare) => drop 1 (qualifiedKeys w [ns] q bare)
     _ => optionOr [] (hmGetC ctx clash (scopeSlot ns name))
 
--- ACCUMULATE, never last-write-wins (#964): a multi-clause top-level fn records
--- one def per clause head under the SAME key, and dropping all but the last is a
--- silent-wrongness bug (see the module header).  Same O(1) `Ref`-list push shape
--- as `pushRef`/`pushOcc` — newest-first, reversed to source order on read, so N
--- clause heads cost O(N) to record, never O(N²).
+-- Records one declaration under [key], newest first; `defsOf` reverses.
 --
--- ...but NEVER the SAME (uri, span) twice.  `defsOfDecl` records one def per
--- record FIELD PER VARIANT — all at the enclosing `data` decl's own name `Loc`,
--- all under one `mkKey mid nsField fn` with no variant discriminator — so
--- `data T = A { x : Int } | B { x : Int }` records `x` twice at byte-identical
--- spans (`frontend/ast.mdk`'s own `Decl` does this for `pub` and `methods`, shared
--- by its `DInterface` and `DImpl` variants).  A plain `hmSet` was idempotent under
--- that; an unconditional append is not.  Two edits over an IDENTICAL range in one
--- LSP `WorkspaceEdit` is rejected by strict clients and DOUBLE-APPLIED by lenient
--- ones (labellabel) — the exact silent source corruption #964 exists to close.
--- Dedup HERE rather than in one consumer, so "no key ever holds the same def site
--- twice" is a property of the index itself and every caller inherits it.
---
--- (uri, span) is precisely the observable identity: `defsOf`'s tuple, the dump's
--- `showUL`, and the location JSON's `{uri, range}` all project to exactly that, and
--- a `Loc`'s embedded uri is always the same `uri` it is recorded under — every
--- `recordDef` call site passes `withUri uri …`.
---
--- The membership test is an O(1) hash probe on that identity, NOT a scan of the
--- key's own def list: a List-as-a-set would be O(#defs-per-key²) and INVISIBLE to
--- the N-vs-2N scaling ratio (doubling a project doubles MODULES, not clause heads
--- per binder), i.e. exactly the shape compiler/AGENTS.md's ONE RULE bans.
+-- A (uri, span) is recorded once.  `defsOfDecl` records a record's field once per
+-- variant, each time at the span of the type's name, so the field `x` of
+-- `A { x : Int } | B { x : Int }` comes twice, and a rename that edited one range
+-- twice would corrupt the source.  The check is a hash probe and not a scan of the
+-- key's list, whose cost would grow with the square of a function's clauses.
 pushDef : Ctx -> String -> String -> Loc -> Unit
 pushDef ctx key uri loc =
   let site = defSiteId key uri loc
@@ -1303,7 +1257,7 @@ mkNamedFrameGo : W ->
   List (String, String) ->
   List (String, Loc) ->
   List (String, String)
-mkNamedFrameGo _ acc [] = reverseList acc
+mkNamedFrameGo _ acc [] = reverse acc
 -- Bound: `acc` holds the distinct binder names of one binding group: a clause's parameter patterns, a let group's binders, or a property's parameters.
 -- lint-disable-next-line rule-list-as-set
 mkNamedFrameGo w acc ((n, l) :: rest) = match assocFind (ctxOf w) n acc
@@ -3016,7 +2970,7 @@ topoOrderModules ctx read parse first midPaths =
   let visited = hmNew ()
   let acc = Ref []
   topoVisitAll ctx read parse byMid visited acc (first ++ midsOf midPaths)
-  reverseList !acc
+  reverse !acc
 
 -- Build the reference index over EVERY `.mdk` file under `projectRoot` — true
 -- whole-project scope (see the section header above for why this differs
@@ -3208,7 +3162,7 @@ orderModules ctx plan first midPaths =
   let visited = hmNew ()
   let acc = Ref []
   each (orderVisit ctx plan byMid visited acc) (first ++ midsOf midPaths)
-  reverseList !acc
+  reverse !acc
 
 orderVisit : Ctx ->
   Plan ->
@@ -3329,7 +3283,7 @@ indexFile ctx plan library roles prelude (mid, path, imports) =
     srcs.siWalked (depth == Whole) (indexOf own) path
     let made = Indexed {
       ixImports = imports,
-      ixScope = reverseList !own.scopeLog,
+      ixScope = reverse !own.scopeLog,
       ixReads = distinctReads !own.scopeReads,
     }
     srcs.siKeep path Held { hdText = text, hdKey = key, hdIndexed = made }
@@ -3369,14 +3323,14 @@ buildRefIndexProjectDisk projectRoot runtimeSrc coreSrc =
 export
 defsOf : RefIndex -> String -> List (String, Loc)
 defsOf idx key = match hmGet key idx.defs
-  Some r => reverseList !r
+  Some r => reverse !r
   None => []
 
 -- Every use site of a binder, in source order.  O(#uses).
 export
 usesOf : RefIndex -> String -> List (String, Loc)
 usesOf idx key = match hmGet key idx.refs
-  Some r => reverseList !r
+  Some r => reverse !r
   None => []
 
 -- The binder referenced/defined at (uri, line, col).  O(size of THAT file) — a
@@ -3420,7 +3374,7 @@ allDefKeys idx = hmKeys idx.defs
 -- Count of use sites recorded for a key.  O(#uses).
 export
 usesCount : RefIndex -> String -> Int
-usesCount idx key = listLength (usesOf idx key)
+usesCount idx key = length (usesOf idx key)
 
 -- The number of occurrences a `binderAt` on `uri` would scan (that file's own
 -- occurrence-list length).  This is the exact work a query does — a per-query
@@ -3429,23 +3383,8 @@ usesCount idx key = listLength (usesOf idx key)
 export
 occCountFor : RefIndex -> String -> Int
 occCountFor idx uri = match hmGet uri idx.occ
-  Some r => listLength !r
+  Some r => length !r
   None => 0
-
--- ── tiny local list helpers (no stdlib list import needed) ───────────────────
-reverseList : List a -> List a
-reverseList xs = reverseGo xs []
-
-reverseGo : List a -> List a -> List a
-reverseGo [] acc = acc
-reverseGo (x :: xs) acc = reverseGo xs (x :: acc)
-
-listLength : List a -> Int
-listLength xs = lengthGo xs 0
-
-lengthGo : List a -> Int -> Int
-lengthGo [] n = n
-lengthGo (_ :: xs) n = lengthGo xs (n + 1)
 
 joinDotL : List String -> String
 joinDotL [] = ""

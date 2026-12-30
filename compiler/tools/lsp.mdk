@@ -1841,24 +1841,13 @@ singleDocumentDiagnostics prelude placement decls =
       front.foDiags
   (flatMap snd judged, map (_ => front.foReport) front.foDriven)
 
--- ── B.10.5: project-wide (multi-file) diagnostics ───────────────────────────
+-- ── project-wide (multi-file) diagnostics ───────────────────────────────────
 --
--- When the edited buffer imports a sibling module, run analyzeProject over the
--- whole import graph (with the OPEN BUFFERS as unsaved-source overrides). The
--- buffer itself is published with the project's view; a dependency module that
--- is open is published with its own document judgement, and one that is not
--- open is published at its real path by the ledger (`tools.lsp_publish`). A
--- buffer with no (non-core) imports takes the single-document path
--- (`singleDocumentDiagnostics`).
---
--- Simplifications (consistent with the single-root compiler
--- loader, which has no medaka.toml / multi-root support — see loader.mdk):
---   * project_dir = the DIRECTORY OF THE EDITED FILE (the loader's default root),
---     not a medaka.toml / .git walk-up (no Project_config port in compiler).
---   * last-good source cache is a SESSION-LIVED module Ref (projectCache), so a
---     buffer that currently fails to parse falls back to its last-parsed source
---     across didChange events (mirror analyze_project's last_good_source Hashtbl)
---     without threading extra state through the serve loop.
+-- A buffer that imports another module is checked with its whole import graph,
+-- the open buffers standing for their files.  The buffer is published with the
+-- project's view of it, an open dependency with its own document's judgement, and
+-- one that is not open at its real path by the ledger (`tools.lsp_publish`).  A
+-- buffer that imports only `core` is checked alone (`singleDocumentDiagnostics`).
 
 -- session-lived last-good-source cache (file path → last source that parsed).
 projectCache : Ref (List (String, String))

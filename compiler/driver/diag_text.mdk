@@ -173,30 +173,10 @@ srcLinesCached file cache = match lookupAssoc file cache
     let ls = srcLinesArr (readFileSafe file)
     (ls, (file, ls) :: cache)
 
--- ── ONE FACE for the module-graph resolve channel ────────────────
---
--- `frontend.resolve` must not render its own multi-module human output by hand
--- (a bare `file:L:C: msg`, no `error: ` prefix, no
--- caret — that makes the SAME resolve error print one way single-file and another
--- way through an import.  Every located resolve error lands here and goes
--- through `ppDiagCliLines`, the renderer the single-file arm has always used.
---
--- Rendering could not stay in `resolve.mdk`: a caret block needs the module's
--- SOURCE TEXT, resolve is pure, and the loader drops module source after
--- parsing.  This module already imports `frontend.resolve` (the dependency only
--- runs one way), so the render boundary is the right place to acquire it.
---
--- ⚠️ THE SOURCE READ IS GUARDED BY THE EMPTY-ERROR ARM ON PURPOSE.  Every module
--- in the graph appears in `pairs`, errors or not; without the `[]` arm a clean
--- multi-module `check` would `readFile` the whole graph on the success path, for
--- output nobody ever prints.  `srcLinesArr` is hoisted out of the per-error
--- `map` for the #2044 reason: one file's N errors split its source ONCE.
---
--- `readFileSafe` degrades to `""`, which `ppDiagCliLines` already renders as
--- header-only (no caret) — the same graceful arm it takes for an out-of-range
--- line, not a new failure mode.
 -- Each file's diagnostics rendered located against that file as it is on disk,
--- the files in bucket order; a file with none is not read.
+-- the files in bucket order.  A bucket with none is passed over before its file
+-- is read, since every module of the graph has a bucket and a clean check reads
+-- no source here.
 export
 ppDiagBuckets : List (String, List Diag) -> <IO> String
 ppDiagBuckets buckets = joinNl (ppDiagBucketLines buckets)

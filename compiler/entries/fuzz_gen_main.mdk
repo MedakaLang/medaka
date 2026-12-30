@@ -258,17 +258,7 @@ genTupElems ctx tys depth = go tys
 genLeafElems : Ctx -> List Gty -> <Rand> List Expr
 genLeafElems ctx ts = map (genLeaf ctx) ts
 
--- dispatch on the target type (no scope-reuse).  NOTE: the native backend
--- mis-lowers a `match` over Gty whose arms mix nullary constructors (GInt..GChar)
--- with payload constructors (GTup/GData) AS TAIL-CALLS — it can route a nullary
--- value (e.g. GBool) into the GData arm and dereference its absent payload
--- (EXC_BAD_ACCESS on a tagged value; interpreter is correct).  ROOT CAUSE FIXED
--- (2026-06-13): the fault was a cross-module ctor-name collision — this module's
--- nullary `Gty.GBool` collided with the imported payload `Guard.GBool` (ast.mdk) in
--- the emitter's bare-name-keyed ctor table, so `GBool` inherited the wrong arity.
--- Constructors are now universally per-module mangled (types/private_mangle.mdk),
--- so the direct mixed match below lowers correctly.  The former projector-helper
--- workaround (gtyTupElems/gtyDataName peel) has been removed.
+-- An expression of the type asked for that uses nothing in scope.
 genScalar : Ctx -> Gty -> Int -> <Rand> Expr
 genScalar ctx GInt depth = genNum ctx GInt depth
 genScalar ctx GFloat depth = genNum ctx GFloat depth

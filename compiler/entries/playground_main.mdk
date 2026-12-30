@@ -353,12 +353,10 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
 dropPath : (String, String, List Decl) -> (String, List Decl)
 dropPath (mid, _, decls) = (mid, decls)
 
--- The loader's source-keyed parse memo, held for the LIFETIME OF THE INSTANCE
--- rather than per call: the host (playground/compile.mjs) re-enters `main` on
--- one instance for every analyze, so an imported stdlib module (list.mdk,
--- map.mdk, …) is parsed once per session, not once per keystroke — the same
--- reuse the LSP gets from its session-lived cache.  Each load narrows it
--- to the modules that load touched, so a long editing session cannot grow it.
+-- The loader's parse memo, kept for the life of the instance: the host
+-- (playground/compile.mjs) enters `main` on one instance for every analyze, so an
+-- imported stdlib module is parsed once a session.  Each load narrows it to the
+-- modules that load touched.
 playgroundParseCache : Ref (OrdMap (List Decl))
 playgroundParseCache = Ref omEmpty
 
@@ -565,49 +563,18 @@ mainShapeError decls = match findMainFunDef decls
   None => Some (missingMainDiag decls)
 
 -- ── emit (clean path) ───────────────────────────────────────────────────────
--- Identical to wasm_emit_modules_main.runEmit, prefixed by the WAT marker.  A clean
--- analyze guarantees this emit cannot hit the diagnostic/panic path.
--- The front end is not derived from source again here, as in `build`'s front-end
--- gate (`driver/front_gate.frontGate`): the loader's module list is threaded in
--- from `run` (the caller that loaded it), since a second `loadProgramE` has no
--- memo and parses every user module again, and the two prelude halves go through
--- the content-keyed
--- `desugaredPrelude` memo that `analyzeFrom` / `analyzeProject`
--- (driver/diagnostics.mdk) already filled on the way here, so the single-module
--- arm's resolve here is a cache HIT, not a second desugar, and the multi-module
--- arm reads no prelude here at all.
+-- What wasm_emit_modules_main.runEmit prints, after the WAT marker.  It is reached
+-- only by a program the analyze drive found clean.
 --
--- 🚨 IT ALSO RAN A WHOLE `mangleUnits` + `elaborateModules` HERE AND DISCARDED THE
--- RESULT.  That call was NOT dead — bound to `_`, but its SIDE EFFECT was
--- `mainSchemeRef`, the sole input to the entry outcome's Unit/Async/Float flags
--- and therefore to the `asyncMainShapeError` below.
--- What retired it is that `mainSchemeRef` acquired a SECOND, equally authoritative
--- producer on BOTH arms that reach here, after this call site was written:
---   * single module — `analyzeFrom` → `checkOneDiags` → the module-chain check
---     (#2155's SET-OR-CLEAR write);
---   * multi module  — `analyzeProject` → `checkChainReport` → `graphCollect` →
---     `setMainSchemeIfEntry` (#2246's).
--- Both run BEFORE this point on every path that reaches it and hand their drive's
--- outputs down (`analyzeSingle`, `analyzeMulti`), which is what `doEmit`'s
--- `asyncMainShapeError` reads; no drive runs between them and here
--- (`desugaredPrelude`, `desugarPair` and `resolveLoaded` are pure).
--- MEASURED, not inferred (S2/#2442): an instrumented build printing all
--- three predicates plus `shouldAutoPrintMain` immediately before and after this
--- elaborate agreed on all four bits in 34/34 runs — 17 fixtures spanning Unit,
--- Int/String/Bool/List/Option/Result/tuple values, Float, an explicit `main : Int`
--- sig, a shadowed `println`, and the multi-module arm — in both modes.
--- ⚠️ Do NOT reintroduce a discarded elaborate here as "cheap insurance": it is the
--- interleaved second `Module`-arm run that #2049 (typecheck.mdk's `matchOracle`
--- obituary) is about, and its removal is what makes `analyze` elaborate the user's
--- program exactly once.
+-- Nothing is derived from source again here: `run` hands down the modules it
+-- loaded, the prelude comes from the `desugaredPrelude` memo the analyze filled,
+-- and the entry's outcome is the analyze drive's own ([DriveOutputs]).  In
+-- particular the program is not elaborated a second time.
 --
--- COMPOSITE-MAIN AUTO-PRINT (design §10, single-process in-browser path): a bare
--- non-Unit VALUE main is printed by the wrap `finishClean` applies to its
--- elaborated trees (`executedTrees`), so the emitter never sees an unwrapped
--- composite main.  A bare underived-ADT main never reaches here: the analyze drive posed
--- the wrap's `Display` obligation and reported it.  A Unit main is unchanged.
--- An `Async` main is driven by `runMain`; one whose payload is not `Unit`
--- is reported here, in `analyze` mode too.
+-- A `main` that is a value is printed by the wrap `finishClean` applies to the
+-- elaborated trees (`executedTrees`), so the emitter sees no bare one, and the
+-- analyze drive has reported one whose type has no `Display`.  A `main` of type
+-- `Async _` whose payload is not `Unit` is reported here, in analyze mode too.
 doEmit : DriveOutputs ->
   ResolvedProgram ->
   Bool ->

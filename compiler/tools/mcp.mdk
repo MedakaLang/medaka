@@ -2575,16 +2575,11 @@ selectToolProfile stdlibDir args = match fieldStr "file" args
 
 -- ── request dispatch ─────────────────────────────────────────────────────────
 
--- Handle one decoded JSON-RPC message.  Requests carry an `id` and get a
--- response; notifications have no `id` and get none — detected by whether the
--- `id` KEY IS PRESENT at all (`lookup`), not by `fieldOr`'s JNull default,
--- which can't tell "absent" from "explicitly null".  This id-presence check
--- gates EVERY recognized method uniformly (a no-id `ping`/`tools/call`/
--- `initialize` gets no reply, exactly like a no-id unrecognized method would).
--- An unrecognized *request* returns method-not-found (-32601); an unrecognized
--- *notification* is ignored.  A top-level batch array (`[{...},{...}]`) is not
--- a supported transport shape here — it gets one Invalid Request error rather
--- than being silently dropped.
+-- One decoded JSON-RPC message.  One with an `id` key is a request and gets a
+-- response; one without is a notification and gets none, whatever its method.
+-- The key is looked up (`lookup`), since an `id` of null is there.  An unknown
+-- request is answered with method-not-found (-32601), and a batch array, which
+-- this transport does not take, with one Invalid Request.
 dispatchMsg : TraceContext ->
   String ->
   McpSession ->

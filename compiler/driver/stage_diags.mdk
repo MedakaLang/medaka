@@ -84,32 +84,12 @@ diagOfRepeat (e, help) =
     fix
     Alone
 
--- Convert a typecheck error `TcDiag` to a Diag.  #159: the code, span, and any
--- structured help/fix (e.g. the record-field did-you-mean that
--- `pushTypeErrorHelpFixAt` attaches) now ride INSIDE the TcDiag — no message-keyed
--- side-channel lookup.
+-- A typecheck error as a diagnostic, with the code, help and fix it carries.
 --
--- ⚠️ `SevError` is HARDCODED here ON PURPOSE, and the TcDiag's own `severity` field
--- is deliberately NOT consulted — do not "fix" this to read that field.  The
--- `typeErrors` channel this converts is not a pure report: every push funnels
--- through `recordTypeError` (`compiler/types/typecheck.mdk`), which also arms
--- `typeErrorsSticky` — the gate `hadTypeErrors` uses to ABORT `build`/`run` — and
--- bumps `errorsDetected`, the occurrence counter `erredDuring` polls to decide
--- whether gated `unify` calls run (issue 1146).  `recordTypeError` does both
--- UNCONDITIONALLY, without reading severity at all — so a severity-2 `TcDiag`
--- pushed here still ABORTS the build and still STEERS inference.  The side effects
--- are the reason this hardcode stands; the rendering is not.
---
--- ⚠️ Be precise about the rendering, because the imprecise version invites the wrong
--- fix.  Such a diagnostic does NOT print as severity 2 today — this arm binds the
--- severity field to `_`, so it prints severity 1, i.e. it does not even LOOK like the
--- warning its author intended.  And removing the hardcode would not rescue the idea:
--- it would only trade one wrong answer for another, printing severity 2 while
--- continuing to abort the build and steer inference.  Neither variant is a warning.
---
--- A typecheck-stage diagnostic that really is a WARNING belongs on the
--- `matchWarnings` channel instead — see `diagOfTypeWarning` below, which is
--- control-flow-free and carries the author's own `W-*` code end to end.
+-- The severity is `SevError` whatever the `TcDiag` says.  Everything in the
+-- `typeErrors` channel went through `recordTypeError`, which makes `build` and
+-- `run` stop and is counted by `erredDuring`, whatever its severity, so nothing in
+-- it is a warning.  A warning belongs in `matchWarnings` (`diagOfTypeWarning`).
 export
 diagOfTypeError : TcDiag -> Diag
 diagOfTypeError (TcDiag code _ loc msg help fix behind) =
@@ -130,51 +110,14 @@ placesOf _ TcAlone = Alone
 fixOfLocRepl : (Loc, String) -> Fix
 fixOfLocRepl (l, r) = Fix l r
 
--- THE typecheck-stage WARNING channel.  Converts a `TcDiag` off `matchWarnings`
--- (whose `msg` is the full "Warning: …" string, carrying its captured loc and any
--- actionable-fix hint as `help`) to a `SevWarning` Diag.  #159: the hint rides in
--- the TcDiag's `help` field — no separate help lookup.  The `W-*` code is the
--- one the TcDiag ALREADY CARRIES, authored at the push site.  Only the "Warning: "
--- prefix strip is computed from the message — that is presentation, not identity.
--- No machine `fix`: the hint has no single mechanical edit.
+-- A diagnostic of the `matchWarnings` channel as a warning: the message without
+-- its "Warning: " lead, under the code its author gave it.  The code is never
+-- worked out from the message text.
 --
--- Never re-derive the code from the message text here.  Binding the code field to
--- `_` and recomputing one via a `startsWith` prefix match on the rendered message,
--- with an `otherwise` arm returning "W-NONEXHAUSTIVE", is diagnostic IDENTITY
--- keyed on SPELLING — design law L2 (`compiler/TYPECHECK-TARGET-ARCHITECTURE.md`
--- §1: identity is resolved, never re-derived from spelling).  It is correct only
--- by coincidence while the channel carries two warnings whose messages differ in
--- their first 30 characters; a THIRD warning falls into the `otherwise` arm and is
--- silently relabelled a non-exhaustive-match warning: the "a new constructor is
--- swallowed by a `_` arm" shape, in the diagnostics layer.  The right design is
--- the one `DIAGNOSTIC-CODES-DESIGN.md` prescribes ("The two `setRef matchWarnings`
--- sites similarly gain `W-NONEXHAUSTIVE`.  *No chokepoint can infer these*").
---
--- This channel is also the ONLY correct home for a new typecheck warning: unlike
--- `typeErrors` (see `diagOfTypeError` above) `matchWarnings` has no sticky
--- build-abort gate and no occurrence counter behind it, so pushing to it reports
--- without steering `build`/`run` exit status or inference control flow.
---
--- ⚠️ "No control coupling" is NOT "no consumer" — `matchWarnings` has one, and a new
--- warning inherits it.  `hadMatchWarnings` (`compiler/types/typecheck.mdk`) reports
--- whether the last pass pushed ANY warning, and `compiler/tools/snapshot.mdk` reads
--- it to decide whether a rendered `# TYPES` section is `--bless`-able.  So adding a
--- warning that fires on existing corpus code can make snapshots that bless today
--- stop blessing.
---
--- ⚠️ THE FIRST DEMOTION HAS LANDED: F-3d (#614/#311) pushes `W-INCOMPARABLE-IMPLS`
--- here, so the sentence that stood here — "Nothing here pushes a new warning, so
--- nothing changes now" — is retired.  Measured over all 2395 in-tree `.mdk`: it
--- fires on 5 fixture files, none of them in a snapshot corpus, and every compiler
--- module already had `hadMatchWarnings` True, so no snapshot's blessability moved.
--- ⚠️ AND THE SECOND HALF OF THE HAZARD IS NOT THE SNAPSHOT ONE.  A warning here is
--- rendered by whatever surface each CLI verb happens to have, and they were NOT
--- equal: `medaka run` passed only its own main-shape warnings to
--- `emitLocatedWarnings` and `medaka build` had no warning surface at all, so a
--- diagnostic demoted onto this channel became INVISIBLE on both — turning a
--- loud reject into a silent accept on exactly the two verbs that execute
--- code. The checked warnings reach compiler/tools/run_finish.mdk through the
--- typecheck result. A future demotion must preserve reporting in all three verbs.
+-- A new typecheck warning goes to this channel, since nothing in it stops a build
+-- or steers inference.  It is read in one more place: `hadMatchWarnings` decides
+-- whether a snapshot's `# TYPES` section can be blessed, so a warning that fires
+-- on a corpus file makes that file's snapshot one that cannot.
 export
 diagOfTypeWarning : TcDiag -> Diag
 diagOfTypeWarning (TcDiag code _ loc w help _ _) =

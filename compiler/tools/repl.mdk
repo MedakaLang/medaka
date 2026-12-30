@@ -67,8 +67,12 @@ import support.ordmap.{OrdMap, omEmpty}
 import support.path.{canonicalOrSelf, joinPath}
 import tools.doctest.{hasUseDecls}
 import support.util.{contains, joinWith, startsWith, lookupAssoc}
+import array.{last}
+import char.{isAlphaNumAscii}
 import string.{
   split as splitString,
+  stripSuffix,
+  toChars,
   trimAscii,
   replaceAll,
   contains as hasSubstring,
@@ -125,30 +129,14 @@ initSession stdlibDir runtimeDecls preludeDecls trust =
   userBindingsRef := []
 
 -- ── Multi-line continuation heuristic ────────────────────────────────────
-isIdentChar : String -> Bool
-isIdentChar s =
-  let c = if stringLength s > 0 then stringSlice 0 1 s else ""
-  c >= "a" && c <= "z"
-    || c >= "A" && c <= "Z"
-    || c >= "0" && c <= "9"
-    || c == "_"
-
 endsWithKeyword : String -> String -> Bool
 endsWithKeyword line kw =
-  let s = trimAscii line
-  let ls = stringLength s
-  let lk = stringLength kw
-  if ls < lk then
-    False
-  else
-    let suffix = stringSlice (ls - lk) ls s
-    if suffix == kw then
-      if ls == lk then
-        True
-      else
-        not (isIdentChar (stringSlice (ls - lk - 1) (ls - lk) s))
-    else
-      False
+  let before = map toChars (stripSuffix kw (trimAscii line))
+  match before
+    None => False
+    Some cs => match last cs
+      None => True
+      Some c => not (isAlphaNumAscii c || c == '_')
 
 filterEmpty : List String -> List String
 filterEmpty [] = []
