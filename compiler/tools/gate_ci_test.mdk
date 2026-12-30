@@ -1,0 +1,51 @@
+-- The generated regions of ci.yml that `medaka gate ci` splices.
+
+import tools.gate_ci.{
+  ciEarlyBegin, ciEarlyEnd, ciMatrixBegin, ciMatrixEnd, ciSplice
+}
+import test.{
+  expectEqual,
+  expectErrContains,
+}
+
+-- ── `gate ci`: the two matrix regions ───────────────────────────────────────
+
+ciWorkflowWith : Bool -> List String
+ciWorkflowWith early =
+  ["jobs:", ciMatrixBegin, "old late row", ciMatrixEnd]
+    ++ (if early then [ciEarlyBegin, "old early row", ciEarlyEnd] else [])
+    ++ ["tail"]
+
+test "gate ci: the rows that wait and the rows that do not go to their own regions" =
+  expectEqual
+    (Ok [
+      "jobs:",
+      ciMatrixBegin,
+      "late row",
+      ciMatrixEnd,
+      ciEarlyBegin,
+      "early row",
+      ciEarlyEnd,
+      "tail",
+    ])
+    (ciSplice ["late row"] ["early row"] (ciWorkflowWith True))
+
+test "gate ci: a workflow with no early region is accepted when no row is early" =
+  expectEqual
+    (Ok ["jobs:", ciMatrixBegin, "late row", ciMatrixEnd, "tail"])
+    (ciSplice ["late row"] [] (ciWorkflowWith False))
+
+test "gate ci: an early row with no early region to hold it is refused" =
+  expectErrContains
+    "must contain exactly one BEGIN marker line (found 0):\n\{ciEarlyBegin}"
+    (ciSplice ["late row"] ["early row"] (ciWorkflowWith False))
+
+test "gate ci: an early region with no row is refused" =
+  expectErrContains
+    "the `gates-early` job of .github/workflows/ci.yml would have an empty matrix"
+    (ciSplice ["late row"] [] (ciWorkflowWith True))
+
+test "gate ci: a registry with no row that waits is refused" =
+  expectErrContains
+    "the `gates` job of .github/workflows/ci.yml would have an empty matrix"
+    (ciSplice [] ["early row"] (ciWorkflowWith True))

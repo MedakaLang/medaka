@@ -180,7 +180,7 @@ between "cheap/always-running/required" and "the generator is in-binary": (a) a 
 that downloads the already-built binary artifact (`setup-medaka`, `binary: artifact`,
 same as `gates`/`compiler-soundness`/`wasm`), or (b) a text-only reimplementation
 outside the binary. **This slice takes (a)** — (b) would be a second TOML/generator
-implementation to keep in sync with the one in `compiler/tools/gate_cmd.mdk`, which
+implementation to keep in sync with the one in `compiler/tools/gate_ci.mdk`, which
 contract §4.4/§4.6 rule out. **At this slice, S-3**, the job (`ci-gen-drift` in `ci.yml`)
 was ADVISORY ONLY: it was not in the required-status-checks ruleset, because adding a
 required context is a `gh api` ruleset edit that is not atomic with a commit
@@ -274,7 +274,7 @@ extension this section originally proposed: the graph never needed the loader's
 module-level import data, and the two things that reach a project are declared in
 files the queue can read without a compiler.
 
-- **`medaka gate reach <changed-path>...`** (`compiler/tools/gate_cmd.mdk`) is the
+- **`medaka gate reach <changed-path>...`** (`compiler/tools/gate_reach.mdk`) is the
   reference implementation and the human-facing surface. Three rules:
   1. **Direct** — a path under `<project>/` selects that project. A path under no
      library project's directory selects `compiler` and no library project.
@@ -312,7 +312,7 @@ files the queue can read without a compiler.
   neither `pull_request` nor `merge_group` · `detect` resolved no changed files ·
   no manifest-bearing project resolved · a project named `full` or `none` · **a
   changed path that decides the scoping** (`.github/**`, `test/gates.toml`,
-  `test/preflight.sh`; `isScopingPath` in `gate_cmd.mdk`) · a changed path under `runtime/` outside
+  `test/preflight.sh`; `isScopingPath` in `gate_reach.mdk`) · a changed path under `runtime/` outside
   `runtime/vm/`, which every built program links (`isLinkedRuntimePath`) · preflight exiting
   nonzero on the project paths · preflight printing `FULL` or `UNMAPPED` for them ·
   a derived gate whose registry `project` cannot be resolved · project paths that
@@ -372,7 +372,7 @@ S1-2, fixed by FR-2). `actions/checkout@v4` with no `ref:` checks out a SYNTHETI
 commit on `pull_request` and on `merge_group` — GitHub-authored boilerplate, never the
 author's text — so the `gate-budget:` job resolves the authored range from the event
 payload's own base/head SHAs, exports it as `GATE_BUDGET_COMMIT_MSG`, and the `.sh` wrapper
-prefers that whenever it is set (`gate_cmd.mdk` still touches no git state). Mechanism and
+prefers that whenever it is set (`gate_balance.mdk` still touches no git state). Mechanism and
 the measured evidence: `docs/ops/GATE-REGISTRY-DESIGN.md` §14.
 
 **Closing the loop (Val, 2026-09-02).** The auto-advance is two halves on two

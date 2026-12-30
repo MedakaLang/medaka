@@ -1,0 +1,840 @@
+-- `medaka gate verify`: the registry against the tree, one class of violation at a time.
+
+import tools.gate_answer.{
+  missingValueOverride, registryPath, registryReadError, emit, isEmptyStrs,
+  indentedNames, nonBlank
+}
+import tools.gate_oracles.{knownOracles}
+import tools.gate_grading.{nativeGradeViolations}
+import tools.gate_inputs.{
+  gitLsFiles, unnamedInputViolations, unnamedProbeViolations
+}
+import tools.gate_explain.{anyEqStr}
+import support.path.{hostTextAt, joinPath}
+import driver.install_root.{installedRoot}
+import list.{isSortedBy}
+import args.{
+  ArgSpec,
+  spec,
+  value,
+  withStrictDash,
+  parse,
+  flagValue,
+  unknownFlagMessage,
+}
+import tools.gate_registry.{
+  Gate,
+  Shard,
+  parseRegistry,
+  parseShards,
+  parseSelector,
+  tierPartOf,
+  selectGates,
+}
+import tools.gate_cost.{baselineKey}
+import support.util.{
+  contains,
+  endsWith,
+  filterList,
+  joinNl,
+  joinWith,
+  listLen,
+  sortUniqS,
+  splitNl,
+  splitOnChar,
+  startsWith,
+}
+import string.{
+  trimAscii,
+}
+
+--
+-- The drift gate (docs/ops/GATE-REGISTRY-DESIGN.md §3).  TEXT-ONLY,
+-- no build — runs everywhere, cheap.  Each check is its own violation class:
+--
+--   1. every gate CANDIDATE — test/preflight.sh's own `_gate_candidates`
+--      (tracked-or-untracked `*.sh`, MINUS every name in
+--      test/CI-COVERAGE-TOOLS.txt) — is ENROLLED (some entry's `run` equals
+--      its path) or excluded there.  No third state.  This runs the SAME two
+--      `git ls-files` calls preflight's own `_gate_candidates` does, rather
+--      than re-deriving the universe — see the packet's own warning: any
+--      drift here would make `verify` green over a corpus S-2 already
+--      reconciled, proving nothing.  One deliberate difference from
+--      preflight's copy: `_gate_candidates` also drops a candidate with
+--      `[ -f "$ROOT/$_rel" ] || continue` (a path tracked in the index but
+--      absent from the working tree, e.g. deleted-but-uncommitted);
+--      `gateCandidates` below applies no such filter, so a candidate can
+--      surface here that preflight would already have dropped.  Check 2
+--      below (`run` target exists on disk) still catches the same case for
+--      any REGISTERED gate, so the only exposure is an unenrolled candidate
+--      of this exact shape — narrow enough that this is a stated, not a
+--      silent, gap.
+--   2. every entry's `run` target exists on disk.
+--   3. every entry's non-empty `oracles` names a real
+--      `test/build_oracles.sh --list` entry.
+--   4. every entry is reachable by at least one selector.  Under today's
+--      schema this is TRIVIALLY true for every well-formed entry (a literal
+--      glob always matches itself) — the one shape that can fail is an entry
+--      whose `name` itself contains a `:`, which the BARE-sugar CLI form
+--      misparses as an unknown `field:` prefix (`parseSelector`) even though
+--      the explicit `name:<name>` form still finds it.  Both are checked
+--      here.
+--   5. every `corpus` entry is a DIRECTORY that exists on disk (S-5).  A
+--      corpus value is a literal path, never a glob, so this is a real check
+--      and it is the one that catches bulk data rot: a fixture directory
+--      renamed out from under the registry silently stops selecting its
+--      consumers, which is a QUIETER failure than a red gate.
+--   6-11. entry names are unique, safe to interpolate into ci.yml and a shell
+--      word, and `cost`, `tiers` and `migration` carry declared values; a
+--      `shell:*` migration is paired with its run script's own
+--      `shell-because:` header.  Each is written up at its definition below.
+--
+--   12. every file a gate can be seen to read is named by its row ("what a gate
+--      reads, against its row" below).
+--
+-- `sources` is deliberately NOT checked for existence, and that is not an
+-- oversight: a `sources` value is a GLOB (`compiler/*/*.mdk`, `stdlib/*`),
+-- every `*`/`?` string is syntactically valid by construction, and a glob that
+-- matches nothing TODAY can be exactly right (it names where a file will land).
+-- "Exists on disk" is a question `corpus` can answer and `sources` cannot.
+
+-- The exact two invocations test/preflight.sh's `_gate_candidates` makes,
+-- scoped to THIS worktree (never a bare filesystem walk — this box keeps many
+-- agent worktrees, and `git ls-files` stays scoped to the working tree it is
+-- run in).
+--
+-- FAILS LOUD, not `[]` — a spawn failure or a nonzero `git` exit (the classic
+-- "detected dubious ownership" exit 128 a container/shared runner produces)
+-- must not read as "zero candidates," which `verifyClasses`' check 1 cannot
+-- tell apart from a genuinely clean tree.  `toolNames`/`knownOracles` below
+-- stay `Err _ => []` on purpose — that failure direction is SAFE for them
+-- (every ledgered tool/oracle reports as *missing*, which reds loud) — but an
+-- empty candidate list can't itself say "verify couldn't check anything," so
+-- this one needs an explicit top-level error instead.
+gitLsFilesSh : String ->
+  List String ->
+  String ->
+  <IO> Result String (List String)
+gitLsFilesSh root args pattern = gitLsFiles root (args ++ [pattern])
+
+-- Every candidate for ONE glob pattern, tracked or untracked.
+candidatesFor : String -> String -> <IO> Result String (List String)
+candidatesFor root pattern = do
+  tracked <- gitLsFilesSh root [] pattern
+  map (tracked ++ _) (gitLsFilesSh root ["-o", "--exclude-standard"] pattern)
+
+-- Check 1's candidate universe: every `.sh` (the original corpus) PLUS every
+-- `test/*_test.mdk` — the [P-TEST-SIBLING] native-gate naming convention
+-- (`compiler/types/registry_test.mdk` tests `registry.mdk`; a gate's own
+-- `run` module lives at `test/<name>_test.mdk`, e.g.
+-- `test/effect_set_domain_test.mdk`) — so a native test module nobody
+-- enrolled is flagged exactly like an unenrolled `.sh` script, rather than
+-- silently invisible to `gate verify` (#2633).
+-- git's pathspec glob does NOT stop `*` at `/` (`test/*_test.mdk` matches
+-- `test/construct_fixtures/prop_test.mdk`, a data fixture some OTHER gate
+-- reads, not a gate module of its own) — measured:
+-- `git ls-files 'test/*_test.mdk'`, so the glob's matches are narrowed to the
+-- top level of `test/` before joining the `.sh` candidates.
+--
+-- That narrowing bounds the census rather than describing every native gate.
+-- A project's floor gate is a native `run` under its OWN `test/` directory
+-- (`gzip/test/deflate_oracle_test.mdk`), which this corpus does not reach and so
+-- gets no orphan protection. Widening to `*/test/*_test.mdk` would reach it
+-- and would also sweep in ~29 `pds/test/*_test.mdk` and `sqlite/test/*_test.mdk`
+-- modules that are in-language test suites some project gate RUNS, not gates
+-- of their own — none is any entry's `run`, so every one would report
+-- unenrolled. A census cannot tell those two apart by path, so it stops where
+-- it can still be right.
+directlyUnderTest : String -> Bool
+directlyUnderTest p = listLen (splitOnChar '/' p) == 2
+
+gateCandidates : String -> <IO> Result String (List String)
+gateCandidates root = do
+  shScripts <- candidatesFor root "*.sh"
+  map
+    (nativeTests =>
+      sortUniqS (shScripts ++ filterList directlyUnderTest nativeTests))
+    (candidatesFor root "test/*_test.mdk")
+
+-- test/CI-COVERAGE-TOOLS.txt: one non-comment, non-blank line per excluded
+-- tool, keyed by its FIRST whitespace-separated token (repo-relative path,
+-- no `.sh`) — the same `awk 'NF { print $1 }'` preflight.sh runs.
+liveLine : String -> Bool
+liveLine l = nonBlank l && not (startsWith "#" (trimAscii l))
+
+firstToken : String -> String
+firstToken l = firstNonBlankTok (splitOnChar ' ' l)
+
+firstNonBlankTok : List String -> String
+firstNonBlankTok [] = ""
+firstNonBlankTok (x :: xs) = if nonBlank x then x else firstNonBlankTok xs
+
+toolNames : String -> <IO> List String
+toolNames root = match readFile (joinPath root "test/CI-COVERAGE-TOOLS.txt")
+  Err _ => []
+  Ok src =>
+    filterList nonBlank (map firstToken (filterList liveLine (splitNl src)))
+
+stripSh : String -> String
+stripSh p = if endsWith ".sh" p then stringSlice 0 (stringLength p - 3) p else p
+
+allRuns : List Gate -> List String
+allRuns [] = []
+allRuns (g :: gs) = g.run :: allRuns gs
+
+-- Check 1: every candidate is enrolled (its path is some entry's `run`) or
+-- excluded (its path minus `.sh` is in test/CI-COVERAGE-TOOLS.txt).
+unenrolledViolations : List String -> List String -> List String -> List String
+unenrolledViolations tools runs xs0 = go xs0
+  where
+    go [] = []
+    go (c :: cs)
+      | contains (stripSh c) tools = go cs
+      | contains c runs = go cs
+      | otherwise =
+        "unenrolled: \{c}  (not a `run` in test/gates.toml, not listed in test/CI-COVERAGE-TOOLS.txt)"
+          :: go cs
+
+-- Check 2: every entry's `run` target exists on disk (S-1/S-2's decision:
+-- `run` is already the resolved relative path — a plain file-exists check,
+-- not a re-glob against run_gates.sh's two-glob rule).
+runTargetViolations : String -> List Gate -> <IO> List String
+runTargetViolations _ [] = []
+runTargetViolations root (g :: gs) =
+  let rest = runTargetViolations root gs
+  if fileExists "\{root}/\{g.run}" then
+    rest
+  else
+    "\{g.name}: run target does not exist: \{g.run}" :: rest
+
+-- Two probe names build_oracles.sh deliberately does NOT list in ENTRIES,
+-- because a DIFFERENT script builds them (test/wasm/build_wasm_oracle.sh) —
+-- build_oracles.sh's own `_foreign` comment names exactly these two ("the
+-- emit probes ... are not in ENTRIES at all; they are built by
+-- test/wasm/build_wasm_oracle.sh"). Named here rather than re-derived, the
+-- same "named exception" shape test/diff_compiler_project_enrolment.sh's
+-- UNIVERSAL_GATES uses — treating them as unknown would red `verify` on the
+-- clean tree over a probe that is real and does get built, just not by this
+-- script.
+foreignOracles : List String
+foreignOracles = ["wasm_emit_typed_main", "wasm_emit_modules_main"]
+
+oracleNamesMissing : List String -> String -> List String -> List String
+oracleNamesMissing known gname xs0 = go xs0
+  where
+    go [] = []
+    go (o :: os)
+      | contains o known || contains o foreignOracles = go os
+      | otherwise =
+        "\{gname}: oracle not known to `test/build_oracles.sh --list` (nor the wasm-foreign set): \{o}"
+          :: go os
+
+oracleTargetViolations : List String -> List Gate -> List String
+oracleTargetViolations _ [] = []
+oracleTargetViolations known (g :: gs) =
+  oracleNamesMissing known g.name g.oracles ++ oracleTargetViolations known gs
+
+-- Check 4: every entry is reachable by at least one selector.  See the block
+-- comment above for why this is near-vacuous under today's schema, and the
+-- one shape (a `:` in `name`) that is not.
+anyNamed : String -> List Gate -> Bool
+anyNamed _ [] = False
+anyNamed n (g :: gs) = g.name == n || anyNamed n gs
+
+reachabilityFor : List Gate -> Gate -> List String
+reachabilityFor all g = match parseSelector g.name
+  Err m => [
+    "\{g.name}: its own name is not a valid bare selector (\{m}) — reachable only via an explicit `name:\{g.name}`, not the bare CLI form",
+  ]
+  Ok sel =>
+    if anyNamed g.name (selectGates [sel] all) then
+      []
+    else
+      [
+        "\{g.name}: `name:\{g.name}` does not select this entry (registry/selector bug)",
+      ]
+
+reachabilityViolations : List Gate -> List Gate -> List String
+reachabilityViolations _ [] = []
+reachabilityViolations all (g :: gs) =
+  reachabilityFor all g ++ reachabilityViolations all gs
+
+-- Check 5 (S-5): every `corpus` entry is a real DIRECTORY.  `listDir` is the
+-- discriminator — `fileExists` is true for a plain file too, and a corpus
+-- value that has decayed from a directory into a file is exactly the drift
+-- worth naming.
+dirExists : String -> <IO> Bool
+dirExists p = match listDir p
+  Err _ => False
+  Ok _ => True
+
+corpusDirsMissing : String -> String -> List String -> <IO> List String
+corpusDirsMissing root gname xs0 = go xs0
+  where
+    go [] = []
+    go (c :: cs) =
+      let rest = go cs
+      if dirExists (joinPath root c) then
+        rest
+      else
+        "\{gname}: corpus directory does not exist: \{c}" :: rest
+
+corpusTargetViolations : String -> List Gate -> <IO> List String
+corpusTargetViolations _ [] = []
+corpusTargetViolations root (g :: gs) =
+  corpusDirsMissing root g.name g.corpus ++ corpusTargetViolations root gs
+
+-- Check 6 (#2199): entry `name`s are UNIQUE.  Two entries sharing a name were
+-- merely redundant while the registry only described gates; with `shard` on
+-- the entry they are a GENERATION HAZARD — "which matrix row does `foo` go
+-- in" stops having one answer, and the generator would have to pick, silently.
+-- Nothing else catches it: `run` targets, oracles and corpora would all still
+-- exist, and check 4's reachability is satisfied by EITHER twin.
+gateNames : List Gate -> List String
+gateNames [] = []
+gateNames (g :: gs) = g.name :: gateNames gs
+
+countName : String -> List Gate -> Int
+countName _ [] = 0
+countName n (g :: gs) = (if g.name == n then 1 else 0) + countName n gs
+
+dupNameFrom : List Gate -> List String -> List String
+dupNameFrom _ [] = []
+dupNameFrom gates (n :: ns) =
+  let k = countName n gates
+  let rest = dupNameFrom gates ns
+  if k > 1 then
+    "\{n}: \{intToString k} entries share this name — a gate's shard row must not be ambiguous"
+      :: rest
+  else
+    rest
+
+duplicateNameViolations : List Gate -> List String
+duplicateNameViolations gates = dupNameFrom gates (sortUniqS (gateNames gates))
+
+-- Check 6b (#3335): derived `baselineKey`s are UNIQUE across entries, unless
+-- the collision is declared.  The key is deliberately non-injective (an
+-- `X_test.mdk` inherits `X.sh`'s cost history), so two entries whose `run`
+-- paths differ can derive the same key and silently share one cost-history
+-- row.  A migration that does this on purpose says so with a per-row
+-- `shares_baseline_with = "<other entry>"`: a collision group is allowed when
+-- every entry but exactly one (the anchor) names another member of the group.  The declaration is
+-- checked for staleness so it cannot outlive the collision it excuses.
+namesWithKey : String -> List Gate -> List String
+namesWithKey _ [] = []
+namesWithKey k (g :: gs) =
+  if baselineKey g.run == k then
+    g.name :: namesWithKey k gs
+  else
+    namesWithKey k gs
+
+findGate : String -> List Gate -> Option Gate
+findGate _ [] = None
+findGate n (g :: gs) = if g.name == n then Some g else findGate n gs
+
+-- True when `g` declares a partner that exists, is another entry, and has the
+-- same derived key.
+declaresLiveShare : List Gate -> Gate -> Bool
+declaresLiveShare gates g
+  | g.sharesBaselineWith == "" = False
+  | g.sharesBaselineWith == g.name = False
+  | otherwise = match findGate g.sharesBaselineWith gates
+    None => False
+    Some o => baselineKey o.run == baselineKey g.run
+
+countUndeclared : List Gate -> List String -> Int
+countUndeclared _ [] = 0
+countUndeclared gates (n :: ns) =
+  let rest = countUndeclared gates ns
+  match findGate n gates
+    Some g => if declaresLiveShare gates g then rest else rest + 1
+    None => rest + 1
+
+dupKeyFrom : List Gate -> List String -> List String
+dupKeyFrom _ [] = []
+dupKeyFrom gates (k :: ks) =
+  let owners = namesWithKey k gates
+  let rest = dupKeyFrom gates ks
+  let open = countUndeclared gates owners
+  if listLen owners < 2 || open == 1 then
+    rest
+  else if open == 0 then
+    "\{k}: entries \{joinWith ", " owners} all declare shares_baseline_with, so the group has no anchor row — exactly one entry must stay unhatched"
+      :: rest
+  else
+    "\{k}: entries \{joinWith ", " owners} derive the same baselineKey — their cost histories would be spliced together; declare a deliberate migration with shares_baseline_with"
+      :: rest
+
+staleShareViolations : List Gate -> List String
+staleShareViolations [] = []
+staleShareViolations all = staleShareFrom all all
+
+staleShareFrom : List Gate -> List Gate -> List String
+staleShareFrom _ [] = []
+staleShareFrom all (g :: gs) =
+  let rest = staleShareFrom all gs
+  if g.sharesBaselineWith == "" || declaresLiveShare all g then
+    rest
+  else
+    "\{g.name}: stale shares_baseline_with '\{g.sharesBaselineWith}' — it must name another entry deriving the same baselineKey; remove it once the old entry is gone"
+      :: rest
+
+duplicateBaselineKeyViolations : List Gate -> List String
+duplicateBaselineKeyViolations gates =
+  dupKeyFrom gates (sortUniqS (map (g => baselineKey g.run) gates))
+    ++ staleShareViolations gates
+
+-- Check 7 (#2204): every `name` — a gate's and a `[[shard]]` row's — is inside
+-- a CONSERVATIVE CHARSET.
+--
+-- ⚠️ A name is not just an identifier here, it is INTERPOLATED INTO TWO
+-- LANGUAGES it does not control.  `medaka gate ci` emits a gate name into
+-- ci.yml as a single-quoted word inside a double-quoted YAML scalar
+-- (`pattern: "'a' 'b'"`), which the job then hands to `sh test/run_gates.sh`
+-- as an UNQUOTED shell word; and a `[[shard]]` name is emitted as a bare YAML
+-- scalar (`- name: tools`) that also becomes the required status-check context
+-- `gates (<name>)`.  A `'`, `"`, `$`, backtick, `;`, `&`, `|`, `<`, `>`, `(`,
+-- `)`, `#`, `:`, a space or a newline in a name therefore does not produce a
+-- bad NAME — it produces a different WORKFLOW, or a different COMMAND, with no
+-- error anywhere in this tool.  Nothing else in `verify` looks at a name's
+-- spelling: check 4 (reachability) proves a name is selectable, and a name
+-- full of metacharacters is perfectly selectable.
+--
+-- The allowed set is `[A-Za-z0-9_./]`, first character alphanumeric or `_`.
+-- DERIVED, not chosen: it is exactly the set the whole committed registry
+-- already uses (`grep '^name = "' test/gates.toml | tr -d 'A-Za-z0-9_./'`
+-- yields nothing), so it forbids only spellings nothing has ever needed.  `/`
+-- is in because out-of-`test/` gates are named by path (`pds/test/repo_vectors`);
+-- `-` is out because a leading one reads as a flag to every consumer, and no
+-- name uses one.
+nameCharOk : String -> Bool
+nameCharOk c
+  | c >= "a" && c <= "z" = True
+  | c >= "A" && c <= "Z" = True
+  | c >= "0" && c <= "9" = True
+  | c == "_" = True
+  | c == "." = True
+  | c == "/" = True
+  | otherwise = False
+
+nameLeadOk : String -> Bool
+nameLeadOk c
+  | c == "." = False
+  | c == "/" = False
+  | otherwise = nameCharOk c
+
+nameCharsOk : Array Char -> Int -> Int -> Bool
+nameCharsOk cs i0 n = go i0
+  where
+    go i
+      | i >= n = True
+      | nameCharOk (charToStr (arrayGetUnsafe i cs)) = go (i + 1)
+      | otherwise = False
+
+-- The first character outside the set, as `<char>` at 1-based position — the
+-- message has to name WHICH byte, or the reader is left eyeballing a string
+-- whose whole problem is that it contains something invisible.
+firstBadChar : Array Char -> Int -> Int -> String
+firstBadChar cs i0 n = go i0
+  where
+    go i
+      | i >= n = "(none)"
+      | not (nameCharOk (charToStr (arrayGetUnsafe i cs))) =
+        "'\{charToStr (arrayGetUnsafe i cs)}' at position \{intToString (i + 1)}"
+      | otherwise = go (i + 1)
+
+unsafeName : String -> String -> List String
+unsafeName kind n
+  | n == "" = [
+    "(empty): a \{kind} name is empty — it cannot be selected, quoted or generated",
+  ]
+  | not (nameLeadOk (stringSlice 0 1 n)) =
+    ["\{n}: \{kind} name must start with a letter, a digit or '_'"]
+  | not (nameCharsOk (stringToChars n) 0 (stringLength n)) = [
+    "\{n}: \{kind} name contains \{firstBadChar (stringToChars n) 0 (stringLength n)} — allowed characters are letters, digits, '_', '.' and '/' (a name is emitted into ci.yml and re-read as an unquoted shell word)",
+  ]
+  | otherwise = []
+
+unsafeGateNames : List Gate -> List String
+unsafeGateNames [] = []
+unsafeGateNames (g :: gs) = unsafeName "gate" g.name ++ unsafeGateNames gs
+
+unsafeShardNames : List Shard -> List String
+unsafeShardNames [] = []
+unsafeShardNames (s :: ss) =
+  unsafeName "shard row" s.name ++ unsafeShardNames ss
+
+unsafeNameViolations : List Gate -> List Shard -> List String
+unsafeNameViolations gates shs = unsafeGateNames gates ++ unsafeShardNames shs
+
+-- Check 8 (FR-5, review finding S2-3): every entry's `cost` is one of the
+-- THREE classes `timeoutFor` actually matches (`cheap`/`medium`/`heavy`).
+-- `cost` is a required TOML string with no enum check at parse time, so a
+-- typo (`cost = "banana"`) would otherwise fall through `timeoutFor`'s `otherwise =
+-- 900` fallback silently — same kill timeout as `medium`, but with no
+-- registry-level signal that anything was wrong, and `gate budget` clause
+-- (b) grading it against `medium`'s ceiling without ever having declared it.
+costClassOk : String -> Bool
+costClassOk c = c == "cheap" || c == "medium" || c == "heavy"
+
+invalidCostViolations : List Gate -> List String
+invalidCostViolations [] = []
+invalidCostViolations (g :: gs)
+  | costClassOk g.cost = invalidCostViolations gs
+  | otherwise =
+    "\{g.name}: cost '\{g.cost}' is not one of cheap/medium/heavy"
+      :: invalidCostViolations gs
+
+-- A gate of the merge tier runs on a pull request only when a changed path
+-- selects it, so a row that names nothing it reads is a gate the merge queue is
+-- the first to run.
+unselectableViolations : List Gate -> List String
+unselectableViolations gates =
+  map unselectableText (filterList neverSelected gates)
+
+neverSelected : Gate -> Bool
+neverSelected g =
+  anyEqStr "merge" g.tiers && isEmptyStrs g.sources && isEmptyStrs g.corpus
+
+unselectableText : Gate -> String
+unselectableText g =
+  "\{g.name}: `sources` and `corpus` are both empty, so no changed path selects this merge-tier gate — name what it reads"
+
+-- Check 9 (S-tier-is-data, #2181): every entry's `tiers` is a well-formed set of
+-- RUN TOKENS.  A bare `tier : String` has no enum check either, but a bad
+-- value there can only mis-answer a `tier:` selector; a bad value HERE also
+-- mis-answers `test/diff_compiler_tier_drift.sh`, which compares these tokens
+-- against the workflows.  A drift gate whose declared side can be arbitrary
+-- text is a drift gate that reports on typos rather than on drift.
+tierNameOk : String -> Bool
+tierNameOk t = t == "merge" || t == "nightly" || t == "ondemand"
+
+-- Whether a run token carries a `/` at all — the presence of a mode
+-- separator, not the mode text itself. `modePartOf` alone cannot answer this:
+-- it returns `""` both for "no `/`" (`"merge"`) and for "`/` present, empty
+-- suffix" (`"ondemand/"`), so a caller that only tests `modePartOf tok /= ""`
+-- cannot tell the two apart (F10, #2181 review finding). A token is longer
+-- than its own tier part exactly when a `/` follows the tier.
+hasModeSep : String -> Bool
+hasModeSep tok = stringLength tok > stringLength (tierPartOf tok)
+
+-- `ondemand` means "nothing invokes this automatically".  It cannot carry a
+-- mode (there is no invocation for a mode to differ from) and cannot sit beside
+-- another tier (a gate that runs somewhere is not on demand) — both would be
+-- claims the drift gate must then reconcile with an empty derivation.
+tierTokenErrors : String -> String -> List String
+tierTokenErrors gname tok
+  | not (tierNameOk (tierPartOf tok)) = [
+    "\{gname}: run token '\{tok}' — tier '\{tierPartOf tok}' is not one of merge/nightly/ondemand",
+  ]
+  | tierPartOf tok == "ondemand" && hasModeSep tok = [
+    "\{gname}: run token '\{tok}' — 'ondemand' cannot carry a mode; nothing invokes the gate, so there is no invocation for a mode to differ from",
+  ]
+  | otherwise = []
+
+tierTokensErrors : String -> List String -> List String
+tierTokensErrors _ [] = []
+tierTokensErrors gname (t :: ts) =
+  tierTokenErrors gname t ++ tierTokensErrors gname ts
+
+hasOndemand : List String -> Bool
+hasOndemand [] = False
+hasOndemand (t :: ts) = tierPartOf t == "ondemand" || hasOndemand ts
+
+invalidTiersViolations : List Gate -> List String
+invalidTiersViolations [] = []
+invalidTiersViolations (g :: gs) =
+  gateTiersErrors g ++ invalidTiersViolations gs
+
+-- Tiers must be sorted and unique, which strictly ascending says in one
+-- predicate.  Sorted keeps a registry diff readable as a change of fact; unique
+-- stops one run being declared twice, which would let a duplicate stand in for
+-- a missing tier.
+gateTiersErrors : Gate -> List String
+gateTiersErrors g
+  | isEmptyStrs g.tiers = [
+    "\{g.name}: tiers is empty — every gate has at least one run; a gate nothing invokes is tiers = [\"ondemand\"]",
+  ]
+  | not (isSortedBy (<) g.tiers) =
+    ["\{g.name}: tiers \{joinWith " " g.tiers} is not sorted and unique"]
+  | hasOndemand g.tiers && listLen g.tiers > 1 = [
+    "\{g.name}: tiers \{joinWith " " g.tiers} mixes 'ondemand' with a real run — 'ondemand' means nothing invokes this gate, so it appears alone or not at all",
+  ]
+  | otherwise = tierTokensErrors g.name g.tiers
+
+-- Check 10 (#2591): every entry's `migration` is one of the destinations
+-- the schema comment in `compiler/tools/gate_registry.mdk` defines.  `migration` is a required TOML string with
+-- no enum check at parse time, exactly like `cost` before check 8 — and a
+-- migration value nothing recognizes is worse than a typo'd cost, because the
+-- whole point of the field is that a wave of the epic can select on it.  A
+-- misspelled destination selects into no wave and reads as "already handled".
+migrationClassOk : String -> Bool
+migrationClassOk m =
+  m == "native-wrap"
+    || m == "native-rewrite"
+    || m == "shell:trust-anchor"
+    || m == "shell:instrumentation"
+    || m == "shell:external-harness"
+    || m == "blocked:interactive-handle"
+    || m == "blocked:concurrent-spawn"
+    || m == "blocked:detached-process"
+    || m == "split-first"
+    || m == "inverted-polarity"
+    || m == "done"
+
+migrationClassNames : String
+migrationClassNames =
+  "native-wrap/native-rewrite/shell:trust-anchor/shell:instrumentation/shell:external-harness/blocked:interactive-handle/blocked:concurrent-spawn/blocked:detached-process/split-first/inverted-polarity/done"
+
+invalidMigrationViolations : List Gate -> List String
+invalidMigrationViolations [] = []
+invalidMigrationViolations (g :: gs)
+  | migrationClassOk g.migration = invalidMigrationViolations gs
+  | otherwise =
+    "\{g.name}: migration '\{g.migration}' is not one of \{migrationClassNames}"
+      :: invalidMigrationViolations gs
+
+-- Check 13 (#4089): `link` names the link profile run_gates.sh gives the gate's
+-- builds.  An unrecognized value would silently run as the production link,
+-- which is the cost this field exists to remove.
+invalidLinkViolations : List Gate -> List String
+invalidLinkViolations [] = []
+invalidLinkViolations (g :: gs)
+  | g.link == "production" || g.link == "differential" =
+    invalidLinkViolations gs
+  | otherwise =
+    "\{g.name}: link '\{g.link}' is not one of production/differential"
+      :: invalidLinkViolations gs
+
+-- A `prepare` argv is a program followed by its arguments, so its first element
+-- is the program and cannot be empty.  `medaka gate run` is handed only the
+-- `kind = "native"` rows (`test/run_gates.sh`), so a prepare on any other row
+-- would pass verify and never run.
+invalidPrepareViolations : List Gate -> List String
+invalidPrepareViolations [] = []
+invalidPrepareViolations (g :: gs) =
+  let unrun =
+    if g.kind /= "native" && not (isEmptyStrs g.prepare) then
+      ["\{g.name}: `prepare` runs only for a native row (kind is `\{g.kind}`)"]
+    else
+      []
+  let noProgram = match g.prepare
+    "" :: _ => ["\{g.name}: prepare has an empty first element (the program)"]
+    _ => []
+  unrun ++ noProgram ++ invalidPrepareViolations gs
+
+-- Checks 11 and 12 (#2591, #2595): the two PAIRED migration families.  Both are
+-- claims about the script rather than about the epic's schedule, and a claim one
+-- side grants itself is not reviewable — so the reason is stated where the
+-- reader of the script will see it, on a header line naming the SAME class the
+-- registry names.  A mismatch is the interesting failure: a script that stops
+-- being a trust anchor, or that gains the capability it was waiting for, would
+-- otherwise keep its old label with nothing anywhere disagreeing.
+data HeaderPairing = HeaderPairing {
+  prefix : String,
+  tag : String,
+  claim : String,
+  classes : String,
+}
+
+-- Check 11: a `shell:*` migration is an EXEMPTION — this gate is never going
+-- native.
+shellPairing : HeaderPairing
+shellPairing = HeaderPairing {
+  prefix = "shell:",
+  tag = "shell-because:",
+  claim = "stays-shell exemption",
+  classes = "reason classes",
+}
+
+-- Check 12: a `blocked:*` migration says a runner capability the native vehicle
+-- does not have yet is what holds this row in shell.  That is a different claim
+-- from `native-wrap`'s "needs nothing built first", and unlike an exemption it
+-- EXPIRES: the day the capability lands the row is portable.  Pairing it with
+-- the script is what makes the expiry findable — the registry and the script
+-- have to name the same missing capability.
+blockedPairing : HeaderPairing
+blockedPairing = HeaderPairing {
+  prefix = "blocked:",
+  tag = "blocked-because:",
+  claim = "capability blocker",
+  classes = "capabilities",
+}
+
+-- The class a prefixed value names (`trust-anchor`, `detached-process`), or `""`
+-- for every other migration value — the "this entry needs no header" answer.
+classAfterPrefix : String -> String -> String
+classAfterPrefix prefix m =
+  if startsWith prefix m then
+    stringSlice (stringLength prefix) (stringLength m) m
+  else
+    ""
+
+-- A comment line's text with its leading `#`s and spaces removed.  The header
+-- is a shell comment, so the tag never starts the raw line.
+stripHash : String -> String
+stripHash s =
+  let t = trimAscii s
+  if startsWith "#" t then stripHash (stringSlice 1 (stringLength t) t) else t
+
+-- The class token of a header line, or `None` if the line is not one.
+-- `firstToken` (check 1's helper) takes the first whitespace-separated word, so
+-- the rest of the line is free prose.
+becauseClassOf : String -> String -> Option String
+becauseClassOf tag line =
+  let t = stripHash line
+  if startsWith tag t then
+    Some
+      (firstToken
+        (trimAscii (stringSlice (stringLength tag) (stringLength t) t)))
+  else
+    None
+
+becauseClasses : String -> List String -> List String
+becauseClasses _ [] = []
+becauseClasses tag (l :: ls) = match becauseClassOf tag l
+  Some c => c :: becauseClasses tag ls
+  None => becauseClasses tag ls
+
+pairedHeaderErrors : HeaderPairing -> String -> Gate -> <IO> List String
+pairedHeaderErrors p root g =
+  let want = classAfterPrefix p.prefix g.migration
+  if want == "" then
+    []
+  else match readFile (joinPath root g.run)
+    Err m => [
+      "\{g.name}: migration '\{g.migration}' but its run script cannot be read to confirm the reason: \{g.run}: \{hostTextAt (joinPath root g.run) m}",
+    ]
+    Ok src => match becauseClasses p.tag (splitNl src)
+      [] => [
+        "\{g.name}: migration '\{g.migration}' but \{g.run} carries no '\{p.tag} \{want}' header line — a \{p.claim} the script itself never states",
+      ]
+      c :: _ =>
+        if c == want then
+          []
+        else
+          [
+            "\{g.name}: migration '\{g.migration}' but \{g.run} states '\{p.tag} \{c}' — registry and script name different \{p.classes}",
+          ]
+
+pairedHeaderViolations : HeaderPairing ->
+  String ->
+  List Gate ->
+  <IO> List String
+pairedHeaderViolations p root xs0 = go xs0
+  where
+    go [] = []
+    go (g :: gs) = pairedHeaderErrors p root g ++ go gs
+
+-- ── assembling and rendering the violation classes ──────────────────────────
+
+verifyClasses : String ->
+  List Gate ->
+  List Shard ->
+  <IO> Result String (List (String, List String))
+verifyClasses root gates shs = match gateCandidates root
+  Err m => Err "could not enumerate gate candidates: \{m}"
+  Ok cands =>
+    let tools = toolNames root
+    let runs = allRuns gates
+    let known = knownOracles root
+    Ok [
+      ("unenrolled gate scripts", unenrolledViolations tools runs cands),
+      ("missing run targets", runTargetViolations root gates),
+      ("missing oracle targets", oracleTargetViolations known gates),
+      ("missing corpus targets", corpusTargetViolations root gates),
+      ("unreachable entries", reachabilityViolations gates gates),
+      ("duplicate entry names", duplicateNameViolations gates),
+      ("duplicate baselineKeys", duplicateBaselineKeyViolations gates),
+      ("unsafe entry names", unsafeNameViolations gates shs),
+      ("invalid cost class", invalidCostViolations gates),
+      ("invalid tiers", invalidTiersViolations gates),
+      ("unselectable merge-tier gates", unselectableViolations gates),
+      ("invalid migration class", invalidMigrationViolations gates),
+      ("invalid link profile", invalidLinkViolations gates),
+      ("invalid prepare", invalidPrepareViolations gates),
+      (
+        "unpaired shell-because",
+        pairedHeaderViolations shellPairing root gates,
+      ),
+      (
+        "unpaired blocked-because",
+        pairedHeaderViolations blockedPairing root gates,
+      ),
+      ("native gate stdout-only grading", nativeGradeViolations root gates),
+      ("gate inputs its row does not name", unnamedInputViolations root gates),
+      ("probes its row names no module of", unnamedProbeViolations root gates),
+    ]
+
+renderClass : (String, List String) -> String
+renderClass (title, []) = "OK    \{title}: 0\n"
+renderClass (title, vs) =
+  let names = joinNl (indentedNames vs)
+  "FAIL  \{title}: \{intToString (listLen vs)}\n\{names}\n"
+
+renderClasses : List (String, List String) -> String
+renderClasses [] = ""
+renderClasses (c :: cs) = renderClass c ++ renderClasses cs
+
+totalViolations : List (String, List String) -> Int
+totalViolations [] = 0
+totalViolations ((_, vs) :: cs) = listLen vs + totalViolations cs
+
+verifyOutput : String -> List Gate -> List Shard -> <IO> Result String String
+verifyOutput root gates shs = match verifyClasses root gates shs
+  Err m => Err "medaka gate verify: \{m}\n"
+  Ok classes =>
+    let n = totalViolations classes
+    let body = renderClasses classes
+    if n == 0 then
+      Ok
+        (body
+          ++ "medaka gate verify: OK — \{intToString (listLen gates)} entries, 0 violations.\n")
+    else
+      Err
+        (body
+          ++ "medaka gate verify: FAIL — \{intToString n} violation(s) across \{intToString (listLen gates)} entries.\n")
+
+-- `verify` prints its body even on failure — the message-carrying `Err`
+-- string above IS the violation report, not a one-liner, so `emit`'s ordinary
+-- "print to stderr and exit 1" path is exactly what we want here too.
+data VerifyArgs = VerifyArgs { registry : Option String }
+
+-- withStrictDash: see the note near the imports above.
+verifyArgSpec : ArgSpec
+verifyArgSpec =
+  withStrictDash
+    (spec "gate verify" [
+      value ["--registry"] "PATH" "override the gate registry path",
+    ])
+
+verifyMissingValue : List (String, String)
+verifyMissingValue =
+  [("--registry", "medaka gate verify: --registry needs a path")]
+
+-- `verify` takes no positionals at all (unlike `list`/`run`/`reach`) — a
+-- leftover token, dash-shaped or not, was always rejected the same way as an
+-- unclaimed flag, so a stray positional gets the SAME `unknownFlagMessage`
+-- rendering `args.mdk`'s own unclaimed-token path would have produced.
+parseVerifyArgs : List String -> Result String VerifyArgs
+parseVerifyArgs argv = match parse verifyArgSpec argv
+  Err m => Err (missingValueOverride verifyArgSpec verifyMissingValue m)
+  Ok a => match a.positionals
+    [] => Ok VerifyArgs { registry = flagValue "--registry" a }
+    p :: _ => Err (unknownFlagMessage verifyArgSpec p)
+
+export
+verifyCmdBody : List String -> <IO> Unit
+verifyCmdBody argv = match parseVerifyArgs argv
+  Err m => emit (Err m)
+  Ok a =>
+    let path = registryPath a.registry
+    match readFile path
+      Err m => emit (Err (registryReadError "verify" m))
+      Ok src => match parseRegistry src
+        Err m => emit (Err "medaka gate verify: \{m}")
+        Ok gates => match parseShards src
+          Err m => emit (Err "medaka gate verify: \{m}")
+          Ok shs =>
+            let root = installedRoot ()
+            emit (verifyOutput root gates shs)

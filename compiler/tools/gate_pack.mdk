@@ -6,7 +6,7 @@
    (`Cand`/`Row`/`Place`), the makespan objective and its floor, the packing
    itself, the stability and out-of-sample-error statistics, the rendered
    report, and the budget governor's four clauses.  Nothing here reads or
-   writes a byte — `gate_cmd.mdk` keeps the argv parsers, the file IO, and the
+   writes a byte — `gate_balance.mdk` keeps the argv parsers, the file IO, and the
    `--check` comparison, and calls in at `balNewText` and `budgetOutput`.
 
    `timeoutFor` lives here because the budget governor's tolerance is derived
@@ -257,7 +257,7 @@ data Price = Price { fixedMs : Int, wasmMs : Int, buildJobs : Int }
 
    `gateOrcs` is each schedulable gate's scraped `test/bin/<name>` set,
    `entries` the names `build_oracles.sh` builds, and `multicall` the ones of
-   those the multicall oracle serves; all three are read by `gate_cmd`,
+   those the multicall oracle serves; all three are read by `gate_balance`,
    because this module reads no files. -}
 data Setup = Setup {
   modelled : Bool,

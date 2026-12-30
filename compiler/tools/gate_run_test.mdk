@@ -1,0 +1,127 @@
+-- Running one gate: its `prepare`, its timeout and what a failure says.
+
+import tools.gate_run.{GateResult(..), RunEnv(..), failureDetail, runOneGate}
+import test.{
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectOkThen,
+  expectTextContainsAll,
+  expectTrue,
+}
+import test_process.{withScratchDir}
+import tools.gate_registry.{
+  Gate,
+  parseRegistry,
+}
+import string.{contains}
+
+single : List Gate -> Result String Gate
+single [g] = Ok g
+single _ = Err "expected exactly one gate"
+
+-- The registry text of the one gate `g`, with the argv [prepare].
+gatePreparedBy : String -> String
+gatePreparedBy prepare =
+  """
+[[gate]]
+name = "g"
+area = "a"
+shard = "s"
+project = "p"
+tiers = ["pr"]
+cost = "cheap"
+kind = "shell"
+migration = "none"
+run = "test/g.sh"
+oracles = []
+sources = []
+corpus = []
+toolchain = []
+prepare = \{prepare}
+link = "production"
+"""
+
+-- Runs the one gate `g.sh` (which passes only when `prepared` exists in
+-- the repository root, where a prepare runs) through `runOneGate` with the
+-- given prepare argv and timeout in seconds.
+runPreparedWithin : Int -> String -> String -> <IO> Result String GateResult
+runPreparedWithin secs dir prepare = do
+  gs <- parseRegistry (gatePreparedBy prepare)
+  g <- single gs
+  () <- makeDir "\{dir}/test"
+  () <- writeFile
+    "\{dir}/test/g.sh"
+    """
+    #!/bin/sh
+    test -f "$MEDAKA_ROOT/prepared" || { echo gate-ran-unprepared; exit 1; }
+    """
+  Ok
+    (runOneGate
+      RunEnv {
+        root = dir,
+        medaka = "\{dir}/medaka",
+        emitter = "\{dir}/medaka_emitter",
+        scratchRoot = dir,
+        timeoutOverride = secs,
+      }
+      g)
+
+runPrepared : String -> String -> <IO> Result String GateResult
+runPrepared = runPreparedWithin 60
+
+test "a prepare runs from the repository root before the gate" = withScratchDir
+  (dir =>
+    expectOkThen
+      (r => expectEqual ("", 0) (r.spawnError, r.exitCode))
+      (runPrepared dir "[\"touch\", \"prepared\"]"))
+
+test "an empty prepare leaves the gate to run as before" = withScratchDir
+  (dir =>
+    expectOkThen
+      (r => expectEqual ("", 1) (r.spawnError, r.exitCode))
+      (runPrepared dir "[]"))
+
+test "a prepare that exits 1 fails the row, naming the command and its output" = withScratchDir
+  (dir =>
+    expectOkThen
+      (r => expectAll [
+        expectEqual 1 r.exitCode,
+        expectTextContainsAll
+          ["prepare `sh -c echo prep-said-no; exit 1` failed (exit 1)"]
+          r.spawnError,
+        expectTextContainsAll ["prep-said-no"] r.out,
+      ])
+      (runPrepared dir "[\"sh\", \"-c\", \"echo prep-said-no; exit 1\"]"))
+
+test "a row's seconds include its prepare's" = withScratchDir (dir =>
+  expectOkThen
+    (r => expectAll [
+      expectEqual ("", 0) (r.spawnError, r.exitCode),
+      expectTrue (r.seconds >= 1.0),
+    ])
+    (runPrepared dir "[\"sh\", \"-c\", \"sleep 1; touch prepared\"]"))
+
+test "a prepare that exits 124 on its own failed, and did not time out" = withScratchDir
+  (dir =>
+    expectOkThen
+      (r => expectAll [
+        expectFalse r.timedOut,
+        expectTextContainsAll
+          ["prepare `sh -c exit 124` failed (exit 124)"]
+          r.spawnError,
+      ])
+      (runPrepared dir "[\"sh\", \"-c\", \"exit 124\"]"))
+
+test "a prepare killed by the timeout says it timed out, headed by its argv" = withScratchDir
+  (dir =>
+    expectOkThen
+      (r => expectAll [
+        expectTrue r.timedOut,
+        expectEqual "prepare `sleep 3` timed out after 1s" r.spawnError,
+        expectTextContainsAll
+          ["g — prepare sleep 3 (exit 124)"]
+          (failureDetail r),
+        expectTrue (not (contains "g.sh" (failureDetail r))),
+      ])
+      (runPreparedWithin 1 dir "[\"sleep\", \"3\"]"))

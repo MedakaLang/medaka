@@ -448,9 +448,9 @@ inlang-backend-llvm-emit-tail-call-test-o2: | inlang-backend-llvm-emit-tail-call
 ## fixtures that never execute. It also picks up the isProsePath/underDir
 ## doctests already in the file, which were equally unrun.
 inlang-tools-gate-cmd:
-	./medaka test compiler/tools/gate_cmd.mdk compiler/tools/gate_source.mdk
+	./medaka test compiler/tools/gate_cost.mdk compiler/tools/gate_explain.mdk compiler/tools/gate_grading.mdk compiler/tools/gate_reach.mdk compiler/tools/gate_source.mdk
 
-## S-the-one-file-wall (#3234): same reason, for gate_cmd.mdk's `*_test.mdk`
+## S-the-one-file-wall (#3234): same reason, for the `gate_*_test.mdk`
 ## sibling. It drives the native-grading clause's import-following rules
 ## (`gradeViolations`) over fixture module sources, and a `*_test.mdk` under
 ## compiler/ is outside every entry's import closure ([W-MODULE-BLIND]), so
@@ -461,7 +461,7 @@ inlang-tools-gate-cmd:
 ##
 ## `medaka add`'s sibling: outside every entry's import closure ([W-MODULE-BLIND]).
 inlang-tools-command-tests:
-	./medaka test compiler/tools/gate_cmd_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk compiler/tools/test_manifest_test.mdk
+	./medaka test compiler/tools/gate_ci_test.mdk compiler/tools/gate_explain_test.mdk compiler/tools/gate_grading_test.mdk compiler/tools/gate_oracles_test.mdk compiler/tools/gate_pack_test.mdk compiler/tools/gate_run_test.mdk compiler/tools/gate_verify_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk compiler/tools/test_manifest_test.mdk
 
 inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk compiler/tools/repl_session_test.mdk
@@ -515,7 +515,7 @@ inlang-tools-prop-plan-test:
 inlang-tools-containment-gen-test:
 	./medaka test compiler/tools/containment_gen_test.mdk
 
-## S-gate-registry (#2735): same reason, for gate_cmd.mdk's sibling. No
+## S-gate-registry (#2735): same reason, for the registry reader. No
 ## gate script invokes `medaka test` on compiler/tools/gate_registry.mdk
 ## either, so without this step its tierPartOf/modePartOf/globMatch/
 ## parseSelector doctests and its `prop` block (selector parsing, glob

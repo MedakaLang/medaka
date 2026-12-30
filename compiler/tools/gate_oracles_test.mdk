@@ -1,0 +1,16 @@
+-- What the refusal of a stale oracle says to rebuild.
+
+import tools.gate_oracles.{staleBannerLines}
+import test.{
+  expectEqual,
+}
+
+-- Stale multicall-served names collapse into one multicall rebuild; a single
+-- is still rebuilt by name.
+test "the stale banner rebuilds the multicall once and each single by name" =
+  expectEqual
+    [
+      "    FORCE=1 sh test/build_oracles.sh --build-multicall   # 2 multicall-served name(s)",
+      "    FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one c",
+    ]
+    (staleBannerLines ["a", "b"] ["a", "c", "b"])

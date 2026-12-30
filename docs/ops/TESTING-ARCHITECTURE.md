@@ -52,7 +52,7 @@ Seven reports, scratch-only; the load-bearing numbers, each with its source repo
 | `strip_unit` definitions | 41 inline copies in **7 semantically distinct variants** under one name | A |
 | Shape | GOLDEN 93 · DIFFERENTIAL 74 · RATCHET 29 · PERF 14 · CLI 14 · TRUST-ANCHOR 14 · other 50 | A |
 | Subject engine | native 125 · multiple 60 · interpreter 33 · wasm 8 · none 62 | A |
-| Registry `kind = "native"` entries | **35 of 197** registry rows (re-derive: `medaka gate list --json`); `gate run` dispatches it to `medaka test --native --json` (`gateInvocation`, `gate_cmd.mdk:687`) | A, I |
+| Registry `kind = "native"` entries | **35 of 197** registry rows (re-derive: `medaka gate list --json`); `gate run` dispatches it to `medaka test --native --json` (`gateInvocation`, `gate_run.mdk`) | A, I |
 | New shell scripts, last 60 days | 174 files in 163 commits: **135 registered gates**, 16 ledgered tools, 12 censuses, 11 helpers/fixtures. Native side: 75 commits adding `test`/`prop` decls, 26 new `*_test.mdk` files. On gates alone, ~2:1 shell to native by commit | E, review |
 | Shell-adding commits stating why shell | 1 of 163. This measures the absence of a convention that did not exist, against a vehicle that could not run the subject; it is not a measured cause | E |
 | Measured gates / modeled cost | 222 / 5,387 s (~90 CPU-min); top-10 = 58%; 130 gates < 5 s = 3.9% | C, D |
@@ -338,7 +338,7 @@ over `compiler/frontend/lexer.mdk` (2,775 lines) and `parser.mdk` (5,664 lines) 
 `runCheck` seeded with the real `stdlib/runtime.mdk` + `stdlib/core.mdk` prelude passes —
 the shape the inventory recorded as unable to run under eval at all. Native is
 `medaka test`'s default engine, so a wave-3 `*_test.mdk` gets it whether it is reached
-through a `kind = "native"` row (`gateInvocation`, `compiler/tools/gate_cmd.mdk`, spawns
+through a `kind = "native"` row (`gateInvocation`, `compiler/tools/gate_run.mdk`, spawns
 `medaka test --native --json`), the Makefile's `test:` target, or a run by hand. Only a
 call site that passes `--engines eval` reaches the interpreter arm.
 
@@ -472,7 +472,7 @@ derived; `[G-MUST-FAIL]` inverted polarity gets a field, not a rubber stamp.
 - **The `migration` field is a claim** (§4.2). Seeded alone, in its own PR.
 - **The parity-plus-red rule is per PR, by review — all of it but one sub-property.** One
   half is now mechanical: `medaka gate verify`'s "native gate stdout-only grading" clause
-  (`ungradedSpawnSites`, `compiler/tools/gate_cmd.mdk`) reds a `kind = "native"` module
+  (`ungradedSpawnSites`, `compiler/tools/gate_grading.mdk`) reds a `kind = "native"` module
   that spawns a process and grades its stdout alone, and it grades PER SPAWN SITE, so one
   graded row in a many-row runner module does not answer for the rest (#2890, #2899). The
   other half stays review: no gate checks that a migration PR reproduced the *specific*

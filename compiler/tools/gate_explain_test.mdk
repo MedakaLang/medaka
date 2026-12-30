@@ -1,0 +1,236 @@
+-- `medaka gate explain`: how a path is read, and which rows it selects.
+
+import tools.gate_explain.{explainOutput, explainRelative, explainTargetIn}
+import test.{
+  Expectation,
+  expectEach,
+  expectEqual,
+  expectErrContains,
+  expectFalse,
+  expectOkThen,
+  expectTextContainsAll,
+  expectTrue,
+}
+import test_process.{underRoot}
+import path.{normalize}
+import tools.gate_registry.{
+  Gate,
+  parseRegistry,
+}
+import string.{contains}
+import support.util.{joinNl}
+
+test "an absolute path under the repo root is answered as its relative form" =
+  expectEqual
+    (Ok "compiler/ir/core_opt_simplify.mdk")
+    (explainRelative
+      "/src/medaka"
+      "/src/medaka/compiler/ir/core_opt_simplify.mdk")
+
+test "an absolute path outside the repo root fails closed, not as UNMAPPED" =
+  expectErrContains
+    "outside the repo root"
+    (explainRelative "/src/medaka" "/etc/hosts")
+
+test "a filesystem-root repo keeps its single slash when stripping" =
+  expectEqual (Ok "etc/hosts") (explainRelative "/" "/etc/hosts")
+
+test "a relative token is passed through exactly as spelled" =
+  expectEqual
+    (Ok "compiler/ir/core_opt_simplify.mdk")
+    (explainTargetIn "/src/medaka" "compiler/ir/core_opt_simplify.mdk")
+
+test "an absolute spelling of a relative token answers as that token" =
+  expectEqual
+    (explainTargetIn "/src/medaka" "compiler/ir/core_opt_simplify.mdk")
+    (explainTargetIn
+      "/src/medaka"
+      "/src/medaka/compiler/ir/core_opt_simplify.mdk")
+
+test "a missing path that climbs out of the root with .. fails closed" =
+  expectErrContains
+    "outside the repo root"
+    (explainTargetIn "/src/medaka" "/src/medaka/../nowhere/x.mdk")
+
+blastTomlRow : String -> String -> String -> String -> String
+blastTomlRow name cost sources toolchain =
+  """
+[[gate]]
+name = "\{name}"
+area = "a"
+shard = "s"
+project = "p"
+tiers = ["merge"]
+cost = "\{cost}"
+kind = "shell"
+migration = "none"
+run = "test/\{name}.sh"
+oracles = []
+sources = \{sources}
+corpus = []
+toolchain = \{toolchain}
+prepare = []
+link = "production"
+"""
+
+blastExplainText : String
+blastExplainText =
+  "  FULL      blast-radius:stdlib/*\n"
+    ++ "  (registry-level policy, not per-entry data: a blast-radius path runs the\n"
+    ++ "   WHOLE suite whatever any entry's sources say — design doc §2.)\n"
+    ++ "  GATE      tooled  (sources:stdlib/*.mdk; cost medium; toolchain wasm-tools, node>=24)\n"
+    ++ "  GATE      plain  (sources:stdlib/*.mdk; cost cheap)\n"
+
+test "a blast-radius verdict lists the path's own entries, with cost, and toolchain only when declared" =
+  expectOkThen
+    (gs => expectEqual blastExplainText (explainOutput "stdlib/x.mdk" gs))
+    (parseRegistry
+      (joinNl [
+        blastTomlRow
+          "tooled"
+          "medium"
+          "[\"stdlib/*.mdk\"]"
+          "[\"wasm-tools\", \"node>=24\"]",
+        blastTomlRow "plain" "cheap" "[\"stdlib/*.mdk\"]" "[]",
+        blastTomlRow "unrelated" "cheap" "[\"compiler/*.mdk\"]" "[]",
+      ]))
+
+-- One registry row, for the selection rules below.
+selRow : String -> String -> String -> String -> String
+selRow name tiers oracles sources =
+  """
+[[gate]]
+name = "\{name}"
+area = "a"
+shard = "s"
+project = "p"
+tiers = \{tiers}
+cost = "cheap"
+kind = "exec"
+migration = "none"
+run = "test/\{name}.sh"
+oracles = \{oracles}
+sources = \{sources}
+corpus = []
+toolchain = []
+prepare = []
+link = "production"
+"""
+
+selRows : String
+selRows = joinNl [
+  selRow "types" "[\"merge\"]" "[]" "[\"compiler/types/*\"]",
+  selRow "census" "[\"merge\"]" "[]" "[\"compiler/*.mdk\"]",
+  selRow "siblings" "[\"merge\"]" "[]" "[\"compiler/types/*_test.mdk\"]",
+  selRow "slow" "[\"nightly\"]" "[]" "[\"compiler/types/*\"]",
+  selRow "probed" "[\"merge\"]" "[\"probe_main\"]" "[\"docs/a.md\"]",
+]
+
+explains : String -> String -> Expectation
+explains path want =
+  expectOkThen
+    (gs => expectEqual want (explainOutput path gs))
+    (parseRegistry selRows)
+
+test "a compiler module selects the rows over its directory; a nightly row is named, not selected" =
+  explains
+    "compiler/types/repr.mdk"
+    ("  GATE      types  (sources:compiler/types/*)\n"
+      ++ "  GATE      census  (sources:compiler/*.mdk, whole-tree)\n"
+      ++ "  NIGHTLY   slow  (sources:compiler/types/*)\n")
+
+test "a sibling test selects only the rows that name test modules" =
+  explains
+    "compiler/types/repr_test.mdk"
+    ("  INLANG    compiler/types/repr_test.mdk\n"
+      ++ "  (a test module of the compiler: `make test` runs it, and no binary links it,\n"
+      ++ "   so only a gate that names test modules or the whole tree reads it.)\n"
+      ++ "  GATE      siblings  (sources:compiler/types/*_test.mdk)\n")
+
+test "a whole-tree glob selects its gate and leaves the path unmapped" =
+  expectOkThen
+    (gs =>
+      expectTextContainsAll
+        [
+          "  UNMAPPED  compiler/newdir/x.mdk\n",
+          "  FULL      unmatched-non-prose:compiler/newdir/x.mdk\n",
+          "  GATE      census  (sources:compiler/*.mdk, whole-tree)\n",
+        ]
+        (explainOutput "compiler/newdir/x.mdk" gs))
+    (parseRegistry selRows)
+
+test "a probe's entry module names the gates that build the probe" =
+  expectOkThen
+    (gs =>
+      expectTextContainsAll
+        [
+          "  FULL      blast-radius:compiler/entries/*\n",
+          "  GATE      probed  (oracle:probe_main; cost cheap)\n"
+        ]
+        (explainOutput "compiler/entries/probe_main.mdk" gs))
+    (parseRegistry selRows)
+
+test "a gate's own script selects it, and selects a nightly gate too" =
+  explains
+    "test/slow.sh"
+    "  GATE      slow  (run:test/slow.sh)\n  TOKEN     slow  (selector field: run)\n"
+
+-- A path's gate explain verdict is mapped when some gate's own sources, corpus or run
+-- module selects it, or a blast-radius rule does.
+mappedIn : List Gate -> String -> Expectation
+mappedIn gates path =
+  expectFalse (contains "UNMAPPED" (explainOutput path gates))
+
+test "the registry maps the front end, the emitter, the Makefile, test siblings and library sources" =
+  expectOkThen
+    (gates =>
+      expectEach
+        (map
+          (path => (path, mappedIn gates path))
+          [
+            "compiler/frontend/parser.mdk",
+            "compiler/frontend/lexer.mdk",
+            "compiler/frontend/parse_cache.mdk",
+            "compiler/frontend/ast_codec.mdk",
+            "compiler/backend/llvm_emit.mdk",
+            "Makefile",
+            "compiler/frontend/parser_test.mdk",
+            "compiler/tools/gate_run_test.mdk",
+            "stdlib/net.mdk",
+            "pds/test/serve_client_main.mdk",
+            "sqlite/test/oracle_support.mdk",
+            "gzip/lib/bitio.mdk",
+          ]))
+    (andThen
+      (mapErr display (readFile (underRoot "test/gates.toml")))
+      parseRegistry)
+
+test "a path no gate names is unmapped, whole-tree gates aside" =
+  expectOkThen
+    (gates =>
+      expectTrue
+        (contains
+          "UNMAPPED  nowhere/x.mdk"
+          (explainOutput "nowhere/x.mdk" gates)))
+    (andThen
+      (mapErr display (readFile (underRoot "test/gates.toml")))
+      parseRegistry)
+
+test "lexical normalisation drops . and empty segments and pops .." =
+  expectEqual "/src/x" (normalize "/src/medaka/../x//./")
+
+test "lexical normalisation never climbs past the filesystem root" =
+  expectEqual "/" (normalize "/../..")
+
+test "a sibling directory sharing the root's text prefix is outside it" =
+  expectErrContains
+    "outside the repo root"
+    (explainRelative "/repo" "/repo-other/x.mdk")
+
+test "the repo root itself is not a path in it" =
+  expectErrContains "is the repo root itself" (explainRelative "/repo" "/repo")
+
+test "the repo root spelled with a trailing slash is the repo root itself" =
+  expectErrContains
+    "is the repo root itself"
+    (explainTargetIn "/src/medaka" "/src/medaka/")

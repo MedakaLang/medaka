@@ -681,7 +681,7 @@ costRowOfKey k (c :: cs)
    row still name a gate".  `liveKeys` is the caller's `baselineKey g.run` for
    every registry entry — this module takes the already-derived keys rather
    than the registry's `Gate` type, so it stays free of a dependency on
-   `gate_cmd.mdk`'s types.
+   `gate_registry.mdk`'s types.
 
    > orphanBaselineNames ["a", "b"] []
    []

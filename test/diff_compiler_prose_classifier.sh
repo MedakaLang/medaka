@@ -9,7 +9,7 @@
 #     changed file to answer "is this file prose?" — the answer decides
 #     `docs_only` (skip the whole build) and feeds `gateset` (which gates a
 #     changed path selects). It is the copy that actually gates CI.
-#   * `compiler/tools/gate_cmd.mdk`'s `isProsePath` is layer 1b of
+#   * `compiler/tools/gate_explain.mdk`'s `isProsePath` is layer 1b of
 #     `medaka gate explain`, and is a HAND-WRITTEN COPY of the same allowlist,
 #     kept "in the same order for the same reason" by its own comment — with
 #     nothing whatsoever checking that claim.
@@ -103,7 +103,7 @@ printf '%s\n' \
   'AGENTS.md' \
   'PLAN.md' \
   'Makefile' \
-  'compiler/tools/gate_cmd.mdk' \
+  'compiler/tools/gate_explain.mdk' \
   'stdlib/core.mdk' \
   'runtime/medaka_rt.c' \
   'sqlite/test/sql_oracle.sh' \
@@ -141,12 +141,12 @@ done < "$TMP/probes"
 
 echo
 if [ "$fail" -eq 0 ]; then
-  echo "PASS: ci.yml's detect-job allowlist and gate_cmd.mdk's isProsePath agree on all $n probes."
+  echo "PASS: ci.yml's detect-job allowlist and gate_explain.mdk's isProsePath agree on all $n probes."
   exit 0
 fi
 
 echo "::error::$fail of $n probe paths are classified DIFFERENTLY by the two copies of the"
 echo "         prose allowlist. Fix whichever is wrong: the \`case\` block between"
 echo "         PROSE-ALLOWLIST:BEGIN/END in .github/workflows/ci.yml, or \`isProsePath\`"
-echo "         in compiler/tools/gate_cmd.mdk. They must stay arm-for-arm identical."
+echo "         in compiler/tools/gate_explain.mdk. They must stay arm-for-arm identical."
 exit 1

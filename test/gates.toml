@@ -25,7 +25,7 @@
 # One of `native-wrap`, `native-rewrite`, `shell:trust-anchor`,
 # `shell:instrumentation`, `shell:external-harness`, `split-first`,
 # `inverted-polarity`, `done`; each is defined in GATE-REGISTRY-DESIGN.md §2
-# and in compiler/tools/gate_cmd.mdk's entry-schema comment. `medaka gate
+# and in compiler/tools/gate_registry.mdk's entry-schema comment. `medaka gate
 # verify` checks the value against that set.
 #
 # A `shell:*` value is an EXEMPTION — this gate is never going native — so it
@@ -258,7 +258,7 @@ link = "production"
 
 # An infra/ratchet gate that reads no oracle and builds nothing. Since S-4
 # (#2177) it reads the REGISTRY for shard membership instead of parsing
-# ci.yml's matrix, so `test/gates.toml` and `gate_cmd.mdk` are now sources of
+# ci.yml's matrix, so `test/gates.toml` and `gate_registry.mdk` are now sources of
 # its verdict — matching the two `add` lines S-4 gave preflight's arms.
 [[gate]]
 name = "diff_compiler_ci_shard_coverage"
@@ -271,14 +271,14 @@ kind = "exec"
 migration = "shell:trust-anchor"
 run = "test/diff_compiler_ci_shard_coverage.sh"
 oracles = []
-sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_source.mdk", "compiler/tools/gate_registry.mdk", "test/diff_compiler_ci_shard_coverage.sh", "test/gates.toml", ".github/workflows/ci.yml", ".github/workflows/nightly.yml", ".github/workflows/macos.yml", ".github/actions/*", "test/gate_cost_collect.sh", "test/CI-COVERAGE-*.txt"]
+sources = ["compiler/tools/gate_*.mdk", "test/diff_compiler_ci_shard_coverage.sh", "test/gates.toml", ".github/workflows/ci.yml", ".github/workflows/nightly.yml", ".github/workflows/macos.yml", ".github/actions/*", "test/gate_cost_collect.sh", "test/CI-COVERAGE-*.txt"]
 corpus = []
 toolchain = []
 prepare = []
 link = "production"
 
 # #2200: the drift check between ci.yml's `detect`-job prose allowlist and
-# `gate_cmd.mdk`'s `isProsePath`. Reads no oracle; runs ci.yml's own extracted
+# `gate_explain.mdk`'s `isProsePath`. Reads no oracle; runs ci.yml's own extracted
 # `case` block against `medaka gate explain --prose`.
 [[gate]]
 name = "diff_compiler_prose_classifier"
@@ -291,7 +291,7 @@ kind = "exec"
 migration = "shell:trust-anchor"
 run = "test/diff_compiler_prose_classifier.sh"
 oracles = []
-sources = ["compiler/tools/gate_cmd.mdk", "test/diff_compiler_prose_classifier.sh", ".github/workflows/ci.yml"]
+sources = ["compiler/tools/gate_*.mdk", "test/diff_compiler_prose_classifier.sh", ".github/workflows/ci.yml"]
 corpus = []
 toolchain = []
 prepare = []
@@ -4011,7 +4011,7 @@ kind = "exec"
 migration = "shell:trust-anchor"
 run = "test/diff_compiler_gate_registry.sh"
 oracles = []
-sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_source.mdk", "compiler/tools/gate_registry.mdk", "test/diff_compiler_gate_registry.sh", "test/gates.toml", "test/*_test.mdk", "compiler/tools/*_test.mdk", "compiler/backend/*_test.mdk", "test/*_test_support.mdk", "test/CI-COVERAGE-TOOLS.txt", "test/preflight.sh"]
+sources = ["compiler/tools/gate_*.mdk", "test/diff_compiler_gate_registry.sh", "test/gates.toml", "test/*_test.mdk", "compiler/tools/*_test.mdk", "compiler/backend/*_test.mdk", "test/*_test_support.mdk", "test/CI-COVERAGE-TOOLS.txt", "test/preflight.sh"]
 corpus = ["test/gate_registry_fixtures"]
 toolchain = []
 prepare = []
@@ -4048,7 +4048,7 @@ kind = "exec"
 migration = "shell:trust-anchor"
 run = "test/diff_compiler_tier_drift.sh"
 oracles = []
-sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_source.mdk", "compiler/tools/gate_registry.mdk", "test/diff_compiler_tier_drift.sh", "test/gates.toml", ".github/workflows/ci.yml", ".github/workflows/nightly.yml", ".github/workflows/macos.yml", ".github/actions/*"]
+sources = ["compiler/tools/gate_*.mdk", "test/diff_compiler_tier_drift.sh", "test/gates.toml", ".github/workflows/ci.yml", ".github/workflows/nightly.yml", ".github/workflows/macos.yml", ".github/actions/*"]
 corpus = []
 toolchain = []
 prepare = []
@@ -4065,7 +4065,7 @@ kind = "exec"
 migration = "shell:trust-anchor"
 run = "test/diff_compiler_ci_gen_drift.sh"
 oracles = []
-sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_source.mdk", "compiler/tools/gate_registry.mdk", "compiler/tools/gate_cost.mdk", "compiler/tools/gate_pack.mdk", "test/diff_compiler_ci_gen_drift.sh", "test/gates.toml", "test/gate_cost_baseline.json", ".github/workflows/ci.yml", "test/gate_shards/*", "test/gate_cost_ingest.sh", "test/gate_cost_collect.sh"]
+sources = ["compiler/tools/gate_*.mdk", "test/diff_compiler_ci_gen_drift.sh", "test/gates.toml", "test/gate_cost_baseline.json", ".github/workflows/ci.yml", "test/gate_shards/*", "test/gate_cost_ingest.sh", "test/gate_cost_collect.sh"]
 corpus = []
 toolchain = []
 prepare = []
@@ -4133,7 +4133,7 @@ kind = "exec"
 migration = "shell:trust-anchor"
 run = "test/diff_compiler_gate_balance.sh"
 oracles = []
-sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_source.mdk", "compiler/tools/gate_registry.mdk", "compiler/tools/gate_cost.mdk", "compiler/tools/gate_pack.mdk", "test/diff_compiler_gate_balance.sh", "test/gate_cost_baseline.json", "test/gates.toml", "test/gate_cost_ingest.sh", "test/gate_cost_collect.sh"]
+sources = ["compiler/tools/gate_*.mdk", "test/diff_compiler_gate_balance.sh", "test/gate_cost_baseline.json", "test/gates.toml", "test/gate_cost_ingest.sh", "test/gate_cost_collect.sh"]
 corpus = ["test/gate_balance_fixtures"]
 toolchain = []
 prepare = []
@@ -4167,7 +4167,7 @@ kind = "exec"
 migration = "shell:trust-anchor"
 run = "test/diff_compiler_gate_budget.sh"
 oracles = []
-sources = ["compiler/tools/gate_cmd.mdk", "compiler/tools/gate_source.mdk", "compiler/tools/gate_registry.mdk", "compiler/tools/gate_cost.mdk", "compiler/tools/gate_pack.mdk", "test/diff_compiler_gate_budget.sh", "test/gate_cost_baseline.json", "test/gates.toml", ".github/workflows/ci.yml", "test/gate_cost_ingest.sh"]
+sources = ["compiler/tools/gate_*.mdk", "test/diff_compiler_gate_budget.sh", "test/gate_cost_baseline.json", "test/gates.toml", ".github/workflows/ci.yml", "test/gate_cost_ingest.sh"]
 corpus = []
 toolchain = []
 prepare = []
@@ -4274,7 +4274,7 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_cli_help_conformance_test.mdk"
 oracles = []
-sources = ["compiler/driver/medaka_cli.mdk", "compiler/driver/cli_args.mdk", "compiler/tools/*_verb.mdk", "compiler/tools/gate_cmd.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_options.mdk", "stdlib/args.mdk", "test/cli_conformance_lib.sh", "test/cli_conformance_census.sh"]
+sources = ["compiler/driver/medaka_cli.mdk", "compiler/driver/cli_args.mdk", "compiler/tools/*_verb.mdk", "compiler/tools/gate_*.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_options.mdk", "stdlib/args.mdk", "test/cli_conformance_lib.sh", "test/cli_conformance_census.sh"]
 corpus = []
 toolchain = ["clang"]
 prepare = []
@@ -4314,7 +4314,7 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_cli_reject_floor_test.mdk"
 oracles = []
-sources = ["test/compiler_cli_test_support.mdk", "compiler/driver/medaka_cli.mdk", "compiler/driver/cli_args.mdk", "compiler/driver/staleness_guard.mdk", "compiler/tools/*_verb.mdk", "compiler/tools/gate_cmd.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_options.mdk", "stdlib/args.mdk", "test/cli_conformance_lib.sh", "test/cli_conformance_census.sh"]
+sources = ["test/compiler_cli_test_support.mdk", "compiler/driver/medaka_cli.mdk", "compiler/driver/cli_args.mdk", "compiler/driver/staleness_guard.mdk", "compiler/tools/*_verb.mdk", "compiler/tools/gate_*.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_options.mdk", "stdlib/args.mdk", "test/cli_conformance_lib.sh", "test/cli_conformance_census.sh"]
 corpus = []
 toolchain = ["clang"]
 prepare = []

@@ -1,0 +1,662 @@
+-- `medaka gate run`: runs the selected gates one after another, each with a scratch directory
+-- and a timeout, and reports what each one did.
+
+import tools.gate_answer.{
+  missingValueOverride, parseSelectors, registryPath, registryReadError, emit,
+  isEmptyStrs
+}
+import tools.gate_oracles.{staleRefusal}
+import support.path.{hostTextAt}
+import json.{
+  Json(..),
+  jArray,
+  jObject,
+  render,
+  parse as parseJson,
+  get as jsonGet,
+  asInt as jsonAsInt,
+}
+import driver.install_root.{installedRoot}
+import support.replace_file.{writeWhole}
+import fs.{makeDirAll}
+import temp.{createDirIn}
+import args.{
+  ArgSpec,
+  Args,
+  spec,
+  switch,
+  value,
+  withStrictDash,
+  parse,
+  flag,
+  flagValue,
+}
+import tools.gate_registry.{
+  Gate,
+  Selector,
+  parseRegistry,
+  selectGates,
+  joinSpace,
+}
+import tools.gate_pack.{
+  timeoutFor,
+}
+import support.util.{
+  envOr,
+  joinWith,
+  listLen,
+  parseDecChecked,
+  reverseL,
+  splitNl,
+}
+import string.{
+  contains as strContains,
+  trimAscii,
+}
+
+--
+-- `medaka gate run <selector>...` executes the selected gates and provides,
+-- once and natively, the services every individual gate script (and
+-- `test/run_gates.sh` around them) reimplements ad hoc:
+--
+--   * a PER-GATE SCRATCH DIR, handed to the gate as `TMPDIR` so its own
+--     `mktemp -d` lands inside it, and removed after the gate returns — on
+--     failure and on timeout alike.  Routed through
+--     `${MEDAKA_SCRATCH:-/var/tmp/medaka-scratch}`, never bare `/tmp`, because
+--     `/tmp` is a RAM-BACKED tmpfs here and leaked scratch there is a MEMORY
+--     leak with no guilty process (test/lib_scratch.sh).
+--   * the [G-STALE-ORACLE] REFUSAL, including its deliberate disabled-in-CI arm.
+--   * a TIMEOUT per gate — a fuse against a hang, which no gate has today.
+--   * STDERR-PRESERVING capture: stdout and stderr are captured separately and
+--     both surfaced on failure, so a stderr-only staleness warning ([B-STDERR])
+--     can never be silently dropped.
+--   * the `N ok, M failing` summary, and a machine-readable per-gate timing
+--     report (`--json` / `--report <path>`) — #2180's future input.  This slice
+--     ENFORCES NOTHING with those timings.
+--
+-- BEHAVIOR-NEUTRAL FOR EVERY EXISTING GATE.  This is a new alternate way to
+-- INVOKE a gate script; the script, its assertions, and the meaning of its exit
+-- code are untouched, and `sh test/run_gates.sh` remains authoritative.
+--
+-- ⚠️ NO OK/FAILING NORMALIZATION.  The raw exit code is reported as-is.
+-- `diff_compiler_must_fail` has INVERTED polarity ([G-MUST-FAIL]) — RED is its
+-- healthy state — and the registry carries no per-entry ok/failing semantic, so
+-- nothing here may assume exit 0 means "good".  Interpreting polarity stays with
+-- the human (or the shard) above this command, exactly as with `run_gates.sh`.
+
+-- One gate's outcome.  `spawnError` is "" unless the process could not be
+-- started at all (a missing script, a scratch directory error, an ENOENT on `env`) —
+-- which is a DIFFERENT fact from "the gate ran and exited non-zero", and the
+-- two must not be blurred into one failure count without saying which.
+-- `vacuous` is set only for a `kind = "native"` gate whose `--json` summary
+-- shows zero assertions of any kind (no doctests, no props, no `test "…"`
+-- decls matched) — an exit-code-only contract for this record
+-- cannot distinguish that from "ran and passed", so `medaka test --native
+-- --json`'s own summary is parsed to tell the two apart (#2633).
+public export data GateResult = GateResult {
+  name : String,
+  script : String,
+  shell : String,
+  exitCode : Int,
+  timedOut : Bool,
+  spawnError : String,
+  seconds : Float,
+  out : String,
+  err : String,
+  vacuous : Bool,
+}
+
+-- Everything a gate invocation needs that is the same for every gate in a run.
+data RunEnv = RunEnv {
+  root : String,
+  medaka : String,
+  emitter : String,
+  scratchRoot : String,
+  timeoutOverride : Int,
+}
+
+-- ── scratch ─────────────────────────────────────────────────────────────────
+
+-- The scratch ROOT, mirroring test/lib_scratch.sh's rule exactly: an explicit
+-- TMPDIR wins unless it is the RAM-backed `/tmp`, in which case MEDAKA_SCRATCH
+-- (default /var/tmp/medaka-scratch) takes over.
+scratchRootOf : Unit -> <IO> String
+scratchRootOf _ =
+  let t = envOr "TMPDIR" ""
+  if t /= "" && stripSlash t /= "/tmp" then
+    t
+  else
+    envOr "MEDAKA_SCRATCH" "/var/tmp/medaka-scratch"
+
+stripSlash : String -> String
+stripSlash s =
+  let n = stringLength s
+  if n > 1 && stringSlice (n - 1) n s == "/" then stringSlice 0 (n - 1) s else s
+
+makeGateScratch : String -> <IO> Result String String
+makeGateScratch root = do
+  () <- mapErr display (makeDirAll root)
+  mapErr display (createDirIn root)
+
+-- Best-effort recursive removal.  A gate writes an arbitrary TREE under its
+-- scratch dir (fixtures, oracle output, its own nested mktemp dirs), so the
+-- flat removeFile walk `medaka build` uses is not enough here.
+cleanupScratch : String -> <IO> Unit
+cleanupScratch dir =
+  bestEffort
+    "removing the gate's scratch tree after the run; a leftover temp tree is harmless"
+    (runCommand "rm" ["-rf", dir])
+
+-- ── running one gate ────────────────────────────────────────────────────────
+
+-- HONOR THE SHEBANG, do not hardcode `sh`.  Six gates under test/ and all 22
+-- sqlite oracles are `#!/usr/bin/env bash` and use bashisms; under dash all 22
+-- sqlite gates FAIL while passing perfectly when invoked directly, and "the
+-- gate ran under an interpreter it wasn't written for" is the purest form of a
+-- harness bug wearing a compiler bug's clothes (test/run_gates.sh:105-115).
+shellFor : String -> <IO> String
+shellFor script = match readFile script
+  Err _ => "sh"
+  Ok src => if strContains "bash" (firstLineOf src) then "bash" else "sh"
+
+firstLineOf : String -> String
+firstLineOf s = match splitNl s
+  [] => ""
+  l :: _ => l
+
+-- The invocation.  `runCommand` takes no environment and Medaka has no setEnv,
+-- so the environment goes through POSIX `env` — the same device
+-- emitter_call.withEmitHalf uses.  The variables mirror run_gates.sh's exports
+-- (defaults only: an explicit value in this process's environment already won,
+-- via envOr, before it got here).  `JOBS=1` because this runner is sequential
+-- (see the note on --jobs).
+--
+-- `timeout -k 5s <N>s` is GNU coreutils' (present on this box and on every CI
+-- runner — CI is 100% ubuntu-latest, [B-CI-UBUNTU-ONLY]).  It exits 124 on the
+-- SIGTERM path and 137 when the -k grace period had to escalate to SIGKILL;
+-- both are reported as a timeout, with the raw code still printed so a genuine
+-- 137 from elsewhere (an OOM kill, say) is not hidden by the label.
+gateArgs : RunEnv -> String -> Int -> List String -> List String
+gateArgs env scratch secs cmd =
+  "MEDAKA_ROOT=\{env.root}"
+    :: "MEDAKA=\{env.medaka}"
+    :: "MEDAKA_EMITTER=\{env.emitter}"
+    :: "TMPDIR=\{scratch}"
+    :: "MEDAKA_SCRATCH=\{scratch}"
+    :: "JOBS=1"
+    :: "timeout"
+    :: "-k"
+    :: "5s"
+    :: "\{intToString secs}s"
+    :: cmd
+
+-- What runs a gate, and the label its result lines carry.
+--
+-- `kind = "exec"` is a script, so the interpreter comes from its shebang
+-- (shellFor).  `kind = "native"` is a `*_test.mdk` module run by the compiler's
+-- own test runner: `medaka test --native --json` exits 0 both when every
+-- `test`/doctest/prop declaration passed AND when the module has none to run
+-- at all (or `--filter` matched nothing) — exit code alone cannot tell those
+-- two apart, so `runOneGate` also parses the `--json` summary to set
+-- `GateResult.vacuous`, and `gateOk` reads both (#2633).
+gateInvocation : RunEnv -> Gate -> String -> <IO> (String, List String)
+gateInvocation env g script =
+  if g.kind == "native" then
+    ("medaka test --native", [env.medaka, "test", "--native", "--json", script])
+  else
+    let sh = shellFor script
+    (sh, [sh, script])
+
+spawnFailure : Gate -> String -> String -> Float -> GateResult
+spawnFailure g script msg dt = GateResult {
+  name = g.name,
+  script = script,
+  shell = "sh",
+  exitCode = 127,
+  timedOut = False,
+  spawnError = msg,
+  seconds = dt,
+  out = "",
+  err = "",
+  vacuous = False,
+}
+
+-- The `passed`/`failed` counts from a `medaka test --native --json`
+-- envelope's `summary` object, or `None` when the output isn't that shape
+-- (not JSON, or missing either field) — which this treats as "can't tell",
+-- never as vacuous, so a native gate that fails before it can print a
+-- summary is reported through its exit code exactly as before, not
+-- misreported as vacuous.
+nativeSummaryCounts : String -> Option (Int, Int)
+nativeSummaryCounts out = match parseJson (trimAscii out)
+  Err _ => None
+  Ok j => summaryPassFail j
+
+summaryPassFail : Json -> Option (Int, Int)
+summaryPassFail j = do
+  summary <- jsonGet "summary" j
+  pj <- jsonGet "passed" summary
+  fj <- jsonGet "failed" summary
+  p <- jsonAsInt pj
+  f <- jsonAsInt fj
+  Some (p, f)
+
+-- A `kind = "native"` gate is vacuous when it exited 0 (so `gateInvocation`'s
+-- exit-code contract is satisfied) but its own `--json` summary shows zero
+-- assertions ran — the case `--filter`-matched-nothing and the zero-`test`-decl
+-- case both collapse into (#2633).
+nativeVacuous : Gate -> Int -> String -> Bool
+nativeVacuous g code out =
+  g.kind == "native"
+    && code == 0
+    && (match nativeSummaryCounts out
+      Some (0, 0) => True
+      _ => False)
+
+-- One timed spawn of `cmd` under the gate's scratch dir and timeout.  `seconds`
+-- counts from `t0`, the row's start, so a prepare's time is part of its row's.
+-- `timeout` exits 124, or 137 when it had to kill, and so may the command
+-- itself: only a spawn that lasted its limit timed out.
+-- `named` is what a spawn failure says could not start.
+spawnTimed : RunEnv ->
+  String ->
+  Int ->
+  Float ->
+  Gate ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <IO> GateResult
+spawnTimed env scratch secs t0 g script sh named cmd =
+  let began = monotonicSec ()
+  let res = runCommand "env" (gateArgs env scratch secs cmd)
+  let ended = monotonicSec ()
+  let dt = ended - t0
+  match res
+    Err e => spawnFailure g script "could not spawn \{named}: \{e}" dt
+    Ok (code, out, errOut) => GateResult {
+      name = g.name,
+      script = script,
+      shell = sh,
+      exitCode = code,
+      timedOut =
+        (code == 124 || code == 137) && ended - began >= intToFloat secs,
+      spawnError = "",
+      seconds = dt,
+      out = out,
+      err = errOut,
+      vacuous = False,
+    }
+
+-- The gate's `prepare` argv, run from the repository root through `sh` so the
+-- directory change does not depend on GNU `env -C`.  `None` when there is
+-- nothing to run or it exited 0; otherwise the failing gate's result, headed by
+-- the prepare's own argv (the gate script never ran), whose `spawnError` names
+-- the command and whose output is the command's.
+runPrepare : RunEnv ->
+  String ->
+  Int ->
+  Float ->
+  Gate ->
+  String ->
+  <IO> Option GateResult
+runPrepare _ _ _ _ g _
+  | isEmptyStrs g.prepare = None
+runPrepare env scratch secs t0 g script =
+  let argv = joinWith " " g.prepare
+  let named = "prepare `\{argv}`"
+  let cd = ["sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", env.root]
+  let r = spawnTimed env scratch secs t0 g script "sh" named (cd ++ g.prepare)
+  let note =
+    if r.spawnError /= "" then
+      r.spawnError
+    else if r.timedOut then
+      "\{named} timed out after \{intToString secs}s"
+    else
+      "\{named} failed (exit \{intToString r.exitCode})"
+  if r.spawnError == "" && r.exitCode == 0 then
+    None
+  else
+    Some ({ r | shell = "prepare", script = argv, spawnError = note })
+
+runOneGate : RunEnv -> Gate -> <IO> GateResult
+runOneGate env g =
+  let script = "\{env.root}/\{g.run}"
+  if not (fileExists script) then
+    spawnFailure
+      g
+      script
+      "gate script not found (registry `run` field): \{g.run}"
+      0.0
+  else
+    let (sh, cmd) = gateInvocation env g script
+    let secs = timeoutFor env.timeoutOverride g.cost
+    let t0 = monotonicSec ()
+    match makeGateScratch env.scratchRoot
+      Err e => spawnFailure g script "could not create a scratch dir: \{e}" 0.0
+      Ok scratch => match runPrepare env scratch secs t0 g script
+        Some failed =>
+          cleanupScratch scratch
+          failed
+        None =>
+          let r = spawnTimed env scratch secs t0 g script sh "the gate" cmd
+          cleanupScratch scratch
+          { r | vacuous = nativeVacuous g r.exitCode r.out }
+
+gateOk : GateResult -> Bool
+gateOk r = r.spawnError == "" && r.exitCode == 0 && not r.vacuous
+
+msOf : GateResult -> Int
+msOf r = floatToInt (r.seconds * 1000.0)
+
+resultLine : GateResult -> String
+resultLine r
+  | r.spawnError /= "" = "ERROR \{r.name}  (\{r.spawnError})\n"
+  | r.timedOut =
+    "TIMEOUT \{r.name}  (exit \{intToString r.exitCode} after \{intToString (msOf r)}ms)\n"
+  | r.vacuous =
+    "FAIL  \{r.name}  (vacuous: no doctests/props/`test \"…\"` ran, \{intToString (msOf r)}ms)\n"
+  | r.exitCode == 0 = "PASS  \{r.name}  (\{intToString (msOf r)}ms)\n"
+  | otherwise =
+    "FAIL  \{r.name}  (exit \{intToString r.exitCode}, \{intToString (msOf r)}ms)\n"
+
+-- ── the sequential loop ─────────────────────────────────────────────────────
+--
+-- ⚠️ SEQUENTIAL, and `--jobs` IS ACCEPTED BUT IGNORED.  Medaka has no
+-- concurrency primitive to build a job pool out of: `runCommand` is a single
+-- BLOCKING call and stdlib/runtime.mdk has no fork/waitpid/spawn extern (derive:
+-- `grep -n 'fork\|waitPid\|spawn' stdlib/runtime.mdk` — nothing).
+-- `run_gates.sh` gets its pool from `xargs -P`, which needs either a new extern
+-- or a generated shell script that would have to re-own the scratch, timeout and
+-- capture services this command exists to provide natively.  Rather than fake
+-- it, `--jobs` is parsed, honoured in the report as the requested value, and
+-- reported in the summary as `sequential` — see the report's Notes.
+runGatesLoop : RunEnv -> List Gate -> List GateResult -> <IO> List GateResult
+runGatesLoop _ [] acc = reverseL acc
+runGatesLoop env (g :: gs) acc =
+  let r = runOneGate env g
+  putStr (resultLine r)
+  flushStdout ()
+  runGatesLoop env gs (r :: acc)
+
+-- ── failure output ──────────────────────────────────────────────────────────
+--
+-- Print the failing gate's output.  run_gates.sh discarded it for a long time,
+-- which made a red CI shard undiagnosable (its mktemp dir dies with the runner);
+-- the fix there was to tail the log, and the bound is 200 lines because
+-- `diff_compiler_must_fail` alone prints 77 on a single drained row.
+--
+-- STDOUT AND STDERR ARE PRINTED SEPARATELY AND BOTH ARE PRINTED ([B-STDERR]):
+-- the stale-binary warning is stderr-only, and a gate that fails BECAUSE its
+-- binary is stale says so nowhere else.
+
+-- The offset just PAST the `want`-th newline — i.e. where the last
+-- `total - want` lines begin.  Sliced out of the original string rather than
+-- dropped off the head of `splitNl`'s list and rejoined: one pass over the
+-- string, no intermediate list, for a 200-line output bound.
+afterNewlines : Array Char -> Int -> Int -> Int -> Int
+afterNewlines cs i0 len want0 = go i0 want0
+  where
+    go i want
+      | i >= len = len
+      | want <= 0 = i
+      | arrayGetUnsafe i cs == '\n' = go (i + 1) (want - 1)
+      | otherwise = go (i + 1) want
+
+tailLines : Int -> String -> String
+tailLines n s =
+  let k = listLen (splitNl s)
+  if k <= n then
+    s
+  else
+    let cs = stringToChars s
+    stringSlice (afterNewlines cs 0 (arrayLength cs) (k - n)) (stringLength s) s
+
+failureDetail : GateResult -> String
+failureDetail r =
+  let hdr =
+    "\n───── \{r.name} — \{r.shell} \{r.script} (exit \{intToString r.exitCode}) ─────\n"
+  let o =
+    if trimAscii r.out == "" then
+      "  (stdout: empty)\n"
+    else
+      "  ── stdout ──\n\{tailLines 200 r.out}\n"
+  let e =
+    if trimAscii r.err == "" then
+      "  (stderr: empty)\n"
+    else
+      "  ── stderr ──\n\{tailLines 200 r.err}\n"
+  "\{hdr}\{o}\{e}"
+
+failureDetails : List GateResult -> String
+failureDetails [] = ""
+failureDetails (r :: rs)
+  | gateOk r = failureDetails rs
+  | otherwise = failureDetail r ++ failureDetails rs
+
+-- ── summary + report ────────────────────────────────────────────────────────
+
+countOk : List GateResult -> Int
+countOk [] = 0
+countOk (r :: rs) = (if gateOk r then 1 else 0) + countOk rs
+
+failingNames : List GateResult -> List String
+failingNames [] = []
+failingNames (r :: rs)
+  | gateOk r = failingNames rs
+  | otherwise = r.name :: failingNames rs
+
+resultJson : GateResult -> Json
+resultJson r = jObject [
+  ("name", JString r.name),
+  ("script", JString r.script),
+  ("shell", JString r.shell),
+  ("exit", JInt r.exitCode),
+  ("timedOut", JBool r.timedOut),
+  ("ms", JInt (msOf r)),
+  ("seconds", JFloat r.seconds),
+  ("ok", JBool (gateOk r)),
+  ("vacuous", JBool r.vacuous),
+  ("spawnError", JString r.spawnError),
+  ("stdout", JString r.out),
+  ("stderr", JString r.err),
+]
+
+{- | The machine-readable run report: per-gate timings plus the ok/failing
+   tallies.  #2180 (the CI cost ratchet) is the intended consumer; NOTHING in
+   this slice enforces a budget from it. -}
+export
+runReportJson : Int -> List GateResult -> String
+runReportJson jobs rs =
+  render
+    (jObject [
+      ("jobs", JInt jobs),
+      ("parallel", JBool False),
+      ("ok", JInt (countOk rs)),
+      ("failing", JInt (listLen rs - countOk rs)),
+      ("gates", jArray (map resultJson rs)),
+    ])
+
+-- ── the dry run ─────────────────────────────────────────────────────────────
+--
+-- The resolved INVOCATION PLAN, executing nothing.  One line per gate, in
+-- registry order, carrying exactly what `run` would do: the interpreter, the
+-- absolute script path, the fuse, and the oracles the stale check will consult.
+-- The script path is the field a parity diff against `run_gates.sh`'s own
+-- resolved gate list compares.
+dryLine : RunEnv -> Gate -> <IO> String
+dryLine env g =
+  let script = "\{env.root}/\{g.run}"
+  let (sh, _cmd) =
+    if fileExists script then gateInvocation env g script else ("sh", [])
+  let orc = if isEmptyStrs g.oracles then "-" else joinWith "," g.oracles
+  "\{g.name}\t\{sh}\t\{script}\ttimeout=\{intToString (timeoutFor env.timeoutOverride g.cost)}s\toracles=\{orc}\n"
+
+dryLines : RunEnv -> List Gate -> <IO> String
+dryLines _ [] = ""
+dryLines env (g :: gs) = dryLine env g ++ dryLines env gs
+
+-- ── the `run` subcommand ────────────────────────────────────────────────────
+
+data RunArgs = RunArgs {
+  registry : Option String,
+  selectors : List String,
+  dryRun : Bool,
+  json : Bool,
+  report : Option String,
+  timeoutSecs : Int,
+  jobs : Int,
+  noStaleCheck : Bool,
+}
+
+-- withStrictDash: see the note near the imports above.
+runArgSpec : ArgSpec
+runArgSpec =
+  withStrictDash
+    (spec "gate run" [
+      switch ["--dry-run"] "print what would run, without running it",
+      switch ["--json"] "emit the machine-readable timing report",
+      switch ["--no-stale-check"] "skip the stale-oracle refusal",
+      value ["--registry"] "PATH" "override the gate registry path",
+      value ["--report"] "PATH" "write the timing report here",
+      value ["--timeout"] "N" "per-gate timeout, in seconds",
+      value
+        ["--jobs"]
+        "N"
+        "worker count (reported only; gates run sequentially)",
+    ])
+
+runMissingValue : List (String, String)
+runMissingValue = [
+  ("--registry", "medaka gate run: --registry needs a path"),
+  ("--report", "medaka gate run: --report needs a path"),
+  ("--timeout", "medaka gate run: --timeout needs a number of seconds"),
+  ("--jobs", "medaka gate run: --jobs needs a number"),
+]
+
+-- `--timeout`/`--jobs` stay plain `value` flags (not `args.mdk`'s `intValue`)
+-- so the pre-existing bespoke invalid-integer wording survives untouched —
+-- `intValue`'s own sentence ("expected an integer, got 'x'") is not one of
+-- this slice's six C2 sites and is not licensed to normalize.
+runTimeout : Args -> Result String Int
+runTimeout a = match flagValue "--timeout" a
+  None => Ok 0
+  Some v => match parseDecChecked v
+    None =>
+      Err
+        "medaka gate run: --timeout needs a whole number of seconds, got '\{v}'"
+    Some n => Ok n
+
+runJobs : Args -> Result String Int
+runJobs a = match flagValue "--jobs" a
+  None => Ok 1
+  Some v => match parseDecChecked v
+    None => Err "medaka gate run: --jobs needs a whole number, got '\{v}'"
+    Some n => Ok n
+
+parseRunArgs : List String -> Result String RunArgs
+parseRunArgs argv = match parse runArgSpec argv
+  Err m => Err (missingValueOverride runArgSpec runMissingValue m)
+  Ok a => do
+    timeoutSecs <- runTimeout a
+    map
+      (jobs => RunArgs {
+        registry = flagValue "--registry" a,
+        selectors = a.positionals,
+        dryRun = flag "--dry-run" a,
+        json = flag "--json" a,
+        report = flagValue "--report" a,
+        timeoutSecs = timeoutSecs,
+        jobs = jobs,
+        noStaleCheck = flag "--no-stale-check" a,
+      })
+      (runJobs a)
+
+-- The selection half, shared with `list`: read the registry, apply the
+-- selectors, and treat a zero-gate selection as a HARD ERROR.  A mistyped
+-- pattern that silently selects nothing is how a shard certifies coverage of a
+-- gate that never ran (test/run_gates.sh:181).
+selectFor : String ->
+  List String ->
+  List Selector ->
+  String ->
+  Result String (List Gate)
+selectFor path tokens sels src = match parseRegistry src
+  Err m => Err "medaka gate run: \{m}"
+  Ok gates => match selectGates sels gates
+    [] =>
+      if isEmptyStrs tokens then
+        Err "medaka gate run: \{path} contains no gates"
+      else
+        Err "medaka gate run: no gates match: \{joinSpace tokens}"
+    sel => Ok sel
+
+runEnvFor : RunArgs -> <IO> RunEnv
+runEnvFor a =
+  let root = installedRoot ()
+  RunEnv {
+    root = root,
+    medaka = envOr "MEDAKA" "\{root}/medaka",
+    emitter = envOr "MEDAKA_EMITTER" "\{root}/medaka_emitter",
+    scratchRoot = scratchRootOf (),
+    timeoutOverride = a.timeoutSecs,
+  }
+
+-- Write the timing report, if one was asked for.  A failed write is LOUD: a
+-- silently-absent report is exactly the shape of hole this registry exists to
+-- close.
+writeReport : Option String -> String -> <IO> Bool
+writeReport None _ = True
+writeReport (Some p) body = match writeWhole p body
+  Err m =>
+    ePutStrLn
+      "medaka gate run: could not write --report \{p}: \{hostTextAt p m}"
+    False
+  Ok _ => True
+
+summaryLine : Int -> List GateResult -> String
+summaryLine jobs rs =
+  let ok = countOk rs
+  let bad = listLen rs - ok
+  "\n=== gate run: \{intToString ok} ok, \{intToString bad} failing (\{intToString (listLen rs)} gates, --jobs \{intToString jobs} requested, run SEQUENTIALLY) ===\n"
+
+-- Everything after the gates have run: details, summary, report, exit code.
+finishRun : RunArgs -> List GateResult -> <IO> Unit
+finishRun a rs =
+  let wrote = writeReport a.report (runReportJson a.jobs rs ++ "\n")
+  let _ = if a.json then putStr (runReportJson a.jobs rs ++ "\n")
+  let _ = if a.json then () else putStr (failureDetails rs)
+  let _ = if a.json then () else putStr (summaryLine a.jobs rs)
+  let bad = failingNames rs
+  let _ =
+    if a.json || isEmptyStrs bad then
+      ()
+    else
+      putStr "FAILING: \{joinSpace bad}\n"
+  if isEmptyStrs bad && wrote then exit 0 else exit 1
+
+runSelected : RunArgs -> List Gate -> <IO> Unit
+runSelected a gs =
+  let env = runEnvFor a
+  if a.dryRun then
+    putStr (dryLines env gs)
+  else match staleRefusal a.noStaleCheck env.root gs
+    Some banner =>
+      ePutStr banner
+      exit 1
+    None => finishRun a (runGatesLoop env gs [])
+
+export
+runRunCmdBody : List String -> <IO> Unit
+runRunCmdBody argv = match parseRunArgs argv
+  Err m => emit (Err m)
+  Ok a => match parseSelectors a.selectors []
+    Err m => emit (Err "medaka gate run: \{m}")
+    Ok sels =>
+      let path = registryPath a.registry
+      match readFile path
+        Err m => emit (Err (registryReadError "run" m))
+        Ok src => match selectFor path a.selectors sels src
+          Err m => emit (Err m)
+          Ok gs => runSelected a gs

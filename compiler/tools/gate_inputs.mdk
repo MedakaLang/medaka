@@ -1,0 +1,166 @@
+-- What a gate can be seen to read, compared with the `sources` and `corpus` of its row.
+
+import tools.gate_answer.{isEmptyStrs, nonBlank}
+import tools.gate_grading.{relToRoot}
+import tools.gate_explain.{
+  blastRadiusPrefixes, blastHit, sourceClaims, explainPathHits, pathHit,
+  hitReasons, isMappedBy, anyEqStr
+}
+import tools.gate_reach.{isScopingPath}
+import support.path.{dirOf, joinPath}
+import driver.loader.{
+  entrySearchRoots,
+  moduleFileOf,
+}
+import io.{runCommandOk}
+import tools.gate_registry.{
+  Gate,
+}
+import tools.gate_source.{
+  importedModules, nativeRootMarkers, rootedPaths, shellRootMarkers,
+  stripComments
+}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert}
+import support.util.{
+  endsWith,
+  filterList,
+  joinNl,
+  joinWith,
+  sortUniqS,
+  splitNl,
+  startsWith,
+}
+import string.{
+  contains as strContains,
+  trimAscii,
+}
+
+export
+gitLsFiles : String -> List String -> <IO> Result String (List String)
+gitLsFiles root args =
+  match runCommandOk "git" (["-C", root, "ls-files"] ++ args)
+    Err e => Err "git ls-files failed: \{e}"
+    Ok (out, _) => Ok (filterList nonBlank (splitNl out))
+
+--
+-- A row's `sources` and `corpus` are written by hand, and a file its gate reads
+-- that they leave out is a change no pull request runs the gate for.  Four kinds
+-- of input can be read off the tree with no exceptions to keep, so each is
+-- compared with the row:
+--
+--   * a file the `run` file opens by a path from the tree's root (`rootedPaths`).
+--     A path written any other way may be help text, a row of test data or a
+--     path in a scratch tree, so it says nothing;
+--   * a module of the tree a native gate imports;
+--   * the two readers of a manifest, for a native gate that names one;
+--   * the modules the gate's probes are built from.  Those are some two hundred
+--     modules for most probes, and a row names the stage its gate is about, so
+--     what is asked is that it names at least one.
+--
+-- A directory is not compared: test/preflight.sh finds the gates that read a
+-- changed fixture directory from their text.  A path that runs the whole suite
+-- anyway needs no entry: one the policy names (`blastRadiusPrefixes`,
+-- `isScopingPath`), and a shell script no row names, which fails open to every
+-- gate as a change to a shared part of the harness must.  Naming such a script in
+-- one row would narrow that to the row.
+
+manifestReaders : List String
+manifestReaders =
+  ["compiler/driver/loader.mdk", "compiler/driver/package_graph.mdk"]
+
+gateInputs : String -> Gate -> <IO> List String
+gateInputs root g = match readFile (joinPath root g.run)
+  Err _ => []
+  Ok src =>
+    if g.kind == "native" then
+      nativeInputs root g src
+    else
+      let live =
+        filterList (l => not (startsWith "#" (trimAscii l))) (splitNl src)
+      rootedPaths shellRootMarkers (joinNl live)
+
+nativeInputs : String -> Gate -> String -> <IO> List String
+nativeInputs root g src =
+  let ls = stripComments src
+  let text = joinNl ls
+  let roots = entrySearchRoots (dirOf (joinPath root g.run))
+  let readers = if strContains "medaka.toml" text then manifestReaders else []
+  rootedPaths nativeRootMarkers text
+    ++ readers
+    ++ followedPaths root roots (importedModules ls)
+
+followedPaths : String -> List String -> List String -> <IO> List String
+followedPaths root roots ms =
+  filterMap (m => map (relToRoot root) (moduleFileOf [] roots m)) ms
+
+-- The files of the tree among `paths`: not a directory, not a build output.
+treeFiles : String -> List String -> <IO> Result String (OrdMap Unit)
+treeFiles _ [] = Ok omEmpty
+treeFiles root paths =
+  map
+    (files => omFromNames files omEmpty)
+    (gitLsFiles root (["-c", "-o", "--exclude-standard", "--"] ++ paths))
+
+{- | One line for each file a gate reads that its row does not name. -}
+export
+unnamedInputViolations : String -> List Gate -> <IO> List String
+unnamedInputViolations root gates =
+  let inputs = map (g => (g, sortUniqS (gateInputs root g))) gates
+  match treeFiles root (sortUniqS (flatMap snd inputs))
+    Err e => [e]
+    Ok files => flatMap ((g, ps) => unnamedInputs files gates g ps) inputs
+
+unnamedInputs : OrdMap Unit -> List Gate -> Gate -> List String -> List String
+unnamedInputs files gates g ps =
+  map
+    (p =>
+      "\{g.name}: reads \{p}, which no `sources` or `corpus` entry of its row names")
+    (filterList (p => omHasKey p files && isUnnamed gates g p) ps)
+
+isUnnamed : List Gate -> Gate -> String -> Bool
+isUnnamed gates g p =
+  not (runsWholeSuite p)
+    && isEmptyStrs (hitReasons (pathHit p g))
+    && not (endsWith ".sh" p && not (isMappedBy (explainPathHits p gates)))
+
+runsWholeSuite : String -> Bool
+runsWholeSuite p = isSome (blastHit blastRadiusPrefixes p) || isScopingPath p
+
+{- | One line for each gate of the pull request tier whose row names no module its
+   probes are built from: no compiler change selects such a gate. -}
+export
+unnamedProbeViolations : String -> List Gate -> <IO> List String
+unnamedProbeViolations root gates =
+  flatMap (unnamedProbe root) (filterList isProbeGate gates)
+
+isProbeGate : Gate -> Bool
+isProbeGate g = anyEqStr "merge" g.tiers && not (isEmptyStrs g.oracles)
+
+unnamedProbe : String -> Gate -> <IO> List String
+unnamedProbe root g =
+  let entries = map (o => "compiler/entries/\{o}.mdk") g.oracles
+  if namesProbeModule root g entries then
+    []
+  else
+    [
+      "\{g.name}: reads the probes \{joinWith ", " g.oracles}, and no `sources` entry names a module they are built from",
+    ]
+
+-- Does the row name a module reached by imports from `entries`?
+namesProbeModule : String -> Gate -> List String -> <IO> Bool
+namesProbeModule root g entries = go omEmpty entries
+  where
+    go _ [] = False
+    go seen (p :: ps)
+      | omHasKey p seen = go seen ps
+      | not (runsWholeSuite p) && any (sourceClaims p) g.sources = True
+      | otherwise = go (omInsert p () seen) (probeImports root p ++ ps)
+
+probeImports : String -> String -> <IO> List String
+probeImports root p = match readFile (joinPath root p)
+  Err _ => []
+  Ok src =>
+    followedPaths
+      root
+      [joinPath root "compiler"]
+      (importedModules (stripComments src))

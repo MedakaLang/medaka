@@ -42,7 +42,7 @@ import regex.{compileOrPanic, isFullMatch, escape}
 -- (#2600): where the check ends up, or the named prerequisite that has to be
 -- discharged before a destination can be picked.  It is a required string on
 -- every entry, one of the values below (checked by `migrationClassOk` in
--- `compiler/tools/gate_cmd.mdk`):
+-- `compiler/tools/gate_verify.mdk`):
 --
 --   native-wrap            a native gate module invokes the existing script and
 --                          asserts on it; the script's LOGIC survives verbatim.

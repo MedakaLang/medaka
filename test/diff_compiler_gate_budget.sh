@@ -2,7 +2,7 @@
 # shell-because: trust-anchor — circular: checks the machinery a native gate would run inside
 # diff_compiler_gate_budget.sh — #2180's governor (S-5, epic #2182).
 #
-# Wraps `medaka gate budget` (compiler/tools/gate_cmd.mdk), which reds when:
+# Wraps `medaka gate budget` (compiler/tools/gate_balance.mdk), which reds when:
 #
 #   (a) a schedulable gate has no cost baseline entry (`balUncosted`'s
 #       condition — every registry entry MUST declare `cost`, since it is a
@@ -49,7 +49,7 @@
 # ── Fixture self-test (FR-4, review finding S2-2 against S-5) ────────────────
 #
 # S-5's own header formerly argued a second harness would have to track
-# `gate_cmd.mdk`'s schema forever, and demonstrated all three clauses plus the
+# `gate_registry.mdk`'s schema forever, and demonstrated all three clauses plus the
 # override mechanism by hand, against scratch-mutated registry/baseline
 # copies, recorded in its own report. Nothing preserved those demonstrations
 # as a regression: a change to the budget logic that silently broke one of

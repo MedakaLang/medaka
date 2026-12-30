@@ -115,7 +115,17 @@ set of entries (#4141).
 | `test_pins.mdk` | The typed known-red ledger schema and parser | `medaka-test-pins.toml` |
 | `test_pins_io.mdk` | The filesystem context for that ledger | project pin lookup |
 | `test_pins_report.mdk` | Verdict grading of raw runner outcomes against the ledger | pin verdicts |
-| `gate_cmd.mdk` | `medaka gate`: list, run, verify and the other registry commands | gate verbs |
+| `gate_cmd.mdk` | `medaka gate`: its help text, `list`, and the choice of the subcommand | `runGateCmd` |
+| `gate_answer.mdk` | What every `medaka gate` subcommand shares: the registry's path, the wording of a bad argument, the one exit | `emit` |
+| `gate_run.mdk` | `gate run`: each gate in a scratch directory under a timeout, and the report | run loop |
+| `gate_oracles.mdk` | The oracle binaries gates read, and the refusal of a stale one | `staleRefusal` |
+| `gate_verify.mdk` | `gate verify`: the registry against the tree, class by class | violation classes |
+| `gate_grading.mdk` | Whether a native gate reads the exit code of every process it starts, judged from its text | `gradeViolations` |
+| `gate_inputs.mdk` | What a gate can be seen to read, compared with its row's `sources` and `corpus` | input clause |
+| `gate_explain.mdk` | `gate explain`: the rows a changed path selects | path matching |
+| `gate_reach.mdk` | `gate reach`: the projects whose gates a set of changed paths calls for | project closure |
+| `gate_ci.mdk` | `gate ci`: ci.yml's generated regions | matrix splice |
+| `gate_balance.mdk` | `gate balance` and `gate budget`: argv and files around `gate_pack` | shard placement |
 | `gate_registry.mdk` | The `test/gates.toml` schema, reader, selector language and renderers | registry reader |
 | `gate_cost.mdk` | The reader for `test/gate_cost_baseline.json` | cost baseline |
 | `gate_pack.mdk` | The gate scheduler: bin packing and the budget governor | `balance`, `budget` |

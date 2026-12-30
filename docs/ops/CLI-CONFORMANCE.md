@@ -611,7 +611,7 @@ build                --release              NOT-PARSED     error: medaka build t
 > reads as PARSED here, because from outside the process it is. That residue is closed by a
 > source-side derivation in S-4, not here. Today exactly one such flag exists and it is
 > **honest** — `gate run --jobs` is documented as `ACCEPTED BUT IGNORED — this runner is
-> sequential` in its own help (`compiler/tools/gate_cmd.mdk:591`) and echoes the requested
+> sequential` in its own help (`compiler/tools/gate_cmd.mdk`) and echoes the requested
 > value back in its summary line. That is documented dead surface, which E6 permits.
 
 ### 5f. Dead / silent surface

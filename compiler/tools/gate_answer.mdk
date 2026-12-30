@@ -1,0 +1,87 @@
+-- What every `medaka gate` verb shares: how it finds the registry, how it words a bad argument,
+-- and the one place it prints its answer and exits.
+
+import support.path.{hostText, joinPath}
+import driver.install_root.{installedRoot}
+import args.{
+  ArgSpec,
+  missingValueMessage,
+}
+import tools.gate_registry.{
+  Selector,
+  parseSelector,
+}
+import string.{
+  trimAscii,
+}
+
+-- S-3 (#2355): every subcommand's argv walk and its C2 unrecognized-flag
+-- sentence now come from `stdlib/args.mdk` — `unknownFlagMessage` is the
+-- ONE writer of that sentence tree-wide.  `args.mdk`'s own missing-value
+-- wording ("<flag> requires a value") is uniform and NOT what this file has
+-- always said; `missingValueOverride` below rewrites it back to the
+-- pre-existing bespoke text verbatim, per verb, deliberately not normalized
+-- this slice.
+export
+missingValueOverride : ArgSpec -> List (String, String) -> String -> String
+missingValueOverride sp xs0 msg = go xs0
+  where
+    go [] = msg
+    go ((flg, custom) :: rest) =
+      if msg == missingValueMessage sp flg then custom else go rest
+
+export
+parseSelectors : List String -> List Selector -> Result String (List Selector)
+parseSelectors [] acc = Ok (reverseSels acc [])
+parseSelectors (t :: ts) acc = match parseSelector t
+  Err m => Err m
+  Ok s => parseSelectors ts (s :: acc)
+
+reverseSels : List Selector -> List Selector -> List Selector
+reverseSels [] acc = acc
+reverseSels (s :: ss) acc = reverseSels ss (s :: acc)
+
+-- `<MEDAKA_ROOT>/test/gates.toml` unless --registry overrides it.  MEDAKA_ROOT
+-- resolves exe-relative like every other asset (install_root.installedRoot),
+-- so a relocated binary finds its own tree, not the cwd.
+export
+registryPath : Option String -> <IO> String
+registryPath (Some p) = p
+registryPath None =
+  let root = installedRoot ()
+  joinPath (joinPath root "test") "gates.toml"
+
+-- The message for a registry that could not be read, shared by every verb.
+export
+registryReadError : String -> String -> String
+registryReadError verb m =
+  "medaka gate \{verb}: cannot read registry: \{hostText m}"
+
+-- Every way `list` can end, as one value: the text to print, or the message to
+-- die with.  Keeping this a `Result` rather than sprinkling `exit 1` gives the
+-- command a SINGLE exit site (`emit`), so no error path can grow a
+-- print-without-exit or an exit-without-print.
+-- The command's only exit site.
+export
+emit : Result String String -> <IO> Unit
+emit (Err msg) =
+  ePutStrLn msg
+  exit 1
+emit (Ok out) = putStr out
+
+export
+isEmptyStrs : List String -> Bool
+isEmptyStrs [] = True
+isEmptyStrs _ = False
+
+export
+indentedNames : List String -> List String
+indentedNames [] = []
+indentedNames (o :: os) = "  \{o}" :: indentedNames os
+
+-- The rebuild commands for the stale names, `mc` being the names the multicall
+-- oracle serves: they share one binary, so one multicall rebuild refreshes all
+-- of them, and every other name is rebuilt alone.
+export
+nonBlank : String -> Bool
+nonBlank s = trimAscii s /= ""
