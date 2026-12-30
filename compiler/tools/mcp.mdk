@@ -64,7 +64,8 @@ import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, flushStores, newSession}
 import tools.mcp_dispatch.{
-  explainDescription, explainReply, explainSchema, isTokenOnLine, saysWhere
+  errorAtLine, explainDescription, explainReply, explainSchema, isTokenOnLine,
+  refusedLines, saysWhere
 }
 import tools.change_check.{Toolchain(..), declaresMain}
 import tools.agent_rename.{wordMentions}
@@ -1700,14 +1701,21 @@ typeAtMissNote src line col = match lineTextAt src line
     " col ",
     intToString col,
   ]
-  Some _ => stringConcat [
-    "no symbol at line ",
-    intToString (line + 1),
-    " col ",
-    intToString col,
-    " — identifiers on this line: ",
-    describeIdentifiers (identifiersOnLine src line),
-  ]
+  Some _ =>
+    let names = identifiersOnLine src line
+    -- A name at the column is a place the analysis gave no type: it did not
+    -- reach it, or the name is no value.
+    let lead = match find ((_, at) => at == col) names
+      Some (name, _) => "no type is recorded for `\{name}` at line "
+      None => "no symbol at line "
+    stringConcat [
+      lead,
+      intToString (line + 1),
+      " col ",
+      intToString col,
+      " — identifiers on this line: ",
+      describeIdentifiers names,
+    ]
 
 -- `symbol` matched more than one identifier on `line` — report EACH
 -- resolved type rather than silently picking the first (#849's "or all
@@ -1766,13 +1774,19 @@ runExplainTool runtimeSrc coreSrc stdlibDir args =
       let (errors, refusals) = match explained
         Ok (_, doc) => (countIn "errorCount" doc, countIn "targetRefusals" doc)
         Err _ => (0, 0)
+      -- What is known of the errors: the declarations asked about that have one
+      -- of their own, and the first errors of the file.
+      let (ownErrors, firstErrors) = match explained
+        Ok (_, doc) =>
+          (placeNotes doc, map errorAtLine (itemsIn "firstErrors" doc))
+        Err _ => ([], [])
       match (found, dispatch)
         -- The type is read from an analysis that goes on past an error, so it is
         -- given for a file `medaka check` refuses: the answer says so.
         (TypeIs ty, None) if errors > 0 =>
           let note =
             "Note: the program has \{if errors == 1 then "1 error" else "\{intToString errors} errors"}, so `medaka check` refuses it, and a type given here is not one of a program that checks: an error can change a type anywhere. medaka_check lists the errors."
-          succeeded (PlainText "\{ty}\n\{note}")
+          succeeded (PlainText (joinWith "\n" (ty :: note :: ownErrors)))
         (TypeIs ty, None) if refusals > 0 =>
           let note =
             "Note: the project's target profile refuses this program, so `medaka check` exits 1 on it with \{if refusals == 1 then "1 error" else "\{intToString refusals} errors"} that medaka_check lists. The type is as the check decided it."
@@ -1786,15 +1800,60 @@ runExplainTool runtimeSrc coreSrc stdlibDir args =
         (NoNameThere _, Some (text, doc)) =>
           succeeded (Worded text (jObject [("dispatch", doc)]))
         (NoNameThere why, None) if errors > 0 =>
-          succeeded
-            (PlainText
-              "\{why}\nNote: the program has \{if errors == 1 then "1 error" else "\{intToString errors} errors"}, which medaka_check lists.")
+          let count =
+            if errors == 1 then "1 error" else "\{intToString errors} errors"
+          let note = match firstErrors
+            [] => "Note: the program has \{count}, which medaka_check lists."
+            _ =>
+              "Note: the program has \{count}, which medaka_check lists. A name has no type where an error stopped the analysis. The first:"
+          succeeded (PlainText (joinWith "\n" (why :: note :: firstErrors)))
         (NoNameThere why, None) if refusals > 0 =>
           succeeded
             (PlainText
               "\{why}\nNote: the project's target profile refuses this program, as medaka_check says.")
         (NoNameThere why, None) => succeeded (PlainText why)
         (TypeRefused reply, _) => reply
+
+-- The error a dispatch answer reports over the place asked about, as the line
+-- its text has for it.
+errorHereLine : Json -> String
+errorHereLine d = match get "message" d
+  Some (JString message) => "error here: \{message}"
+  _ => "error here"
+
+-- What a dispatch answer knows of the errors at its one place: the error over
+-- it, and the declarations asked about that have an error of their own.
+notesOf : Json -> List String
+notesOf doc =
+  let listed key = option [] toList (andThen (get key doc) asArray)
+  map errorHereLine (listed "diagnostics")
+    ++ flatMap refusedLines (listed "refusedDeclarations")
+
+-- The same of an answer about a name: its one place, or, of a name that is on
+-- the line more than once, each place's own under the columns it holds for.
+placeNotes : Json -> List String
+placeNotes doc = match option [] toList (andThen (get "matches" doc) asArray)
+  [] => notesOf doc
+  places =>
+    let noted =
+      filterMap
+        (place => match (andThen (get "col" place) asInt, get "result" place)
+          (Some col, Some result) => match notesOf result
+            [] => None
+            notes => Some (joinWith "\n" notes, col)
+          _ => None)
+        places
+    flatMap
+      ((cols, notes) =>
+        ["At col \{joinWith ", " (map intToString cols)}:", notes])
+      (sortOn fst (sameNotes (sortOn fst noted)))
+
+-- The columns of each run of places with the same notes.
+sameNotes : List (String, Int) -> List (List Int, String)
+sameNotes [] = []
+sameNotes ((notes, col) :: rest) = match sameNotes rest
+  (cols, same) :: more if same == notes => (col :: cols, same) :: more
+  others => ([col], notes) :: others
 
 -- What the type lookup found at a place.  [NoNameThere] says what names the line
 -- has: an operator or a literal is such a place, and may have a dispatch all the same.
@@ -1811,6 +1870,19 @@ countIn key doc =
     (orElse
       (counted doc)
       (head (filterMap (place => andThen (get "result" place) counted) places)))
+
+-- The list a dispatch answer gives under [key], of the one place it is about
+-- or of the first of several.
+itemsIn : String -> Json -> List Json
+itemsIn key doc =
+  let listed d = andThen (get key d) asArray
+  let places = option [] toList (andThen (get "matches" doc) asArray)
+  option
+    []
+    toList
+    (orElse
+      (listed doc)
+      (head (filterMap (place => andThen (get "result" place) listed) places)))
 
 saysDispatch : Json -> Bool
 saysDispatch doc =

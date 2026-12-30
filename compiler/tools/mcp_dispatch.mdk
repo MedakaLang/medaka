@@ -5,10 +5,14 @@ import driver.diagnostics.{
   CheckDrive(..), CheckFiles(..), CheckJson(..), Diag(..), cjFileEntry,
   checkJsonFileParts, diagIsError, eachPlace, sourceCheckFiles
 }
-import frontend.ast.{ImplSource(..), Loc(..)}
+import frontend.ast.{Decl(..), ImplSource(..), Loc(..), bareDecl}
 import frontend.lexer.{tokenizeWithOffsetPairs}
-import json.{Json(..), asInt, get, jArray, jObject}
-import list.{last, lookup, partition, sort, sortOn, take, unique, zipWith}
+import frontend.parser.{
+  DeclPos, declPosEndLine, declPosLine, parseWithPositionsOpt, positionsDecls
+}
+import json.{Json(..), asArray, asInt, get, jArray, jObject, parse}
+import map as Map
+import list.{last, lookup, partition, sort, sortOn, take, unique, zip, zipWith}
 import path.{stem}
 import string.{join, startsWith, stripPrefix, trim}
 import support.path.{hostTextAt}
@@ -186,9 +190,13 @@ data Checked = Checked {
   ckObserved : Observation,
   -- the file by the id of each module the check read
   ckFiles : List (String, String),
-  -- the errors of the file asked about, with its text
+  -- the errors of the file asked about, with its text and its declarations
   ckErrors : List Diag,
   ckText : String,
+  ckDeclared : List Declared,
+  -- the errors of other files, each with its file, and those of a file that
+  -- does not parse, as an answer carries them
+  ckOther : List Json,
   -- the refusals of the project's target profile, of a program with no error
   ckRefused : Int,
 }
@@ -202,16 +210,23 @@ check runtimeSrc coreSrc stdlibDir file =
     checkJsonFileParts files False runtimeSrc coreSrc file stdlibDir
   -- The entry is the last module of a graph and the last file of its diagnostics.
   let entry = map fst (andThen drive (d => last d.cdMods))
-  let (text, errors, elsewhere) = match found
-    CjRendered _ => ("", [], 0)
-    CjParts _ triples =>
+  -- The parts name the entry by the key they carry.  A load that fails
+  -- reports the file at fault alone, which can be one the entry imports.
+  let (text, errors, others) = match found
+    CjRendered rendered => ("", [], renderedErrors file rendered)
+    CjParts key triples =>
       let errorsOf = (_, _, diags) => filter diagIsError diags
-      let all = length (flatMap errorsOf triples)
-      match last triples
-        Some (triple@(_, src, _)) =>
-          let own = errorsOf triple
-          (src, own, all - length own)
-        None => ("", [], 0)
+      let (own, rest) = partition ((path, _, _) => path == key) triples
+      (
+        join "" (map ((_, src, _) => src) (take 1 own)),
+        flatMap errorsOf own,
+        flatMap
+          ((path, _, diags) =>
+            map
+              (errorRow (Some path))
+              (flatMap eachPlace (filter diagIsError diags)))
+          rest,
+      )
   -- `medaka check` judges a program with no error by its target, and so does this.
   let refused = match drive
     Some judged if not rejected =>
@@ -220,7 +235,7 @@ check runtimeSrc coreSrc stdlibDir file =
   Checked {
     ckObserved = Observation {
       obSites = andThen entry (sitesOf !record),
-      obErrors = if rejected then max 1 (length errors + elsewhere) else 0,
+      obErrors = if rejected then max 1 (length errors + length others) else 0,
     },
     ckFiles =
       ("core", "\{stdlibDir}/core.mdk")
@@ -228,6 +243,8 @@ check runtimeSrc coreSrc stdlibDir file =
           ++ option [] (d => d.cdPaths) drive,
     ckErrors = errors,
     ckText = text,
+    ckDeclared = if isEmpty errors then [] else declarationsOf text,
+    ckOther = others,
     ckRefused = refused,
   }
 
@@ -518,10 +535,97 @@ errorNote checked =
     (
       ["Note: \{reason}."],
       [
-        ("errorCount", JInt checked.ckObserved.obErrors),
-        ("withheldBecause", JString reason),
-      ],
+          ("errorCount", JInt checked.ckObserved.obErrors),
+          ("withheldBecause", JString reason),
+        ]
+        ++ listField
+          "firstErrors"
+          (take
+            firstErrorsShown
+            (map errorAt (placedErrors checked) ++ checked.ckOther)),
     )
+
+-- The errors of a file that an answer about one place of it carries.
+firstErrorsShown : Int
+firstErrorsShown = 3
+
+-- The errors of the file asked about, one for each place of a mistake.
+placedErrors : Checked -> List Diag
+placedErrors checked = flatMap eachPlace checked.ckErrors
+
+-- An error of the file asked about as an answer carries it: where it is,
+-- from 1 and from 0 as the check prints it, and the start of what it says.
+errorAt : Diag -> Json
+errorAt = errorRow None
+
+-- An error as an answer carries it, with its file where that is not the one
+-- asked about.
+errorRow : Option String -> Diag -> Json
+errorRow file (Diag _ _ message loc _ _ _) =
+  jObject
+    (option [] (path => [("file", JString path)]) file
+      ++ (match loc
+        Some (Loc _ line col _ _) => [("line", JInt line), ("col", JInt col)]
+        None => [])
+      ++ [("message", JString (shortMessage message))])
+
+shortMessage : String -> String
+shortMessage message =
+  if stringLength message > longestMessage then
+    "\{stringSlice 0 longestMessage message}..."
+  else
+    message
+
+-- The errors of a check that is reported whole, as a file that does not
+-- parse is: each as an answer carries it, with its file where that is not
+-- [asked].
+renderedErrors : String -> String -> List Json
+renderedErrors asked rendered = match parse rendered
+  Err _ => []
+  Ok doc =>
+    let listed key j = option [] toList (andThen (get key j) asArray)
+    flatMap
+      (entry =>
+        let file = match get "file" entry
+          Some (JString path) if path /= asked => Some path
+          _ => None
+        filterMap (renderedRow file) (listed "diagnostics" entry))
+      (listed "files" doc)
+
+renderedRow : Option String -> Json -> Option Json
+renderedRow file d = match (get "severity" d, get "message" d)
+  (Some (JInt 1), Some (JString message)) =>
+    let start = andThen (get "range" d) (get "start")
+    let number key = andThen (andThen start (get key)) asInt
+    Some
+      (jObject
+        (option [] (path => [("file", JString path)]) file
+          ++ (match (number "line", number "character")
+            (Some line, Some col) =>
+              [("line", JInt (line + 1)), ("col", JInt col)]
+            _ => [])
+          ++ [("message", JString (shortMessage message))]))
+  _ => None
+
+-- The most of an error's message an answer about a place carries: medaka_check
+-- has the whole of it.
+longestMessage : Int
+longestMessage = 200
+
+-- An error of an answer as a line of text, indented under what it belongs to.
+export
+errorAtLine : Json -> String
+errorAtLine row =
+  let number key = andThen (get key row) asInt
+  let message = match get "message" row
+    Some (JString text) => text
+    _ => "?"
+  let file = match get "file" row
+    Some (JString path) => "\{path}:"
+    _ => ""
+  match (number "line", number "col")
+    (Some line, Some col) => "  \{file}\{line}:\{col}: \{message}"
+    _ => "  \{file} \{message}"
 
 -- What a program the target profile refuses adds to any answer.  Its types and
 -- dispatches are those of a program with no error, so nothing is held back, and
@@ -549,9 +653,10 @@ errorPart checked place =
     refusalNote checked
   else
     let (note, fields) = errorNote checked
-    let over = filter (errorCovers place) (flatMap eachPlace checked.ckErrors)
+    let over = filter (errorCovers place) (placedErrors checked)
+    let refused = refusedDeclarations checked place
     (
-      note ++ map errorLine over,
+      note ++ map errorLine over ++ flatMap refusedLines refused,
       fields
         ++ (match over
           [] => []
@@ -559,8 +664,131 @@ errorPart checked place =
             option
               []
               (diags => [("diagnostics", diags)])
-              (get "diagnostics" (cjFileEntry "" checked.ckText over))),
+              (get "diagnostics" (cjFileEntry "" checked.ckText over)))
+        ++ listField "refusedDeclarations" refused,
     )
+
+-- A top-level declaration: its name where it binds one, the first and last
+-- line of each of its parts, in order, and whether a signature of the name is
+-- written.  A name's signature and all of its clauses are one declaration,
+-- wherever in the file they stand.  Lines are from 1.
+data Declared = Declared {
+  dcName : Option String,
+  dcParts : List (Int, Int),
+  dcSigned : Bool,
+}
+
+-- The line a declaration starts at.
+declaredAt : Declared -> Int
+declaredAt decl = match decl.dcParts
+  (first, _) :: _ => first
+  [] => 0
+
+-- Whether [line] is in a part of [decl].
+inDeclared : Declared -> Int -> Bool
+inDeclared decl line =
+  any ((first, last) => first <= line && line <= last) decl.dcParts
+
+-- The declarations of [text], each where its first part is.
+declarationsOf : String -> List Declared
+declarationsOf text = match parseWithPositionsOpt text
+  None => []
+  Some (decls, positions) =>
+    let rows = map declaredBy (zip decls (positionsDecls positions))
+    let whole =
+      fold
+        (acc row => match row.dcName
+          Some name => Map.insert name (joined (Map.get name acc) row) acc
+          None => acc)
+        Map.empty
+        rows
+    filterMap
+      (row => match row.dcName
+        None => Some row
+        Some name => match Map.get name whole
+          Some all if declaredAt all == declaredAt row => Some all
+          _ => None)
+      rows
+
+joined : Option Declared -> Declared -> Declared
+joined None row = row
+joined (Some before) row = { before |
+  dcParts = before.dcParts ++ row.dcParts,
+  dcSigned = before.dcSigned || row.dcSigned,
+}
+
+declaredBy : (Decl, DeclPos) -> Declared
+declaredBy (decl, at) =
+  let (name, signed) = match bareDecl decl
+    DTypeSig _ bound _ _ => (Some bound, True)
+    DFunDef _ bound _ _ _ _ => (Some bound, False)
+    _ => (None, False)
+  Declared {
+    dcName = name,
+    dcParts = [(declPosLine at, declPosEndLine at)],
+    dcSigned = signed,
+  }
+
+-- The declarations [place] asks about that have an error of their own: the
+-- one its token names, then the one its line is in, so two at most.  The type
+-- given for such a name is not one the check accepted.  A token at column 0
+-- of a part of the declaration of its name is that declaration; elsewhere a
+-- local may have the name.  An error over the place itself is the answer's
+-- "error here", and is not said again.
+refusedDeclarations : Checked -> Place -> List Json
+refusedDeclarations checked place =
+  let errors = filter (d => not (errorCovers place d)) (placedErrors checked)
+  let inside decl =
+    filter
+      (d => match d
+        Diag _ _ _ (Some (Loc _ line _ _ _)) _ _ _ => inDeclared decl line
+        _ => False)
+      errors
+  let holds decl = inDeclared decl place.plLine
+  let names decl = place.plToken /= "" && decl.dcName == Some place.plToken
+  let askedAs decl =
+    if not (names decl) then
+      "enclosing"
+    else if holds decl && place.plCol == 0 then
+      "declaration"
+    else
+      "name"
+  let row decl = match inside decl
+    [] => None
+    found =>
+      Some
+        (jObject
+          (option [] (name => [("name", JString name)]) decl.dcName
+            ++ [
+              ("line", JInt (declaredAt decl)),
+              ("signed", JBool decl.dcSigned),
+              ("asked", JString (askedAs decl)),
+              ("errorCount", JInt (length found)),
+              ("errors", jArray (map errorAt (take firstErrorsShown found))),
+            ]))
+  let (named, others) = partition names checked.ckDeclared
+  filterMap row (named ++ filter holds others)
+
+-- What an answer says of a declaration with an error of its own.
+export
+refusedLines : Json -> List String
+refusedLines row =
+  let line = optionOr 0 (andThen (get "line" row) asInt)
+  let name = match get "name" row
+    Some (JString text) => "`\{text}`, declared at line \{line}"
+    _ => "the declaration that starts at line \{line}"
+  let unchecked = "the type given for it is not one the check accepted"
+  let lead = match get "asked" row
+    Some (JString "declaration") =>
+      "\{name}, has an error of its own, so \{unchecked}:"
+    Some (JString "name") =>
+      "A top-level \{name}, has an error of its own. Where this name is that one, \{unchecked}:"
+    _ => "This place is in \{name}, which has an error of its own:"
+  let shown = option [] toList (andThen (get "errors" row) asArray)
+  let more = optionOr 0 (andThen (get "errorCount" row) asInt) - length shown
+  lead
+    :: map errorAtLine shown
+      ++ (if more > 0 then ["  and \{more} more"] else [])
 
 errorCovers : Place -> Diag -> Bool
 errorCovers place (Diag _ _ _ loc _ _ _) = match loc

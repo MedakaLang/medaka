@@ -1837,6 +1837,48 @@ test "mcp medaka_explain says so as well when a name and a column name the place
         "the program has 1 error, so `medaka check` refuses it",
       ])
 
+-- A declaration with an error of its own is named: the type given for it is
+-- the one it states, and an agent that asks what `peek` may do is told its body
+-- does more.
+test "mcp medaka_explain names the declaration asked about when it is the refused one" =
+  withScratchDir
+    (explainSays
+      plainManifest
+      overRow
+      [("line", JInt 3), ("symbol", JString "peek")]
+      [
+        "peek : Unit -> Unit",
+        "`peek`, declared at line 3, has an error of its own, so the type given for it is not one the check accepted:",
+        "  5:23: performs <FileRead",
+      ])
+
+-- A name that is on the line more than once has several places, and what is
+-- said of the errors is said of each under its columns.
+test "mcp medaka_explain gives each place of a repeated name its own error notes" =
+  withScratchDir
+    (explainSays
+      plainManifest
+      "f : Int -> Int -> Int\nf n m = (n + \"s\") + n + m\n\nmain = println (f 1 2)\n"
+      [("line", JInt 2), ("symbol", JString "n")]
+      [
+        "At col 2, 20:\nThis place is in `f`, declared at line 1, which has an error of its own:\n  2:9: type mismatch: Int vs String",
+        "At col 9:\nerror here: type mismatch: Int vs String",
+      ])
+
+-- A name of a file that does not load has no type.  The answer says so of the
+-- name, and gives the load error where it said "no symbol".
+test "mcp medaka_explain gives the load error for a name of a file that does not load" =
+  withScratchDir
+    (explainSays
+      plainManifest
+      "import nosuch.{a}\n\nexport inferred () = println \"x\"\n"
+      [("line", JInt 3), ("col", JInt 7)]
+      [
+        "no type is recorded for `inferred` at line 3 col 7",
+        "the program has 1 error",
+        "  1:0: unknown module: nosuch",
+      ])
+
 -- An operator is not a name.  Asked about with a column, it is still the place:
 -- the column is not read as the name beside it, whose type would stand over the
 -- operator's dispatch.
