@@ -112,10 +112,8 @@ import backend.llvm_emit_closures.{
   wordNames, emitEtaClosure, liftedAdapterType, exportClosure
 }
 import backend.llvm_emit_ctors.{requireOptionNames}
-import backend.llvm_emit_dest.{gDispFnArity, gDispLabel}
 import backend.llvm_emit_expr.{
-  emitExpr, emitClauseTree, emitClauseResult, emitTrmcBody, emitGDispBody,
-  emitFnBody, emitTailClauseTree
+  emitExpr, emitClauseResult, emitFnBody, emitTailClauseTree
 }
 import backend.llvm_emit_ffi.{emitFfiDeclares}
 import backend.llvm_emit_globals.{
@@ -141,8 +139,8 @@ import backend.llvm_emit_raw_plan.{
   collectFloatClosureFns, collectRawWorkers, collectFloatWorkers
 }
 import backend.llvm_emit_shapes.{
-  maxInt, clauseArity, firstClausePats, allClausesPVar, clausePairs, allPVar,
-  isFnBind, collectFns, fnBinds, valBinds
+  clauseArity, firstClausePats, allClausesPVar, clausePairs, allPVar, isFnBind,
+  collectFns, fnBinds, valBinds
 }
 import backend.llvm_emit_sigs.{installKnownFnMap, installSigMap, sigLookup}
 import backend.llvm_emit_sites.{
@@ -164,10 +162,13 @@ import backend.llvm_emit_static_types.{
 }
 import backend.llvm_emit_text.{
   fnAttrs, generatedName, scopeProgram, scopeImage, setScope, withScope,
-  setScopeOfBind, unitLinkage, freshLocal, freshReg, beginDefine, endDefine,
-  emit, registerL, DefineSite(..), defineHeader, defineHeaderAs, moduleOrigin,
+  setScopeOfBind, unitLinkage, freshReg, beginDefine, endDefine, emit,
+  registerL, DefineSite(..), defineHeader, defineHeaderAs, moduleOrigin,
   setSymOrigin, symbolDefectsL, closeDefine, declareForeign, packageLinkage,
   emitAsDeclares, emitLines
+}
+import backend.llvm_emit_trmc.{
+  tmcMarker, emitTrmcFn, emitTrmcHeader, emitTrmcLoopBody, emitGDispFor
 }
 import backend.llvm_emit_types.{
   LTy(..), FnSig(..), RawKind(..), RawWorker(..), rawKindTy, isRawF64,
@@ -203,11 +204,10 @@ import backend.package_plan.{
   planPackage, exportRowsFor, instanceRowsFor
 }
 import backend.runtime_layout.{abiVersion}
-import backend.trmc_analysis.{
-  SelfRef(..), methodSelf, lengthS, bindName, DispGroup, dispRootOf,
-  dispMembersOf, dispEntriesOf, dispGroupOf, clauseArityOf
-}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
+import backend.trmc_analysis.{
+  methodSelf, lengthS, bindName, DispGroup, dispGroupOf
+}
 import frontend.ast.{Lit(..), Pat(..), Addr(..), Loc, noDeclLoc}
 import ir.constructor_facts.{ConstructorFacts}
 import ir.core_ir.{
@@ -690,322 +690,6 @@ emitMultiClauseFn e name clauses site =
     site
   closeDefine e
   emit e ""
-
--- ── TRMC emit (destination-passing loop) ────────────────────────────────────
--- emit a TRMC-eligible function as an O(1)-stack destination-passing loop.
--- entry sets up the result hole + the mutable destination slot + the mutable
--- param slots, then jumps to the loop head; the loop reloads the params, runs the
--- ORDINARY param dispatch (single-clause: CIf-tail descent; multi-clause: the
--- decision-tree clause chain) whose LEAVES are redirected via `e.trmcCtx`:
---   • cons leaf:  alloc Cons cell, store head, link cell into `*dest`, advance
---                 the destination pointer to the cell's tail slot (+16), recompute the recursion
---                 args into the param slots, br loop.
---   • base leaf:  store the value into `*dest`, br exit.
--- exit loads the hole (the final list head) and rets it.  destSlot holds the
--- ADDRESS of the next i64 to fill; the hole's address is the first destination, a
--- linked cell's tail slot (cell+16) each subsequent one.
--- census marker (TMC-parity gate): one deterministic `; tmc: <fn> <mode>`
--- comment per TMC decision — the LLVM peer of wasm's wTmcMarker.
--- test/tmc_census.sh + diff_compiler_tmc_parity.sh extract these to diff both
--- backends' TMC'd source-function sets.  Census-normalized name (leading `mdk_`
--- stripped).
-tmcMarker : Emit -> String -> String -> Unit
-tmcMarker e sym mode =
-  let name =
-    if startsWith "mdk.impl." sym then
-      "impl." ++ stringSlice 9 (stringLength sym) sym
-    else if startsWith "mdk.default." sym then
-      "default." ++ stringSlice 12 (stringLength sym) sym
-    else
-      sym
-  emit e "; tmc: \{name} \{mode}"
-
-tmcGroupMarkers : Emit -> String -> List String -> Unit
-tmcGroupMarkers e root xs0 = go xs0
-  where
-    go [] = ()
-    go (m :: rest) =
-      let _ =
-        if m == root then
-          tmcMarker e m "group-root"
-        else
-          tmcMarker e m ("group:" ++ root)
-      go rest
-
-emitTrmcFn : Emit ->
-  String ->
-  Int ->
-  List LTy ->
-  List (List Pat, CExpr) ->
-  Bool ->
-  List Pat ->
-  CExpr ->
-  Loc ->
-  Unit
-emitTrmcFn e name arity ptys clauses single singlePats singleBody site =
-  tmcMarker e name "trmc"
-  emitTrmcHeader e (LN.llvmName (LN.LUserFunction name)) arity (fnAttrs e name)
-  emitTrmcLoopBody
-    e
-    (SelfByVar name)
-    arity
-    ptys
-    clauses
-    single
-    singlePats
-    singleBody
-    site
-  closeDefine e
-  emit e ""
-
--- emit the `define` header + entry label for a TRMC define.  `defineName` is the
--- bare symbol (`mdk_<name>` for a top-level fn, `mdk_impl_<tag>_<method>` for a
--- dispatched impl method).  The caller emits the closing `}` (the impl path's
--- emitGroup already brackets the define).  [attrs] is the define's function
--- attributes (`fnAttrs`), empty for an impl method.
-emitTrmcHeader : Emit -> String -> Int -> String -> Unit
-emitTrmcHeader e defineName arity attrs =
-  let _ = beginDefine e
-  defineHeader
-    e
-    TopLevelDefine
-    defineName
-    (FuncProto TailCC "i64" (implParamDecls arity 0) attrs)
-  emit e "entry:"
-
--- the REUSABLE TRMC loop body (assumes `define`+`entry:` already emitted; does NOT
--- emit the closing `}`).  Sets up the result hole + mutable destination slot +
--- mutable param slots, jumps to the loop head, reloads the params, runs the
--- ordinary param dispatch (single-clause: CIf-tail descent; multi-clause: the
--- decision-tree clause chain) with the LEAVES redirected via `e.trmcCtx` (TrmcOn
--- carries the SelfRef so the cons/ctor leaf recognises the self-call — a CVar for
--- a top-level fn, a CMethod for a dispatched impl method), then emits the exit
--- block (load hole, ret).  `self` is the SelfRef the loop recurses on; `slotTys`
--- types each reloaded `aK` scrutinee word (top-level: inferred sig types, padded
--- with LTInt; impl: receiver type at the impl positions, LTInt elsewhere).
-emitTrmcLoopBody : Emit ->
-  SelfRef ->
-  Int ->
-  List LTy ->
-  List (List Pat, CExpr) ->
-  Bool ->
-  List Pat ->
-  CExpr ->
-  Loc ->
-  Unit
-emitTrmcLoopBody e self arity slotTys clauses single singlePats singleBody site =
-  let hole = freshReg e
-  emit e ("  " ++ hole ++ " = alloca i64")
-  let destSlot = freshReg e
-  emit e ("  " ++ destSlot ++ " = alloca ptr")
-  emit e "  store ptr \{hole}, ptr \{destSlot}"
-  let pslots = trmcEmitParamSlots e arity 0
-  let loopL = "trmcloop" ++ intToString (freshLocal e)
-  let exitL = "trmcexit" ++ intToString (freshLocal e)
-  emit e ("  br label %" ++ loopL)
-  emit e (loopL ++ ":")
-  let reloaded = trmcReloadParams e pslots slotTys 0
-  let saved = !e.trmcCtx
-  e.trmcCtx := TrmcOn self arity destSlot loopL exitL pslots
-  trmcEmitDispatch
-    e
-    reloaded
-    arity
-    clauses
-    single
-    singlePats
-    reloaded
-    singleBody
-    site
-  e.trmcCtx := saved
-  emit e (exitL ++ ":")
-  let r = freshReg e
-  emit e "  \{r} = load i64, ptr \{hole}"
-  emit e ("  ret i64 " ++ r)
-
--- mutable param slots, seeded from the incoming %argK words.
-
--- reload the params into fresh regs for THIS iteration (each loop re-executes
--- the loads, so a back-edge to %loop re-reads the mutated slots — valid SSA).
-
--- one mutable `alloca i64` param slot per arg, seeded from %argK; returns the slot
--- registers in order.
-trmcEmitParamSlots : Emit -> Int -> Int -> List String
-trmcEmitParamSlots e arity i0 = go i0
-  where
-    go i
-      | i >= arity = []
-      | otherwise =
-        let slot = freshReg e
-        emit e ("  " ++ slot ++ " = alloca i64")
-        emit e "  store i64 %arg\{intToString i}, ptr \{slot}"
-        slot :: go (i + 1)
-
--- reload each param slot into a fresh reg at the loop head, binding the synthetic
--- `aK` scrutinee name (the name emitClauseTree's scrutinee tuple uses) to the
--- loaded word at the fn's inferred param type.  #1031: returns a plain POSITIONAL
--- list (index 0..arity-1, in order) — NOT the main OrdMap env — because
--- `trmcRenameEnv` below matches it against `singlePats` by POSITION, and an
--- OrdMap's key order ("a10" < "a2" lexicographically) does not preserve that.
--- `trmcEmitDispatch`'s non-single arm folds it into a real OrdMap via
--- `omFromPairs` at the point it is used as `emitClauseTree`'s (by-name) env.
-trmcReloadParams : Emit ->
-  List String ->
-  List LTy ->
-  Int ->
-  List (String, (String, LTy))
-trmcReloadParams _ [] _ _ = []
-trmcReloadParams e (slot :: rest) tys i =
-  let r = freshReg e
-  emit e "  \{r} = load i64, ptr \{slot}"
-  let ty = match tys
-    t :: _ => t
-    [] => LTInt
-  (clauseParamName i, (r, ty)) :: trmcReloadParams e rest (trmcTail tys) (i + 1)
-
-trmcTail : List a -> List a
-trmcTail [] = []
-trmcTail (_ :: xs) = xs
-
--- run the in-loop param dispatch.  Single-clause (all-PVar params): rename the
--- reloaded `aK` env to the clause's PVar names and descend the body in tail
--- position (emitTrmcBody).  Multi-clause: reuse emitClauseTree's decision-tree
--- chain verbatim — its emitLeaf is TRMC-aware via `e.trmcCtx`.
-trmcEmitDispatch : Emit ->
-  List (String, (String, LTy)) ->
-  Int ->
-  List (List Pat, CExpr) ->
-  Bool ->
-  List Pat ->
-  List (String, (String, LTy)) ->
-  CExpr ->
-  Loc ->
-  Unit
-trmcEmitDispatch e reloaded arity clauses single singlePats aenv singleBody site =
-  if single then
-    let env = trmcRenameEnv singlePats aenv
-    emitTrmcBody e env singleBody
-  else
-    emitClauseTree e (omFromPairs reloaded omEmpty) arity clauses "" site
-
--- bind the clause's PVar param names to the reloaded `aK` operand words (single
--- clause, all-PVar params — the slice-2 ABI requirement also holds for TRMC).
--- `aenv` is the plain POSITIONAL list from `trmcReloadParams`; this is the
--- boundary where it becomes a real by-name OrdMap env.
-trmcRenameEnv : List Pat -> List (String, (String, LTy)) -> OrdMap (String, LTy)
-trmcRenameEnv [] _ = omEmpty
-trmcRenameEnv ((PVar x _ _) :: ps) ((_, op) :: rest) =
-  omInsert x op (trmcRenameEnv ps rest)
-trmcRenameEnv (_ :: ps) (_ :: rest) = trmcRenameEnv ps rest
-trmcRenameEnv _ [] = omEmpty
-
--- the group define a member's bind position emits: the whole group for the root
--- (with the census markers), the group entered at the member for an entry, and
--- nothing for any other member.  A library package has a row for every binding,
--- so each of its members is an entry.
-emitGDispFor : Emit -> DispGroup -> String -> Unit
-emitGDispFor e grp name =
-  if packageMode e.input || unitMode e.input || hasGroupDefine grp name then
-    if dispRootOf grp == name then tmcGroupMarkers e name (dispMembersOf grp)
-    emitGDispGroup e grp name
-
-hasGroupDefine : DispGroup -> String -> Bool
-hasGroupDefine grp name =
-  dispRootOf grp == name || contains name (dispEntriesOf grp)
-
--- emit the whole group define as `@mdk_<entry>` with the entry member's real
--- params, starting at that member's block.  U = max member arity shared slots;
--- slots 0..entryArity seed from %argK, the rest from 0 (never read before a
--- store — zeroed only so no undef load exists).
-emitGDispGroup : Emit -> DispGroup -> String -> Unit
-emitGDispGroup e grp entry =
-  let root = dispRootOf grp
-  let members = dispMembersOf grp
-  let entryArity = gDispFnArity e entry
-  let u = gDispMaxArity e members 0
-  emitTrmcHeader
-    e
-    (LN.llvmName (LN.LUserFunction entry))
-    entryArity
-    (fnAttrs e entry)
-  let uslots = gDispEmitSlots e u entryArity 0
-  let hole = freshReg e
-  emit e ("  " ++ hole ++ " = alloca i64")
-  let destSlot = freshReg e
-  emit e ("  " ++ destSlot ++ " = alloca ptr")
-  emit e "  store ptr \{hole}, ptr \{destSlot}"
-  let exitL = "gdispexit" ++ intToString (freshLocal e)
-  emit e ("  br label %" ++ gDispLabel entry)
-  let saved = !e.gDispCtx
-  e.gDispCtx := GDispOn root members uslots destSlot exitL
-  emitGDispMembers e members
-  e.gDispCtx := saved
-  emit e (exitL ++ ":")
-  let r = freshReg e
-  emit e "  \{r} = load i64, ptr \{hole}"
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-
--- one shared `alloca i64` slot per uniform param position, seeded from the
--- entry's %argK (< entryArity) or 0.
-gDispEmitSlots : Emit -> Int -> Int -> Int -> List String
-gDispEmitSlots e u entryArity i0 = go i0
-  where
-    go i
-      | i >= u = []
-      | otherwise =
-        let slot = freshReg e
-        emit e ("  " ++ slot ++ " = alloca i64")
-        let seed = if i < entryArity then "%arg" ++ intToString i else "0"
-        emit e "  store i64 \{seed}, ptr \{slot}"
-        slot :: go (i + 1)
-
-gDispMaxArity : Emit -> List String -> Int -> Int
-gDispMaxArity _ [] acc = acc
-gDispMaxArity e (m :: rest) acc =
-  let a = gDispFnArity e m
-  gDispMaxArity e rest (maxInt a acc)
-
-emitGDispMembers : Emit -> List String -> Unit
-emitGDispMembers _ [] = ()
-emitGDispMembers e (m :: rest) =
-  let _ = match omLookup m !e.gDispBindMap
-    Some b => emitGDispMember e b
-    None => gapU e ("(b') group member without a bind: " ++ m)
-  emitGDispMembers e rest
-
--- a member's entry block: reload its arity-many slots (typed from its inferred
--- sig, LTInt-padded — the same trmcReloadParams the Stage-1 loop head uses,
--- binding the synthetic `$aK` scrutinee names), then run the ordinary dispatch:
--- a single all-PVar clause descends its body directly (emitGDispBody); anything
--- else reuses emitClauseTree verbatim (its emitLeaf/emitGuardedArm are
--- gDispCtx-aware).  Each member's clause chain is emitted with "" as its outer
--- fallthrough (each member manages its own fallthroughs).
-emitGDispMember : Emit -> CBind -> Unit
-emitGDispMember e (CBind name clauses site _) = match !e.gDispCtx
-  GDispOff => gapU e "(b') member emit with no active group context"
-  GDispOn _ _ uslots _ _ =>
-    let arity = clauseArityOf clauses
-    let ptys = match sigLookup e name
-      Some (FnSig ts _) => ts
-      None => []
-    emit e (gDispLabel name ++ ":")
-    let reloaded = trmcReloadParams e (gDispTake arity uslots) ptys 0
-    let pairs = clausePairs clauses
-    match pairs
-      [(pats, body)] =>
-        if allPVar pats then
-          emitGDispBody e (trmcRenameEnv pats reloaded) (siteFtBody e site body)
-        else
-          emitClauseTree e (omFromPairs reloaded omEmpty) arity pairs "" site
-      _ => emitClauseTree e (omFromPairs reloaded omEmpty) arity pairs "" site
-
-gDispTake : Int -> List a -> List a
-gDispTake n _
-  | n <= 0 = []
-gDispTake _ [] = []
-gDispTake n (x :: rest) = x :: gDispTake (n - 1) rest
 
 -- The worker `@mdk.worker.raw.<name>` and the uniform-ABI wrapper
 -- `@mdk.user.<name>`.
