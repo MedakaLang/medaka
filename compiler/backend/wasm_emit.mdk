@@ -68,7 +68,8 @@ import backend.wasm_emit_literals.{
 }
 import backend.wasm_emit_traps.{identityW, trapMsgRuntimeOf, trapOriginW}
 import backend.wasm_emit_tmc.{wDispGlobalLines, wDispGlobalNames}
-import backend.wasm_emit_expr.{emitRefExpr, emitValueW, rngSeededW, rngStateW}
+import backend.wasm_emit_extern_scalars.{rngSeededW, rngStateW}
+import backend.wasm_emit_expr.{emitRefExpr, emitValueW}
 import backend.wasm_emit_main_value.{
   WTy(..), cafBodies, mainBodyIsUnit, mainPrintStamp, mainStamp, printFor,
   rawPrintKindW, refPrintFor, stampPrintKind

@@ -1,0 +1,135 @@
+-- The externs over one word: the bit operations, the fixed-width conversions, the
+-- Float functions, the character classes, hashing and the random generator.
+
+import backend.wasm_emit_calls.{rtCallW}
+import backend.wasm_emit_extern_call.{
+  ExternCallW(..), OperandW(..), asChar, asFloatCell, asI64, asRef, asU64,
+  inlineW, intW, runtimeW, unitW
+}
+import backend.wasm_emit_prim.{intShiftCall, lowIntBitsW}
+import backend.wasm_emit_prog.{Prog(..)}
+import backend.wasm_emit_registry.{globalW}
+import frontend.ast.{fixedWidthMask}
+
+-- the state of the generator, the global `rngStateGlobalLines` declares
+export
+rngStateW : String
+rngStateW = "$mdk_rng_state"
+
+-- 1 once `setSeed` / `restoreRandomState` or the first draw has set the state
+export
+rngSeededW : String
+rngSeededW = "$mdk_rng_seeded"
+
+export
+scalarExternW : Prog -> String -> Option ExternCallW
+scalarExternW prog = row
+  where
+    -- ── bits ──
+    -- The `int`-prefixed bit externs are the originals under names no program shadows.
+    row ("bitAnd" | "intBitAnd") = intW prog [AsInt, AsInt] (_ => ["i64.and"])
+    row ("bitOr" | "intBitOr") = intW prog [AsInt, AsInt] (_ => ["i64.or"])
+    row ("bitXor" | "intBitXor") = intW prog [AsInt, AsInt] (_ => ["i64.xor"])
+    row ("bitNot" | "intBitNot") =
+      intW prog [AsInt] (_ => ["i64.const -1", "i64.xor"])
+    -- a negative amount panics and 63 or more shifts every bit out, as in native's
+    -- `mdk_shift_left` and `mdk_shift_right`; bits shifted past bit 62 are dropped
+    row ("shiftLeft" | "intShiftLeft") =
+      intW prog [AsInt, AsInt] (_ => intShiftCall prog "left" ++ lowIntBitsW)
+    row ("shiftRight" | "intShiftRight") =
+      intW prog [AsInt, AsInt] (_ => intShiftCall prog "right")
+    -- ── fixed widths ──
+    row "u8Truncate" = truncateW prog "U8"
+    row "u16Truncate" = truncateW prog "U16"
+    row "u32Truncate" = truncateW prog "U32"
+    row "i32Truncate" = intW prog [AsInt] (_ => ["i64.extend32_s"])
+    -- these are an Int's own word
+    row ("u8ToInt" | "u16ToInt" | "u32ToInt" | "i32ToInt") =
+      inlineW [asRef] (_ => [])
+    -- the same 64 bits, in the other type's cell
+    row "i64FromBits" = inlineW [asU64] (_ => ["struct.new $i64"])
+    row "i64ToBits" = inlineW [asI64] (_ => ["struct.new $u64"])
+    -- the sign-extended word is the Int's value modulo 2^64
+    row "u64Truncate" = inlineW [AsInt] (_ => ["struct.new $u64"])
+    -- the low 63 bits, bit 62 the sign
+    row "u64TruncateToInt" = intW prog [asU64] (_ => lowIntBitsW)
+    row "u64BitAnd" = u64W "i64.and"
+    row "u64BitOr" = u64W "i64.or"
+    row "u64BitXor" = u64W "i64.xor"
+    row "u64MulHigh" =
+      runtimeW prog [asU64, asU64] "mdk_u64_mulhi" ["struct.new $u64"]
+    row "u64ShiftLeft" =
+      runtimeW prog [asU64, AsInt] "mdk_u64_shl" ["struct.new $u64"]
+    row "u64ShiftRight" =
+      runtimeW prog [asU64, AsInt] "mdk_u64_shr" ["struct.new $u64"]
+    -- ── Float ──
+    row "intToFloat" = runtimeW prog [AsInt] "mdk_int_to_float" []
+    row "floatToInt" =
+      intW prog [asFloatCell] (_ => [rtCallW prog "mdk_float_to_int" 1])
+    row "intBitsToFloat" =
+      inlineW [AsInt] (_ => ["f64.reinterpret_i64", "struct.new $float"])
+    row (name@("sqrt" | "floor" | "ceil" | "trunc")) =
+      inlineW [AsFloat] (_ => ["f64." ++ name, "struct.new $float"])
+    row (name@("round" | "cbrt" | "exp" | "log" | "log2" | "log10" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh")) =
+      runtimeW prog [AsFloat] ("mdk_" ++ name) ["struct.new $float"]
+    row (name@("pow" | "atan2" | "hypot")) =
+      runtimeW prog [AsFloat, AsFloat] ("mdk_" ++ name) ["struct.new $float"]
+    row "floatRem" =
+      runtimeW prog [AsFloat, AsFloat] "mdk_float_rem" ["struct.new $float"]
+    -- ── characters ──
+    row "charCode" = inlineW [asChar] (_ => ["ref.i31"])
+    row "charIsAlpha" = charW prog "mdk_char_is_alpha"
+    row "charIsSpace" = charW prog "mdk_char_is_space"
+    row "charIsUpper" = charW prog "mdk_char_is_upper"
+    row "charIsLower" = charW prog "mdk_char_is_lower"
+    row "charIsPunct" = charW prog "mdk_char_is_punct"
+    row "charToUpper" = charW prog "mdk_char_to_upper"
+    row "charToLower" = charW prog "mdk_char_to_lower"
+    -- ── hashing ──
+    row "hashInt" = runtimeW prog [AsInt] "mdk_hash_int" ["ref.i31"]
+    row "hashChar" =
+      inlineW
+        [asChar]
+        (_ => ["i64.extend_i32_s", rtCallW prog "mdk_hash_int" 1, "ref.i31"])
+    row "hashBool" = charW prog "mdk_hash_bool"
+    row "hashFloat" = runtimeW prog [asFloatCell] "mdk_hash_float" ["ref.i31"]
+    -- ── random ──
+    row "randomInt" =
+      intW prog [AsInt, AsInt] (_ => [rtCallW prog "mdk_random_int" 2])
+    row "randomBool" = runtimeW prog [Discarded] "mdk_random_bool" ["ref.i31"]
+    row "randomChar" = runtimeW prog [Discarded] "mdk_random_char" ["ref.i31"]
+    row "randomFloat" = runtimeW prog [Discarded] "mdk_random_float" []
+    row "setSeed" = inlineW [AsInt] (_ => setStateW prog)
+    row "restoreRandomState" = inlineW [asU64] (_ => setStateW prog)
+    row "randomState" =
+      inlineW
+        [Discarded]
+        (_ => [
+          rtCallW prog "mdk_rng_ensure" 0,
+          globalW prog "global.get" rngStateW,
+          "struct.new $u64",
+        ])
+    row _ = None
+
+-- a call on a character, or a Bool, that answers another word of 31 bits
+charW : Prog -> String -> Option ExternCallW
+charW prog fn = runtimeW prog [asChar] fn ["ref.i31"]
+
+u64W : String -> Option ExternCallW
+u64W op = inlineW [asU64, asU64] (_ => [op, "struct.new $u64"])
+
+-- an Int's low bits, as many as [head] holds
+truncateW : Prog -> String -> Option ExternCallW
+truncateW prog head = do
+  mask <- fixedWidthMask head
+  intW prog [AsInt] (_ => ["i64.const " ++ intToString mask, "i64.and"])
+
+-- the state on the stack as the generator's, which no seed is then drawn for
+setStateW : Prog -> List String
+setStateW prog =
+  [
+      globalW prog "global.set" rngStateW,
+      "i32.const 1",
+      globalW prog "global.set" rngSeededW,
+    ]
+    ++ unitW

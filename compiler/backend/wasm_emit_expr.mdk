@@ -22,7 +22,7 @@ import ir.let_group.{isValue}
 import backend.wasm_let_groups.{LgCycle(..), LgMember(..), planLgCycles}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{
-  Addr(..), BinderId(..), Lit(..), Loc(..), Pat(..), Route(..), fixedWidthMask,
+  Addr(..), BinderId(..), Lit(..), Loc(..), Pat(..), Route(..),
   isTaggedFixedHead, noBinderId, noDeclLoc
 }
 import ir.extern_lower.{externRuntimeKey}
@@ -91,13 +91,13 @@ import backend.wasm_emit_literals.{
 }
 import backend.wasm_emit_traps.{
   emitDivZeroGuard, siteLocInstrs, sitePackedW, trapOperands, trapWordInstr,
-  wasmFailTrap, wasmNonexhTrap, wasmTrap, wasmTrapBytes, wasmTrapNum
+  wasmFailTrap, wasmNonexhTrap, wasmTrapBytes
 }
 import backend.wasm_emit_prim.{
   binBranchW, binOpReprW, fixedWidthWrapW, i32OrW, intChkCall, intChkNegCall,
-  intOpCanOverflow, intShiftCall, lowIntBitsW, normInt64, safeDivisorW,
-  unboxI64W, unboxU64W, unboxedW, valueArithName, valueRelName, wasmBinOp32,
-  wasmBinOp64, wasmFloatArith, wasmFloatCmp, wasmU64Op
+  intOpCanOverflow, normInt64, safeDivisorW, unboxI64W, unboxU64W, unboxedW,
+  valueArithName, valueRelName, wasmBinOp32, wasmBinOp64, wasmFloatArith,
+  wasmFloatCmp, wasmU64Op
 }
 import backend.wasm_emit_dicts.{
   callSlotW, isDictRouteW, missesArity, routeWitnesses, slotArityW, slotFieldW,
@@ -109,6 +109,11 @@ import backend.wasm_emit_switch.{
 import backend.wasm_emit_pattern.{
   bindParamAliases, bindPatRef, clausePatCodeEnv, envBind, patTestBind
 }
+import backend.wasm_emit_extern_call.{ExternCallW(..), OperandW(..), unitW}
+import backend.wasm_emit_extern_strings.{stringExternW}
+import backend.wasm_emit_extern_scalars.{scalarExternW}
+import backend.wasm_emit_extern_host.{hostExternW, indexTrapW, messageTrapW}
+import backend.wasm_emit_extern_arrays.{arrayExternW, byteBlockExternW}
 import backend.wasm_emit_externs.{
   emitFfiEtaW, externDisplayW, externFamilyW, hasFamilyW, isFfiExternW,
   isRefSetW, isWasmEtaExtern, jsImportForW, jsffiWrapperW, runtimeNameW
@@ -138,16 +143,6 @@ emitFfiAppW prog env d hd name args end = match jsImportForW prog name
         ++ [callFnW prog end (jsffiWrapperW prog imp) (listLen args)]
     else
       emitIndirectApp prog env d hd args end
-
--- the SplitMix64 state global `rngStateGlobalLines` declares
-export
-rngStateW : String
-rngStateW = "$mdk_rng_state"
-
--- 1 once `setSeed` / `restoreRandomState` or the first draw has set the state
-export
-rngSeededW : String
-rngSeededW = "$mdk_rng_seeded"
 
 -- A `CStatic` root: when every instruction of its emission is a constant expression,
 -- one immutable global built at instantiation and a `global.get` here (the initializer
@@ -259,18 +254,6 @@ emitFloatRawW prog env0 d e0 = go env0 e0
         ((box, _) => if box == "struct.new $float" then Some [] else None)
         ["ref.cast (ref $float)", "struct.get $float 0"]
         (emitRefExpr prog env d e)
-
--- `uNTruncate x` in ref mode: unbox, keep the head's low bits, rebox.
-emitTruncateRef : Prog -> Env -> Int -> String -> CExpr -> List String
-emitTruncateRef prog env d head a = match fixedWidthMask head
-  Some mask =>
-    emitIntRawW prog env d a
-      ++ [
-        "i64.const " ++ intToString mask,
-        "i64.and",
-        boxIntW prog,
-      ]
-  None => missLP prog ("wasm: '" ++ head ++ "' is not a fixed-width head")
 
 -- W9: env-seeded clause emission — `baseEnv` names (a CLetGroup's sibling closures +
 -- captured outer vars, bound as locals before the body) are in scope in every clause
@@ -972,11 +955,8 @@ emitExternEtaClosure prog name =
   -- S-4: an extern eta captures nothing (the comment above says so) ⇒ hoisted global.
   wConstClos prog lamName arity
 
--- The depth-0 `$__aex*`/`$__raarr*` array-intrinsic scratch locals (the array-extern
--- rows of w7LocalKinds at depth 0) that an ARRAY- or BYTE-BLOCK-extern eta (func …)
--- must declare to host emitArrayExternRef's and emitByteBlockExternRef's loop counter /
--- size / result $arr / list cursor / closure-init-value cells / i64 reinterpret
--- accumulator.  An arm that stashes its arguments may use only these.
+-- The scratch locals of an array or byte-block call at depth 0
+-- (`wasm_emit_extern_arrays.mdk`), which are all a wrapper of one declares.
 arrayEtaScratchLocals : List String
 arrayEtaScratchLocals = [
   "(local \{syntheticLocalName WN.W7Aexi 0} i32)",
@@ -990,37 +970,23 @@ arrayEtaScratchLocals = [
 ]
 
 emitExternEtaDefine : Prog -> String -> String -> Int -> List String
-emitExternEtaDefine outer lamName name arity =
+emitExternEtaDefine outer lamName symbol arity =
   let prog = progInFn outer
   let params = synthParams arity
-  let argVars = map (p => CVar p AGlobal) params
-  -- An ARRAY extern referenced point-free (e.g. `arrayFromList` passed to the byte_parser
-  -- parse path) must route to emitArrayExternRef — mirroring the DIRECT-call arm at
-  -- emitAppRef (a `WasmArray` family → emitArrayExternRef).  Without this it fell to
-  -- emitLeafExternRef → "unsupported leaf extern".  The array externs use the depth-0
-  -- `$__aex*`/`$__raarr*` scratch locals (loop counter, size, result $arr, list cursor,
-  -- closure/init/value cells, i64 reinterpret accumulator), which the synthesized eta
-  -- (func …) must declare itself (its localLines otherwise only cover the param locals).
-  let key = runtimeNameW prog name
-  let family = externFamilyW (progEmit prog) key
-  let call = match family
-    Some WasmStr =>
-      emitStrExternRef prog (syntheticEnv params 0 envEmpty) 0 key argVars
-    Some WasmArray =>
-      emitArrayExternRef prog (syntheticEnv params 0 envEmpty) 0 key argVars
-    Some WasmByteBlock =>
-      emitByteBlockExternRef prog (syntheticEnv params 0 envEmpty) 0 key argVars
-    _ =>
-      emitLeafExternRef
-        prog
-        (syntheticEnv params 0 envEmpty)
-        0
-        noDeclLoc
-        key
-        argVars
+  let name = runtimeNameW prog symbol
+  let family = optionOr WasmLeaf (externFamilyW (progEmit prog) name)
+  let call =
+    emitExternCallW
+      prog
+      (syntheticEnv params 0 envEmpty)
+      0
+      noDeclLoc
+      family
+      name
+      (map (p => CVar p AGlobal) params)
   let arrayScratch = match family
-    Some WasmArray => arrayEtaScratchLocals
-    Some WasmByteBlock => arrayEtaScratchLocals
+    WasmArray => arrayEtaScratchLocals
+    WasmByteBlock => arrayEtaScratchLocals
     _ => w7LocalDecls prog
   let localLines = codeParamLocalsW arity ++ arrayScratch
   [codeHeadW lamName arity]
@@ -1268,23 +1234,7 @@ emitI64BinRef prog env d op l r site =
   else
     li ++ ri ++ [instr, "struct.new $i64"]
 
--- a binary `U64` kernel: both payloads, one i64 instruction (or helper call), reboxed.
-emitU64KernelRef : Prog -> Env -> Int -> CExpr -> CExpr -> String -> List String
-emitU64KernelRef prog env d a b instr =
-  emitRefExpr prog env d a
-    ++ unboxU64W
-    ++ emitRefExpr prog env d b
-    ++ unboxU64W
-    ++ [instr, "struct.new $u64"]
-
--- a `U64` shift: the payload and the Int amount, through the range-checked helper.
-emitU64ShiftRef : Prog -> Env -> Int -> CExpr -> CExpr -> String -> List String
-emitU64ShiftRef prog env d a k helper =
-  emitRefExpr prog env d a
-    ++ unboxU64W
-    ++ emitIntRawW prog env d k
-    ++ [helper, "struct.new $u64"]
-
+-- [value], and after it the location [site] holds.
 locatedOperand : Prog -> Env -> Int -> CExpr -> CExpr -> List String
 locatedOperand prog env d (CLit (LInt 0)) value = emitRefExpr prog env d value
 locatedOperand prog env d site value = match siteLiteralLoc site
@@ -1520,7 +1470,7 @@ emitAppRef prog env d app =
       else if isCtor prog f then
         emitCtorApp prog env d f args
       else if f0 == siteSentinelName then
-        emitLeafExternRef prog env d noDeclLoc siteSentinelName args
+        emitSiteLiteralW prog args
       else if f0 == intNumTestName then
         emitIntNumTestW prog env args
       else if hasFamilyW prog f0 "ref" && runtimeNameW prog f0 == "Ref" then
@@ -1530,26 +1480,15 @@ emitAppRef prog env d app =
       else if isFfiExternW prog f then
         emitFfiAppW prog env d hd f args CallValueW
       else match externFamilyW (progEmit prog) (runtimeNameW prog f0)
-        Some WasmStr =>
-          emitSitedStrExternRef
+        Some family =>
+          emitExternCallW
             prog
             env
             d
             (appSourceLoc app)
+            family
             (runtimeNameW prog f0)
             args
-        Some WasmLeaf =>
-          emitLeafExternRef
-            prog
-            env
-            d
-            (appSourceLoc app)
-            (runtimeNameW prog f0)
-            args
-        Some WasmArray =>
-          emitArrayExternRef prog env d (runtimeNameW prog f0) args
-        Some WasmByteBlock =>
-          emitByteBlockExternRef prog env d (runtimeNameW prog f0) args
         _ =>
           if progFnMemberW prog f && isExactCall mode then
             let argInstrs = flatMap (a => emitRefExpr prog env d a) args
@@ -1592,315 +1531,98 @@ emitIntNumTestW prog env [CMethod _ ev] =
 emitIntNumTestW prog _ _ =
   missLP prog "wasm: a Num Int test takes one method occurrence"
 
--- A string extern called at [loc].  The byte slice is the one that can refuse
--- its operands, with a message that names the call when it is located.
-emitSitedStrExternRef : Prog ->
+-- An extern of [family] lowered in line, called at [loc].
+emitExternCallW : Prog ->
   Env ->
   Int ->
   Loc ->
+  WasmFamily ->
   String ->
   List CExpr ->
   List String
-emitSitedStrExternRef prog env d loc "stringSliceBytes" [lo, hi, s] =
-  emitStrSliceOperands prog env d lo hi s
-    ++ [
-      "i64.const " ++ intToString (sitePackedW (progEmit prog) loc),
-      rtCallW prog "mdk_str_slice_bytes_at" 4,
-    ]
-emitSitedStrExternRef prog env d _ name args =
-  emitStrExternRef prog env d name args
+emitExternCallW prog env d loc family name args0 = match (name, args0)
+  -- writes are unbuffered, and the operand is not evaluated
+  ("flushStdout", _) => unitW
+  ("indexErrorAtSite", [site, index]) =>
+    indexTrapW prog (locatedOperand prog env d site index)
+  ("panicAt", [site, msg]) =>
+    locatedOperand prog env d site msg ++ messageTrapW prog EPanic
+  ("sliceError", [lo, hi]) => emitSliceErrorW prog env d loc lo hi
+  _ => match externCallW prog d loc family name
+    Some (ExternCallW operands rest) =>
+      let pushed = emitOperandsW prog env d name operands args0
+      pushed ++ rest ()
+    None => gapLP prog "wasm: unsupported extern '\{name}'"
 
--- The operands of a string slice call: `lo`/`hi` are Ints narrowed to i32,
--- `s` a `$str`.
-emitStrSliceOperands : Prog ->
+externCallW : Prog -> Int -> Loc -> WasmFamily -> String -> Option ExternCallW
+externCallW prog _ loc WasmStr name = stringExternW prog loc name
+externCallW prog d _ WasmArray name = arrayExternW prog d name
+externCallW prog d _ WasmByteBlock name = byteBlockExternW prog d name
+externCallW prog _ loc _ name = match scalarExternW prog name
+  None => hostExternW prog loc name
+  call => call
+
+emitOperandsW : Prog ->
   Env ->
   Int ->
-  CExpr ->
-  CExpr ->
-  CExpr ->
+  String ->
+  List OperandW ->
+  List CExpr ->
   List String
-emitStrSliceOperands prog env d lo hi s =
-  intArgI32 prog env d lo
-    ++ intArgI32 prog env d hi
-    ++ emitRefExpr prog env d s
-    ++ ["ref.cast (ref $str)"]
+emitOperandsW prog env d name = go
+  where
+    go ((Constant instrs) :: operands) args = instrs ++ go operands args
+    go (operand :: operands) (arg :: args) =
+      let pushed = emitOperandW prog env d operand arg
+      pushed ++ go operands args
+    go [] [] = []
+    go _ _ = missLP prog "wasm: \{name} is given a wrong number of arguments"
 
--- `intToString` : i31 Int → unbox → i64 → $mdk_int_to_str → (ref $str) (an (ref eq)).
--- `stringLength` : (ref $str) → cached cp_count (O(1), §5 INTRINSIC) → i31 Int.
--- `putStr`/`putStrLn` : (ref $str) → byte-write (no/with trailing '\n'); Unit (i31 0).
--- `flushStdout` : no-op (byte writes are unbuffered through the host import); Unit.
--- `charToStr`/`stringConcat` are W6b (charToStr needs a codepoint→$str runtime;
--- stringConcat takes a `List String`, which needs W7 list support).
-emitStrExternRef : Prog -> Env -> Int -> String -> List CExpr -> List String
-emitStrExternRef prog env d "intToString" [a] =
-  emitIntRawW prog env d a ++ [rtCallW prog "mdk_int_to_str" 1]
-emitStrExternRef prog _env _d "intToString" _ =
-  missLP prog "wasm W6: intToString takes exactly one argument"
-emitStrExternRef prog env d "stringLength" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $str)", "struct.get $str $cp_count", "ref.i31"]
-emitStrExternRef prog _env _d "stringLength" _ =
-  missLP prog "wasm W6: stringLength takes exactly one argument"
-emitStrExternRef prog env d "stringByteLength" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $str)", "struct.get $str $bytes", "array.len", "ref.i31"]
-emitStrExternRef prog _env _d "stringByteLength" _ =
-  missLP prog "wasm W6: stringByteLength takes exactly one argument"
-emitStrExternRef prog env d "putStr" [a] =
-  emitRefExpr prog env d a
-    ++ [
-      "ref.cast (ref $str)",
-      rtCallW prog "mdk_print_str" 1,
-      "i32.const 0",
-      "ref.i31",
-    ]
-emitStrExternRef prog _env _d "putStr" _ =
-  missLP prog "wasm W6: putStr takes exactly one argument"
-emitStrExternRef prog env d "putStrLn" [a] =
-  emitRefExpr prog env d a
-    ++ [
-      "ref.cast (ref $str)",
-      rtCallW prog "mdk_print_strln" 1,
-      "i32.const 0",
-      "ref.i31",
-    ]
-emitStrExternRef prog _env _d "putStrLn" _ =
-  missLP prog "wasm W6: putStrLn takes exactly one argument"
-emitStrExternRef prog env d "ePutStr" [a] =
-  emitRefExpr prog env d a
-    ++ [
-      "ref.cast (ref $str)",
-      rtCallW prog "mdk_eprint_str" 1,
-      "i32.const 0",
-      "ref.i31",
-    ]
-emitStrExternRef prog _env _d "ePutStr" _ =
-  missLP prog "wasm W8: ePutStr takes exactly one argument"
-emitStrExternRef prog env d "ePutStrLn" [a] =
-  emitRefExpr prog env d a
-    ++ [
-      "ref.cast (ref $str)",
-      rtCallW prog "mdk_eprint_strln" 1,
-      "i32.const 0",
-      "ref.i31",
-    ]
-emitStrExternRef prog _env _d "ePutStrLn" _ =
-  missLP prog "wasm W8: ePutStrLn takes exactly one argument"
-emitStrExternRef _ _ _ "flushStdout" _ = ["i32.const 0", "ref.i31"]
--- charToStr : a Char is an i31 codepoint (ref eq) → unbox to i32 → $mdk_char_to_str.
-emitStrExternRef prog env d "charToStr" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref i31)", "i31.get_u", rtCallW prog "mdk_char_to_str" 1]
-emitStrExternRef prog _env _d "charToStr" _ =
-  missLP prog "wasm W8: charToStr takes exactly one argument"
--- stringConcat : a List String (ref eq) → walk the W7 cons list → fresh $str.
-emitStrExternRef prog env d "stringConcat" [a] =
-  emitRefExpr prog env d a ++ [rtCallW prog "mdk_str_concat" 1]
-emitStrExternRef prog _env _d "stringConcat" _ =
-  missLP prog "wasm W8: stringConcat takes exactly one argument"
--- stringSlice lo hi s : lo/hi are Int codepoint indices, s a $str.
-emitStrExternRef prog env d "stringSlice" [lo, hi, s] =
-  emitStrSliceOperands prog env d lo hi s ++ [rtCallW prog "mdk_str_slice" 3]
-emitStrExternRef prog _env _d "stringSlice" _ =
-  missLP prog "wasm W8: stringSlice takes exactly three arguments"
--- stringCodepointAtByte s b : s a $str, b an Int byte offset; the packed
--- codepoint * 8 + width comes back as an i31 Int.
-emitStrExternRef prog env d "stringCodepointAtByte" [s, b] =
-  emitRefExpr prog env d s
-    ++ ["ref.cast (ref $str)"]
-    ++ intArgI32 prog env d b
-    ++ [rtCallW prog "mdk_str_cp_at_byte" 2, "ref.i31"]
-emitStrExternRef prog _env _d "stringCodepointAtByte" _ =
-  missLP prog "wasm: stringCodepointAtByte takes exactly two arguments"
-emitStrExternRef prog _env _d "stringSliceBytes" _ =
-  missLP prog "wasm: stringSliceBytes takes exactly three arguments"
-emitStrExternRef prog env d "stringToUpper" [s] =
-  emitRefExpr prog env d s
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_upper" 1]
-emitStrExternRef prog _env _d "stringToUpper" _ =
-  missLP prog "wasm W8: stringToUpper takes exactly one argument"
-emitStrExternRef prog env d "stringToLower" [s] =
-  emitRefExpr prog env d s
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_lower" 1]
-emitStrExternRef prog _env _d "stringToLower" _ =
-  missLP prog "wasm W8: stringToLower takes exactly one argument"
--- hashString : a $str → FNV-1a i32 in [0,2^30) → i31 Int.
-emitStrExternRef prog env d "hashString" [s] =
-  emitRefExpr prog env d s
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_hash_string" 1, "ref.i31"]
-emitStrExternRef prog _env _d "hashString" _ =
-  missLP prog "wasm W8: hashString takes exactly one argument"
--- W8b: floatToString : a boxed $float → unbox → $mdk_float_to_str → (ref $str).
-emitStrExternRef prog env d "floatToString" [a] =
-  emitRefExpr prog env d a
-    ++ [
-      "ref.cast (ref $float)",
-      "struct.get $float 0",
-      rtCallW prog "mdk_float_to_str" 1,
-    ]
-emitStrExternRef prog _env _d "floatToString" _ =
-  missLP prog "wasm W8b: floatToString takes exactly one argument"
--- floatToFixed digits x : an Int and a boxed $float -> $mdk_float_to_fixed.
-emitStrExternRef prog env d "floatToFixed" [n, a] =
-  intArgI32 prog env d n
-    ++ emitRefExpr prog env d a
-    ++ [
-      "ref.cast (ref $float)",
-      "struct.get $float 0",
-      rtCallW prog "mdk_float_to_fixed" 2,
-    ]
-emitStrExternRef prog _env _d "floatToFixed" _ =
-  missLP prog "wasm: floatToFixed takes exactly two arguments"
--- floatToSignificant digits x : the same shape, -> $mdk_float_to_significant.
-emitStrExternRef prog env d "floatToSignificant" [n, a] =
-  intArgI32 prog env d n
-    ++ emitRefExpr prog env d a
-    ++ [
-      "ref.cast (ref $float)",
-      "struct.get $float 0",
-      rtCallW prog "mdk_float_to_significant" 2,
-    ]
-emitStrExternRef prog _env _d "floatToSignificant" _ =
-  missLP prog "wasm: floatToSignificant takes exactly two arguments"
--- W8b: stringIndexOf needle hay : two $str → Option Int (ref eq).  The runtime fn
--- builds the Some/None result directly (Some idx / None), so no inline ctor here.
-emitStrExternRef prog env d "stringIndexOf" [needle, hay] =
-  emitRefExpr prog env d needle
-    ++ ["ref.cast (ref $str)"]
-    ++ emitRefExpr prog env d hay
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_index_of" 2]
-emitStrExternRef prog _env _d "stringIndexOf" _ =
-  missLP prog "wasm W8b: stringIndexOf takes exactly two arguments"
--- W8c: byte-level searches over two $str.  Bool / Int results are i32 immediates
--- from the runtime fns; stringLastIndexOf builds its Option Int like $mdk_str_index_of.
-emitStrExternRef prog env d "stringStartsWith" [p, s] =
-  emitRefExpr prog env d p
-    ++ ["ref.cast (ref $str)"]
-    ++ emitRefExpr prog env d s
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_starts_with" 2, "ref.i31"]
-emitStrExternRef prog _env _d "stringStartsWith" _ =
-  missLP prog "wasm W8c: stringStartsWith takes exactly two arguments"
-emitStrExternRef prog env d "stringEndsWith" [p, s] =
-  emitRefExpr prog env d p
-    ++ ["ref.cast (ref $str)"]
-    ++ emitRefExpr prog env d s
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_ends_with" 2, "ref.i31"]
-emitStrExternRef prog _env _d "stringEndsWith" _ =
-  missLP prog "wasm W8c: stringEndsWith takes exactly two arguments"
-emitStrExternRef prog env d "stringCountOccurrences" [n, h] =
-  emitRefExpr prog env d n
-    ++ ["ref.cast (ref $str)"]
-    ++ emitRefExpr prog env d h
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_count_occ" 2, "ref.i31"]
-emitStrExternRef prog _env _d "stringCountOccurrences" _ =
-  missLP prog "wasm W8c: stringCountOccurrences takes exactly two arguments"
--- stringFindBytesFrom needle hay from : two $str and an Int byte offset; the
--- byte offset of the match, or -1, comes back as an i31 Int.
-emitStrExternRef prog env d "stringFindBytesFrom" [n, h, from] =
-  emitRefExpr prog env d n
-    ++ ["ref.cast (ref $str)"]
-    ++ emitRefExpr prog env d h
-    ++ ["ref.cast (ref $str)"]
-    ++ intArgI32 prog env d from
-    ++ [rtCallW prog "mdk_str_find_from" 3, "ref.i31"]
-emitStrExternRef prog _env _d "stringFindBytesFrom" _ =
-  missLP prog "wasm: stringFindBytesFrom takes exactly three arguments"
-emitStrExternRef prog env d "stringLastIndexOf" [n, h] =
-  emitRefExpr prog env d n
-    ++ ["ref.cast (ref $str)"]
-    ++ emitRefExpr prog env d h
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_last_index_of" 2]
-emitStrExternRef prog _env _d "stringLastIndexOf" _ =
-  missLP prog "wasm W8c: stringLastIndexOf takes exactly two arguments"
--- W8d: stringToInt / stringReverse take one $str; stringJoin a $str and a cons list.
-emitStrExternRef prog env d "stringToInt" [s] =
-  emitRefExpr prog env d s
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_to_int" 1]
-emitStrExternRef prog _env _d "stringToInt" _ =
-  missLP prog "wasm W8d: stringToInt takes exactly one argument"
-emitStrExternRef prog env d "stringReverse" [s] =
-  emitRefExpr prog env d s
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_reverse" 1]
-emitStrExternRef prog _env _d "stringReverse" _ =
-  missLP prog "wasm W8d: stringReverse takes exactly one argument"
-emitStrExternRef prog env d "stringJoin" [sep, parts] =
-  emitRefExpr prog env d sep
-    ++ ["ref.cast (ref $str)"]
-    ++ emitRefExpr prog env d parts
-    ++ [rtCallW prog "mdk_str_join" 2]
-emitStrExternRef prog _env _d "stringJoin" _ =
-  missLP prog "wasm W8d: stringJoin takes exactly two arguments"
--- W8b: stringCompare a b : two $str → Ordering (ref eq).  The runtime fn returns the
--- Lt/Eq/Gt i31 immediate directly.
-emitStrExternRef prog env d "stringCompare" [a, b] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $str)"]
-    ++ emitRefExpr prog env d b
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_compare" 2]
-emitStrExternRef prog _env _d "stringCompare" _ =
-  missLP prog "wasm W8b: stringCompare takes exactly two arguments"
--- W11b: stringToChars : String -> Array Char.  Decode the $str's UTF-8 bytes into a
--- fresh $arr of `cp_count` i31 Char codepoints.  The runtime fn builds the $arr.
-emitStrExternRef prog env d "stringToChars" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_to_chars" 1]
-emitStrExternRef prog _env _d "stringToChars" _ =
-  missLP prog "wasm W11b: stringToChars takes exactly one argument"
--- W11b: stringFromChars : Array Char -> String.  Encode an $arr of i31 Char codepoints
--- into a fresh $str (UTF-8); cp_count = array.len.  The runtime fn builds the $str.
-emitStrExternRef prog env d "stringFromChars" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $arr)", rtCallW prog "mdk_chars_to_str" 1]
-emitStrExternRef prog _env _d "stringFromChars" _ =
-  missLP prog "wasm W11b: stringFromChars takes exactly one argument"
--- W11b: stringToUtf8Bytes : String -> Array Int.  Copy the $str's $u8arr backing into
--- a fresh $arr of i31 Int bytes (0..255).  stringFromUtf8Bytes : Array Int -> String —
--- blit the low 8 bits of each i31 back into a $u8arr + struct.new $str.
-emitStrExternRef prog env d "stringToUtf8Bytes" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_str_to_utf8_bytes" 1]
-emitStrExternRef prog _env _d "stringToUtf8Bytes" _ =
-  missLP prog "wasm W11b: stringToUtf8Bytes takes exactly one argument"
-emitStrExternRef prog env d "stringFromUtf8Bytes" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $arr)", rtCallW prog "mdk_utf8_bytes_to_str" 1]
-emitStrExternRef prog _env _d "stringFromUtf8Bytes" _ =
-  missLP prog "wasm W11b: stringFromUtf8Bytes takes exactly one argument"
--- charFromCode : Int -> Option Char.  The helper range-checks the whole Int, so one no
--- i31 holds is `None`, as on native.
-emitStrExternRef prog env d "charFromCode" [a] =
-  emitIntRawW prog env d a ++ [rtCallW prog "mdk_char_from_code" 1]
-emitStrExternRef prog _env _d "charFromCode" _ =
-  missLP prog "wasm W11b: charFromCode takes exactly one argument"
--- W9: debugStringLit s : $str -> $str (quote+escape with double-quotes).
-emitStrExternRef prog env d "debugStringLit" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_debug_string_lit" 1]
-emitStrExternRef prog _env _d "debugStringLit" _ =
-  missLP prog "wasm W9: debugStringLit takes exactly one argument"
--- W9: debugCharLit c : Char (i31) -> $str (quote+escape with single-quotes).
-emitStrExternRef prog env d "debugCharLit" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref i31)", "i31.get_u", rtCallW prog "mdk_debug_char_lit" 1]
-emitStrExternRef prog _env _d "debugCharLit" _ =
-  missLP prog "wasm W9: debugCharLit takes exactly one argument"
--- layer-6: stringToFloat : String -> Option Float.
--- Push the $str's bytes via the path channel, call mdk_str_to_float -> f64, return
--- Option Float (Some(boxed $float) | None) via the WAT runtime $mdk_string_to_float.
-emitStrExternRef prog env d "stringToFloat" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_string_to_float" 1]
-emitStrExternRef prog _env _d "stringToFloat" _ =
-  missLP prog "wasm layer-6: stringToFloat takes exactly one argument"
-emitStrExternRef prog _ _ name _ =
-  gapLP prog ("wasm W6: unsupported string extern '" ++ name ++ "'")
+emitOperandW : Prog -> Env -> Int -> OperandW -> CExpr -> List String
+emitOperandW prog env d (Converted instrs) arg =
+  emitRefExpr prog env d arg ++ instrs
+emitOperandW prog env d AsInt arg = emitIntRawW prog env d arg
+emitOperandW prog env d AsI32 arg =
+  i32OrW [rtCallW prog "mdk_int_i32" 1] (emitRefExpr prog env d arg)
+emitOperandW prog env d AsLowI32 arg =
+  emitIntRawW prog env d arg ++ ["i32.wrap_i64"]
+emitOperandW prog env d AsIndex arg = emitIndexW prog env d arg
+emitOperandW prog env d AsFloat arg = emitFloatRawW prog env d arg
+emitOperandW prog env d Discarded arg = emitRefExpr prog env d arg ++ ["drop"]
+emitOperandW _ _ _ (Constant instrs) _ = instrs
 
--- RNG: randomInt lo hi (i31 Int args → $mdk_random_int → i31 Int, INCLUSIVE);
--- randomBool/randomChar take a Unit arg (emitted + dropped) → i31 Bool/Char;
--- setSeed unboxes its i31 Int to i64 into the seed global.  Hash: hashInt/hashChar
--- `Ref x`     : allocate a fresh 1-field mutable $refbox, storing x as (ref eq).
--- `setRef r v` : overwrite field 0 of r's $refbox; result is Unit (i31 0).
--- `.value`    : struct.get the mutable field 0; handled in emitFieldAccessRef.
+emitSliceErrorW : Prog -> Env -> Int -> Loc -> CExpr -> CExpr -> List String
+emitSliceErrorW prog env d loc lo hi =
+  let emit = progEmit prog
+  let writeInt = [unboxIntW prog, rtCallW prog "mdk_write_err_int" 1]
+  trapOperands
+      prog
+      d
+      (emitRefExpr prog env d lo)
+      (emitRefExpr prog env d hi)
+      (siteLocInstrs emit (sitePackedW emit loc)
+        ++ wasmTrapBytes emit "runtime error [\{ESliceOob}]: slice ["
+        ++ writeInt
+        ++ flatMap (trapWordInstr emit) (textWords (strBytesW "..")))
+    ++ [unboxIntW prog]
+    ++ ["i64.const 1", "i64.add"]
+    ++ [rtCallW prog "mdk_write_err_int" 1]
+    ++ trapWordInstr emit (charCode ']')
+    ++ wasmTrapBytes emit " out of bounds\n"
+    ++ ["unreachable"]
+
+-- A trap-site literal: a file and its range, packed as the runtime reads them.
+emitSiteLiteralW : Prog -> List CExpr -> List String
+emitSiteLiteralW prog [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] =
+  emitLitRef
+    prog
+    (LInt (sitePackedW (progEmit prog) (Loc f line col endLine endCol)))
+emitSiteLiteralW prog _ =
+  missLP
+    prog
+    "wasm: a trap-site literal takes a file and four range coordinates"
+
+-- `Ref x`: a fresh one-field mutable `$refbox`.
 emitRefBoxNew : Prog -> Env -> Int -> List CExpr -> List String
 emitRefBoxNew prog env d [x] =
   emitRefExpr prog env d x ++ ["struct.new $refbox"]
@@ -1917,1250 +1639,6 @@ emitRefBoxSet prog env d [r, v] =
     ++ ["struct.set $refbox 0", "i32.const 0", "ref.i31"]
 emitRefBoxSet prog _env _d _ =
   missLP prog "wasm Ref: setRef takes exactly two arguments"
-
--- untag the i31 value to i32 (the runtime sign-extends to i64, matching the native
--- signed `tagged>>1`); hashBool passes the 0/1 i31.  All hash results fit i31
--- (masked to 2^30-1, non-negative).  randomFloat / hashFloat are DEFERRED (W8b —
--- they need Float boxing + the float formatter (shortest-round-trip since #57, NOT
--- %.12g — see wasm_preamble.mdk's W8b Float section); see the gap arms).
-emitLeafExternRef : Prog ->
-  Env ->
-  Int ->
-  Loc ->
-  String ->
-  List CExpr ->
-  List String
--- #179: randomInt lo hi — the draw (and lo/hi) can exceed ±2^30, so BOTH args unbox
--- through the i31/$boxint seam ($mdk_unbox_int → i64) and the i64 result reboxes via
--- $mdk_box_int.  Casting args + result to a bare `ref.i31` instead traps
--- `illegal cast` when lo/hi/draw fall outside i31 (e.g. `randomInt 0 1000000000000000`
--- draws a value far above 2^30).  $mdk_random_int is i64→i64 (mirrors native mdk_random_int:
--- inclusive, mask-and-reject over the unsigned span hi-lo+1).
--- lo > hi answers lo; every other span, the full Int range's 2^63 included, draws.
-emitLeafExternRef prog env d loc name0 args0 = go name0 args0
-  where
-    noReadiness args =
-      flatMap (a => emitRefExpr prog env d a ++ ["drop"]) args
-        ++ wasmTrap
-          (progEmit prog)
-          EWasmNoBinding
-          "ioPoll: descriptor readiness has no wasm binding (Net and Stdin bindings: #3666); build for a native target"
-    callLocation () =
-      siteLocInstrs (progEmit prog) (sitePackedW (progEmit prog) loc)
-    messageTrap code operand =
-      operand
-        ++ wasmTrapBytes (progEmit prog) "runtime error [\{code}]: "
-        ++ ["ref.cast (ref $str)", rtCallW prog "mdk_eprint_str" 1]
-        ++ trapWordInstr (progEmit prog) 10
-        ++ ["unreachable"]
-    indexTrap operand =
-      wasmTrapNum (progEmit prog) EIndexOob "index " operand " out of bounds"
-    go "randomInt" [lo, hi] =
-      emitIntRawW prog env d lo
-        ++ emitIntRawW prog env d hi
-        ++ [rtCallW prog "mdk_random_int" 2, boxIntW prog]
-    go "randomInt" _ =
-      missLP prog "wasm W8: randomInt takes exactly two arguments"
-    go "randomBool" [u] =
-      emitRefExpr prog env d u
-        ++ ["drop", rtCallW prog "mdk_random_bool" 0, "ref.i31"]
-    go "randomBool" _ =
-      missLP prog "wasm W8: randomBool takes exactly one (Unit) argument"
-    go "randomChar" [u] =
-      emitRefExpr prog env d u
-        ++ ["drop", rtCallW prog "mdk_random_char" 0, "ref.i31"]
-    go "randomChar" _ =
-      missLP prog "wasm W8: randomChar takes exactly one (Unit) argument"
-    -- #199: the seed is a general Int; unbox the full width through $mdk_unbox_int (→ i64)
-    -- so `setSeed 4503599627370497` no longer traps the i31 cast.
-    go "setSeed" [n] =
-      emitIntRawW prog env d n
-        ++ [
-          globalW prog "global.set" rngStateW,
-          "i32.const 1",
-          globalW prog "global.set" rngSeededW,
-          "i32.const 0",
-          "ref.i31",
-        ]
-    go "setSeed" _ = missLP prog "wasm W8: setSeed takes exactly one argument"
-    go "randomState" [u] =
-      emitRefExpr prog env d u
-        ++ [
-          "drop",
-          rtCallW prog "mdk_rng_ensure" 0,
-          globalW prog "global.get" rngStateW,
-          "struct.new $u64",
-        ]
-    go "randomState" _ =
-      missLP prog "wasm W8: randomState takes exactly one (Unit) argument"
-    go "restoreRandomState" [state] =
-      emitRefExpr prog env d state
-        ++ unboxU64W
-        ++ [
-          globalW prog "global.set" rngStateW,
-          "i32.const 1",
-          globalW prog "global.set" rngSeededW,
-          "i32.const 0",
-          "ref.i31",
-        ]
-    go "restoreRandomState" _ =
-      missLP prog "wasm W8: restoreRandomState takes exactly one argument"
-    -- #199: hashInt unboxes the FULL-WIDTH Int (via $mdk_unbox_int → i64) so an Int key
-    -- outside ±2^30 (e.g. a HashMap Int) hashes correctly instead of trapping the i31 cast;
-    -- $mdk_hash_int now takes i64.  hashChar's codepoint fits i32 → sign-extend to i64.
-    go "hashInt" [a] =
-      emitIntRawW prog env d a ++ [rtCallW prog "mdk_hash_int" 1, "ref.i31"]
-    go "hashInt" _ = missLP prog "wasm W8: hashInt takes exactly one argument"
-    go "hashChar" [a] =
-      emitRefExpr prog env d a
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          "i64.extend_i32_s",
-          rtCallW prog "mdk_hash_int" 1,
-          "ref.i31",
-        ]
-    go "hashChar" _ = missLP prog "wasm W8: hashChar takes exactly one argument"
-    go "hashBool" [a] =
-      emitRefExpr prog env d a
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          rtCallW prog "mdk_hash_bool" 1,
-          "ref.i31",
-        ]
-    go "hashBool" _ = missLP prog "wasm W8: hashBool takes exactly one argument"
-    -- W11: charCode : Char -> Int — a Char is an i31 codepoint immediate.  Cast to i31,
-    -- read the unsigned payload (the codepoint), wrap back as an i31 Int.  The unbox +
-    -- rebox is identity on the bits (both Char and Int are i31 codepoint / integer), but
-    -- the cast ensures Wasm's type-safe path through (ref eq).
-    go "charCode" [a] =
-      emitRefExpr prog env d a ++ ["ref.cast (ref i31)", "i31.get_u", "ref.i31"]
-    go "charCode" _ =
-      missLP prog "wasm W11: charCode takes exactly one argument"
-    -- W11b: char classification predicates (ASCII-only, byte-identical to medaka_rt.c).
-    -- Char is i31 codepoint; unbox with i31.get_u, call WAT helper, result is i32 0/1 → ref.i31.
-    -- charIsAlpha c → (c>='a'&&c<='z')||(c>='A'&&c<='Z')
-    go "charIsAlpha" [a] =
-      emitRefExpr prog env d a
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          rtCallW prog "mdk_char_is_alpha" 1,
-          "ref.i31",
-        ]
-    go "charIsAlpha" _ =
-      missLP prog "wasm W11b: charIsAlpha takes exactly one argument"
-    -- charIsSpace c → c==32 || (c>=9 && c<=13)
-    go "charIsSpace" [a] =
-      emitRefExpr prog env d a
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          rtCallW prog "mdk_char_is_space" 1,
-          "ref.i31",
-        ]
-    go "charIsSpace" _ =
-      missLP prog "wasm W11b: charIsSpace takes exactly one argument"
-    -- charIsUpper c → c>='A'&&c<='Z'
-    go "charIsUpper" [a] =
-      emitRefExpr prog env d a
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          rtCallW prog "mdk_char_is_upper" 1,
-          "ref.i31",
-        ]
-    go "charIsUpper" _ =
-      missLP prog "wasm W11b: charIsUpper takes exactly one argument"
-    -- charIsLower c → c>='a'&&c<='z'
-    go "charIsLower" [a] =
-      emitRefExpr prog env d a
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          rtCallW prog "mdk_char_is_lower" 1,
-          "ref.i31",
-        ]
-    go "charIsLower" _ =
-      missLP prog "wasm W11b: charIsLower takes exactly one argument"
-    -- charIsPunct: exact set from medaka_rt.c switch — Unicode Pc/Pd/Pe/Pf/Pi/Po/Ps for ASCII.
-    go "charIsPunct" [a] =
-      emitRefExpr prog env d a
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          rtCallW prog "mdk_char_is_punct" 1,
-          "ref.i31",
-        ]
-    go "charIsPunct" _ =
-      missLP prog "wasm W11b: charIsPunct takes exactly one argument"
-    -- charToUpper c → if c>='a'&&c<='z' then c-32 else c  (result = Char i31 codepoint)
-    go "charToUpper" [a] =
-      emitRefExpr prog env d a
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          rtCallW prog "mdk_char_to_upper" 1,
-          "ref.i31",
-        ]
-    go "charToUpper" _ =
-      missLP prog "wasm W11b: charToUpper takes exactly one argument"
-    -- charToLower c → if c>='A'&&c<='Z' then c+32 else c  (result = Char i31 codepoint)
-    go "charToLower" [a] =
-      emitRefExpr prog env d a
-        ++ [
-          "ref.cast (ref i31)",
-          "i31.get_u",
-          rtCallW prog "mdk_char_to_lower" 1,
-          "ref.i31",
-        ]
-    go "charToLower" _ =
-      missLP prog "wasm W11b: charToLower takes exactly one argument"
-    -- W8b Float leaf externs.  #199: intToFloat unboxes its Int arg through the $mdk_unbox_int
-    -- (→ i64) seam, and floatToInt reboxes its i64 truncation via $mdk_box_int — the SAME seam
-    -- randomInt/bitAnd use — so full-width Ints outside ±2^30 no longer trap the i31 cast.
-    -- hashFloat : $float → masked i32 → i31.  randomFloat : Unit arg dropped → $mdk_random_float.
-    go "intToFloat" [a] =
-      emitIntRawW prog env d a ++ [rtCallW prog "mdk_int_to_float" 1]
-    go "intToFloat" _ =
-      missLP prog "wasm W8b: intToFloat takes exactly one argument"
-    go "floatToInt" [a] =
-      emitRefExpr prog env d a
-        ++ [
-          "ref.cast (ref $float)",
-          rtCallW prog "mdk_float_to_int" 1,
-          boxIntW prog,
-        ]
-    go "floatToInt" _ =
-      missLP prog "wasm W8b: floatToInt takes exactly one argument"
-    go "hashFloat" [a] =
-      emitRefExpr prog env d a
-        ++ ["ref.cast (ref $float)", rtCallW prog "mdk_hash_float" 1, "ref.i31"]
-    go "hashFloat" _ =
-      missLP prog "wasm W8b: hashFloat takes exactly one argument"
-    go "randomFloat" [u] =
-      emitRefExpr prog env d u ++ ["drop", rtCallW prog "mdk_random_float" 0]
-    go "randomFloat" _ =
-      missLP prog "wasm W8b: randomFloat takes exactly one (Unit) argument"
-    -- W12 IO host-surface externs.  readFile/fileExists/getEnv take a $str path/name;
-    -- args takes a Unit (dropped); exit takes an i31 Int.  Each routes through the
-    -- byte-channel host-import runtime (ioHostRuntimeLines).  readFile returns a Result
-    -- (ref eq), fileExists a Bool i31, getEnv an Option (ref eq), args a List (ref eq),
-    -- exit traps (mdk_exit + unreachable, stack-polymorphic like panic).  The host takes
-    -- the code's low 32 bits, as C's `exit(int)` does.
-    -- A file extern whose path is an authority takes its grant last
-    -- (EFFECTS-SEMANTICS §8), and its runtime body hands both to the host, which
-    -- confines the path (`ioHostRuntimeLines`).
-    go "readFile" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_read_file_io" 2]
-    go "readFile" _ =
-      missLP prog "wasm W12: readFile takes exactly one argument and its grant"
-    go "canonicalizePath" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_canonicalize_path_io" 2]
-    go "canonicalizePath" _ =
-      missLP
-        prog
-        "wasm: canonicalizePath takes exactly one argument and its grant"
-    go "fileExists" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_file_exists_io" 2]
-    go "fileExists" _ =
-      missLP
-        prog
-        "wasm W12: fileExists takes exactly one argument and its grant"
-    go "pathEntryExists" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_path_entry_exists_io" 2]
-    go "pathEntryExists" _ =
-      missLP
-        prog
-        "wasm W12: pathEntryExists takes exactly one argument and its grant"
-    go "getEnv" [n] =
-      emitRefExpr prog env d n
-        ++ ["ref.cast (ref $str)", rtCallW prog "mdk_get_env_io" 1]
-    go "getEnv" _ = missLP prog "wasm W12: getEnv takes exactly one argument"
-    -- The stdin readers share one host-side buffer: a Unit argument is dropped, and
-    -- readExactly's Int is unboxed to the i64 the import takes.
-    go "readLine" [u] =
-      emitRefExpr prog env d u ++ ["drop", rtCallW prog "mdk_read_line_io" 0]
-    go "readLine" _ =
-      missLP prog "wasm: readLine takes exactly one (Unit) argument"
-    go "readLineOpt" [u] =
-      emitRefExpr prog env d u
-        ++ ["drop", rtCallW prog "mdk_read_line_opt_io" 0]
-    go "readLineOpt" _ =
-      missLP prog "wasm: readLineOpt takes exactly one (Unit) argument"
-    go "readAll" [u] =
-      emitRefExpr prog env d u ++ ["drop", rtCallW prog "mdk_read_all_io" 0]
-    go "readAll" _ =
-      missLP prog "wasm: readAll takes exactly one (Unit) argument"
-    go "readAllBytes" [u] =
-      emitRefExpr prog env d u
-        ++ ["drop", rtCallW prog "mdk_read_all_bytes_io" 0]
-    go "readAllBytes" _ =
-      missLP prog "wasm: readAllBytes takes exactly one (Unit) argument"
-    go "readExactly" [n] =
-      emitIntRawW prog env d n ++ [rtCallW prog "mdk_read_exactly_io" 1]
-    go "readExactly" _ =
-      missLP prog "wasm: readExactly takes exactly one argument"
-    -- osEntropyBytes unboxes its Int to the i64 the import takes and builds an Array Int;
-    -- executablePath takes a Unit (dropped) and answers its String through the result channel.
-    go "osEntropyBytes" [n] =
-      emitIntRawW prog env d n ++ [rtCallW prog "mdk_os_entropy_io" 1]
-    go "osEntropyBytes" _ =
-      missLP prog "wasm: osEntropyBytes takes exactly one argument"
-    go "executablePath" [u] =
-      emitRefExpr prog env d u
-        ++ ["drop", rtCallW prog "mdk_executable_path_io" 0]
-    go "executablePath" _ =
-      missLP prog "wasm: executablePath takes exactly one (Unit) argument"
-    -- The target of a wasm module is a constant, and so is what a stream of its
-    -- own is connected to: no terminal, of no size.
-    go "buildTarget" [u] =
-      emitRefExpr prog env d u
-        ++ ["drop"]
-        ++ emitLitRef prog (LString "wasm32-wasm")
-    go "buildTarget" _ =
-      missLP prog "wasm: buildTarget takes exactly one (Unit) argument"
-    go "isTerminalFd" [fd] =
-      emitRefExpr prog env d fd ++ ["drop", "i32.const 0", "ref.i31"]
-    go "isTerminalFd" _ =
-      missLP prog "wasm: isTerminalFd takes exactly one argument"
-    go "terminalWidthFd" [fd] =
-      emitRefExpr prog env d fd ++ ["drop"] ++ emitLitRef prog (LInt 0)
-    go "terminalWidthFd" _ =
-      missLP prog "wasm: terminalWidthFd takes exactly one argument"
-    go "terminalHeightFd" [fd] =
-      emitRefExpr prog env d fd ++ ["drop"] ++ emitLitRef prog (LInt 0)
-    go "terminalHeightFd" _ =
-      missLP prog "wasm: terminalHeightFd takes exactly one argument"
-    go "args" [u] =
-      emitRefExpr prog env d u ++ ["drop", rtCallW prog "mdk_args_io" 0]
-    go "args" _args =
-      missLP prog "wasm W12: args takes exactly one (Unit) argument"
-    go "exit" [code] =
-      emitIntRawW prog env d code
-        ++ [
-          "i32.wrap_i64",
-          rtCallW prog "mdk_exit" 1,
-          "unreachable",
-        ]
-    go "exit" _ = missLP prog "wasm W12: exit takes exactly one argument"
-    -- The clock externs: the two reads box the host's f64 seconds; sleepMs unboxes its
-    -- Int to the i64 the import takes (a non-positive count returns at once, host-side,
-    -- as medaka_rt.c's mdk_sleep_ms does).
-    go "wallTimeSec" [u] =
-      emitRefExpr prog env d u
-        ++ ["drop", rtCallW prog "mdk_wall_time_sec" 0, "struct.new $float"]
-    go "wallTimeSec" _ =
-      missLP prog "wasm: wallTimeSec takes exactly one (Unit) argument"
-    go "monotonicSec" [u] =
-      emitRefExpr prog env d u
-        ++ ["drop", rtCallW prog "mdk_monotonic_sec" 0, "struct.new $float"]
-    go "monotonicSec" _ =
-      missLP prog "wasm: monotonicSec takes exactly one (Unit) argument"
-    go "sleepMs" [n] =
-      emitIntRawW prog env d n
-        ++ [
-          rtCallW prog "mdk_sleep_ms" 1,
-          "i32.const 0",
-          "ref.i31",
-        ]
-    go "sleepMs" _ = missLP prog "wasm: sleepMs takes exactly one argument"
-    -- A WasmGC module has the host's collector and no arena: `regionEnter` answers
-    -- -1, which `regionLeave` does not read, and `regionLeave` its second argument.
-    go "regionEnter" [site] =
-      emitRefExpr prog env d site
-        ++ ["drop"]
-        ++ emitRefExpr prog env d (CLit (LInt (-1)))
-    go "regionEnter" _ =
-      missLP prog "wasm: regionEnter takes exactly one argument"
-    go "regionLeave" [token, x] =
-      emitRefExpr prog env d token ++ ["drop"] ++ emitRefExpr prog env d x
-    go "regionLeave" _ =
-      missLP prog "wasm: regionLeave takes exactly two arguments"
-    -- fetchText pushes its url through the path channel and answers a Result through the
-    -- result channel, as readFile does.
-    go "fetchText" [u, g] =
-      emitRefExpr prog env d u
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_fetch_text_io" 2]
-    go "fetchText" _ =
-      missLP prog "wasm: fetchText takes exactly one argument and its grant"
-    -- ioPoll and ioWatch: no wasm host binds descriptor readiness, so a call stops
-    -- with a coded runtime error.  It traps at run time, not at build time, because
-    -- the async scheduler's poller names ioWatch and calls it only when a task waits
-    -- on a descriptor; a clock-only async program must still build.  The arguments
-    -- are evaluated left to right first, as native evaluates them.
-    go "ioPoll" [fds, interests, timeout] =
-      noReadiness [fds, interests, timeout]
-    go "ioPoll" _ = missLP prog "wasm: ioPoll takes exactly three arguments"
-    go "ioWatch" [set, changes, timeout] = noReadiness [set, changes, timeout]
-    go "ioWatch" _ = missLP prog "wasm: ioWatch takes exactly three arguments"
-    go "ioWatchEnd" [set] = noReadiness [set]
-    go "ioWatchEnd" _ =
-      missLP prog "wasm: ioWatchEnd takes exactly one argument"
-    -- stage-D: byte-clean file I/O.  readFileBytes returns a Result String (Array Int);
-    -- writeFileBytes takes (path, Array Int) and returns Result String Unit.  Both route
-    -- into the fileBytes host seam ($mdk_read_file_bytes_io / $mdk_write_file_bytes_io).
-    go "copyFileRaw" [src, dst, srcGrant, dstGrant] =
-      emitRefExpr prog env d src
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d dst
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d srcGrant
-        ++ emitRefExpr prog env d dstGrant
-        ++ [rtCallW prog "mdk_copy_file_io" 4]
-    go "copyFileRaw" _ =
-      missLP prog "wasm: copyFileRaw takes two paths and their grants"
-    go "readFileBytes" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_read_file_bytes_io" 2]
-    go "readFileBytes" _ =
-      missLP
-        prog
-        "wasm stage-D: readFileBytes takes exactly one argument and its grant"
-    go "writeFileBytes" [p, arr, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d arr
-        ++ ["ref.cast (ref $arr)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_write_file_bytes_io" 3]
-    go "writeFileBytes" _ =
-      missLP
-        prog
-        "wasm stage-D: writeFileBytes takes exactly two arguments and its grant"
-    go "writeFile" [p, s, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d s
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_write_file_io" 3]
-    go "writeFile" _ =
-      missLP prog "wasm: writeFile takes exactly two arguments and its grant"
-    go "appendFile" [p, s, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d s
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_append_file_io" 3]
-    go "appendFile" _ =
-      missLP prog "wasm: appendFile takes exactly two arguments and its grant"
-    go "rename" [src, dst, gs, gd] =
-      emitRefExpr prog env d src
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d dst
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d gs
-        ++ emitRefExpr prog env d gd
-        ++ [rtCallW prog "mdk_rename_io" 4]
-    go "rename" _ =
-      missLP
-        prog
-        "wasm: rename takes exactly two arguments and the grant of each"
-    go "listDir" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_list_dir_io" 2]
-    go "listDir" _ =
-      missLP prog "wasm: listDir takes exactly one argument and its grant"
-    go "statFile" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_stat_file_io" 2]
-    go "statFile" _ =
-      missLP prog "wasm: statFile takes exactly one argument and its grant"
-    go "createPrivateEntryRaw" [p, directory, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d directory
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_create_private_entry_io" 3]
-    go "createPrivateEntryRaw" _ =
-      missLP
-        prog
-        "wasm: createPrivateEntryRaw takes two arguments and its grant"
-    go "makeDir" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_make_dir_io" 2]
-    go "makeDir" _ =
-      missLP prog "wasm: makeDir takes exactly one argument and its grant"
-    go "removeFile" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_remove_file_io" 2]
-    go "removeFile" _ =
-      missLP prog "wasm: removeFile takes exactly one argument and its grant"
-    go "removeDir" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_remove_dir_io" 2]
-    go "removeDir" _ =
-      missLP prog "wasm: removeDir takes exactly one argument and its grant"
-    go "fsync" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_fsync_io" 2]
-    go "fsync" _ =
-      missLP prog "wasm: fsync takes exactly one argument and its grant"
-    go "fileMode" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_file_mode_io" 2]
-    go "fileMode" _ =
-      missLP prog "wasm: fileMode takes exactly one argument and its grant"
-    go "isSymlink" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_is_symlink_io" 2]
-    go "isSymlink" _ =
-      missLP prog "wasm: isSymlink takes exactly one argument and its grant"
-    go "setFileMode" [p, m, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d m
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_set_file_mode_io" 3]
-    go "setFileMode" _ =
-      missLP prog "wasm: setFileMode takes two arguments and its grant"
-    go "makeTempDir" [prefix] =
-      emitRefExpr prog env d prefix
-        ++ ["ref.cast (ref $str)"]
-        ++ [rtCallW prog "mdk_make_temp_dir_io" 1]
-    go "makeTempDir" _ =
-      missLP prog "wasm: makeTempDir takes exactly one argument"
-    go "readLink" [p, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_read_link_io" 2]
-    go "readLink" _ =
-      missLP prog "wasm: readLink takes exactly one argument and its grant"
-    go "createSymlink" [t, p, g] =
-      emitRefExpr prog env d t
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_create_symlink_io" 3]
-    go "createSymlink" _ =
-      missLP prog "wasm: createSymlink takes two arguments and its grant"
-    go "setModifiedTime" [p, t, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d t
-        ++ ["ref.cast (ref $float)", "struct.get $float 0"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_set_modified_time_io" 3]
-    go "setModifiedTime" _ =
-      missLP prog "wasm: setModifiedTime takes two arguments and its grant"
-    go "writeFileMode" [p, m, s, g] =
-      emitRefExpr prog env d p
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d m
-        ++ emitRefExpr prog env d s
-        ++ ["ref.cast (ref $str)"]
-        ++ emitRefExpr prog env d g
-        ++ [rtCallW prog "mdk_write_file_mode_io" 4]
-    go "writeFileMode" _ =
-      missLP prog "wasm: writeFileMode takes three arguments and its grant"
-    go "panic" [msg] =
-      messageTrap EPanic (emitRefExpr prog env d msg ++ callLocation ())
-    go "panic" _ = missLP prog "wasm W10: panic takes exactly one argument"
-    go "indexError" [msg] =
-      messageTrap EIndexOob (emitRefExpr prog env d msg ++ callLocation ())
-    go "indexError" _ =
-      missLP prog "wasm Index-16a: indexError takes exactly one argument"
-    go "indexErrorAt" [idx] =
-      indexTrap (emitRefExpr prog env d idx ++ callLocation ())
-    go "indexErrorAt" _ =
-      missLP prog "wasm #1787: indexErrorAt takes exactly one argument"
-    go "indexErrorAtSite" [site, idx] =
-      indexTrap (locatedOperand prog env d site idx)
-    go "indexErrorAtSite" _ =
-      missLP prog "wasm: indexErrorAtSite takes exactly two arguments"
-    go "panicAt" [site, msg] =
-      messageTrap EPanic (locatedOperand prog env d site msg)
-    go name [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)]
-      | name == siteSentinelName =
-        emitLitRef
-          prog
-          (LInt (sitePackedW (progEmit prog) (Loc f line col endLine endCol)))
-    go name _
-      | name == siteSentinelName =
-        missLP
-          prog
-          "wasm: a trap-site literal takes a file and four range coordinates"
-    go "panicAt" _ = missLP prog "wasm: panicAt takes exactly two arguments"
-    go "sliceError" [lo, hi] =
-      let emit = progEmit prog
-      let writeInt = [unboxIntW prog, rtCallW prog "mdk_write_err_int" 1]
-      trapOperands
-          prog
-          d
-          (emitRefExpr prog env d lo)
-          (emitRefExpr prog env d hi)
-          (callLocation ()
-            ++ wasmTrapBytes emit "runtime error [\{ESliceOob}]: slice ["
-            ++ writeInt
-            ++ flatMap (trapWordInstr emit) (textWords (strBytesW "..")))
-        ++ [unboxIntW prog]
-        ++ ["i64.const 1", "i64.add"]
-        ++ [rtCallW prog "mdk_write_err_int" 1]
-        ++ trapWordInstr emit (charCode ']')
-        ++ wasmTrapBytes emit " out of bounds\n"
-        ++ ["unreachable"]
-    go "sliceError" _ =
-      missLP prog "wasm #670: sliceError takes exactly two arguments"
-    -- The `int`-prefixed bit externs are the originals under unshadowable names.
-    go "intBitAnd" args = go "bitAnd" args
-    go "intBitOr" args = go "bitOr" args
-    go "intBitXor" args = go "bitXor" args
-    go "intBitNot" args = go "bitNot" args
-    go "intShiftLeft" args = go "shiftLeft" args
-    go "intShiftRight" args = go "shiftRight" args
-    -- stage-A: bitwise / shift externs (Int -> Int -> Int).  Args are (ref eq) boxed Ints;
-    -- unbox both to i64 via $mdk_unbox_int, apply the i64 op, rebox via $mdk_box_int.
-    -- The shifts call `$mdk_shift_left`/`$mdk_shift_right` (intRuntimeLines), which
-    -- define every amount as native's mdk_shift_left/right do: a negative amount panics,
-    -- 63 or more shifts every bit out, and shiftRight is arithmetic.  shiftLeft's bits
-    -- past bit 62 are dropped (`lowIntBitsW`), as native's retag drops them.
-    go "bitAnd" [a, b] =
-      emitIntRawW prog env d a
-        ++ emitIntRawW prog env d b
-        ++ ["i64.and", boxIntW prog]
-    go "bitAnd" _ =
-      missLP prog "wasm stage-A: bitAnd takes exactly two arguments"
-    go "shiftLeft" [a, b] =
-      emitIntRawW prog env d a
-        ++ emitIntRawW prog env d b
-        ++ intShiftCall prog "left"
-        ++ lowIntBitsW
-        ++ [boxIntW prog]
-    go "shiftLeft" _ =
-      missLP prog "wasm stage-A: shiftLeft takes exactly two arguments"
-    go "shiftRight" [a, b] =
-      emitIntRawW prog env d a
-        ++ emitIntRawW prog env d b
-        ++ intShiftCall prog "right"
-        ++ [boxIntW prog]
-    go "shiftRight" _ =
-      missLP prog "wasm stage-A: shiftRight takes exactly two arguments"
-    -- #101: bitwise completion (mirror llvm mdk_bit_or/xor/not).  bitOr/bitXor are exact
-    -- i64 two's-complement ops; bitNot n = n xor -1 (== ~n = -n-1, matches native mdk_bit_not
-    -- for all in-range Ints).  intBitsToFloat reinterprets the unboxed i64 bit pattern as f64.
-    go "bitOr" [a, b] =
-      emitIntRawW prog env d a
-        ++ emitIntRawW prog env d b
-        ++ ["i64.or", boxIntW prog]
-    go "bitXor" [a, b] =
-      emitIntRawW prog env d a
-        ++ emitIntRawW prog env d b
-        ++ ["i64.xor", boxIntW prog]
-    go "bitNot" [a] =
-      emitIntRawW prog env d a ++ ["i64.const -1", "i64.xor", boxIntW prog]
-    go "intBitsToFloat" [a] =
-      emitIntRawW prog env d a ++ ["f64.reinterpret_i64", "struct.new $float"]
-    -- `u8Truncate`/`u16Truncate`/`u32Truncate` keep the low n bits of the Int (a
-    -- non-negative result, so a U32 above 2^30 reboxes into `$boxint`); the `ToInt`
-    -- forms are the identity on the word.
-    go "u8Truncate" [a] = emitTruncateRef prog env d "U8" a
-    go "u16Truncate" [a] = emitTruncateRef prog env d "U16" a
-    go "u32Truncate" [a] = emitTruncateRef prog env d "U32" a
-    go "u8ToInt" [a] = emitRefExpr prog env d a
-    go "u16ToInt" [a] = emitRefExpr prog env d a
-    go "u32ToInt" [a] = emitRefExpr prog env d a
-    -- `i32Truncate` sign-extends the Int's low 32 bits, so a negative `I32` stays an
-    -- i31 or `$boxint` word like any Int; `i32ToInt` is the identity on that word.
-    go "i32Truncate" [a] =
-      emitIntRawW prog env d a ++ ["i64.extend32_s", boxIntW prog]
-    go "i32ToInt" [a] = emitRefExpr prog env d a
-    -- the `I64` doors keep the 64 bits and change the cell they are read from.
-    go "i64FromBits" [a] =
-      emitRefExpr prog env d a ++ unboxU64W ++ ["struct.new $i64"]
-    go "i64ToBits" [a] =
-      emitRefExpr prog env d a ++ unboxI64W ++ ["struct.new $u64"]
-    -- `u64Truncate` boxes the Int's sign-extended i64, which is its value modulo
-    -- 2^64; `u64TruncateToInt` boxes the low 63 bits of the payload, bit 62 the sign.
-    go "u64Truncate" [a] = emitIntRawW prog env d a ++ ["struct.new $u64"]
-    go "u64TruncateToInt" [a] =
-      emitRefExpr prog env d a ++ unboxU64W ++ lowIntBitsW ++ [boxIntW prog]
-    go "u64BitAnd" [a, b] = emitU64KernelRef prog env d a b "i64.and"
-    go "u64BitOr" [a, b] = emitU64KernelRef prog env d a b "i64.or"
-    go "u64BitXor" [a, b] = emitU64KernelRef prog env d a b "i64.xor"
-    go "u64MulHigh" [a, b] =
-      emitU64KernelRef prog env d a b (rtCallW prog "mdk_u64_mulhi" 2)
-    go "u64ShiftLeft" [a, k] =
-      emitU64ShiftRef prog env d a k (rtCallW prog "mdk_u64_shl" 2)
-    go "u64ShiftRight" [a, k] =
-      emitU64ShiftRef prog env d a k (rtCallW prog "mdk_u64_shr" 2)
-    -- #101: libm math externs.  IEEE-exact unary ops → native f64 opcodes (correctly-rounded,
-    -- byte-match native libm); round → $mdk_round (C round(): half away from zero);
-    -- transcendentals → JS Math.* host imports; binary pow/atan2/hypot → host imports;
-    -- floatRem → $mdk_float_rem (WAT fmod, floatRemRuntimeLines).  A $float is
-    -- unboxed to f64, the op runs, the f64 result reboxes into a fresh (struct $float).
-    go "sqrt" [a] =
-      emitFloatRawW prog env d a ++ ["f64.sqrt", "struct.new $float"]
-    go "floor" [a] =
-      emitFloatRawW prog env d a ++ ["f64.floor", "struct.new $float"]
-    go "ceil" [a] =
-      emitFloatRawW prog env d a ++ ["f64.ceil", "struct.new $float"]
-    go "trunc" [a] =
-      emitFloatRawW prog env d a ++ ["f64.trunc", "struct.new $float"]
-    go "round" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_round" 1, "struct.new $float"]
-    go "cbrt" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_cbrt" 1, "struct.new $float"]
-    go "exp" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_exp" 1, "struct.new $float"]
-    go "log" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_log" 1, "struct.new $float"]
-    go "log2" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_log2" 1, "struct.new $float"]
-    go "log10" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_log10" 1, "struct.new $float"]
-    go "sin" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_sin" 1, "struct.new $float"]
-    go "cos" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_cos" 1, "struct.new $float"]
-    go "tan" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_tan" 1, "struct.new $float"]
-    go "asin" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_asin" 1, "struct.new $float"]
-    go "acos" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_acos" 1, "struct.new $float"]
-    go "atan" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_atan" 1, "struct.new $float"]
-    go "sinh" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_sinh" 1, "struct.new $float"]
-    go "cosh" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_cosh" 1, "struct.new $float"]
-    go "tanh" [a] =
-      emitFloatRawW prog env d a
-        ++ [rtCallW prog "mdk_tanh" 1, "struct.new $float"]
-    go "pow" [a, b] =
-      emitFloatRawW prog env d a
-        ++ emitFloatRawW prog env d b
-        ++ [rtCallW prog "mdk_pow" 2, "struct.new $float"]
-    go "atan2" [a, b] =
-      emitFloatRawW prog env d a
-        ++ emitFloatRawW prog env d b
-        ++ [rtCallW prog "mdk_atan2" 2, "struct.new $float"]
-    go "hypot" [a, b] =
-      emitFloatRawW prog env d a
-        ++ emitFloatRawW prog env d b
-        ++ [rtCallW prog "mdk_hypot" 2, "struct.new $float"]
-    go "floatRem" [a, b] =
-      emitFloatRawW prog env d a
-        ++ emitFloatRawW prog env d b
-        ++ [rtCallW prog "mdk_float_rem" 2, "struct.new $float"]
-    go name _ = gapLP prog ("wasm W8: unsupported leaf extern '" ++ name ++ "'")
-
--- Every arm emits all of its arguments, left to right, onto the operand stack and
--- only then stashes them in scratch locals: an argument is emitted at the arm's own
--- depth, so a nested builtin there reuses (and would overwrite) the same locals.
--- All work over `$arr = (array (mut (ref eq)))`.  Index/size args are i31 Ints
--- (unboxed to i32); element args are (ref eq).  NOTE the arg orders (runtime.mdk):
---   arrayLength    arr               → array.len → i31
---   arrayGetUnsafe idx arr           → (idx FIRST) cast arr, array.get
---   arrayMake      size init         → array.new $arr (init, size)
---   arrayMakeWith  size f            → alloc size, loop i: array.set (f applied to i)
---   arrayCopy      arr               → array.new (len) + array.copy
---   arraySetUnsafe idx val arr       → array.set; result Unit (i31 0)
---   arrayFromList  list              → alloc (length list), loop-fill from cons cells
-emitArrayExternRef : Prog -> Env -> Int -> String -> List CExpr -> List String
-emitArrayExternRef prog env d "arrayLength" [a] =
-  emitRefExpr prog env d a ++ ["ref.cast (ref $arr)", "array.len", "ref.i31"]
-emitArrayExternRef prog _env _d "arrayLength" _ =
-  missLP prog "wasm W10: arrayLength takes exactly one argument"
--- idx is the FIRST arg, the array the SECOND.  Cast arr, unbox idx, array.get.
-emitArrayExternRef prog env d "arrayGetUnsafe" [i, a] =
-  let arrL = w7Local prog WN.W7Aexarr d
-  let iL = w7Local prog WN.W7Aexi d
-  emitIndexW prog env d i
-    ++ emitRefExpr prog env d a
-    ++ ["ref.cast (ref $arr)", "local.set " ++ arrL]
-    ++ ["local.set " ++ iL]
-    ++ ["local.get " ++ arrL, "local.get " ++ iL]
-    ++ ["array.get $arr", "ref.as_non_null"]
-emitArrayExternRef prog _env _d "arrayGetUnsafe" _ =
-  missLP prog "wasm W10: arrayGetUnsafe takes exactly two arguments"
--- size FIRST, init SECOND, and the size is checked once both are computed.
--- array.new takes (init, size) from the stack.
-emitArrayExternRef prog env d "arrayMake" [n, init] =
-  let nL = w7Local prog WN.W7Aexn d
-  let vL = w7Local prog WN.W7Aexv d
-  emitRefExpr prog env d n
-    ++ emitRefExpr prog env d init
-    ++ ["local.set " ++ vL]
-    ++ [rtCallW prog "mdk_array_size" 1, "local.set " ++ nL]
-    ++ ["local.get " ++ vL, "local.get " ++ nL, "array.new $arr"]
-emitArrayExternRef prog _env _d "arrayMake" _ =
-  missLP prog "wasm W10: arrayMake takes exactly two arguments"
-emitArrayExternRef prog env d "arrayCopy" [a] =
-  let srcL = w7Local prog WN.W7Aexarr d
-  let dstL = w7Local prog WN.W7Raarr d
-  let nL = w7Local prog WN.W7Aexn d
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $arr)", "local.set " ++ srcL]
-    ++ [
-      "local.get " ++ srcL,
-      "ref.as_non_null",
-      "array.len",
-      "local.set " ++ nL,
-    ]
-    ++ [
-      "i32.const 0",
-      "ref.i31",
-      "local.get " ++ nL,
-      "array.new $arr",
-      "local.set " ++ dstL,
-    ]
-    ++ [
-      "local.get " ++ dstL,
-      "ref.as_non_null",
-      "i32.const 0",
-      "local.get " ++ srcL,
-      "ref.as_non_null",
-      "i32.const 0",
-      "local.get " ++ nL,
-      "array.copy $arr $arr",
-    ]
-    ++ ["local.get " ++ dstL, "ref.as_non_null"]
-emitArrayExternRef prog _env _d "arrayCopy" _ =
-  missLP prog "wasm W10: arrayCopy takes exactly one argument"
--- idx, val, arr.  array.set takes (arrayref, index, value); result Unit (i31 0).
-emitArrayExternRef prog env d "arraySetUnsafe" [i, v, a] =
-  let arrL = w7Local prog WN.W7Aexarr d
-  let iL = w7Local prog WN.W7Aexi d
-  let vL = w7Local prog WN.W7Aexv d
-  emitIndexW prog env d i
-    ++ emitRefExpr prog env d v
-    ++ emitRefExpr prog env d a
-    ++ ["ref.cast (ref $arr)", "local.set " ++ arrL, "local.set " ++ vL]
-    ++ ["local.set " ++ iL]
-    ++ ["local.get " ++ arrL, "local.get " ++ iL, "local.get " ++ vL]
-    ++ ["array.set $arr", "i32.const 0", "ref.i31"]
-emitArrayExternRef prog _env _d "arraySetUnsafe" _ =
-  missLP prog "wasm W10: arraySetUnsafe takes exactly three arguments"
--- size FIRST, f SECOND.  Alloc size slots (init 0), then loop i=0..n-1:
--- array.set arr i (apply f [i]).  f is applied via the universal $__mdk_apply.
-emitArrayExternRef prog env d "arrayMakeWith" [n, f] =
-  let arrL = w7Local prog WN.W7Aexarr d
-  let iL = w7Local prog WN.W7Aexi d
-  let nL = w7Local prog WN.W7Aexn d
-  let fL = w7Local prog WN.W7Aexf d
-  emitRefExpr prog env d n
-    ++ emitRefExpr prog env d f
-    ++ ["local.set " ++ fL]
-    ++ [rtCallW prog "mdk_array_size" 1, "local.set " ++ nL]
-    ++ [
-      "i32.const 0",
-      "ref.i31",
-      "local.get " ++ nL,
-      "array.new $arr",
-      "local.set " ++ arrL,
-    ]
-    ++ ["i32.const 0", "local.set " ++ iL]
-    ++ [
-      "block " ++ labelName WN.WLabelAexd d,
-      "loop " ++ labelName WN.WLabelAexl d,
-    ]
-    ++ [
-      "local.get " ++ iL,
-      "local.get " ++ nL,
-      "i32.ge_s",
-      "br_if " ++ labelName WN.WLabelAexd d,
-    ]
-    ++ ["local.get " ++ arrL, "ref.as_non_null", "local.get " ++ iL]
-    ++ ["local.get " ++ fL, "local.get " ++ iL, "ref.i31"]
-    ++ applyW prog CallValueW 1
-    ++ ["array.set $arr"]
-    ++ ["local.get " ++ iL, "i32.const 1", "i32.add", "local.set " ++ iL]
-    ++ ["br " ++ labelName WN.WLabelAexl d, "end", "end"]
-    ++ ["local.get " ++ arrL, "ref.as_non_null"]
-emitArrayExternRef prog _env _d "arrayMakeWith" _ =
-  missLP prog "wasm W10: arrayMakeWith takes exactly two arguments"
--- count the list (a $C_Cons chain ending in an i31 Nil), alloc that many slots,
--- walk the chain again filling cells in order.  Two-pass over a $C_Cons cursor.
-emitArrayExternRef prog env d "arrayFromList" [lst] =
-  let arrL = w7Local prog WN.W7Aexarr d
-  let iL = w7Local prog WN.W7Aexi d
-  let nL = w7Local prog WN.W7Aexn d
-  let curL = w7Local prog WN.W7Aexlst d
-  let headL = w7Local prog WN.W7Aexv d
-  -- pass 1: length.  cursor = lst; while not i31: n++, cursor = tail.
-  emitRefExpr prog env d lst
-    ++ ["local.tee " ++ headL, "local.set " ++ curL]
-    ++ ["i32.const 0", "local.set " ++ nL]
-    ++ [
-      "block " ++ labelName WN.WLabelAexcd d,
-      "loop " ++ labelName WN.WLabelAexcl d,
-    ]
-    ++ [
-      "local.get " ++ curL,
-      "ref.test (ref i31)",
-      "br_if " ++ labelName WN.WLabelAexcd d,
-    ]
-    ++ ["local.get " ++ nL, "i32.const 1", "i32.add", "local.set " ++ nL]
-    ++ [
-      "local.get " ++ curL,
-      "ref.cast (ref $C_Cons)",
-      "struct.get $C_Cons 2",
-      "local.set " ++ curL,
-    ]
-    ++ ["br " ++ labelName WN.WLabelAexcl d, "end", "end"]
-    -- alloc n slots
-    ++ [
-      "i32.const 0",
-      "ref.i31",
-      "local.get " ++ nL,
-      "array.new $arr",
-      "local.set " ++ arrL,
-    ]
-    -- pass 2: fill.  cursor = lst; i = 0; while not i31: set arr[i]=head, i++, cursor=tail.
-    ++ ["local.get " ++ headL, "local.set " ++ curL]
-    ++ ["i32.const 0", "local.set " ++ iL]
-    ++ [
-      "block " ++ labelName WN.WLabelAexfd d,
-      "loop " ++ labelName WN.WLabelAexfl d,
-    ]
-    ++ [
-      "local.get " ++ curL,
-      "ref.test (ref i31)",
-      "br_if " ++ labelName WN.WLabelAexfd d,
-    ]
-    ++ ["local.get " ++ arrL, "ref.as_non_null", "local.get " ++ iL]
-    ++ ["local.get " ++ curL, "ref.cast (ref $C_Cons)", "struct.get $C_Cons 1"]
-    ++ ["array.set $arr"]
-    ++ ["local.get " ++ iL, "i32.const 1", "i32.add", "local.set " ++ iL]
-    ++ [
-      "local.get " ++ curL,
-      "ref.cast (ref $C_Cons)",
-      "struct.get $C_Cons 2",
-      "local.set " ++ curL,
-    ]
-    ++ ["br " ++ labelName WN.WLabelAexfl d, "end", "end"]
-    ++ ["local.get " ++ arrL, "ref.as_non_null"]
-emitArrayExternRef prog _env _d "arrayFromList" _ =
-  missLP prog "wasm W10: arrayFromList takes exactly one argument"
--- stage-A: arrayBlit src srcOff dst dstOff len — copies `len` elements from src[srcOff..]
--- into dst[dstOff..] using `array.copy $arr $arr`.  Arg order from runtime.mdk: src, srcOff,
--- dst, dstOff, len.  Wasm array.copy takes: [dst, dstOff, src, srcOff, len] (all i32).
--- Int args (offsets/len) are i31 small ints; unbox with i31.get_s to i32.  Result = Unit.
-emitArrayExternRef prog env d "arrayBlit" [src, srcOff, dst, dstOff, len] =
-  let srcL = w7Local prog WN.W7Aexarr d
-  let dstL = w7Local prog WN.W7Raarr d
-  let soL = w7Local prog WN.W7Aexf d
-  let doL = w7Local prog WN.W7Aexv d
-  let nL = w7Local prog WN.W7Aexn d
-  emitRefExpr prog env d src
-    ++ emitRefExpr prog env d srcOff
-    ++ emitRefExpr prog env d dst
-    ++ emitRefExpr prog env d dstOff
-    ++ emitRefExpr prog env d len
-    ++ ["ref.cast (ref i31)", "i31.get_s", "local.set " ++ nL]
-    ++ ["local.set " ++ doL]
-    ++ ["ref.cast (ref $arr)", "local.set " ++ dstL]
-    ++ ["local.set " ++ soL]
-    ++ ["ref.cast (ref $arr)", "local.set " ++ srcL]
-    ++ ["local.get " ++ dstL]
-    ++ ["local.get " ++ doL, "ref.cast (ref i31)", "i31.get_s"]
-    ++ ["local.get " ++ srcL]
-    ++ ["local.get " ++ soL, "ref.cast (ref i31)", "i31.get_s"]
-    ++ ["local.get " ++ nL]
-    ++ ["array.copy $arr $arr", "i32.const 0", "ref.i31"]
-emitArrayExternRef prog _env _d "arrayBlit" _ =
-  missLP prog "wasm stage-A: arrayBlit takes exactly five arguments"
--- arrayFill val arr sets every element of arr to val.
-emitArrayExternRef prog env d "arrayFill" [val, arr] =
-  let arrL = w7Local prog WN.W7Aexarr d
-  let vL = w7Local prog WN.W7Aexv d
-  emitRefExpr prog env d val
-    ++ emitRefExpr prog env d arr
-    ++ ["ref.cast (ref $arr)", "local.set " ++ arrL, "local.set " ++ vL]
-    ++ ["local.get " ++ arrL, "i32.const 0", "local.get " ++ vL]
-    ++ ["local.get " ++ arrL, "array.len"]
-    ++ ["array.fill $arr", "i32.const 0", "ref.i31"]
-emitArrayExternRef prog _env _d "arrayFill" _ =
-  missLP prog "wasm stage-A: arrayFill takes exactly two arguments"
--- stage-B: floatToBytes64 : Float -> Array Int — reinterpret the boxed $float's f64 to
--- an i64 via i64.reinterpret_f64, then extract 8 bytes BIG-ENDIAN (byte 0 = bits>>56,
--- byte 7 = bits&0xFF) into a fresh 8-element $arr, each byte a boxed Int.  Matches
--- runtime/medaka_rt.c:mdk_float_to_bytes64 exactly (cell[i+1] = byte at (bits>>(8*(7-i)))&0xFF).
-emitArrayExternRef prog env d "floatToBytes64" [f] =
-  let arrL = w7Local prog WN.W7Aexarr d
-  let bitsL = w7Local prog WN.W7Aexbits d
-  emitRefExpr prog env d f
-    ++ [
-      "ref.cast (ref $float)",
-      "struct.get $float 0",
-      "i64.reinterpret_f64",
-      "local.set " ++ bitsL,
-    ]
-    -- alloc 8 slots (placeholder element, overwritten below)
-    ++ [
-      "i32.const 0",
-      "ref.i31",
-      "i32.const 8",
-      "array.new $arr",
-      "local.set " ++ arrL,
-    ]
-    ++ flatMap (i => f2bByteSet prog arrL bitsL i) [0, 1, 2, 3, 4, 5, 6, 7]
-    ++ ["local.get " ++ arrL, "ref.as_non_null"]
-emitArrayExternRef prog _env _d "floatToBytes64" _ =
-  missLP prog "wasm stage-B: floatToBytes64 takes exactly one argument"
--- stage-B: bytesToFloat64 : Array Int -> Int -> Float — read 8 bytes BIG-ENDIAN from the
--- $arr starting at index `off`, which $mdk_float64_offset holds to the array, assemble an
--- i64 (byte at off+0 → bits 56..63), then f64.reinterpret_i64 + box into a $float.  Matches runtime/medaka_rt.c:mdk_bytes_to_float64.
-emitArrayExternRef prog env d "bytesToFloat64" [arr, off] =
-  let arrL = w7Local prog WN.W7Aexarr d
-  let offL = w7Local prog WN.W7Aexi d
-  let bitsL = w7Local prog WN.W7Aexbits d
-  let offW = w7Local prog WN.W7Aexv d
-  emitRefExpr prog env d arr
-    ++ emitRefExpr prog env d off
-    ++ ["local.set " ++ offW, "ref.cast (ref $arr)", "local.set " ++ arrL]
-    ++ ["local.get " ++ offW, "local.get " ++ arrL]
-    ++ ["ref.as_non_null", "array.len", rtCallW prog "mdk_float64_offset" 2]
-    ++ ["local.set " ++ offL]
-    ++ ["i64.const 0", "local.set " ++ bitsL]
-    ++ flatMap
-      (i => b2fByteRead prog arrL offL bitsL i)
-      [0, 1, 2, 3, 4, 5, 6, 7]
-    ++ ["local.get " ++ bitsL, "f64.reinterpret_i64", "struct.new $float"]
-emitArrayExternRef prog _env _d "bytesToFloat64" _ =
-  missLP prog "wasm stage-B: bytesToFloat64 takes exactly two arguments"
-emitArrayExternRef prog _ _ name _ =
-  gapLP prog ("wasm W10: unsupported array extern '" ++ name ++ "'")
-
--- A block is a bare `$u8arr`; the four that loop or copy call into
--- byteBlockRuntimeLines, the four that don't are inline.  Arg orders follow
--- stdlib/runtime.mdk (index/size FIRST, block LAST), mirroring the $arr family:
---   byteBlockMake         n            → array.new $u8arr (0, n)
---   byteBlockLength       b            → array.len → i31
---   byteBlockGetUnsafe    i b          → (i FIRST) cast b, array.get_u → i31
---   byteBlockSetUnsafe    i v b        → array.set (low 8 bits of v); result Unit
---   byteBlockCopyUnsafe   n b          → $mdk_bb_copy (a COPY — freeze's engine half)
---   byteBlockBlit         s so d do n  → array.copy (memmove-equivalent; may overlap)
---   byteBlockFromIntArray a            → $mdk_bb_from_int_array
---   byteBlockToIntArray   b            → $mdk_bb_to_int_array
---   byteBlockFromString   s            → $mdk_bb_from_string
---   byteBlockToString     b            → $mdk_bb_to_string
---   byteBlockWriteStdout  b            → $mdk_bb_write_stdout
---   byteBlockWriteStderr  b            → $mdk_eprint_bytes
---   sha256Native          b            → $mdk_sha256
-emitByteBlockExternRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  List CExpr ->
-  List String
-emitByteBlockExternRef prog env d "byteBlockMake" [n] =
-  ["i32.const 0"]
-    ++ emitRefExpr prog env d n
-    ++ [rtCallW prog "mdk_bb_size" 1, "array.new $u8arr"]
-emitByteBlockExternRef prog _env _d "byteBlockMake" _ =
-  missLP prog "wasm: byteBlockMake takes exactly one argument"
-emitByteBlockExternRef prog env d "byteBlockLength" [b] =
-  emitRefExpr prog env d b ++ ["ref.cast (ref $u8arr)", "array.len", "ref.i31"]
-emitByteBlockExternRef prog _env _d "byteBlockLength" _ =
-  missLP prog "wasm: byteBlockLength takes exactly one argument"
-emitByteBlockExternRef prog env d "byteBlockGetUnsafe" [i, b] =
-  let iL = w7Local prog WN.W7Aexi d
-  let bL = w7Local prog WN.W7Aexv d
-  intArgI32 prog env d i
-    ++ emitRefExpr prog env d b
-    ++ ["local.set " ++ bL, "local.set " ++ iL]
-    ++ ["local.get " ++ bL, "ref.cast (ref $u8arr)", "local.get " ++ iL]
-    ++ ["array.get_u $u8arr", "ref.i31"]
-emitByteBlockExternRef prog _env _d "byteBlockGetUnsafe" _ =
-  missLP prog "wasm: byteBlockGetUnsafe takes exactly two arguments"
--- The i8 slot keeps the low eight bits of the stored i32 on its own, so the
--- explicit mask is what makes the 0..255 domain READABLE here rather than a
--- property of the array type; both agree with native's (unsigned char) cast.
-emitByteBlockExternRef prog env d "byteBlockSetUnsafe" [i, v, b] =
-  let iL = w7Local prog WN.W7Aexi d
-  let vL = w7Local prog WN.W7Aexn d
-  let bL = w7Local prog WN.W7Aexv d
-  intArgI32 prog env d i
-    ++ emitIntRawW prog env d v
-    ++ ["i32.wrap_i64"]
-    ++ emitRefExpr prog env d b
-    ++ ["local.set " ++ bL, "local.set " ++ vL, "local.set " ++ iL]
-    ++ ["local.get " ++ bL, "ref.cast (ref $u8arr)", "local.get " ++ iL]
-    ++ ["local.get " ++ vL, "i32.const 255", "i32.and"]
-    ++ ["array.set $u8arr", "i32.const 0", "ref.i31"]
-emitByteBlockExternRef prog _env _d "byteBlockSetUnsafe" _ =
-  missLP prog "wasm: byteBlockSetUnsafe takes exactly three arguments"
-emitByteBlockExternRef prog env d "byteBlockCopyUnsafe" [n, b] =
-  let bL = w7Local prog WN.W7Aexv d
-  emitRefExpr prog env d n
-    ++ emitRefExpr prog env d b
-    ++ ["local.set " ++ bL, rtCallW prog "mdk_bb_size" 1]
-    ++ ["local.get " ++ bL, "ref.cast (ref $u8arr)"]
-    ++ [rtCallW prog "mdk_bb_copy" 2]
-emitByteBlockExternRef prog _env _d "byteBlockCopyUnsafe" _ =
-  missLP prog "wasm: byteBlockCopyUnsafe takes exactly two arguments"
--- array.copy takes (dst, dstOff, src, srcOff, len), so the operands are stashed
--- and reloaded destination-first even though the extern's argument order is
--- source-first.  The source offset keeps its boxed word in a scratch local and
--- unboxes on reload: the family's scratch set holds two i32 locals, not three.
--- The copy is overlap-safe by the WasmGC spec, matching native's memmove.
-emitByteBlockExternRef prog env d "byteBlockBlit" [src, srcOff, dst, dstOff, len] =
-  let srcL = w7Local prog WN.W7Aexv d
-  let dstL = w7Local prog WN.W7Aexf d
-  let soL = w7Local prog WN.W7Aexlst d
-  let doL = w7Local prog WN.W7Aexi d
-  let nL = w7Local prog WN.W7Aexn d
-  emitRefExpr prog env d src
-    ++ emitRefExpr prog env d srcOff
-    ++ emitRefExpr prog env d dst
-    ++ intArgI32 prog env d dstOff
-    ++ intArgI32 prog env d len
-    ++ ["local.set " ++ nL, "local.set " ++ doL]
-    ++ ["local.set " ++ dstL, "local.set " ++ soL, "local.set " ++ srcL]
-    ++ ["local.get " ++ dstL, "ref.cast (ref $u8arr)", "local.get " ++ doL]
-    ++ ["local.get " ++ srcL, "ref.cast (ref $u8arr)"]
-    ++ ["local.get " ++ soL, rtCallW prog "mdk_int_i32" 1]
-    ++ ["local.get " ++ nL]
-    ++ ["array.copy $u8arr $u8arr", "i32.const 0", "ref.i31"]
-emitByteBlockExternRef prog _env _d "byteBlockBlit" _ =
-  missLP prog "wasm: byteBlockBlit takes exactly five arguments"
-emitByteBlockExternRef prog env d "byteBlockFromIntArray" [a] =
-  emitRefExpr prog env d a
-    ++ ["ref.cast (ref $arr)", rtCallW prog "mdk_bb_from_int_array" 1]
-emitByteBlockExternRef prog _env _d "byteBlockFromIntArray" _ =
-  missLP prog "wasm: byteBlockFromIntArray takes exactly one argument"
-emitByteBlockExternRef prog env d "byteBlockToIntArray" [b] =
-  emitRefExpr prog env d b
-    ++ ["ref.cast (ref $u8arr)", rtCallW prog "mdk_bb_to_int_array" 1]
-emitByteBlockExternRef prog _env _d "byteBlockToIntArray" _ =
-  missLP prog "wasm: byteBlockToIntArray takes exactly one argument"
-emitByteBlockExternRef prog env d "byteBlockFromString" [sv] =
-  emitRefExpr prog env d sv
-    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_bb_from_string" 1]
-emitByteBlockExternRef prog _env _d "byteBlockFromString" _ =
-  missLP prog "wasm: byteBlockFromString takes exactly one argument"
-emitByteBlockExternRef prog env d "byteBlockToString" [b] =
-  emitRefExpr prog env d b
-    ++ ["ref.cast (ref $u8arr)", rtCallW prog "mdk_bb_to_string" 1]
-emitByteBlockExternRef prog _env _d "byteBlockToString" _ =
-  missLP prog "wasm: byteBlockToString takes exactly one argument"
-emitByteBlockExternRef prog env d "sha256Native" [b] =
-  emitRefExpr prog env d b
-    ++ ["ref.cast (ref $u8arr)", rtCallW prog "mdk_sha256" 1]
-emitByteBlockExternRef prog _env _d "sha256Native" _ =
-  missLP prog "wasm: sha256Native takes exactly one argument"
--- byteBlockWriteStdout: writes the block's bytes to stdout byte-for-byte via
--- the same $mdk_write_byte host import putStr's $mdk_print_str loop uses,
--- then returns Unit -- the operand is a $u8arr, so this dispatches through
--- the byte-block family rather than the WasmStr family's $str-typed IO externs.
-emitByteBlockExternRef prog env d "byteBlockWriteStdout" [b] =
-  emitRefExpr prog env d b
-    ++ [
-      "ref.cast (ref $u8arr)",
-      rtCallW prog "mdk_bb_write_stdout" 1,
-      "i32.const 0",
-      "ref.i31",
-    ]
-emitByteBlockExternRef prog _env _d "byteBlockWriteStdout" _ =
-  missLP prog "wasm: byteBlockWriteStdout takes exactly one argument"
--- byteBlockWriteStderr: the same loop over the $mdk_write_err_byte host import
--- that ePutStr's $mdk_eprint_str uses; the helper lives with it in the stderr
--- runtime group (UseEPut).
-emitByteBlockExternRef prog env d "byteBlockWriteStderr" [b] =
-  emitRefExpr prog env d b
-    ++ [
-      "ref.cast (ref $u8arr)",
-      rtCallW prog "mdk_eprint_bytes" 1,
-      "i32.const 0",
-      "ref.i31",
-    ]
-emitByteBlockExternRef prog _env _d "byteBlockWriteStderr" _ =
-  missLP prog "wasm: byteBlockWriteStderr takes exactly one argument"
-emitByteBlockExternRef prog _ _ name _ =
-  gapLP prog ("wasm: unsupported byte-block extern '" ++ name ++ "'")
-
--- An Int argument that is an index, a bound or a digit count, as a raw i32: an Int
--- past either end of i32 is that end, so it stays out of range where it was.
-intArgI32 : Prog -> Env -> Int -> CExpr -> List String
-intArgI32 prog env d e =
-  i32OrW [rtCallW prog "mdk_int_i32" 1] (emitRefExpr prog env d e)
-
--- stage-B helpers: set arr[i] = boxed byte ((bits >> (8*(7-i))) & 0xFF); big-endian.
-f2bByteSet : Prog -> String -> String -> Int -> List String
-f2bByteSet prog arrL bitsL i = [
-  "local.get " ++ arrL,
-  "ref.as_non_null",
-  "i32.const " ++ intToString i,
-  "local.get " ++ bitsL,
-  "i64.const " ++ intToString (8 * (7 - i)),
-  "i64.shr_u",
-  "i64.const 255",
-  "i64.and",
-  boxIntW prog,
-  "array.set $arr",
-]
--- read arr[off+i] (a boxed Int 0..255), shift to its big-endian position, OR into bits.
-b2fByteRead : Prog -> String -> String -> String -> Int -> List String
-b2fByteRead prog arrL offL bitsL i = [
-  "local.get " ++ arrL,
-  "ref.as_non_null",
-  "local.get " ++ offL,
-  "i32.const " ++ intToString i,
-  "i32.add",
-  "array.get $arr",
-  "ref.as_non_null",
-  unboxIntW prog,
-  "i64.const 255",
-  "i64.and",
-  "i64.const " ++ intToString (8 * (7 - i)),
-  "i64.shl",
-  "local.get " ++ bitsL,
-  "i64.or",
-  "local.set " ++ bitsL,
-]
 
 -- #35 (wasm peer of llvm_emit's emitCtorApp): an APPLIED constructor, dispatched on
 -- SATURATION.  This arm must not call `emitCtorConstruct` unconditionally, or an

@@ -1,0 +1,73 @@
+-- The string externs: text to and from numbers, characters and bytes, slices and
+-- searches, and the writes of a String to the standard streams.
+
+import frontend.ast.{Loc(..)}
+import backend.wasm_emit_calls.{rtCallW}
+import backend.wasm_emit_extern_call.{
+  ExternCallW(..), OperandW(..), asArray, asChar, asRef, asStoredFloat, asStr,
+  inlineW, runtimeW, unitW
+}
+import backend.wasm_emit_prog.{Prog(..), progEmit}
+import backend.wasm_emit_traps.{sitePackedW}
+
+export
+stringExternW : Prog -> Loc -> String -> Option ExternCallW
+stringExternW prog loc = row
+  where
+    row "intToString" = runtimeW prog [AsInt] "mdk_int_to_str" []
+    row "floatToString" = runtimeW prog [asStoredFloat] "mdk_float_to_str" []
+    row "floatToFixed" =
+      runtimeW prog [AsI32, asStoredFloat] "mdk_float_to_fixed" []
+    row "floatToSignificant" =
+      runtimeW prog [AsI32, asStoredFloat] "mdk_float_to_significant" []
+    row "stringToInt" = runtimeW prog [asStr] "mdk_str_to_int" []
+    row "stringToFloat" = runtimeW prog [asStr] "mdk_string_to_float" []
+    row "charToStr" = runtimeW prog [asChar] "mdk_char_to_str" []
+    -- the helper checks the range of the whole Int, so one no i31 holds is `None`
+    row "charFromCode" = runtimeW prog [AsInt] "mdk_char_from_code" []
+    row "debugStringLit" = runtimeW prog [asStr] "mdk_debug_string_lit" []
+    row "debugCharLit" = runtimeW prog [asChar] "mdk_debug_char_lit" []
+    row "stringToChars" = runtimeW prog [asStr] "mdk_str_to_chars" []
+    row "stringFromChars" = runtimeW prog [asArray] "mdk_chars_to_str" []
+    row "stringToUtf8Bytes" = runtimeW prog [asStr] "mdk_str_to_utf8_bytes" []
+    row "stringFromUtf8Bytes" =
+      runtimeW prog [asArray] "mdk_utf8_bytes_to_str" []
+    row "stringLength" =
+      inlineW [asStr] (_ => ["struct.get $str $cp_count", "ref.i31"])
+    row "stringByteLength" =
+      inlineW [asStr] (_ => ["struct.get $str $bytes", "array.len", "ref.i31"])
+    row "stringConcat" = runtimeW prog [asRef] "mdk_str_concat" []
+    row "stringJoin" = runtimeW prog [asStr, asRef] "mdk_str_join" []
+    row "stringReverse" = runtimeW prog [asStr] "mdk_str_reverse" []
+    row "stringToUpper" = runtimeW prog [asStr] "mdk_str_upper" []
+    row "stringToLower" = runtimeW prog [asStr] "mdk_str_lower" []
+    row "stringSlice" = runtimeW prog [AsI32, AsI32, asStr] "mdk_str_slice" []
+    -- the one that can refuse its operands, with a message that names the call
+    row "stringSliceBytes" =
+      inlineW
+        [AsI32, AsI32, asStr]
+        (_ => [
+          "i64.const " ++ intToString (sitePackedW (progEmit prog) loc),
+          rtCallW prog "mdk_str_slice_bytes_at" 4,
+        ])
+    -- answers codepoint * 8 + width
+    row "stringCodepointAtByte" =
+      runtimeW prog [asStr, AsI32] "mdk_str_cp_at_byte" ["ref.i31"]
+    row "stringIndexOf" = runtimeW prog [asStr, asStr] "mdk_str_index_of" []
+    row "stringLastIndexOf" =
+      runtimeW prog [asStr, asStr] "mdk_str_last_index_of" []
+    row "stringFindBytesFrom" =
+      runtimeW prog [asStr, asStr, AsI32] "mdk_str_find_from" ["ref.i31"]
+    row "stringStartsWith" =
+      runtimeW prog [asStr, asStr] "mdk_str_starts_with" ["ref.i31"]
+    row "stringEndsWith" =
+      runtimeW prog [asStr, asStr] "mdk_str_ends_with" ["ref.i31"]
+    row "stringCountOccurrences" =
+      runtimeW prog [asStr, asStr] "mdk_str_count_occ" ["ref.i31"]
+    row "stringCompare" = runtimeW prog [asStr, asStr] "mdk_str_compare" []
+    row "hashString" = runtimeW prog [asStr] "mdk_hash_string" ["ref.i31"]
+    row "putStr" = runtimeW prog [asStr] "mdk_print_str" unitW
+    row "putStrLn" = runtimeW prog [asStr] "mdk_print_strln" unitW
+    row "ePutStr" = runtimeW prog [asStr] "mdk_eprint_str" unitW
+    row "ePutStrLn" = runtimeW prog [asStr] "mdk_eprint_strln" unitW
+    row _ = None

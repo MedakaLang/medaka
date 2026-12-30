@@ -1,0 +1,368 @@
+-- The array and byte-block externs.  An `Array` is an `$arr`, whose elements are
+-- `(ref eq)`; a byte block is a bare `$u8arr`.
+--
+-- A call moves its operands into scratch locals only once all of them are on the stack:
+-- an operand is emitted at the call's own depth, so a call nested in it uses the same
+-- locals.  Operands are in the order of `stdlib/runtime.mdk`, which has the index or the
+-- size first and the container last; the instructions want them the other way round.
+
+import backend.wasm_emit_calls.{
+  CallEndW(..), applyW, boxIntW, rtCallW, unboxIntW
+}
+import backend.wasm_emit_extern_call.{
+  ExternCallW(..), OperandW(..), asArray, asBlock, asRef, asStoredFloat, asStr,
+  inlineW, runtimeW, unitW
+}
+import backend.wasm_emit_lines.{labelName}
+import backend.wasm_emit_locals.{w7Local}
+import backend.wasm_emit_prog.{Prog(..)}
+import backend.wasm_symbol_names as WN
+
+export
+arrayExternW : Prog -> Int -> String -> Option ExternCallW
+arrayExternW prog d = row
+  where
+    row "arrayLength" = inlineW [asArray] (_ => ["array.len", "ref.i31"])
+    row "arrayGetUnsafe" = inlineW [AsIndex, asArray] (_ => arrayGetW prog d)
+    row "arraySetUnsafe" =
+      inlineW [AsIndex, asRef, asArray] (_ => arraySetW prog d)
+    row "arrayMake" = inlineW [asRef, asRef] (_ => arrayMakeW prog d)
+    row "arrayMakeWith" = inlineW [asRef, asRef] (_ => arrayMakeWithW prog d)
+    row "arrayFromList" = inlineW [asRef] (_ => arrayFromListW prog d)
+    row "arrayCopy" = inlineW [asArray] (_ => arrayCopyW prog d)
+    row "arrayBlit" =
+      inlineW
+        [asRef, asRef, asRef, asRef, Converted unboxI31W]
+        (_ => arrayBlitW prog d)
+    row "arrayFill" = inlineW [asRef, asArray] (_ => arrayFillW prog d)
+    row "floatToBytes64" = inlineW [asStoredFloat] (_ => floatToBytesW prog d)
+    row "bytesToFloat64" = inlineW [asRef, asRef] (_ => bytesToFloatW prog d)
+    row _ = None
+
+export
+byteBlockExternW : Prog -> Int -> String -> Option ExternCallW
+byteBlockExternW prog d = row
+  where
+    row "byteBlockMake" =
+      inlineW
+        [Constant ["i32.const 0"], asRef]
+        (_ => [rtCallW prog "mdk_bb_size" 1, "array.new $u8arr"])
+    row "byteBlockLength" = inlineW [asBlock] (_ => ["array.len", "ref.i31"])
+    row "byteBlockGetUnsafe" = inlineW [AsI32, asRef] (_ => blockGetW prog d)
+    row "byteBlockSetUnsafe" =
+      inlineW [AsI32, AsLowI32, asRef] (_ => blockSetW prog d)
+    row "byteBlockCopyUnsafe" = inlineW [asRef, asRef] (_ => blockCopyW prog d)
+    row "byteBlockBlit" =
+      inlineW [asRef, asRef, asRef, AsI32, AsI32] (_ => blockBlitW prog d)
+    row "byteBlockFromIntArray" =
+      runtimeW prog [asArray] "mdk_bb_from_int_array" []
+    row "byteBlockToIntArray" = runtimeW prog [asBlock] "mdk_bb_to_int_array" []
+    row "byteBlockFromString" = runtimeW prog [asStr] "mdk_bb_from_string" []
+    row "byteBlockToString" = runtimeW prog [asBlock] "mdk_bb_to_string" []
+    row "byteBlockWriteStdout" =
+      runtimeW prog [asBlock] "mdk_bb_write_stdout" unitW
+    row "byteBlockWriteStderr" =
+      runtimeW prog [asBlock] "mdk_eprint_bytes" unitW
+    row "sha256Native" = runtimeW prog [asBlock] "mdk_sha256" []
+    row _ = None
+
+unboxI31W : List String
+unboxI31W = ["ref.cast (ref i31)", "i31.get_s"]
+
+get : String -> String
+get local = "local.get " ++ local
+
+set : String -> String
+set local = "local.set " ++ local
+
+arrayGetW : Prog -> Int -> List String
+arrayGetW prog d =
+  let arr = w7Local prog WN.W7Aexarr d
+  let i = w7Local prog WN.W7Aexi d
+  [set arr, set i, get arr, get i, "array.get $arr", "ref.as_non_null"]
+
+arraySetW : Prog -> Int -> List String
+arraySetW prog d =
+  let arr = w7Local prog WN.W7Aexarr d
+  let i = w7Local prog WN.W7Aexi d
+  let v = w7Local prog WN.W7Aexv d
+  [set arr, set v, set i, get arr, get i, get v, "array.set $arr"] ++ unitW
+
+-- the size is checked once the initial value is computed too
+arrayMakeW : Prog -> Int -> List String
+arrayMakeW prog d =
+  let n = w7Local prog WN.W7Aexn d
+  let v = w7Local prog WN.W7Aexv d
+  [
+    set v,
+    rtCallW prog "mdk_array_size" 1,
+    set n,
+    get v,
+    get n,
+    "array.new $arr",
+  ]
+
+-- [arr] holds a new array of [n] elements, each to be written over
+newArrayW : List String -> String -> List String
+newArrayW n arr = ["i32.const 0", "ref.i31"] ++ n ++ ["array.new $arr", set arr]
+
+addOneW : String -> List String
+addOneW i = [get i, "i32.const 1", "i32.add", set i]
+
+arrayMakeWithW : Prog -> Int -> List String
+arrayMakeWithW prog d =
+  let arr = w7Local prog WN.W7Aexarr d
+  let i = w7Local prog WN.W7Aexi d
+  let n = w7Local prog WN.W7Aexn d
+  let f = w7Local prog WN.W7Aexf d
+  [set f, rtCallW prog "mdk_array_size" 1, set n]
+    ++ newArrayW [get n] arr
+    ++ ["i32.const 0", set i]
+    ++ loopW
+      WN.WLabelAexd
+      WN.WLabelAexl
+      d
+      [get i, get n, "i32.ge_s"]
+      ([get arr, "ref.as_non_null", get i, get f, get i, "ref.i31"]
+        ++ applyW prog CallValueW 1
+        ++ ["array.set $arr"]
+        ++ addOneW i)
+    ++ [get arr, "ref.as_non_null"]
+
+-- [body] again and again until [done] leaves a true i32
+loopW : WN.WasmGeneratedFamily ->
+  WN.WasmGeneratedFamily ->
+  Int ->
+  List String ->
+  List String ->
+  List String
+loopW exit again d done body =
+  ["block " ++ labelName exit d, "loop " ++ labelName again d]
+    ++ done
+    ++ ["br_if " ++ labelName exit d]
+    ++ body
+    ++ ["br " ++ labelName again d, "end", "end"]
+
+-- one pass over the list to size the array, and one to fill it
+arrayFromListW : Prog -> Int -> List String
+arrayFromListW prog d =
+  let arr = w7Local prog WN.W7Aexarr d
+  let i = w7Local prog WN.W7Aexi d
+  let n = w7Local prog WN.W7Aexn d
+  let rest = w7Local prog WN.W7Aexlst d
+  let list = w7Local prog WN.W7Aexv d
+  let atEnd = [get rest, "ref.test (ref i31)"]
+  let consField k =
+    [get rest, "ref.cast (ref $C_Cons)", "struct.get $C_Cons " ++ k]
+  let next = consField "2" ++ [set rest]
+  ["local.tee " ++ list, set rest, "i32.const 0", set n]
+    ++ loopW WN.WLabelAexcd WN.WLabelAexcl d atEnd (addOneW n ++ next)
+    ++ newArrayW [get n] arr
+    ++ [get list, set rest, "i32.const 0", set i]
+    ++ loopW
+      WN.WLabelAexfd
+      WN.WLabelAexfl
+      d
+      atEnd
+      ([get arr, "ref.as_non_null", get i]
+        ++ consField "1"
+        ++ ["array.set $arr"]
+        ++ addOneW i
+        ++ next)
+    ++ [get arr, "ref.as_non_null"]
+
+arrayCopyW : Prog -> Int -> List String
+arrayCopyW prog d =
+  let src = w7Local prog WN.W7Aexarr d
+  let dst = w7Local prog WN.W7Raarr d
+  let n = w7Local prog WN.W7Aexn d
+  [set src, get src, "ref.as_non_null", "array.len", set n]
+    ++ newArrayW [get n] dst
+    ++ [
+      get dst,
+      "ref.as_non_null",
+      "i32.const 0",
+      get src,
+      "ref.as_non_null",
+      "i32.const 0",
+      get n,
+      "array.copy $arr $arr",
+      get dst,
+      "ref.as_non_null",
+    ]
+
+arrayBlitW : Prog -> Int -> List String
+arrayBlitW prog d =
+  let src = w7Local prog WN.W7Aexarr d
+  let dst = w7Local prog WN.W7Raarr d
+  let srcOff = w7Local prog WN.W7Aexf d
+  let dstOff = w7Local prog WN.W7Aexv d
+  let n = w7Local prog WN.W7Aexn d
+  [set n, set dstOff]
+    ++ ["ref.cast (ref $arr)", set dst, set srcOff]
+    ++ ["ref.cast (ref $arr)", set src]
+    ++ [get dst, get dstOff]
+    ++ unboxI31W
+    ++ [get src, get srcOff]
+    ++ unboxI31W
+    ++ [get n, "array.copy $arr $arr"]
+    ++ unitW
+
+arrayFillW : Prog -> Int -> List String
+arrayFillW prog d =
+  let arr = w7Local prog WN.W7Aexarr d
+  let v = w7Local prog WN.W7Aexv d
+  [
+      set arr,
+      set v,
+      get arr,
+      "i32.const 0",
+      get v,
+      get arr,
+      "array.len",
+      "array.fill $arr",
+    ]
+    ++ unitW
+
+-- An f64's eight bytes, the most significant first.
+floatByteIndexes : List Int
+floatByteIndexes = [0, 1, 2, 3, 4, 5, 6, 7]
+
+floatToBytesW : Prog -> Int -> List String
+floatToBytesW prog d =
+  let arr = w7Local prog WN.W7Aexarr d
+  let bits = w7Local prog WN.W7Aexbits d
+  ["i64.reinterpret_f64", set bits]
+    ++ newArrayW ["i32.const 8"] arr
+    ++ flatMap (storeByteW prog arr bits) floatByteIndexes
+    ++ [get arr, "ref.as_non_null"]
+
+-- `arr[i]` is byte [i] of [bits]
+storeByteW : Prog -> String -> String -> Int -> List String
+storeByteW prog arr bits i = [
+  get arr,
+  "ref.as_non_null",
+  "i32.const " ++ intToString i,
+  get bits,
+  "i64.const " ++ intToString (8 * (7 - i)),
+  "i64.shr_u",
+  "i64.const 255",
+  "i64.and",
+  boxIntW prog,
+  "array.set $arr",
+]
+
+bytesToFloatW : Prog -> Int -> List String
+bytesToFloatW prog d =
+  let arr = w7Local prog WN.W7Aexarr d
+  let off = w7Local prog WN.W7Aexi d
+  let bits = w7Local prog WN.W7Aexbits d
+  let boxedOff = w7Local prog WN.W7Aexv d
+  [
+      set boxedOff,
+      "ref.cast (ref $arr)",
+      set arr,
+      get boxedOff,
+      get arr,
+      "ref.as_non_null",
+      "array.len",
+      rtCallW prog "mdk_float64_offset" 2,
+      set off,
+      "i64.const 0",
+      set bits,
+    ]
+    ++ flatMap (loadByteW prog arr off bits) floatByteIndexes
+    ++ [get bits, "f64.reinterpret_i64", "struct.new $float"]
+
+-- `arr[off + i]` becomes byte [i] of [bits]
+loadByteW : Prog -> String -> String -> String -> Int -> List String
+loadByteW prog arr off bits i = [
+  get arr,
+  "ref.as_non_null",
+  get off,
+  "i32.const " ++ intToString i,
+  "i32.add",
+  "array.get $arr",
+  "ref.as_non_null",
+  unboxIntW prog,
+  "i64.const 255",
+  "i64.and",
+  "i64.const " ++ intToString (8 * (7 - i)),
+  "i64.shl",
+  get bits,
+  "i64.or",
+  set bits,
+]
+
+blockGetW : Prog -> Int -> List String
+blockGetW prog d =
+  let i = w7Local prog WN.W7Aexi d
+  let b = w7Local prog WN.W7Aexv d
+  [
+    set b,
+    set i,
+    get b,
+    "ref.cast (ref $u8arr)",
+    get i,
+    "array.get_u $u8arr",
+    "ref.i31",
+  ]
+
+-- An i8 element keeps the low eight bits of what is stored, so the mask changes
+-- nothing: it states what the element is.
+blockSetW : Prog -> Int -> List String
+blockSetW prog d =
+  let i = w7Local prog WN.W7Aexi d
+  let v = w7Local prog WN.W7Aexn d
+  let b = w7Local prog WN.W7Aexv d
+  [
+      set b,
+      set v,
+      set i,
+      get b,
+      "ref.cast (ref $u8arr)",
+      get i,
+      get v,
+      "i32.const 255",
+      "i32.and",
+      "array.set $u8arr",
+    ]
+    ++ unitW
+
+blockCopyW : Prog -> Int -> List String
+blockCopyW prog d =
+  let b = w7Local prog WN.W7Aexv d
+  [
+    set b,
+    rtCallW prog "mdk_bb_size" 1,
+    get b,
+    "ref.cast (ref $u8arr)",
+    rtCallW prog "mdk_bb_copy" 2,
+  ]
+
+-- The source offset stays boxed until it is read back, since a call has two i32
+-- scratch locals and not three.  `array.copy` answers for blocks that overlap.
+blockBlitW : Prog -> Int -> List String
+blockBlitW prog d =
+  let src = w7Local prog WN.W7Aexv d
+  let dst = w7Local prog WN.W7Aexf d
+  let srcOff = w7Local prog WN.W7Aexlst d
+  let dstOff = w7Local prog WN.W7Aexi d
+  let n = w7Local prog WN.W7Aexn d
+  [
+      set n,
+      set dstOff,
+      set dst,
+      set srcOff,
+      set src,
+      get dst,
+      "ref.cast (ref $u8arr)",
+      get dstOff,
+      get src,
+      "ref.cast (ref $u8arr)",
+      get srcOff,
+      rtCallW prog "mdk_int_i32" 1,
+      get n,
+      "array.copy $u8arr $u8arr",
+    ]
+    ++ unitW
