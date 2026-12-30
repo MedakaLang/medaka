@@ -1,14 +1,6 @@
--- elaborated-AST → Core IR lowering (STAGE2-DESIGN §2.1).  Consumes the SAME
--- desugared (and, on the typed path, marked + route-stamped) AST the tree-walker
--- consumes, and produces `core_ir.mdk`'s backend-neutral IR.
---
--- The lowering is where the surface→primitive collapse happens (see core_ir.mdk
--- header): `&&`/`||` become short-circuiting `CIf`, `|>` becomes `CApp`, the
--- composition operators become explicit `CLam`s, type annotations are erased,
--- and the typechecker's mutable dispatch `Ref Route` cells are *read out* into
--- immutable `CMethod`/`CDict` nodes.  Everything else is a structural one-to-one
--- map (the IR deliberately stays close to the core AST so the equivalence gate
--- is a clean diff, not a rewrite).
+-- The lowering of the elaborated AST to Core IR (`core_ir.mdk`): surface operators
+-- become primitive forms, annotations are erased, and the routes the typechecker solved
+-- are read out of its evidence into `CMethod` and `CDict`.
 
 import frontend.route.{instanceRoute, mapRoute}
 import types.symbol_origins.{
@@ -22,11 +14,12 @@ import ir.core_pass.{
   CorePass(..), PassConfig(..), PassRun(..), defaultPassConfig, runPasses
 }
 import frontend.ast.{
-  variantArity, noBinderId, BinderId(..), Lit(..), Loc(..), noDeclLoc, Pat(..),
-  Expr(..), Arm(..), Guard(..), DoStmt(..), FieldAssign(..), LetBind(..),
-  FunClause(..), Addr(..), Decl(..), Ty(..), IfaceMethod(..), MethodDefault(..),
-  ImplMethod(..), OpPlace(..), Route(..), TyConOrigin(..), ifaceIdentity,
-  defaultReceiverDict, patHasOr, orCandidates, paramCandidates, armHasOr
+  unplaced, variantArity, noBinderId, BinderId(..), Lit(..), Loc(..), noDeclLoc,
+  Pat(..), Expr(..), Arm(..), Guard(..), DoStmt(..), FieldAssign(..),
+  LetBind(..), FunClause(..), Addr(..), Decl(..), Ty(..), IfaceMethod(..),
+  MethodDefault(..), ImplMethod(..), OpPlace(..), Route(..), TyConOrigin(..),
+  ifaceIdentity, defaultReceiverDict, patHasOr, orCandidates, paramCandidates,
+  armHasOr
 }
 -- B-2.2-e: the ONE route-word mint.  There is no `eval.eval.implKeyOf` mirror:
 -- both sides of the dict-word seam call `route_key.implRouteKeyWord` with the
@@ -236,17 +229,13 @@ composition facts l r compose = formedFirst "$cl" (lower facts l) (left =>
 formedFirst : String -> CExpr -> (CExpr -> CExpr) -> CExpr
 formedFirst _ (e@(CVar _ _ | CLam _ _)) body = body e
 formedFirst name e body =
-  CLet
-    False
-    (PVar name (Loc "" 0 0 0 0) noBinderId)
-    e
-    (body (CVar name AGlobal))
+  CLet False (PVar name unplaced noBinderId) e (body (CVar name AGlobal))
 
 -- (f >> g) ≡ \x -> g (f x).  composeLam first second ≡ \x -> second (first x).
 composeLam : CExpr -> CExpr -> CExpr
 composeLam first second =
   CLam
-    [PVar composeVar (Loc "" 0 0 0 0) noBinderId]
+    [PVar composeVar unplaced noBinderId]
     (mkApp second [mkApp first [CVar composeVar AGlobal]])
 
 lowerArm : ProgramFacts -> Arm -> CArm
@@ -302,7 +291,7 @@ variantUpdateDecision site con org base fields =
   let arms = [CArm (PRec con org [] False) [] (CVariantUpdate con temp fields)]
   CLet
     False
-    (PVar variantBaseTemp (Loc "" 0 0 0 0) noBinderId)
+    (PVar variantBaseTemp unplaced noBinderId)
     base
     (CDecision
       temp
@@ -364,7 +353,7 @@ orParamNames _ [] = []
 orParamNames i (p :: rest)
   | patHasOr p =
     let v = "$or" ++ intToString i
-    (PVar v (Loc "" 0 0 0 0) noBinderId, [(v, p)]) :: orParamNames (i + 1) rest
+    (PVar v unplaced noBinderId, [(v, p)]) :: orParamNames (i + 1) rest
   | otherwise = (p, []) :: orParamNames (i + 1) rest
 
 -- A decision over the candidates of [pat] sharing [body], then [tail]'s arms.
@@ -580,12 +569,13 @@ lowerProgramWith facts dispositions pins linked prog =
   let ctorTypes = buildCtorToType prog
   let impls =
     lowerImplsRaw
-      facts
-      (buildIfaceDispatch prog)
-      (instanceReqCounts prog)
-      (declaredMethodArities prog)
+      (ImplFacts
+        facts
+        (positionsIndex (buildIfaceDispatch prog))
+        (instanceReqCounts prog)
+        (declaredMethodArities prog)
+        (heirsOf linked prog))
       dispositions
-      (heirsOf linked prog)
       prog
   let symbols = projectOrigins origins groups ctorTypes impls
   stampImplSymbolsWith
@@ -853,7 +843,10 @@ lowerImplsWithFacts : ProgramFacts ->
 lowerImplsWithFacts facts disp reqCounts arities dispositions prog =
   map
     (refoldImpl noLetCheck)
-    (lowerImplsRaw facts disp reqCounts arities dispositions (_ => True) prog)
+    (lowerImplsRaw
+      (ImplFacts facts (positionsIndex disp) reqCounts arities (_ => True))
+      dispositions
+      prog)
 
 -- Whether an interface lowers its inherited defaults for the instance with a
 -- key.  A unit lowers them for the instances it declares: every other instance
@@ -878,24 +871,24 @@ declaredInstanceWords prog = omFromNames (flatMap wordOf prog) omEmpty
       [implRouteKeyWord o ifaceName typeArgs None]
     wordOf _ = []
 
-lowerImplsRaw : ProgramFacts ->
-  List ((String, String, String), List Int) ->
-  OrdMap Int ->
-  OrdMap Int ->
+-- What the lowering of a program's impls and inherited defaults reads.
+data ImplFacts = ImplFacts {
+  implProgram : ProgramFacts,
+  implPositions : PositionsIndex,
+  -- each instance's `requires` count, by its key
+  implReqCounts : OrdMap Int,
+  -- `declaredMethodArities`
+  implArities : OrdMap Int,
+  -- `heirsOf`
+  implHeir : String -> Bool,
+}
+
+lowerImplsRaw : ImplFacts ->
   Option DispositionTable ->
-  (String -> Bool) ->
   List Decl ->
   List CImplEntry
-lowerImplsRaw facts disp reqCounts arities dispositions heir prog =
-  flatMap
-    (lowerDeclImpl
-      facts
-      (positionsIndex disp)
-      reqCounts
-      arities
-      dispositions
-      heir)
-    prog
+lowerImplsRaw facts dispositions prog =
+  flatMap (lowerDeclImpl facts dispositions) prog
 
 -- The instance keys of [linked], as a set.
 linkedInstanceKeys : LinkedRows -> OrdMap Unit
@@ -944,75 +937,47 @@ positionsOf ix ident iface m =
     Some p => p
     None => optionOr [0] (omLookup "\{iface}#\{m}" ix.pxSpelling)
 
-lowerDeclImpl : ProgramFacts ->
-  PositionsIndex ->
-  OrdMap Int ->
-  OrdMap Int ->
-  Option DispositionTable ->
-  (String -> Bool) ->
-  Decl ->
-  List CImplEntry
-lowerDeclImpl facts disp reqCounts arities dt heir decl0 = go decl0
+lowerDeclImpl : ImplFacts -> Option DispositionTable -> Decl -> List CImplEntry
+lowerDeclImpl facts dt decl0 = go decl0
   where
-    -- #1037: an attribute is metadata: it must never change which impls exist.  A
-    -- decl attribute parses to `DAttrib attrs <decl>` (parser.parseAttrib wraps ANY
-    -- decl), so `@deprecated "…" impl Speak Cat where …` reaches here as a DAttrib and
-    -- fell through to `_ => []`: the impl contributed ZERO entries and simply VANISHED
-    -- from the program's impl set.  Native then had an impl-less interface-with-default
-    -- and SIGSEGV'd through #948's arm-less dispatcher; eval's `declImplEntries` has the
-    -- same shape and silently answered from the interface default instead.
+    -- `DAttrib` wraps any declaration an attribute annotates, an impl included, and
+    -- an attribute does not change which impls exist.
     go (DAttrib _ d) = go d
-    -- B-2.2-e: `implOrigin` is bound here purely to reach `lowerImplMethod`'s route
-    -- word (the definition side of the identity-bearing key `keyForSite` stamps at the
-    -- call site).  Matched arm-for-arm by `eval.declImplEntries`, which threads the
-    -- same field for the same reason.
+    -- `implOrigin` is part of the entry's key, which a call site states too;
+    -- `eval.declImplEntries` reads it the same way.
     go (DImpl { iface = ifaceName, implOrigin = o, tys = typeArgs, methods, ... }) =
-      flatMap (lowerImplMethod facts disp arities o ifaceName typeArgs) methods
+      flatMap (lowerImplMethod facts o ifaceName typeArgs) methods
     -- An interface lowers one entry for each default per instance the table says
-    -- inherits it — lowered HERE, beside the interface's other code, because the body
-    -- is the interface module's (its names resolve there).  Every inherited slot
-    -- therefore has its own entry, and no engine is left to choose a default.  The interface word is read straight off `DInterface.ifaceOrigin`
-    -- (resolve stamps it in `elaborateModules`' preamble — `stampGraphTyOrigins`), the
-    -- same spelling the table's producer keys the slot by.
+    -- inherits it, so no engine is left to choose a default.  They are lowered with
+    -- the interface because the body's names resolve in its module.
     go (DInterface { name = ifaceName, ifaceOrigin = o, methods, ... }) =
       match dt
-        Some t =>
-          flatMap
-            (lowerInheritedDefault
-              facts
-              disp
-              reqCounts
-              arities
-              t
-              heir
-              o
-              ifaceName)
-            methods
+        Some t => flatMap (lowerInheritedDefault facts t o ifaceName) methods
         None => []
     go _ = []
 
-lowerImplMethod : ProgramFacts ->
-  PositionsIndex ->
-  OrdMap Int ->
+lowerImplMethod : ImplFacts ->
   TyConOrigin ->
   String ->
   List Ty ->
   ImplMethod ->
   List CImplEntry
-lowerImplMethod facts disp arities o ifaceName typeArgs (ImplMethod mname pats body) =
+lowerImplMethod facts o ifaceName typeArgs (ImplMethod mname pats body) =
   let tag = optionOr noneHeadTag (headTyconHead typeArgs)
   let key = implRouteKeyWord o ifaceName typeArgs None
-  -- #1113 Phase 4: identity-keyed admissibility lookup — the LOCKSTEP peer of
-  -- `eval.implMethodEntry`'s identical line.  `o` is already bound for `key`, so
-  -- both consumers pay nothing.  These are the ONLY two `positionsOf` call
-  -- sites, and `CImplTagged`'s `positions` is where the answer is FROZEN.
-  let positions = positionsOf disp (ifaceIdentity o ifaceName) ifaceName mname
+  -- `eval.implMethodEntry` asks for the same positions; the two must agree.
+  let positions =
+    positionsOf facts.implPositions (ifaceIdentity o ifaceName) ifaceName mname
   map
     (clause =>
       CImplEntry
         mname
         (tyvarsInArgs typeArgs)
-        (declaredArityOr arities (ifaceWordOfKey key) mname (fst clause))
+        (declaredArityOr
+          facts.implArities
+          (ifaceWordOfKey key)
+          mname
+          (fst clause))
         (CImplTagged
           tag
           key
@@ -1021,62 +986,50 @@ lowerImplMethod facts disp arities o ifaceName typeArgs (ImplMethod mname pats b
           positions
           (fst clause)
           (snd clause)))
-    (lowerOrClause facts pats body)
+    (lowerOrClause facts.implProgram pats body)
 
-lowerInheritedDefault : ProgramFacts ->
-  PositionsIndex ->
-  OrdMap Int ->
-  OrdMap Int ->
+lowerInheritedDefault : ImplFacts ->
   DispositionTable ->
-  (String -> Bool) ->
   TyConOrigin ->
   String ->
   IfaceMethod ->
   List CImplEntry
-lowerInheritedDefault _ _ _ _ _ _ _ _ (IfaceMethod _ _ None _) = []
-lowerInheritedDefault facts disp reqCounts arities dt heir o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
+lowerInheritedDefault _ _ _ _ (IfaceMethod _ _ None _) = []
+lowerInheritedDefault facts dt o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
   flatMap
     (c => match c
       FunClause pats body =>
-        lowerDefaultClause
-          facts
-          disp
-          reqCounts
-          arities
-          dt
-          heir
-          o
-          ifaceName
-          mname
-          pats
-          body)
+        lowerDefaultClause facts dt o ifaceName mname pats body)
     clauses
 
-lowerDefaultClause : ProgramFacts ->
-  PositionsIndex ->
-  OrdMap Int ->
-  OrdMap Int ->
+lowerDefaultClause : ImplFacts ->
   DispositionTable ->
-  (String -> Bool) ->
   TyConOrigin ->
   String ->
   String ->
   List Pat ->
   Expr ->
   List CImplEntry
-lowerDefaultClause facts disp reqCounts arities dt heir o ifaceName mname pats body =
+lowerDefaultClause facts dt o ifaceName mname pats body =
   let ifaceWord = ifaceWordOf o ifaceName
   let heirs =
-    filter (shape => heir shape.isWord) (inheritorsOf ifaceWord mname dt)
+    filter
+      (shape => facts.implHeir shape.isWord)
+      (inheritorsOf ifaceWord mname dt)
   if isEmptyL heirs then
     []
   else
-    let positions = positionsOf disp (ifaceIdentity o ifaceName) ifaceName mname
+    let positions =
+      positionsOf
+        facts.implPositions
+        (ifaceIdentity o ifaceName)
+        ifaceName
+        mname
     let nMethodDicts = leadingDictParams pats
     let receiver = "$dict_\{mname}_\{intToString nMethodDicts}"
     let clauses =
       lowerErasedClause
-        facts
+        facts.implProgram
         (map eraseBytePat (drop nMethodDicts pats ++ lamParams body))
         (underLam body)
     let spec =
@@ -1090,20 +1043,20 @@ lowerDefaultClause facts disp reqCounts arities dt heir o ifaceName mname pats b
           receiverFields
             receiver
             (ifaceSuperCount ifaceWord dt)
-            (optionOr 0 (omLookup shape.isWord reqCounts)),
+            (optionOr 0 (omLookup shape.isWord facts.implReqCounts)),
       }
     flatMap
       (clause =>
         let params =
           take nMethodDicts pats
-            ++ [PVar receiver (Loc "" 0 0 0 0) noBinderId]
+            ++ [PVar receiver unplaced noBinderId]
             ++ fst clause
         map
           (shape =>
             CImplEntry
               mname
               (tyvarsInArgs shape.isTys)
-              (declaredArityOr arities ifaceWord mname params)
+              (declaredArityOr facts.implArities ifaceWord mname params)
               (CImplDefault
                 ifaceWord
                 (optionOr noneHeadTag (headTyconHead shape.isTys))

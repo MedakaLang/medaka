@@ -9,9 +9,9 @@ import frontend.parse_engine.{
 }
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
 import frontend.ast.{
-  holdsPlace, writtenLoc, placedPat, TyConOrigin(..), noBinderId, negateLiteral,
-  Lit(..), Pat(..), RecPatField(..), FieldAssign(..), Section(..), Expr(..),
-  Loc(..)
+  unplaced, holdsPlace, writtenLoc, placedPat, TyConOrigin(..), noBinderId,
+  negateLiteral, Lit(..), Pat(..), RecPatField(..), FieldAssign(..),
+  Section(..), Expr(..), Loc(..)
 }
 import frontend.lexer.{Token(..)}
 import support.util.{reverseL}
@@ -97,11 +97,6 @@ exprToPat (ERecordCreate c _ fs) =
 exprToPat (ESetLit c es) = setLitToPat c (punLabels es)
 exprToPat (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _) =
   None
-
--- the position of a name the parse read without one.
-export
-unplaced : Loc
-unplaced = Loc "" 0 0 0 0
 
 -- the span of [name] where [loc] starts; [loc] when it is no span of the source.
 nameAtStart : String -> Loc -> Loc
@@ -465,33 +460,15 @@ recordPatFieldRest name nameLoc TEqual = defer
 recordPatFieldRest name nameLoc _ =
   deferPure (RecPatField name nameLoc noBinderId None)
 
--- A reserved keyword sitting where a pattern-variable / identifier is expected is
--- ALWAYS an error — no keyword starts a legal pattern — and the generic "expected
--- pattern" (or a downstream layout/`: or =` complaint, once `many`/`parseOrElse` has
--- swallowed the recoverable failure) hides the real cause: the NAME is reserved.
--- `reservedIdentKeyword` returns the SOURCE SPELLING of any lowercase-lexeme
--- keyword token (the full `keywordOrIdent` table in lex_scan.mdk — the identifiers a
--- user would plausibly try as a name), or None for a structural token (`=`, `(`,
--- `,`, …) whose presence is the ordinary end-of-pattern signal that MUST stay a
--- recoverable `failP` so `many parseParamPat` / list-cons parsing terminates.
--- `mut`/`function`/`with` are listed for a complete enumeration of the table but
--- never reach this arm on the loader/user-facing path (`parseResult`/
--- `parseLocatedResult`): a pre-grammar token scan —`letMutRemovedMsg` etc.,
--- ~parser.mdk:4108— preempts them there. The narrower internal `parse`/
--- `parseLocated` entry (self-typecheck tool) runs no such scan, so the arm can
--- fire for them — harmless, since none is ever a legal identifier under any
--- channel. (`record` is NOT in this table any more: it is an ordinary
--- identifier, #62 — see `keywordOrIdent` in lex_scan.mdk for why it was freed and
--- `mut`/`function` were not.)
--- ⚠️ `let`/`if`/`then`/`else`/`rec` are DELIBERATELY absent (→ None → recoverable
--- "expected pattern"): `if` legitimately follows a pattern as a match-arm GUARD
--- (`pat if cond => body`) and `rec` legitimately follows `let` (`let rec go = …`),
--- so `many parsePatAtom` / the let-binder path MUST stay recoverable at them (a
--- fatal here miscompiles the compiler's own guarded arms and every `let rec`).
--- They are still RESERVED — you cannot bind one — so the diagnostic for the
--- unambiguous case is produced POSITIONALLY instead, by the `phCtxKw` rule of
--- `prescanLineStart` (#935), which reuses `ReservedKeyword` so the same
--- `P-RESERVED-KEYWORD` code and `append _` fix reach the user.
+-- The spelling of a keyword that stands where a pattern or an identifier is wanted,
+-- or None for any other token.  No keyword starts a pattern, so the parse is refused
+-- there with the reserved name; None keeps the failure recoverable, which is how
+-- `many parseParamPat` and a list pattern end.
+--
+-- `let`, `if`, `then`, `else` and `rec` answer None: `if` follows a match arm's
+-- pattern as its guard and `rec` follows `let`, so a fatal answer would refuse
+-- `pat if cond => body` and `let rec go = ...`.  They are reserved all the same, and
+-- the prescan (`parse_hints.prescanLineStart`) reports one that is bound.
 reservedIdentKeyword : Token -> Option String
 reservedIdentKeyword TWith = Some "with"
 reservedIdentKeyword TMut = Some "mut"

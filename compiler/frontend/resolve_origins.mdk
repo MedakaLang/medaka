@@ -1,6 +1,10 @@
 -- compiler/frontend/resolve_origins.mdk - the origin stamp: each type, interface and
 -- effect label a declaration writes gets the identity its module's scope answers,
 -- and an alias-qualified spelling loses its alias.
+--
+-- An identity is taken where the name is written and travels with the tree.  An
+-- interface's method types and an alias's body are elaborated under the scope of the
+-- module that uses them, where the same spelling may name another declaration.
 
 import string as S
 import support.stage_count.{stageBump}
@@ -61,18 +65,11 @@ aliasModuleOf : UsePath -> List (String, String)
 aliasModuleOf (path@(UseAlias _ a)) = [(a, useModId path)]
 aliasModuleOf _ = []
 
--- ⚠️ ONE WALK, BOTH OCCURRENCE LAYERS (#1110 PR C).  `mapOriginsInDecl` takes the
--- Ty-position callback AND the interface-occurrence callback, so the type heads and
--- the four interface-occurrence carriers are stamped in a single rebuild of the
--- decl.  A second `mapTyInDecl` pass would have cost a full extra AST rebuild per
--- decl per module in a stage `compiler/AGENTS.md` calls GC-bound, and would have
--- let the agreement probe drive a different traversal from this one.
---
--- The alias strip (`unqualAliasDecl`) is a second pass over the decl, and it
--- has to be: it rewrites constructor names in expressions and patterns, which no
--- `Ty`-position or interface-occurrence callback can reach.  It runs AFTER the
--- stamping and not before — see its own comment — and it is the identity on a
--- module that declares no `import … as`, which is almost all of them.
+-- One walk stamps both the type heads and the interface occurrences of a
+-- declaration (`mapOriginsInDecl`), because each walk rebuilds the declaration.  The
+-- alias strip (`unqualAliasDecl`) is a second walk: it rewrites constructor names in
+-- expressions and patterns, which neither callback reaches.  It runs after the
+-- stamp, and is the identity on a module with no `import ... as`.
 stampDeclTyOrigins : List String ->
   ScopeAnswer ->
   (String -> Option NameRef) ->
@@ -95,18 +92,18 @@ stampDeclTyOrigins aliases answer reference d =
 -- head's parameter kinds and on every constructor's existential binders.
 stampDeclKinds : ScopeAnswer -> Decl -> Decl
 stampDeclKinds answer (d@(DData { dataParamKinds, dataCtorBinders })) = DData { d |
-  dataParamKinds = map (stampKindOpt answer) dataParamKinds,
+  dataParamKinds = map (map (stampKind answer)) dataParamKinds,
   dataCtorBinders = map (stampBinders answer) dataCtorBinders,
 }
 stampDeclKinds answer (d@(DNewtype { newtypeParamKinds, newtypeCtorBinders })) = DNewtype { d |
-  newtypeParamKinds = map (stampKindOpt answer) newtypeParamKinds,
+  newtypeParamKinds = map (map (stampKind answer)) newtypeParamKinds,
   newtypeCtorBinders = stampBinders answer newtypeCtorBinders,
 }
 stampDeclKinds answer (d@(DTypeAlias { tyAliasParamKinds })) = DTypeAlias { d |
-  tyAliasParamKinds = map (stampKindOpt answer) tyAliasParamKinds,
+  tyAliasParamKinds = map (map (stampKind answer)) tyAliasParamKinds,
 }
 stampDeclKinds answer (d@(DInterface { typaramKinds, ... })) = DInterface { d |
-  typaramKinds = map (stampKindOpt answer) typaramKinds,
+  typaramKinds = map (map (stampKind answer)) typaramKinds,
 }
 stampDeclKinds answer (DAttrib attrs inner) =
   DAttrib attrs (stampDeclKinds answer inner)
@@ -117,10 +114,6 @@ stampBinders : ScopeAnswer -> List (String, KindAnn) -> List (String, KindAnn)
 stampBinders answer binders =
   map (b => (fst b, stampKind answer (snd b))) binders
 
-stampKindOpt : ScopeAnswer -> Option KindAnn -> Option KindAnn
-stampKindOpt answer (Some k) = Some (stampKind answer k)
-stampKindOpt _ None = None
-
 stampKind : ScopeAnswer -> KindAnn -> KindAnn
 stampKind answer (KindAuthority l OriginUnresolved pat loc) =
   KindAuthority l (headOrigin (answer NsEffect) l OriginUnresolved) pat loc
@@ -128,20 +121,10 @@ stampKind answer (KindArrow a b) =
   KindArrow (stampKind answer a) (stampKind answer b)
 stampKind _ k = k
 
--- ⚠️ The three arms are enumerated rather than wildcarded ON PURPOSE: a fourth
--- `TyConOrigin` inhabitant should be MADE TO SHOW UP here rather than falling
--- silently into "already has an identity, leave it".
---
--- ⚠️ But do not overstate what that buys, the way an earlier draft did: a
--- non-exhaustive match in this language is a WARNING, exit 0 — verified, not
--- assumed (`non-exhaustive match of 'T'. Missing case: 'C'` printed above `ok (2
--- declaration(s) checked, 0 errors)`).  So this is a REVIEW aid, not a build gate:
--- it puts the new inhabitant on the diff and in `check` output, and nothing more.
---
--- The `TyConstrained` arm is the alias strip's `=>`-predicate half (#1287), and it
--- rides this callback rather than a walk of its own because `mapOriginsInTy` hands
--- the node over with its constraint ORIGINS already filled in — the one order in
--- which the shortened head and the acquired identity agree.
+-- Each `TyConOrigin` is listed, so that one added later is reported here as a missing
+-- case.  The `TyConstrained` arm strips the alias of a `=>` predicate's interface
+-- (#1287): `mapOriginsInTy` hands the node over with its constraint origins filled
+-- in, so the name is shortened after its identity is known.
 stampTyHead : List String -> ScopeAnswer -> Ty -> (Ty, Bool)
 stampTyHead aliases answer (t@(TyCon { tyConName = n, tyConOrigin = o })) =
   match o
@@ -488,63 +471,27 @@ unqualSection _ (SecBare op at) = SecBare op at
 unqualSection ctx (SecRight op e at) = SecRight op (unqualExpr ctx e) at
 unqualSection ctx (SecLeft e op at) = SecLeft (unqualExpr ctx e) op at
 
--- ── the DECLARATION layer (#1110) ───────────────────────────────────────────
--- The walk above stamps OCCURRENCES — every `TyCon` head written in a signature.
--- This one stamps DECLARATIONS: `DData`/`DNewtype`/`DTypeAlias`/`DInterface` each
--- carry a `…Origin` naming the module they were WRITTEN IN.
+-- ── declarations ──────────────────────────────────────────────────────────
+-- `DData`, `DNewtype`, `DTypeAlias`, `DInterface` and `DEffect` each carry the module
+-- they were written in.  The typechecker mints the head type of a user data type from
+-- its declaration alone, and reads the identity of an interface from its
+-- `DInterface`, so a declaration with no origin gives neither one.
 --
--- ⚠️ WHY THE OCCURRENCE LAYER IS NOT ENOUGH, i.e. why this is the blocker rather
--- than a convenience.  `registerVariants` (`types/typecheck.mdk`) mints the head
--- `Mono` for every user data type out of the `DData` ALONE — and that mono becomes
--- each constructor's scheme return type, hence the head every dispatch GOAL is read
--- from.  There is no `Ty` in that path to inherit an origin from, so until the
--- declaration carries one the goal side of the dispatch key cannot acquire identity
--- at all (the impl side already has it via `headTyconTy`).  #1110 unit D closed
--- that: `registerVariants` now takes `dataOrigin`/`newtypeOrigin` and mints the head
--- through `tconFrom` (`types/typecheck.mdk`), which is exactly the consumer this
--- carrier was landed for.  The same declaration is also where interface identity
--- (#1047) and constructor identity (#1070) have to come from: interface names live
--- on `DInterface`, constructor names in `DData`'s variants.
+-- The origin is written here, where the module id is a fact.  The typechecker
+-- registers other modules' declarations beside the module's own, so a "current
+-- module" read there would attribute an imported type to its importer.
 --
--- ⚠️ AND IT CANNOT COME FROM AMBIENT STATE AT THE CONSUMER.  `typecheck.mdk` holds
--- no current-module ref, and inventing one would be WRONG rather than merely
--- absent: `registerAllData` runs over the imported constructor type declarations — OTHER modules'
--- declarations — so an ambient id attributes every imported type to the IMPORTER.
--- That is the exact wrongness class #1219 removed from the flat path.  Identity is
--- acquired HERE, where the module id is a fact, and travels with the tree.
---
--- ⚠️ THESE FIELDS ARE READ.  This said "NOTHING READS THESE FIELDS YET.
--- Deliberately: the PR is byte-identical", true at #1110 Stage A-1 and false
--- since Stage A-2 — `DData.dataOrigin` reaches `registerVariants o` and
--- `DInterface.ifaceOrigin` is the write side of A-2.4's `ifaceTabKey o name`
--- (both `types/typecheck.mdk`), plus `lowerDeclImpl`'s default-method identity
--- (`ir/core_ir_lower.mdk`).  The carrier's own comment in `frontend/ast.mdk`
--- holds the derivation and the grep; do not restate the reader set here.
--- (Corrected in review, by grepping the tree for the OTHER
--- spellings of a claim being narrowed one file over — which is the procedure a
--- "nothing reads this" negative always needs, because nothing else expires it.)
---
--- Flat (loader-less) drivers get nothing here.
---
--- What holds without a loader-derived id:
--- the flat driver's USER half has no module id and gets no call to
--- this function.  Every other flat driver (any caller that hands
--- the flat driver an empty prelude because it has already flattened
--- prelude+user together, or an explicit `[]` prelude-free
--- caller) still gets nothing, for the reason the rest of this comment gives: they
--- have no module id, an invented one is made PERMANENT by the immunity rule, and
--- `medaka run` on a no-import file reaches both the flat and the graph arm in ONE
--- process — so an invented id would directly contradict a real one.
--- Under-supplying is correctable later; over-supplying is not.  Residual,
--- greppable as `#1110 flat-identity`.
+-- A driver with no module graph has no id for the user's declarations and does not
+-- call this function.  An invented id would be permanent, since `fillDeclOrigin`
+-- never replaces one, and could contradict the id a graph driver gives the same
+-- file in the same process.
 export
 stampDeclOrigins : String -> List Decl -> List Decl
 stampDeclOrigins mid decls = map (stampDeclOrigin mid) decls
 
--- ⚠️ Record UPDATE on a `d@` binding, never re-construction: a total literal would
--- have to respell every field, which is how a field gets silently reset.
--- ⚠️ The `DAttrib` arm is load-bearing — `@deprecated`/`@inline` wrap the decl they
--- annotate, so a `@must_use data Foo` would otherwise never be stamped at all.
+-- Each arm updates the declaration it matched, so a field it does not name keeps its
+-- value.  `DAttrib` wraps the declaration an attribute annotates, which is stamped
+-- like any other.
 stampDeclOrigin : String -> Decl -> Decl
 stampDeclOrigin mid (d@(DData { dataOrigin = o })) =
   DData { d | dataOrigin = fillDeclOrigin mid o }
@@ -560,136 +507,37 @@ stampDeclOrigin mid (DAttrib attrs d) = DAttrib attrs (stampDeclOrigin mid d)
 stampDeclOrigin _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _ | DImpl {} | DLetGroup _ _)) =
   d
 
--- The decl-layer peer of `aliasStampHead`'s immunity rule: fill in ONLY a
--- still-unresolved origin, so a declaration that already carries identity is immune
--- to re-stamping under any scope, on any path, however often a driver re-runs.
+-- Fills an unresolved origin only, so a declaration that carries an identity keeps
+-- it however often a driver runs the stamp.
 --
--- ⚠️ An EMPTY module id is refused rather than promoted.  §8 I6.3 is explicit that
--- `""` is not an identity, and the failure mode if it were stamped is the worst one
--- available: two modules that both stamped `OriginModule ""` would compare EQUAL,
--- so a sentinel would manufacture exactly the cross-module confusion this carrier
--- exists to prevent.  Leaving `OriginUnresolved` is honest absence, and no
--- predicate may treat two of those as equal.
---
--- ⚠️ The three arms are enumerated rather than wildcarded so a fourth
--- `TyConOrigin` inhabitant is MADE TO SHOW UP here.  But do not overstate it: a
--- non-exhaustive match is a WARNING, exit 0 — a review aid, not a build gate.
--- `OriginBuiltin` is unreachable at this layer (a builtin head has no declaration
--- to stamp); the arm exists so that stays a stated fact rather than a wildcard.
+-- An empty module id is refused: `""` is no identity
+-- (docs/spec/DICT-SEMANTICS.md §8 I6.3), and two modules stamped with it would
+-- compare equal.  Each `TyConOrigin` is listed so that one added later is reported
+-- here as a missing case; a builtin head has no declaration, so `OriginBuiltin`
+-- does not reach this function.
 fillDeclOrigin : String -> TyConOrigin -> TyConOrigin
 fillDeclOrigin mid OriginUnresolved =
   if mid == "" then OriginUnresolved else OriginModule mid
 fillDeclOrigin _ OriginBuiltin = OriginBuiltin
 fillDeclOrigin _ (o@(OriginModule _)) = o
 
--- ── the INTERFACE-OCCURRENCE layer (#1110 PR C) ──────────────────────────────
--- The two layers above are about TYPE names.  This one is about INTERFACE names,
--- and the distinction is not a nicety: Medaka keeps the two in SEPARATE
--- NAMESPACES.  A single file declaring both `data Foo = Foo` and `interface Foo a
--- where …` checks clean — verified on the binary this was written against, not
--- assumed — so an interface `Foo` and a type `Foo` are two different declarations
--- that happen to share a spelling, and nothing may key them together.  That is why
--- this layer asks the scope in the interface namespace (`NsIface`) rather than the
--- type namespace.
---
--- Four occurrence positions, each carrying a `TyConOrigin` since PR #1235:
---
---   `Constraint`   a `=>` predicate — anywhere a `Ty` can be written, at any
---                  nesting depth, including inside an `EAnnot` in a body.
---   `Super`        `interface Sub a requires Sup a` — the SUPERinterface.
---   `Require`      `impl I (T a) requires Eq a`.
---   `DImpl.iface`  the interface an `impl` is an impl OF.  An `impl` is a USE of
---                  an interface, not a declaration of one, which is why this is an
---                  occurrence carrier and why the agreement probe
---                  has no `DImpl` arm.
---
--- ⚠️ THREE OF THE FOUR ARE UNREAD.  `implOrigin` IS READ — do not extend the
--- negative to it.  Re-derived 2026-08-04, and stated with the command because a
--- negative about the whole tree has no other expiry.  Note the **`-E`**: in a BRE
--- `|` is a LITERAL, so an alternation written without it runs as a
--- search for the single string `superOrigin|requireOrigin|…` and matches exactly
--- one line — ITS OWN TEXT.  A probe that cannot fail manufactures the confidence
--- the claim needs, which is how the `implOrigin` half of this sentence stayed
--- "verified" while being false.
---
---     grep -rnE --include=*.mdk 'superOrigin|requireOrigin|constraintOrigin' compiler
---     grep -rn  --include=*.mdk 'implOrigin' compiler
---
--- The first prints only `frontend/ast.mdk` (the declarations + the
--- `OriginUnresolved` literals), this file's own stamper/mappers, and
--- the retired origin-agreement probe (which graded them —
--- no compile stage consumes them).  The second prints four genuine READS, and
--- they landed with #1274 on `main`, so the old blanket negative was already false
--- when it was written: `ir/core_ir_lower.mdk` and `eval/eval.mdk`
--- (`ifaceIdentity o ifaceName` in the impl-head row builders) and
--- `types/typecheck.mdk` twice (`checkGradedImplHeadDecl`,
--- `implCompletenessMsgsOfMap`).  ⚠️ The DECL-layer sentence above
--- (`stampGraphTyOrigins`' fields) went FALSE the same way — Stage A-2 reads
--- `dataOrigin`/`ifaceOrigin` — so re-run both greps before reusing any of this.
--- The R-series `AmbiguousInterface` diagnostic and the re-keying of the bare-name
--- dispatch tables (#1047) are later units.  What lands here is the
--- FACT, plus the grading that made the fact observable (the retired
--- origin-agreement probe's interface rows) — an unobserved carrier is the
--- precondition for every defect this arc exists to catch.
---
--- The immunity rule and the under/over-supply asymmetry are inherited verbatim
--- from the type layer: `fillIfaceOccOrigin` fills in ONLY a still-unresolved
--- origin, so an occurrence that already carries identity is never re-stamped, and
--- a wrong first stamp could never be corrected.  That is why the flat path claims
--- strictly less than the graph path rather than guessing.
+-- ── interface occurrences ─────────────────────────────────────────────────
+-- Types and interfaces are separate namespaces: `data Foo` and `interface Foo a` may
+-- stand in one module, so an interface occurrence asks the scope at `NsIface`.  It
+-- stands in one of four places, each with an origin of its own: a `Constraint` of a
+-- `=>` predicate, at any depth of a type; a `Super` of an interface; a `Require` of
+-- an impl; and the interface a `DImpl` implements, which is a use of the interface
+-- and not a declaration of one.
 
--- ONE traversal that rewrites BOTH identity layers of a decl: `fTy` is the
--- Ty-position callback `mapTyInDecl` already takes (the type-occurrence layer),
--- `fIface carrier name origin` returns the origin an interface occurrence should
--- carry.
+-- Rewrites both identity layers of a declaration in one walk: [fTy] at each type
+-- position, as `mapTyInDecl` takes it, and [fIface] at each interface occurrence,
+-- given the field the occurrence is held in (`"constraintOrigin"`, `"superOrigin"`,
+-- `"requireOrigin"` or `"implOrigin"`), its name and its origin.
 --
--- carrier is the AST field name the occurrence was read from — one of
--- `"constraintOrigin"` / `"superOrigin"` / `"requireOrigin"` / `"implOrigin"`.  The
--- stamper ignores it (identity does not depend on which syntactic position spelled
--- the interface).  It is here for the agreement probe, which uses it to assert on
--- each of the four carriers SEPARATELY: without it a probe driving this shared
--- traversal reads all four by position and names none of them, so the
--- carrier-completeness ratchet in `test/typecheck_compiler_source.sh` — which
--- verifies GRADED status by looking for each field NAME in the probe — could not
--- tell "graded through a shared walk" from "not graded at all".  A tag that makes a
--- pin verifiable is worth one string argument.
---
--- 🚨 IT TAKES BOTH CALLBACKS RATHER THAN BEING A SECOND PASS, and that is a design
--- decision with two reasons, neither cosmetic:
---
---   * ALLOCATION.  The argument is structural, not empirical.  `mapTyInDecl`
---     REBUILDS every `Ty` position in a decl, expression bodies included, so a
---     second pass allocates a whole second rewritten decl tree — O(nodes) of fresh
---     garbage per decl per module, in a stage `compiler/AGENTS.md` calls GC-bound.
---     Fusing costs one extra indirect call and one extra pattern test per `Ty` node
---     and rebuilds NOTHING extra.  `diff_compiler_perf_scaling` grades a growth
---     RATIO, so a constant-factor regression of this shape is invisible to CI.
---     ⚠️ Wall-clock timing taken while writing this (a two-pass cut measured ~0.94 s
---     slower on `medaka check compiler/driver/medaka_cli.mdk`) is CONSISTENT WITH
---     that and does not ESTABLISH it: the spread across three unchanged runs of the
---     fused build was 0.92 s, i.e. the same size as the effect.  If a number is ever
---     needed here, measure ALLOCATION (deterministic) rather than time.
---   * DRIFT.  Two passes means two dispatches over the same node set, and the
---     agreement probe would drive one of them while the stamper drove the other —
---     so the probe could silently observe a SMALLER set of positions than the
---     stamper wrote, which is the one property that makes that gate worth having.
---     With one function, a new occurrence position reaches both at once.
---
--- Both consumers pass a real pair: the stamper passes `stampTyHead` +
--- `fillIfaceOccOrigin`, the probe passes its two recorders.
---
--- ⚠️ WHY THIS LIVES HERE AND NOT BESIDE `mapTyInDecl` IN `frontend/ast.mdk`, where
--- cohesion would put it.  `test/typecheck_compiler_source.sh` pins the NUMBER of
--- `TyConOrigin` mentions in `ast.mdk` outside a leading comment — the
--- form-INDEPENDENT half of the carrier ratchet, and the only half that can see a
--- future POSITIONAL carrier (`Variant String ConPayload TyConOrigin`, no field name
--- for the name-set pin to match).  Every helper signature below names
--- `TyConOrigin` twice, so hosting the walk there would need a ~+10 bump whose delta
--- is traversal plumbing rather than carriers — and that ratchet's own comment
--- argues, correctly, that slack of that size is the masking path: a real positional
--- carrier (+1) landing alongside a deleted helper (-1) would keep the count on its
--- pinned value with both pins silent.  Nothing is lost by hosting it here: both
--- consumers already import this module.
+-- It is one walk because `mapTyInDecl` rebuilds every type position of a declaration,
+-- expression bodies included, so a second walk would allocate a second tree for each
+-- declaration.  The stamp ignores the field name; `resolve_origins_test.mdk` reads it
+-- to check each of the four places by name.
 export
 mapOriginsInDecl : (Ty -> (Ty, Bool)) ->
   (String -> String -> TyConOrigin -> TyConOrigin) ->
@@ -717,11 +565,8 @@ mapOriginsInTy fTy fIface (TyConstrained cs t) =
   fTy (TyConstrained (map (mapConstraintOcc fIface) cs) t)
 mapOriginsInTy fTy _ t = fTy t
 
--- ⚠️ Record UPDATE on a `c@` binding throughout this group, never re-construction
--- and never `constraintUnresolved`/`requireUnresolved`/`superUnresolved`: a rebuild
--- from projected fields resets an acquired identity, and the immunity rule makes
--- that reset permanent.  `test/typecheck_compiler_source.sh` pins the file set
--- allowed to call those mint helpers, and this file is deliberately not in it.
+-- Each function here updates the node it matched.  Building a new one from its fields
+-- (`constraintUnresolved` and its peers) would reset an origin already stamped.
 mapConstraintOcc : (String -> String -> TyConOrigin -> TyConOrigin) ->
   Constraint ->
   Constraint
@@ -738,22 +583,9 @@ mapRequireOcc : (String -> String -> TyConOrigin -> TyConOrigin) ->
 mapRequireOcc f (r@(Require { requireHead = n, requireOrigin = o })) =
   Require { r | requireOrigin = f "requireOrigin" n o }
 
--- The three occurrences that are DECL FIELDS rather than `Ty` positions, so no
--- `Ty`-callback can reach them: `DInterface.supers`, `DImpl.reqs`, `DImpl.iface`.
---
--- ⚠️ Every arm names a label NO SIBLING CONSTRUCTOR HAS (`ifaceOrigin` for
--- `DInterface`, `implOrigin` for `DImpl`).  That USED to be a correctness
--- requirement — the interpreter's record match discarded the constructor, so an
--- arm keyed on the shared `methods` took `DImpl` values into the `DInterface` arm
--- on `run` while the built binary compared correctly.  Fixed by #1217/#1462:
--- `matchPat`'s `VRecord` arm (`eval/eval.mdk`) compares `ctor == ctor2` before it
--- looks at any field, so these arms are safe on their constructors alone.  Keep
--- the discipline as defensive style — it keeps each arm legible.  See
--- `frontend/ast.mdk`'s `Decl` comment for the authoritative statement.
---
--- ⚠️ The `DAttrib` arm is load-bearing for the same reason `stampDeclOrigin`'s is:
--- `@deprecated`/`@inline` WRAP the decl they annotate, so a `@must_use impl …`
--- would otherwise never be stamped at all.
+-- The three occurrences held in a declaration's own fields, which no type callback
+-- reaches: `DInterface.supers`, `DImpl.reqs` and `DImpl.iface`.  `DAttrib` wraps the
+-- declaration an attribute annotates.
 mapIfaceOccDeclLocal : (String -> String -> TyConOrigin -> TyConOrigin) ->
   Decl ->
   Decl
@@ -786,21 +618,11 @@ fillIfaceOccOrigin : ScopeAnswer ->
   TyConOrigin
 fillIfaceOccOrigin answer _ n o = headOrigin (answer NsIface) n o
 
--- ── the resolve → typecheck channel ─────────────────────────────────────────
--- Resolve's other entries return `List ResError` and nothing else, so the drivers
--- have always typechecked the ORIGINAL tree; there was no channel for resolve to
--- hand anything BACK.  This is it: a pure `decls -> decls` transform the
--- typecheck module drivers call in their preamble.  The binder-id mint
--- (`stampTopScope`, #837, above) is called from typecheck's module driver the same way.
---
--- ⚠️ Why a CALL-THROUGH and not decls threaded through the drivers: `medaka build`
--- shells out to a separate emitter process, which enters typecheck through the same
--- module drivers as `run` (`driveModules → runEmitWith → elaborateModules →
--- mangleUnitsEv`) and builds its scope answers from the resolve it runs itself
--- (`withRejected`).  Data threaded from a `check`-path driver cannot reach it, so
--- identity acquired that way would exist on `check` and not on `build`: a new
--- instance of the #1070 check≠build divergence class.  Calling from the driver
--- preamble puts the acquisition INSIDE the seam both paths already share.
+-- ── what a driver calls ───────────────────────────────────────────────────
+-- The typecheck module drivers call the stamp in their preamble, as they call the
+-- binder-id mint (`stampTopScope`).  `medaka build` enters typecheck in a separate
+-- emitter process, through the same module drivers as `run`, so an identity handed
+-- on from a `check` driver would never reach it.
 
 -- Acquire identity for a whole module GRAPH: each module, core's text as the
 -- prelude pass included, is stamped from what its own scope answers ([answer]),

@@ -23,6 +23,7 @@ import ir.extern_lower.{externFactIndex}
 -- CallDynamic.
 
 import frontend.ast.{
+  unplaced,
   noBinderId,
   BinderId(..),
   Lit(..),
@@ -87,12 +88,12 @@ sliceChars cs i0 end = go i0
       | i >= end = []
       | otherwise = charToStr (arrayGetUnsafe i cs) :: go (i + 1)
 
-isSpaceChar : Char -> Bool
-isSpaceChar ' ' = True
-isSpaceChar '\n' = True
-isSpaceChar '\t' = True
-isSpaceChar '\r' = True
-isSpaceChar _ = False
+isSexpBlank : Char -> Bool
+isSexpBlank ' ' = True
+isSexpBlank '\n' = True
+isSexpBlank '\t' = True
+isSexpBlank '\r' = True
+isSexpBlank _ = False
 
 tokFrom : Array Char -> Int -> List SToken
 tokFrom cs i
@@ -105,7 +106,7 @@ tokFrom cs i
       TClose :: tokFrom cs (i + 1)
     else if c == '"' then
       tokQuoted cs (i + 1) []
-    else if isSpaceChar c then
+    else if isSexpBlank c then
       tokFrom cs (i + 1)
     else
       tokWord cs i (i + 1)
@@ -121,7 +122,7 @@ tokWord cs start i0 = go i0
           TAtom (buildSlice cs start i) :: TOpen :: tokFrom cs (i + 1)
         else if c == ')' then
           TAtom (buildSlice cs start i) :: TClose :: tokFrom cs (i + 1)
-        else if isSpaceChar c then
+        else if isSexpBlank c then
           TAtom (buildSlice cs start i) :: tokFrom cs (i + 1)
         else
           go (i + 1)
@@ -287,15 +288,14 @@ toLit other = panic ("core_ir_sexp_parse: bad Lit: " ++ sexprToStr other)
 
 toRecPatField : SExp -> RecPatField
 toRecPatField (SList ((SAtom "rf") :: [f, SAtom "None"])) =
-  RecPatField (toStr f) (Loc "" 0 0 0 0) noBinderId None
+  RecPatField (toStr f) unplaced noBinderId None
 toRecPatField (SList ((SAtom "rf") :: [f, p])) =
-  RecPatField (toStr f) (Loc "" 0 0 0 0) noBinderId (Some (toPat p))
+  RecPatField (toStr f) unplaced noBinderId (Some (toPat p))
 toRecPatField other =
   panic ("core_ir_sexp_parse: bad RecPatField: " ++ sexprToStr other)
 
 toPat : SExp -> Pat
-toPat (SList ((SAtom "PVar") :: [n])) =
-  PVar (toStr n) (Loc "" 0 0 0 0) noBinderId
+toPat (SList ((SAtom "PVar") :: [n])) = PVar (toStr n) unplaced noBinderId
 toPat (SAtom "PWild") = PWild
 toPat (SList ((SAtom "PLit") :: [l])) = PLit (toLit l)
 toPat (SList ((SAtom "PCon") :: name :: args)) =
@@ -304,7 +304,7 @@ toPat (SList ((SAtom "PCons") :: [h, t])) = PCons (toPat h) (toPat t)
 toPat (SList ((SAtom "PTuple") :: ps)) = PTuple (map toPat ps)
 toPat (SList ((SAtom "PList") :: ps)) = PList (map toPat ps)
 toPat (SList ((SAtom "PAs") :: [n, p])) =
-  PAs (toStr n) (Loc "" 0 0 0 0) noBinderId (toPat p)
+  PAs (toStr n) unplaced noBinderId (toPat p)
 toPat (SList ((SAtom "PRng") :: [lo, hi, incl])) =
   PRng (toLit lo) (toLit hi) (toBool incl)
 toPat (SList ((SAtom "PRec") :: [name, SList fields, rest])) =

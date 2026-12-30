@@ -3,7 +3,9 @@
 -- access at their ordinals.
 
 import ir.match_decision.{treeFailSite}
-import frontend.ast.{noBinderId, Loc(..), Pat(..), RecPatField(..), Addr(..)}
+import frontend.ast.{
+  unplaced, noBinderId, Loc(..), Pat(..), RecPatField(..), Addr(..)
+}
 import ir.core_walk.{
   mapBindClauses, mapChildren, mapField, mapImplClause, mapProgram, mapStmt
 }
@@ -299,7 +301,7 @@ bindFieldTemps [] body = body
 bindFieldTemps ((CField k _ ex) :: rest) body =
   CLet
     False
-    (PVar (recTempName k) (Loc "" 0 0 0 0) noBinderId)
+    (PVar (recTempName k) unplaced noBinderId)
     ex
     (bindFieldTemps rest body)
 
@@ -307,6 +309,6 @@ bindUpdateTemps : List CField -> CExpr -> CExpr -> CExpr
 bindUpdateTemps fields body base =
   CLet
     False
-    (PVar updateBaseTemp (Loc "" 0 0 0 0) noBinderId)
+    (PVar updateBaseTemp unplaced noBinderId)
     base
     (bindFieldTemps fields body)

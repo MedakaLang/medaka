@@ -21,10 +21,10 @@ import frontend.parse_engine.{
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
 import support.ordmap.{omEmpty, omHasKey, omInsert}
 import frontend.ast.{
-  guardMiss, OpPlace(..), TyConOrigin(..), noBinderId, unminted, negateLiteral,
-  Lit(..), Ty(..), Pat(..), Guard(..), Arm(..), DoStmt(..), InterpPart(..),
-  GuardArm(..), FieldAssign(..), Section(..), FunClause(..), LetBind(..),
-  Expr(..), Loc(..), noDeclLoc
+  unplaced, guardMiss, OpPlace(..), TyConOrigin(..), noBinderId, unminted,
+  negateLiteral, Lit(..), Ty(..), Pat(..), Guard(..), Arm(..), DoStmt(..),
+  InterpPart(..), GuardArm(..), FieldAssign(..), Section(..), FunClause(..),
+  LetBind(..), Expr(..), Loc(..), noDeclLoc
 }
 import frontend.lexer.{Token(..), isThenTok}
 import frontend.lex_token.{isDeferTok, isEqualTok, isCloseDelim}
@@ -36,9 +36,9 @@ import frontend.parse_names.{
   nestTooDeepMsg, upperQualTail
 }
 import frontend.parse_patterns.{
-  lamParamPats, exprToParams, exprToPat, unplaced, punLabel, stripLoc,
-  stripLoc1, isIntMinLit, asAtOrElse, noPatternHere, recordParamMsg,
-  parseArmPat, parsePat, reservedKeywordMsg, parseParamPat
+  lamParamPats, exprToParams, exprToPat, punLabel, stripLoc, stripLoc1,
+  isIntMinLit, asAtOrElse, noPatternHere, recordParamMsg, parseArmPat, parsePat,
+  reservedKeywordMsg, parseParamPat
 }
 import frontend.parse_types.{annotTail, parseTy}
 
@@ -1871,8 +1871,8 @@ parseBody = ParserE (ctx pos =>
       parseOrElse indentedBody parseBodyExpr)
     pos)
 
--- an inline body expr, optionally followed by a Haskell-style `where` block:
--- `<expr> INDENT where INDENT bindings DEDENT NEWLINE DEDENT` → ELetGroup
+-- An inline body expression, optionally followed by a `where` block on its own
+-- indented line, which gives an `ELetGroup`.
 parseBodyExpr : Parser Expr
 parseBodyExpr = ParserE (ctx pos =>
   runPWith

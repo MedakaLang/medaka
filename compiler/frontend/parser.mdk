@@ -96,37 +96,11 @@ parseProgram = defer
   first <- getPos
   many (declThenNoise first)
 
--- ── Position side-channel ─────────────────────────────────────────────────
--- Three channels, surfaced for `medaka fmt`'s
--- comment-interleaving engine (`formatParsed`):
---   * decl_positions  — per top-level decl, a (line, end_line) pair, in source
---                        order;
---   * variant_lines   — start line of each `data` variant, flat across the file
---                        in decl order;
---   * last_content_line — the line of the last non-trivia token in the file.
--- These are computed *out of band* from the token/line arrays produced by
--- `tokenizeWithOffsetPairs`: parsing itself is untouched (the AST has no `loc`).  Each
--- decl is parsed with its start/end token index captured via `getPos`; lines
--- come from the parallel line array; variant start lines are re-derived from the
--- decl's token span (the data-body's depth-0 `=`/`|` separators).
--- Third field (#331, increment 1): the decl's NAME-token span, `None` only
--- when the name-finder can't locate one (`DUse` — see `declNameTokIdxAt`;
--- `DImpl`'s head now always resolves, to its head `TyCon` or the `impl`
--- keyword itself — F4/increment 5).  Additive — every existing consumer
--- reads only `declPosLine`/`declPosEndLine` (never a positional match on
--- `DeclPos`), so this is snapshot-invisible (`snapshot.mdk:renderDeclPos`
--- reads accessors only) and requires no change anywhere but this file and the
--- LSP consumers that want the real span.
--- Fourth field (#331, increment 2 — child-name spans, channel-first): the
--- ORDERED list of the decl's document-outline CHILD name-token `Loc`s (variant
--- ctors, record fields, interface/impl methods, the single let-bind), in the
--- EXACT order `syntax_queries.mdk:symbolPartsOfDecl` emits them.  `Some l` per child whose
--- name token was located, `None` where the finder missed (the LSP falls back to
--- the parent decl range for that child).  `[]` for decls with no outline
--- children.  Also additive/accessor-only, so still snapshot-invisible.
--- ⚠️ INVARIANT: this list's order/length must track `symbolPartsOfDecl`'s
--- child traversal exactly — guarded by `test/mcp_fixtures/child_spans.mdk`.
--- Parse one decl, capturing the (startTokIdx, endTokIdx) span around it.
+-- ── declaration positions ─────────────────────────────────────────────────
+-- `Positions` (`parse_positions`) is built beside the parse from the token spans of
+-- its declarations, and the declarations themselves are the ones `parse` gives.
+
+-- One declaration with the indexes of its first token and of the token after it.
 declWithSpan : Parser (Decl, Int, Int)
 declWithSpan = defer
   s <- getPos
@@ -240,6 +214,7 @@ parseSourcePairsWithIndex src tokList offPairs index =
   let toks = arrayFromList tokList
   let offs = arrayFromList (map fst offPairs)
   let ends () = arrayFromList (map snd offPairs)
+  let text = LexedText { src, index, toks, offs, ends }
   match prescanErrorWithEnds src index toks offs ends
     Some e => Err (parseErrorDiagnostic e)
     None =>
@@ -247,28 +222,13 @@ parseSourcePairsWithIndex src tokList offPairs index =
       match runPWith ctx programWithSpans 0
         POk spans pos if isEofTok (peekTok toks pos) =>
           Ok (publishSource ctx spans)
-        POk _ pos =>
-          Err
-            (parseErrorDiagnostic
-              (deepenLeftover
-                ctx
-                src
-                index
-                toks
-                offs
-                (ends ())
-                (stringLength src)
-                pos))
+        POk _ pos => Err (parseErrorDiagnostic (deepenLeftover ctx text pos))
         PErr f pos =>
           let (said, at) = reportedFailure ctx f pos
-          Err
-            (parseErrorDiagnostic
-              (mkLocated src index toks offs (ends ()) (failProblem said) at))
+          Err (parseErrorDiagnostic (mkLocated text (failProblem said) at))
         PFatal f pos =>
           let (said, at) = reportedFatal ctx f pos
-          Err
-            (parseErrorDiagnostic
-              (mkLocated src index toks offs (ends ()) (failProblem said) at))
+          Err (parseErrorDiagnostic (mkLocated text (failProblem said) at))
 
 export
 parseDeclAt : ParseContext -> Int -> PR Decl
@@ -317,50 +277,40 @@ parseLocated src = match tokenizeWithOffsetPairs src
       newParseContextWith LocatedSyntax src toks (arrayFromList offPairs)
     resultDecls toks (runPWith ctx parseProgram 0)
 
--- ── Structured parse errors (non-panicking entry) ───────────────────────────
--- The LSP prerequisite (Stage 4 task #24): a parser should yield errors as
--- DATA, not abort.  The combinator already threads errors as values internally
--- (`PR a = POk | PErr PFail Int | PFatal PFail Int`); only the top boundary (`resultDecls`,
--- `parseWithPositions`) panics on `PErr` / leftover tokens.  `parseResult` is a
--- purely-additive non-panicking entry: it returns the same parse on success and
--- a located, structured `ParseError` on failure, leaving `parse` byte-identical.
---
--- Compatibility accessors expose one-based lines and zero-based codepoint columns.
--- The strict result retains diagnostic identity, full ranges and suggested edits.
--- Non-panicking analog of `resultDecls`: turn a finished parse into a structured
--- result.  `PErr msg pos` → located error at `pos`; a `POk` that did not consume
--- through `TEof` → "parse error" at the first leftover token (mirroring the
--- OCaml oracle, which reports the cursor where the grammar got stuck).
+-- ── located parse errors ──────────────────────────────────────────────────
+
+-- A source and its tokens, from which the place of a failure is read.  [offs] holds
+-- each token's start offset; [index] and [ends], the end offsets, are built only for
+-- an error.
+data LexedText = LexedText {
+  src : String,
+  index : Unit -> SourceIndex,
+  toks : Array Token,
+  offs : Array Int,
+  ends : Unit -> Array Int,
+}
+
+offsetOf : LexedText -> Int -> Int
+offsetOf text pos = locateOffset text.toks text.offs (stringLength text.src) pos
+
+-- `resultDecls` with the failure as a value: a failed parse is an error where it
+-- failed, and one that stopped before `TEof` an error at the first token left.
 resultDeclsResult : ParseContext ->
-  String ->
-  (Unit -> SourceIndex) ->
-  Array Token ->
-  Array Int ->
-  (Unit -> Array Int) ->
-  Int ->
+  LexedText ->
   PR (List Decl) ->
   Result ParseError (List Decl)
-resultDeclsResult ctx src index toks offs ends _ (PErr f pos) =
+resultDeclsResult ctx text (PErr f pos) =
   let (said, at) = reportedFailure ctx f pos
-  Err (mkLocated src index toks offs (ends ()) (failProblem said) at)
-resultDeclsResult ctx src index toks offs ends _ (PFatal f pos) =
+  Err (mkLocated text (failProblem said) at)
+resultDeclsResult ctx text (PFatal f pos) =
   let (said, at) = reportedFatal ctx f pos
-  Err (mkLocated src index toks offs (ends ()) (failProblem said) at)
-resultDeclsResult ctx src index toks offs ends srcLen (POk ds pos)
-  | isEofTok (peekTok toks pos) = Ok ds
-  | otherwise =
-    Err (deepenLeftover ctx src index toks offs (ends ()) srcLen pos)
+  Err (mkLocated text (failProblem said) at)
+resultDeclsResult ctx text (POk ds pos)
+  | isEofTok (peekTok text.toks pos) = Ok ds
+  | otherwise = Err (deepenLeftover ctx text pos)
 
-deepenLeftover : ParseContext ->
-  String ->
-  (Unit -> SourceIndex) ->
-  Array Token ->
-  Array Int ->
-  Array Int ->
-  Int ->
-  Int ->
-  ParseError
-deepenLeftover ctx src index toks offs ends srcLen pos =
+deepenLeftover : ParseContext -> LexedText -> Int -> ParseError
+deepenLeftover ctx text pos =
   -- What the parse that stopped at [pos] gave up on past it: an argument or
   -- a statement that failed further on is why the declaration ended here.
   let before = discardedBeyond ctx pos
@@ -368,18 +318,10 @@ deepenLeftover ctx src index toks offs ends srcLen pos =
   forgetDiscarded ctx
   let result = runPWith ctx parseDecl pos
   rewind saved
-  let located (f, at) = mkLocated src index toks offs ends (failProblem f) at
+  let located (f, at) = mkLocated text (failProblem f) at
   let leftover _ = match before
     Some found => located found
-    None =>
-      mkLocated
-        src
-        index
-        toks
-        offs
-        ends
-        (GenericParse (unexpectedLeftoverMsg src toks offs srcLen pos))
-        pos
+    None => mkLocated text (GenericParse (unexpectedLeftoverMsg text pos)) pos
   match result
     PFatal f pos2 => located (reportedFatal ctx f pos2)
     PErr f pos2 =>
@@ -390,16 +332,10 @@ deepenLeftover ctx src index toks offs ends srcLen pos =
       if snd deepest > pos && not further then located deepest else leftover ()
     POk _ _ => leftover ()
 
-mkLocated : String ->
-  (Unit -> SourceIndex) ->
-  Array Token ->
-  Array Int ->
-  Array Int ->
-  ParseDiagnosticKind ->
-  Int ->
-  ParseError
-mkLocated src index toks offs ends kind pos =
+mkLocated : LexedText -> ParseDiagnosticKind -> Int -> ParseError
+mkLocated (text@(LexedText { src, index, toks, offs, ... })) kind pos =
   let srcLen = stringLength src
+  let ends = text.ends ()
   match (
     rawStringEndedEarly src index toks offs (() => ends),
     rawLiteralAfterDot src toks offs pos,
@@ -418,27 +354,24 @@ mkLocated src index toks offs ends kind pos =
     (None, None) =>
       let (at, said) =
         optionOr
-          (pos, leadingColonKind src toks offs srcLen kind pos)
+          (pos, leadingColonKind text kind pos)
           (foreignSyntax toks offs pos kind)
       ParseError (locateTokenDiagnostic index toks offs ends srcLen said at)
 
 -- A signature whose `:` begins the next line, as Haskell writes `::`, fails
 -- wherever the layout ends the name's line; the fix is the line break's
 -- place, which no expectation names.
-leadingColonKind : String ->
-  Array Token ->
-  Array Int ->
-  Int ->
+leadingColonKind : LexedText ->
   ParseDiagnosticKind ->
   Int ->
   ParseDiagnosticKind
-leadingColonKind src toks offs srcLen (GenericParse base) pos
-  | peekTok toks pos == TColon
-    && isSome (leadingIndentAt src (locateOffset toks offs srcLen pos)) =
-    let name = optionOr "f" (nameBefore toks (pos - 1))
+leadingColonKind text (GenericParse base) pos
+  | peekTok text.toks pos == TColon
+    && isSome (leadingIndentAt text.src (offsetOf text pos)) =
+    let name = optionOr "f" (nameBefore text.toks (pos - 1))
     GenericParse
       "\{base}; a line cannot start with `:`, so put it at the end of the previous line, as in `\{name} :` then the indented type"
-leadingColonKind _ _ _ _ kind _ = kind
+leadingColonKind _ kind _ = kind
 
 -- The name the line before ends with, past the layout tokens between.
 nameBefore : Array Token -> Int -> Option String
@@ -485,17 +418,12 @@ leadingIndentAllBlank chars i0 limit = go i0
 -- Build the leftover-token "unexpected `X`" message, appending an
 -- indentation-aware hint when the token is the sole content that dedented
 -- this line to a column that doesn't line up with the surrounding block.
-unexpectedLeftoverMsg : String ->
-  Array Token ->
-  Array Int ->
-  Int ->
-  Int ->
-  String
-unexpectedLeftoverMsg src toks offs srcLen pos =
-  let base = unexpectedTokenMsg (peekTok toks pos)
-  let offset = locateOffset toks offs srcLen pos
-  match leadingIndentAt src offset
-    Some col if col > 0 => leadingIndentMsg (peekTok toks pos) base col
+unexpectedLeftoverMsg : LexedText -> Int -> String
+unexpectedLeftoverMsg text pos =
+  let token = peekTok text.toks pos
+  let base = unexpectedTokenMsg token
+  match leadingIndentAt text.src (offsetOf text pos)
+    Some col if col > 0 => leadingIndentMsg token base col
     _ => base
 
 -- `->` is deliberately absent from the leading-operator continuation set
@@ -638,10 +566,5 @@ parseResultOver mode src lineStarts toks offs spans =
       let ctx = newParseContextLines mode src lineStarts toks spans
       resultDeclsResult
         ctx
-        src
-        index
-        toks
-        offs
-        ends
-        (stringLength src)
+        LexedText { src, index, toks, offs, ends }
         (runPWith ctx parseProgram 0)

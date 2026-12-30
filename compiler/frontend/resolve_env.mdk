@@ -14,60 +14,52 @@ import frontend.visibility.{ModuleExports(..)}
 import frontend.name_scope.{NameBinding(..), NameScope, occurrenceBinding}
 import frontend.resolve_trust.{TrustClass}
 
--- ── The name environment ──────────────────────────────────────────────────
--- `values`/`types`/`ctors`/`imported`/`internalGuard` are membership-tested on
--- every non-local variable/constructor/type reference in the program, so they
--- are hash sets (`NameSet`, built once per `Env`) rather than
--- `List String` (an O(n) `contains` there made resolve O(refs × decls) —
--- see issue #78). The remaining fields are only ever iterated, never
--- membership-tested, so they stay plain lists.
--- `values`, `types` and `ctors` are read through `hasValue`, `hasType` and
--- `hasCtor`: each is the module's own layer over the prelude's (`preludeValues`,
--- `preludeTypes`, `preludeCtors`), which the multi-module path shares between
--- every module instead of copying the module's names into it.
--- `fieldOwnersIdx` maps a field name to its owners in registration order, each
--- the declaring constructor's name and module (`""` for this module), built once
--- (`buildFieldOwnerIndex`) so that `ownersOf` is one hash probe per field
--- mention (#984); `ifaceMethods` is (iface, methods).
+-- ── the names of a module ─────────────────────────────────────────────────
+-- A field that is asked "does it hold this name?" at every occurrence is a hash set
+-- (`NameSet`), built once per `Env`; the lists are only walked.
+--
+-- `values`, `types` and `ctors` are the module's own layer over the prelude's, which
+-- every module shares: read them through `hasValue`, `hasType` and `hasCtor`.
 public export data Env = Env {
   values : NameSet,
   types : NameSet,
   ctors : NameSet,
-  preludeValues : NameSet,  -- the prelude's layer of `values`, shared by every module
-  preludeTypes : NameSet,  -- the prelude's layer of `types`
-  preludeCtors : NameSet,  -- the prelude's layer of `ctors`
+  preludeValues : NameSet,
+  preludeTypes : NameSet,
+  preludeCtors : NameSet,
+  -- field name -> its owners in registration order, each the declaring constructor's
+  -- name and module (`""` for this module)
   fieldOwnersIdx : HM.HashMap String (List (String, String)),
   interfaces : OrdMap Unit,
+  -- (interface, methods)
   ifaceMethods : List (String, List String),
   effects : List String,
   imported : NameSet,
+  -- (module, its exported values) for each module other than `core` that the file
+  -- imports; empty on the single-file path.  An unbound name found here needs to be
+  -- imported by name, not respelled.
   importedModuleValues : List (String, List String),
-  aliasModules : List (String, String),  -- (alias, module id) of every `import m as A`
-  bareScope : NameScope,  -- the module's bare-name ladder
-  exportsOf : String -> Option ModuleExports,  -- a module's export surface by id, for an ambiguity's remedy
+  -- (alias, module id) of every `import m as A`
+  aliasModules : List (String, String),
+  -- the module's bare-name ladder
+  bareScope : NameScope,
+  -- a module's export surface by id, for an ambiguity's remedy
+  exportsOf : String -> Option ModuleExports,
   aliasAbstractCtor : NameIndex String,
-  typeOnlyCtorTable : NameIndex (String, String),  -- `typeOnlyCtorRows`
-  refusedCtors : NameSet,  -- `refusedAbstractCtors`
+  -- `typeOnlyCtorRows`
+  typeOnlyCtorTable : NameIndex (String, String),
+  -- `refusedAbstractCtors`
+  refusedCtors : NameSet,
+  -- the internal externs this module may not name; empty for a trusted one
   internalGuard : NameSet,
   internalClass : TrustClass,
-  sugValuesMemo : Ref (Option SugPool),  -- the did-you-mean candidate POOLS, built at most
-  sugTypesMemo : Ref (Option SugPool),  -- ONCE per `Env` — see `sugValuePool` (#1016, #2800).
+  -- the did-you-mean pools, each built by the first lookup that needs it
+  sugValuesMemo : Ref (Option SugPool),
+  sugTypesMemo : Ref (Option SugPool),
   sugCtorsMemo : Ref (Option SugPool),
-  localValues : NameSet,  -- this file's own top-level value names only — never
-  -- prelude/imported; lets `localBinding` tell "own binding" apart from "elsewhere".
-}  -- imported module (needs a selective import, not a typo fix; audit #5).
--- (modId, expValues) pairs for every non-`core` module this file `import`s
--- (multi-module path only; single-file `buildEnv` leaves this `[]`) — lets
--- #674: CONSTRUCTOR name → its ≥2 explicitly-importing module ids (ctor peer of `ambiguous`)
--- `checkVar` recognize an unbound name that's an export of an ALREADY
-
--- use-time ambiguity (MAP-SET-AMBIGUITY-DESIGN.md): name → the ≥2 distinct
--- non-`core` module ids that export it unqualified
-
--- internal-only externs (arrayGetUnsafe, …) that this module is NOT permitted
--- to reference (empty when the module is trusted: a stdlib module, or any
--- module under `--allow-internal`).  checkVar flags a reference to one of these.
-
+  -- the file's own top-level values, without the prelude's and the imported ones
+  localValues : NameSet,
+}
 -- The guarded primitive the occurrence [n] resolves to, by the primitive's own
 -- name.  An occurrence is judged by the declaration its scope answers with, not
 -- by its spelling (docs/spec/SHADOW-SEMANTICS.md L2, L3): a definition or an

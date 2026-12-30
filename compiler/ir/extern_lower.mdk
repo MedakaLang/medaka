@@ -1,5 +1,7 @@
 import support.symbol_encoding.{encodePair}
-import frontend.ast.{Addr(..), Pat(..), Loc(..), noBinderId, noDeclLoc, Decl}
+import frontend.ast.{
+  unplaced, Addr(..), Pat(..), Loc(..), noBinderId, noDeclLoc, Decl
+}
 import ir.core_walk.{mapBodies, mapChildrenScoped, rewriteProgramScoped}
 import ir.core_ir.{
   CProgram(..), CBind(..), CExpr(..), CallSite(..), CallMode(..), undecidedCall
@@ -240,7 +242,7 @@ saturateCall name addr args arity site =
       (CVar name addr)
       (map namedArg bound ++ map (m => CVar m AGlobal) missing)
       site
-  let lam = CLam (map (x => PVar x (Loc "" 0 0 0 0) noBinderId) missing) call
+  let lam = CLam (map (x => PVar x unplaced noBinderId) missing) call
   bindArgs bound lam
 
 -- Every argument is evaluated before the extern runs.

@@ -14,19 +14,22 @@ import frontend.resolve_trust.{openGuard}
 
 -- Directly observes the #2800 claim: a freshly built `Env` carries no pool
 -- yet, and one fuzzy lookup materializes it.
-test "the value pool memo is empty until the first fuzzy lookup, then holds one" =
-  let env =
-    buildEnv
+-- The environment of a user module that declares and imports nothing.
+emptyModuleEnv () =
+  buildEnv
+    userModuleId
+    (nameScopeWith
       userModuleId
-      (nameScopeWith
-        userModuleId
-        (preludeNamesOf omEmpty builtinNames (coreExports []))
-        []
-        [])
+      (preludeNamesOf omEmpty builtinNames (coreExports []))
       []
-      (coreExports [])
-      []
-      openGuard
+      [])
+    []
+    (coreExports [])
+    []
+    openGuard
+
+test "the value pool memo is empty until the first fuzzy lookup, then holds one" =
+  let env = emptyModuleEnv ()
   let beforeLookup = isNone !env.sugValuesMemo
   let suggestion = suggestNameFuzzy env (Scope [] omEmpty) "widgetish"
   expectAll [
@@ -35,18 +38,7 @@ test "the value pool memo is empty until the first fuzzy lookup, then holds one"
   ]
 
 test "the type pool memo is empty until the first fuzzy lookup, then holds one" =
-  let env =
-    buildEnv
-      userModuleId
-      (nameScopeWith
-        userModuleId
-        (preludeNamesOf omEmpty builtinNames (coreExports []))
-        []
-        [])
-      []
-      (coreExports [])
-      []
-      openGuard
+  let env = emptyModuleEnv ()
   let beforeLookup = isNone !env.sugTypesMemo
   let suggestion = suggestTypeFuzzy env "widgetish"
   expectAll [
