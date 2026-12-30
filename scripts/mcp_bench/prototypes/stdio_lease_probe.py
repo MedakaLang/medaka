@@ -31,6 +31,7 @@ PREFIX = 'scripts/mcp_bench/prototypes/'
 # An `openat2` is made through syscall(2), and is counted and left as it is written: a row
 # that holds one says its flags ask for O_PATH, a descriptor that reads and writes nothing.
 OPEN_SITES = {
+    'mdk_rgn_stats_open': ['open'],
     'mdk_performed_on': ['open'],
     'mdk_confine_rule': ['open'],
     'mdk_confine_temp_empty': ['openat'],
