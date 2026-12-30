@@ -76,7 +76,12 @@ fromList xs =
 -- 8
 
 insertAll : (Eq a, Hashable a) => List a -> HashSet a -> Unit
-insertAll xs s = each (x => insertInPlace x s) xs
+-- A closure per call costs what `hash_map`'s `insertAll` measured, 12%.
+-- lint-disable-next-line rule-list-recursion
+insertAll [] _ = ()
+insertAll (x :: rest) s =
+  insertInPlace x s
+  insertAll rest s
 
 {- | A set holding the one element `x`.
 
@@ -355,10 +360,20 @@ export impl Foldable HashSet where
 -- True
 
 noneIn : (Eq a, Hashable a) => List a -> HashSet a -> Bool
-noneIn xs s = all (x => not (has x s)) xs
+-- As `allIn`.
+-- lint-disable-next-line rule-list-recursion
+noneIn [] _ = True
+noneIn (x :: rest) s
+  | has x s = False
+  | otherwise = noneIn rest s
 
 allIn : (Eq a, Hashable a) => List a -> HashSet a -> Bool
-allIn xs s = all (x => has x s) xs
+-- A closure per call costs what `hash_map`'s `allEntriesIn` measured, 37%.
+-- lint-disable-next-line rule-list-recursion
+allIn [] _ = True
+allIn (x :: rest) s
+  | has x s = allIn rest s
+  | otherwise = False
 
 {- | Two sets are equal when they hold the same elements, whatever their
    internal layout.
