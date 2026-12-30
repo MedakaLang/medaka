@@ -92,7 +92,12 @@
    Runs under `medaka test --native`: it spawns subprocesses and reads the
    corpus, neither of which the interpreter binds. -}
 
-import compiler_cli_test_support.{chompNewlines, fixtureStems, wasmBuildArgv}
+import compiler_cli_test_support.{
+  alarmExit,
+  chompNewlines,
+  fixtureStems,
+  wasmBuildArgv,
+}
 import fs.{expectUnitCount}
 import list.{somes, sort}
 import string.{
@@ -269,7 +274,9 @@ buildFixture flags scratch name =
 
 -- Runs the built binary `bin` once, with at most 256 open files (which
 -- `many_waits` and `accept_out_of_files` need), the environment settings `env`
--- and the arguments `argv`, killed after `secs` seconds.
+-- and the arguments `argv`. One killed at `secs` seconds is an error that says
+-- so, with what it had printed: a pool fixture whose read never ends is red by
+-- this limit.
 runBuilt : Int ->
   List String ->
   List String ->
@@ -281,7 +288,12 @@ runBuilt secs env argv bin =
     "env"
     (env ++ ["sh", "-c", "ulimit -n 256 && exec \"$0\" \"$@\"", bin] ++ argv))
     Err e => Err "could not run the built binary \{bin}: \{e}"
-    Ok r => Ok r
+    Ok (code, out, err) =>
+      if code == alarmExit then
+        Err
+          "the built binary \{bin} did not end within \{intToString secs} s: stdout=\{debug out} stderr=\{debug err}"
+      else
+        Ok (code, out, err)
 
 -- Builds fixture `name` and executes it once, without ever invoking `medaka
 -- run` — see the file header for why.
@@ -424,9 +436,12 @@ gradePool : String ->
   String ->
   Result String (Int, String, String) ->
   Expectation
-gradePool arm name want result = match gradeRun arm name want result
-  Some e => fail e
-  None => pass
+gradePool arm name want result = graded (gradeRun arm name want result)
+
+-- What `gradeRun` found, as an expectation.
+graded : Option String -> Expectation
+graded (Some e) = fail e
+graded None = pass
 
 -- Runs `grade` on the `.expected` of `name` and a new scratch directory.
 withPoolFixture : String ->
@@ -510,14 +525,15 @@ test "diff_async: with MEDAKA_IO_THREADS=0 pool_reads_many reads the same" =
 test "diff_async: pool_reads_many under `medaka run` prints its expected stdout" = withPoolFixture
   manyFixture
   (_ want =>
-    gradePool
-      "run"
-      manyFixture
-      want
-      (boundedVerbSeconds
-        60
-        (medakaBin ())
-        (["run"] ++ internalFlags ++ ["\{corpus ()}/\{manyFixture}.mdk"])))
+    graded
+      (gradeRun
+        "run"
+        manyFixture
+        want
+        (boundedVerbSeconds
+          60
+          (medakaBin ())
+          (["run"] ++ internalFlags ++ ["\{corpus ()}/\{manyFixture}.mdk"]))))
 
 test "diff_async: pool_reads_many built for wasm prints its expected stdout" = withPoolFixture
   manyFixture
