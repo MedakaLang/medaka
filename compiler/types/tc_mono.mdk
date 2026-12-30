@@ -1810,10 +1810,8 @@ cohPpEach ctx cnt ms = map (ppGo ctx cnt 0) ms
 -- [generals]?  Only the GENERAL side's TyVars act as wildcards; the SPECIFIC side's
 -- are rigid and match only the same name.
 --
--- n=1 reduction is ALGEBRAIC, not a fixture claim: a KeyEntry's `itys` for a
--- single-param impl is exactly `[hty]` (keyEntryOfRow destructures `tys` as `headTy::_`
--- and stores the SAME `tys` as itys),
--- and `zipL [g] [s] == [(g, s)]`, so
+-- n=1 reduction is ALGEBRAIC, not a fixture claim: a single-param impl's head vector
+-- has one type, and `zipL [g] [s] == [(g, s)]`, so
 --     tySubsumesV [g] [s] == matchOneSided tyStep eqStr tyStructEq [(g, s)] []
 -- which is the REMOVED `tySubsumes g s` body term for term.  Every single-param
 -- decision is therefore unchanged by construction, not by fixture census.  A length
@@ -2080,10 +2078,9 @@ matchStep (TyVar n) _ = MVar n
 matchStep (TyCon { tyConName = n, tyConOrigin = o }) m = match peelQual m
   -- The IMPL-HEAD-vs-GOAL match reads identity too, by the same
   -- `sameTyConHead` rule `unifyN` uses.  This is the dispatch half: `impl C a.T`
-  -- no longer matches a goal whose head is `b.T`.  It does NOT make dispatch
-  -- identity-KEYED — `ImplBuckets`/`obUniv*` are still spelling-keyed (#1274,
-  -- `dispHeadTab`); this narrows the candidates a bucket's scan accepts, which
-  -- is why the two can be landed in either order.
+  -- no longer matches a goal whose head is `b.T`.  The head
+  -- buckets stay keyed by spelling (#1274, `dispHeadTab`); this narrows the rows a
+  -- bucket's scan accepts.
   TCon n2 o2 => if sameTyConHead n o n2 o2 then MOk else MFail
   -- #1110 ANSWER-PRESERVING, and it really does fire — the twin of `tupleSpine`'s
   -- rigid arm.  A real head is uppercase-initial OR one of the four reserved

@@ -242,11 +242,7 @@ public export data AuthResidual = AuthResidual {
 -- off whichever carrier the site already has (`Constraint.constraintOrigin`,
 -- `Require.requireOrigin`, `DInterface.ifaceOrigin` via `methodEntryHere`,
 -- `DImpl.implOrigin`).  `irName` is kept ALONGSIDE it, not derived from it: every
--- diagnostic in this channel prints the spelling, and `concreteReqMatchByIface`
--- still asks the SPELLING-keyed `KeyBuckets` registry a route-word question that
--- must NOT become an identity question (the closed S0 #1277 — see
--- `dispHeadTab`).  One value carrying both halves is what keeps those two questions
--- from drifting apart.
+-- diagnostic in this channel prints the spelling.
 --
 -- `OriginUnresolved` IS A LEGAL INHABITANT AND MUST STAY ONE.  A flat user
 -- module's own interface is unstamped on BOTH sides (its `interface` decl and its
@@ -257,7 +253,7 @@ public export data AuthResidual = AuthResidual {
 -- `tabKeyEq`'s refusal to equate `TkBare` with `TkIdent` are the representation
 -- built for exactly this.
 public export data IfaceRef = IfaceRef {
-  irName : String,  -- the SPELLING; still needed for diagnostics and for the spelling-keyed KeyBuckets question
+  irName : String,  -- the spelling, which diagnostics print
   irOrigin : TyConOrigin,  -- the I4 identity of the declaration this occurrence denotes
 }
 

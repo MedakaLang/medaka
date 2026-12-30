@@ -57,7 +57,6 @@ import types.tc_types.{
   ImplScope(..),
   ImplUniverse(..),
   InstRef(..),
-  KeyEntry(..),
   Kind(..),
   MethodEnv(..),
   MethodPredicateSlot(..),
@@ -139,7 +138,6 @@ import types.registry.{
   Registry, RegKey, regKeyNTab, regKeyOfTab, regKeyRender, regLookupK,
   SpellingPop, spInsert, spLookup
 }
-import types.route_key.{implRouteKeyWord}
 import types.solver_contract.{GoalOrigin(..)}
 
 -- ── A-3.2b residual (#1512): the alias universe, sourced from stage K ──────
@@ -210,10 +208,6 @@ superLookup gctx ir =
   map
     (row => (ceRowTyparams row, ceRowSupers row))
     (ceLookupGraph key gctx.declEnvsRef.value.deIfaces)
-
-export
-keyEntryIface : KeyEntry -> String
-keyEntryIface (KeyEntry _ _ _ _ ifn _ _ _) = ifn
 
 -- #1675: the `deAmbigValues` peer of `graphPubDefiners`.  A driver that never built an
 -- envelope (Flat / loader-less) reads the empty map and answers `[]`, so the ambiguity
@@ -833,29 +827,17 @@ ieFileRow (r@(ImplRow _ _ ir _ _ _ _)) env =
   ieInsertRowKeys (oblIfaceKeys ir) r (ieFileRowByHead r env)
 
 -- The HEAD-keyed, interface-BLIND index: every row filed under its receiver head's
--- bucket, or the headless bucket for a fully-general `impl C a`.  This is
--- `KeyBuckets`' OWN partition over
--- `IE`'s rows, and the key is minted by the SAME `headBucketKey` both tables now
--- share, so the two cannot drift in keying — only in population, which is the
--- whole point: `KeyBuckets` reaches its reader as a TOPOLOGICAL PREFIX
--- (a stamped per-prefix table), while this holds the whole graph's rows and is scoped
--- at the read (`ieHeadRows`).
+-- bucket, or the headless bucket for a fully-general `impl C a`.  It
+-- holds the whole graph's rows and is scoped at the read (`ieHeadRows`).
 --
--- why an index at all, measured: the method-keyed selection leg
--- is *the checker's
--- hottest selector*, and answering it graph-globally by SCANNING `ieRows` cost
--- `check-self` 21.5 s -> 25.1 s (+17%) — an O(rows) scan per goal, the exact
--- `List`-as-a-map shape `compiler/AGENTS.md` forbids (RUN-B-023,
--- which is why this bite exists and precedes the repoint).
+-- It is an index because the method-keyed selection is the checker's hottest selector:
+-- a scan of `ieRows` for each goal cost `check-self` 17%.
 --
--- ASCENDING BY `instRefSeq`, by construction, and that is load-BEARING.
+-- Every bucket ascends by `instRefSeq`, which `mergeByDeclOrder` needs:
 -- `buildImplEnvGo` threads one whole-graph `seq` across modules in ordinal order,
 -- `ieIndexRows` keeps each module's order and `mregAppendAll` puts it after the
--- earlier modules' — so every bucket is in graph-global forward declaration order.  That is `mergeByDeclIdx`'s documented ascending precondition,
--- which a per-prefix key-bucket table would violate (its numbering restarts at 0 per
--- module, so its indices duplicate and each module's slice is prepended), and it is
--- the property RUN-B-007's declaration-index ruling rests on.  It holds after every
--- `ieAddRows`, not only once the build is finished.
+-- earlier modules'.  It holds after every `ieAddRows`, not only once the build is
+-- finished.
 ieFileRowByHead : ImplRow -> ImplEnv -> ImplEnv
 ieFileRowByHead (r@(ImplRow _ _ _ tys reqs _ _)) env =
   let key = headBucketKey (univReceiverTag tys)
@@ -871,7 +853,7 @@ ieFileRowByHead (r@(ImplRow _ _ _ tys reqs _ _)) env =
 -- THE `IE` HEAD-bucket read accessor.  Goal side and impl side project through the SAME `headBucketKey`,
 -- so a lookup cannot silently miss the bucket its rows were filed under (which is
 -- what `dispHeadTab`'s derivation is about).  Returns the rows ASCENDING by
--- `instRefSeq` — see `ieFileRowByHead`; a consumer feeding `mergeByDeclIdx` depends
+-- `instRefSeq` — see `ieFileRowByHead`; a consumer feeding `mergeByDeclOrder` depends
 -- on that and must not re-order them.
 --
 -- The rows are scoped to the env's module (`scopeRows`); a reader never sees a row
@@ -3065,21 +3047,13 @@ ieRowAdmittedBy : IfaceRef -> Option (List IfaceRef) -> Bool
 ieRowAdmittedBy _ None = True
 ieRowAdmittedBy ir (Some ifaces) = anyList (ieRowIfaceMatches ir) ifaces
 
--- Only the population moved; the discipline `B-2.1-g` established stays intact:
---   • Key strength is unchanged.  Both sides still project through `dispHeadTab`
+-- Two properties of the test:
+--   • Both sides project through `dispHeadTab`
 --     (`headTabEq`), i.e. the head tycon spelling, as a head-tycon name
 --     compare always did.  A structural
 --     `HeadKey` compare here would re-open #1111 — see `headTabEq`'s note.
---   • The `requires`-only filter is kept (`ieRequiringByHead`).  `ImplBuckets` was
---     built by the entry builder, whose `match reqs [] => []` arm drops every impl with
---     no context, so the predecessor could only ever answer True for a
---     `requires`-carrying impl.  Dropping that filter is a SECOND, independent
---     semantic change (it would stop reducing to `compare` for context-free impls
---     that define the method directly) and it is NOT what the S1 needs.  It is
---     recorded as owed rather than smuggled in here.
--- The net motion is therefore a pure WIDENING of the same predicate: every True the
--- prefix answered, this answers; the ones it adds are exactly the impls the global
--- selector could already see and the guard could not.
+--   • The `requires`-only filter is kept (`ieRequiringByHead`).  Dropping it would
+--     stop reducing to `compare` for context-free impls that define the method directly.
 export
 ieDefinesReqMethodAt : ImplEnv -> String -> Option HeadKey -> Bool
 ieDefinesReqMethodAt env method hd =
@@ -3144,39 +3118,12 @@ export
 implMethodNameTc : ImplMethod -> String
 implMethodNameTc (ImplMethod n _ _) = n
 
--- the entry's declaration index (see KeyEntry).
-keyEntryIdx : KeyEntry -> Int
-keyEntryIdx (KeyEntry _ _ _ _ _ _ _ i) = i
-
--- THE `noneHeadTag` sentinel is no longer A BUCKET NAME — "this impl has no
--- head type constructor" is spelled STRUCTURALLY, as an EMPTY identity block.
--- That is the one place this unit strictly strengthens the table rather than
--- restructuring it: a reserved NAME can be forged by a head that spells it; an
--- empty identity block cannot be produced by any head at all, because every head
--- contributes exactly one `TabKey`.
---
--- what that bought, recorded here because no selector carries this derivation.  A goal-head
--- bucket could once EQUAL the headless bucket, so the head-plus-headless union had to
--- carry an explicit `tag == noneHeadTag` guard against merging the headless bucket with
--- ITSELF and silently doubling every candidate.  That was live, not defensive:
--- `paramMonoOf` synthesises a head from a TYPE-PARAMETER NAME for any param an
--- occurrence leaves unbound, and `__none__` lexes as a legal type VARIABLE — `data
--- __none__ = N` is a parse error, but `impl Q __none__ where …` type-checks at exit 0,
--- so an interface declared `Ix __none__ e` put the sentinel at `goals[0]`.  The guard's
--- PRECONDITION is now UNREPRESENTABLE: the headless key is `headlessBucketKey`, an
--- EMPTY identity block, while a goal's key is exactly ONE `TabKey` whatever the head is,
--- and `regKeyRender` count-prefixes the block — so a one-element block can never render
--- as a zero-element one.  A `__none__`-spelled head now names the (empty) bucket of a
--- head that happens to be spelled `__none__`.  Do NOT read this as "the guard was
--- defensive after all"; what retires it is that ABSENCE stopped being spelled as a
--- reserved NAME.  A rigid is still keyed by its spelling here (`dispHeadTab`), so the §8
--- I6.1 residual is untouched.
---
--- `noneHeadTag` itself remains the HEAD TAG a headless impl's entries carry for
--- arg-tag dispatch and symbol naming; no dictionary word is ever spelled with it.
--- ARCH B-2.1-a3: the key `IE`'s head-keyed index (`ieFileRowByHead`, which files
--- into a `MultiRegistry`) mints from a head — the SAME partition the retired
--- KeyBuckets table used to mint via `regKeyRender (headBucketKey hd)`.
+-- The key of the head bucket an impl row is filed under (`ieFileRowByHead`) and a goal
+-- looks in.  A row with no head constructor has the empty identity block and every head
+-- contributes exactly one `TabKey`, so no head can spell the headless bucket's key:
+-- `candidatesUnder` never merges that bucket with itself.  A reserved name would not do.
+-- `__none__` lexes as a type variable, so `impl Q __none__ where …` can write
+-- `noneHeadTag`, which is only the head tag of arg-tag dispatch and symbol naming.
 headBucketKey : Option HeadKey -> RegKey
 headBucketKey None = headlessBucketKey
 headBucketKey (Some hk) = regKeyOfTab (dispHeadTab hk)
@@ -3185,54 +3132,27 @@ headBucketKey (Some hk) = regKeyOfTab (dispHeadTab hk)
 headlessBucketKey : RegKey
 headlessBucketKey = regKeyNTab []
 
--- the canonical impl key: not a mirror of eval.mdk's impl key, it IS that function
--- (`route_key.implRouteKeyWord`), reached from both sides of
--- the seam.  This spelling passes `OriginUnresolved`, i.e. the BARE
--- interface name, and it is the mint for exactly ONE thing: `KeyEntry`'s 4th field,
--- written by `keyEntryOfRow` and read by nobody (measured, not grepped:
--- replacing the word at both sites with a literal `"__DEAD__"` builds, passes
--- `make check-self` and passes every assertion of the three dict-semantics
--- conformance gates).  The LIVE route words — the ones that
--- reach a dict cell — are minted at `rowRouteKey` from the winning ROW's own
--- `irOrigin`, so they carry the
--- interface's identity and this one does not.  Do not "unify" them without first
--- giving that field a reader.
-implKeyTc : String -> List Ty -> String
-implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None
+-- Stable merge of two row lists, each ascending by `instRefSeq`; a tie keeps the
+-- left operand's row first.
+--
+-- A merge and not `++`: `pickMostSpecificEntry` falls back to the first row when the
+-- matching rows have no least one.  That program is rejected
+-- (`T-AMBIGUOUS-INSTANCE`), but the choice still decides which route the rejected
+-- compile stamps.  `++` would put the head's rows before the headless ones wherever
+-- the source declares them; the merge keeps declaration order, which
+-- test/diff_compiler_dict_semantics_permute.sh permutes and compares.
+--
+-- Both operands are `ieHeadRows` buckets, which are appended to in build order, and
+-- `instRefSeq` counts over the whole graph in that order, so they are ascending.
+mergeByDeclOrder : List ImplRow -> List ImplRow -> List ImplRow
+mergeByDeclOrder [] ys = ys
+mergeByDeclOrder xs [] = xs
+mergeByDeclOrder (x :: xs) (y :: ys)
+  | ieRowSeq x <= ieRowSeq y = x :: mergeByDeclOrder xs (y :: ys)
+  | otherwise = y :: mergeByDeclOrder (x :: xs) ys
 
--- stable merge of two entry lists on the declaration index.  Ties keep the LEFT
--- operand (the goal's own head bucket) first.
---
--- WHY A merge and not `++`.  `pickMostSpecificEntry` falls back to the head of the
--- list when the matching set has no unique min⊑.  That program is rejected
--- (`T-AMBIGUOUS-INSTANCE`), so the tie-break decides no value, but it still decides
--- which route the rejected compile stamps.  Concatenating buckets would make it
--- "concrete first" irrespective of where the impls appear in the source; merging on
--- the declaration index makes it DECLARATION ORDER, which the declaration-order
--- permutation differential (diff_compiler_dict_semantics_permute.sh) can see.
---
--- The PRECONDITION — both operands ascending by index — is a property of the
--- CALLER'S table, not of this function.  That is still worth stating, because it is
--- what makes a future violation possible; but it now holds at every call site, and
--- structurally rather than by convention.  ENUMERATED, since there are only two:
--- `ieCandidatesForIface` and `ieCandidatesForMethod`, both merging `ieHeadRows`
--- buckets whose index is `instRefSeq` — a WHOLE-GRAPH counter appended in build
--- order, so both operands are ascending BY CONSTRUCTION and the tie-break is
--- graph-global declaration order.
---
--- A cumulative accumulator that is not `omEmpty`-seeded per module would break it: the
--- entry numbering would restart at 0 within one table (indices duplicated) and each
--- module's slice would be prepended, never reversed (descending).  No `KeyBuckets`
--- value reaches this function.
---
--- On an unsorted operand this still terminates and is still deterministic; it is only
--- the "= declaration order" claim that would fail.
-mergeByDeclIdx : List KeyEntry -> List KeyEntry -> List KeyEntry
-mergeByDeclIdx [] ys = ys
-mergeByDeclIdx xs [] = xs
-mergeByDeclIdx (x :: xs) (y :: ys)
-  | keyEntryIdx x <= keyEntryIdx y = x :: mergeByDeclIdx xs (y :: ys)
-  | otherwise = y :: mergeByDeclIdx (x :: xs) ys
+ieRowSeq : ImplRow -> Int
+ieRowSeq (ImplRow _ inst _ _ _ _ _) = instRefSeq inst
 
 -- The three selection legs (checker, router, method-keyed) are coupled and must all
 -- be updated together; repointing only two produces a segfault (the impl gains a
@@ -3243,46 +3163,13 @@ mergeByDeclIdx (x :: xs) (y :: ys)
 -- DICT §11 / §6 *uniform resolution* forbids a second min⊑ selector, so every entry
 -- point funnels through `pickMostSpecificEntry` — the same `entryCovers`, the same
 -- closed-goal `T-AMBIGUOUS-INSTANCE` report, the same first-match fallback.
--- `keyEntryOfRow` projects rows into the `KeyEntry` that selector speaks.
---
--- The `instRefSeq` declaration index fixes ordering: every `ieHeadRows` bucket is
--- ascending by construction, so the tie-break at a no-unique-minimum goal is
--- graph-global declaration order.
---
--- The `KeyEntry` projection from a row: the `headTyconTy` head projection, the
--- `implKeyTc` key, the head types, and `instRefSeq` as the ordinal.
--- Rows with no head type (`tys = []`) are unselectable.
-keyEntryOfRow : ImplRow -> List KeyEntry
-keyEntryOfRow (ImplRow _ inst ir tys reqs ms _) = match tys
-  headTy :: _ => [
-    KeyEntry
-      ms
-      (headTyconTy headTy)
-      headTy
-      (implKeyTc ir.irName tys)
-      ir.irName
-      tys
-      reqs
-      (instRefSeq inst),
-  ]
-  [] => []
 
--- `entryHeadMatches` against a row's head vector, without building the row's
--- `KeyEntry` first — the whole point is that the hot scan below allocates only for
--- a row that MATCHES.  A `tys = []` row matches nothing (it has no head pattern to
--- match with), which agrees with `keyEntryOfRow` dropping it.
+-- `entryHeadMatches` against a row's head vector.  A row with no head type matches
+-- nothing.
 ieRowHeadMatches : List Ty -> List Mono -> Bool
 ieRowHeadMatches (tys@(headTy :: _)) goals = entryHeadMatches headTy tys goals
 ieRowHeadMatches [] _ = False
 
--- The iface-keyed candidate scan: every row of [rows] whose interface is [iface]
--- and whose head pattern matches [goals], as `KeyEntry`s, ORDER PRESERVED.  The
--- scan runs on the `IE` rows — same
--- `ifn == iface` filter (NOT method-name membership, so a specific impl inheriting
--- a method via a DEFAULT is still seen) and the same `entryHeadMatches`.
--- `keyEntryOfRow r` is a ONE-element list on this arm (the guard proved `tys`
--- non-empty), so the `++` is a single cons.
---
 -- The filter is `sameTyConHead` (`frontend/ast.mdk`), the acceptance-direction rule:
 -- the names agree, and the origins do not conflict, which they do only when both are
 -- identities and they differ.  A query whose interface carries no identity therefore
@@ -3296,14 +3183,6 @@ export
 ieRowIfaceMatches : IfaceRef -> IfaceRef -> Bool
 ieRowIfaceMatches ir iface =
   sameTyConHead ir.irName ir.irOrigin iface.irName iface.irOrigin
-
-ieEntriesForGoals : List ImplRow -> List Mono -> List KeyEntry
-ieEntriesForGoals xs0 goals = go xs0
-  where
-    go [] = []
-    go ((r@(ImplRow _ _ _ tys _ _ _)) :: rest)
-      | ieRowHeadMatches tys goals = keyEntryOfRow r ++ go rest
-      | otherwise = go rest
 
 -- The METHOD-keyed candidate scan.  Same
 -- method-name membership test, same head match, same order.
@@ -3338,21 +3217,19 @@ ieEntriesForGoals xs0 goals = go xs0
 -- this narrows what the scan ASKS, never which modules' instances may answer: the
 -- env's scope decides that (`DICT-SEMANTICS.md` §8 I5), and `ieHeadRows … env`
 -- applies it.
-ieEntriesForMethod : GraphCtx ->
+ieRowsForMethod : GraphCtx ->
   List ImplRow ->
   String ->
   Option (List IfaceRef) ->
   List Mono ->
-  List KeyEntry
-ieEntriesForMethod gctx xs0 name admitted goals = go xs0
-  where
-    go [] = []
-    go ((r@(ImplRow _ _ ir tys _ ms _)) :: rest)
-      | ieRowAdmittedBy ir admitted
+  List ImplRow
+ieRowsForMethod gctx rows name admitted goals =
+  filterList
+    ((r@(ImplRow _ _ ir tys _ ms _)) =>
+      ieRowAdmittedBy ir admitted
         && ieRowHeadMatches tys goals
-        && ieRowAnswersMethod gctx r ms name admitted =
-        keyEntryOfRow r ++ go rest
-      | otherwise = go rest
+        && ieRowAnswersMethod gctx r ms name admitted)
+    rows
 
 -- Does [r] answer [name]: does a call of [name] at this instance reach a body?  It
 -- does for every method the impl supplies ([ms]), and for every method its
@@ -3391,38 +3268,29 @@ ieRowInheritsDefault gctx r name =
 
 -- The head-plus-headless union, on `IE`: the goal head's own bucket merged with the
 -- headless one, since a fully-general `impl C a` matches every goal but heads at
--- none.  Two properties hold of it.
+-- none.  Each bucket is filtered before the merge.  With no headless match, the usual
+-- case, `mergeByDeclOrder` returns the left list itself.
 --
--- FILTER-THEN-MERGE and merge-then-filter
--- are the same list: `mergeByDeclIdx` is a stable merge on an index, and dropping
--- elements cannot reorder the ones that remain or change which side wins a tie
--- (ties keep the LEFT operand, and the left operand is the head bucket on both
--- spellings).  Filtering first is what keeps the scan allocation-free on the rows
--- it rejects.
---
--- and it preserves the empty-headless fast path, which is the
--- path essentially every real lookup takes (no module of compiler/, stdlib/ or
--- sqlite/ declares a bare-tyvar impl head).  Two clauses of `mergeByDeclIdx` do
--- it: `xs [] = xs` returns the left list ITSELF — no copy, no allocation — and
--- `ieEntriesFor*` on the empty headless bucket is its own `[] => []` clause.  So
--- the fast path costs one call and one match, not a bucket copy.
+-- The interface-keyed form asks the interface, never the method names, so a specific
+-- impl that inherits the method as a default is still a candidate.
 export
 ieCandidatesForIface : ImplEnv ->
   Option HeadKey ->
   IfaceRef ->
   List Mono ->
-  List KeyEntry
+  List ImplRow
 ieCandidatesForIface env hd iface goals = candidatesUnder hd (h =>
-  ieEntriesForGoals (ieIfaceHeadRows env h iface) goals)
+  filterList
+    (r => ieRowHeadMatches (ieRowTys r) goals)
+    (ieIfaceHeadRows env h iface))
 
--- The matching entries filed under the head [hd] and those filed under none, in
+-- The matching rows filed under the head [hd] and those filed under none, in
 -- declaration order; for a goal with no head, the latter alone.
 candidatesUnder : Option HeadKey ->
-  (Option HeadKey -> List KeyEntry) ->
-  List KeyEntry
-candidatesUnder None entriesUnder = entriesUnder None
-candidatesUnder hd entriesUnder =
-  mergeByDeclIdx (entriesUnder hd) (entriesUnder None)
+  (Option HeadKey -> List ImplRow) ->
+  List ImplRow
+candidatesUnder None rowsUnder = rowsUnder None
+candidatesUnder hd rowsUnder = mergeByDeclOrder (rowsUnder hd) (rowsUnder None)
 
 export
 ieCandidatesForMethod : GraphCtx ->
@@ -3431,41 +3299,19 @@ ieCandidatesForMethod : GraphCtx ->
   String ->
   Option (List IfaceRef) ->
   List Mono ->
-  List KeyEntry
+  List ImplRow
 ieCandidatesForMethod gctx env hd name admitted goals =
   -- One admitted interface has its own rows at the head: a head such as `Int` has an
   -- impl of every interface the graph gives it.
   let rowsAt h = match admitted
     Some [iface] => ieIfaceHeadRows env h iface
     _ => ieHeadRows h env
-  candidatesUnder hd (h =>
-    ieEntriesForMethod gctx (rowsAt h) name admitted goals)
+  candidatesUnder hd (h => ieRowsForMethod gctx (rowsAt h) name admitted goals)
 
--- The inverse of `keyEntryOfRow`, and it is EXACT rather than heuristic: the
--- winner's `idx` IS its row's `instRefSeq`, a whole-graph counter unique within one
--- compile (`InstRef`), and the winner's row is filed in the bucket of its OWN head
--- — which is the `KeyEntry`'s own second field, minted by the same `headTyconTy`
--- `ieFileRowByHead` files under.  So ONE bucket scan finds it, with no fallback
--- arm to be silently wrong in.
-export
-ieRowOfEntry : ImplEnv -> Option KeyEntry -> Option ImplRow
-ieRowOfEntry _ None = None
-ieRowOfEntry env (Some (KeyEntry _ hd _ _ _ _ _ idx)) = do
-  row <- ieRowWithSeq (mregLookupK (headBucketKey hd) env.ieByHead) idx
-  if ieInScope env.ieScope (ieRowOrd row) then Some row else None
-
-ieRowWithSeq : List ImplRow -> Int -> Option ImplRow
-ieRowWithSeq [] _ = None
-ieRowWithSeq ((r@(ImplRow _ inst _ _ _ _ _)) :: rest) s
-  | instRefSeq inst == s = Some r
-  | otherwise = ieRowWithSeq rest s
-
--- The three `KeyEntry` fields the iface-keyed selector hands the
--- router and the element-route legs — head pattern, FULL head vector, and the
+-- The three parts of a selected row that the router and the element-route legs — head pattern, FULL head vector, and the
 -- impl's OWN `requires` ([] for a no-requires specific impl).  Kept as one
 -- projection so the three consumers cannot drift in what they read off a row.
--- `None` on a `tys = []` row: unselectable by construction (`keyEntryOfRow`), so
--- that arm is totality, not a live fallback.
+-- `None` on a `tys = []` row, which no goal selects (`ieRowHeadMatches`).
 export
 ieRowHeadTriple : Option ImplRow -> Option (Ty, List Ty, List Require)
 ieRowHeadTriple None = None

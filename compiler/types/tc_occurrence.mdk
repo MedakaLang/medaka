@@ -1223,9 +1223,6 @@ inferDeclaredDictAt mctx name ev dc inst =
   let expanded = map fst expandedV
   let monos = callSlotMonos expandedV (snd inst)
   let argVecs = callArgVecsV mctx.mcGraph expandedV (snd inst)
-  -- the ROUTING goal stays a spelling (`resolveDictApps` asks the SPELLING-keyed
-  -- `KeyBuckets` a route-word question — see `dispHeadTab`); only the OBLIGATION goal
-  -- below carries identity.
   pushDictApp
     mctx.mcGraph
     PendingDictApp {

@@ -507,10 +507,10 @@ test "the impl environment holds every row in build order, with distinct identit
 --        double-file audit that only looked at ONE row could pick that one and see
 --        nothing.
 --    6b. INTERFACE-blind, across modules.  `Same`@amod, `Other`@amod, `Same`@zmod
---        and `Loose` share the bucket: this is `KeyBuckets`' head partition, not
+--        and `Loose` share the bucket: this is the partition by head, not
 --        `ieConcrete`'s `[iface, head]` one.  An index keyed on the interface reads
 --        `[0]` or `[0, 2]`, never `[0, 1, 2, 4]`.
---    6c. ASCENDING BY `instRefSeq` — `mergeByDeclIdx`'s precondition (RUN-B-007's
+--    6c. ASCENDING BY `instRefSeq` — `mergeByDeclOrder`'s precondition (RUN-B-007's
 --        declaration-index ruling).  `ieIndexRows` filing the first row first reads
 --        `[4, 2, 1, 0]`.
 --    6d. immune to the arm-KEYING ASYMMETRY (RUN-B-025 F1).  Seq 4's interface mints

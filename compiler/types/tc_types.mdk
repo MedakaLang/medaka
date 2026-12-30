@@ -639,10 +639,7 @@ public export data ImplRow =
 -- `ieConcrete`/`ieHeadless` are the obligation channel's own two,
 -- with the SAME keys, minted through the SAME `oblIfaceKeys`/`dispHeadTab` calls
 -- (see `ieFileRow`), so `IE` mints no parallel keying scheme; `ieByHead` is
--- `KeyBuckets`' partition, minted through the SAME `headBucketKey` (see
--- `ieFileRowByHead`).  Derive the set rather than trusting a count here — this
--- sentence said "the three buckets" while there were four, which is how
--- a "five stampers" comment elsewhere came to be wrong about seven.
+-- keyed by the head alone (`headBucketKey`, see `ieFileRowByHead`).
 public export data ImplEnv = ImplEnv {
   ieRows : List ImplRow,  -- whole-graph, build order
   -- the rows of `ieRows` with a `requires`, in the same order
@@ -3290,47 +3287,6 @@ public export data CohScan =
 public export data CohSweep =
   | CohSweepOwn
   | CohSweepGlobal (OrdMap (OrdMap Unit))
-
--- ── TYPECHECK-AUDIT C7: canonical-impl-key registry ────────────────────────
--- One entry per USER impl (regardless of `requires`): the methods it defines (to
--- match a method site), its head tycon (to detect a head-tag collision), its
--- head-arg type pattern (matched against the site's concrete result mono), and its
--- canonical impl key.
--- The route normally keeps the bare head tycon (the established head-tag dispatch
--- the native Core-IR/LLVM backend keys symbols by); it is UPGRADED to the full
--- canonical key ONLY when two impls share that head tycon for the method (the C7
--- case, e.g. Pair Int Bool vs Pair Bool Int).  This keeps every single-impl-per-head
--- site — i.e. all existing code and the native backend — byte-identical, while
--- letting eval's narrowMethod pick the right VTypedImpl by its key field when the
--- heads genuinely collide.
--- #203: the last three fields (iface, full impl type-args, requires) were added so
--- this ALL-impls registry (every user impl, requires-bearing or not) can serve as the
--- single most-specific-wins selector for EVERY resolution position (§6 uniform
--- resolution).  ImplBuckets OMITS no-requires impls, so it cannot see the specific
--- `List Int` sibling next to a general `List a`; KeyBuckets carries every impl plus its
--- requires, so `ieSelectRowByIface` / `ieSelectRowByMethod` return the min⊑ winner's OWN
--- requires ([] for a no-requires specific impl — never the general sibling's).
--- #1128 (F-3b): the trailing Int is the entry's DECLARATION INDEX — its position in
--- the flat, forward-ordered entry list this table was built from.  It exists for one
--- reason: a fully-general `impl C a` has NO head tycon, so it buckets under
--- `noneHeadTag` rather than beside its concrete siblings, and every goal-head lookup
--- must now UNION two buckets.  A bare `bucketOf tag ++ bucketOf noneHeadTag` would
--- make "concrete always first" the tie-break `pickMostSpecificEntry` falls back on
--- when no unique min⊑ exists — i.e. an arbitrary internal constant, invisible to the
--- declaration-order permutation differential (which permutes SOURCE order and leaves
--- bucket order untouched, so both permutations agree and the row passes either way).
--- With the index the union is a stable merge on declaration order, which is the
--- tie-break `compiler/types/typecheck.mdk` already documents AND the one that gate can see.
--- The second field is the entry's PROJECTED HEAD, not its head tycon NAME:
--- `keyEntryOfRow` computes a `HeadKey`, and keeping it lets this registry
--- be keyed by the head's IDENTITY instead of its spelling, so two same-named
--- types declared in two modules do not share a bucket.
---
--- The projected head field remains a bare-name bucket key.  Live route producers
--- may choose that short word or the impl's canonical key; eval and both emitters
--- accept both aliases.  Re-keying this table by identity is still a separate change.
-public export data KeyEntry =
-  KeyEntry (List String) (Option HeadKey) Ty String String (List Ty) (List Require) Int
 
 -- Caller-supplied policy for the UNDETERMINED arm of routeOf (the constraint var is
 -- pinned by NEITHER an argument nor the result).  KeepNone (the nested element-dict

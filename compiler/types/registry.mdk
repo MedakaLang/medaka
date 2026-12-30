@@ -266,7 +266,7 @@ ordKey n = lenKey "\{n}"
 --     any fixture asserts.
 --   * A-2.2b's is every dispatch key below — the `obUniv*` accumulators (whose
 --     buckets are `ImplUniverse`'s; the refs themselves were retired by #1112
---     A-3.4 PR2), `KeyBuckets`, `checkCallObligationsU`'s dedup key — each of which projects a head
+--     A-3.4 PR2), `headBucketKey`, `checkCallObligationsU`'s dedup key — each of which projects a head
 --     through `headTyconTy`/`headTyconMono`, and those projections answer
 --     `TkBare` on the flat path for exactly the reason A-2.3 gives. Keying them
 --     by `Ident` alone is not merely lossy, it is unconstructible.

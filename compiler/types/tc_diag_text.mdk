@@ -77,7 +77,6 @@ import types.repr.{
 import types.registry.{HeadKey, headKeyOfCon}
 import types.tc_types.{
   DeclaringBinder(..),
-  KeyEntry(..),
   Kind(..),
   MethodBodyKind(..),
   RecordInfo,
@@ -1978,15 +1977,15 @@ cyclicSuperIfaceMsg path =
 --
 -- Wording is arity-neutral: three mutually incomparable impls are constructible
 -- (`C (T Int b c)` / `C (T a Int c)` / `C (T a b Int)`), so every count-bearing word is
--- derived from `listLen cands`, never hardcoded to two.
+-- derived from `listLen heads`, never hardcoded to two.
 --
 -- The remedy clause suggests annotation rather than editing, because a competing impl
--- may be prelude or imported code the reader does not own — `KeyEntry` carries no
--- module id, so the message cannot name which impl that is.
+-- may be prelude or imported code the reader does not own.  [heads] are the competing
+-- impls' heads.
 export
-ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String
-ambiguousOverlapMsg iface goals cands =
-  "ambiguous instance for `\{iface}`: the goal `\{iface} \{ppPredArgsShared goals}` matches \{joinAnd (map (implHeadLabel iface) cands)}, and \{noMinimumClause (listLen cands)}; make them disjoint, or annotate this expression with a type only one of them matches"
+ambiguousOverlapMsg : String -> List Mono -> List (List Ty) -> String
+ambiguousOverlapMsg iface goals heads =
+  "ambiguous instance for `\{iface}`: the goal `\{iface} \{ppPredArgsShared goals}` matches \{joinAnd (map (headLabel iface) heads)}, and \{noMinimumClause (listLen heads)}; make them disjoint, or annotate this expression with a type only one of them matches"
 
 -- "neither is more specific than the other" reads better than the general form at the
 -- overwhelmingly common arity, and presupposes exactly two, so it is gated on two.
@@ -2001,9 +2000,6 @@ joinAnd [] = ""
 joinAnd [x] = x
 joinAnd [x, y] = "\{x} and \{y}"
 joinAnd (x :: rest) = "\{x}, \{joinAnd rest}"
-
-implHeadLabel : String -> KeyEntry -> String
-implHeadLabel iface (KeyEntry _ _ _ _ _ itys _ _) = headLabel iface itys
 
 headLabel : String -> List Ty -> String
 headLabel iface tys = "`impl \{iface} \{joinWith " " (map ppHeadArg tys)}`"

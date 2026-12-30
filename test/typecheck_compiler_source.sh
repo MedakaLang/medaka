@@ -609,21 +609,6 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # Listed here rather than the grep widened, per the remedy this ratchet's other
 # entries state — a widened grep would stop reporting a FOURTH inhabitant, which is
 # the discoverability this ratchet exists to protect.
-# ⚠️ B-2.2-b1 ADDED ONE LINE, AND IT IS THE SECOND ENTRY THAT *CONSTRUCTS* —
-# `implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None`. It is a
-# `Ty`-layer literal in the sense the failure message warns about, so it needs the
-# justification stated here rather than a widened grep:
-#   * `implKeyTc` no longer mints a ROUTE. After `b1` its ONLY callers are
-#     `keyEntryOf`/`keyEntryOfRow`, which write `KeyEntry`'s 4th field — a field with
-#     NO READER (measured: stamping a literal `"__DEAD__"` at both sites builds,
-#     passes `make check-self`, and passes all three dict-semantics gates).
-#     The live route words are minted from the winning ROW's own `irOrigin` at
-#     `keyForSite`/`keyForSiteByIface`, which is what carries identity.
-#   * It constructs no NODE. `OriginUnresolved` here is an ARGUMENT to a word mint
-#     that renders it as "no module prefix"; nothing is stamped, so there is no
-#     immunity rule for it to make permanent.
-# If `KeyEntry`'s key field ever acquires a reader, this line stops being justified
-# and the word must come from the row like the other two.
 # `cellHeadKey`'s arm eliminates the origin of a `data`/`newtype` head to a lookup
 # key (`cellTypeHeads`); it constructs no node, and keeping the match exhaustive
 # is why it names the constructor rather than ending in a wildcard.
@@ -644,7 +629,6 @@ bcSemigroup = OriginUnresolved,
 ceSuperOrigin (Super { superOrigin = OriginUnresolved, ... }) = \"<unresolved>\"
 cellHeadKey n OriginUnresolved = \"unresolved|\\{n}\"
 ifaceRefNone = IfaceRef { irName = \"\", irOrigin = OriginUnresolved }
-implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None
 implOrigin = OriginUnresolved,
 noCtorOrigin = OriginUnresolved
 tconUnresolved n = TCon n OriginUnresolved

@@ -55,7 +55,6 @@ import types.tc_types.{
   GraphCtx,
   ImplEnv,
   ImplRow(..),
-  KeyEntry(..),
   ModuleCtx,
   ReqWalk(..),
 }
@@ -123,11 +122,9 @@ import types.tc_env.{
   ieIfaceHeadRows,
   ieRowHeadTriple,
   ieRowIface,
-  ieRowOfEntry,
   ieRowOfIface,
   ieRowsAll,
   ieRowTys,
-  keyEntryIface,
   originMethodName,
   sameIfaceDecl,
   superLookup,
@@ -743,7 +740,7 @@ rowRouteKey (ImplRow _ _ ir tys _ _ _) =
 -- consulted by the MATCH (entryHeadMatches) and by ⊑ (entryCovers), both O(head
 -- size) per bucket entry — a constant factor on an unchanged O(bucket) scan.
 -- The projection is `headTyconMono`, so the GOAL side of this table carries the
--- same `HeadKey` the IMPL side (`keyEntryOfRow` via `headTyconTy`) does, and the two
+-- same `HeadKey` the IMPL side (`ieFileRowByHead` via `headTyconTy`) does, and the two
 -- compare as identities instead of as spellings.
 export
 goalHeadCon : List Mono -> Option HeadKey
@@ -788,29 +785,27 @@ goalHeadCon [] = None
 -- [iface] is the interface the goal names, absent where the site's method leaves it
 -- undecided.
 pickMostSpecificEntry : SiteCtx ->
-  ImplEnv ->
   Option IfaceRef ->
   List Mono ->
-  List KeyEntry ->
-  Option KeyEntry
-pickMostSpecificEntry sx env iface goals entries =
-  let best = findMostSpecificEntry entries entries
-  noteSelection sx env iface goals entries best
-  match (best, entries)
+  List ImplRow ->
+  Option ImplRow
+pickMostSpecificEntry sx iface goals rows =
+  let best = findMostSpecificEntry rows rows
+  noteSelection sx iface goals rows best
+  match (best, rows)
     (Some _, _) | (None, []) => best
-    (None, e :: _) =>
-      reportAmbiguousOverlap sx goals entries
-      Some e
+    (None, r :: _) =>
+      reportAmbiguousOverlap sx goals rows
+      Some r
 
--- Hands a drive that records dispatches the selection of [best] among [entries].
+-- Hands a drive that records dispatches the selection of [best] among [rows].
 noteSelection : SiteCtx ->
-  ImplEnv ->
   Option IfaceRef ->
   List Mono ->
-  List KeyEntry ->
-  Option KeyEntry ->
+  List ImplRow ->
+  Option ImplRow ->
   Unit
-noteSelection sx env iface goals entries best = match sx.sxModule.mcGraph.trace
+noteSelection sx iface goals rows best = match sx.sxModule.mcGraph.trace
   None => ()
   Some sink => match (sink.tsDispatch, iface)
     (Some trace, Some named) =>
@@ -819,9 +814,8 @@ noteSelection sx env iface goals entries best = match sx.sxModule.mcGraph.trace
       let note = SelectionNote {
         snIface = named,
         snArgs = goals,
-        snCandidates =
-          filterMap (entry => ieRowOfEntry env (Some entry)) entries,
-        snChosen = ieRowOfEntry env best,
+        snCandidates = rows,
+        snChosen = best,
       }
       trace.dtSelections :=
         omInsert mid (note :: optionOr [] (omLookup mid notes)) notes
@@ -844,11 +838,11 @@ noteSelection sx env iface goals entries best = match sx.sxModule.mcGraph.trace
 --     class (`match(IE, C τ̄)`).  Selecting across that set is a candidate-set
 --     DEFORMATION of the method-keyed path, not an ambiguous program, so reporting
 --     it as ambiguity would be the wrong message.  (The iface-keyed caller
---     `ieEntriesForGoals` cannot produce such a set, so the gate is a no-op
+--     `ieCandidatesForIface` cannot produce such a set, so the gate is a no-op
 --     there.)
 --
 --     #1182 has landed, and this gate is *still not deletable*.  The bug it was
---     declining to report is fixed — `ieEntriesForMethod` now admits on the
+--     declining to report is fixed — `ieRowsForMethod` now admits on the
 --     ADMITTED DECLARATION as well as the spelling — and the pinned repro
 --     (`test/must_fail_fixtures/1182-two-ifaces-same-method-name-order-decides`)
 --     drained: both impl-block orderings now answer `1` on `run` AND on the built
@@ -857,8 +851,7 @@ noteSelection sx env iface goals entries best = match sx.sxModule.mcGraph.trace
 --       * on the `Some [iface]` arm the corollary holds (`Some []`, two or more
 --         admitted declarations, admits no row at all).  `ieRowAdmittedBy` →
 --         `ieRowIfaceMatches` → `sameTyConHead n1 o1 n2 o2 = n1 == n2 && …`, so every
---         admitted row carries `ir.irName == iface.irName`; `keyEntryOfRow` writes
---         exactly that `ir.irName` into the `KeyEntry` field `keyEntryIface` reads.
+--         admitted row carries `ir.irName == iface.irName`.
 --         Two admitted rows therefore cannot disagree, and `candsOneIface` is `Some`.
 --       * on the `None` arm it DOES NOT.  `ieRowAdmittedBy _ None = True` is the
 --         deliberate fall-back to the bare-name answer for a `methodEntryHere`
@@ -899,18 +892,21 @@ noteSelection sx env iface goals entries best = match sx.sxModule.mcGraph.trace
 -- error arm prints `filter isDiagError diags` and returns, so on any file with an
 -- error the warnings are dropped — a pre-existing suppression this change neither
 -- causes nor repairs.  Do not restate the improvement as general.
-reportAmbiguousOverlap : SiteCtx -> List Mono -> List KeyEntry -> Unit
+reportAmbiguousOverlap : SiteCtx -> List Mono -> List ImplRow -> Unit
 reportAmbiguousOverlap sx goals cands = match candsOneIface cands
   None => ()
   Some iface => reportOverlapForIface sx iface goals cands
 
-reportOverlapForIface : SiteCtx -> String -> List Mono -> List KeyEntry -> Unit
+reportOverlapForIface : SiteCtx -> String -> List Mono -> List ImplRow -> Unit
 reportOverlapForIface sx iface goals cands =
   pushAmbiguityAt
     sx.sxModule
     (Some (AmbiguousGoal iface goals))
     sx.sxSite
-    (ambiguousOverlapMsg iface (typesHere sx.sxModule goals) cands)
+    (ambiguousOverlapMsg
+      iface
+      (typesHere sx.sxModule goals)
+      (map ieRowTys cands))
 
 -- §6.2 T3's "closed": every variable of the goal is *"either quantified by the scheme
 -- just produced or already ground"* — the ground goals PLUS the rigid-variable ones.
@@ -945,12 +941,16 @@ goalsClosed mctx goals =
 
 -- the ONE interface all candidates implement, or None if they disagree (see the
 -- second gate on reportAmbiguousOverlap).
-candsOneIface : List KeyEntry -> Option String
+candsOneIface : List ImplRow -> Option String
 candsOneIface [] = None
-candsOneIface ((KeyEntry _ _ _ _ ifn _ _ _) :: rest) =
-  if allList (e => keyEntryIface e == ifn) rest then Some ifn else None
+candsOneIface (r :: rest) =
+  let iface = (ieRowIface r).irName
+  if allList (other => (ieRowIface other).irName == iface) rest then
+    Some iface
+  else
+    None
 
-findMostSpecificEntry : List KeyEntry -> List KeyEntry -> Option KeyEntry
+findMostSpecificEntry : List ImplRow -> List ImplRow -> Option ImplRow
 findMostSpecificEntry [] _ = None
 findMostSpecificEntry (c :: cs) all
   | entryCoversAllOthers c all = Some c
@@ -959,29 +959,21 @@ findMostSpecificEntry (c :: cs) all
 -- is [cand]'s head pattern more specific than (or structurally equal to) every
 -- entry in [all]?  Equal-head entries are covered trivially; a genuinely more-
 -- general entry is NOT covered, so [cand] is rejected for it.
-entryCoversAllOthers : KeyEntry -> List KeyEntry -> Bool
+entryCoversAllOthers : ImplRow -> List ImplRow -> Bool
 entryCoversAllOthers cand all = allList (entryCovers cand) all
 
--- #609: compares the entries' FULL head vectors (`itys`), not their arg-0 head
--- patterns.  Arg-0-only made `Ix Int Bool` and `Ix Int Char` mutually "tyHeadEq" —
--- ⊑-EQUAL, hence no unique min⊑ — so pickMostSpecificEntry fell to first-match and
--- DECLARATION ORDER decided the program's meaning.  For a single-param impl
--- `itys == [candTy]`, so this reduces to the old two lines algebraically (see
--- tySubsumesV).
-entryCovers : KeyEntry -> KeyEntry -> Bool
-entryCovers (KeyEntry _ _ _ _ _ candTys _ _) (KeyEntry _ _ _ _ _ otherTys _ _) =
+-- Compares the full head vectors: on the first position alone `Ix Int Bool` and
+-- `Ix Int Char` would cover each other, and declaration order would choose (#609).
+entryCovers : ImplRow -> ImplRow -> Bool
+entryCovers (ImplRow _ _ _ candTys _ _ _) (ImplRow _ _ _ otherTys _ _ _) =
   tyHeadEqV candTys otherTys || tyStrictlyMoreSpecificV candTys otherTys
 
 -- ENTRY POINT 1 of 3 — the INTERFACE-keyed row selector (§3 inst =
 -- min⊑(match)), read by the checker leg and by BOTH halves of the router leg.
 -- It serves those three sites.
 --
--- 🆕 it returns the row, not A KEY OR A string, and that is an interface
--- Obligation to the next bite.  The row carries `InstRef` — the instance identity
--- this tree does not otherwise have — so Phase 3′'s stamping bite can name the
--- selected instance at the site that selected it.  A `String`-returning selector
--- makes that bite unstatable, and a `KeyEntry`-returning one loses the identity on
--- the way out (`keyEntryOfRow` is lossy: it keeps `instRefSeq`, not `InstRef`).
+-- It returns the row, not a route word: the row carries the instance's identity
+-- (`InstRef`), which the site that selected it can name.
 --
 -- `selectableHead` says which goals select at all, and from which bucket.
 export
@@ -992,14 +984,11 @@ ieSelectRowByIface : SiteCtx ->
   Option ImplRow
 ieSelectRowByIface sx env iface goals = do
   head <- selectableHead sx.sxModule goals
-  ieRowOfEntry
-    env
-    (pickMostSpecificEntry
-      sx
-      env
-      (Some iface)
-      goals
-      (ieCandidatesForIface env head iface goals))
+  pickMostSpecificEntry
+    sx
+    (Some iface)
+    goals
+    (ieCandidatesForIface env head iface goals)
 
 -- The bucket whose instances can match the goal [goals], its first position's head
 -- constructor or none, or no answer when the goal selects no instance.  A goal whose
@@ -1044,22 +1033,19 @@ ieSelectRowByMethod : SiteCtx ->
 ieSelectRowByMethod sx env name goals = do
   head <- selectableHead sx.sxModule goals
   let admitted = methodAdmissionHere sx.sxModule name
-  ieRowOfEntry
-    env
-    (pickMostSpecificEntry
-      sx
+  pickMostSpecificEntry
+    sx
+    (admittedAlone admitted)
+    goals
+    -- The interface comes from the occurrence's spelling, and membership in the
+    -- method set from its origin's (#1386).
+    (ieCandidatesForMethod
+      sx.sxModule.mcGraph
       env
-      (admittedAlone admitted)
-      goals
-      -- #1386: interface from the OCCURRENCE spelling, method-set membership from
-      -- its ORIGIN — both projected off the one name, inside the one query.
-      (ieCandidatesForMethod
-        sx.sxModule.mcGraph
-        env
-        head
-        (originMethodName sx.sxModule name)
-        admitted
-        goals))
+      head
+      (originMethodName sx.sxModule name)
+      admitted
+      goals)
 
 admittedAlone : Option (List IfaceRef) -> Option IfaceRef
 admittedAlone (Some [iface]) = Some iface
@@ -2602,8 +2588,8 @@ bucketArgsMatch rows args = anyList (rowHeadMatches args) rows
 -- head bucket, so `Foo (List Int)` could inherit `List a`'s `Show a` requirement (a false
 -- reject/accept).  A non-overlapping receiver head has exactly one match, which
 -- pickMostSpecificEntry returns unchanged.
--- Headless impls are in the candidate scan: `keyEntryOfRow` registers a bare-TyVar head
--- under `noneHeadTag` and the scan (`ieCandidatesForIface`/`…ForMethod`) unions it into
+-- Headless impls are in the candidate scan: `ieFileRowByHead` files a bare-TyVar head
+-- under the headless bucket and the scan (`ieCandidatesForIface`/`…ForMethod`) unions it into
 -- every goal-head lookup, so a HEADLESS winner can be returned directly.  That does not
 -- change which impl's requires get discharged — the union goes through the same min⊑
 -- selector, and concrete ⊑ headless strictly at every single-param head, so a concrete
@@ -2635,8 +2621,7 @@ findMatchingImplReqsU use sx univ iface (a0 :: rest) =
     None => firstReqMatch use sx iface (univHeadless univ iface) (a0 :: rest)
 
 -- #326: the concrete-receiver-head requires match, routed through the shared min⊑
--- selector over the all-impls KeyBuckets registry (the router's `ieSelectRowByIface`
--- selects the SAME entry the SAME way).  Bind the winning
+-- selector the router uses (`ieSelectRowByIface`).  Bind the winning
 -- impl's typaram vars by matching its FULL head types against [args] (multi-param subst
 -- preserved), then hand back that impl's OWN requires.  A selected entry whose full head
 -- fails to match [args] yields None, so findMatchingImplReqsU falls through to the

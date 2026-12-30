@@ -1351,7 +1351,7 @@ routesOfMonosTopV sx encl useScope monos0 ifaces0 vectors0 = go monos0 ifaces0 v
 
 -- one slot.  A multi-argument predicate hands `routeOfD` the goal TAIL (arg 0 stays in
 -- `routeOfD`'s own `m`, exactly as EKNestedTop documents), so the selector sees
--- `Ix Int Char` instead of the shattered `Ix Int _` and `ieEntriesForGoals`
+-- `Ix Int Char` instead of the shattered `Ix Int _` and `ieCandidatesForIface`
 -- returns a singleton.
 -- The vector's arg 0 — NOT this slot's own mono — is the predicate head.  The two
 -- differ whenever a predicate shatters into more than one slot (`Ix a b` gives the `b`

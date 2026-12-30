@@ -713,9 +713,7 @@ rkTyList =
 -- > ifaceWordOf OriginUnresolved "Speak" == ifaceWordOf (OriginModule "a") "Speak"
 -- False
 
--- `implRouteKeyWord`, origin ABSENT: byte-identical to what `implKeyTc` and
--- eval's printer produce today. These are the compatibility pins — if one of them
--- moves, the mint is no longer a drop-in for the two originals.
+-- `implRouteKeyWord` with no origin: the interface's bare spelling leads the word.
 -- > implRouteKeyWord OriginUnresolved "Show" [rkTyInt] None
 -- "Show|Int|"
 -- > implRouteKeyWord OriginUnresolved "Show" [] None

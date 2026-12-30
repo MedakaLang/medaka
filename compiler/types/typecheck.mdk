@@ -249,11 +249,8 @@ import types.registry.{
   -- the registry types the impl and class tables are built from.
   -- the cross-run constructor and record populations (`CrossRun`).
 }
--- B-2.2-e: THE route-word mint, shared with `eval/eval.mdk` and
--- `ir/core_ir_lower.mdk`.  Before this bite each of those spelled its own copy
--- (`implKeyTc` here, eval's copy there) over its own `Ty` printer; they are now
--- one function, so the caller side and the definition side of the dict-word seam
--- agree BY CONSTRUCTION rather than by two mirrors staying in lockstep.
+-- The route-word mint, shared with `eval/eval.mdk` and `ir/core_ir_lower.mdk`, so the
+-- caller and the definition of a dict word agree by construction.
 import types.route_key.{
   typeTagOf,
   implRouteKeyWord,
