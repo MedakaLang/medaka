@@ -23,7 +23,7 @@ import string.{contains, lines, startsWith, stripPrefix}
 import int
 import string as S
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectFalse,
+  Expectation, expectAll, expectEach, expectEqual, expectNone, expectFalse,
   expectGreaterThan, expectLessThan, expectTextContainsAll, fail
 }
 import test_process.{
@@ -215,7 +215,7 @@ firstBadChunk at expected actual =
 expectBytes : Bytes -> Bytes -> Expectation
 expectBytes expected actual = expectAll [
   expectEqual (B.length expected) (B.length actual),
-  expectEqual None (firstBadChunk 0 expected actual),
+  expectNone (firstBadChunk 0 expected actual),
 ]
 
 echoTrip : Process p -> <Exec p, Clock> (Bytes, String)
