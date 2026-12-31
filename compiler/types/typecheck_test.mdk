@@ -107,7 +107,8 @@ import types.tc_solve_test_support_test.{
   routeWordsOver,
 }
 import frontend.resolve.{
-  ResolveWalk(..), keyedWalk, openWalk, resolveFile, resolveGraph
+  ResolveWalk(..), ResolvedProgram, keyedWalk, openWalk, resolveFile,
+  resolveGraph
 }
 import types.typecheck.{
   TcDiag(..),
@@ -143,7 +144,7 @@ import support.util.{
 }
 import list.{get, last, unique, sort, reverse, take, zip}
 import types.solver_contract.{SolverOutcome(..), Wanted(..)}
-import types.publish.{ppPubScheme, TcReport(..)}
+import types.publish.{PubScheme, ppPubScheme, TcReport(..)}
 import types.tc_dispatch_evidence.{dispatchTrace}
 import types.tc_solve_test.{
   finishMethodReturnTrace,
@@ -268,15 +269,10 @@ numericCheckObserved source =
   let sink = beginNumericPredicateTrace ()
   let ((errors, _), gctx) =
     checkOneDiagsGraph
-      (driveArgs
-        (traced sink)
-        False
-        None
-        None
-        None
-        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
-          ("numeric_predicate", desugar (parseLocated source)),
-        ]))
+      (oneModuleArgs (traced sink) None numericPreludeSource (
+        "numeric_predicate",
+        source,
+      ))
   let trace = numericTraceNow gctx sink
   (map tcMsg errors, trace)
 
@@ -312,14 +308,7 @@ numericNestedBodySource = joinNl [
 -- each attributed program reports exactly what the bare one does.
 attributedSigErrors : String -> String -> List String
 attributedSigErrors attrs sigAndDef =
-  let (errors, _) =
-    checkOneDiags
-      defaultDriveInputs
-      (resolveFile
-        (openWalk [] (desugar (parse numericPreludeSource)))
-        "attributed_sig"
-        (desugar (parseLocated (attrs ++ sigAndDef))))
-  map tcMsg errors
+  map snd (checkDiagsOver numericPreludeSource (attrs ++ sigAndDef))
 
 attributeSpellings : List String
 attributeSpellings = [
@@ -513,16 +502,11 @@ numericSchemeObserved : Option (Int, Int) ->
 numericSchemeObserved key source =
   let sink = beginNumericPredicateTrace ()
   let ((_, schemes), gctx) =
-    checkOneSchemeFullKGraph
-      (driveArgs
-        (traced sink)
-        False
-        None
-        key
-        None
-        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
-          ("numeric_scheme", desugar (parseLocated source)),
-        ]))
+    checkOneSchemesGraph
+      (oneModuleArgs (traced sink) key numericPreludeSource (
+        "numeric_scheme",
+        source,
+      ))
   let values =
     map
       (entry => ppScheme (snd entry).psScheme)
@@ -666,11 +650,7 @@ test "no-impl hint is dropped for a stdlib-owned type" =
   let helpsOf inputs =
     map
       (entry => diagHelp (snd entry))
-      (stickyTypeErrorDiags
-        (snd
-          (checkModulesEntryReportOut
-            inputs
-            (resolveGraph (openWalk [] []) mods))))
+      (entryStickyDiags inputs (resolveGraph (openWalk [] []) mods))
   expectEqual
     (
       ("TYPE ERROR: no impl of Eq for Box", [None]),
@@ -796,16 +776,11 @@ arithmeticSchemeObserved : Option (Int, Int) ->
 arithmeticSchemeObserved key source =
   let sink = beginAssumptionTrace ()
   let ((_, schemes), gctx) =
-    checkOneSchemeFullKGraph
-      (driveArgs
-        (traced sink)
-        False
-        None
-        key
-        None
-        (resolveGraph (openWalk [] (desugar (parse arithmeticPreludeSource))) [
-          ("arithmetic_scheme", desugar (parseLocated source)),
-        ]))
+    checkOneSchemesGraph
+      (oneModuleArgs (traced sink) key arithmeticPreludeSource (
+        "arithmetic_scheme",
+        source,
+      ))
   let values =
     map
       (entry => (
@@ -819,14 +794,7 @@ arithmeticSchemeObserved key source =
 
 arithmeticErrorCodes : String -> List String
 arithmeticErrorCodes source =
-  let (errors, _) =
-    checkOneDiags
-      defaultDriveInputs
-      (resolveFile
-        (openWalk [] (desugar (parse arithmeticPreludeSource)))
-        "arithmetic_errors"
-        (desugar (parseLocated source)))
-  map (d => codeText (tcCode d)) errors
+  map fst (checkDiagsOver arithmeticPreludeSource source)
 
 test "declared and inferred arithmetic retain one Num slot at finalized queries" =
   let cold = arithmeticSchemeObserved None arithmeticFunctionsSource
@@ -890,15 +858,10 @@ arithmeticTraceObserved source =
   let sink = { beginNumericPredicateTrace () | tsAssumptionEnabled = True }
   let ((errors, _), gctx) =
     checkOneDiagsGraph
-      (driveArgs
-        (traced sink)
-        False
-        None
-        None
-        None
-        (resolveGraph (openWalk [] (desugar (parse arithmeticPreludeSource))) [
-          ("arithmetic_trace", desugar (parseLocated source)),
-        ]))
+      (oneModuleArgs (traced sink) None arithmeticPreludeSource (
+        "arithmetic_trace",
+        source,
+      ))
   let trace = numericTraceNow gctx sink
   let assumptions = assumptionContextsNow gctx sink
   (map tcMsg errors, trace, assumptions)
@@ -1188,16 +1151,11 @@ declaredNumMemberSchemeObserved : Option (Int, Int) ->
 declaredNumMemberSchemeObserved key member source =
   let sink = beginAssumptionTrace ()
   let ((_, schemes), gctx) =
-    checkOneSchemeFullKGraph
-      (driveArgs
-        (traced sink)
-        False
-        None
-        key
-        None
-        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
-          ("declared_numeric_scheme", desugar (parseLocated source)),
-        ]))
+    checkOneSchemesGraph
+      (oneModuleArgs (traced sink) key numericPreludeSource (
+        "declared_numeric_scheme",
+        source,
+      ))
   let values =
     map
       (entry => (
@@ -1208,16 +1166,9 @@ declaredNumMemberSchemeObserved key member source =
   let assumptions = assumptionContextsNow gctx sink
   (values, assumptions)
 
-declaredNumErrorCodes : String -> List String
-declaredNumErrorCodes source =
-  let (errors, _) =
-    checkOneDiags
-      defaultDriveInputs
-      (resolveFile
-        (openWalk [] (desugar (parse numericPreludeSource)))
-        "declared_numeric_errors"
-        (desugar (parseLocated source)))
-  map (d => codeText (tcCode d)) errors
+-- The codes of one check of [source] over the numeric prelude.
+numericErrorCodes : String -> List String
+numericErrorCodes source = map fst (checkDiagsOver numericPreludeSource source)
 
 test "declared numeric result retains its quantifier and given at finalized queries" =
   let cold = declaredNumSchemeObserved None declaredNumHelperSource
@@ -1225,7 +1176,7 @@ test "declared numeric result retains its quantifier and given at finalized quer
     declaredNumSchemeObserved (Some (991, 997)) declaredNumHelperSource
   let repeated =
     declaredNumSchemeObserved (Some (991, 997)) declaredNumHelperSource
-  let failed = declaredNumErrorCodes """
+  let failed = numericErrorCodes """
     value : Int
     value = "wrong"
     """
@@ -1321,7 +1272,7 @@ test "an erased sibling defaults its own contract copy; an expansive sibling fix
     [
       expectEqual
         []
-        (declaredNumErrorCodes
+        (numericErrorCodes
           (floatInstance
             ++ joinNl [
               "signed : Num a => Int -> a",
@@ -1329,31 +1280,31 @@ test "an erased sibling defaults its own contract copy; an expansive sibling fix
               "floating : Fl",
               "floating = signed 2",
             ])),
-      expectEqual [] (declaredNumErrorCodes erased),
+      expectEqual [] (numericErrorCodes erased),
       -- `ping` evaluates its group member `signed`, which the value-cycle rule
       -- also rejects (language-design I3).
       expectEqual
         ["T-TYPE-TOO-GENERAL", "T-CYCLIC-VALUE"]
-        (declaredNumErrorCodes expansive),
+        (numericErrorCodes expansive),
     ]
 
 test "declared result protection preserves missing-context and value-restriction errors" = expectAll
   [
     expectEqual
       ["T-MISSING-CONSTRAINT"]
-      (declaredNumErrorCodes """
+      (numericErrorCodes """
         value : Int -> a
         value n = fromInt n
         """),
     expectEqual
       ["T-SIG-OVER-EXPANSIVE"]
-      (declaredNumErrorCodes """
+      (numericErrorCodes """
         value : Num a => a
         value = fromInt 0
         """),
     -- A literal is a syntactic value (DICT-SEMANTICS 4.1 G2), so its declared
     -- type quantifies.
-    expectEqual [] (declaredNumErrorCodes """
+    expectEqual [] (numericErrorCodes """
       value : Num a => a
       value = 0
       """),
@@ -1373,7 +1324,7 @@ test "the value restriction covers a declared row and a declared authority" = ex
       "row",
       expectEqual
         ["T-SIG-OVER-EXPANSIVE"]
-        (declaredNumErrorCodes
+        (numericErrorCodes
           (handlerDecls
             ++ joinNl ["once : Handler e -> <e> Unit", "once = run 1"])),
     ),
@@ -1381,7 +1332,7 @@ test "the value restriction covers a declared row and a declared authority" = ex
       "authority",
       expectEqual
         ["T-SIG-OVER-EXPANSIVE"]
-        (declaredNumErrorCodes
+        (numericErrorCodes
           (joinNl [
             "extern fetch : (p : String) -> <FileRead p> Int",
             "pick : Int -> (p : String) -> <FileRead p> Int",
@@ -1394,7 +1345,7 @@ test "the value restriction covers a declared row and a declared authority" = ex
       "a value at a declared row generalizes",
       expectEqual
         []
-        (declaredNumErrorCodes
+        (numericErrorCodes
           (handlerDecls
             ++ joinNl ["idle : Handler e", "idle = Handler (_ => ())"])),
     ),
@@ -1406,7 +1357,7 @@ test "a declared variable does not reach a binding evaluated once" = expectEach
       "row",
       expectEqual
         ["T-TYPE-TOO-GENERAL"]
-        (declaredNumErrorCodes
+        (numericErrorCodes
           (handlerDecls
             ++ joinNl [
               "bus = run 1",
@@ -1418,7 +1369,7 @@ test "a declared variable does not reach a binding evaluated once" = expectEach
       "the shared evaluation behind a parameter",
       expectEqual
         []
-        (declaredNumErrorCodes
+        (numericErrorCodes
           (handlerDecls
             ++ joinNl [
               "bus : Int -> Handler e -> <e> Unit",
@@ -1432,7 +1383,7 @@ test "a declared variable does not reach a binding evaluated once" = expectEach
 test "each use of a record chooses its row parameter" =
   expectEqual
     []
-    (declaredNumErrorCodes
+    (numericErrorCodes
       (joinNl [
         "data Job (e : Effect) = Job { start : Unit -> <e> Unit, tag : Int }",
         "loud : Job <Stdout> -> Int",
@@ -1711,14 +1662,7 @@ test "wrapped return routes survive an intervening failed request" =
 
 absentReturnCodes : Bool -> List String
 absentReturnCodes reverseImpls =
-  let (errors, _) =
-    checkOneDiags
-      defaultDriveInputs
-      (resolveFile
-        (openWalk [] (desugar (parse numericPreludeSource)))
-        "absent_return_ambiguity"
-        (desugar (parseLocated (absentReturnSource reverseImpls False))))
-  map (d => codeText (tcCode d)) errors
+  numericErrorCodes (absentReturnSource reverseImpls False)
 
 test "absent return formal never fabricates a fresh instance parameter" = expectAll
   [
@@ -2139,7 +2083,7 @@ test "each local boundary defaults its own numeric root to Int" =
 
 localNumMismatchCodes : String -> List String
 localNumMismatchCodes body =
-  declaredNumErrorCodes
+  numericErrorCodes
     (joinNl [
       "value : Num a => a -> (a, Bool)",
       body,
@@ -2248,14 +2192,7 @@ runObserved : String -> String -> RequestView
 runObserved moduleId source =
   let sink = beginAssumptionTrace ()
   let ((errors, _), gctx) =
-    checkOneDiagsGraph
-      (driveArgs
-        (traced sink)
-        False
-        None
-        None
-        None
-        (resolveGraph (openWalk [] []) [(moduleId, desugar (parse source))]))
+    checkOneDiagsGraph (oneModuleArgs (traced sink) None "" (moduleId, source))
   requestViewNow gctx sink (listLen errors)
 
 -- `checkModulesChainReportForGraph`'s per-module rows beside the graph record its
@@ -2505,12 +2442,7 @@ binaryNumFirst : List String -> String
 binaryNumFirst attrs = joinNl (binaryNum ++ attrs ++ unaryNum ++ ["main = 1"])
 
 flatMessages : String -> List String
-flatMessages source =
-  let (errors, _) =
-    checkOneDiags
-      defaultDriveInputs
-      (resolveFile (openWalk [] []) "__user__" (desugar (parse source)))
-  map tcMsg errors
+flatMessages source = map snd (checkDiags source)
 
 test "an attributed Num declaration beside a direct one is rejected as the bare pair is" =
   expectEach
@@ -3452,15 +3384,10 @@ cellInnerSource = joinNl [
 test "every goal that writes a method cell notes into that cell's summary" =
   let (_, gctx) =
     elaborateModulesGraph
-      (driveArgs
-        defaultDriveInputs
-        False
-        None
-        None
-        None
-        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
-          ("cell_inner", desugar (parseLocated cellInnerSource)),
-        ]))
+      (oneModuleArgs defaultDriveInputs None numericPreludeSource (
+        "cell_inner",
+        cellInnerSource,
+      ))
   let observed = cellGoalInnerAliasing gctx
   expectAll [
     expectEqual [] (filter (o => not (snd o)) observed),
@@ -5159,15 +5086,15 @@ test "a closed numeric, nested or operator goal with no instance keeps no route"
 -- #2705: every array indexed by evidence ordinals spans one graph lineage,
 -- so repeating an unkeyed drive in one process leaves it the size the first drive
 -- left it, however many ordinals the earlier drives minted.
-spanProgramModule : (String, List Decl)
-spanProgramModule = (
+spanProgram : (String, String)
+spanProgram = (
   "span_probe",
-  desugar
-    (parseLocated
-      (joinNl [
-        "value : Int", "value = fromInt 3", "other : Int",
-        "other = fromInt value"
-      ])),
+  """
+  value : Int
+  value = fromInt 3
+  other : Int
+  other = fromInt value
+  """,
 )
 
 -- The method-cell index's length and the returned table's slot count after one
@@ -5180,15 +5107,7 @@ elaborateSpansGraph : Unit -> ((Int, Int), GraphCtx)
 elaborateSpansGraph _ =
   let (ElabResult { erEvidence = table, ... }, gctx) =
     elaborateModulesGraph
-      (driveArgs
-        defaultDriveInputs
-        False
-        None
-        None
-        None
-        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
-          spanProgramModule,
-        ]))
+      (oneModuleArgs defaultDriveInputs None numericPreludeSource spanProgram)
   ((evCellsSpanProbe gctx, evIndexSlotCount (evIndexOf table)), gctx)
 
 -- The method-cell index's length after one unkeyed `checkOneDiags` drive.
@@ -5196,15 +5115,7 @@ diagsSpan : Unit -> Int
 diagsSpan _ =
   let (_, gctx) =
     checkOneDiagsGraph
-      (driveArgs
-        defaultDriveInputs
-        False
-        None
-        None
-        None
-        (resolveGraph (openWalk [] (desugar (parse numericPreludeSource))) [
-          spanProgramModule,
-        ]))
+      (oneModuleArgs defaultDriveInputs None numericPreludeSource spanProgram)
   evCellsSpanProbe gctx
 
 -- [drive]'s reading after the first and after the [n]th of [n] drives.
@@ -7000,6 +6911,34 @@ test "an attributed abstract record is as abstract to an importer as the bare on
       (reportFor "@deprecated \"old\""),
   ]
 
+-- The arguments of a drive over one module, a name and its source, above the core
+-- declarations of [core] ("" is none).  [preludeKey] keys the prelude's interface.
+oneModuleArgs : DriveInputs ->
+  Option (Int, Int) ->
+  String ->
+  (String, String) ->
+  DriveArgs
+oneModuleArgs inputs preludeKey core (name, source) =
+  driveArgs
+    inputs
+    False
+    None
+    preludeKey
+    None
+    (resolveGraph (openWalk [] (desugar (parse core))) [
+      (name, desugar (parseLocated source)),
+    ])
+
+-- `checkOneSchemeFullK` beside the graph record its drive ends in.
+checkOneSchemesGraph : DriveArgs ->
+  ((List (String, PubScheme), List (String, PubScheme)), GraphCtx)
+checkOneSchemesGraph = checkOneSchemeFullKGraph
+
+-- The diagnostics that armed the sticky gate of an entry-report drive.
+entryStickyDiags : DriveInputs -> ResolvedProgram -> List (String, TcDiag)
+entryStickyDiags inputs resolved =
+  stickyTypeErrorDiags (snd (checkModulesEntryReportOut inputs resolved))
+
 -- `elaborateModules` beside the graph record its drive ends in, for a test that
 -- observes that record after the drive.
 elaborateModulesGraph : DriveArgs -> (ElabResult, GraphCtx)
@@ -7030,11 +6969,9 @@ checkModulesEntryReport inputs runtimeDecls coreDecls modules =
       inputs
       (resolveGraph (openWalk runtimeDecls coreDecls) modules))
 
--- #2544 (M4): every diagnostic that armed the sticky gate in the drive, each tagged
--- with the module it was recorded in, in push order, deduplicated PER GOAL —
--- module, code, location and text together — never by text alone (a text key would
--- re-introduce the suppressed-check shape OD5 forbids: two goals at two sites with
--- the same rendering are two findings).
+-- Every diagnostic that armed the sticky gate in the drive, each tagged with the module it
+-- was recorded in, in push order.  Two goals at two sites with one rendering are two
+-- findings, so none is dropped for its text alone.
 stickyTypeErrorDiags : DriveOutputs -> List (String, TcDiag)
 stickyTypeErrorDiags o = stickyDiagsInPushOrder o.doStickyDiags
 
@@ -7109,10 +7046,7 @@ preludeEntryErrors sig =
   let resolved = resolveGraph (openWalk (sockCatalog sig) sockPrelude) [
     (preludeModuleId, sockPrelude),
   ]
-  map
-    ((_, d) => tcMsg d)
-    (stickyTypeErrorDiags
-      (snd (checkModulesEntryReportOut defaultDriveInputs resolved)))
+  map ((_, d) => tcMsg d) (entryStickyDiags defaultDriveInputs resolved)
 
 test "the prelude as the entry gives the extern catalog its declared kinds" = expectAll
   [
@@ -7360,7 +7294,7 @@ contractBinders = [
 ]
 
 contractErrors : List String -> List String
-contractErrors lines = declaredNumErrorCodes (joinNl (contractDecls ++ lines))
+contractErrors lines = numericErrorCodes (joinNl (contractDecls ++ lines))
 
 goal : String -> ContractKind -> String -> String
 goal class kind to = "\{class} k \{kind.ckFrom} \{to}"
