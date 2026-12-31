@@ -24,7 +24,6 @@ import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import compiler_cli_test_support.{expectNoSymbols, fixtureStems, boundedInTree}
 import test.{
   Expectation,
-  expectTrue,
   expectFalse,
   expectAll,
   expectEach,
