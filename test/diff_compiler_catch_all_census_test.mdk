@@ -43,7 +43,7 @@ import string.{
 }
 import char.{isSpace, isUpperAscii, isLowerAscii, isAlphaNumAscii}
 import int
-import list.{unique, sort, sortBy, takeWhile, dropWhile}
+import list.{reverse, unique, sort, sortBy, takeWhile, dropWhile}
 
 -- Read every subject file once. Result is (ast, the censused sources joined,
 -- site ledger, decl ledger). The source list matches SRCS in test/catch_all_census.py.
@@ -352,15 +352,16 @@ splitTop : String -> List String
 splitTop s = topParts 0 [] [] (toList (toChars s))
 
 topParts : Int -> List Char -> List String -> List Char -> List String
-topParts _depth cur acc [] = flushTop cur acc
+topParts _depth cur acc [] = reverse (flushTop cur acc)
 topParts depth cur acc (c :: rest) =
   if isSpace c && depth == 0 then
     topParts (depth + bracketDelta c) [] (flushTop cur acc) rest
   else
-    topParts (depth + bracketDelta c) (cur ++ [c]) acc rest
+    topParts (depth + bracketDelta c) (c :: cur) acc rest
 
+-- `cur` holds the characters of the part in progress, last first.
 flushTop : List Char -> List String -> List String
-flushTop cur acc = if isEmpty cur then acc else acc ++ [fromChars cur]
+flushTop cur acc = if isEmpty cur then acc else fromChars (reverse cur) :: acc
 
 -- split_tuple: a parenthesised, top-level comma split with more than one part.
 tupleParts : String -> Option (List String)
@@ -377,12 +378,12 @@ commaParts : List Char -> List String
 commaParts cs = commaGo 0 [] [] cs
 
 commaGo : Int -> List Char -> List String -> List Char -> List String
-commaGo _depth cur acc [] = acc ++ [trim (fromChars cur)]
+commaGo _depth cur acc [] = reverse (trim (fromChars (reverse cur)) :: acc)
 commaGo depth cur acc (c :: rest) =
   if c == ',' && depth == 0 then
-    commaGo depth [] (acc ++ [trim (fromChars cur)]) rest
+    commaGo depth [] (trim (fromChars (reverse cur)) :: acc) rest
   else
-    commaGo (depth + bracketDelta c) (cur ++ [c]) acc rest
+    commaGo (depth + bracketDelta c) (c :: cur) acc rest
 
 stripEnds : String -> List Char
 stripEnds s = initChars (tailChars (toList (toChars s)))
@@ -535,9 +536,11 @@ rowsOf : List String ->
   List String ->
   List (String, List (List String)) ->
   List String
-rowsOf _ _ [] = []
-rowsOf exprs decls ((name, clauses) :: rest) =
-  keepRow (multiRow exprs decls name clauses) (rowsOf exprs decls rest)
+rowsOf exprs decls groups = go groups
+  where
+    go [] = []
+    go ((name, clauses) :: rest) =
+      keepRow (multiRow exprs decls name clauses) (go rest)
 
 multiRow : List String ->
   List String ->
@@ -568,8 +571,7 @@ clauseTriples ci (ps :: rest) =
 tagClause : Int ->
   List (Int, Int, Option String) ->
   List (Int, Int, Int, Option String)
-tagClause _ [] = []
-tagClause ci ((i, j, h) :: rest) = (i, j, ci, h) :: tagClause ci rest
+tagClause ci positions = map ((i, j, h) => (i, j, ci, h)) positions
 
 keysOf : List (Int, Int, Int, Option String) -> List (Int, Int)
 keysOf ts = unique (map keyOfT ts)
@@ -595,11 +597,11 @@ firstSite : String ->
   List (Int, Int, Int, Option String) ->
   List (Int, Int) ->
   Option String
-firstSite _ _ _ _ _ [] = None
-firstSite name lastIdx exprs decls triples (k :: rest) =
-  orElse
-    (keySite name lastIdx exprs decls (headsAt k triples))
-    (firstSite name lastIdx exprs decls triples rest)
+firstSite name lastIdx exprs decls triples keys = go keys
+  where
+    go [] = None
+    go (k :: rest) =
+      orElse (keySite name lastIdx exprs decls (headsAt k triples)) (go rest)
 
 orElse : Option String -> Option String -> Option String
 orElse None alt = alt
@@ -660,9 +662,7 @@ sitePick name s lastIdx hs namedIn total =
 
 -- The final clause must be a catch-all at this position.
 lastWild : Int -> List (Int, Option String) -> Bool
-lastWild _ [] = False
-lastWild lastIdx ((ci, h) :: rest) =
-  if ci == lastIdx && isWildHead h then True else lastWild lastIdx rest
+lastWild lastIdx heads = any ((ci, h) => ci == lastIdx && isWildHead h) heads
 
 isWildHead : Option String -> Bool
 isWildHead None = False
@@ -685,9 +685,10 @@ ownersOf : List String -> List String -> List String -> List String
 ownersOf exprs decls named = unique (ownerList exprs decls named)
 
 ownerList : List String -> List String -> List String -> List String
-ownerList _ _ [] = []
-ownerList exprs decls (c :: rest) =
-  keepOwner (ownerOf exprs decls c) (ownerList exprs decls rest)
+ownerList exprs decls cs = go cs
+  where
+    go [] = []
+    go (c :: rest) = keepOwner (ownerOf exprs decls c) (go rest)
 
 keepOwner : Option String -> List String -> List String
 keepOwner None rest = rest

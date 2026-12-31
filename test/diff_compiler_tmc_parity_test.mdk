@@ -50,9 +50,8 @@ probeIsExe path = match runCommand "test" ["-x", path]
   Ok (code, _, _) => code == 0
 
 missingProbes : List (String, String) -> <Exec> List String
-missingProbes [] = []
-missingProbes ((name, path) :: rest) =
-  if probeIsExe path then missingProbes rest else name :: missingProbes rest
+missingProbes probes =
+  filterMap ((name, path) => if probeIsExe path then None else Some name) probes
 
 wantsLlvm : List String -> Bool
 wantsLlvm need = match filter (== "llvm_emit_typed_main") need

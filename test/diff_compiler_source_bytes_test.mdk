@@ -88,8 +88,7 @@ addQuoted l found = match quotedInner l
 
 -- Fold the quoted source paths into their own finding list.
 quotedScan : List String -> List String -> List String
-quotedScan [] found = found
-quotedScan (l :: rest) found = quotedScan rest (addQuoted l found)
+quotedScan ls start = fold (found l => addQuoted l found) start ls
 
 check : Unit -> <Exec, IO, FileRead> Expectation
 check () = match boundedVerb "git" [

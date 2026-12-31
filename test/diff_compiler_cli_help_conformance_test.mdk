@@ -285,7 +285,7 @@ knownFlagsOf dir verb =
 
 knownFrom : List String -> (List String, Bool)
 knownFrom msgs = (
-  unique (fold (acc m => acc ++ knownTokens m) [] msgs),
+  unique (flatMap knownTokens msgs),
   any (m => S.contains "(known: " m) msgs,
 )
 
@@ -329,10 +329,12 @@ verdictAfter : String ->
   String ->
   List String ->
   <Exec, IO, FileRead, FileWrite> (String, String)
-verdictAfter _ _ _ lastFirst [] = ("NOT-PARSED", noProbeWords lastFirst)
-verdictAfter dir verb flag _ (s :: rest) =
-  let msg = msgOf (probe dir (argvFor verb s ++ [flag, "Z", "ok.mdk"]))
-  judge flag msg (verdictAfter dir verb flag (firstLine msg) rest)
+verdictAfter dir verb flag first shapes = go first shapes
+  where
+    go lastFirst [] = ("NOT-PARSED", noProbeWords lastFirst)
+    go _ (s :: rest) =
+      let msg = msgOf (probe dir (argvFor verb s ++ [flag, "Z", "ok.mdk"]))
+      judge flag msg (go (firstLine msg) rest)
 
 noProbeWords : String -> String
 noProbeWords "" = "no subcommand was probed, so there is no rejection to quote"
@@ -361,7 +363,7 @@ checkAVerb False dir verb = match helpTextOf dir verb
   Err why => [
     "A \{verb} --help yields no text (\{why}), so none of its advertised flags were checked",
   ]
-  Ok text => fold (acc f => acc ++ aFail dir verb f) [] (helpFlags text)
+  Ok text => flatMap (aFail dir verb) (helpFlags text)
 
 -- The verb's `--help` on stdout. A nonzero exit or an empty stdout is an Err, so
 -- a verb with no help text fails property A instead of passing it vacuously.
@@ -393,12 +395,12 @@ aFailOf verb f (v, ev) =
     []
 
 lastPairsOf : String -> <Exec, IO, FileRead, FileWrite> List (String, String)
-lastPairsOf text = fold (acc l => acc ++ lastPairOf l) [] (S.lines text)
+lastPairsOf text = flatMap lastPairOf (S.lines text)
 
 checkB : String ->
   List (String, String) ->
   <Exec, IO, FileRead, FileWrite> List String
-checkB dir pairs = fold (acc p => acc ++ bFail dir p) [] pairs
+checkB dir pairs = flatMap (bFail dir) pairs
 
 bFail : String ->
   (String, String) ->
@@ -441,8 +443,7 @@ checkCVerb False dir verb =
 
 checkCRoster : String -> (List String, Bool) -> String -> List String
 checkCRoster verb ([], had) _ = checkCEmpty verb had
-checkCRoster verb (known, _) helptext =
-  fold (acc f => acc ++ checkCFlag verb helptext f) [] known
+checkCRoster verb (known, _) helptext = flatMap (checkCFlag verb helptext) known
 
 checkCEmpty : String -> Bool -> List String
 checkCEmpty _ True = []
@@ -490,10 +491,8 @@ test "cli help conformance B: every help cross-reference resolves" = withWork
 bPairs : String -> <Exec, IO, FileRead, FileWrite> List (String, String)
 bPairs dir =
   unique
-    (fold
-      (acc v => acc ++ lastPairsOf (outOf dir [v, "--help"]))
-      (lastPairsOf (outOf dir ["help"]))
-      (verbsOf dir))
+    (lastPairsOf (outOf dir ["help"])
+      ++ flatMap (v => lastPairsOf (outOf dir [v, "--help"])) (verbsOf dir))
 
 test "cli help conformance C: every parsed flag is advertised" = withWork
   (dir => expectAll [

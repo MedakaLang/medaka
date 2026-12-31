@@ -124,8 +124,7 @@ defsOf ls = collectDefs (map defineOf ls)
 
 -- First recorded arity for name, matching the scanner's setdefault.
 arityOf : String -> List (String, Int) -> Option Int
-arityOf _name [] = None
-arityOf name ((n, a) :: r) = if n == name then Some a else arityOf name r
+arityOf name defs = L.lookup name defs
 
 -- The call's name and argument count, when text after "call" matches the
 -- scanner's pattern: at least one space, then a call-prefix run, "@", a name,

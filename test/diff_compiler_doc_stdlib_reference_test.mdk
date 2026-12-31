@@ -63,19 +63,21 @@ headOr _ (x :: _) = x
 
 -- The runs of identifier characters on a line: awk's split on [^A-Za-z0-9_'].
 idTokens : String -> List String
-idTokens s = scanTok "" s []
+idTokens s = scanTok [] s []
 
-scanTok : String -> String -> List String -> List String
+scanTok : List String -> String -> List String -> List String
 scanTok cur rest acc =
   if rest == "" then
     L.reverse (flushTok cur acc)
   else if isIdChar (take 1 rest) then
-    scanTok (cur ++ take 1 rest) (drop 1 rest) acc
+    scanTok (take 1 rest :: cur) (drop 1 rest) acc
   else
-    scanTok "" (drop 1 rest) (flushTok cur acc)
+    scanTok [] (drop 1 rest) (flushTok cur acc)
 
-flushTok : String -> List String -> List String
-flushTok cur acc = if cur == "" then acc else cur :: acc
+-- `cur` holds the characters of the token in progress, last first.
+flushTok : List String -> List String -> List String
+flushTok cur acc =
+  if isEmpty cur then acc else stringConcat (L.reverse cur) :: acc
 
 isIdent : String -> Bool
 isIdent s = s /= "" && isIdStart (take 1 s) && idTokens s == [s]
@@ -90,8 +92,7 @@ partsOk [_] = False
 partsOk ps = identParts ps
 
 identParts : List String -> Bool
-identParts [] = True
-identParts (p :: ps) = isIdent p && identParts ps
+identParts parts = all isIdent parts
 
 hasLower : String -> Bool
 hasLower s = toUpperAscii s /= s
@@ -131,8 +132,7 @@ sigList l = match sigName l
   None => []
 
 addAll : List String -> S.Set String -> S.Set String
-addAll [] s = s
-addAll (x :: xs) s = addAll xs (S.insert x s)
+addAll xs set = fold (s x => S.insert x s) set xs
 
 fenceLine : Int -> Walk -> String -> Walk
 fenceLine phase st l =
@@ -270,9 +270,8 @@ finalBad : Walk -> List String
 finalBad w = w.bad
 
 excNames : String -> List (String, String) -> List String
-excNames _ [] = []
-excNames modName ((m, n) :: rest) =
-  if m == modName then n :: excNames modName rest else excNames modName rest
+excNames modName rows =
+  filterMap ((m, n) => if m == modName then Some n else None) rows
 
 excFor : String -> List (String, String) -> S.Set String
 excFor modName rows = S.fromList (excNames modName rows)
@@ -292,12 +291,10 @@ pageFindings modName allow excRows ls =
       ls)
 
 parseExc : List String -> List (String, String)
-parseExc [] = []
-parseExc (l :: ls) =
-  if startsWith "#" l || l == "" then
-    parseExc ls
-  else
-    excRow (split "\t" l) :: parseExc ls
+parseExc ls =
+  map
+    (l => excRow (split "\t" l))
+    (filter (l => not (startsWith "#" l || l == "")) ls)
 
 excRow : List String -> (String, String)
 excRow (m :: n :: _) = (m, n)
@@ -330,10 +327,8 @@ pageEntries : String ->
   List (String, String) ->
   List String ->
   <FileRead> List (String, Expectation)
-pageEntries _ _ _ [] = []
-pageEntries scratch allow excRows (m :: ms) =
-  (m ++ ".md", pageRow scratch allow excRows m)
-    :: pageEntries scratch allow excRows ms
+pageEntries scratch allow excRows ms =
+  map (m => (m ++ ".md", pageRow scratch allow excRows m)) ms
 
 namespaceOf : String -> List String
 namespaceOf id = match split "." id
@@ -341,8 +336,7 @@ namespaceOf id = match split "." id
   _ => []
 
 namespaceDirs : List String -> List String
-namespaceDirs [] = []
-namespaceDirs (i :: is) = namespaceOf i ++ namespaceDirs is
+namespaceDirs imports = flatMap namespaceOf imports
 
 preludeSeed : List String -> S.Set String
 preludeSeed ids = S.fromList (keywords ++ ids ++ namespaceDirs ids)
@@ -382,8 +376,7 @@ fileRow scratch name =
     Ok text => expectGolden (underRoot "docs/stdlib/\{name}") text
 
 fileEntries : String -> List String -> <FileRead, IO> List (String, Expectation)
-fileEntries _ [] = []
-fileEntries scratch (n :: ns) = (n, fileRow scratch n) :: fileEntries scratch ns
+fileEntries scratch ns = map (n => (n, fileRow scratch n)) ns
 
 mdName : String -> String
 mdName id = id ++ ".md"
@@ -412,9 +405,7 @@ isModule : String -> Bool
 isModule p = endsWith ".mdk" p && not (endsWith "_test.mdk" p) && isShallow p
 
 keepModules : List String -> List String
-keepModules [] = []
-keepModules (p :: ps) =
-  if isModule p then p :: keepModules ps else keepModules ps
+keepModules paths = filter isModule paths
 
 stdlibRels : Unit -> <IO, FileRead> Result String (List String)
 stdlibRels () =

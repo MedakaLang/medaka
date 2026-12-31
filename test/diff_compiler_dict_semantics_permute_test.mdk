@@ -48,7 +48,7 @@ import compiler_cli_test_support.{
 }
 import fs.{fixtureFiles}
 import io.{runVerb}
-import list.{chunks, dropWhile, unique, takeWhile}
+import list.{chunks, reverse, dropWhile, unique, takeWhile}
 import string.{contains, endsWith, lines, replaceAll, split, startsWith}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, fail, pass
@@ -89,45 +89,22 @@ topChunksBy tag (l :: rest) =
   (tag l, l :: takeWhile isBody rest) :: topChunksBy tag (dropWhile isBody rest)
 
 bodiesOf : String -> List (String, List String) -> List (List String)
-bodiesOf _ [] = []
-bodiesOf iface ((ifc, ls) :: rest) =
-  if ifc == iface then ls :: bodiesOf iface rest else bodiesOf iface rest
+bodiesOf iface chunks =
+  filterMap ((ifc, ls) => if ifc == iface then Some ls else None) chunks
 
 -- Slot k of the tagged chunks receives the body of tagged chunk n-1-k.
 placeAll : String ->
   List (List String) ->
   List (String, List String) ->
   List (String, List String)
-placeAll _ _ [] = []
-placeAll iface pending ((ifc, ls) :: rest) =
-  if ifc /= iface then
-    (ifc, ls) :: placeAll iface pending rest
-  else
-    placeTagged iface pending ifc ls rest
-
-placeTagged : String ->
-  List (List String) ->
-  String ->
-  List String ->
-  List (String, List String) ->
-  List (String, List String)
-placeTagged iface (p :: ps) ifc _ rest = (ifc, p) :: placeAll iface ps rest
-placeTagged iface [] ifc ls rest = (ifc, ls) :: placeAll iface [] rest
-
-revList : List a -> List a
-revList xs = revAcc xs []
-
-revAcc : List a -> List a -> List a
-revAcc [] acc = acc
-revAcc (x :: rest) acc = revAcc rest (x :: acc)
-
-flatten : List (String, List String) -> List String
-flatten [] = []
-flatten ((_, ls) :: rest) = ls ++ flatten rest
-
-endEach : String -> List String -> String
-endEach _ [] = ""
-endEach sep (l :: rest) = l ++ sep ++ endEach sep rest
+placeAll iface bodies chunks = go bodies chunks
+  where
+    go _ [] = []
+    go pending ((ifc, ls) :: rest)
+      | ifc /= iface = (ifc, ls) :: go pending rest
+      | otherwise = match pending
+        p :: ps => (ifc, p) :: go ps rest
+        [] => (ifc, ls) :: go [] rest
 
 joinSemi : List String -> String
 joinSemi [] = ""
@@ -139,7 +116,9 @@ permuteText iface text = permuteChunks iface (topChunks (lines text))
 
 permuteChunks : String -> List (String, List String) -> String
 permuteChunks iface cs =
-  endEach "\n" (flatten (placeAll iface (revList (bodiesOf iface cs)) cs))
+  foldMap
+    (++ "\n")
+    (flatMap snd (placeAll iface (reverse (bodiesOf iface cs)) cs))
 
 -- A top-level `import` or `export import` line, tagged so its chunk is moved
 -- as one.

@@ -790,15 +790,16 @@ typecheckRunFailures : (String -> String -> String -> Result String (Int, String
   List (String, String, String, List String) ->
   List (Result String (Int, String, String)) ->
   List (Option String)
-typecheckRunFailures _ _ [] _ = []
-typecheckRunFailures grade want ((prefix, driver, bin, _) :: runs) (r :: rs) =
-  map (m => "\{prefix}: \{m}") (grade driver bin want r)
-    :: typecheckRunFailures grade want runs rs
-typecheckRunFailures grade want ((prefix, driver, bin, _) :: runs) [] =
-  map
-      (m => "\{prefix}: \{m}")
-      (grade driver bin want (Err "the batch returned no result"))
-    :: typecheckRunFailures grade want runs []
+typecheckRunFailures grade want allRuns answers = go allRuns answers
+  where
+    go [] _ = []
+    go ((prefix, driver, bin, _) :: runs) (r :: rs) =
+      map (m => "\{prefix}: \{m}") (grade driver bin want r) :: go runs rs
+    go ((prefix, driver, bin, _) :: runs) [] =
+      map
+          (m => "\{prefix}: \{m}")
+          (grade driver bin want (Err "the batch returned no result"))
+        :: go runs []
 
 -- The failures of `plans`, in input order, consuming `results` as the rows
 -- of `typecheckPlanRows` were spawned. A fixture's runs are graded in spawn

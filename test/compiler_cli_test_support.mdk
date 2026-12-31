@@ -469,21 +469,20 @@ settle : (((String, String), Agreement) -> Option (String, List String)) ->
   List (Result String ((String, String), Agreement)) ->
   List (Result String (Int, String, String)) ->
   List (Result String ((String, String), Agreement))
-settle _ _ _ [] _ = []
-settle spawnOf what fill ((Err e) :: rest) results =
-  Err e :: settle spawnOf what fill rest results
-settle spawnOf what fill ((Ok s) :: rest) results =
-  let ((entry, _), a) = s
-  match (spawnOf s, results)
-    (None, _) => Ok s :: settle spawnOf what fill rest results
-    (Some _, (Ok r) :: more) =>
-      Ok (fst s, fill a r) :: settle spawnOf what fill rest more
-    (Some _, (Err e) :: more) =>
-      Err "\{entry}: could not run \{what}: \{e}"
-        :: settle spawnOf what fill rest more
-    (Some _, []) =>
-      Err "\{entry}: could not run \{what}: the batch returned no result"
-        :: settle spawnOf what fill rest []
+settle spawnOf what fill pending answers = go pending answers
+  where
+    go [] _ = []
+    go ((Err e) :: rest) results = Err e :: go rest results
+    go ((Ok s) :: rest) results =
+      let ((entry, _), a) = s
+      match (spawnOf s, results)
+        (None, _) => Ok s :: go rest results
+        (Some _, (Ok r) :: more) => Ok (fst s, fill a r) :: go rest more
+        (Some _, (Err e) :: more) =>
+          Err "\{entry}: could not run \{what}: \{e}" :: go rest more
+        (Some _, []) =>
+          Err "\{entry}: could not run \{what}: the batch returned no result"
+            :: go rest []
 
 -- | True when the built binary itself proves nothing pinned wrong: it
 -- exited 0 and its stderr carries no runtime panic. Only meaningful after
@@ -730,13 +729,14 @@ gradeLive : (String -> e) ->
   List s ->
   List (List (Result String (Int, String, String))) ->
   <Exec, FileRead, IO> List (Result e t)
-gradeLive _ _ [] [] = []
-gradeLive m grade (s :: ss) (r :: rs) = grade s r :: gradeLive m grade ss rs
-gradeLive m grade (_ :: ss) [] =
-  Err (m "internal: a live row got no batch results") :: gradeLive m grade ss []
-gradeLive m grade [] (_ :: rs) =
-  Err (m "internal: a batch answered a row that was not live")
-    :: gradeLive m grade [] rs
+gradeLive m grade live answers = go live answers
+  where
+    go [] [] = []
+    go (s :: ss) (r :: rs) = grade s r :: go ss rs
+    go (_ :: ss) [] =
+      Err (m "internal: a live row got no batch results") :: go ss []
+    go [] (_ :: rs) =
+      Err (m "internal: a batch answered a row that was not live") :: go [] rs
 
 {- | One stage of a row chain. A row already settled by an earlier stage
    passes through untouched and spawns nothing. Every live row's spawns run as
@@ -1264,10 +1264,12 @@ matchesAt : Array Int -> Int -> Array Int -> Bool
 matchesAt bs i pat = matchesFrom bs i pat 0
 
 matchesFrom : Array Int -> Int -> Array Int -> Int -> Bool
-matchesFrom bs i pat j
-  | j >= arrayLength pat = True
-  | byteAt bs (i + j) /= byteAt pat j = False
-  | otherwise = matchesFrom bs i pat (j + 1)
+matchesFrom bs i pat start = go start
+  where
+    go j
+      | j >= arrayLength pat = True
+      | byteAt bs (i + j) /= byteAt pat j = False
+      | otherwise = go (j + 1)
 
 -- | The decimal run at `i` and the index just past it, or `None` when `i`
 -- is not a digit.

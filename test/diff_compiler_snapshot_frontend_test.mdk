@@ -329,7 +329,7 @@ compilerFiles [] [] = Err "no compiler sources found"
 compilerFiles [] acc = Ok (sort acc)
 compilerFiles (d :: rest) acc = match flatMdk "\{medakaRoot ()}/compiler/\{d}"
   Err e => Err e
-  Ok fs => compilerFiles rest (acc ++ filter (p => not (isTestSibling p)) fs)
+  Ok fs => compilerFiles rest (filter (p => not (isTestSibling p)) fs ++ acc)
 
 isTestSibling : String -> Bool
 isTestSibling p = endsWith "_test.mdk" p

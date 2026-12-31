@@ -165,7 +165,7 @@ import test.{
 import fs.{fixtureFiles, fixtureDirs, isDir, isFile, makeDirAll}
 import regex.{Regex, isMatch, compileOrPanic}
 import string as S
-import list.{head, last, sort, take, drop, reverse, removeAt}
+import list.{unique, head, last, sort, take, drop, reverse, removeAt}
 
 corpus : Unit -> <IO> String
 corpus () = underRoot "test/iface_order_fixtures"
@@ -198,8 +198,7 @@ upto n = if n <= 0 then [] else upto (n - 1) ++ [n - 1]
 
 -- Sorted, duplicates removed: the script's `sort -u`.
 sortUnique : List String -> List String
-sortUnique xs =
-  fold (acc x => if any (== x) acc then acc else acc ++ [x]) [] (sort xs)
+sortUnique xs = unique (sort xs)
 
 -- The text of `key` on the first line that starts with it, trimmed; "" if none.
 fieldOf : String -> String -> String
@@ -247,8 +246,7 @@ rowCase (LedgerRow c _ _) = c
 
 -- The first row naming this case, as the script's `head -1` picks it.
 rowFor : String -> List LedgerRow -> Option LedgerRow
-rowFor _ [] = None
-rowFor name (r :: rest) = if rowCase r == name then Some r else rowFor name rest
+rowFor name rows = find (r => rowCase r == name) rows
 
 -- ── the permuter ──────────────────────────────────────────────────────────
 -- Operates on TOP-LEVEL CHUNKS, as the script's embedded perl does: a chunk starts
@@ -409,16 +407,18 @@ runOrders : String ->
   List (List Int) ->
   Int ->
   <Exec, IO, FileRead, FileWrite> Result String (List OrdSig)
-runOrders _ _ _ _ [] _ = Ok []
-runOrders cdir base entry chunks (o :: rest) k = do
-  let work = "\{base}/p\{intToString k}"
-  _ <- mapErr display (makeDirAll work)
-  files <- fixtureFiles cdir
-  _ <- copyAll work files
-  _ <- writeFile "\{work}/\{entry}" (renderChunks (permute chunks o))
-  (sig, built) <- sigFor work entry
-  more <- runOrders cdir base entry chunks rest (k + 1)
-  Ok (OrdSig (S.join "," (map intToString o)) sig built :: more)
+runOrders cdir base entry chunks orders first = go orders first
+  where
+    go [] _ = Ok []
+    go (o :: rest) k = do
+      let work = "\{base}/p\{intToString k}"
+      _ <- mapErr display (makeDirAll work)
+      files <- fixtureFiles cdir
+      _ <- copyAll work files
+      _ <- writeFile "\{work}/\{entry}" (renderChunks (permute chunks o))
+      (sig, built) <- sigFor work entry
+      more <- go rest (k + 1)
+      Ok (OrdSig (S.join "," (map intToString o)) sig built :: more)
 
 -- The verdict for a case with at least one ordering. Returns the built count too.
 judge : List LedgerRow -> String -> String -> List OrdSig -> (Int, Expectation)

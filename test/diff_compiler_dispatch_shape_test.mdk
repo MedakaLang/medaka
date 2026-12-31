@@ -170,10 +170,8 @@ defines (l :: rest) =
 joinCommon : List (String, String) ->
   M.Map String String ->
   List (String, String, String)
-joinCommon [] _ = []
-joinCommon ((n, b1) :: rest) d2 = match M.get n d2
-  None => joinCommon rest d2
-  Some b2 => (n, b1, b2) :: joinCommon rest d2
+joinCommon d1 d2 =
+  filterMap ((n, b1) => map (b2 => (n, b1, b2)) (M.get n d2)) d1
 
 differs : (String, String, String) -> Bool
 differs (_, b1, b2) = b1 /= b2

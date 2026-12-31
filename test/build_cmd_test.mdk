@@ -2223,10 +2223,12 @@ recordRows : String ->
   Int ->
   List RecordEdit ->
   <Exec, IO, FileRead, FileWrite> List (String, Expectation)
-recordRows _ _ _ [] = []
-recordRows work subject n ((edit@(RecordEdit label _ _ _)) :: rest) =
-  let row = recordRow work subject n edit
-  (label, row) :: recordRows work subject (n + 1) rest
+recordRows work subject first edits = go first edits
+  where
+    go _ [] = []
+    go n ((edit@(RecordEdit label _ _ _)) :: rest) =
+      let row = recordRow work subject n edit
+      (label, row) :: go (n + 1) rest
 
 test "unit emit: an emission from the record leaves what an emission of the whole leaves" = withScratchDir
   (work => match writeTree work [

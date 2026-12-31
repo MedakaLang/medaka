@@ -86,16 +86,18 @@ collectFrom : Process p ->
   Int ->
   List Bytes ->
   Async <Clock, Exec p> (Bytes, Bool)
-collectFrom p stream idleMs acc = deferThen (Deadline.after
-  (millis idleMs)) (deadline => deferThen (readUntil
-  p
-  stream
-  chunkSize
-  deadline
-  CancelToken.never) (r => match r
-  Ok (Read b) => collectFrom p stream idleMs (b :: acc)
-  Ok EndOfStream => deferPure (concat (reverse acc), True)
-  _ => deferPure (concat (reverse acc), False)))
+collectFrom p stream idleMs start = go start
+  where
+    go acc = deferThen (Deadline.after
+      (millis idleMs)) (deadline => deferThen (readUntil
+      p
+      stream
+      chunkSize
+      deadline
+      CancelToken.never) (r => match r
+      Ok (Read b) => go (b :: acc)
+      Ok EndOfStream => deferPure (concat (reverse acc), True)
+      _ => deferPure (concat (reverse acc), False)))
 
 -- Reads `stream` until the accumulated text has a line starting with `prefix`
 -- (returned whole) or 15 s pass.
@@ -113,18 +115,20 @@ awaitLineGo : Process p ->
   Deadline ->
   List Bytes ->
   Async <Clock, Exec p> (Option String, Bytes)
-awaitLineGo p stream prefix deadline acc =
-  let seen = concat (reverse acc)
-  match find (startsWith prefix) (lines (decodeUtf8Lossy seen))
-    Some line => deferPure (Some line, seen)
-    None => deferThen (readUntil
-      p
-      stream
-      chunkSize
-      deadline
-      CancelToken.never) (r => match r
-      Ok (Read b) => awaitLineGo p stream prefix deadline (b :: acc)
-      _ => deferPure (None, seen))
+awaitLineGo p stream prefix deadline start = go start
+  where
+    go acc =
+      let seen = concat (reverse acc)
+      match find (startsWith prefix) (lines (decodeUtf8Lossy seen))
+        Some line => deferPure (Some line, seen)
+        None => deferThen (readUntil
+          p
+          stream
+          chunkSize
+          deadline
+          CancelToken.never) (r => match r
+          Ok (Read b) => go (b :: acc)
+          _ => deferPure (None, seen))
 
 send : Process p -> Bytes -> Async <Clock, Exec p> Bool
 send p bytes = deferThen (Deadline.after
@@ -203,14 +207,16 @@ fragments = [
 ]
 
 firstBadChunk : Int -> Bytes -> Bytes -> Option Int
-firstBadChunk at expected actual =
-  if at >= max (B.length expected) (B.length actual) then
-    None
-  else if B.sliceClamped at (at + chunkSize) expected
-    == B.sliceClamped at (at + chunkSize) actual then
-    firstBadChunk (at + chunkSize) expected actual
-  else
-    Some at
+firstBadChunk start expected actual = go start
+  where
+    go at =
+      if at >= max (B.length expected) (B.length actual) then
+        None
+      else if B.sliceClamped at (at + chunkSize) expected
+        == B.sliceClamped at (at + chunkSize) actual then
+        go (at + chunkSize)
+      else
+        Some at
 
 expectBytes : Bytes -> Bytes -> Expectation
 expectBytes expected actual = expectAll [

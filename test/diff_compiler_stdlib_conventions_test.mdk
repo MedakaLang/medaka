@@ -126,8 +126,7 @@ dupsIn mname es =
     (filter sameShape (pairsOf (map famPair (filter (inFamily mname) es))))
 
 dupsFor : List String -> List (String, String, String) -> List String
-dupsFor [] _ = []
-dupsFor (mname :: ms) es = dupsIn mname es ++ dupsFor ms es
+dupsFor ms es = flatMap (mname => dupsIn mname es) ms
 
 dupFindings : List (String, String, String) -> List String
 dupFindings es = dupsFor (unique (map rowMod es)) es
