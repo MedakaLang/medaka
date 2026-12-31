@@ -1,5 +1,5 @@
 # META
-source_lines=826
+source_lines=838
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
@@ -16,6 +16,55 @@ stages=DESUGAR,MARK
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_module`.
 
+import types.tc_mark_sets.{ModuleMarking(..)}
+import types.tc_solve.{
+  arithEntry, currentModuleMarks, dictAppEntry, goalKindTag, goalMonos,
+  goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
+  refileDeterminedRows, siteEntry, uOblArgs
+}
+import types.tc_diag_text.{ambiguousImplMsg, locGoalKey, locKey}
+import types.tc_solve_check.{checkCallObligationsU}
+import types.tc_goals.{
+  EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..), Obligation(..),
+  ObligationSite(..), PendingEntry(..), Predicate(..), RecDictApp(..),
+  SiteCell(..), SiteKind(..), UObligation(..)
+}
+import types.tc_types.{
+  CheckRunSeed(..), DrainFinding(..), GraphCtx(..), GraphMarks(..),
+  GroupCtx(..), ModuleCtx(..), SiteCtx(..), StampCtx(..), StampStep(..),
+  TcEnv(..), siteFor
+}
+import types.tc_diag.{recordTypeError, typeErrorsArmed}
+import types.tc_slots.{MethodPredicateSlot(..), MethodSchemeRow(..)}
+import types.tc_shadow.{checkAdmittedOccObls}
+import types.tc_decl_envs.{
+  BuiltinClasses(..), CeRow(..), ClassEnv(..), DeclEnvModule(..), ImplEnv(..),
+  RecordInfo(..)
+}
+import types.tc_groups.{nestedRequireGoals}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), HeldVerdict(..), LiveGoal(..), NumBoundary(..),
+  NumBoundaryDisposition(..), NumGuard(..)
+}
+import types.tc_state.{
+  blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
+}
+import types.tc_elab.{
+  realizeRecDictApps, resolveAdmittedSite, resolveArgStamps, resolveArithSite,
+  resolveDictApps, resolveExactReturnSite, resolveMethodDicts,
+  resolveNumLitSite, resolveOpSite, resolvePredicateOpSite, resolveSite
+}
+import types.tc_mono.{monoUnboundIds, monoVectorClosed, resultAfterArrows}
+import types.tc_bodies.{ConstraintReg(..), ScopedMember(..)}
+import types.tc_impl_env.{ieUniverse}
+import types.tc_occurrence.{evIdModule}
+import types.tc_undetermined.{undeterminedVectorVerdict}
+import types.tc_held.{PendingBinder(..)}
+import types.tc_bindings.{
+  EnvBinding(..), ModuleBindings(..), ModuleSeed(..), ScopedScheme(..)
+}
+import types.tc_vars.{isPoisoned}
+import types.tc_written_context.{judgeWrittenGoal}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   BinderId(..), ConPayload(..), Decl(..), EvEntry(..), EvId(..), EvVal(..),
@@ -27,19 +76,6 @@ import types.runtime_types.{
   BinderRow(..), RuntimeType(..), addBinderRows, binderOrdinal, runtimeTypeOf
 }
 import types.scopes.{ScopeOwner(..)}
-import types.tc_types.{
-  BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DrainFinding(..),
-  EnvBinding(..), EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
-  GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
-  LiveGoal(..), MethodPredicateSlot(..), MethodSchemeRow(..),
-  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
-  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), Obligation(..),
-  ObligationSite(..), PendingBinder(..), PendingEntry(..), Predicate(..),
-  RecDictApp(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
-  SiteCell(..), SiteCtx(..), SiteKind(..), StampCtx(..), StampStep(..),
-  TcEnv(..), UObligation(..), siteFor
-}
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith
 }
@@ -50,34 +86,10 @@ import support.ordmap.{
 }
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), Behind(..), tcLoc}
-import types.tc_diag.{recordTypeError, typeErrorsArmed}
-import types.tc_unify.{isPoisoned}
-import types.tc_env.{ieUniverse}
-import types.tc_mono.{monoUnboundIds, monoVectorClosed, resultAfterArrows}
 import support.util.{
   anyList, dedupBy, filterList, isEmptyL, isNonEmptyL, lenKey, reverseL
 }
-import types.tc_occurrence.{evIdModule}
-import types.tc_solve.{
-  arithEntry, currentModuleMarks, dictAppEntry, goalKindTag, goalMonos,
-  goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
-  refileDeterminedRows, siteEntry, uOblArgs
-}
-import types.tc_state.{
-  blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
-}
-import types.tc_solve_check.{
-  checkCallObligationsU, judgeWrittenGoal, undeterminedVectorVerdict
-}
-import types.tc_shadow.{checkAdmittedOccObls}
-import types.tc_groups.{nestedRequireGoals}
-import types.tc_diag_text.{ambiguousImplMsg, locGoalKey, locKey}
 import list.{sortOn}
-import types.tc_elab.{
-  realizeRecDictApps, resolveAdmittedSite, resolveArgStamps, resolveArithSite,
-  resolveDictApps, resolveExactReturnSite, resolveMethodDicts,
-  resolveNumLitSite, resolveOpSite, resolvePredicateOpSite, resolveSite
-}
 import map as IdMap
 import types.effect_solver as EffectSolver
 import types.scopes as Scopes
@@ -830,11 +842,33 @@ evValueOf (EvRoute r) = EvOne !r
 evValueOf (EvRoutes rs) = EvMany !rs
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_mark_sets") ((mem "ModuleMarking" true))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "locGoalKey" false) (mem "locKey" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingEntry" true) (mem "Predicate" true) (mem "RecDictApp" true) (mem "SiteCell" true) (mem "SiteKind" true) (mem "UObligation" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CheckRunSeed" true) (mem "DrainFinding" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ModuleCtx" true) (mem "SiteCtx" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "recordTypeError" false) (mem "typeErrorsArmed" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvModule" true) (mem "ImplEnv" true) (mem "RecordInfo" true))))
+(DUse false (UseGroup ("types" "tc_groups") ((mem "nestedRequireGoals" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true) (mem "HeldVerdict" true) (mem "LiveGoal" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
+(DUse false (UseGroup ("types" "tc_elab") ((mem "realizeRecDictApps" false) (mem "resolveAdmittedSite" false) (mem "resolveArgStamps" false) (mem "resolveArithSite" false) (mem "resolveDictApps" false) (mem "resolveExactReturnSite" false) (mem "resolveMethodDicts" false) (mem "resolveNumLitSite" false) (mem "resolveOpSite" false) (mem "resolvePredicateOpSite" false) (mem "resolveSite" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVectorClosed" false) (mem "resultAfterArrows" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "ConstraintReg" true) (mem "ScopedMember" true))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieUniverse" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
+(DUse false (UseGroup ("types" "tc_undetermined") ((mem "undeterminedVectorVerdict" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "PendingBinder" true))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "EnvBinding" true) (mem "ModuleBindings" true) (mem "ModuleSeed" true) (mem "ScopedScheme" true))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "isPoisoned" false))))
+(DUse false (UseGroup ("types" "tc_written_context") ((mem "judgeWrittenGoal" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "ConPayload" true) (mem "Decl" true) (mem "EvEntry" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Route" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "EvTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "addBinderRows" false) (mem "binderOrdinal" false) (mem "runtimeTypeOf" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingBinder" true) (mem "PendingEntry" true) (mem "Predicate" true) (mem "RecDictApp" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "SiteCell" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "EvidenceRow" true) (mem "Inner" true) (mem "innerNone" false) (mem "innerOr" false) (mem "rowHoleWith" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -842,20 +876,8 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true) (mem "tcLoc" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "recordTypeError" false) (mem "typeErrorsArmed" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "isPoisoned" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ieUniverse" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVectorClosed" false) (mem "resultAfterArrows" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "lenKey" false) (mem "reverseL" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
-(DUse false (UseGroup ("types" "tc_groups") ((mem "nestedRequireGoals" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "locGoalKey" false) (mem "locKey" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false))))
-(DUse false (UseGroup ("types" "tc_elab") ((mem "realizeRecDictApps" false) (mem "resolveAdmittedSite" false) (mem "resolveArgStamps" false) (mem "resolveArithSite" false) (mem "resolveDictApps" false) (mem "resolveExactReturnSite" false) (mem "resolveMethodDicts" false) (mem "resolveNumLitSite" false) (mem "resolveOpSite" false) (mem "resolvePredicateOpSite" false) (mem "resolveSite" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -1005,11 +1027,33 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "evValueOf" ((PCon "EvRoutes" (PVar "rs"))) (EApp (EVar "EvMany") (EUnOp "!" (EVar "rs"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_mark_sets") ((mem "ModuleMarking" true))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "locGoalKey" false) (mem "locKey" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingEntry" true) (mem "Predicate" true) (mem "RecDictApp" true) (mem "SiteCell" true) (mem "SiteKind" true) (mem "UObligation" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CheckRunSeed" true) (mem "DrainFinding" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ModuleCtx" true) (mem "SiteCtx" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "recordTypeError" false) (mem "typeErrorsArmed" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvModule" true) (mem "ImplEnv" true) (mem "RecordInfo" true))))
+(DUse false (UseGroup ("types" "tc_groups") ((mem "nestedRequireGoals" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true) (mem "HeldVerdict" true) (mem "LiveGoal" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
+(DUse false (UseGroup ("types" "tc_elab") ((mem "realizeRecDictApps" false) (mem "resolveAdmittedSite" false) (mem "resolveArgStamps" false) (mem "resolveArithSite" false) (mem "resolveDictApps" false) (mem "resolveExactReturnSite" false) (mem "resolveMethodDicts" false) (mem "resolveNumLitSite" false) (mem "resolveOpSite" false) (mem "resolvePredicateOpSite" false) (mem "resolveSite" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVectorClosed" false) (mem "resultAfterArrows" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "ConstraintReg" true) (mem "ScopedMember" true))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieUniverse" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
+(DUse false (UseGroup ("types" "tc_undetermined") ((mem "undeterminedVectorVerdict" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "PendingBinder" true))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "EnvBinding" true) (mem "ModuleBindings" true) (mem "ModuleSeed" true) (mem "ScopedScheme" true))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "isPoisoned" false))))
+(DUse false (UseGroup ("types" "tc_written_context") ((mem "judgeWrittenGoal" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "ConPayload" true) (mem "Decl" true) (mem "EvEntry" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Route" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "EvTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "addBinderRows" false) (mem "binderOrdinal" false) (mem "runtimeTypeOf" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingBinder" true) (mem "PendingEntry" true) (mem "Predicate" true) (mem "RecDictApp" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "SiteCell" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "EvidenceRow" true) (mem "Inner" true) (mem "innerNone" false) (mem "innerOr" false) (mem "rowHoleWith" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
@@ -1017,20 +1061,8 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true) (mem "tcLoc" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "recordTypeError" false) (mem "typeErrorsArmed" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "isPoisoned" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "ieUniverse" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVectorClosed" false) (mem "resultAfterArrows" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "lenKey" false) (mem "reverseL" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "siteEntry" false) (mem "uOblArgs" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "judgeWrittenGoal" false) (mem "undeterminedVectorVerdict" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
-(DUse false (UseGroup ("types" "tc_groups") ((mem "nestedRequireGoals" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "locGoalKey" false) (mem "locKey" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false))))
-(DUse false (UseGroup ("types" "tc_elab") ((mem "realizeRecDictApps" false) (mem "resolveAdmittedSite" false) (mem "resolveArgStamps" false) (mem "resolveArithSite" false) (mem "resolveDictApps" false) (mem "resolveExactReturnSite" false) (mem "resolveMethodDicts" false) (mem "resolveNumLitSite" false) (mem "resolveOpSite" false) (mem "resolvePredicateOpSite" false) (mem "resolveSite" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))

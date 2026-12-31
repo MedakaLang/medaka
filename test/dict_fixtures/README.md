@@ -19,6 +19,11 @@ scattered across this tree. Where each lives now:
 | 5 | the per-verb warning surface | `test/diff_compiler_dict_semantics_test.mdk` |
 | 6 | diagnostic spans | `test/diff_compiler_dict_semantics_test.mdk` |
 
+The rows of sections 1, 2, 5 and 6 are tables in `test/dict_*_rows_test_support.mdk`:
+one module a subject for section 1 (selection, determination, generalization,
+dispatch, supers, coherence, identity, effects), and one each for the scheme, verb
+and span rows. The gate module grades them.
+
 The carried heading below still reads "FOUR ASSERTION SECTIONS": sections 5
 and 6 were added after it was written and it was never renumbered. It is kept
 as-is because what it is really for is the argument for why 3 and 4 exist at
@@ -510,5 +515,6 @@ NOT yet cover:
     reason. Filed as #1130; s3-nested-obligation-two-levels is the row that
     currently pays for it and says so in its own header.
 Adding any of these is mechanical: drop a fixture in test/dict_fixtures/ and
-wire a row. The coverage self-audit in
+wire a row in the `test/dict_<subject>_rows_test_support.mdk` its clause belongs to.
+The coverage self-audit in
 `test/diff_compiler_dict_semantics_test.mdk` FAILS until you do, by design.

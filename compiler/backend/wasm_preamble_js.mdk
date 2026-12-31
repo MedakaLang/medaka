@@ -2,7 +2,9 @@
 -- back, and the helpers it calls.
 
 import backend.wasm_symbol_names as WN
-import backend.wasm_demand.{JsImport(..), jsWireParam, jsWireResult, jsWireTy}
+import backend.wasm_host_imports.{
+  JsImport(..), jsWireParam, jsWireResult, jsWireTy
+}
 import support.util.{anyList, contains, filterList, joinWith, listLen}
 import backend.wasm_preamble_text.{WatCall}
 

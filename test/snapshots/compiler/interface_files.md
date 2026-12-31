@@ -5,6 +5,9 @@ stages=DESUGAR,MARK
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
 -- its stdlib modules, their verdicts and stale lines, and the caches they seed.
 
+import types.tc_decls_types.{populateEffectDomainsGraph}
+import types.tc_state.{probeGraphCtx, raiseHighWaterTo, reserveModuleEvidence}
+import types.tc_drive.{DriveInputs(..)}
 import list.{take, zip, reverse, last}
 import string as S
 import support.path.{joinPath, dirOf, stripMdk, hostTextAt, canonicalOrSelf}
@@ -39,8 +42,6 @@ import types.module_interface_sexp.{
 }
 import types.module_tree_ids.{relocateTreeInterface}
 import types.module_tree_sexp.{treeFileCodec}
-import types.tc_state.{probeGraphCtx, raiseHighWaterTo, reserveModuleEvidence}
-import types.tc_decls_types.{populateEffectDomainsGraph}
 import types.target_profile.{selectedProfile}
 import types.typecheck.{driveInputsFor, ioJoinAtoms}
 import frontend.desugar_cache.{
@@ -49,7 +50,6 @@ import frontend.desugar_cache.{
 import frontend.desugar.{reserveBinderOrdinals}
 import frontend.ast.{Decl, noBinderId, unminted}
 import frontend.parser.{ParseError, parseLocatedResult}
-import types.tc_types.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
 import types.serve_policy.{
   fileServable, headedModules, symbolSharers, ServedLibraries(..)
@@ -1857,6 +1857,9 @@ staleModule (mid, FileStale component) =
 staleModule _ = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "probeGraphCtx" false) (mem "raiseHighWaterTo" false) (mem "reserveModuleEvidence" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "zip" false) (mem "reverse" false) (mem "last" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false) (mem "hostTextAt" false) (mem "canonicalOrSelf" false))))
@@ -1873,15 +1876,12 @@ staleModule _ = None
 (DUse false (UseGroup ("types" "module_interface_sexp") ((mem "moduleFormatVersion" false) (mem "keyDifference" false) (mem "ModuleFileCodec" true) (mem "ModuleSection" true) (mem "factsFileCodec" false) (mem "factsFileCodecReading" false) (mem "factsSectionReader" false) (mem "fullSectionReader" false) (mem "decodeModuleSectionCarriedWith" false) (mem "decodeModuleFileGatedWith" false) (mem "readModuleFileKeyWith" false))))
 (DUse false (UseGroup ("types" "module_tree_ids") ((mem "relocateTreeInterface" false))))
 (DUse false (UseGroup ("types" "module_tree_sexp") ((mem "treeFileCodec" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "probeGraphCtx" false) (mem "raiseHighWaterTo" false) (mem "reserveModuleEvidence" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "ioJoinAtoms" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false) (mem "registerPreludeDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "reserveBinderOrdinals" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "noBinderId" false) (mem "unminted" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "captureModulesOf" false))))
 (DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false) (mem "headedModules" false) (mem "symbolSharers" false) (mem "ServedLibraries" true))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false) (mem "hasHeadBody" false) (mem "moduleHeads" false))))
@@ -2164,6 +2164,9 @@ staleModule _ = None
 (DFunDef false "staleModule" (PWild) (EVar "None"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "probeGraphCtx" false) (mem "raiseHighWaterTo" false) (mem "reserveModuleEvidence" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("list") ((mem "take" false) (mem "zip" false) (mem "reverse" false) (mem "last" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false) (mem "hostTextAt" false) (mem "canonicalOrSelf" false))))
@@ -2180,15 +2183,12 @@ staleModule _ = None
 (DUse false (UseGroup ("types" "module_interface_sexp") ((mem "moduleFormatVersion" false) (mem "keyDifference" false) (mem "ModuleFileCodec" true) (mem "ModuleSection" true) (mem "factsFileCodec" false) (mem "factsFileCodecReading" false) (mem "factsSectionReader" false) (mem "fullSectionReader" false) (mem "decodeModuleSectionCarriedWith" false) (mem "decodeModuleFileGatedWith" false) (mem "readModuleFileKeyWith" false))))
 (DUse false (UseGroup ("types" "module_tree_ids") ((mem "relocateTreeInterface" false))))
 (DUse false (UseGroup ("types" "module_tree_sexp") ((mem "treeFileCodec" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "probeGraphCtx" false) (mem "raiseHighWaterTo" false) (mem "reserveModuleEvidence" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "ioJoinAtoms" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false) (mem "registerPreludeDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "reserveBinderOrdinals" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "noBinderId" false) (mem "unminted" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "captureModulesOf" false))))
 (DUse false (UseGroup ("types" "serve_policy") ((mem "fileServable" false) (mem "headedModules" false) (mem "symbolSharers" false) (mem "ServedLibraries" true))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "declHeads" false) (mem "hasHeadBody" false) (mem "moduleHeads" false))))

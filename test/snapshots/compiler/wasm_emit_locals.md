@@ -8,8 +8,8 @@ stages=DESUGAR,MARK
 import frontend.route.{routeCount, sharedRoutes}
 import backend.wasm_symbol_names as WN
 import backend.wasm_repr.{LocalSlot(..), WasmRepr(..), physicalType, slotIndex}
-import backend.wasm_demand.{Env, exprHasFallthrough}
-import backend.wasm_demand as WD
+import backend.wasm_core_shapes.{exprHasFallthrough}
+import backend.wasm_scope.{Env, EnvRef(..), envLookup}
 import backend.trmc_analysis.{flattenApp}
 import ir.core_walk.{armChildren, bindName, patBinders}
 import frontend.ast.{BinderId(..), Pat(..), Route(..)}
@@ -60,14 +60,14 @@ rawSlotKeyW ord name = "\{ord} \{name}"
 export
 localTargetW : Prog -> Env -> String -> String
 localTargetW prog env name =
-  if rawProgramW prog then match WD.envLookup name env
-    WD.LocalBinder ord =>
+  if rawProgramW prog then match envLookup name env
+    LocalBinder ord =>
       match omLookup (rawSlotKeyW ord name) (progFnCtx prog).localSlots.value
         Some slot => intToString (slotIndex slot)
         None => panic ("wasm: missing numeric local for binder " ++ ord)
     _ => panic ("wasm: missing scoped binder for local " ++ name)
-  else match WD.envLookup name env
-    WD.LocalSynthetic i => "$" ++ wParamId (ParamPosition i)
+  else match envLookup name env
+    LocalSynthetic i => "$" ++ wParamId (ParamPosition i)
     _ => "$" ++ gname name
 
 export
@@ -470,8 +470,8 @@ notIn xs =
 (DUse false (UseGroup ("frontend" "route") ((mem "routeCount" false) (mem "sharedRoutes" false))))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
 (DUse false (UseGroup ("backend" "wasm_repr") ((mem "LocalSlot" true) (mem "WasmRepr" true) (mem "physicalType" false) (mem "slotIndex" false))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "exprHasFallthrough" false))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_core_shapes") ((mem "exprHasFallthrough" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "EnvRef" true) (mem "envLookup" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "flattenApp" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "bindName" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Pat" true) (mem "Route" true))))
@@ -492,7 +492,7 @@ notIn xs =
 (DTypeSig false "rawSlotKeyW" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "rawSlotKeyW" ((PVar "ord") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ord"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DTypeSig true "localTargetW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "localTargetW" ((PVar "prog") (PVar "env") (PVar "name")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalBinder" (PVar "ord")) () (EMatch (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "rawSlotKeyW") (EVar "ord")) (EVar "name"))) (EFieldAccess (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "localSlots") "value")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "intToString") (EApp (EVar "slotIndex") (EVar "slot")))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing numeric local for binder ")) (EVar "ord")))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing scoped binder for local ")) (EVar "name"))))) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalSynthetic" (PVar "i")) () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))) (arm PWild () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "gname") (EVar "name")))))))
+(DFunDef false "localTargetW" ((PVar "prog") (PVar "env") (PVar "name")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EMatch (EApp (EApp (EVar "envLookup") (EVar "name")) (EVar "env")) (arm (PCon "LocalBinder" (PVar "ord")) () (EMatch (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "rawSlotKeyW") (EVar "ord")) (EVar "name"))) (EFieldAccess (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "localSlots") "value")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "intToString") (EApp (EVar "slotIndex") (EVar "slot")))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing numeric local for binder ")) (EVar "ord")))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing scoped binder for local ")) (EVar "name"))))) (EMatch (EApp (EApp (EVar "envLookup") (EVar "name")) (EVar "env")) (arm (PCon "LocalSynthetic" (PVar "i")) () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))) (arm PWild () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "gname") (EVar "name")))))))
 (DTypeSig true "mintLocalW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyCon "Unit")))))
 (DFunDef false "mintLocalW" ((PVar "prog") (PVar "name") (PVar "bid")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "progFnCtx") (EVar "prog"))) (DoLet false false (PVar "key") (EApp (EApp (EVar "rawSlotKeyW") (EApp (EVar "intToString") (EApp (EVar "binderOrdinal") (EVar "bid")))) (EVar "name"))) (DoLet false false (PVar "index") (EFieldAccess (EFieldAccess (EVar "ctx") "nextLocal") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "nextLocal")) (EBinOp "+" (EVar "index") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "localSlots")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EApp (EApp (EVar "LocalSlot") (EVar "index")) (EVar "WInt63"))) (EFieldAccess (EFieldAccess (EVar "ctx") "localSlots") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "localTypes")) (EBinOp "::" (EVar "WInt63") (EFieldAccess (EFieldAccess (EVar "ctx") "localTypes") "value"))))) (ELit LUnit)))
 (DTypeSig true "installRawParamsW" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Unit")))))
@@ -637,8 +637,8 @@ notIn xs =
 (DUse false (UseGroup ("frontend" "route") ((mem "routeCount" false) (mem "sharedRoutes" false))))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
 (DUse false (UseGroup ("backend" "wasm_repr") ((mem "LocalSlot" true) (mem "WasmRepr" true) (mem "physicalType" false) (mem "slotIndex" false))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "exprHasFallthrough" false))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_core_shapes") ((mem "exprHasFallthrough" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "EnvRef" true) (mem "envLookup" false))))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "flattenApp" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "armChildren" false) (mem "bindName" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Pat" true) (mem "Route" true))))
@@ -659,7 +659,7 @@ notIn xs =
 (DTypeSig false "rawSlotKeyW" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "rawSlotKeyW" ((PVar "ord") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ord"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DTypeSig true "localTargetW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "localTargetW" ((PVar "prog") (PVar "env") (PVar "name")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalBinder" (PVar "ord")) () (EMatch (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "rawSlotKeyW") (EVar "ord")) (EVar "name"))) (EFieldAccess (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "localSlots") "value")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "intToString") (EApp (EVar "slotIndex") (EVar "slot")))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing numeric local for binder ")) (EVar "ord")))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing scoped binder for local ")) (EVar "name"))))) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "name")) (EVar "env")) (arm (PCon "WD.LocalSynthetic" (PVar "i")) () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))) (arm PWild () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "gname") (EVar "name")))))))
+(DFunDef false "localTargetW" ((PVar "prog") (PVar "env") (PVar "name")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EMatch (EApp (EApp (EVar "envLookup") (EVar "name")) (EVar "env")) (arm (PCon "LocalBinder" (PVar "ord")) () (EMatch (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "rawSlotKeyW") (EVar "ord")) (EVar "name"))) (EFieldAccess (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "localSlots") "value")) (arm (PCon "Some" (PVar "slot")) () (EApp (EVar "intToString") (EApp (EVar "slotIndex") (EVar "slot")))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing numeric local for binder ")) (EVar "ord")))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "wasm: missing scoped binder for local ")) (EVar "name"))))) (EMatch (EApp (EApp (EVar "envLookup") (EVar "name")) (EVar "env")) (arm (PCon "LocalSynthetic" (PVar "i")) () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))) (arm PWild () (EBinOp "++" (ELit (LString "$")) (EApp (EVar "gname") (EVar "name")))))))
 (DTypeSig true "mintLocalW" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyCon "Unit")))))
 (DFunDef false "mintLocalW" ((PVar "prog") (PVar "name") (PVar "bid")) (EIf (EApp (EVar "rawProgramW") (EVar "prog")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "progFnCtx") (EVar "prog"))) (DoLet false false (PVar "key") (EApp (EApp (EVar "rawSlotKeyW") (EApp (EVar "intToString") (EApp (EVar "binderOrdinal") (EVar "bid")))) (EVar "name"))) (DoLet false false (PVar "index") (EFieldAccess (EFieldAccess (EVar "ctx") "nextLocal") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "nextLocal")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "localSlots")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EApp (EApp (EVar "LocalSlot") (EMethodRef "index")) (EVar "WInt63"))) (EFieldAccess (EFieldAccess (EVar "ctx") "localSlots") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "localTypes")) (EBinOp "::" (EVar "WInt63") (EFieldAccess (EFieldAccess (EVar "ctx") "localTypes") "value"))))) (ELit LUnit)))
 (DTypeSig true "installRawParamsW" (TyFun (TyCon "Prog") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Unit")))))

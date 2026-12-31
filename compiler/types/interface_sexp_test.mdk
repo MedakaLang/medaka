@@ -3,7 +3,14 @@
 -- every field of the prelude's interface value, survives encode, render, parse
 -- and decode with its text, its rendering and its ids intact; malformed text
 -- is refused with its path.
-import types.tc_types.{StepKeys(..)}
+import types.tc_slots.{
+  PredicateSlot(..), PredicateSlotArgs(..), MethodPredicateSlot(..),
+  CDeclaredPrefix(..)
+}
+import types.tc_decl_envs.{
+  Kind(..), PublishedInvocationView(..), RecordInfo(..), BuiltinClasses(..)
+}
+import types.tc_drive.{StepKeys(..), DriveInputs}
 import test.{
   expectErr, Expectation, expectEqual, expectNone, expectEach, expectAll,
   expectAtLeast, expectTextContainsAll, labelFail, fail
@@ -64,11 +71,6 @@ import types.repr.{
 import types.effect_rows.{EffRow(..), Effvar(..), Atom, atomBuiltin, EffLabel}
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
-import types.tc_types.{
-  DriveInputs, Kind(..), PublishedInvocationView(..), RecordInfo(..),
-  PredicateSlot(..), PredicateSlotArgs(..), MethodPredicateSlot(..),
-  CDeclaredPrefix(..), BuiltinClasses(..)
-}
 import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   checkModulesChainReportFor, checkModulesEntryFullReportK, defaultDriveInputs,

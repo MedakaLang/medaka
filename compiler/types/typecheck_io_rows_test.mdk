@@ -1,0 +1,328 @@
+-- Effect leaks of a whole check, and the labels a written `IO` stands for under each target
+-- profile.
+
+import types.tc_drive.{StepKeys(..), DriveInputs(..)}
+import types.typecheck_test_support_test.{diagRows}
+import test.{expectEach, expectEqual}
+import frontend.desugar.{desugar}
+import frontend.parser.{parseLocated}
+import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
+import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
+import types.target_profile.{selectProfile}
+import support.util.{joinNl}
+
+-- The label set of `wasmgc/node` excludes `Exec`, so there an `<IO>` bound does
+-- not cover `runIt`; with no profile, and on `llvm/native-posix`, it does.
+
+ioJoinPrelude : String
+ioJoinPrelude =
+  """
+  export effect Audit
+  export extern runIt : String -> <Exec> Unit
+  export extern say : String -> <Stdout> Unit
+  export extern emitAudit : Unit -> <Audit> Unit
+  export extern touchAll : Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Unit
+  """
+
+-- The drive inputs under the profile `name` names, selected the way
+-- `check --target` selects it.
+inputsUnder : Option String -> DriveInputs
+inputsUnder name = match selectProfile name None
+  Ok p => driveInputsFor p False []
+  Err m => panic m
+
+ioJoinCheck : Option String ->
+  List (String, String) ->
+  List (String, Int, String, String)
+ioJoinCheck name sources =
+  diagRows
+    (checkModulesDiagsChain
+      (inputsUnder name)
+      ""
+      (Recording [])
+      (resolveGraph
+        (openWalk [] (desugar (parseLocated ioJoinPrelude)))
+        (map (s => (fst s, desugar (parseLocated (snd s)))) sources)))
+
+-- A runner polymorphic in its row performs whatever its argument does, as
+-- `async.run` does: the leak is told at the call whose argument fixed
+-- the row, not at the body's last line.
+test "a leak through a row variable is told at the call that performed it" =
+  let source = joinNl [
+    "run : (Unit -> <e> a) -> <e> a",
+    "run k = k ()",
+    "",
+    "shout : Int -> Int",
+    "shout n =",
+    "  let d = run (_ => say \"x\")",
+    "  n + 1",
+    "",
+  ]
+  expectEqual
+    [
+      (
+        "entry",
+        6,
+        "T-EFFECT-LEAK",
+        "performs <Stdout> where only <> is allowed",
+      ),
+    ]
+    (ioJoinCheck None [("entry", source)])
+
+test "the same mismatch with a help line at two calls is two diagnostics" =
+  let source = joinNl [
+    "f : List Int -> Int",
+    "f xs = 1",
+    "",
+    "a = f [|1, 2|]",
+    "b = f [|3, 4|]",
+    "",
+  ]
+  expectEqual
+    [4, 5]
+    (map ((_, line, _, _) => line) (ioJoinCheck None [("entry", source)]))
+
+-- The labels a written `IO` stands for on `wasmgc/node`, as a message lists
+-- them, and the clause that says so.
+nodeJoin : String
+nodeJoin =
+  "<Clock, Env, FileLink, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>"
+
+nodeJoinClause : String
+nodeJoinClause = "; `IO` on `wasmgc/node` is \{nodeJoin}"
+
+test "an <IO> entry performing only granted labels is admitted on wasm" =
+  let source = """
+    main : <IO> Unit
+    main = say "hi"
+    """
+  expectEach [
+    ("none", expectEqual [] (ioJoinCheck None [("entry", source)])),
+    ("wasm", expectEqual [] (ioJoinCheck (Some "wasm") [("entry", source)])),
+  ]
+
+test "an <IO> function running a command is refused on wasm at the call" =
+  let source =
+    """
+    listDir : Unit -> <IO> Unit
+    listDir _ = runIt "ls"
+
+    main : <IO> Unit
+    main = listDir ()
+    """
+  expectEach [
+    ("none", expectEqual [] (ioJoinCheck None [("entry", source)])),
+    (
+      "native",
+      expectEqual [] (ioJoinCheck (Some "native") [("entry", source)]),
+    ),
+    (
+      "wasm",
+      expectEqual
+        [
+          (
+            "entry",
+            2,
+            "T-EFFECT-LEAK",
+            "performs <Exec> where only \{nodeJoin} is allowed\{nodeJoinClause}",
+          ),
+        ]
+        (ioJoinCheck (Some "wasm") [("entry", source)]),
+    ),
+  ]
+
+test "an unused <IO> library function running a command is refused on wasm" =
+  let lib =
+    """
+    export
+    double : Int -> Int
+    double x = x * 2
+
+    export
+    listDir : Unit -> <IO> Unit
+    listDir _ = runIt "ls"
+    """
+  let entry = """
+    import lib.{double}
+
+    main : <Stdout> Unit
+    main = say "hi"
+    """
+  let sources = [("lib", lib), ("entry", entry)]
+  expectEach [
+    ("none", expectEqual [] (ioJoinCheck None sources)),
+    (
+      "wasm",
+      expectEqual
+        [
+          (
+            "lib",
+            7,
+            "T-EFFECT-LEAK",
+            "performs <Exec> where only \{nodeJoin} is allowed\{nodeJoinClause}",
+          ),
+        ]
+        (ioJoinCheck (Some "wasm") sources),
+    ),
+  ]
+
+test "a leak past an <IO> bound names what IO joins on a narrowed target only" =
+  let source = """
+    audit : Unit -> <IO> Unit
+    audit _ = emitAudit ()
+    """
+  let bare = "performs <Audit> where only <IO> is allowed"
+  expectEach [
+    (
+      "none",
+      expectEqual
+        [("entry", 2, "T-EFFECT-LEAK", bare)]
+        (ioJoinCheck None [("entry", source)]),
+    ),
+    (
+      "native",
+      expectEqual
+        [("entry", 2, "T-EFFECT-LEAK", bare)]
+        (ioJoinCheck (Some "native") [("entry", source)]),
+    ),
+    (
+      "edge",
+      expectEqual
+        [
+          (
+            "entry",
+            2,
+            "T-EFFECT-LEAK",
+            "performs <Audit> where only <Clock, Net, Rand, Stderr, Stdout> is allowed; `IO` on `wasmgc/edge` is <Clock, Net, Rand, Stderr, Stdout>",
+          ),
+        ]
+        (ioJoinCheck (Some "wasmgc/edge") [("entry", source)]),
+    ),
+  ]
+
+-- A nested let group inside an SCC must not close the enclosing group's
+-- pending escape findings: each offending top-level binding is reported once.
+nestedFlushSource : String -> String
+nestedFlushSource helper =
+  """
+a : Int -> Int
+a x =
+  let _ = say "a"
+  b x
+
+b : Int -> Int
+b x = go x
+  where
+"""
+    ++ helper
+    ++ """
+
+c : Int -> Int
+c x =
+  let _ = say "c"
+  a x
+"""
+
+nestedFlushLeaks : String -> List (Int, String)
+nestedFlushLeaks helper =
+  map
+    ((_, line, code, _) => (line, code))
+    (ioJoinCheck None [("entry", nestedFlushSource helper)])
+
+test "a nested let group does not flush the enclosing group's findings early, so a leaking SCC member is reported once" =
+  expectEqual
+    [(3, "T-EFFECT-LEAK"), (13, "T-EFFECT-LEAK")]
+    (nestedFlushLeaks "    go y = c y\n")
+
+test "a nested let group that itself leaks is reported once, beside the enclosing group's findings" =
+  expectEqual
+    [(3, "T-EFFECT-LEAK"), (10, "T-EFFECT-LEAK"), (15, "T-EFFECT-LEAK")]
+    (nestedFlushLeaks "    go y =\n      let _ = say \"go\"\n      c y\n")
+
+-- An extern's row names its labels, so it is the same on `wasmgc/wasi-p2`,
+-- where a written `IO` stands for no label at all.
+test "an extern of every host label in a pure function is refused on every profile" =
+  let source = """
+    measure : Unit -> Unit
+    measure _ = touchAll ()
+    """
+  let bare = "performs <IO> where only <> is allowed"
+  let listed =
+    "performs <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> where only <> is allowed"
+  let refusedWith = msg => [("entry", 2, "T-EFFECT-LEAK", msg)]
+  expectEach [
+    (
+      "none",
+      expectEqual (refusedWith bare) (ioJoinCheck None [("entry", source)]),
+    ),
+    (
+      "native",
+      expectEqual
+        (refusedWith bare)
+        (ioJoinCheck (Some "native") [("entry", source)]),
+    ),
+    (
+      "wasm",
+      expectEqual
+        (refusedWith (listed ++ nodeJoinClause))
+        (ioJoinCheck (Some "wasm") [("entry", source)]),
+    ),
+    (
+      "wasi-p2",
+      expectEqual
+        (refusedWith (listed ++ "; `IO` on `wasmgc/wasi-p2` is <>"))
+        (ioJoinCheck (Some "wasmgc/wasi-p2") [("entry", source)]),
+    ),
+  ]
+
+-- The keyed drive serves `lib` from its interface, so `lib`'s result under one
+-- profile must not be served under another.
+ioJoinKeyedCheck : Option String -> List (String, Int, String, String)
+ioJoinKeyedCheck name =
+  let lib = """
+    export
+    listDir : Unit -> <IO> Unit
+    listDir _ = runIt "ls"
+    """
+  let entry = """
+    import lib.{listDir}
+
+    main : <IO> Unit
+    main = say "hi"
+    """
+  diagRows
+    (checkModulesDiagsChain
+      (inputsUnder name)
+      "io-join-profile-key"
+      (Recording [Some "lib-v1", None])
+      (resolveGraph
+        (keyedWalk [] (desugar (parseLocated ioJoinPrelude)) (
+          4032,
+          4033,
+        ))
+        [
+          ("lib", desugar (parseLocated lib)),
+          ("entry", desugar (parseLocated entry)),
+        ]))
+
+test "the memoized drive gives each profile its own result in one process" =
+  let first = ioJoinKeyedCheck None
+  let onWasm = ioJoinKeyedCheck (Some "wasm")
+  let again = ioJoinKeyedCheck None
+  expectEach [
+    ("none first", expectEqual [] first),
+    (
+      "wasm after none",
+      expectEqual
+        [
+          (
+            "lib",
+            3,
+            "T-EFFECT-LEAK",
+            "performs <Exec> where only \{nodeJoin} is allowed\{nodeJoinClause}",
+          ),
+        ]
+        onWasm,
+    ),
+    ("none after wasm", expectEqual [] again),
+  ]

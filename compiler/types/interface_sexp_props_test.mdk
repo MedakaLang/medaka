@@ -1,6 +1,7 @@
+import types.tc_types.{GraphCtx(..)}
+import types.tc_decl_envs.{InvocationView(..)}
+import types.tc_drive.{StepKeys(..)}
 import types.invocation_basis.{readInvocationView}
-import types.tc_types.{StepKeys(..)}
-import types.tc_types.{InvocationView(..)}
 -- Property rows for the interface file codec: a truncated file is refused
 -- rather than half-read, no flipped byte decodes to a different file (the
 -- header digest sees the ones the source hashes cannot), a header under another
@@ -38,7 +39,6 @@ import types.effect_rows.{EffRow(..)}
 import types.publish.{
   PubScheme(..), LiveCell(..), VarKind(..), liveCells, freezeRows
 }
-import types.tc_types.{GraphCtx(..)}
 import frontend.resolve.{keyedWalk, resolveGraph}
 import types.typecheck.{checkModulesChainReportFor, defaultDriveInputs}
 

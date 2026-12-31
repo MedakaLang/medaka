@@ -1,5 +1,5 @@
 # META
-source_lines=1846
+source_lines=1849
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -106,6 +106,14 @@ stages=DESUGAR,MARK
 -- digest that differs from the nodes present, a missing, truncated or extra
 -- node, a section count that differs from the nodes present, or any component
 -- refusal is an `Err`, never a partial record.
+import types.tc_slots.{
+  PredicateSlot(..), PredicateSlotArgs(..), MethodPredicateSlot(..),
+  CDeclaredPrefix(..)
+}
+import types.tc_decl_envs.{
+  RecordInfo(..), BuiltinClasses(..), PublishedInvocationView(..), Kind(..),
+  Polarity(..)
+}
 import list.{isSortedBy, mapAccum, reverse, sortOn}
 import string as S
 import map as IdMap
@@ -131,11 +139,6 @@ import types.repr.{
   Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..), IfaceRef(..)
 }
 import types.stored_reads.{StoredRow(..)}
-import types.tc_types.{
-  RecordInfo(..), PredicateSlot(..), PredicateSlotArgs(..),
-  MethodPredicateSlot(..), CDeclaredPrefix(..), BuiltinClasses(..),
-  PublishedInvocationView(..), Kind(..), Polarity(..)
-}
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), EffLabel(..)}
 import types.effect_authority.{
   AuthBinder(..), Authority(..), Authvar(..), scopeLevel
@@ -1850,6 +1853,8 @@ decodeParsed _ _ top =
   mapErr Malformed (refuse "file" top "expected a header node")
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "RecordInfo" true) (mem "BuiltinClasses" true) (mem "PublishedInvocationView" true) (mem "Kind" true) (mem "Polarity" true))))
 (DUse false (UseGroup ("list") ((mem "isSortedBy" false) (mem "mapAccum" false) (mem "reverse" false) (mem "sortOn" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -1863,7 +1868,6 @@ decodeParsed _ _ top =
 (DUse false (UseGroup ("types" "registry") ((mem "SpellingPop" false) (mem "spRows" false) (mem "spFloor" false) (mem "spCollided" false) (mem "spFromProjections" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "stored_reads") ((mem "StoredRow" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "RecordInfo" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" true) (mem "BuiltinClasses" true) (mem "PublishedInvocationView" true) (mem "Kind" true) (mem "Polarity" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "EffLabel" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "scopeLevel" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -2488,6 +2492,8 @@ decodeParsed _ _ top =
 (DFunDef false "decodeParsed" (PWild PWild (PVar "top")) (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EApp (EVar "refuse") (ELit (LString "file"))) (EVar "top")) (ELit (LString "expected a header node")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "RecordInfo" true) (mem "BuiltinClasses" true) (mem "PublishedInvocationView" true) (mem "Kind" true) (mem "Polarity" true))))
 (DUse false (UseGroup ("list") ((mem "isSortedBy" false) (mem "mapAccum" false) (mem "reverse" false) (mem "sortOn" false))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -2501,7 +2507,6 @@ decodeParsed _ _ top =
 (DUse false (UseGroup ("types" "registry") ((mem "SpellingPop" false) (mem "spRows" false) (mem "spFloor" false) (mem "spCollided" false) (mem "spFromProjections" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "Scheme" true) (mem "AuthResidual" true) (mem "VecObl" true) (mem "IfaceRef" true))))
 (DUse false (UseGroup ("types" "stored_reads") ((mem "StoredRow" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "RecordInfo" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" true) (mem "BuiltinClasses" true) (mem "PublishedInvocationView" true) (mem "Kind" true) (mem "Polarity" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "Atom" true) (mem "EffLabel" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "AuthBinder" true) (mem "Authority" true) (mem "Authvar" true) (mem "scopeLevel" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))

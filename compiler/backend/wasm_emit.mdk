@@ -9,10 +9,11 @@
 
 import backend.package_identity.{IdentityPlan(..)}
 import backend.wasm_repr.{valueLines, valueRepr}
-import backend.wasm_demand.{
-  ctorFloatFieldIndex, envEmpty, hasWasmHelper, isValBind
-}
-import backend.wasm_demand as WD
+import backend.wasm_demand.{censusWasmDemand}
+import backend.wasm_demand_plan.{hasWasmHelper}
+import backend.wasm_core_shapes.{isValBind}
+import backend.wasm_scope.{envEmpty}
+import backend.wasm_static_types.{ctorFloatFieldIndex}
 import backend.wasm_closures as WC
 import backend.global_plan.{ModuleInit(..), initialisedModules}
 import ir.core_walk.{bindName}
@@ -205,10 +206,9 @@ emitProgramGaps input plan (cp@(CProgram groups _ _ _ _ _)) =
   let emit = { withPlan plan emit | closureChecked = False }
   refuseUnprovidedExternsW emit input plan cp
   seedPhysicalW emit (physicalPlanW plan)
-  let emit =
-    { emit | physical = Some (WD.censusWasmDemand (physicalPlanW plan)) }
+  let emit = { emit | physical = Some (censusWasmDemand (physicalPlanW plan)) }
   let prog = makeProg emit plan cp
-  seedSymbolsW prog (WD.censusWasmDemand (physicalPlanW plan)) []
+  seedSymbolsW prog (censusWasmDemand (physicalPlanW plan)) []
   let fragments = Ref []
   emitFnsGapsW prog fragments (userFnBinds groups)
   emitImplsGapsW prog fragments (progImplGroups prog)

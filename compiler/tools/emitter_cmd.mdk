@@ -11,6 +11,7 @@
 -- functions never share a symbol.  Elaboration's own tables are keyed by the
 -- author's spellings.
 
+import types.tc_drive.{DriveOutputs}
 import support.symbol_encoding.{encodePair}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.extern_source.{externSourceHeadRows}
@@ -18,7 +19,6 @@ import frontend.ast.{externDecls}
 import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{Decl(..), SiblingPair(..)}
-import types.tc_types.{DriveOutputs}
 import ir.core_ir.{CProgram(..), CBind(..), ImplPin}
 import ir.core_pass.{PassConfig}
 import ir.instance_symbols.{ifaceImplHeadTable}

@@ -16,6 +16,7 @@ stages=DESUGAR,MARK
 -- tree as an annotation of the name, so a parameter whose name is annotated anywhere is
 -- not one either.
 
+import types.tc_error_causes.{localBinding}
 import frontend.ast.{
   Decl, Expr(..), Loc(..), NameRef(..), Pat(..), stripLocE, writtenLoc
 }
@@ -25,7 +26,6 @@ import string.{contains, split, stripPrefix}
 import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import types.publish.{TcDiag(..)}
-import types.tc_error_causes.{localBinding}
 
 -- The errors [diags] of the module [decls], each refusal at a bound that is at a use of
 -- a lambda parameter with no written type saying so in its help.
@@ -146,6 +146,7 @@ spanKey (Loc _ line col endLine endCol) =
   "\{intToString line}:\{intToString col}:\{intToString endLine}:\{intToString endCol}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_error_causes") ((mem "localBinding" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" true) (mem "Loc" true) (mem "NameRef" true) (mem "Pat" true) (mem "stripLocE" false) (mem "writtenLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false) (mem "declBodies" false) (mem "DeclBody" true))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
@@ -153,7 +154,6 @@ spanKey (Loc _ line col endLine endCol) =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("types" "tc_error_causes") ((mem "localBinding" false))))
 (DTypeSig true "lambdaParamHelps" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DFunDef false "lambdaParamHelps" ((PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EVar "any") (EVar "refusesAtBound")) (EVar "diags")) (EBlock (DoLet false false (PVar "uses") (EApp (EVar "parameterUses") (EVar "decls"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "helpAt") (EVar "uses"))) (EVar "diags")))) (EVar "diags")))
 (DTypeSig false "refusesAtBound" (TyFun (TyCon "TcDiag") (TyCon "Bool")))
@@ -189,6 +189,7 @@ spanKey (Loc _ line col endLine endCol) =
 (DFunDef false "spanKey" ((PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "col")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "endLine")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "endCol")))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_error_causes") ((mem "localBinding" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" true) (mem "Loc" true) (mem "NameRef" true) (mem "Pat" true) (mem "stripLocE" false) (mem "writtenLoc" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false) (mem "declBodies" false) (mem "DeclBody" true))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
@@ -196,7 +197,6 @@ spanKey (Loc _ line col endLine endCol) =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("types" "tc_error_causes") ((mem "localBinding" false))))
 (DTypeSig true "lambdaParamHelps" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag")))))
 (DFunDef false "lambdaParamHelps" ((PVar "decls") (PVar "diags")) (EIf (EApp (EApp (EDictApp "any") (EVar "refusesAtBound")) (EVar "diags")) (EBlock (DoLet false false (PVar "uses") (EApp (EVar "parameterUses") (EVar "decls"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "helpAt") (EVar "uses"))) (EVar "diags")))) (EVar "diags")))
 (DTypeSig false "refusesAtBound" (TyFun (TyCon "TcDiag") (TyCon "Bool")))

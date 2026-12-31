@@ -1,0 +1,13 @@
+captureScope : ModuleCtx -> Unit -> ScopeId
+closeScope : ModuleCtx -> Unit -> Unit
+deferEffectRelation : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
+effectSiteKey : String -> String -> String
+obligationSiteHere : ModuleCtx -> Bool -> ObligationSite
+openScope : ModuleCtx -> ScopeId -> Unit
+performEffect : ModuleCtx -> Ref (List EffRow) -> EffRow -> Unit
+recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit
+recordAtomSites : ModuleCtx -> EffRow -> Unit
+recordEffectSites : ModuleCtx -> EffRow -> Unit
+recordFileValueFlow : ModuleCtx -> Option Loc -> Mono -> Mono -> Unit
+recordObl : ModuleCtx -> Predicate -> Int -> Provenance -> Option Loc -> Unit
+recordOblAt : ModuleCtx -> Predicate -> Int -> Provenance -> Option Loc -> ScopeId -> Unit

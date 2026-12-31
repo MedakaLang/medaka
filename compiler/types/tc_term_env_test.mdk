@@ -1,0 +1,120 @@
+-- Tests of `types.tc_term_env`: extension of the term environment, lookup in it, shadowing.
+
+import types.tc_term_env.{
+  addCtor, extendLocalVar, extendTermBindings, extendVar, extendVars,
+  lookupCtor, lookupLocalFlag, lookupStandaloneValue, lookupVar,
+  hasImportDefiner
+}
+import types.tc_types.{TcEnv}
+import types.tc_state.{blankModuleCtx, probeGraphCtx}
+import types.tc_mono.{monoScheme, tconBuiltin}
+import types.tc_test_support_test.{noCtorOrigin, envFor}
+import test.{
+  expectAll,
+  expectEqual,
+  expectFalse,
+  expectTrue,
+}
+import frontend.ast.{TyConOrigin(..)}
+import types.repr.{Scheme, ppScheme}
+import support.ordmap.{omEmpty, omInsert}
+
+intScheme : Scheme
+intScheme = monoScheme (tconBuiltin "Int")
+
+boolScheme : Scheme
+boolScheme = monoScheme (tconBuiltin "Bool")
+
+freshEnv : Unit -> TcEnv
+freshEnv _ = envFor (blankModuleCtx (probeGraphCtx ()) "probe")
+
+schemeText : Option Scheme -> String
+schemeText None = "<none>"
+schemeText (Some s) = ppScheme s
+
+test "extendVar then lookupVar finds the scheme, and a second extension shadows it" =
+  let once = extendVar (freshEnv ()) "x" intScheme
+  let twice = extendVar once "x" boolScheme
+  expectAll [
+    expectEqual "Int" (schemeText (lookupVar once "x")),
+    expectEqual "Bool" (schemeText (lookupVar twice "x")),
+    expectEqual "<none>" (schemeText (lookupVar once "y")),
+  ]
+
+test "extendVars binds each name and the later pair of a repeated name wins" =
+  let env = extendVars (freshEnv ()) [
+    ("a", intScheme),
+    ("b", boolScheme),
+    ("a", boolScheme),
+  ]
+  expectAll [
+    expectEqual "Bool" (schemeText (lookupVar env "a")),
+    expectEqual "Bool" (schemeText (lookupVar env "b")),
+  ]
+
+standaloneScheme : TcEnv -> String -> Option Scheme
+standaloneScheme env name =
+  map (v => v.vsScheme) (lookupStandaloneValue env name)
+
+test "a plain extension is not a standalone binding, and a term binding is" =
+  let plain = extendVar (freshEnv ()) "f" intScheme
+  let term = extendTermBindings (freshEnv ()) [("f", intScheme)]
+  expectAll [
+    expectEqual "<none>" (schemeText (standaloneScheme plain "f")),
+    expectEqual "Int" (schemeText (standaloneScheme term "f")),
+    expectEqual "Int" (schemeText (lookupVar term "f")),
+  ]
+
+test "a later plain binder replaces a standalone entry whole" =
+  let term = extendTermBindings (freshEnv ()) [("f", intScheme)]
+  let shadowed = extendVar term "f" boolScheme
+  expectAll [
+    expectEqual "<none>" (schemeText (standaloneScheme shadowed "f")),
+    expectEqual "Bool" (schemeText (lookupVar shadowed "f")),
+    expectEqual "Int" (schemeText (standaloneScheme term "f")),
+  ]
+
+test "a local binder is flagged local, replaces the outer scheme, and leaves the outer env alone" =
+  let outer = extendVar (freshEnv ()) "n" intScheme
+  let inner = extendLocalVar outer "n" boolScheme
+  expectAll [
+    expectFalse (lookupLocalFlag outer "n"),
+    expectTrue (lookupLocalFlag inner "n"),
+    expectEqual "Bool" (schemeText (lookupVar inner "n")),
+    expectEqual "Int" (schemeText (lookupVar outer "n")),
+  ]
+
+test "a constructor is found by lookupVar and lookupCtor, and a variable of its name hides it from lookupVar only" =
+  let withCtor = addCtor (freshEnv ()) noCtorOrigin "T" "Mk" intScheme
+  let hidden = extendVar withCtor "Mk" boolScheme
+  expectAll [
+    expectEqual "Int" (schemeText (lookupVar withCtor "Mk")),
+    expectEqual "Int" (schemeText (lookupCtor withCtor noCtorOrigin "Mk")),
+    expectEqual "Bool" (schemeText (lookupVar hidden "Mk")),
+    expectEqual "Int" (schemeText (lookupCtor hidden noCtorOrigin "Mk")),
+    expectEqual "<none>" (schemeText (lookupCtor withCtor noCtorOrigin "Nope")),
+  ]
+
+-- Two modules declare `Mk`; the one registered last is not the answer for the other,
+-- and a stamp naming neither finds nothing rather than either.
+test "a stamped constructor reads its own module's scheme, whichever was registered last" =
+  let ma = OriginModule "ma"
+  let mb = OriginModule "mb"
+  let env =
+    addCtor (addCtor (freshEnv ()) ma "T" "Mk" intScheme) mb "U" "Mk" boolScheme
+  expectAll [
+    expectEqual "Int" (schemeText (lookupCtor env ma "Mk")),
+    expectEqual "Bool" (schemeText (lookupCtor env mb "Mk")),
+    expectEqual "<none>" (schemeText (lookupCtor env (OriginModule "mc") "Mk")),
+    expectEqual "Bool" (schemeText (lookupCtor env noCtorOrigin "Mk")),
+  ]
+
+test "a name is an import definer once the module records the module it comes from" =
+  let m = blankModuleCtx (probeGraphCtx ()) "probe"
+  let before = hasImportDefiner m "size"
+  m.mcCells.currentImportDefinersRef := omInsert "size" "lib" omEmpty
+  expectAll [
+    expectFalse before,
+    expectTrue (hasImportDefiner m "size"),
+    expectFalse (hasImportDefiner m "walk"),
+  ]

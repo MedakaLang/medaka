@@ -1,0 +1,43 @@
+atomHolding : EffLabel -> List Authority -> Option Atom
+atomsEscape : GraphCtx -> List Atom -> List Atom -> List Atom
+bindEach : ModuleCtx -> List (Ref Effvar) -> EffRow -> Unit
+bindRow : ModuleCtx -> Ref Effvar -> EffRow -> Unit
+closedRowEqCheck : DynCtx -> List Atom -> List Atom -> Unit
+contraRowCheck : ModuleCtx -> List Atom -> List Atom -> List Atom -> Unit
+effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
+effectLeakIn : ModuleCtx -> String -> List Atom -> List Atom -> Unit
+effectLeakMsg : ModuleCtx -> List Atom -> List Atom -> String
+equateHead : DynCtx -> List Mono -> List Mono -> Unit
+equateIndices : DynCtx -> Mono -> Mono -> Unit
+equateRows : DynCtx -> EffRow -> EffRow -> Unit
+fixesHeadRow : DynCtx -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Bool
+fixesRowOf : DynCtx -> PinWatch -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Bool
+headRowName : PinWatch -> Ref Effvar -> Option String
+indexAtomsCovered : ModuleCtx -> List Atom -> List Atom -> List Atom
+indexOpenClosed : ModuleCtx -> List Atom -> Ref Effvar -> List Atom -> Unit
+indexRowEqCheck : ModuleCtx -> List Atom -> List Atom -> List Atom -> List Atom -> Unit
+indexRowEquate : ModuleCtx -> List Atom -> List Atom -> Unit
+ioJoinClause : GraphCtx -> List Atom -> List Atom -> String
+ioJoinIsNarrowed : GraphCtx -> Bool
+joinMismatch : ModuleCtx -> Bool -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Unit
+joinSideCheck : ModuleCtx -> Bool -> List Atom -> List Atom -> List Atom -> Unit
+labelsMissing : List Atom -> List Atom -> List Atom
+leaveSharedAtomsOpen : ModuleCtx -> EffRow -> EffRow -> (EffRow, EffRow)
+reachedAuthority : ModuleCtx -> Ref Authvar -> Authority
+rowHasRigid : ModuleCtx -> EffRow -> Bool
+rowInto : DynCtx -> Bool -> EffRow -> EffRow -> Unit
+rowRest : ModuleCtx -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> RowRest
+rowTailIsJoin : EffRow -> Bool
+sharedAtomRest : ModuleCtx -> List Atom -> Atom -> Option (Option Atom)
+sharedAtomRests : ModuleCtx -> List Atom -> List Atom -> List (Option Atom)
+splitTail : ModuleCtx -> Ref Effvar -> List Atom -> EffRow -> EffRow -> EffRow
+splitTails : ModuleCtx -> List (Ref Effvar) -> List Atom -> EffRow -> EffRow -> EffRow
+unifyIndexAtomAuthorities : ModuleCtx -> List Atom -> List Atom -> Unit
+unifyIndexRow : DynCtx -> EffRow -> EffRow -> Unit
+unifyIndexRowN : DynCtx -> EffRow -> EffRow -> Unit
+unifyIndexRowPlain : DynCtx -> EffRow -> EffRow -> Unit
+unifyIndexRowSolved : DynCtx -> EffRow -> EffRow -> Unit
+unifyJoinRows : DynCtx -> Bool -> EffRow -> EffRow -> Unit
+unifyRow : DynCtx -> EffRow -> EffRow -> Unit
+unifyRowN : DynCtx -> EffRow -> EffRow -> Unit
+unifyRowPlain : DynCtx -> EffRow -> EffRow -> Unit

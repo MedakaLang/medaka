@@ -1,0 +1,193 @@
+{- | Verdict rows of `diff_compiler_dict_semantics_test.mdk`: overlapping instances
+   (`docs/spec/DICT-SEMANTICS.md` §6.1). Duplicate heads, pairs with no most specific
+   member, goals held back because a more specific instance could still answer them, and
+   instances that repeat the prelude's. -}
+
+import dict_rows_test_support.{CodeAssert(..), Expect(..), Row(..)}
+
+export
+coherenceRows : List Row
+coherenceRows = [
+  Row {
+    entry = "s6-c1-duplicate-heads-rejected.mdk",
+    label =
+      "§6 C1 + §3: two α-equal heads are mutually ⊑, so there is no unique ⊑-minimum: ambiguous overlap, rejected. Duplicate heads never tie-break. They are ⊑-comparable, so this is a C1 violation and not the warned incomparable pair, and the goal-site reject never sees it, since equal heads cover each other (`entryCovers`)",
+    expect = Rejects [Present "T-CONFLICTING-IMPL"],
+  },
+  Row {
+    entry = "s6-c1-xmod-same-spelled-ifaces-accepted/main.mdk",
+    label =
+      "§6 C1 two same-spelled interfaces in unrelated modules are two classes, so coherence accepts (#1438). `amod` and `zmod` each declare their own `interface Same a`, with disjoint methods and no import edge, and each impls it at the head `Int`. 109 = 1*100 + (2+7) needs both impls, one per class. The absent `T-CONFLICTING-IMPL` is what reds when coherence keys an interface by its spelling. Keep the head shared: heads are compared by identity already, so two module-local heads would hide the interface half",
+    expect = PrintsWith "109\n" [Absent "T-CONFLICTING-IMPL"],
+  },
+  Row {
+    entry = "s6-c1-xmod-shared-iface-conflict-control/main.mdk",
+    label =
+      "§6 C1 control for the row above: the same modules with `Same` declared once, in `idef.mdk`, and imported by both, so the two `impl Same Int` name one class. A cross-module duplicate head cannot be written without an orphan, so the reject is T-ORPHAN-IMPL on both impls. Without this row, a coherence check that stopped looking across modules would pass",
+    expect = Rejects [Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "s6-1c-multimodule-overlap/main.mdk",
+    label =
+      "§6.1.2 \"acceptance is per-goal\" across modules, and the cross-module path of the coherence warning. Two ⊑-incomparable pairs: `C` with both impls in lib.mdk, seen by lib's own sweep and by the whole-graph one, and `D` split across lib.mdk and other.mdk, seen only by the latter. Both goals are `(Pair Int Bool)`, which matches only the `Pair Int a` head of each pair, so the program prints 1+10=11 while both declarations warn. Section 5 asserts that each message appears exactly once on run",
+    expect = PrintsWith "11\n" [Present "W-INCOMPARABLE-IMPLS"],
+  },
+  Row {
+    entry = "s6-1c-unrelated-warning-not-surfaced.mdk",
+    label =
+      "a program whose only warning is a `W-NONEXHAUSTIVE`, unrelated to coherence. `check` reports it here; section 5 asserts that single-file `run` and `build` do too (#2400)",
+    expect = PrintsWith "1\n" [
+      Present "W-NONEXHAUSTIVE",
+      Absent "W-INCOMPARABLE-IMPLS",
+    ],
+  },
+  Row {
+    entry = "s6-c1-hard-and-soft-in-one-file.mdk",
+    label =
+      "§6 C1 + §6.1.2 one file with both coherence classes, the soft pair reached first by the scan: `Tag Bool` twice (mutually ⊑, an error) and `Tag (Pair Int a)`/`Tag (Pair a Int)` (⊑-incomparable, a warning). The one row that needs both results of `cohScan`: a scan that stopped at the soft pair would accept the file, so the error itself is asserted. `T-AMBIGUOUS-INSTANCE` must be absent: `main`'s goal `Tag Bool` matches both duplicates, and equal heads cover each other at the goal site",
+    expect = Rejects [
+      Present "T-CONFLICTING-IMPL",
+      Present "W-INCOMPARABLE-IMPLS",
+      Absent "T-AMBIGUOUS-INSTANCE",
+    ],
+  },
+  Row {
+    entry = "s6-1c-per-goal-unique-min-accepted.mdk",
+    label =
+      "§6.1 choice-point 2, the separating case (#614, #311): `Pair Int Int` is ⊑ both `Pair Int a` and `Pair a Int` and is the unique ⊑-minimum at the goal, so §3 `inst` selects it and both engines print 3. No goal that matches the first two heads lacks a minimum, so the declaration-time warning has nothing to report; `s6-1c-gap-unposed-warned.mdk` is the program where it does",
+    expect = PrintsWith "3\n" [
+      Absent "W-INCOMPARABLE-IMPLS",
+      Absent "T-CONFLICTING-IMPL",
+    ],
+  },
+  Row {
+    entry = "s6-1c-gap-unposed-warned.mdk",
+    label =
+      "§6.1 choice-point 2: two ⊑-incomparable heads with no impl at their common instance, and no goal there. Acceptance is per-goal, so the program runs (`C (Pair Int Bool)` matches the first head alone: 1), and the gap is reported at the declaration as a warning",
+    expect = PrintsWith "1\n" [
+      Present "W-INCOMPARABLE-IMPLS",
+      Absent "T-CONFLICTING-IMPL",
+    ],
+  },
+  Row {
+    entry = "s6-1c-incomparable-no-minimum-control.mdk",
+    label =
+      "§6.1 choice-point 2, control for s6-1c-per-goal-unique-min-accepted (#614): the same program without the unique ⊑-minimum is ambiguous at the goal, T-AMBIGUOUS-INSTANCE, with the declaration-time warning beside it. The pair shows that acceptance is per goal; a compiler that stopped checking would accept both",
+    expect =
+      Rejects [Present "T-AMBIGUOUS-INSTANCE", Present "W-INCOMPARABLE-IMPLS"],
+  },
+  Row {
+    entry = "s6-c1-rigid-goal-no-minimum.mdk",
+    label =
+      "§6 C1 at a rigid-variable goal (#1155): a user `impl Index (List (List b)) k c` beside the prelude's `impl Index (List b) Int b`. At the closed but not ground goal `Index (List (List a)) Int (List a)` both match under §3 and neither ⊑ the other, so there is no ⊑-minimum. The declaration-time check sees one user impl and nothing to compare, so only the reject at the goal can report it",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-c1-rigid-goal-unique-min-control.mdk",
+    label =
+      "control 1/3 for s6-c1-rigid-goal-no-minimum: the user impl is strictly more specific (`Index (List (Cell b)) Int (Cell b)`, `Cell` local to the fixture), so min⊑(match) is {user} and §3 `inst` selects it, printing the second row's payload `2`, which only that impl produces. It rules out that the goal never reaches `inst`, that the user impl is not registered, and that the prelude always wins: each of those predicts `1`",
+    expect = Prints "2\n",
+  },
+  Row {
+    entry = "s6-c1-rigid-goal-no-user-impl-baseline.mdk",
+    label =
+      "control 2/3 for s6-c1-rigid-goal-no-minimum: the same program without the user impl. The matching set is {prelude}, its own ⊑-minimum, so the rigid goal resolves and prints `[1, 2]`: the sibling is refused for want of a minimum, not because a rigid goal cannot be resolved",
+    expect = Prints "[1, 2]\n",
+  },
+  Row {
+    entry = "s6-c1-rigid-goal-no-call-discriminator.mdk",
+    label =
+      "control 3/3 for s6-c1-rigid-goal-no-minimum: `main` never calls `firstRow`, so the only `Index` goal the program poses is the rigid one at the definition. A reject keyed to groundness would accept this file",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-1-3-commit-at-elaboration-site.mdk",
+    label =
+      "§6.1 choice-point 3: selection commits at the elaboration site. A rigid-variable goal inside a signed binding takes the general instance (11) and is not resolved again when the caller instantiates at Int, while the same ground predicate resolved directly gives 99. 11 is the right answer",
+    expect = Prints "11\n99\n",
+  },
+  Row {
+    entry = "match-goal-variable-stable-selection.mdk",
+    label =
+      "§6.1.3 R-STABLE at a repeated head variable: the more specific instance is chosen where the use makes the two types equal, not in the generic body",
+    expect = Prints "gen\nsameB\ngen\n",
+  },
+  Row {
+    entry = "r-stable-overlap-goal-quantified.mdk",
+    label =
+      "§6.1.3 R-STABLE (#1579): `nest`'s goal `Tag (Wrap a)` matches only the general `impl Tag (Wrap a) requires Show2 a`, but `impl Tag (Wrap Bool)` also unifies with it and is not more general, so the goal stays in the scheme as written (section 2 pins `nest : Tag (Wrap a) => a -> String`) and `nest True` selects the specific instance. Hand-derived: accepted, `specificW`",
+    expect = PrintsWith "specificW\n" [Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "r-stable-blanket-more-general-reduces.mdk",
+    label =
+      "§6.1.3 R-STABLE control: the only other head unifying with `Tag (Wrap a)` is the blanket `impl Tag a`, which is more general than the matching `impl Tag (Wrap a) requires Show2 a`, so the goal is still reduced to `Show2 a` (section 2 pins the scheme). Hand-derived: accepted, `genericWi`",
+    expect = Prints "genericWi\n",
+  },
+  Row {
+    entry = "r-stable-overlap-both-satisfiable.mdk",
+    label =
+      "§6.1.3 R-STABLE, the value half: with `impl Show2 Bool` present the early reduction also compiled, and `nest True` printed `genericWb` while the direct `tagOf (Wrap True)` printed `specificW`. The goal now stays in `nest`'s scheme, so the call through `nest` selects what the direct call selects. Hand-derived: specificW / genericWi / specificW",
+    expect = Prints "specificW\ngenericWi\nspecificW\n",
+  },
+  Row {
+    entry = "r-stable-overlap-local-binder.mdk",
+    label =
+      "§6.1.3 R-STABLE at a generalized local (§4.1): the `let`-bound `nest` keeps `Tag (Wrap a)` in its scheme exactly as the top-level one does. Hand-derived: accepted, specificW / genericWi",
+    expect = PrintsWith "specificW\ngenericWi\n" [Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "r-stable-overlap-outer-flexible.mdk",
+    label =
+      "§6.1.3 R-STABLE with an enclosing binder's open variable: at the local `nest`, `impl Tag (Pair Bool Int)` unifies with `Tag (Pair a y)` once `outer`'s `y` is free, so the goal stays in both schemes (section 2) and `outer (1 : Int)` selects what the direct call selects. Hand-derived: specific x3. A `y` held rigid at `nest` prints `genericb` for `outer`",
+    expect = Prints "specific\nspecific\nspecific\n",
+  },
+  Row {
+    entry = "r-stable-overlap-outer-flexible-multiparam.mdk",
+    label =
+      "§6.1.3 R-STABLE, the two-parameter twin: `Conv (Wrap a) y` at the local `nest` stays in the schemes, so each call through `outer` or `top` selects what the direct call selects. Hand-derived: specificW / specificW / genericWb / specificW / genericWb",
+    expect = Prints "specificW\nspecificW\ngenericWb\nspecificW\ngenericWb\n",
+  },
+  Row {
+    entry = "r-stable-own-goal-signed-caller.mdk",
+    label =
+      "§6.1.3 a signed caller of a binder that keeps its own goal `Tag (Wrap a)` (#1579's shape): `k2 : b -> String` reduces `Tag (Wrap b)` through the context-free general instance and needs no constraint. Hand-derived: gen then bool",
+    expect = Prints "gen\nbool\n",
+  },
+  Row {
+    entry = "s6-1-prelude-display-string-impl-rejected.mdk",
+    label =
+      "§6.1 a program `impl Display String` is α-equal to the prelude's, so the pair has no unique ⊑-minimum: a located reject on check, run and build, because a program impl cannot replace the prelude's",
+    expect = Rejects [Present "T-CONFLICTING-IMPL", Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "s6-1-prelude-mappable-list-impl-rejected.mdk",
+    label =
+      "§6.1 a program `impl Mappable List` is α-equal to the prelude's: reject on every verb, because a program impl cannot replace the prelude's",
+    expect = Rejects [Present "T-CONFLICTING-IMPL", Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "s6-1-prelude-semigroup-array-impl-rejected.mdk",
+    label =
+      "§6.1 a program `impl Semigroup (Array a)` is α-equal to the prelude's: reject on every verb, because a program impl cannot replace the prelude's",
+    expect = Rejects [Present "T-CONFLICTING-IMPL", Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "s6-1-prelude-foldable-array-impl-rejected.mdk",
+    label =
+      "§6.1 a program `impl Foldable Array` is α-equal to the prelude's: reject on every verb, because a program impl cannot replace the prelude's",
+    expect = Rejects [Present "T-CONFLICTING-IMPL", Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "s6-1-prelude-eq-array-impl-rejected.mdk",
+    label =
+      "§6.1 a program `impl Eq (Array a)` is α-equal to the prelude's: reject on every verb, because a program impl cannot replace the prelude's",
+    expect = Rejects [Present "T-CONFLICTING-IMPL", Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "s6-1-prelude-more-specific-impl-wins.mdk",
+    label =
+      "§6.1 the control for the prelude rejects: a program `impl Display (List Color)` (`Color` local) is strictly more specific than the prelude's `Display (List a)`, so it is the goal's unique ⊑-minimum and wins on every engine (prints `colors`)",
+    expect = PrintsWith "colors\n" [Absent "T-CONFLICTING-IMPL"],
+  },
+]

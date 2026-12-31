@@ -1,0 +1,26 @@
+{- | The row that the verdict tables of `diff_compiler_dict_semantics_test.mdk` share.
+   The tables are the `dict_<subject>_rows_test_support.mdk` files beside this one. -}
+
+{- | A diagnostic code `medaka check --json` must report for a row, or must not. An
+   absent code is what tells apart two fixtures with one verdict and one output. -}
+-- Neither case is a failure, so `Result String String` would lose which of the two a
+-- row asserts.
+-- lint-disable-next-line rule-clone-type
+public export data CodeAssert = Present String | Absent String
+
+{- | What `check`, `run` and `build` owe a row.
+
+   `Prints` and `PrintsWith` are a program all three verbs accept, with its exact
+   output: the run engine's and the built binary's must both equal it, since §7 of the
+   specification is a claim about values. `Rejects` is a program all three refuse, and
+   it names a code, or a typing error in the fixture would satisfy it.
+   `OnlyCheckAccepts` is a module `check` accepts and the other verbs cannot run. -}
+public export data Expect =
+  | Prints String
+  | PrintsWith String (List CodeAssert)
+  | Rejects (List CodeAssert)
+  | OnlyCheckAccepts (List CodeAssert)
+
+{- | One fixture: its entry path under `test/dict_fixtures`, why the answer is what it
+   is, and the answer. -}
+public export data Row = Row { entry : String, label : String, expect : Expect }

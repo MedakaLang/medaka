@@ -76,6 +76,7 @@ genBindingRestricted : DynCtx -> Map Int Unit -> List AuthResidual -> Bool -> Ef
 genLocalBinding : DynCtx -> GoalMarks -> List AuthResidual -> Bool -> Mono -> Scheme
 generalizeGroup : TcEnv -> GoalMarks -> Map Int (List AuthResidual) -> List EffRow -> List (LetBind, (String, Scheme)) -> TcEnv
 goalIsOpen : ModuleCtx -> IfaceRef -> List Mono -> Bool
+goalMarks : ModuleCtx -> GoalMarks
 goalsBelow : ModuleCtx -> RequireWalk -> List UObligation -> List (UObligation, ReqWalk)
 goalsByNodeSince : ModuleCtx -> Int -> Map Int (List Obligation)
 groundedSignatureVariable : List (String, Mono) -> Option (String, Mono)

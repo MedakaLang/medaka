@@ -1,5 +1,6 @@
 -- Sibling tests for `program_facts.mdk`.
 
+import types.tc_drive.{Driven(..), DriveInputs(..), DriveOutputs(..)}
 import test.{
   Expectation, expectEqual, expectNone, expectAll, expectTrue, expectFalse, fail
 }
@@ -32,7 +33,6 @@ import types.capability_manifest.{
   InvocationProtocol(..),
   CapabilityManifest,
 }
-import types.tc_types.{Driven(..), DriveInputs(..), DriveOutputs(..)}
 import driver.main_autoprint.{factsForExecutedTrees, asyncWrapModules}
 
 manifestIdentities : List CapabilityManifest ->

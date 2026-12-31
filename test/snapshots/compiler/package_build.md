@@ -6,13 +6,13 @@ stages=DESUGAR,MARK
 -- reach filter, no source DCE, the whole-program passes off, no program `main`.
 -- `vm_run.mdk` owns the same lowering for one program.
 
+import types.tc_drive.{Driven(..)}
 import support.path.{hostText, canonicalOrSelf}
 import frontend.ast.{Decl, externDecls}
 import frontend.desugar.{desugarIn}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{resolveGraph}
 import frontend.source_sites.{stampModulePaths}
-import types.tc_types.{Driven(..)}
 import types.program_facts.{
   ProgramFacts(..), withSymbolOrigins, factsOfElab, withCheckedExternSources
 }
@@ -325,13 +325,13 @@ isPlain : Char -> Bool
 isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true))))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "externDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "resolveGraph" false))))
 (DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false) (mem "factsOfElab" false) (mem "withCheckedExternSources" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModulesWithReport" false) (mem "checkedFfiExternTypeNamesModules" false))))
@@ -392,13 +392,13 @@ isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 (DFunDef false "isPlain" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isAlphaNumAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true))))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "externDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "resolveGraph" false))))
 (DUse false (UseGroup ("frontend" "source_sites") ((mem "stampModulePaths" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false) (mem "factsOfElab" false) (mem "withCheckedExternSources" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModulesWithReport" false) (mem "checkedFfiExternTypeNamesModules" false))))

@@ -5,8 +5,8 @@ stages=DESUGAR,MARK
 -- Declares, defines and uses the module's physical identities, one step of
 -- `wasm_symbols.mdk`'s registry at a time, keeping the defects found.
 
-import backend.wasm_demand.{WasmDemandPlan}
-import backend.wasm_demand as WD
+import backend.wasm_demand_plan.{WasmDemandPlan}
+import backend.wasm_helper_manifest.{helperFunctionNames}
 import backend.wasm_closures as WC
 import support.util.{contains, reverseL}
 import backend.wasm_symbols.{
@@ -142,7 +142,7 @@ symbolDefectsW emit =
     ++ (if emit.closureChecked && emit.completionChecked then
       unresolved !emit.symbols
     else if not emit.closureChecked && emit.completionChecked then
-      unresolvedFunctions WD.helperFunctionNames !emit.symbols
+      unresolvedFunctions helperFunctionNames !emit.symbols
     else
       [])
 
@@ -157,8 +157,8 @@ noteFuncRef prog nm =
       (declareSymbol (WasmElem (symNameW nm)) ElemDecl (progFnCtx prog).origin)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "WasmDemandPlan" false))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_demand_plan") ((mem "WasmDemandPlan" false))))
+(DUse false (UseGroup ("backend" "wasm_helper_manifest") ((mem "helperFunctionNames" false))))
 (DUse false (UseAlias ("backend" "wasm_closures") "WC"))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "WasmShape" true) (mem "WasmSymbol" true) (mem "checkRef" false) (mem "checkTypeUse" false) (mem "declareSymbol" false) (mem "defineSymbol" false) (mem "unresolved" false) (mem "unresolvedFunctions" false))))
@@ -186,13 +186,13 @@ noteFuncRef prog nm =
 (DTypeSig true "declareClosuresW" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "WasmDemandPlan") (TyFun (TyCon "WC.ClosureReach") (TyCon "Unit")))))
 (DFunDef false "declareClosuresW" ((PVar "emit") (PVar "physical") (PVar "reach")) (EBlock (DoLet false false (PVar "origin") (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (ELit (LString "module"))) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0)))) (DoLet false false (PVar "runtime") (ERecordUpdate (EVar "physical") ((fa "helpers" (EListLit (ELit (LString "closApplyLines"))))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "t")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "t")) (EFieldAccess (EVar "physical") "representationTypes"))) (EApp (EApp (EVar "registerW") (EVar "emit")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "WasmType") (EVar "t"))) (EVar "TypeDecl")) (EVar "origin"))) (ELit LUnit)))) (EApp (EVar "WC.closureTypes") (EVar "reach")))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "registerW") (EVar "emit"))) (EApp (EVar "declarePlannedHelpers") (EVar "runtime")))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "registerW") (EVar "emit"))) (EApp (EVar "checkPlannedHelperUses") (EVar "runtime")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "name")) (EBlock (DoExpr (EApp (EApp (EVar "registerW") (EVar "emit")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "WasmElem") (EVar "name"))) (EVar "ElemDecl")) (EVar "origin")))) (DoExpr (EApp (EApp (EVar "registerW") (EVar "emit")) (EApp (EApp (EVar "checkRef") (EApp (EVar "WasmFunc") (EVar "name"))) (EVar "origin"))))))) (EApp (EVar "WC.partialCodes") (EVar "reach"))))))
 (DTypeSig true "symbolDefectsW" (TyFun (TyCon "WasmEmit") (TyApp (TyCon "List") (TyCon "SymbolDefect"))))
-(DFunDef false "symbolDefectsW" ((PVar "emit")) (EBinOp "++" (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "emit") "symbolDefects"))) (EIf (EBinOp "&&" (EFieldAccess (EVar "emit") "closureChecked") (EFieldAccess (EVar "emit") "completionChecked")) (EApp (EVar "unresolved") (EUnOp "!" (EFieldAccess (EVar "emit") "symbols"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "emit") "closureChecked")) (EFieldAccess (EVar "emit") "completionChecked")) (EApp (EApp (EVar "unresolvedFunctions") (EVar "WD.helperFunctionNames")) (EUnOp "!" (EFieldAccess (EVar "emit") "symbols"))) (EListLit)))))
+(DFunDef false "symbolDefectsW" ((PVar "emit")) (EBinOp "++" (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "emit") "symbolDefects"))) (EIf (EBinOp "&&" (EFieldAccess (EVar "emit") "closureChecked") (EFieldAccess (EVar "emit") "completionChecked")) (EApp (EVar "unresolved") (EUnOp "!" (EFieldAccess (EVar "emit") "symbols"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "emit") "closureChecked")) (EFieldAccess (EVar "emit") "completionChecked")) (EApp (EApp (EVar "unresolvedFunctions") (EVar "helperFunctionNames")) (EUnOp "!" (EFieldAccess (EVar "emit") "symbols"))) (EListLit)))))
 (DTypeSig true "noteFuncRef" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DFunDef false "noteFuncRef" ((PVar "prog") (PVar "nm")) (EIf (EApp (EVar "progUseClos") (EVar "prog")) (EApp (EApp (EVar "registerW") (EApp (EVar "progEmit") (EVar "prog"))) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "WasmElem") (EApp (EVar "symNameW") (EVar "nm")))) (EVar "ElemDecl")) (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "origin"))) (ELit LUnit)))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "WasmDemandPlan" false))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_demand_plan") ((mem "WasmDemandPlan" false))))
+(DUse false (UseGroup ("backend" "wasm_helper_manifest") ((mem "helperFunctionNames" false))))
 (DUse false (UseAlias ("backend" "wasm_closures") "WC"))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "WasmShape" true) (mem "WasmSymbol" true) (mem "checkRef" false) (mem "checkTypeUse" false) (mem "declareSymbol" false) (mem "defineSymbol" false) (mem "unresolved" false) (mem "unresolvedFunctions" false))))
@@ -220,6 +220,6 @@ noteFuncRef prog nm =
 (DTypeSig true "declareClosuresW" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "WasmDemandPlan") (TyFun (TyCon "WC.ClosureReach") (TyCon "Unit")))))
 (DFunDef false "declareClosuresW" ((PVar "emit") (PVar "physical") (PVar "reach")) (EBlock (DoLet false false (PVar "origin") (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (ELit (LString "module"))) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0)))) (DoLet false false (PVar "runtime") (ERecordUpdate (EVar "physical") ((fa "helpers" (EListLit (ELit (LString "closApplyLines"))))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "t")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "t")) (EFieldAccess (EVar "physical") "representationTypes"))) (EApp (EApp (EVar "registerW") (EVar "emit")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "WasmType") (EVar "t"))) (EVar "TypeDecl")) (EVar "origin"))) (ELit LUnit)))) (EApp (EVar "WC.closureTypes") (EVar "reach")))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "registerW") (EVar "emit"))) (EApp (EVar "declarePlannedHelpers") (EVar "runtime")))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "registerW") (EVar "emit"))) (EApp (EVar "checkPlannedHelperUses") (EVar "runtime")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "name")) (EBlock (DoExpr (EApp (EApp (EVar "registerW") (EVar "emit")) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "WasmElem") (EVar "name"))) (EVar "ElemDecl")) (EVar "origin")))) (DoExpr (EApp (EApp (EVar "registerW") (EVar "emit")) (EApp (EApp (EVar "checkRef") (EApp (EVar "WasmFunc") (EVar "name"))) (EVar "origin"))))))) (EApp (EVar "WC.partialCodes") (EVar "reach"))))))
 (DTypeSig true "symbolDefectsW" (TyFun (TyCon "WasmEmit") (TyApp (TyCon "List") (TyCon "SymbolDefect"))))
-(DFunDef false "symbolDefectsW" ((PVar "emit")) (EBinOp "++" (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "emit") "symbolDefects"))) (EIf (EBinOp "&&" (EFieldAccess (EVar "emit") "closureChecked") (EFieldAccess (EVar "emit") "completionChecked")) (EApp (EVar "unresolved") (EUnOp "!" (EFieldAccess (EVar "emit") "symbols"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "emit") "closureChecked")) (EFieldAccess (EVar "emit") "completionChecked")) (EApp (EApp (EVar "unresolvedFunctions") (EVar "WD.helperFunctionNames")) (EUnOp "!" (EFieldAccess (EVar "emit") "symbols"))) (EListLit)))))
+(DFunDef false "symbolDefectsW" ((PVar "emit")) (EBinOp "++" (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "emit") "symbolDefects"))) (EIf (EBinOp "&&" (EFieldAccess (EVar "emit") "closureChecked") (EFieldAccess (EVar "emit") "completionChecked")) (EApp (EVar "unresolved") (EUnOp "!" (EFieldAccess (EVar "emit") "symbols"))) (EIf (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "emit") "closureChecked")) (EFieldAccess (EVar "emit") "completionChecked")) (EApp (EApp (EVar "unresolvedFunctions") (EVar "helperFunctionNames")) (EUnOp "!" (EFieldAccess (EVar "emit") "symbols"))) (EListLit)))))
 (DTypeSig true "noteFuncRef" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DFunDef false "noteFuncRef" ((PVar "prog") (PVar "nm")) (EIf (EApp (EVar "progUseClos") (EVar "prog")) (EApp (EApp (EVar "registerW") (EApp (EVar "progEmit") (EVar "prog"))) (EApp (EApp (EApp (EVar "declareSymbol") (EApp (EVar "WasmElem") (EApp (EVar "symNameW") (EVar "nm")))) (EVar "ElemDecl")) (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "origin"))) (ELit LUnit)))

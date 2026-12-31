@@ -1,5 +1,5 @@
 # META
-source_lines=3768
+source_lines=3789
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -16,16 +16,184 @@ stages=DESUGAR,MARK
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`.
 
-import types.tc_imports.{
-  definerRowsOf, importDefinersOf, importedCtorTypeDecls,
-  importedSchemeOblEntries, originRowsOf, registerImportOverlay
+import types.tc_mark_sets.{
+  AliasKeyBinding(..), ScopeClass(..), ModuleMarking(..)
+}
+import types.tc_effects.{
+  DeclaredBy(..), DeclaredContract(..), beginEffectContract,
+  beginEffectSummaryScope, borrowedEffectCells, checkEffectEscape,
+  checkUndeterminedRetEffVars, closeModuleRows, finishEffectContract,
+  holdDeclared, releaseDeclared, finishEffectSummaryScopeKeeping,
+  flushPendingEscapes, freshEffectSummary, memberEffectRoots,
+  reportEffectSummaryFailures
+}
+import types.tc_term_env.{
+  ordinaryEnvBinding, bindingWithStandalone, extendBindings, extendLocalVar,
+  extendMethodRows, extendTermBindings, extendVars, legacyMethodSchemes,
+  withCtors
 }
 import types.tc_scheme.{generalize, qualConstraintKey, lookupSchemeObls}
 import types.tc_decls_kinds.{kindScopeOf, implHeadStands}
+import types.tc_num_default.{
+  defaultLiveNumRoots, finalizeNumBoundary, numGoalsByVar, numConstrainedIds,
+  tiedSurvivors
+}
+import types.tc_solve.{
+  equateGoalIndices, returnPosMethodNames, goalsMark, goalsSince, goalWindowOf,
+  improveByUniqueImpl, outerRigidIds, refileDeterminedRows,
+  settleDeterminedReads, uOblArgs
+}
+import types.tc_diag_text.{
+  cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, openExportHelp,
+  openExportMsg, ordinalSentinelMsg, topLevelEffectMsg
+}
+import types.tc_foreign.{
+  claimSymbols, directExternSigs, externDecls, foreignSymbolsOf,
+  ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternSymbols,
+  ffiStampMode, nonGeneratedExternDecls
+}
+import types.tc_signatures.{contractBinding, declareRigidVars, preunifySigsEx}
+import types.tc_solve_check.{
+  checkCallObligationsU, declaredPredicateSlots, withKnownSupers,
+  funSlotTableAfterPass, registerConstraintRegs, registerInferredConstraints,
+  rejectUnsuppliedCalls, setModulePredicateSlots
+}
+import types.tc_unify.{unify, unifyIn}
+import types.tc_goals.{GoalKind(..), ObligationSite(..), UObligation(..)}
+import types.tc_types.{
+  setFunConstraintDeclared, setMethodPredicateSlots, CheckRunSeed(..),
+  DynCtx(..), DrainFinding(..), GraphCtx(..), GraphMarks(..), GroupCtx(..),
+  ModuleCtx(..), StampCtx(..), TcEnv(..), dynFor
+}
+import types.tc_diag.{
+  leavingSaidErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
+  pushTypeErrorOnce, typeScopeIn
+}
+import types.tc_unify_rows.{rowInto, bindRow}
+import types.tc_slots.{
+  emptyMethodRowUniverse, MethodSchemeRow, MethodRowUniverse(..),
+  MethodPredicateSlot(..)
+}
+import types.tc_init.{
+  InitInputs(..), StoredFacts, InitViolation(..), aliasImports, bindsValue,
+  initInputsAt, initOrder, initRulesAndOrder, initValueGraphOf,
+  narrowSolvedSites, narrowablePart, storeRowsOf, storedDefsOf, storedFactsAt
+}
+import types.tc_discard.{settleIndexDiscards}
+import types.tc_literal_ranges.{checkFixedWidthLiterals, checkWideLiterals}
+import types.tc_class_env.{
+  ceLookupAt, ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd,
+  ceRowSupers, ceRowsVisibleAt
+}
+import types.tc_grants.{
+  clausesOf, recordForcedBound, recordForcedFileBound, recordMethodGrants,
+  recordTopGrants, settleModuleFileBounds
+}
+import types.tc_global.{
+  calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
+  checkPhantomMethods, checkSuperImpls, inferDefaultBodies, inferUserImplBodies,
+  numCallObls, checkImplOrphans
+}
+import types.tc_infer.{inferExpected, inferMemberClauses}
+import types.tc_recording.{openScope, captureScope, closeScope}
+import types.tc_unify_into.{unifyInto}
+import types.tc_decl_envs.{
+  BuiltinClasses(..), CeRow(..), ClassEnv(..), DeclEnvModule(..), DeclEnvs(..),
+  ImplEnv(..), RecordInfo(..)
+}
+import types.tc_groups.{
+  GoalMarks(..), goalMarks, checkLetRecDecls, checkRecursiveValue,
+  checkSigsEscaped, checkSigsFixedByExpansive, checkSigsOverExpansive,
+  checkSigsTooGeneral, publishContracts, standingSignatures, declRefNames,
+  depGraphMap, groupCallGoals, groupClauses, groupNames, isLetrecGroup,
+  isSyntacticLambda, memberForce, memberVerdicts, determineGoals,
+  nestedRequireGoals, contextualMembers, quantifiableAuthorities,
+  registerSchemeObligations, quantifyGoalVars, sccProtectedSignatureIds,
+  sccSchemes
+}
+import types.tc_slot_variance.{producedSlotCovariants}
+import types.tc_method_env.{
+  emptyMethodModulePredicateSlots, ifaceMethodNames, methodRowsByIdentity,
+  methodSlotKey
+}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), WrittenContext(..), GoalBoundary(..), HeldVerdict(..),
+  LiveGoal(..), NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..)
+}
+import types.tc_decls_types.{
+  checkDeclaredKinds, checkDeclAuthorityUses, checkEffectParams,
+  checkExternAliases, refuseBinderRow
+}
 import types.tc_mark.{
   beginModuleMarking, finishModuleMarking, markGroupClauses,
   markRecursiveOccurrences, scopeClassIn
 }
+import types.tc_state.{
+  mctxAtIfSome, callUOblsWindow, checkRunResidue, currentScopeStore,
+  dynAtIfSome, dynJudging, envAtIfSome, freshModuleCtx, mctxAt, plainModuleSeed,
+  seedCheckRunOver, wMark, wWindow
+}
+import types.tc_goal_preds.{callOblsWindow}
+import types.tc_elab.{selfDeclArities, selfDeclMask}
+import types.tc_mono.{
+  dedupI, groupArgUnboundIds, monoScheme, monoUnboundIds, monoVarCells,
+  schemeMono, tconBuiltin, testExpectation, tyvarId, unquantifiedAuthIds,
+  unquantifiedRowIds, effectCells, substMono, schemeIds, effectRoots, authIdsIn,
+  loneAuthIds, idSetInsertAll
+}
+import types.tc_bodies.{
+  DeclaredIndices(..), ConstraintReg(..), ScopedMember(..)
+}
+import types.tc_scope.{
+  withoutAliasRows, isAliasRowName, aliasConstraintEntries,
+  aliasMethodSpellings, aliasQualifiedMethodEntries, annotateImportedMethodRows,
+  importedMemberBindingNames, insertCtorPop, insertRecordPop,
+  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
+  schemeOblEntriesFor
+}
+import types.tc_impl_env.{ieUniverse, ieScopedFor}
+import types.tc_carried.{
+  goalRoles, goalsReachingOut, quantifyStatedContext, suppliedByContext
+}
+import types.tc_imports.{
+  definerRowsOf, importDefinersOf, importedCtorTypeDecls,
+  importedSchemeOblEntries, originRowsOf, registerImportOverlay
+}
+import types.tc_joins.{resolvePendingJoins}
+import types.tc_unify_authority.{widenOpenedFor}
+import types.tc_occurrence.{argDispatchIndicesById}
+import types.tc_error_causes.{importedInt, reportsByCause}
+import types.tc_expr_shape.{valueSpanLoc}
+import types.tc_pat.{recordBinderType, recordHoverBinder, settleDeferredPatLits}
+import types.tc_drive.{CheckedModule(..)}
+import types.tc_env.{
+  aliasTable, aliasOwnAt, aliasUniverseAt, declEnvsOrdOf, declTopFnNames,
+  funDefs, ifaceTabKey, importLocFor, namesToSet, publicDataDecl,
+  publicDataDecls
+}
+import types.tc_undetermined.{
+  rejectUndeterminedVectors, rejectWithheldAmbiguity, undeterminedVectorVerdict
+}
+import types.tc_held.{LiveMembers(..)}
+import types.tc_match_checks.{checkDeferredMatches}
+import types.tc_slot_tables.{qualPrepend, QualTable, funSlotTableWithout}
+import types.tc_decls.{
+  astTypeFreshTbl, builtinClassesGo, builtinClassesOf, declEnvSeedDataUniverse,
+  ifaceMethodSchemeRows, methodContexts, importerDefiners, isAliasDecl,
+  withDeclaredKinds, loadDataUniverse, registerAllData, registerAllDataScoped,
+  rejectCyclicAliases, numLitRowIn, sigToScheme
+}
+import types.tc_bindings.{
+  EnvBinding(..), LocalBinder(..), ModuleBindings(..), ModuleSeed(..),
+  ScopedScheme(..)
+}
+import types.tc_vars.{enterLevel, freshVar, isPoisoned, freshEffvar, refusedVar}
+import types.tc_written_context.{
+  checkWrittenContext, gateRefutesSigned, settleWrittenGoals
+}
+import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
+import types.tc_deferred.{exitLevel, settleFieldReads, settlePatLitsDeclared}
+import types.tc_lambda_hint.{lambdaParamHelps}
 import support.diag_codes.{DiagCode(..)}
 import support.stage_count.{enterPass}
 import support.region.{RegionSite(..), withRegion}
@@ -48,20 +216,6 @@ import frontend.ast.{
   UsePath(..), identModule, identityName, ifaceIdentity, orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
-import types.tc_types.{
-  CheckedModule(..), DeclaredIndices(..), emptyMethodRowUniverse, qualPrepend,
-  QualTable, MethodSchemeRow, MethodRowUniverse(..), AliasKeyBinding(..),
-  funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
-  ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
-  DynCtx(..), DeclEnvs(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
-  GoalBoundary(..), GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..),
-  ImplEnv(..), LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..),
-  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
-  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
-  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
-  UObligation(..), dynFor
-}
 import types.repr.{
   IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), VecObl(..), normalize,
   ppSchemeCon
@@ -79,35 +233,6 @@ import types.publish.{
   EntryTables(..), PubScheme(..), ScopeNames(..), TcDiag(..), Behind(..),
   freezePub, freezeRows, noEntryTables, publishBindings
 }
-import types.tc_env.{
-  aliasTable, ordinaryEnvBinding, bindingWithStandalone, ceLookupAt,
-  ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers,
-  ceRowsVisibleAt, aliasOwnAt, aliasUniverseAt, declEnvsOrdOf, declTopFnNames,
-  emptyMethodModulePredicateSlots, extendBindings, extendLocalVar,
-  extendMethodRows, extendTermBindings, extendVars, funDefs, ieUniverse,
-  ieScopedFor, ifaceMethodNames, ifaceTabKey, importLocFor, legacyMethodSchemes,
-  methodRowsByIdentity, methodSlotKey, namesToSet, publicDataDecl,
-  publicDataDecls, withCtors
-}
-import types.tc_decls.{
-  astTypeFreshTbl, builtinClassesGo, builtinClassesOf, declEnvSeedDataUniverse,
-  ifaceMethodSchemeRows, methodContexts, importerDefiners, isAliasDecl,
-  withDeclaredKinds, loadDataUniverse, registerAllData, registerAllDataScoped,
-  rejectCyclicAliases, numLitRowIn, sigToScheme
-}
-import types.tc_scope.{
-  withoutAliasRows, isAliasRowName, aliasConstraintEntries,
-  aliasMethodSpellings, aliasQualifiedMethodEntries, annotateImportedMethodRows,
-  importedMemberBindingNames, insertCtorPop, insertRecordPop,
-  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
-  schemeOblEntriesFor
-}
-import types.tc_mono.{
-  dedupI, groupArgUnboundIds, monoScheme, monoUnboundIds, monoVarCells,
-  schemeMono, tconBuiltin, testExpectation, tyvarId, unquantifiedAuthIds,
-  unquantifiedRowIds, effectCells, substMono, schemeIds, effectRoots, authIdsIn,
-  loneAuthIds, idSetInsertAll
-}
 import support.util.{
   allList,
   anyList,
@@ -122,120 +247,23 @@ import support.util.{
   zipL,
   preludeModuleId,
 }
-import types.tc_occurrence.{argDispatchIndicesById}
 import types.stored_reads.{valueOwner}
-import types.tc_init.{
-  InitInputs(..), StoredFacts, InitViolation(..), aliasImports, bindsValue,
-  initInputsAt, initOrder, initRulesAndOrder, initValueGraphOf,
-  narrowSolvedSites, narrowablePart, storeRowsOf, storedDefsOf, storedFactsAt
-}
 import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
-import types.tc_solve.{
-  equateGoalIndices, returnPosMethodNames, goalsMark, goalsSince, goalWindowOf,
-  improveByUniqueImpl, outerRigidIds, refileDeterminedRows,
-  settleDeterminedReads, uOblArgs
-}
 import types.effect_authority.{Authority(..), authvarId, authVars}
 import types.effect_domain.{Param(..)}
-import types.tc_carried.{
-  goalRoles, goalsReachingOut, quantifyStatedContext, suppliedByContext
-}
-import types.tc_effects.{
-  DeclaredBy(..),
-  DeclaredContract(..),
-  beginEffectContract,
-  beginEffectSummaryScope,
-  borrowedEffectCells,
-  checkEffectEscape,
-  checkUndeterminedRetEffVars,
-  closeModuleRows,
-  finishEffectContract,
-  holdDeclared,
-  releaseDeclared,
-  finishEffectSummaryScopeKeeping,
-  flushPendingEscapes,
-  freshEffectSummary,
-  memberEffectRoots,
-  reportEffectSummaryFailures,
-}
-import types.tc_grants.{
-  clausesOf, recordForcedBound, recordForcedFileBound, recordMethodGrants,
-  recordTopGrants, settleModuleFileBounds
-}
-import types.tc_state.{
-  mctxAtIfSome, callUOblsWindow, checkRunResidue, currentScopeStore,
-  dynAtIfSome, dynJudging, envAtIfSome, freshModuleCtx, mctxAt, plainModuleSeed,
-  seedCheckRunOver, wMark, wWindow
-}
 import frontend.exhaust.{OracleAcc}
-import types.tc_solve_check.{
-  callOblsWindow, checkCallObligationsU, checkWrittenContext,
-  defaultLiveNumRoots, gateRefutesSigned, declaredPredicateSlots,
-  withKnownSupers, finalizeNumBoundary, numGoalsByVar, funSlotTableAfterPass,
-  numConstrainedIds, registerConstraintRegs, registerInferredConstraints,
-  rejectUndeterminedVectors, rejectUnsuppliedCalls, rejectWithheldAmbiguity,
-  setModulePredicateSlots, settleWrittenGoals, tiedSurvivors,
-  undeterminedVectorVerdict
-}
-import types.tc_global.{
-  calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
-  checkPhantomMethods, checkSuperImpls, inferDefaultBodies, inferUserImplBodies,
-  numCallObls, checkImplOrphans
-}
-import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
-import types.tc_error_causes.{importedInt, reportsByCause}
-import types.tc_lambda_hint.{lambdaParamHelps}
-import types.tc_unify.{
-  openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
-  isPoisoned, resolvePendingJoins, rowInto, settleFieldReads,
-  settlePatLitsDeclared, unify, unifyIn, unifyInto, widenOpenedFor, bindRow,
-  freshEffvar, producedSlotCovariants, refusedVar
-}
-import types.tc_decls_types.{
-  checkDeclaredKinds, checkDeclAuthorityUses, checkEffectParams,
-  checkExternAliases, refuseBinderRow
-}
-import types.tc_infer.{
-  checkDeferredMatches, checkFixedWidthLiterals, settleIndexDiscards,
-  checkWideLiterals, contractBinding, declareRigidVars, inferExpected,
-  inferMemberClauses, preunifySigsEx, valueSpanLoc
-}
-import types.tc_groups.{
-  GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
-  checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
-  publishContracts, standingSignatures, declRefNames, depGraphMap,
-  groupCallGoals, groupClauses, groupNames, isLetrecGroup, isSyntacticLambda,
-  memberForce, memberVerdicts, determineGoals, nestedRequireGoals,
-  contextualMembers, quantifiableAuthorities, registerSchemeObligations,
-  quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
-}
-import types.tc_diag_text.{
-  cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, openExportHelp,
-  openExportMsg, ordinalSentinelMsg, topLevelEffectMsg
-}
 import types.effect_rows.{
   Atom(..), EffRow(..), Effvar(..), builtinLabel, effrowNorm, effvarId, pureRow
 }
 import frontend.desugar.{exprSpanLoc, joinLocs, moduleAliases}
-import types.tc_foreign.{
-  claimSymbols, directExternSigs, externDecls, foreignSymbolsOf,
-  ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternSymbols,
-  ffiStampMode, nonGeneratedExternDecls
-}
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve_stamp.{stampDeclWith, stampTopScope}
 import types.iface_spelling.{usePathsOf}
 import list.{findMap, head, last, partition, take, updateAt}
 import string.{splitOnce, stripPrefix}
 import types.effect_bindings.{newBindingSummary}
-import types.tc_diag.{
-  leavingSaidErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
-  pushTypeErrorOnce, typeScopeIn
-}
-import types.tc_elab.{selfDeclArities, selfDeclMask}
-import types.tc_pat.{recordBinderType, recordHoverBinder, settleDeferredPatLits}
 import types.invocation_basis.{recordInvocationView}
 import support.scc.{tarjanSCCs}
 import frontend.visibility.{
@@ -2173,13 +2201,6 @@ processSCCs outer sigs deps grouped0 sccs = go outer grouped0 sccs
 -- after it, so a use can still determine what its members' types leave open.
 data BindingGroup = BindingGroup { bgMembers : List String, bgAwaited : Bool }
 
-goalMarks : ModuleCtx -> GoalMarks
-goalMarks mctx = GoalMarks {
-  gmGoals = goalsMark mctx.mcGraph (),
-  gmObls = wMark mctx.mcCells.implObls,
-  gmCalls = wMark mctx.mcCells.obls,
-}
-
 awaitedTypes : List BindingGroup -> List (String, Scheme) -> List Mono
 awaitedTypes groups schemes =
   let awaited =
@@ -3772,17 +3793,73 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
     optionOr key (find denotesKey (name :: map (a => "\{a}.\{name}") aliases))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_imports") ((mem "definerRowsOf" false) (mem "importDefinersOf" false) (mem "importedCtorTypeDecls" false) (mem "importedSchemeOblEntries" false) (mem "originRowsOf" false) (mem "registerImportOverlay" false))))
+(DUse false (UseGroup ("types" "tc_mark_sets") ((mem "AliasKeyBinding" true) (mem "ScopeClass" true) (mem "ModuleMarking" true))))
+(DUse false (UseGroup ("types" "tc_effects") ((mem "DeclaredBy" true) (mem "DeclaredContract" true) (mem "beginEffectContract" false) (mem "beginEffectSummaryScope" false) (mem "borrowedEffectCells" false) (mem "checkEffectEscape" false) (mem "checkUndeterminedRetEffVars" false) (mem "closeModuleRows" false) (mem "finishEffectContract" false) (mem "holdDeclared" false) (mem "releaseDeclared" false) (mem "finishEffectSummaryScopeKeeping" false) (mem "flushPendingEscapes" false) (mem "freshEffectSummary" false) (mem "memberEffectRoots" false) (mem "reportEffectSummaryFailures" false))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "ordinaryEnvBinding" false) (mem "bindingWithStandalone" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "legacyMethodSchemes" false) (mem "withCtors" false))))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "generalize" false) (mem "qualConstraintKey" false) (mem "lookupSchemeObls" false))))
 (DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "kindScopeOf" false) (mem "implHeadStands" false))))
+(DUse false (UseGroup ("types" "tc_num_default") ((mem "defaultLiveNumRoots" false) (mem "finalizeNumBoundary" false) (mem "numGoalsByVar" false) (mem "numConstrainedIds" false) (mem "tiedSurvivors" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "equateGoalIndices" false) (mem "returnPosMethodNames" false) (mem "goalsMark" false) (mem "goalsSince" false) (mem "goalWindowOf" false) (mem "improveByUniqueImpl" false) (mem "outerRigidIds" false) (mem "refileDeterminedRows" false) (mem "settleDeterminedReads" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueHelp" false) (mem "cyclicValueMsg" false) (mem "openExportHelp" false) (mem "openExportMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "claimSymbols" false) (mem "directExternSigs" false) (mem "externDecls" false) (mem "foreignSymbolsOf" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternSymbols" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
+(DUse false (UseGroup ("types" "tc_signatures") ((mem "contractBinding" false) (mem "declareRigidVars" false) (mem "preunifySigsEx" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "declaredPredicateSlots" false) (mem "withKnownSupers" false) (mem "funSlotTableAfterPass" false) (mem "registerConstraintRegs" false) (mem "registerInferredConstraints" false) (mem "rejectUnsuppliedCalls" false) (mem "setModulePredicateSlots" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "unify" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "GoalKind" true) (mem "ObligationSite" true) (mem "UObligation" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "CheckRunSeed" true) (mem "DynCtx" true) (mem "DrainFinding" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ModuleCtx" true) (mem "StampCtx" true) (mem "TcEnv" true) (mem "dynFor" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "leavingSaidErrors" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnce" false) (mem "typeScopeIn" false))))
+(DUse false (UseGroup ("types" "tc_unify_rows") ((mem "rowInto" false) (mem "bindRow" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "emptyMethodRowUniverse" false) (mem "MethodSchemeRow" false) (mem "MethodRowUniverse" true) (mem "MethodPredicateSlot" true))))
+(DUse false (UseGroup ("types" "tc_init") ((mem "InitInputs" true) (mem "StoredFacts" false) (mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false) (mem "storeRowsOf" false) (mem "storedDefsOf" false) (mem "storedFactsAt" false))))
+(DUse false (UseGroup ("types" "tc_discard") ((mem "settleIndexDiscards" false))))
+(DUse false (UseGroup ("types" "tc_literal_ranges") ((mem "checkFixedWidthLiterals" false) (mem "checkWideLiterals" false))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "clausesOf" false) (mem "recordForcedBound" false) (mem "recordForcedFileBound" false) (mem "recordMethodGrants" false) (mem "recordTopGrants" false) (mem "settleModuleFileBounds" false))))
+(DUse false (UseGroup ("types" "tc_global") ((mem "calleeNumObls" false) (mem "checkCoherence" false) (mem "checkGradedImplHeads" false) (mem "checkImplCompletenessMap" false) (mem "checkPhantomMethods" false) (mem "checkSuperImpls" false) (mem "inferDefaultBodies" false) (mem "inferUserImplBodies" false) (mem "numCallObls" false) (mem "checkImplOrphans" false))))
+(DUse false (UseGroup ("types" "tc_infer") ((mem "inferExpected" false) (mem "inferMemberClauses" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false))))
+(DUse false (UseGroup ("types" "tc_unify_into") ((mem "unifyInto" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplEnv" true) (mem "RecordInfo" true))))
+(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "goalMarks" false) (mem "checkLetRecDecls" false) (mem "checkRecursiveValue" false) (mem "checkSigsEscaped" false) (mem "checkSigsFixedByExpansive" false) (mem "checkSigsOverExpansive" false) (mem "checkSigsTooGeneral" false) (mem "publishContracts" false) (mem "standingSignatures" false) (mem "declRefNames" false) (mem "depGraphMap" false) (mem "groupCallGoals" false) (mem "groupClauses" false) (mem "groupNames" false) (mem "isLetrecGroup" false) (mem "isSyntacticLambda" false) (mem "memberForce" false) (mem "memberVerdicts" false) (mem "determineGoals" false) (mem "nestedRequireGoals" false) (mem "contextualMembers" false) (mem "quantifiableAuthorities" false) (mem "registerSchemeObligations" false) (mem "quantifyGoalVars" false) (mem "sccProtectedSignatureIds" false) (mem "sccSchemes" false))))
+(DUse false (UseGroup ("types" "tc_slot_variance") ((mem "producedSlotCovariants" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "emptyMethodModulePredicateSlots" false) (mem "ifaceMethodNames" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "GoalBoundary" true) (mem "HeldVerdict" true) (mem "LiveGoal" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "checkDeclaredKinds" false) (mem "checkDeclAuthorityUses" false) (mem "checkEffectParams" false) (mem "checkExternAliases" false) (mem "refuseBinderRow" false))))
 (DUse false (UseGroup ("types" "tc_mark") ((mem "beginModuleMarking" false) (mem "finishModuleMarking" false) (mem "markGroupClauses" false) (mem "markRecursiveOccurrences" false) (mem "scopeClassIn" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "mctxAtIfSome" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "dynJudging" false) (mem "envAtIfSome" false) (mem "freshModuleCtx" false) (mem "mctxAt" false) (mem "plainModuleSeed" false) (mem "seedCheckRunOver" false) (mem "wMark" false) (mem "wWindow" false))))
+(DUse false (UseGroup ("types" "tc_goal_preds") ((mem "callOblsWindow" false))))
+(DUse false (UseGroup ("types" "tc_elab") ((mem "selfDeclArities" false) (mem "selfDeclMask" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "testExpectation" false) (mem "tyvarId" false) (mem "unquantifiedAuthIds" false) (mem "unquantifiedRowIds" false) (mem "effectCells" false) (mem "substMono" false) (mem "schemeIds" false) (mem "effectRoots" false) (mem "authIdsIn" false) (mem "loneAuthIds" false) (mem "idSetInsertAll" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "DeclaredIndices" true) (mem "ConstraintReg" true) (mem "ScopedMember" true))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "schemeOblEntriesFor" false))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieUniverse" false) (mem "ieScopedFor" false))))
+(DUse false (UseGroup ("types" "tc_carried") ((mem "goalRoles" false) (mem "goalsReachingOut" false) (mem "quantifyStatedContext" false) (mem "suppliedByContext" false))))
+(DUse false (UseGroup ("types" "tc_imports") ((mem "definerRowsOf" false) (mem "importDefinersOf" false) (mem "importedCtorTypeDecls" false) (mem "importedSchemeOblEntries" false) (mem "originRowsOf" false) (mem "registerImportOverlay" false))))
+(DUse false (UseGroup ("types" "tc_joins") ((mem "resolvePendingJoins" false))))
+(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "widenOpenedFor" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false))))
+(DUse false (UseGroup ("types" "tc_error_causes") ((mem "importedInt" false) (mem "reportsByCause" false))))
+(DUse false (UseGroup ("types" "tc_expr_shape") ((mem "valueSpanLoc" false))))
+(DUse false (UseGroup ("types" "tc_pat") ((mem "recordBinderType" false) (mem "recordHoverBinder" false) (mem "settleDeferredPatLits" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "CheckedModule" true))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasTable" false) (mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "funDefs" false) (mem "ifaceTabKey" false) (mem "importLocFor" false) (mem "namesToSet" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false))))
+(DUse false (UseGroup ("types" "tc_undetermined") ((mem "rejectUndeterminedVectors" false) (mem "rejectWithheldAmbiguity" false) (mem "undeterminedVectorVerdict" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "LiveMembers" true))))
+(DUse false (UseGroup ("types" "tc_match_checks") ((mem "checkDeferredMatches" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "qualPrepend" false) (mem "QualTable" false) (mem "funSlotTableWithout" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "astTypeFreshTbl" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "methodContexts" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "withDeclaredKinds" false) (mem "loadDataUniverse" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "rejectCyclicAliases" false) (mem "numLitRowIn" false) (mem "sigToScheme" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "EnvBinding" true) (mem "LocalBinder" true) (mem "ModuleBindings" true) (mem "ModuleSeed" true) (mem "ScopedScheme" true))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "enterLevel" false) (mem "freshVar" false) (mem "isPoisoned" false) (mem "freshEffvar" false) (mem "refusedVar" false))))
+(DUse false (UseGroup ("types" "tc_written_context") ((mem "checkWrittenContext" false) (mem "gateRefutesSigned" false) (mem "settleWrittenGoals" false))))
+(DUse false (UseGroup ("types" "tc_stamp") ((mem "InitStep" false) (mem "drainStampQueueArming" false) (mem "enqueueStampCtx" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "exitLevel" false) (mem "settleFieldReads" false) (mem "settlePatLitsDeclared" false))))
+(DUse false (UseGroup ("types" "tc_lambda_hint") ((mem "lambdaParamHelps" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "enterPass" false))))
 (DUse false (UseGroup ("support" "region") ((mem "RegionSite" true) (mem "withRegion" false))))
 (DUse false (UseGroup ("frontend" "resolved_check") ((mem "GlobalStanding" true) (mem "RefFault" false) (mem "clauseGlobalFaults" false) (mem "clauseOneIn" false) (mem "clauseRefFaults" false) (mem "declOriginFaults" false) (mem "localGlobalFaults" false) (mem "localRefFaults" false) (mem "refFaultLoc" false) (mem "refFaultMessage" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "BinderId" true) (mem "EvId" false) (mem "NameRef" true) (mem "Route" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "identModule" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CheckedModule" true) (mem "DeclaredIndices" true) (mem "emptyMethodRowUniverse" false) (mem "qualPrepend" false) (mem "QualTable" false) (mem "MethodSchemeRow" false) (mem "MethodRowUniverse" true) (mem "AliasKeyBinding" true) (mem "funSlotTableWithout" false) (mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "ScopeClass" true) (mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DeclEnvModule" true) (mem "DynCtx" true) (mem "DeclEnvs" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "GoalBoundary" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "LocalBinder" true) (mem "MethodPredicateSlot" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "ObligationSite" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "StampCtx" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "dynFor" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppSchemeCon" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -3792,45 +3869,20 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "registry") ((mem "identKey" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "spEmpty" false) (mem "spLookup" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "SummaryFailure" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "EntryTables" true) (mem "PubScheme" true) (mem "ScopeNames" true) (mem "TcDiag" true) (mem "Behind" true) (mem "freezePub" false) (mem "freezeRows" false) (mem "noEntryTables" false) (mem "publishBindings" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasTable" false) (mem "ordinaryEnvBinding" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverse" false) (mem "ieScopedFor" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importLocFor" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "astTypeFreshTbl" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "methodContexts" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "withDeclaredKinds" false) (mem "loadDataUniverse" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "rejectCyclicAliases" false) (mem "numLitRowIn" false) (mem "sigToScheme" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "schemeOblEntriesFor" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "testExpectation" false) (mem "tyvarId" false) (mem "unquantifiedAuthIds" false) (mem "unquantifiedRowIds" false) (mem "effectCells" false) (mem "substMono" false) (mem "schemeIds" false) (mem "effectRoots" false) (mem "authIdsIn" false) (mem "loneAuthIds" false) (mem "idSetInsertAll" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false))))
 (DUse false (UseGroup ("types" "stored_reads") ((mem "valueOwner" false))))
-(DUse false (UseGroup ("types" "tc_init") ((mem "InitInputs" true) (mem "StoredFacts" false) (mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false) (mem "storeRowsOf" false) (mem "storedDefsOf" false) (mem "storedFactsAt" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "MainSpelling" true) (mem "definesTopMain" false) (mem "mainUseSite" false) (mem "mainUsedMsg" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "equateGoalIndices" false) (mem "returnPosMethodNames" false) (mem "goalsMark" false) (mem "goalsSince" false) (mem "goalWindowOf" false) (mem "improveByUniqueImpl" false) (mem "outerRigidIds" false) (mem "refileDeterminedRows" false) (mem "settleDeterminedReads" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
-(DUse false (UseGroup ("types" "tc_carried") ((mem "goalRoles" false) (mem "goalsReachingOut" false) (mem "quantifyStatedContext" false) (mem "suppliedByContext" false))))
-(DUse false (UseGroup ("types" "tc_effects") ((mem "DeclaredBy" true) (mem "DeclaredContract" true) (mem "beginEffectContract" false) (mem "beginEffectSummaryScope" false) (mem "borrowedEffectCells" false) (mem "checkEffectEscape" false) (mem "checkUndeterminedRetEffVars" false) (mem "closeModuleRows" false) (mem "finishEffectContract" false) (mem "holdDeclared" false) (mem "releaseDeclared" false) (mem "finishEffectSummaryScopeKeeping" false) (mem "flushPendingEscapes" false) (mem "freshEffectSummary" false) (mem "memberEffectRoots" false) (mem "reportEffectSummaryFailures" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "clausesOf" false) (mem "recordForcedBound" false) (mem "recordForcedFileBound" false) (mem "recordMethodGrants" false) (mem "recordTopGrants" false) (mem "settleModuleFileBounds" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "mctxAtIfSome" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "dynJudging" false) (mem "envAtIfSome" false) (mem "freshModuleCtx" false) (mem "mctxAt" false) (mem "plainModuleSeed" false) (mem "seedCheckRunOver" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callOblsWindow" false) (mem "checkCallObligationsU" false) (mem "checkWrittenContext" false) (mem "defaultLiveNumRoots" false) (mem "gateRefutesSigned" false) (mem "declaredPredicateSlots" false) (mem "withKnownSupers" false) (mem "finalizeNumBoundary" false) (mem "numGoalsByVar" false) (mem "funSlotTableAfterPass" false) (mem "numConstrainedIds" false) (mem "registerConstraintRegs" false) (mem "registerInferredConstraints" false) (mem "rejectUndeterminedVectors" false) (mem "rejectUnsuppliedCalls" false) (mem "rejectWithheldAmbiguity" false) (mem "setModulePredicateSlots" false) (mem "settleWrittenGoals" false) (mem "tiedSurvivors" false) (mem "undeterminedVectorVerdict" false))))
-(DUse false (UseGroup ("types" "tc_global") ((mem "calleeNumObls" false) (mem "checkCoherence" false) (mem "checkGradedImplHeads" false) (mem "checkImplCompletenessMap" false) (mem "checkPhantomMethods" false) (mem "checkSuperImpls" false) (mem "inferDefaultBodies" false) (mem "inferUserImplBodies" false) (mem "numCallObls" false) (mem "checkImplOrphans" false))))
-(DUse false (UseGroup ("types" "tc_stamp") ((mem "InitStep" false) (mem "drainStampQueueArming" false) (mem "enqueueStampCtx" false))))
-(DUse false (UseGroup ("types" "tc_error_causes") ((mem "importedInt" false) (mem "reportsByCause" false))))
-(DUse false (UseGroup ("types" "tc_lambda_hint") ((mem "lambdaParamHelps" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "isPoisoned" false) (mem "resolvePendingJoins" false) (mem "rowInto" false) (mem "settleFieldReads" false) (mem "settlePatLitsDeclared" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyInto" false) (mem "widenOpenedFor" false) (mem "bindRow" false) (mem "freshEffvar" false) (mem "producedSlotCovariants" false) (mem "refusedVar" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "checkDeclaredKinds" false) (mem "checkDeclAuthorityUses" false) (mem "checkEffectParams" false) (mem "checkExternAliases" false) (mem "refuseBinderRow" false))))
-(DUse false (UseGroup ("types" "tc_infer") ((mem "checkDeferredMatches" false) (mem "checkFixedWidthLiterals" false) (mem "settleIndexDiscards" false) (mem "checkWideLiterals" false) (mem "contractBinding" false) (mem "declareRigidVars" false) (mem "inferExpected" false) (mem "inferMemberClauses" false) (mem "preunifySigsEx" false) (mem "valueSpanLoc" false))))
-(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "checkLetRecDecls" false) (mem "checkRecursiveValue" false) (mem "checkSigsEscaped" false) (mem "checkSigsFixedByExpansive" false) (mem "checkSigsOverExpansive" false) (mem "checkSigsTooGeneral" false) (mem "publishContracts" false) (mem "standingSignatures" false) (mem "declRefNames" false) (mem "depGraphMap" false) (mem "groupCallGoals" false) (mem "groupClauses" false) (mem "groupNames" false) (mem "isLetrecGroup" false) (mem "isSyntacticLambda" false) (mem "memberForce" false) (mem "memberVerdicts" false) (mem "determineGoals" false) (mem "nestedRequireGoals" false) (mem "contextualMembers" false) (mem "quantifiableAuthorities" false) (mem "registerSchemeObligations" false) (mem "quantifyGoalVars" false) (mem "sccProtectedSignatureIds" false) (mem "sccSchemes" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueHelp" false) (mem "cyclicValueMsg" false) (mem "openExportHelp" false) (mem "openExportMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "builtinLabel" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false) (mem "moduleAliases" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "claimSymbols" false) (mem "directExternSigs" false) (mem "externDecls" false) (mem "foreignSymbolsOf" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternSymbols" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve_stamp") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "usePathsOf" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "last" false) (mem "partition" false) (mem "take" false) (mem "updateAt" false))))
 (DUse false (UseGroup ("string") ((mem "splitOnce" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "newBindingSummary" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "leavingSaidErrors" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnce" false) (mem "typeScopeIn" false))))
-(DUse false (UseGroup ("types" "tc_elab") ((mem "selfDeclArities" false) (mem "selfDeclMask" false))))
-(DUse false (UseGroup ("types" "tc_pat") ((mem "recordBinderType" false) (mem "recordHoverBinder" false) (mem "settleDeferredPatLits" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "recordInvocationView" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "carriedRows" false) (mem "exportedValueNames" false) (mem "namesWritten" false) (mem "pubUsePaths" false) (mem "useModId" false))))
@@ -4009,8 +4061,6 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DTypeSig false "processSCCs" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))))))))
 (DFunDef false "processSCCs" ((PVar "outer") (PVar "sigs") (PVar "deps") (PVar "grouped0") (PVar "sccs")) (ELetGroup ((lgb "go" (clause (PWild (PVar "grouped") (PList)) (ETuple (EListLit) (EVar "grouped"))) (clause ((PVar "env") (PVar "grouped") (PCons (PVar "scc") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "contracted") (PVar "groups")) (EApp (EApp (EApp (EApp (EVar "bindingGroups") (EVar "env")) (EVar "deps")) (EVar "grouped")) (EVar "scc"))) (DoLet false false (PVar "marks") (EApp (EVar "goalMarks") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule"))) (DoLet false false (PTuple (PVar "env2") (PVar "schemes") (PVar "grouped2")) (EApp (EApp (EApp (EVar "goGroups") (EVar "contracted")) (EVar "grouped")) (EVar "groups"))) (DoExpr (EApp (EApp (EApp (EVar "settleAwaited") (EFieldAccess (EVar "env") "teDyn")) (EVar "marks")) (EApp (EApp (EVar "awaitedTypes") (EVar "groups")) (EVar "schemes")))) (DoLet false false (PTuple (PVar "restSchemes") (PVar "grouped3")) (EApp (EApp (EApp (EVar "go") (EVar "env2")) (EVar "grouped2")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "++" (EVar "schemes") (EVar "restSchemes")) (EVar "grouped3")))))) (lgb "goGroups" (clause ((PVar "env") (PVar "grouped") (PList)) (ETuple (EVar "env") (EListLit) (EVar "grouped"))) (clause ((PVar "env") (PVar "grouped") (PCons (PVar "group") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "env2") (PVar "schemes") (PVar "grouped2")) (EApp (EApp (EApp (EApp (EVar "processSCC") (EVar "env")) (EVar "sigs")) (EVar "grouped")) (EVar "group"))) (DoLet false false (PTuple (PVar "env3") (PVar "restSchemes") (PVar "grouped3")) (EApp (EApp (EApp (EVar "goGroups") (EVar "env2")) (EVar "grouped2")) (EVar "rest"))) (DoExpr (ETuple (EVar "env3") (EBinOp "++" (EVar "schemes") (EVar "restSchemes")) (EVar "grouped3"))))))) (EApp (EApp (EApp (EVar "go") (EVar "outer")) (EVar "grouped0")) (EVar "sccs"))))
 (DData Private "BindingGroup" () ((variant "BindingGroup" (ConNamed (field "bgMembers" (TyApp (TyCon "List") (TyCon "String"))) (field "bgAwaited" (TyCon "Bool"))))) ())
-(DTypeSig false "goalMarks" (TyFun (TyCon "ModuleCtx") (TyCon "GoalMarks")))
-(DFunDef false "goalMarks" ((PVar "mctx")) (ERecordCreate "GoalMarks" ((fa "gmGoals" (EApp (EApp (EVar "goalsMark") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "gmObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (fa "gmCalls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))))))
 (DTypeSig false "awaitedTypes" (TyFun (TyApp (TyCon "List") (TyCon "BindingGroup")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "awaitedTypes" ((PVar "groups") (PVar "schemes")) (EBlock (DoLet false false (PVar "awaited") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "flatMap") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "bgMembers"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "bgAwaited"))) (EVar "groups")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "name") (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t")))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "awaited")) (EApp (EVar "Some") (EVar "t")) (EVar "None")))) (EVar "schemes")))))
 (DTypeSig false "settleAwaited" (TyFun (TyCon "DynCtx") (TyFun (TyCon "GoalMarks") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
@@ -4152,17 +4202,73 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DFunDef false "ctorSpelling" ((PVar "gctx") (PVar "mid") (PVar "aliases") (PVar "key")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "None") () (EVar "key")) (arm (PCon "Some" (PVar "ms")) () (EBlock (DoLet false false (PVar "name") (EApp (EVar "identityName") (EVar "key"))) (DoLet false false (PVar "denotesKey") (ELam ((PVar "spelled")) (EMatch (EApp (EApp (EApp (EFieldAccess (EVar "ms") "msNamespace") (EVar "mid")) (EVar "NsCtor")) (EVar "spelled")) (arm (PCon "Some" (PCon "Global" (PVar "i"))) () (EBinOp "==" (EApp (EApp (EVar "ifaceIdentity") (EApp (EVar "OriginModule") (EApp (EVar "identModule") (EVar "i")))) (EVar "name")) (EVar "key"))) (arm PWild () (EVar "False"))))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "key")) (EApp (EApp (EVar "find") (EVar "denotesKey")) (EBinOp "::" (EVar "name") (EApp (EApp (EVar "map") (ELam ((PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))) (EVar "aliases"))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_imports") ((mem "definerRowsOf" false) (mem "importDefinersOf" false) (mem "importedCtorTypeDecls" false) (mem "importedSchemeOblEntries" false) (mem "originRowsOf" false) (mem "registerImportOverlay" false))))
+(DUse false (UseGroup ("types" "tc_mark_sets") ((mem "AliasKeyBinding" true) (mem "ScopeClass" true) (mem "ModuleMarking" true))))
+(DUse false (UseGroup ("types" "tc_effects") ((mem "DeclaredBy" true) (mem "DeclaredContract" true) (mem "beginEffectContract" false) (mem "beginEffectSummaryScope" false) (mem "borrowedEffectCells" false) (mem "checkEffectEscape" false) (mem "checkUndeterminedRetEffVars" false) (mem "closeModuleRows" false) (mem "finishEffectContract" false) (mem "holdDeclared" false) (mem "releaseDeclared" false) (mem "finishEffectSummaryScopeKeeping" false) (mem "flushPendingEscapes" false) (mem "freshEffectSummary" false) (mem "memberEffectRoots" false) (mem "reportEffectSummaryFailures" false))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "ordinaryEnvBinding" false) (mem "bindingWithStandalone" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "legacyMethodSchemes" false) (mem "withCtors" false))))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "generalize" false) (mem "qualConstraintKey" false) (mem "lookupSchemeObls" false))))
 (DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "kindScopeOf" false) (mem "implHeadStands" false))))
+(DUse false (UseGroup ("types" "tc_num_default") ((mem "defaultLiveNumRoots" false) (mem "finalizeNumBoundary" false) (mem "numGoalsByVar" false) (mem "numConstrainedIds" false) (mem "tiedSurvivors" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "equateGoalIndices" false) (mem "returnPosMethodNames" false) (mem "goalsMark" false) (mem "goalsSince" false) (mem "goalWindowOf" false) (mem "improveByUniqueImpl" false) (mem "outerRigidIds" false) (mem "refileDeterminedRows" false) (mem "settleDeterminedReads" false) (mem "uOblArgs" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueHelp" false) (mem "cyclicValueMsg" false) (mem "openExportHelp" false) (mem "openExportMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "claimSymbols" false) (mem "directExternSigs" false) (mem "externDecls" false) (mem "foreignSymbolsOf" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternSymbols" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
+(DUse false (UseGroup ("types" "tc_signatures") ((mem "contractBinding" false) (mem "declareRigidVars" false) (mem "preunifySigsEx" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "declaredPredicateSlots" false) (mem "withKnownSupers" false) (mem "funSlotTableAfterPass" false) (mem "registerConstraintRegs" false) (mem "registerInferredConstraints" false) (mem "rejectUnsuppliedCalls" false) (mem "setModulePredicateSlots" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "unify" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "GoalKind" true) (mem "ObligationSite" true) (mem "UObligation" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "CheckRunSeed" true) (mem "DynCtx" true) (mem "DrainFinding" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ModuleCtx" true) (mem "StampCtx" true) (mem "TcEnv" true) (mem "dynFor" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "leavingSaidErrors" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnce" false) (mem "typeScopeIn" false))))
+(DUse false (UseGroup ("types" "tc_unify_rows") ((mem "rowInto" false) (mem "bindRow" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "emptyMethodRowUniverse" false) (mem "MethodSchemeRow" false) (mem "MethodRowUniverse" true) (mem "MethodPredicateSlot" true))))
+(DUse false (UseGroup ("types" "tc_init") ((mem "InitInputs" true) (mem "StoredFacts" false) (mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false) (mem "storeRowsOf" false) (mem "storedDefsOf" false) (mem "storedFactsAt" false))))
+(DUse false (UseGroup ("types" "tc_discard") ((mem "settleIndexDiscards" false))))
+(DUse false (UseGroup ("types" "tc_literal_ranges") ((mem "checkFixedWidthLiterals" false) (mem "checkWideLiterals" false))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "clausesOf" false) (mem "recordForcedBound" false) (mem "recordForcedFileBound" false) (mem "recordMethodGrants" false) (mem "recordTopGrants" false) (mem "settleModuleFileBounds" false))))
+(DUse false (UseGroup ("types" "tc_global") ((mem "calleeNumObls" false) (mem "checkCoherence" false) (mem "checkGradedImplHeads" false) (mem "checkImplCompletenessMap" false) (mem "checkPhantomMethods" false) (mem "checkSuperImpls" false) (mem "inferDefaultBodies" false) (mem "inferUserImplBodies" false) (mem "numCallObls" false) (mem "checkImplOrphans" false))))
+(DUse false (UseGroup ("types" "tc_infer") ((mem "inferExpected" false) (mem "inferMemberClauses" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false))))
+(DUse false (UseGroup ("types" "tc_unify_into") ((mem "unifyInto" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplEnv" true) (mem "RecordInfo" true))))
+(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "goalMarks" false) (mem "checkLetRecDecls" false) (mem "checkRecursiveValue" false) (mem "checkSigsEscaped" false) (mem "checkSigsFixedByExpansive" false) (mem "checkSigsOverExpansive" false) (mem "checkSigsTooGeneral" false) (mem "publishContracts" false) (mem "standingSignatures" false) (mem "declRefNames" false) (mem "depGraphMap" false) (mem "groupCallGoals" false) (mem "groupClauses" false) (mem "groupNames" false) (mem "isLetrecGroup" false) (mem "isSyntacticLambda" false) (mem "memberForce" false) (mem "memberVerdicts" false) (mem "determineGoals" false) (mem "nestedRequireGoals" false) (mem "contextualMembers" false) (mem "quantifiableAuthorities" false) (mem "registerSchemeObligations" false) (mem "quantifyGoalVars" false) (mem "sccProtectedSignatureIds" false) (mem "sccSchemes" false))))
+(DUse false (UseGroup ("types" "tc_slot_variance") ((mem "producedSlotCovariants" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "emptyMethodModulePredicateSlots" false) (mem "ifaceMethodNames" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "GoalBoundary" true) (mem "HeldVerdict" true) (mem "LiveGoal" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "checkDeclaredKinds" false) (mem "checkDeclAuthorityUses" false) (mem "checkEffectParams" false) (mem "checkExternAliases" false) (mem "refuseBinderRow" false))))
 (DUse false (UseGroup ("types" "tc_mark") ((mem "beginModuleMarking" false) (mem "finishModuleMarking" false) (mem "markGroupClauses" false) (mem "markRecursiveOccurrences" false) (mem "scopeClassIn" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "mctxAtIfSome" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "dynJudging" false) (mem "envAtIfSome" false) (mem "freshModuleCtx" false) (mem "mctxAt" false) (mem "plainModuleSeed" false) (mem "seedCheckRunOver" false) (mem "wMark" false) (mem "wWindow" false))))
+(DUse false (UseGroup ("types" "tc_goal_preds") ((mem "callOblsWindow" false))))
+(DUse false (UseGroup ("types" "tc_elab") ((mem "selfDeclArities" false) (mem "selfDeclMask" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "testExpectation" false) (mem "tyvarId" false) (mem "unquantifiedAuthIds" false) (mem "unquantifiedRowIds" false) (mem "effectCells" false) (mem "substMono" false) (mem "schemeIds" false) (mem "effectRoots" false) (mem "authIdsIn" false) (mem "loneAuthIds" false) (mem "idSetInsertAll" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "DeclaredIndices" true) (mem "ConstraintReg" true) (mem "ScopedMember" true))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "schemeOblEntriesFor" false))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieUniverse" false) (mem "ieScopedFor" false))))
+(DUse false (UseGroup ("types" "tc_carried") ((mem "goalRoles" false) (mem "goalsReachingOut" false) (mem "quantifyStatedContext" false) (mem "suppliedByContext" false))))
+(DUse false (UseGroup ("types" "tc_imports") ((mem "definerRowsOf" false) (mem "importDefinersOf" false) (mem "importedCtorTypeDecls" false) (mem "importedSchemeOblEntries" false) (mem "originRowsOf" false) (mem "registerImportOverlay" false))))
+(DUse false (UseGroup ("types" "tc_joins") ((mem "resolvePendingJoins" false))))
+(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "widenOpenedFor" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false))))
+(DUse false (UseGroup ("types" "tc_error_causes") ((mem "importedInt" false) (mem "reportsByCause" false))))
+(DUse false (UseGroup ("types" "tc_expr_shape") ((mem "valueSpanLoc" false))))
+(DUse false (UseGroup ("types" "tc_pat") ((mem "recordBinderType" false) (mem "recordHoverBinder" false) (mem "settleDeferredPatLits" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "CheckedModule" true))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasTable" false) (mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "funDefs" false) (mem "ifaceTabKey" false) (mem "importLocFor" false) (mem "namesToSet" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false))))
+(DUse false (UseGroup ("types" "tc_undetermined") ((mem "rejectUndeterminedVectors" false) (mem "rejectWithheldAmbiguity" false) (mem "undeterminedVectorVerdict" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "LiveMembers" true))))
+(DUse false (UseGroup ("types" "tc_match_checks") ((mem "checkDeferredMatches" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "qualPrepend" false) (mem "QualTable" false) (mem "funSlotTableWithout" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "astTypeFreshTbl" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "methodContexts" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "withDeclaredKinds" false) (mem "loadDataUniverse" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "rejectCyclicAliases" false) (mem "numLitRowIn" false) (mem "sigToScheme" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "EnvBinding" true) (mem "LocalBinder" true) (mem "ModuleBindings" true) (mem "ModuleSeed" true) (mem "ScopedScheme" true))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "enterLevel" false) (mem "freshVar" false) (mem "isPoisoned" false) (mem "freshEffvar" false) (mem "refusedVar" false))))
+(DUse false (UseGroup ("types" "tc_written_context") ((mem "checkWrittenContext" false) (mem "gateRefutesSigned" false) (mem "settleWrittenGoals" false))))
+(DUse false (UseGroup ("types" "tc_stamp") ((mem "InitStep" false) (mem "drainStampQueueArming" false) (mem "enqueueStampCtx" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "exitLevel" false) (mem "settleFieldReads" false) (mem "settlePatLitsDeclared" false))))
+(DUse false (UseGroup ("types" "tc_lambda_hint") ((mem "lambdaParamHelps" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "enterPass" false))))
 (DUse false (UseGroup ("support" "region") ((mem "RegionSite" true) (mem "withRegion" false))))
 (DUse false (UseGroup ("frontend" "resolved_check") ((mem "GlobalStanding" true) (mem "RefFault" false) (mem "clauseGlobalFaults" false) (mem "clauseOneIn" false) (mem "clauseRefFaults" false) (mem "declOriginFaults" false) (mem "localGlobalFaults" false) (mem "localRefFaults" false) (mem "refFaultLoc" false) (mem "refFaultMessage" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "binopDispatchMethod" false) (mem "unopMethod" false) (mem "BinderId" true) (mem "EvId" false) (mem "NameRef" true) (mem "Route" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "identModule" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CheckedModule" true) (mem "DeclaredIndices" true) (mem "emptyMethodRowUniverse" false) (mem "qualPrepend" false) (mem "QualTable" false) (mem "MethodSchemeRow" false) (mem "MethodRowUniverse" true) (mem "AliasKeyBinding" true) (mem "funSlotTableWithout" false) (mem "setFunConstraintDeclared" false) (mem "setMethodPredicateSlots" false) (mem "ScopeClass" true) (mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "WrittenContext" true) (mem "DeclEnvModule" true) (mem "DynCtx" true) (mem "DeclEnvs" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "GoalBoundary" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "HeldVerdict" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "LocalBinder" true) (mem "MethodPredicateSlot" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "ObligationSite" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "StampCtx" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "dynFor" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppSchemeCon" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "entries" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -4172,45 +4278,20 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DUse false (UseGroup ("types" "registry") ((mem "identKey" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "spEmpty" false) (mem "spLookup" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "SummaryFailure" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "EntryTables" true) (mem "PubScheme" true) (mem "ScopeNames" true) (mem "TcDiag" true) (mem "Behind" true) (mem "freezePub" false) (mem "freezeRows" false) (mem "noEntryTables" false) (mem "publishBindings" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasTable" false) (mem "ordinaryEnvBinding" false) (mem "bindingWithStandalone" false) (mem "ceLookupAt" false) (mem "ceRowDoneKey" false) (mem "ceRowIface" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowOrd" false) (mem "ceRowSupers" false) (mem "ceRowsVisibleAt" false) (mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "declEnvsOrdOf" false) (mem "declTopFnNames" false) (mem "emptyMethodModulePredicateSlots" false) (mem "extendBindings" false) (mem "extendLocalVar" false) (mem "extendMethodRows" false) (mem "extendTermBindings" false) (mem "extendVars" false) (mem "funDefs" false) (mem "ieUniverse" false) (mem "ieScopedFor" false) (mem "ifaceMethodNames" false) (mem "ifaceTabKey" false) (mem "importLocFor" false) (mem "legacyMethodSchemes" false) (mem "methodRowsByIdentity" false) (mem "methodSlotKey" false) (mem "namesToSet" false) (mem "publicDataDecl" false) (mem "publicDataDecls" false) (mem "withCtors" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "astTypeFreshTbl" false) (mem "builtinClassesGo" false) (mem "builtinClassesOf" false) (mem "declEnvSeedDataUniverse" false) (mem "ifaceMethodSchemeRows" false) (mem "methodContexts" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "withDeclaredKinds" false) (mem "loadDataUniverse" false) (mem "registerAllData" false) (mem "registerAllDataScoped" false) (mem "rejectCyclicAliases" false) (mem "numLitRowIn" false) (mem "sigToScheme" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "withoutAliasRows" false) (mem "isAliasRowName" false) (mem "aliasConstraintEntries" false) (mem "aliasMethodSpellings" false) (mem "aliasQualifiedMethodEntries" false) (mem "annotateImportedMethodRows" false) (mem "importedMemberBindingNames" false) (mem "insertCtorPop" false) (mem "insertRecordPop" false) (mem "nameableIfaceMethodSet" false) (mem "nameableIfaceRows" false) (mem "reportAmbiguousImportsIn" false) (mem "schemeOblEntriesFor" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "groupArgUnboundIds" false) (mem "monoScheme" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "testExpectation" false) (mem "tyvarId" false) (mem "unquantifiedAuthIds" false) (mem "unquantifiedRowIds" false) (mem "effectCells" false) (mem "substMono" false) (mem "schemeIds" false) (mem "effectRoots" false) (mem "authIdsIn" false) (mem "loneAuthIds" false) (mem "idSetInsertAll" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false))))
 (DUse false (UseGroup ("types" "stored_reads") ((mem "valueOwner" false))))
-(DUse false (UseGroup ("types" "tc_init") ((mem "InitInputs" true) (mem "StoredFacts" false) (mem "InitViolation" true) (mem "aliasImports" false) (mem "bindsValue" false) (mem "initInputsAt" false) (mem "initOrder" false) (mem "initRulesAndOrder" false) (mem "initValueGraphOf" false) (mem "narrowSolvedSites" false) (mem "narrowablePart" false) (mem "storeRowsOf" false) (mem "storedDefsOf" false) (mem "storedFactsAt" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "MainSpelling" true) (mem "definesTopMain" false) (mem "mainUseSite" false) (mem "mainUsedMsg" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "equateGoalIndices" false) (mem "returnPosMethodNames" false) (mem "goalsMark" false) (mem "goalsSince" false) (mem "goalWindowOf" false) (mem "improveByUniqueImpl" false) (mem "outerRigidIds" false) (mem "refileDeterminedRows" false) (mem "settleDeterminedReads" false) (mem "uOblArgs" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
-(DUse false (UseGroup ("types" "tc_carried") ((mem "goalRoles" false) (mem "goalsReachingOut" false) (mem "quantifyStatedContext" false) (mem "suppliedByContext" false))))
-(DUse false (UseGroup ("types" "tc_effects") ((mem "DeclaredBy" true) (mem "DeclaredContract" true) (mem "beginEffectContract" false) (mem "beginEffectSummaryScope" false) (mem "borrowedEffectCells" false) (mem "checkEffectEscape" false) (mem "checkUndeterminedRetEffVars" false) (mem "closeModuleRows" false) (mem "finishEffectContract" false) (mem "holdDeclared" false) (mem "releaseDeclared" false) (mem "finishEffectSummaryScopeKeeping" false) (mem "flushPendingEscapes" false) (mem "freshEffectSummary" false) (mem "memberEffectRoots" false) (mem "reportEffectSummaryFailures" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "clausesOf" false) (mem "recordForcedBound" false) (mem "recordForcedFileBound" false) (mem "recordMethodGrants" false) (mem "recordTopGrants" false) (mem "settleModuleFileBounds" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "mctxAtIfSome" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "dynJudging" false) (mem "envAtIfSome" false) (mem "freshModuleCtx" false) (mem "mctxAt" false) (mem "plainModuleSeed" false) (mem "seedCheckRunOver" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callOblsWindow" false) (mem "checkCallObligationsU" false) (mem "checkWrittenContext" false) (mem "defaultLiveNumRoots" false) (mem "gateRefutesSigned" false) (mem "declaredPredicateSlots" false) (mem "withKnownSupers" false) (mem "finalizeNumBoundary" false) (mem "numGoalsByVar" false) (mem "funSlotTableAfterPass" false) (mem "numConstrainedIds" false) (mem "registerConstraintRegs" false) (mem "registerInferredConstraints" false) (mem "rejectUndeterminedVectors" false) (mem "rejectUnsuppliedCalls" false) (mem "rejectWithheldAmbiguity" false) (mem "setModulePredicateSlots" false) (mem "settleWrittenGoals" false) (mem "tiedSurvivors" false) (mem "undeterminedVectorVerdict" false))))
-(DUse false (UseGroup ("types" "tc_global") ((mem "calleeNumObls" false) (mem "checkCoherence" false) (mem "checkGradedImplHeads" false) (mem "checkImplCompletenessMap" false) (mem "checkPhantomMethods" false) (mem "checkSuperImpls" false) (mem "inferDefaultBodies" false) (mem "inferUserImplBodies" false) (mem "numCallObls" false) (mem "checkImplOrphans" false))))
-(DUse false (UseGroup ("types" "tc_stamp") ((mem "InitStep" false) (mem "drainStampQueueArming" false) (mem "enqueueStampCtx" false))))
-(DUse false (UseGroup ("types" "tc_error_causes") ((mem "importedInt" false) (mem "reportsByCause" false))))
-(DUse false (UseGroup ("types" "tc_lambda_hint") ((mem "lambdaParamHelps" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "captureScope" false) (mem "closeScope" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "isPoisoned" false) (mem "resolvePendingJoins" false) (mem "rowInto" false) (mem "settleFieldReads" false) (mem "settlePatLitsDeclared" false) (mem "unify" false) (mem "unifyIn" false) (mem "unifyInto" false) (mem "widenOpenedFor" false) (mem "bindRow" false) (mem "freshEffvar" false) (mem "producedSlotCovariants" false) (mem "refusedVar" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "checkDeclaredKinds" false) (mem "checkDeclAuthorityUses" false) (mem "checkEffectParams" false) (mem "checkExternAliases" false) (mem "refuseBinderRow" false))))
-(DUse false (UseGroup ("types" "tc_infer") ((mem "checkDeferredMatches" false) (mem "checkFixedWidthLiterals" false) (mem "settleIndexDiscards" false) (mem "checkWideLiterals" false) (mem "contractBinding" false) (mem "declareRigidVars" false) (mem "inferExpected" false) (mem "inferMemberClauses" false) (mem "preunifySigsEx" false) (mem "valueSpanLoc" false))))
-(DUse false (UseGroup ("types" "tc_groups") ((mem "GoalMarks" true) (mem "checkLetRecDecls" false) (mem "checkRecursiveValue" false) (mem "checkSigsEscaped" false) (mem "checkSigsFixedByExpansive" false) (mem "checkSigsOverExpansive" false) (mem "checkSigsTooGeneral" false) (mem "publishContracts" false) (mem "standingSignatures" false) (mem "declRefNames" false) (mem "depGraphMap" false) (mem "groupCallGoals" false) (mem "groupClauses" false) (mem "groupNames" false) (mem "isLetrecGroup" false) (mem "isSyntacticLambda" false) (mem "memberForce" false) (mem "memberVerdicts" false) (mem "determineGoals" false) (mem "nestedRequireGoals" false) (mem "contextualMembers" false) (mem "quantifiableAuthorities" false) (mem "registerSchemeObligations" false) (mem "quantifyGoalVars" false) (mem "sccProtectedSignatureIds" false) (mem "sccSchemes" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "cyclicSuperIfaceMsg" false) (mem "cyclicValueHelp" false) (mem "cyclicValueMsg" false) (mem "openExportHelp" false) (mem "openExportMsg" false) (mem "ordinalSentinelMsg" false) (mem "topLevelEffectMsg" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "builtinLabel" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "pureRow" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false) (mem "joinLocs" false) (mem "moduleAliases" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "claimSymbols" false) (mem "directExternSigs" false) (mem "externDecls" false) (mem "foreignSymbolsOf" false) (mem "ffiCheckExternsCrossable" false) (mem "ffiCheckExternsLabelled" false) (mem "ffiCheckExternSymbols" false) (mem "ffiStampMode" false) (mem "nonGeneratedExternDecls" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "firstExprLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve_stamp") ((mem "stampDeclWith" false) (mem "stampTopScope" false))))
 (DUse false (UseGroup ("types" "iface_spelling") ((mem "usePathsOf" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "last" false) (mem "partition" false) (mem "take" false) (mem "updateAt" false))))
 (DUse false (UseGroup ("string") ((mem "splitOnce" false) (mem "stripPrefix" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "newBindingSummary" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "leavingSaidErrors" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelpFixAt" false) (mem "pushTypeErrorOnce" false) (mem "typeScopeIn" false))))
-(DUse false (UseGroup ("types" "tc_elab") ((mem "selfDeclArities" false) (mem "selfDeclMask" false))))
-(DUse false (UseGroup ("types" "tc_pat") ((mem "recordBinderType" false) (mem "recordHoverBinder" false) (mem "settleDeferredPatLits" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "recordInvocationView" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "carriedRows" false) (mem "exportedValueNames" false) (mem "namesWritten" false) (mem "pubUsePaths" false) (mem "useModId" false))))
@@ -4389,8 +4470,6 @@ ctorSpelling gctx mid aliases key = match gctx.markSetsRef.value
 (DTypeSig false "processSCCs" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))))))))
 (DFunDef false "processSCCs" ((PVar "outer") (PVar "sigs") (PVar "deps") (PVar "grouped0") (PVar "sccs")) (ELetGroup ((lgb "go" (clause (PWild (PVar "grouped") (PList)) (ETuple (EListLit) (EVar "grouped"))) (clause ((PVar "env") (PVar "grouped") (PCons (PVar "scc") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "contracted") (PVar "groups")) (EApp (EApp (EApp (EApp (EVar "bindingGroups") (EVar "env")) (EVar "deps")) (EVar "grouped")) (EVar "scc"))) (DoLet false false (PVar "marks") (EApp (EVar "goalMarks") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule"))) (DoLet false false (PTuple (PVar "env2") (PVar "schemes") (PVar "grouped2")) (EApp (EApp (EApp (EVar "goGroups") (EVar "contracted")) (EVar "grouped")) (EVar "groups"))) (DoExpr (EApp (EApp (EApp (EVar "settleAwaited") (EFieldAccess (EVar "env") "teDyn")) (EVar "marks")) (EApp (EApp (EVar "awaitedTypes") (EVar "groups")) (EVar "schemes")))) (DoLet false false (PTuple (PVar "restSchemes") (PVar "grouped3")) (EApp (EApp (EApp (EVar "go") (EVar "env2")) (EVar "grouped2")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "++" (EVar "schemes") (EVar "restSchemes")) (EVar "grouped3")))))) (lgb "goGroups" (clause ((PVar "env") (PVar "grouped") (PList)) (ETuple (EVar "env") (EListLit) (EVar "grouped"))) (clause ((PVar "env") (PVar "grouped") (PCons (PVar "group") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "env2") (PVar "schemes") (PVar "grouped2")) (EApp (EApp (EApp (EApp (EVar "processSCC") (EVar "env")) (EVar "sigs")) (EVar "grouped")) (EVar "group"))) (DoLet false false (PTuple (PVar "env3") (PVar "restSchemes") (PVar "grouped3")) (EApp (EApp (EApp (EVar "goGroups") (EVar "env2")) (EVar "grouped2")) (EVar "rest"))) (DoExpr (ETuple (EVar "env3") (EBinOp "++" (EVar "schemes") (EVar "restSchemes")) (EVar "grouped3"))))))) (EApp (EApp (EApp (EVar "go") (EVar "outer")) (EVar "grouped0")) (EVar "sccs"))))
 (DData Private "BindingGroup" () ((variant "BindingGroup" (ConNamed (field "bgMembers" (TyApp (TyCon "List") (TyCon "String"))) (field "bgAwaited" (TyCon "Bool"))))) ())
-(DTypeSig false "goalMarks" (TyFun (TyCon "ModuleCtx") (TyCon "GoalMarks")))
-(DFunDef false "goalMarks" ((PVar "mctx")) (ERecordCreate "GoalMarks" ((fa "gmGoals" (EApp (EApp (EVar "goalsMark") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (fa "gmObls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "implObls"))) (fa "gmCalls" (EApp (EVar "wMark") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "obls"))))))
 (DTypeSig false "awaitedTypes" (TyFun (TyApp (TyCon "List") (TyCon "BindingGroup")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "awaitedTypes" ((PVar "groups") (PVar "schemes")) (EBlock (DoLet false false (PVar "awaited") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "bgMembers"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "g")) (EFieldAccess (EVar "g") "bgAwaited"))) (EVar "groups")))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "name") (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t")))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "awaited")) (EApp (EVar "Some") (EVar "t")) (EVar "None")))) (EVar "schemes")))))
 (DTypeSig false "settleAwaited" (TyFun (TyCon "DynCtx") (TyFun (TyCon "GoalMarks") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))

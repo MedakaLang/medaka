@@ -1,3 +1,7 @@
+import types.tc_mark.{constrainedSigNames}
+import types.tc_drive.{
+  Driven(..), ElabResult, DriveOutputs(..), emptyDriveOutputs
+}
 import list.{lookup}
 import types.program_facts.{withSymbolOrigins}
 import support.diag_codes.{DiagCode(..)}
@@ -86,7 +90,6 @@ import types.extern_source.{externSourceHeadRows}
 import frontend.ast.{externDecls}
 import backend.extern_catalog.{runtimeDomain}
 import frontend.ast.{Decl(..), Loc(..), Pat, Expr(..)}
-import types.tc_types.{Driven(..), ElabResult}
 import frontend.parser.{
   parseResult,
   parseLocatedResult,
@@ -143,7 +146,6 @@ import entries.entry_support.{
 import support.util.{joinNl, startsWith, splitOnChar, filterList}
 import string.{trimAscii}
 import types.publish.{PubScheme(..), ppPubScheme}
-import types.tc_types.{DriveOutputs(..), emptyDriveOutputs}
 import types.typecheck.{
   checkedFfiExternTypeNamesModules,
   checkOneSchemeFullK,
@@ -164,7 +166,6 @@ import backend.wasm_emit.{
   makeWasmEmitInput,
 }
 import backend.wasm_reach.{buildEmitPlanReached}
-import types.tc_mark.{constrainedSigNames}
 
 -- ARG CONTRACT (Stage 3): the FIRST arg is a MODE, dispatched below.
 --   compile  <runtime> <core> <entry> [root ...]      → analyze→emit (today's behavior)

@@ -207,7 +207,7 @@ cost of the names it uses; on the compiler's own check the bound is the 3% of §
 Every occurrence of a global leaves resolve as `ERef x (Global ident)`
 (`docs/design/NAME-IDENTITY-DESIGN.md` §3.2, landed). Inference drops the identity and
 looks the spelling up in `teVars` (`inferRef` and `lookupVar`,
-`compiler/types/tc_infer.mdk`), so `teVars` has to hold every spelling the module could
+`compiler/types/tc_infer_names.mdk` and `compiler/types/tc_term_env.mdk`), so `teVars` has to hold every spelling the module could
 write. `moduleSeedFor` therefore builds, for each module, a row for each export of each
 alias and wildcard import under the importer's spelling, six tables keyed by it
 (`ModuleSeed`), and a copy of the runtime's and prelude's rows in front

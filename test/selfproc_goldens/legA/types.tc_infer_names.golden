@@ -1,0 +1,13 @@
+inferDictAt : TcEnv -> String -> EvId -> Mono
+inferGlobalDictAt : TcEnv -> String -> EvId -> Mono
+inferGrantedAt : TcEnv -> String -> EvId -> Mono
+inferLocalDictAt : TcEnv -> String -> EvId -> Mono
+inferRef : TcEnv -> String -> NameRef -> Mono
+inferVar : TcEnv -> String -> Mono
+inferVarBindingId : TcEnv -> String -> Int -> EnvBinding -> Mono
+inferVarId : TcEnv -> String -> Int -> Mono
+inferVarPlainId : TcEnv -> String -> Int -> Mono
+inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
+occurrenceSchemes : TcEnv -> Expr -> String -> List Scheme
+recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
+recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit

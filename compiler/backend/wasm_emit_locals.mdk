@@ -4,8 +4,8 @@
 import frontend.route.{routeCount, sharedRoutes}
 import backend.wasm_symbol_names as WN
 import backend.wasm_repr.{LocalSlot(..), WasmRepr(..), physicalType, slotIndex}
-import backend.wasm_demand.{Env, exprHasFallthrough}
-import backend.wasm_demand as WD
+import backend.wasm_core_shapes.{exprHasFallthrough}
+import backend.wasm_scope.{Env, EnvRef(..), envLookup}
 import backend.trmc_analysis.{flattenApp}
 import ir.core_walk.{armChildren, bindName, patBinders}
 import frontend.ast.{BinderId(..), Pat(..), Route(..)}
@@ -56,14 +56,14 @@ rawSlotKeyW ord name = "\{ord} \{name}"
 export
 localTargetW : Prog -> Env -> String -> String
 localTargetW prog env name =
-  if rawProgramW prog then match WD.envLookup name env
-    WD.LocalBinder ord =>
+  if rawProgramW prog then match envLookup name env
+    LocalBinder ord =>
       match omLookup (rawSlotKeyW ord name) (progFnCtx prog).localSlots.value
         Some slot => intToString (slotIndex slot)
         None => panic ("wasm: missing numeric local for binder " ++ ord)
     _ => panic ("wasm: missing scoped binder for local " ++ name)
-  else match WD.envLookup name env
-    WD.LocalSynthetic i => "$" ++ wParamId (ParamPosition i)
+  else match envLookup name env
+    LocalSynthetic i => "$" ++ wParamId (ParamPosition i)
     _ => "$" ++ gname name
 
 export

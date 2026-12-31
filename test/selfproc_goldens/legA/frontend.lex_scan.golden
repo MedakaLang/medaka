@@ -1,111 +1,55 @@
 afterBinderKeyword : Array Char -> Int -> Bool
+afterExpr : Array Char -> Int -> Bool
 afterIdentChar : Array Char -> Int -> Bool
-afterNl : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> Int -> Int -> RawTok
-at : Array Char -> Int -> Char
 atLineStart : Array Char -> Int -> Bool
 atToken : Array Char -> Int -> Token
+blanksStart : Array Char -> Int -> Int
+blockCommentEnd : Array Char -> Int -> Option Int
 bracketTok : Array Char -> Int -> Token
-btClose : Array Char -> Int -> Int -> Int
-byteLiteralIsName : Array Char -> Int -> Int -> Int -> Bool
+byteLiteralIsName : Array Char -> Int -> Int -> Bool
 byteRename : Array Char -> Int -> String
-closeBrace : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-closesAfterMarks : Array Char -> Int -> Int -> Bool
-collectNoUs : Array Char -> Int -> Int -> List Char
-consumeNl : Array Char -> Int -> Int -> Int -> (Int, Int)
-digitVal : Char -> Int
-digitsEnd : Array Char -> Int -> Int -> Int
-dollarProblem : Array Char -> Int -> Int -> ParseDiagnosticKind
-dotContinuesAccess : Array Char -> Int -> Int -> Bool
-emit : ScanCursor -> Int -> Int -> LexFrame -> Token -> Int -> Int -> RawTok
-emitOne : ScanCursor -> RawTok -> Int -> Int -> LexFrame -> RawTok
-expEnd : Array Char -> Int -> Int -> Int
-floatTok : ScanCursor -> Array Char -> Int -> Int -> Int -> Int -> LexFrame -> RawTok
-floatTokEnd : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-gluedNumberTok : ScanCursor -> Array Char -> Int -> Int -> Int -> RawTok
-handleNewline : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-identEnd : Array Char -> Int -> Int -> Int
+closeBrace : ScanCursor -> Int -> RawTok
+closedLiteral : LiteralCursor -> String -> Int -> Bool -> RawTok
+continuesLine : Token -> Bool
+dedentOne : String -> String
+emit : ScanCursor -> Token -> Int -> Int -> RawTok
+emitRead : ScanCursor -> Int -> (a -> Token) -> Result LexError (a, Int) -> RawTok
+endsExpr : Char -> Bool
+fail : ScanCursor -> LexError -> RawTok
+findFrom : (Char -> Bool) -> Array Char -> Int -> Int
 identToken : Array Char -> Int -> Int -> Token
-intLitOverflows : Array Char -> Int -> Int -> Bool
-is2 : Array Char -> Int -> Int -> Char -> Char -> Bool
-is3 : Array Char -> Int -> Int -> Char -> Char -> Char -> Bool
+isBareFraction : Array Char -> Int -> Bool
 isCombiningMark : Char -> Bool
-isContinued : LiteralPart -> Bool
-isExpMarker : Char -> Bool
-isExprEnd : Char -> Bool
-isFloatAt : Array Char -> Int -> Int -> Bool
-isGlued : Array Char -> Int -> Int -> Bool
-isMalformedExpDot : Array Char -> Int -> Int -> Bool
-isMalformedLeadingDot : Array Char -> Int -> Int -> Bool
-isMalformedRadixPrefix : Array Char -> Int -> Int -> Bool
-isMalformedTrailingDot : Array Char -> Int -> Int -> Bool
-isRadixDigit : Char -> Char -> Bool
-isRadixPrefix : Array Char -> Int -> Int -> Bool
-isTriple : LiteralFlavor -> Bool
-isTripleAt : Array Char -> Int -> Int -> Bool
 keywordOrIdent : String -> Token
 kwCandidate : Array Char -> Int -> Int -> Bool
 kwStart : Char -> Bool
-leadingOp : Array Char -> Int -> Int -> Option (Token, Int)
-lexErrorTok : ScanCursor -> Int -> Int -> ParseDiagnosticKind -> RawTok
-magnitudeInt : Int -> Int
-malformedExpDotTok : ScanCursor -> Array Char -> Int -> Int -> Int -> RawTok
-malformedLeadingDotTok : ScanCursor -> Array Char -> Int -> Int -> RawTok
-malformedRadixErr : ScanCursor -> Int -> String -> String -> String -> RawTok
-malformedRadixTok : ScanCursor -> Array Char -> Int -> Int -> RawTok
-malformedTrailingDotTok : ScanCursor -> Array Char -> Int -> Int -> RawTok
-minusTok : Array Char -> Int -> Int -> Token
-nextIsComment : Array Char -> Int -> Int -> Bool
-numFinish : ScanCursor -> Array Char -> Int -> Int -> Int -> Int -> LexFrame -> RawTok
-numberEnd : Array Char -> Int -> Int -> Int
-openBrace : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-opensByteLiteral : Array Char -> Int -> Int -> Bool
-opensRawLiteral : Array Char -> Int -> Int -> Bool
-parseIntFrom : Array Char -> Int -> Int -> Int -> Int
-parseIntNeg : Array Char -> Int -> Int -> Int -> Int
-parseRadix : Array Char -> Int -> Int -> Int -> Int -> Int
-parseRadixNeg : Array Char -> Int -> Int -> Int -> Int -> Int
-radixBase : Char -> Int
-radixEnd : Array Char -> Int -> Int -> Char -> Int
-radixKind : Char -> Bool
-radixLitOverflows : Array Char -> Int -> Int -> Char -> Bool
-radixMagOverflows : List Char -> Int -> Int -> Bool
-radixMaxLead : Char -> Int
-radixMaxLen : Char -> Int
-radixTok : ScanCursor -> Array Char -> Int -> Int -> Int -> Char -> Int -> LexFrame -> RawTok
-scan : Array Char -> Int -> ScanCursor -> List RawTok
-scanAt : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> Char -> RawTok
-scanBacktick : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanBarOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanByte : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanChar : ScanCursor -> Array Char -> Int -> Int -> LexFrame -> RawTok
-scanColonOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanDotOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanEqOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanGtOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanLiteral : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> LiteralFlavor -> LiteralPart -> RawTok
-scanLower : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanLtOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanNumber : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanOne : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-scanOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> Char -> RawTok
-scanRadix : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
+leadingOp : Array Char -> Int -> Option (Token, Int)
+minusTok : Array Char -> Int -> Token
+moveTo : ScanCursor -> Int -> RawTok -> RawTok
+nextLine : Array Char -> Int -> (Int, Int)
+notAnOperator : Array Char -> Int -> Char -> LexError
+openBrace : ScanCursor -> Int -> RawTok
+openedHole : LiteralCursor -> String -> Int -> RawTok
+openingLiteral : Array Char -> Int -> LiteralCursor
+opensByteLiteral : Array Char -> Int -> Bool
+opensRawLiteral : Array Char -> Int -> Bool
+pairOp : Char -> Char -> Option Token
+scan : ScanCursor -> List RawTok
+scanAt : ScanCursor -> Array Char -> Int -> Char -> RawTok
+scanBacktick : ScanCursor -> Array Char -> Int -> RawTok
+scanBlockComment : ScanCursor -> Array Char -> Int -> RawTok
+scanByte : ScanCursor -> Array Char -> Int -> RawTok
+scanLineComment : ScanCursor -> Array Char -> Int -> RawTok
+scanLiteral : ScanCursor -> LexFrame -> LiteralCursor -> RawTok
+scanNewline : ScanCursor -> Array Char -> Int -> RawTok
+scanOne : ScanCursor -> Int -> RawTok
+scanOp : ScanCursor -> Array Char -> Int -> Char -> RawTok
 scanRaw : String -> List RawTok
 scanRawChars : Array Char -> List RawTok
-scanRawLiteral : ScanCursor -> Array Char -> Int -> Int -> LexFrame -> RawTok
 scanRawUndedentedChars : Array Char -> List RawTok
-scanTwoOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> Char -> Char -> Token -> Int -> RawTok
-scanUpper : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
-sigRadixDigits : Array Char -> Int -> Int -> List Char
-singleCharBody : Array Char -> Int -> Int -> Bool
-singleDedent : String -> String
-singleOp : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> Char -> RawTok
-skipBlanksBack : Array Char -> Int -> Int
-skipBlockComment : Array Char -> Int -> Int -> Int -> Int
-skipLineComment : Array Char -> Int -> Int -> Int
-stripLeadingUs : Array Char -> Int -> Int -> String
-substrNoUs : Array Char -> Int -> Int -> String
-wideBase : Array Char -> Int -> Int
-wideHalves : Int -> List Char -> Option (Int, Int)
-wideHalvesGo : Int -> List Char -> Int -> Int -> Option (Int, Int)
-wideIntTok : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> List Char -> RawTok
+scanSingle : ScanCursor -> Array Char -> Int -> Char -> RawTok
+scanWord : ScanCursor -> Array Char -> Int -> RawTok
+singleCharBody : Array Char -> Int -> Bool
+singleOp : Array Char -> Int -> Char -> Option Token
+startsComment : Array Char -> Int -> Bool
 wordEndsAt : Array Char -> Int -> String -> Bool

@@ -4,6 +4,18 @@
 -- water a serving drive carries to the next (`noteHighWater`, `raiseToHighWater`).
 -- A minted `ModuleCtx` or `GraphCtx` is needed throughout, so none of these is a doctest.
 
+import types.tc_types.{CheckRunSeed(..), ModuleCtx(..)}
+import types.tc_diag.{recordTypeError}
+import types.tc_state.{
+  blankModuleCtx, dictParamName, initialModuleCtx, interners, mctxAt,
+  mctxAtIfSome, noteHighWater, noteInterners, plainModuleSeed, probeGraphCtx,
+  raiseToHighWater, seedCheckRunOver, wAll, wMark, wPush, wLive, wPushAll,
+  wRest, wRestore, wSnapshot, wWindow, currentScopeStore,
+  defaultReceiverOrdinal, renderEvidenceBinder
+}
+import types.tc_mono.{monoScheme}
+import types.tc_held.{Windowed(..)}
+import types.tc_test_support_test.{intM}
 import support.diag_codes.{DiagCode(..)}
 import list.{reverse, sort}
 import test.{
@@ -22,26 +34,9 @@ import frontend.parser.{parse}
 import support.ordmap.{omKeys}
 import support.util.{contains}
 import types.repr.{Mono(..), Tyvar(..), ppScheme}
-import types.tc_mono.{monoScheme}
-import types.tc_test_support_test.{intM}
 import frontend.ast.{Decl, Loc(..)}
-import types.tc_diag.{recordTypeError}
-import types.tc_state.{
-  blankModuleCtx, dictParamName, initialModuleCtx, interners, mctxAt,
-  mctxAtIfSome, noteHighWater, noteInterners, plainModuleSeed, probeGraphCtx,
-  raiseToHighWater, seedCheckRunOver, wAll, wMark, wPush, wLive, wPushAll,
-  wRest, wRestore, wSnapshot, wWindow
-}
 import types.publish.{TcDiag(..), Behind(..), tcMsg}
-import types.tc_types.{
-  CheckRunSeed(..),
-  ModuleCtx(..),
-  Windowed(..),
-}
 import types.scopes.{DefaultBodyIdentity(..)}
-import types.tc_state.{
-  currentScopeStore, defaultReceiverOrdinal, renderEvidenceBinder
-}
 import types.scopes as Scopes
 import types.scopes.{ScopeOwner(..)}
 import frontend.ast.{TyConOrigin(..)}

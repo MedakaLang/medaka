@@ -1,0 +1,142 @@
+-- Tests of `types.tc_mismatch`: what the report of a clash says of the application it
+-- happened in.
+
+import types.tc_unify.{unify, unifyIn}
+import types.tc_types.{
+  ArgumentRead(..), DynCtx(..), GraphCtx(..), ModuleCtx(..), TcConfig(..),
+  dynFor
+}
+import types.tc_mono.{tconBuiltin}
+import types.tc_test_support_test.{fresh, messagesOf, shownOf}
+import frontend.ast.{
+  Decl(..), Expr(..), Loc(..), TyConOrigin(..), UseMember(..), UsePath(..)
+}
+import support.ordmap.{omEmpty, omInsert}
+import test.{expectAll, expectEqual}
+import types.repr.{Mono(..)}
+
+-- A module whose `take` is imported by name from `string`, with the cells the
+-- module install leaves for `import string.{take}`.
+importingTake : Bool -> ModuleCtx
+importingTake stdlibOwned =
+  let m = fresh ()
+  let loc = Loc "t.mdk" 1 0 1 0
+  m.mcCells.currentImportDefinersRef := omInsert "take" "string" omEmpty
+  m.mcCells.currentImportOriginsRef := omInsert "take" "take" omEmpty
+  m.mcCells.methodScopeCtxRef := Some (
+    [DUse False (UseGroup ["string"] [UseMember "take" False loc None]) loc],
+    [],
+    0,
+  )
+  m.mcGraph.config := { m.mcGraph.config.value |
+    tcStdlibOwned =
+      if stdlibOwned then omInsert "string" () omEmpty else omEmpty,
+  }
+  m
+
+test "a clash at the application of a selectively imported stdlib name says which module the name came from" =
+  let m = importingTake True
+  let dyn = { dynFor m | dcCallee = Some "take" }
+  unifyIn dyn (tconBuiltin "Int") (tconBuiltin "Bool")
+  unifyIn
+    { dyn | dcCallee = Some "drop" }
+    (tconBuiltin "Int")
+    (tconBuiltin "Bool")
+  unify m (tconBuiltin "Int") (tconBuiltin "Bool")
+  expectEqual
+    [
+      "type mismatch: Int vs Bool\nhelp: `take` here is `string.take` (selectively imported from `string`); an unqualified `take` from any other module needs its own import",
+      "type mismatch: Int vs Bool",
+      "type mismatch: Int vs Bool",
+    ]
+    (shownOf m)
+
+test "a clash at a head imported from a user module carries no import note" =
+  let m = importingTake False
+  unifyIn
+    { dynFor m | dcCallee = Some "take" }
+    (tconBuiltin "Int")
+    (tconBuiltin "Bool")
+  expectEqual ["type mismatch: Int vs Bool"] (messagesOf m)
+
+test "a clash inside an argument names the argument's whole type and the slot's" =
+  let m = fresh ()
+  let int = tconBuiltin "Int"
+  let bool = tconBuiltin "Bool"
+  let listOf = TApp (tconBuiltin "List")
+  let arrayOf = TApp (tconBuiltin "Array")
+  let inSlot =
+    slot arg =>
+      { dynFor m | dcArgument = Some (WholeArgument (EVar "f") slot arg) }
+  let arrayListClash =
+    "type mismatch: List Int vs Array Int\nhelp: one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"
+  -- A part of each type clashes: the note carries both whole types.
+  unifyIn
+    (inSlot (listOf (listOf int)) (listOf (arrayOf int)))
+    (listOf (listOf int))
+    (listOf (arrayOf int))
+  unifyIn
+    { inSlot (listOf int) (listOf bool) | dcCallee = Some "sum" }
+    (listOf int)
+    (listOf bool)
+  -- The clash is the two whole types, in either order: no argument to add,
+  -- though a clash of an array with a list names the conversions.
+  unifyIn (inSlot int bool) int bool
+  unifyIn (inSlot int bool) bool int
+  unifyIn (inSlot (listOf int) (arrayOf int)) (listOf int) (arrayOf int)
+  -- A head desugar wrote has no argument the program wrote.
+  unifyIn
+    { inSlot (listOf (listOf int)) (listOf (arrayOf int)) |
+      dcCallee = Some "$core.deferThen",
+    }
+    (listOf (listOf int))
+    (listOf (arrayOf int))
+  -- With a selectively imported head the import note moves to the help line.
+  let imp = importingTake True
+  unifyIn
+    { dynFor imp |
+      dcCallee = Some "take",
+      dcArgument =
+        Some
+          (WholeArgument
+            (EVar "take")
+            (listOf (listOf int))
+            (listOf (arrayOf int))),
+    }
+    (listOf (listOf int))
+    (listOf (arrayOf int))
+  expectAll [
+    expectEqual
+      [
+        "type mismatch: List Int vs Array Int; the argument is `List (Array Int)` where `List (List Int)` is expected\nhelp: one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array",
+        "type mismatch: Int vs Bool; the argument is `List Bool` where `sum` takes `List Int`",
+        "type mismatch: Int vs Bool",
+        "type mismatch: Bool vs Int",
+        arrayListClash,
+        arrayListClash,
+      ]
+      (shownOf m),
+    expectEqual
+      [
+        "type mismatch: List Int vs Array Int; the argument is `List (Array Int)` where `take` takes `List (List Int)`",
+      ]
+      (messagesOf imp),
+  ]
+
+test "a clash in a part of an argument that has no type yet names the slot" =
+  let m = fresh ()
+  let string = tconBuiltin "String"
+  let bool = tconBuiltin "Bool"
+  let listOf = TApp (tconBuiltin "List")
+  let inPart = slot => { dynFor m | dcArgument = Some (PartOfArgument slot) }
+  unifyIn { inPart (listOf string) | dcCallee = Some "takeList" } string bool
+  unifyIn (inPart (listOf string)) string bool
+  -- The part is the whole slot: nothing to add.
+  unifyIn (inPart string) string bool
+  expectEqual
+    [
+      "type mismatch: String vs Bool; this is in an argument where `takeList` takes `List String`",
+      "type mismatch: String vs Bool; this is in an argument where `List String` is expected",
+      "type mismatch: String vs Bool",
+    ]
+    (shownOf m)

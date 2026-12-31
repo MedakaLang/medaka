@@ -11,6 +11,7 @@ stages=DESUGAR,MARK
 -- the drive that typechecked the program and folds a refusal into each shape a
 -- caller reports in.
 
+import types.tc_drive.{DriveOutputs(..)}
 import driver.diagnostics.{
   FileDiags(..), CheckDrive(..), Diag, diagIsError, pushDiags
 }
@@ -27,7 +28,6 @@ import tools.target_check.{
   foldTargetDiags, ppTargetDiag, targetDiagFile, targetRefusal
 }
 import types.target_profile.{selectedProfile}
-import types.tc_types.{DriveOutputs(..)}
 import list.{last}
 
 -- The selected profile's refusals of a typechecked program: the prelude
@@ -153,6 +153,7 @@ reportKey stdlibDir (CjParts _ files) path =
 reportKey _ _ path = path
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "FileDiags" true) (mem "CheckDrive" true) (mem "Diag" false) (mem "diagIsError" false) (mem "pushDiags" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "readFileSafe" false))))
 (DUse false (UseGroup ("driver" "diag_report") ((mem "relDiagPath" false))))
@@ -165,7 +166,6 @@ reportKey _ _ path = path
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "effectModules" false) (mem "namedOutputs" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false) (mem "ppTargetDiag" false) (mem "targetDiagFile" false) (mem "targetRefusal" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DTypeAlias true "TargetJudge" () (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "CheckDrive") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Diag"))))))))
 (DTypeSig true "checkTargetRefusal" (TyCon "TargetJudge"))
@@ -186,6 +186,7 @@ reportKey _ _ path = path
 (DFunDef false "reportKey" (PWild PWild (PVar "path")) (EVar "path"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "FileDiags" true) (mem "CheckDrive" true) (mem "Diag" false) (mem "diagIsError" false) (mem "pushDiags" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "readFileSafe" false))))
 (DUse false (UseGroup ("driver" "diag_report") ((mem "relDiagPath" false))))
@@ -198,7 +199,6 @@ reportKey _ _ path = path
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "effectModules" false) (mem "namedOutputs" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "foldTargetDiags" false) (mem "ppTargetDiag" false) (mem "targetDiagFile" false) (mem "targetRefusal" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DTypeAlias true "TargetJudge" () (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "CheckDrive") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Diag"))))))))
 (DTypeSig true "checkTargetRefusal" (TyCon "TargetJudge"))

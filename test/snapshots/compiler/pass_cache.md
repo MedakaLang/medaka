@@ -5,12 +5,12 @@ stages=DESUGAR,MARK
 -- compiler/driver/pass_cache.mdk — the per-module results an analysis under a keyed prelude
 -- serves to the next one: resolve verdicts and raw-tree diagnostics.
 
+import types.tc_drive.{DriveOutputs(..)}
 import driver.diagnostic_value.{Diag(..)}
 import frontend.ast.{Decl(..)}
 import frontend.resolve.{ResolvedModule}
 import frontend.visibility.{ModuleExports, useModuleIds}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys, omRestrict}
-import types.tc_types.{DriveOutputs(..)}
 import driver.load_records.{LoadedDecls(..), loadedSourceOf}
 import support.util.{joinNl, anyList, allList, filterList, lenKey}
 import backend.llvm_symbols as LlvmSymbols
@@ -214,12 +214,12 @@ ifaceRowsText mid rows =
         (optionOr [] rows))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedModule" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false) (mem "omRestrict" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "lenKey" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
@@ -261,12 +261,12 @@ ifaceRowsText mid rows =
 (DFunDef false "ifaceRowsText" ((PVar "mid") (PVar "rows")) (EApp (EVar "stringConcat") (EBinOp "::" (EApp (EVar "lenKey") (EVar "mid")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "fst") (EVar "row"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "joinNl") (EApp (EVar "snd") (EVar "row")))))) (ELit (LString ""))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "rows"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedModule" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false) (mem "omRestrict" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "anyList" false) (mem "allList" false) (mem "filterList" false) (mem "lenKey" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))

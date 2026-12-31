@@ -1,0 +1,287 @@
+-- Raw string literals that end, or begin, where their writer did not mean them to.
+
+import frontend.lex_literal.{copyCharRange, hashRun}
+import frontend.lex_token.{Token(..), peekTok}
+import frontend.lexer.{tokenize}
+import frontend.parse_diagnostic.{
+  ParseDiagnostic, ParseDiagnosticKind(..), locateParseProblem
+}
+import frontend.parse_locate.{LexedText(..)}
+import support.source_index.{SourceIndex, offsetToSourcePosition}
+
+-- At a `.` glued to a raw string literal (`p.r"x"`), or at that literal, the
+-- token index of the literal; the lexer reads `r"` after a `.` as the
+-- literal's prefix, never as a field `r` applied to a string.  A parse stops
+-- at the `.` when it gives the field access up and at the literal when it
+-- reports the field name it wanted there.
+export
+rawLiteralAfterDot : LexedText -> Int -> Option Int
+rawLiteralAfterDot text pos = match rawLiteralAt text pos
+  None => rawLiteralAt text (pos - 1)
+  found => found
+
+rawLiteralAt : LexedText -> Int -> Option Int
+rawLiteralAt (LexedText { src, toks, offs, ... }) pos =
+  if pos < 0 || pos + 1 >= arrayLength offs then
+    None
+  else match (peekTok toks pos, peekTok toks (pos + 1))
+    (TDot, TString _) =>
+      let at = arrayGetUnsafe (pos + 1) offs
+      let chars = stringToChars src
+      if at == arrayGetUnsafe pos offs + 1
+        && at < arrayLength chars
+        && arrayGetUnsafe at chars == 'r' then
+        Some (pos + 1)
+      else
+        None
+    _ => None
+
+-- Whether a raw string of `hashes` hashes opens at `p`.
+opensHashed : Array Char -> Int -> Int -> Int -> Bool
+opensHashed chars len hashes p =
+  p + hashes + 1 < len
+    && arrayGetUnsafe p chars == 'r'
+    && hashRun chars len (p + 1) == hashes
+    && arrayGetUnsafe (p + 1 + hashes) chars == '"'
+
+-- Whether a quote that ends a raw string of `hashes` hashes is at `p`.
+closesHashed : Array Char -> Int -> Int -> Int -> Bool
+closesHashed chars len hashes p =
+  p >= 0
+    && p < len
+    && arrayGetUnsafe p chars == '"'
+    && hashRun chars len (p + 1) >= hashes
+
+-- A source's codepoints beside its tokens and the offsets they start at.
+data RawScan = {
+  rsChars : Array Char,
+  rsLen : Int,
+  rsToks : Array Token,
+  rsOffs : Array Int,
+}
+
+-- The count of hashes of the raw string that is token `i`; 0 for any other.
+hashesOfToken : RawScan -> Int -> Int
+hashesOfToken scan i = match peekTok scan.rsToks i
+  TString _ =>
+    let at = arrayGetUnsafe i scan.rsOffs
+    if at < scan.rsLen && arrayGetUnsafe at scan.rsChars == 'r' then
+      hashRun scan.rsChars scan.rsLen (at + 1)
+    else
+      0
+  _ => 0
+
+-- Whether the text in [from, to) holds an opening of `hashes` hashes.
+holdsOpener : Array Char -> Int -> Int -> Int -> Int -> Bool
+holdsOpener chars len hashes from to = go from
+  where
+    go p
+      | p >= to = False
+      | opensHashed chars len hashes p = True
+      | otherwise = go (p + 1)
+
+-- The offset of the first closing quote at or after `from` that no opening
+-- after `from` has a literal for.
+unopenedClose : Array Char -> Int -> Int -> Int -> Option Int
+unopenedClose chars len hashes from = go from
+  where
+    go p
+      | p >= len = None
+      | closesHashed chars len hashes p = Some p
+      | opensHashed chars len hashes p = skip (p + 2 + hashes)
+      | otherwise = go (p + 1)
+    skip p
+      | p >= len = None
+      | closesHashed chars len hashes p = go (p + 1 + hashes)
+      | otherwise = skip (p + 1)
+
+-- The line of a codepoint offset.
+lineOfOffset : SourceIndex -> Int -> Int
+lineOfOffset index offset =
+  fst (optionOr (1, 0) (offsetToSourcePosition index offset))
+
+-- The index of the first lex error at or after token `i`, or the count of
+-- tokens.
+lexErrorFrom : Array Token -> Int -> Int
+lexErrorFrom toks i
+  | i >= arrayLength toks = i
+  | otherwise = match peekTok toks i
+    TLexError _ => i
+    _ => lexErrorFrom toks (i + 1)
+
+isLexError : Token -> Bool
+isLexError (TLexError _) = True
+isLexError _ = False
+
+-- Whether the source lexes with no error once its text in [open, after) is
+-- one empty string.
+lexesWithout : Array Char -> Int -> Int -> Int -> Bool
+lexesWithout chars len open after =
+  let before = copyCharRange chars 0 open
+  let rest = copyCharRange chars after len
+  not (any isLexError (tokenize "\{before}\"\"\{rest}"))
+
+-- Whether a token of the stream holds the codepoint at `p`.
+inToken : Array Int -> Array Int -> Int -> Bool
+inToken offs ends p = go 0
+  where
+    go j
+      | j >= arrayLength offs = False
+      | arrayGetUnsafe j offs <= p && p < arrayGetUnsafe j ends = True
+      | otherwise = go (j + 1)
+
+-- Whether what is at `p` ends the use of a string before it: the end of the
+-- line or of the source, a closing bracket or a comma.
+endsUse : Array Char -> Int -> Int -> Bool
+endsUse chars len p = p >= len || closes (arrayGetUnsafe p chars)
+  where
+    closes c =
+      c == '\n' || c == '\r' || c == ')' || c == ']' || c == '}' || c == ','
+
+-- Whether the line of the codepoint at `p` is a line comment from its
+-- indentation on.
+onCommentLine : Array Char -> Int -> Bool
+onCommentLine chars p = dashes (lineStart (p - 1))
+  where
+    lineStart q
+      | q < 0 = 0
+      | arrayGetUnsafe q chars == '\n' = q + 1
+      | otherwise = lineStart (q - 1)
+    dashes q
+      | q + 1 >= p = False
+      | arrayGetUnsafe q chars == ' ' || arrayGetUnsafe q chars == '\t' =
+        dashes (q + 1)
+      | otherwise =
+        arrayGetUnsafe q chars == '-' && arrayGetUnsafe (q + 1) chars == '-'
+
+-- The offset of the closing quote that the raw string opened at `open` and
+-- ended before `close` was written to end at: the first quote after
+-- `close` with no opening of its own that leaves the source lexing with no
+-- error when the string runs on to it. A quote in a comment is passed over:
+-- before `errorAt`, where the stream's first lex error is, one that no token
+-- holds, and from there on, where there are no tokens, one on a comment
+-- line. So is every quote after the first eight.
+intendedClose : Array Char ->
+  Int ->
+  Int ->
+  Array Int ->
+  Array Int ->
+  Int ->
+  Int ->
+  Int ->
+  Option Int
+intendedClose chars len hashes offs ends errorAt open close = go close 8
+  where
+    go from tries = match unopenedClose chars len hashes from
+      Some stray if tries > 0 =>
+        let next = stray + 1 + hashes
+        if isInCode stray && lexesWithout chars len open next then
+          Some stray
+        else
+          go next (tries - 1)
+      _ => None
+    isInCode stray =
+      if stray >= errorAt then
+        not (onCommentLine chars stray)
+      else
+        inToken offs ends stray
+
+-- a hashed raw string that ended early: its count of hashes and the offsets of
+-- its opening, its end and the quote it was written to end at
+data EarlyEnd = EarlyEnd { hashes : Int, open : Int, close : Int, stray : Int }
+
+-- Whether hashed raw string token `i` ended before its writer meant it to,
+-- as its count of hashes and the offsets of its opening, of its end and of
+-- the closing quote it was written to end at. One of three signs is asked
+-- for beside that quote: the string's text holds an opening of its own count
+-- of hashes, as the text of a quoted literal does; the line goes on past the
+-- string with something that does not end its use; or the quote is followed
+-- by something that does. With `needsOpener` only the first sign counts.
+earlyEndOf : RawScan -> Array Int -> Int -> Bool -> Int -> Option EarlyEnd
+earlyEndOf scan ends errorAt needsOpener i =
+  let chars = scan.rsChars
+  let len = scan.rsLen
+  let hashes = hashesOfToken scan i
+  let open = arrayGetUnsafe i scan.rsOffs
+  let close = arrayGetUnsafe i ends
+  let held =
+    hashes > 0
+      && holdsOpener chars len hashes (open + 2 + hashes) (close - 1 - hashes)
+  if hashes == 0 || needsOpener && not held then
+    None
+  else match intendedClose chars len hashes scan.rsOffs ends errorAt open close
+    Some stray if held
+      || not (endsUse chars len close)
+      || endsUse chars len (stray + 1 + hashes) =>
+      Some EarlyEnd { hashes, open, close, stray }
+    _ => None
+
+-- The raw string of a stream that ended early: the first whose text holds an
+-- opening of its own count, else the last before the stream's first lex
+-- error, at token `firstError`.
+earlyEndIn : RawScan -> Array Int -> Int -> Int -> Option EarlyEnd
+earlyEndIn scan ends firstError errorAt = match holder 0
+  Some found => Some found
+  None => andThen (lastHashed (firstError - 1)) (early False)
+  where
+    early needsOpener i = earlyEndOf scan ends errorAt needsOpener i
+    holder i
+      | i >= arrayLength scan.rsToks = None
+      | otherwise = match early True i
+        Some found => Some found
+        None => holder (i + 1)
+    lastHashed i
+      | i < 0 = None
+      | hashesOfToken scan i > 0 = Some i
+      | otherwise = lastHashed (i - 1)
+
+-- For a source that did not parse, the hashed raw string that ended before
+-- its writer meant it to, because its text holds a quote followed by its
+-- count of hashes: what follows such a string is read as code, so the first
+-- error of that code is far from its cause. The diagnostic is at the quote
+-- and hashes the string ended at. The ends of the tokens are asked for only
+-- when one of them is a hashed raw string.
+export
+rawStringEndedEarly : LexedText -> Option ParseDiagnostic
+rawStringEndedEarly text =
+  let chars = stringToChars text.src
+  let scan = RawScan {
+    rsChars = chars,
+    rsLen = arrayLength chars,
+    rsToks = text.toks,
+    rsOffs = text.offs,
+  }
+  if hashedFrom scan 0 then
+    earlyEndDiagnostic scan text.index (text.ends ())
+  else
+    None
+
+-- Whether a token at or after `i` is a hashed raw string.
+hashedFrom : RawScan -> Int -> Bool
+hashedFrom scan i
+  | i >= arrayLength scan.rsToks = False
+  | hashesOfToken scan i > 0 = True
+  | otherwise = hashedFrom scan (i + 1)
+
+earlyEndDiagnostic : RawScan ->
+  (Unit -> SourceIndex) ->
+  Array Int ->
+  Option ParseDiagnostic
+earlyEndDiagnostic scan index ends =
+  let firstError = lexErrorFrom scan.rsToks 0
+  let errorAt =
+    if firstError < arrayLength scan.rsToks then
+      arrayGetUnsafe firstError scan.rsOffs
+    else
+      scan.rsLen
+  map
+    ((EarlyEnd { hashes, open, close, stray }) =>
+      locateParseProblem
+        (index ())
+        (close - 1 - hashes)
+        close
+        (RawStringEndsEarly
+          hashes
+          (lineOfOffset (index ()) open)
+          (lineOfOffset (index ()) stray)))
+    (earlyEndIn scan ends firstError errorAt)

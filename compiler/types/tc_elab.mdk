@@ -12,91 +12,53 @@
 -- `tc_module`.
 
 import types.tc_scheme.{lookupQualPayload}
-import frontend.route.{instanceRoute, foldRoutes}
+import types.tc_solve.{
+  admittedSelection, builtinClassPresent, exactReturnRoutes, isLocalAbsName,
+  methodReturnAmbiguousWithoutGiven, methodReturnArgs,
+  methodReturnResolutionValid, noteMethodReturnTrace, numericReturnRoute,
+  slotRoutes, routesOfMonosTopV, solveExactReturnOnce
+}
+import types.tc_solve_check.{setFunPredicateSlots}
+import types.tc_goals.{
+  PendingDictApp(..), SiteKind(..), MethodReturnRequest, PendingEntry(..),
+  PendingMethodDict, RecDictApp(..)
+}
 import types.tc_types.{
-  qualRows,
-  qualModuleRows,
-  QualTable,
-  setFunConstraintDeclared,
-  setMethodPredicateSlots,
-  AdmittedAnswer(..),
-  EntailKind(..),
-  GrantBinder(..),
-  MethodReturnTraceStage(..),
-  PendingDictApp(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  SiteCtx(..),
-  SiteKind(..),
-  GrantOcc,
-  GrantState,
-  grantTopKey,
-  GraphCtx,
-  LocalAbs,
-  MethodGrant,
-  MethodReturnRequest,
-  ModuleCtx,
-  PassEvidence(..),
-  PassMethod(..),
-  PendingEntry(..),
-  PendingMethodDict,
-  RecDictApp(..),
+  setFunConstraintDeclared, setMethodPredicateSlots, SiteCtx(..), GraphCtx,
+  LocalAbs, ModuleCtx
 }
-import types.tc_mono.{anyMember}
-import types.tc_state.{dictParamName, interners}
-import types.tc_env.{
-  builtinClassOfMethod,
-  builtinClassName,
-  builtinIfaceRef,
-  builtinClassOrigin,
-  declTopFnNames,
-  methodSlotKey,
-  namesToSet,
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_grants.{
+  boundLabelOf, evOrdinal, isTailGrantId, methodGrantCount, tailGrantId,
+  refuseLostFileBounds, refuseUnplacedFileBounds, fileValueKey, grantOccOf,
+  hasFileBoundValue, isFallthrough, isLambda, methodGrantOf, moduleValueBounds
 }
-import types.tc_decls.{methodDictArityOf}
-import types.tc_solve_givens.{lookupPredicateSlots}
+import types.tc_trace.{MethodReturnTraceStage(..)}
+import types.tc_shadow.{methodCellOf}
 import types.tc_solve_entail.{
   builtinOperandHead, entail, implDictRoutesForRow, rowRouteKey,
   selectedCallSupers
 }
-import types.tc_solve.{
-  admittedSelection,
-  builtinClassPresent,
-  exactReturnRoutes,
-  isLocalAbsName,
-  methodReturnAmbiguousWithoutGiven,
-  methodReturnArgs,
-  methodReturnResolutionValid,
-  noteMethodReturnTrace,
-  numericReturnRoute,
-  slotRoutes,
-  routesOfMonosTopV,
-  solveExactReturnOnce,
-}
-import types.tc_solve_check.{setFunPredicateSlots}
-import types.tc_mark.{constrainedSigNames}
-import frontend.decl_heads.{hasHeadBody}
-import types.tc_shadow.{
-  methodCellOf,
-}
-import types.tc_grants.{
-  boundLabelOf,
-  evOrdinal,
-  isTailGrantId,
-  methodGrantCount,
-  tailGrantId,
-  refuseLostFileBounds,
-  refuseUnplacedFileBounds,
-  fileValueKey,
-  grantOccOf,
-  hasFileBoundValue,
-  isFallthrough,
-  isLambda,
-  methodGrantOf,
-  moduleValueBounds,
-}
-import types.tc_occurrence.{isGrantOnlyEv, mintMethodCellRaw}
 import types.tc_groups.{sigConstraints}
+import types.tc_method_env.{methodSlotKey}
+import types.tc_mark.{constrainedSigNames}
+import types.tc_state.{dictParamName, interners}
+import types.tc_mono.{anyMember}
+import types.tc_occurrence.{isGrantOnlyEv, mintMethodCellRaw}
+import types.tc_drive.{PassEvidence(..), PassMethod(..)}
+import types.tc_grant_state.{
+  GrantBinder(..), GrantOcc, GrantState, grantTopKey, MethodGrant
+}
+import types.tc_env.{
+  builtinClassOfMethod, builtinClassName, builtinIfaceRef, builtinClassOrigin,
+  declTopFnNames, namesToSet
+}
+import types.tc_slot_tables.{qualRows, qualModuleRows, QualTable}
+import types.tc_decls.{methodDictArityOf}
+import types.tc_walks.{AdmittedAnswer(..), EntailKind(..)}
+import types.tc_solve_givens.{lookupPredicateSlots}
+import frontend.route.{instanceRoute, foldRoutes}
+import frontend.decl_heads.{hasHeadBody}
 import frontend.ast.{
   binopDispatchMethod,
   unopMethod,

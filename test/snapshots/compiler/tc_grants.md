@@ -1,5 +1,5 @@
 # META
-source_lines=1228
+source_lines=1210
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_grants: capability grant recording: which grants a binding records (the top, recursive,
@@ -15,42 +15,24 @@ stages=DESUGAR,MARK
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  BindingRole(..),
-  grantTopKey,
-  refBindingId,
-  methodGrantKey,
-  setGrantIds,
-  AbsorptionEvent(..),
-  FileBoundCandidate(..),
-  GrantBinder(..),
-  GrantCallee(..),
-  GrantOcc(..),
-  MethodGrant(..),
-  GraphCtx,
-  MethodSchemeRow,
-  OwnCall(..),
-  ModuleCtx,
-  TcEnv,
-}
-import types.tc_mono.{
-  tconBuiltin,
-  arrowArity,
-  authCellsIn,
-  authOrderIn,
-  authOrderRow,
-  authRowCells,
-  containsI,
-  rowSame,
-  schemeAuthIds,
-  tyArrowCount,
-}
-import types.tc_state.{currentScopeStore, wPushAll, wRestore, wWindow}
-import types.tc_env.{lookupBinding}
-import types.tc_diag.{pushTypeErrorOncePerSite}
-import types.tc_unify.{captureScope}
+import types.tc_term_env.{lookupBinding}
 import types.tc_solve.{isLocalAbsName}
+import types.tc_types.{refBindingId, GraphCtx, ModuleCtx, TcEnv}
+import types.tc_diag.{pushTypeErrorOncePerSite}
+import types.tc_slots.{MethodSchemeRow}
+import types.tc_recording.{captureScope}
+import types.tc_state.{currentScopeStore, wPushAll, wRestore, wWindow}
+import types.tc_mono.{
+  tconBuiltin, arrowArity, authCellsIn, authOrderIn, authOrderRow, authRowCells,
+  containsI, rowSame, schemeAuthIds, tyArrowCount
+}
+import types.tc_bodies.{BindingRole(..)}
+import types.tc_grant_state.{
+  grantTopKey, methodGrantKey, setGrantIds, GrantBinder(..), GrantCallee(..),
+  GrantOcc(..), MethodGrant(..)
+}
+import types.tc_held.{AbsorptionEvent(..), FileBoundCandidate(..), OwnCall(..)}
+import support.diag_codes.{DiagCode(..)}
 import types.expr_loc.{isNoLoc}
 import types.effect_authority.{
   Authority(..),
@@ -1232,14 +1214,18 @@ clausesOf : String -> OrdMap (List (List Pat, Expr)) -> List (List Pat, Expr)
 clausesOf n m = reverse (clausesAt n m)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "BindingRole" true) (mem "grantTopKey" false) (mem "refBindingId" false) (mem "methodGrantKey" false) (mem "setGrantIds" false) (mem "AbsorptionEvent" true) (mem "FileBoundCandidate" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "GraphCtx" false) (mem "MethodSchemeRow" false) (mem "OwnCall" true) (mem "ModuleCtx" false) (mem "TcEnv" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false) (mem "arrowArity" false) (mem "authCellsIn" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "authRowCells" false) (mem "containsI" false) (mem "rowSame" false) (mem "schemeAuthIds" false) (mem "tyArrowCount" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "lookupBinding" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "captureScope" false))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "lookupBinding" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "isLocalAbsName" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "MethodSchemeRow" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "captureScope" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wWindow" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false) (mem "arrowArity" false) (mem "authCellsIn" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "authRowCells" false) (mem "containsI" false) (mem "rowSame" false) (mem "schemeAuthIds" false) (mem "tyArrowCount" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "BindingRole" true))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "grantTopKey" false) (mem "methodGrantKey" false) (mem "setGrantIds" false) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "AbsorptionEvent" true) (mem "FileBoundCandidate" true) (mem "OwnCall" true))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "expr_loc") ((mem "isNoLoc" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authHasVars" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarName" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabelOf" false) (mem "effvarId" false) (mem "narrowFileAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "runtimeBoundLabels" false))))
@@ -1493,14 +1479,18 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "clausesOf" ((PVar "n") (PVar "m")) (EApp (EVar "reverse") (EApp (EApp (EVar "clausesAt") (EVar "n")) (EVar "m"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "BindingRole" true) (mem "grantTopKey" false) (mem "refBindingId" false) (mem "methodGrantKey" false) (mem "setGrantIds" false) (mem "AbsorptionEvent" true) (mem "FileBoundCandidate" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "GraphCtx" false) (mem "MethodSchemeRow" false) (mem "OwnCall" true) (mem "ModuleCtx" false) (mem "TcEnv" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false) (mem "arrowArity" false) (mem "authCellsIn" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "authRowCells" false) (mem "containsI" false) (mem "rowSame" false) (mem "schemeAuthIds" false) (mem "tyArrowCount" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "lookupBinding" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "captureScope" false))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "lookupBinding" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "isLocalAbsName" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "MethodSchemeRow" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "captureScope" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wWindow" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "tconBuiltin" false) (mem "arrowArity" false) (mem "authCellsIn" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "authRowCells" false) (mem "containsI" false) (mem "rowSame" false) (mem "schemeAuthIds" false) (mem "tyArrowCount" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "BindingRole" true))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "grantTopKey" false) (mem "methodGrantKey" false) (mem "setGrantIds" false) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "AbsorptionEvent" true) (mem "FileBoundCandidate" true) (mem "OwnCall" true))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "expr_loc") ((mem "isNoLoc" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authHasVars" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarName" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomLabelOf" false) (mem "effvarId" false) (mem "narrowFileAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "runtimeBoundLabels" false))))

@@ -1,0 +1,19 @@
+-- Tests of `types.tc_signatures`: the rigid variables of a signature.  Pre-unification reads the
+-- members of a group and is driven in `tc_infer_test`.
+
+import types.tc_signatures.{declareRigidVars}
+import types.tc_test_support_test.{scoped}
+import test.{expectEqual}
+import list.{sort}
+
+import support.ordmap.{omKeys}
+
+test "declareRigidVars records each key once and keeps the earlier ones" =
+  let m = scoped ()
+  declareRigidVars m []
+  let none = omKeys m.mcCells.declaredSigVarIds.value
+  declareRigidVars m ["a", "b"]
+  declareRigidVars m ["b", "c"]
+  expectEqual
+    ([], ["a", "b", "c"])
+    (none, sort (omKeys m.mcCells.declaredSigVarIds.value))

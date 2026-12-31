@@ -1,6 +1,7 @@
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
 -- schema, the check it observes, and its answer as JSON and as text.  What a position
 -- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
+import types.tc_dispatch_evidence.{dispatchTrace}
 import driver.diagnostics.{
   CheckDrive(..), FileDiags(..), Diag(..), diagIsError, eachPlace
 }
@@ -40,7 +41,6 @@ import types.dispatch_evidence.{
   ModuleDispatches(..), NoEvidenceReason(..), Owner(..), Premise(..),
   SitePlace(..), SiteUse(..), goalText
 }
-import types.tc_dispatch_evidence.{dispatchTrace}
 
 -- ── the call ─────────────────────────────────────────────────────────────────
 

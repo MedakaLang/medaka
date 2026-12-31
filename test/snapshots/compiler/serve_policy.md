@@ -7,6 +7,11 @@ stages=DESUGAR,MARK
 --
 -- The policy reaches the drive's drain and its open-variable test through
 -- `ServeOps`, which `typecheck.mdk` builds once; this module imports nothing from it.
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
+import types.tc_decl_envs.{InvocationView}
+import types.tc_mono.{unquantifiedRowIds}
+import types.tc_drive.{ModuleServe(..), ServeStep(..)}
+import types.tc_bindings.{ExportBinding(..)}
 import list.{drop, span, take}
 import map as M
 import string.{lines}
@@ -43,12 +48,7 @@ import types.publish.{
   emptyCompletedMains, completedMain
 }
 import types.repr.{Mono}
-import types.tc_mono.{unquantifiedRowIds}
-import types.tc_types.{
-  ExportBinding(..), GraphCtx(..), InvocationView, ModuleCtx(..),
-  ModuleServe(..), ServeStep(..)
-}
-export import types.tc_types.{StepKeys(..)}
+export import types.tc_drive.{StepKeys(..)}
 import types.prelude_interface.{joinKey, thawScheme}
 import frontend.ast.{
   Decl, ExternBind(..), ExternDecl, SiblingPair, externBindings, externDecls
@@ -745,6 +745,11 @@ withMarked ((mid, p), row) = (
 )
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "InvocationView" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "unquantifiedRowIds" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "ModuleServe" true) (mem "ServeStep" true))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ExportBinding" true))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "span" false) (mem "take" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("string") ((mem "lines" false))))
@@ -757,9 +762,7 @@ withMarked ((mid, p), row) = (
 (DUse false (UseGroup ("types" "module_interface") ((mem "ModuleKey" true) (mem "ModuleInterface" true) (mem "ModuleRows" false) (mem "applyModuleInterface" false) (mem "applyModuleTrees" false) (mem "captureModuleRows" false) (mem "freezeModuleInterface" false) (mem "freezeModuleTrees" false) (mem "freshModuleSerial" false) (mem "moduleCacheHit" false) (mem "graphRowsOf" false) (mem "noteGraphRows" false) (mem "moduleInterfaceIdentity" false) (mem "privateBindingsOf" false) (mem "recordModuleInterface" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "PubScheme" false) (mem "TcDiag" false) (mem "freezeRows" false) (mem "CompletedMains" false) (mem "emptyCompletedMains" false) (mem "completedMain" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "unquantifiedRowIds" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ExportBinding" true) (mem "GraphCtx" true) (mem "InvocationView" false) (mem "ModuleCtx" true) (mem "ModuleServe" true) (mem "ServeStep" true))))
-(DUse true (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
+(DUse true (UseGroup ("types" "tc_drive") ((mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false) (mem "thawScheme" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "ExternBind" true) (mem "ExternDecl" false) (mem "SiblingPair" false) (mem "externBindings" false) (mem "externDecls" false))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "hasHeadBody" false))))
@@ -845,6 +848,11 @@ withMarked ((mid, p), row) = (
 (DFunDef false "withMarked" ((PTuple (PTuple (PVar "mid") (PVar "p")) (PVar "row"))) (ETuple (EVar "mid") (ERecordUpdate (EVar "p") ((fa "dpSchemes" (EFieldAccess (EVar "row") "schemes")) (fa "dpErrs" (EFieldAccess (EVar "row") "errors")) (fa "dpWarns" (EFieldAccess (EVar "row") "warnings"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "InvocationView" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "unquantifiedRowIds" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "ModuleServe" true) (mem "ServeStep" true))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ExportBinding" true))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "span" false) (mem "take" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("string") ((mem "lines" false))))
@@ -857,9 +865,7 @@ withMarked ((mid, p), row) = (
 (DUse false (UseGroup ("types" "module_interface") ((mem "ModuleKey" true) (mem "ModuleInterface" true) (mem "ModuleRows" false) (mem "applyModuleInterface" false) (mem "applyModuleTrees" false) (mem "captureModuleRows" false) (mem "freezeModuleInterface" false) (mem "freezeModuleTrees" false) (mem "freshModuleSerial" false) (mem "moduleCacheHit" false) (mem "graphRowsOf" false) (mem "noteGraphRows" false) (mem "moduleInterfaceIdentity" false) (mem "privateBindingsOf" false) (mem "recordModuleInterface" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "PubScheme" false) (mem "TcDiag" false) (mem "freezeRows" false) (mem "CompletedMains" false) (mem "emptyCompletedMains" false) (mem "completedMain" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "unquantifiedRowIds" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ExportBinding" true) (mem "GraphCtx" true) (mem "InvocationView" false) (mem "ModuleCtx" true) (mem "ModuleServe" true) (mem "ServeStep" true))))
-(DUse true (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
+(DUse true (UseGroup ("types" "tc_drive") ((mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false) (mem "thawScheme" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "ExternBind" true) (mem "ExternDecl" false) (mem "SiblingPair" false) (mem "externBindings" false) (mem "externDecls" false))))
 (DUse false (UseGroup ("frontend" "decl_heads") ((mem "hasHeadBody" false))))

@@ -1,6 +1,8 @@
 -- compiler/driver/check_json.mdk — `check` as a JSON report, from a file or from a text, for
 -- `medaka check --json` and the MCP server.
 
+import types.tc_types.{TraceSink}
+import types.tc_drive.{DriveInputs(..)}
 import driver.interface_files.{PreludeInputs(..)}
 import driver.stage_diags.{overrideDiag}
 import driver.diagnostics.{
@@ -26,7 +28,6 @@ import frontend.parser.{
 }
 import list.{last}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..), TraceSink}
 import types.target_profile.{selectedProfile}
 import driver.load_error.{LoadError(..)}
 import driver.load_records.{LoadedDecls(..), idAndDecls}

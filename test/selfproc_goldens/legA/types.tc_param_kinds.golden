@@ -1,0 +1,70 @@
+anyKRow : List Kind -> Bool
+anySlotIsRow : Int -> List (List Ty, List String) -> Bool
+appliedKinds : Map String (List (TabKey, List Kind)) -> TabKey -> List a -> Option (List Kind)
+argHeadVar : Ty -> List String
+argKindOf : (TyConOrigin -> String -> Option (List Kind)) -> List (String, Kind) -> Ty -> Kind
+builtinParamKinds : TyConOrigin -> String -> Option (List Kind)
+carriesKind : List (String, Kind) -> List String -> Bool
+constraintHeadsIn : Ty -> List String
+constraintKindUses : KindReads -> List (String, Kind) -> Constraint -> List (String, Kind)
+declGradedScope : GraphCtx -> List String -> List (Option KindAnn) -> List (String, List Kind)
+declGradedScopeAdd : String -> List Kind -> List (String, List Kind) -> List (String, List Kind)
+declKindEntriesIn : GraphCtx -> List (TabKey, List Kind) -> List Decl -> List (TabKey, List Kind)
+declKindEntriesPublicIn : GraphCtx -> List (TabKey, List Kind) -> List Decl -> List (TabKey, List Kind)
+declKindsIn : GraphCtx -> List (TabKey, List Kind) -> List Decl -> List (Option (TabKey, List Kind))
+declKindsReadKnown : GraphCtx -> List Decl -> Bool
+declKindsSolved : GraphCtx -> List (TabKey, List Kind) -> List Decl -> List (Option (Bool, (TabKey, List Kind)))
+declParamKinds : GraphCtx -> List String -> List (Option KindAnn) -> List Kind
+declaredPairs : List String -> List (Option Kind) -> List (String, Kind)
+declaredParamKinds : GraphCtx -> List String -> List (Option KindAnn) -> List (Option Kind)
+declaredSlotKinds : GraphCtx -> Option KindAnn -> List Kind
+headKindsIn : Map String (List (TabKey, List Kind)) -> TyConOrigin -> String -> Option (List Kind)
+ifaceMethodVarApps : String -> IfaceMethod -> List (List Ty, List String)
+ifaceParamKindsDecl : GraphCtx -> KindReads -> Option KindAnn -> String -> List Super -> List IfaceMethod -> List Kind
+ifaceParamKindsOf : String -> List IfaceMethod -> List Kind
+ifaceSlotKinds : Int -> List (List Ty, List String) -> List Kind
+isHeadArg : Ty -> Bool
+joinedKinds : List (String, Kind) -> List (String, Kind)
+kindAnnAtom : GraphCtx -> KindAnn -> Kind
+kindAnnSlots : GraphCtx -> KindAnn -> List Kind
+kindClashes : Kind -> Kind -> Bool
+kindEq : Kind -> Kind -> Bool
+kindEvidence : KindReads -> KindHead -> List (String, Kind)
+kindHasArrow : Kind -> Bool
+kindHeadInfers : Option KindHead -> Bool
+kindHeadOf : GraphCtx -> Bool -> Decl -> Option KindHead
+kindHeadRound : KindReads -> KindHead -> (TabKey, List Kind)
+kindHeadStart : KindHead -> (TabKey, List Kind)
+kindHeadsOf : GraphCtx -> List Decl -> List (Option KindHead)
+kindHeadsPassHeads : List (Option KindHead) -> Bool
+kindIsIndex : Kind -> Bool
+kindJoin : Kind -> Kind -> Kind
+kindOfAnn : GraphCtx -> Option KindAnn -> Kind
+kindOfParams : List Kind -> Kind
+kindParams : Kind -> List Kind
+kindTypeOnly : Kind -> Bool
+kindUses : KindReads -> List (String, Kind) -> Option Kind -> Ty -> List (String, Kind)
+kindUsesAt : KindReads -> List (String, Kind) -> List Kind -> List Ty -> List (String, Kind)
+kindUsesIn : KindReads -> List (String, Kind) -> Option Kind -> Ty -> List (String, Kind)
+kindsEq : List Kind -> List Kind -> Bool
+kindsFixpoint : List (TabKey, List Kind) -> Map String (List (TabKey, List Kind)) -> List (Option KindHead) -> Int -> List (Option (TabKey, List Kind)) -> List (Option (TabKey, List Kind))
+leftUnapplied : List Kind -> Int -> Kind
+methodParamKind : KindReads -> String -> IfaceMethod -> List Kind
+padAnns : List String -> List (Option KindAnn) -> List (Option KindAnn)
+paramKindsFrom : List (String, Kind) -> List String -> List (Option Kind) -> List Kind
+passesHead : Ty -> Bool
+passesHeadIn : Ty -> Bool
+sameKindRows : List (Option (TabKey, List Kind)) -> List (Option (TabKey, List Kind)) -> Bool
+sameVarKinds : List (String, Kind) -> List (String, Kind) -> Bool
+superParamKinds : (TyConOrigin -> String -> Option (List Kind)) -> String -> Super -> List Kind
+takesConstructor : Kind -> Bool
+takesPosition : Ty -> Bool
+varArgNames : Ty -> List String
+varArgNamesIn : Ty -> List String
+varHeadApps : String -> Ty -> List (List Ty)
+varHeadHere : String -> Ty -> List Ty -> List (List Ty)
+varKindsFix : KindReads -> List (String, Kind) -> List (Option Kind, Ty) -> Int -> List (String, Kind) -> List (String, Kind)
+varKindsOf : KindReads -> List (String, Kind) -> List (Option Kind, Ty) -> List (String, Kind)
+varKindsRound : KindReads -> List (String, Kind) -> List (Option Kind, Ty) -> List (String, Kind) -> List (String, Kind)
+varSlots : List (String, Kind) -> String -> List Kind
+withPublicity : List (Option KindHead) -> List (Option (TabKey, List Kind)) -> List (Option (Bool, (TabKey, List Kind)))

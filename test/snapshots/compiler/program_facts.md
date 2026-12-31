@@ -2,6 +2,7 @@
 source_lines=131
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_drive.{DriveOutputs(..), ElabResult(..), ElabFacts(..)}
 import types.symbol_origins.{SymbolOrigins}
 -- The facts a typechecked program carries to the stages that read it: the
 -- evidence index, the disposition table and the binder-type table, as one value.
@@ -19,7 +20,6 @@ import types.route_key.{EvIndex, evIndexOf}
 import types.disposition.{DispositionTable}
 import types.runtime_types.{BinderTypeTable}
 import types.publish.{CheckedProgram(..), EntryOutcome}
-import types.tc_types.{DriveOutputs(..), ElabResult(..), ElabFacts(..)}
 import types.capability_manifest.{CapabilityManifest}
 
 -- `Option` fields are `None` for a program that was never typechecked, so an
@@ -134,6 +134,7 @@ export
 withSibling : List SiblingPair -> ProgramFacts -> ProgramFacts
 withSibling sibling facts = { facts | pfSibling = sibling }
 # DESUGAR
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true) (mem "ElabResult" true) (mem "ElabFacts" true))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "EvTable" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
@@ -142,7 +143,6 @@ withSibling sibling facts = { facts | pfSibling = sibling }
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderTypeTable" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "CheckedProgram" true) (mem "EntryOutcome" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true) (mem "ElabResult" true) (mem "ElabFacts" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" false))))
 (DData Public "ProgramFacts" () ((variant "ProgramFacts" (ConNamed (field "pfSymbolOrigins" (TyApp (TyCon "Option") (TyCon "SymbolOrigins"))) (field "pfManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest"))) (field "pfEvidence" (TyCon "EvIndex")) (field "pfDispositions" (TyApp (TyCon "Option") (TyCon "DispositionTable"))) (field "pfBinders" (TyApp (TyCon "Option") (TyCon "BinderTypeTable"))) (field "pfEntryOutcome" (TyApp (TyCon "Option") (TyCon "EntryOutcome"))) (field "pfExternSources" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ExternSource")))) (field "pfSibling" (TyApp (TyCon "List") (TyCon "SiblingPair"))) (field "pfInitOrders" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))) ())
 (DTypeSig true "emptyFacts" (TyCon "ProgramFacts"))
@@ -164,6 +164,7 @@ withSibling sibling facts = { facts | pfSibling = sibling }
 (DTypeSig true "withSibling" (TyFun (TyApp (TyCon "List") (TyCon "SiblingPair")) (TyFun (TyCon "ProgramFacts") (TyCon "ProgramFacts"))))
 (DFunDef false "withSibling" ((PVar "sibling") (PVar "facts")) (ERecordUpdate (EVar "facts") ((fa "pfSibling" (EVar "sibling")))))
 # MARK
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true) (mem "ElabResult" true) (mem "ElabFacts" true))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigins" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "EvTable" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
@@ -172,7 +173,6 @@ withSibling sibling facts = { facts | pfSibling = sibling }
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderTypeTable" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "CheckedProgram" true) (mem "EntryOutcome" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true) (mem "ElabResult" true) (mem "ElabFacts" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" false))))
 (DData Public "ProgramFacts" () ((variant "ProgramFacts" (ConNamed (field "pfSymbolOrigins" (TyApp (TyCon "Option") (TyCon "SymbolOrigins"))) (field "pfManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest"))) (field "pfEvidence" (TyCon "EvIndex")) (field "pfDispositions" (TyApp (TyCon "Option") (TyCon "DispositionTable"))) (field "pfBinders" (TyApp (TyCon "Option") (TyCon "BinderTypeTable"))) (field "pfEntryOutcome" (TyApp (TyCon "Option") (TyCon "EntryOutcome"))) (field "pfExternSources" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ExternSource")))) (field "pfSibling" (TyApp (TyCon "List") (TyCon "SiblingPair"))) (field "pfInitOrders" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))) ())
 (DTypeSig true "emptyFacts" (TyCon "ProgramFacts"))

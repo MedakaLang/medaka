@@ -225,7 +225,7 @@ typeUseNames decl = match bareDecl decl
 
 -- `typeUseNames` of a declaration whose constructors can be told apart from
 -- its head: one with no parameter.  The kind of a parameter that declares none
--- is worked out from the constructors (`types.tc_env.kindsFixpoint`), and a
+-- is worked out from the constructors (`types.tc_param_kinds.kindsFixpoint`), and a
 -- module reads it wherever it writes the type's name, in its own types too.
 export
 typeAloneNames : Decl -> Option (List String)

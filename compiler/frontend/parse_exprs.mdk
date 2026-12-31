@@ -4,10 +4,8 @@
 -- `binLevel` reads the raw `ParserE` representation, which allocates nothing at a
 -- level that has no operator.
 
-import frontend.parse_hints.{
-  matchContinuationHint, letMutRemovedMsg, isLineEndTok, isBracketOpenTok,
-  isBracketCloseTok
-}
+import frontend.parse_hints.{matchContinuationHint}
+import frontend.parse_prescan.{letMutRemovedMsg}
 import frontend.parse_foreign.{recordNeedsCtorMsg}
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark, runPWith,
@@ -27,7 +25,10 @@ import frontend.ast.{
   LetBind(..), Expr(..), Loc(..), noDeclLoc
 }
 import frontend.lexer.{Token(..), isThenTok}
-import frontend.lex_token.{isDeferTok, isEqualTok, isCloseDelim}
+import frontend.lex_token.{
+  isBracketCloseTok, isBracketOpenTok, isCloseDelim, isDeferTok, isEqualTok,
+  isLineEndTok
+}
 import support.util.{reverseL, joinWith}
 import list.{last}
 import frontend.parse_names.{

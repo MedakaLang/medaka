@@ -1,0 +1,776 @@
+-- The kinds of the parameters of types and interfaces: the kind a parameter's annotation
+-- writes, the kind an unannotated one takes from its uses (a fixpoint over the declarations
+-- of a module, `kindsFixpoint`), and the slots of an interface that are effect rows.
+--
+-- Spec: EFFECTS section 6.3 and 6.4.  A written type is held to these kinds in `tc_decls_kinds`.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_diag` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.tc_types.{GraphCtx(..)}
+import types.tc_decl_envs.{Kind(..)}
+import types.tc_mono.{nthTy, tyAppSpine}
+import types.tc_env.{
+  rangedOver, tyTabKey, effTailNames, tabNameIndex, tabNameLookup,
+  kindPublicDataDecl
+}
+import frontend.ast.{
+  Constraint(..), Decl(..), IfaceMethod(..), KindAnn(..), Super(..), TabKey(..),
+  Ty(..), TyConOrigin(..), variantFieldTys
+}
+import types.repr.{tupleTagArity}
+import types.effect_rows.{EffLabel(..), labelKey}
+import support.ordmap.{
+  omEmpty,
+  OrdMap,
+}
+import list.{
+  drop,
+  filterMap,
+  partition,
+  somes,
+}
+import support.util.{
+  anyList,
+  contains,
+  dedup,
+  filterList,
+  isNonEmptyL,
+  listLen,
+  lookupAssoc,
+  zipL,
+}
+
+-- ── Declared kinds (EFFECTS-SEMANTICS §6.1–§6.3, §6.8) ──────────────────
+-- A data / newtype / alias parameter is `Effect`-kinded (KRow) iff its head
+-- DECLARES it so — `data Async (e : Effect) a`.  The inference rule this
+-- replaces ("KRow iff the name appears in some field's effect tail") is
+-- retired, per §6.3's surgical rule: an UNANNOTATED parameter may be inferred
+-- at any kind that contains no `Effect`: `Type`, or an arrow over `Type`
+-- (`declKindsIn`).  An unannotated parameter used as a row is a kind error,
+-- reported by `checkDeclaredKinds` at the field that demands the kind; here it
+-- is simply KType, so elaboration continues.
+export
+declParamKinds : GraphCtx -> List String -> List (Option KindAnn) -> List Kind
+declParamKinds gctx params anns = map (kindOfAnn gctx) (padAnns params anns)
+
+-- the annotation list is positional and the same length as the parameter
+-- list; pad defensively so a short list never truncates the kinds.
+export
+padAnns : List String -> List (Option KindAnn) -> List (Option KindAnn)
+padAnns [] _ = []
+padAnns (_ :: ps) (a :: rest) = a :: padAnns ps rest
+padAnns (_ :: ps) [] = None :: padAnns ps []
+
+kindOfAnn : GraphCtx -> Option KindAnn -> Kind
+kindOfAnn gctx (Some a) = kindAnnAtom gctx a
+kindOfAnn _gctx None = KType
+
+-- an INTERFACE parameter's slot kinds from its declared arrow kind: `Effect ->
+-- Type -> Type` is `[KRow, KType]` (the final `Type` is the result, not a
+-- slot).  An atomic annotation has no slots.
+export
+kindAnnSlots : GraphCtx -> KindAnn -> List Kind
+kindAnnSlots gctx (KindArrow a b) = kindAnnAtom gctx a :: kindAnnSlots gctx b
+kindAnnSlots _gctx _ = []
+
+kindAnnAtom : GraphCtx -> KindAnn -> Kind
+kindAnnAtom _gctx KindType = KType
+kindAnnAtom _gctx KindEffect = KRow
+kindAnnAtom gctx (KindAuthority l o pat _) =
+  KAuth (EffLabel l o) (rangedOver gctx (EffLabel l o) pat)
+kindAnnAtom gctx (KindArrow a b) =
+  KArrow (kindAnnAtom gctx a) (kindAnnAtom gctx b)
+
+-- ── Inferred parameter kinds (EFFECTS-SEMANTICS §6.3, §6.4) ─────────────
+-- An unannotated parameter takes the first constructor kind its uses fix, in
+-- written order: applied to arguments it is the arrow from their kinds to
+-- `Type`, each argument's kind its own (a head's parameters it leaves
+-- unapplied, a variable's kind, `Type` otherwise), and written bare where a
+-- head's parameter (or an interface's) is a constructor it takes that
+-- parameter's kind.  Any other use fixes nothing, so a parameter with no such
+-- use is `Type`, a phantom included.  A use that disagrees with the kind is
+-- the written type's error (`reportWrittenKinds`).
+
+-- `k1 -> … -> kn -> Type` for a head whose parameters have kinds [ks].
+export
+kindOfParams : List Kind -> Kind
+kindOfParams [] = KType
+kindOfParams (k :: ks) = KArrow k (kindOfParams ks)
+
+-- The parameter kinds `kindOfParams` builds an arrow from.
+export
+kindParams : Kind -> List Kind
+kindParams (KArrow d r) = d :: kindParams r
+kindParams _ = []
+
+-- A kind of `Type` and arrows alone, the kinds inference may fix (§6.3).
+export
+kindTypeOnly : Kind -> Bool
+kindTypeOnly KType = True
+kindTypeOnly (KArrow d r) = kindTypeOnly d && kindTypeOnly r
+kindTypeOnly (KRow | KAuth _ _) = False
+
+-- Two `Authority` kinds agree only on one label and one `*` (§6.1).
+export
+kindEq : Kind -> Kind -> Bool
+kindEq KType KType = True
+kindEq KRow KRow = True
+kindEq (KAuth l1 p1) (KAuth l2 p2) = labelKey l1 == labelKey l2 && p1 == p2
+kindEq (KArrow d1 r1) (KArrow d2 r2) = kindEq d1 d2 && kindEq r1 r2
+kindEq _ _ = False
+
+-- Whether what has kind [got] is refused at a position of kind [want].  Only a
+-- position of a kind of `Type` and arrows is judged, and what is there may not be a lone
+-- row or authority, which the checks of those kinds judge.
+export
+kindClashes : Kind -> Kind -> Bool
+kindClashes got want =
+  (kindTypeOnly got || isNonEmptyL (kindParams got))
+    && kindTypeOnly want
+    && not (kindEq got want)
+
+-- What judging a written type's kinds reads, each answer `None` for a name
+-- not known: the parameter kinds of a head as positions that fix a variable
+-- written there ([krSlots]), of a head written as an argument ([krHeads]),
+-- and of an interface ([krIfaces]).  A judge of one type passes one head
+-- table as both; inference of a declaration's own heads asks [krSlots] only
+-- for heads that have a constructor parameter, the only ones whose positions
+-- can fix a constructor kind.
+public export data KindReads = KindReads {
+  krSlots : TyConOrigin -> String -> Option (List Kind),
+  krHeads : TyConOrigin -> String -> Option (List Kind),
+  krIfaces : TyConOrigin -> String -> Option (List Kind),
+}
+
+-- The kind other than `Type` each variable occurrence of [ty] fixes, in
+-- written order, an `Effect` or `Authority` one included, with [vars] the
+-- kinds of variables known so far and [pos] the kind the position of [ty]
+-- takes (`None` where it is unknown).  A variable applied to arguments has
+-- the kind built from theirs (`argKindOf`), so `f Option` fixes
+-- `f : (Type -> Type) -> Type`; and its arguments sit at the parameter kinds
+-- its known kind gives (`varSlots`), so `f h` then fixes `h : Type -> Type`.
+kindUses : KindReads ->
+  List (String, Kind) ->
+  Option Kind ->
+  Ty ->
+  List (String, Kind)
+kindUses reads vars pos ty = match tyAppSpine ty
+  (TyVar v, []) => match pos
+    Some KType => []
+    Some k => [(v, k)]
+    None => []
+  (TyVar v, args) =>
+    (v, kindOfParams (map (argKindOf reads.krHeads vars) args))
+      :: kindUsesAt reads vars (varSlots vars v) args
+  (TyCon { tyConName = n, tyConOrigin = o }, args) =>
+    if anyList takesPosition args then
+      kindUsesAt reads vars (optionOr [] (reads.krSlots o n)) args
+    else
+      flatMap (kindUses reads vars None) args
+  (hd, []) => kindUsesIn reads vars pos hd
+  (hd, args) =>
+    kindUsesIn reads vars None hd ++ flatMap (kindUses reads vars None) args
+
+-- The parameter kinds of [v]'s known kind, where it is over `Type` alone.
+varSlots : List (String, Kind) -> String -> List Kind
+varSlots vars v = match lookupAssoc v vars
+  Some k if kindTypeOnly k => kindParams k
+  _ => []
+
+-- The kind of [ty] written as an argument: what a head or a variable of
+-- constructor kind leaves unapplied, and `Type` for any other type.
+argKindOf : (TyConOrigin -> String -> Option (List Kind)) ->
+  List (String, Kind) ->
+  Ty ->
+  Kind
+argKindOf heads vars ty = match tyAppSpine ty
+  (TyCon { tyConName = n, tyConOrigin = o }, args) =>
+    leftUnapplied (optionOr [] (heads o n)) (listLen args)
+  (TyVar v, args) => match lookupAssoc v vars
+    Some k => leftUnapplied (kindParams k) (listLen args)
+    None => KType
+  _ => KType
+
+-- The kind of a head of parameter kinds [params] applied to [n] arguments,
+-- where that is an arrow over `Type` (`Type` otherwise).
+leftUnapplied : List Kind -> Int -> Kind
+leftUnapplied params n =
+  let k = kindOfParams (drop n params)
+  if n <= listLen params && kindTypeOnly k then k else KType
+
+-- Only a variable written bare (under any wrapper `kindUsesIn` passes its
+-- position through) takes its kind from its position, so a head whose
+-- arguments hold none is not looked up.
+takesPosition : Ty -> Bool
+takesPosition (TyVar _) = True
+takesPosition (TyEffect _ _ t) = takesPosition t
+takesPosition (TyConstrained _ t) = takesPosition t
+takesPosition (TyNamed _ t _) = takesPosition t
+takesPosition (TyQual t _ _) = takesPosition t
+takesPosition _ = False
+
+-- The forms `tyAppSpine` leaves whole.  A row or an authority term writes no
+-- type variable at a kind of `Type`'s family.
+kindUsesIn : KindReads ->
+  List (String, Kind) ->
+  Option Kind ->
+  Ty ->
+  List (String, Kind)
+kindUsesIn reads vars _ (TyFun a b) =
+  kindUses reads vars (Some KType) a ++ kindUses reads vars (Some KType) b
+kindUsesIn reads vars _ (TyTuple ts) =
+  flatMap (kindUses reads vars (Some KType)) ts
+kindUsesIn reads vars pos (TyEffect _ _ t) = kindUses reads vars pos t
+kindUsesIn reads vars pos (TyConstrained cs t) =
+  flatMap (constraintKindUses reads vars) cs ++ kindUses reads vars pos t
+kindUsesIn reads vars pos (TyNamed _ t _) = kindUses reads vars pos t
+kindUsesIn reads vars pos (TyQual t _ _) = kindUses reads vars pos t
+kindUsesIn _ _ _ _ = []
+
+constraintKindUses : KindReads ->
+  List (String, Kind) ->
+  Constraint ->
+  List (String, Kind)
+constraintKindUses reads vars (Constraint { constraintHead = n, constraintOrigin = o, constraintArgs = args }) =
+  kindUsesAt reads vars (optionOr [] (reads.krIfaces o n)) args
+
+-- Argument i at the i-th of [slots]; an argument past them is at no known kind.
+kindUsesAt : KindReads ->
+  List (String, Kind) ->
+  List Kind ->
+  List Ty ->
+  List (String, Kind)
+kindUsesAt reads vars xs0 xs1 = go xs0 xs1
+  where
+    go _ [] = []
+    go (k :: ks) (a :: as2) = kindUses reads vars (Some k) a ++ go ks as2
+    go [] (a :: as2) = kindUses reads vars None a ++ go [] as2
+
+-- The kind of each variable [items] write, each item a type with the kind
+-- its position takes: [declared] first, then a kind involving `Effect` or
+-- `Authority` (left to the checks of those kinds), then every other use
+-- joined (`kindJoin`), so the order of the uses decides nothing (§6.2: every
+-- use must agree).  A variable passed as an argument of another gives that
+-- one its kind and takes from it the kind of that parameter, so the uses are
+-- read again until no kind changes; a chain of variables each passed to the
+-- next bounds the rounds.  Only a passed variable of known kind or a
+-- parameter of constructor kind has anything to carry.
+export
+varKindsOf : KindReads ->
+  List (String, Kind) ->
+  List (Option Kind, Ty) ->
+  List (String, Kind)
+varKindsOf reads declared items =
+  let first = varKindsRound reads declared items declared
+  if isNonEmptyL first
+    && carriesKind first (flatMap (it => varArgNames (snd it)) items) then
+    varKindsFix reads declared items (listLen first) first
+  else
+    first
+
+-- Whether a variable passed to another, [passed], is of a kind [vars] know,
+-- or a known kind takes a constructor, so another round can change a kind.
+carriesKind : List (String, Kind) -> List String -> Bool
+carriesKind vars passed =
+  anyList (v => isSome (lookupAssoc v vars)) passed
+    || isNonEmptyL passed && anyList (e => takesConstructor (snd e)) vars
+
+takesConstructor : Kind -> Bool
+takesConstructor k = anyList kindHasArrow (kindParams k)
+
+varKindsFix : KindReads ->
+  List (String, Kind) ->
+  List (Option Kind, Ty) ->
+  Int ->
+  List (String, Kind) ->
+  List (String, Kind)
+varKindsFix reads declared items fuel0 cur0 = go fuel0 cur0
+  where
+    go fuel cur =
+      let next = varKindsRound reads declared items cur
+      if fuel <= 0 || sameVarKinds cur next then next else go (fuel - 1) next
+
+varKindsRound : KindReads ->
+  List (String, Kind) ->
+  List (Option Kind, Ty) ->
+  List (String, Kind) ->
+  List (String, Kind)
+varKindsRound reads declared items vars =
+  let used = flatMap (it => kindUses reads vars (fst it) (snd it)) items
+  declared
+    ++ filterList (u => not (kindTypeOnly (snd u))) used
+    ++ joinedKinds (filterList (u => kindTypeOnly (snd u)) used)
+
+-- One entry per variable of [uses], its kinds joined, in first-use order.
+joinedKinds : List (String, Kind) -> List (String, Kind)
+joinedKinds [] = []
+joinedKinds ((v, k) :: rest) =
+  let (mine, others) = partition (u => fst u == v) rest
+  (v, fold kindJoin k (map snd mine)) :: joinedKinds others
+
+-- The kind over `Type` and arrows that both [a] and [b] agree with, `Type`
+-- read as what a use leaves unknown: `f h` (`h` not yet known) and
+-- `f Option` join to `(Type -> Type) -> Type`.  Uses that do not agree join
+-- too, and the check then reports the one the joined kind rejects.
+kindJoin : Kind -> Kind -> Kind
+kindJoin (KArrow d1 r1) (KArrow d2 r2) =
+  KArrow (kindJoin d1 d2) (kindJoin r1 r2)
+kindJoin KType b = b
+kindJoin (a@(KRow | KAuth _ _ | KArrow _ _)) _ = a
+
+sameVarKinds : List (String, Kind) -> List (String, Kind) -> Bool
+sameVarKinds ((a, ka) :: as2) ((b, kb) :: bs) =
+  a == b && kindEq ka kb && sameVarKinds as2 bs
+sameVarKinds [] [] = True
+sameVarKinds _ _ = False
+
+-- The variables [ty] passes as an argument of a variable, the only uses whose
+-- kind feeds another's (`argKindOf`).
+varArgNames : Ty -> List String
+varArgNames ty = match tyAppSpine ty
+  (TyVar _, args) => flatMap argHeadVar args ++ flatMap varArgNames args
+  (_, []) => varArgNamesIn ty
+  (hd, args) => varArgNamesIn hd ++ flatMap varArgNames args
+
+argHeadVar : Ty -> List String
+argHeadVar ty = match tyAppSpine ty
+  (TyVar v, _) => [v]
+  _ => []
+
+varArgNamesIn : Ty -> List String
+varArgNamesIn (TyFun a b) = varArgNames a ++ varArgNames b
+varArgNamesIn (TyTuple ts) = flatMap varArgNames ts
+varArgNamesIn (TyEffect _ _ t) = varArgNames t
+varArgNamesIn (TyConstrained _ t) = varArgNames t
+varArgNamesIn (TyNamed _ t _) = varArgNames t
+varArgNamesIn (TyQual t _ _) = varArgNames t
+varArgNamesIn _ = []
+
+-- The interface of each constraint [ty] writes.
+export
+constraintHeadsIn : Ty -> List String
+constraintHeadsIn (TyConstrained cs t) =
+  map (c => c.constraintHead) cs ++ constraintHeadsIn t
+constraintHeadsIn (TyApp a b) = constraintHeadsIn a ++ constraintHeadsIn b
+constraintHeadsIn (TyFun a b) = constraintHeadsIn a ++ constraintHeadsIn b
+constraintHeadsIn (TyTuple ts) = flatMap constraintHeadsIn ts
+constraintHeadsIn (TyEffect _ _ t) = constraintHeadsIn t
+constraintHeadsIn (TyNamed _ t _) = constraintHeadsIn t
+constraintHeadsIn (TyQual t _ _) = constraintHeadsIn t
+constraintHeadsIn (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+
+-- A constructor kind: an arrow over `Type`.
+export
+kindHasArrow : Kind -> Bool
+kindHasArrow (KArrow d r) = kindTypeOnly (KArrow d r)
+kindHasArrow _ = False
+
+-- One kind-bearing head of a declaration list: its key, whether its kinds
+-- leave the module (`kindPublicDataDecl`), its parameters with their declared
+-- kinds (`None` where unannotated), and every type its body writes.
+data KindHead = KindHead {
+  khKey : TabKey,
+  khPublic : Bool,
+  khParams : List String,
+  khDeclared : List (Option Kind),
+  khUses : List Ty,
+}
+
+-- One entry per declaration of [ds], `None` for one that declares no head.
+kindHeadsOf : GraphCtx -> List Decl -> List (Option KindHead)
+kindHeadsOf gctx ds = map (d => kindHeadOf gctx (kindPublicDataDecl d) d) ds
+
+-- mirrors `registerData` arm for arm, `DAttrib` unwrapped
+export
+kindHeadOf : GraphCtx -> Bool -> Decl -> Option KindHead
+kindHeadOf gctx pub x0 = go x0
+  where
+    head o n ps ks uses = Some KindHead {
+      khKey = tyTabKey o n,
+      khPublic = pub,
+      khParams = ps,
+      khDeclared = declaredParamKinds gctx ps ks,
+      khUses = uses,
+    }
+    go (DAttrib _ d) = go d
+    go (DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataOrigin = o }) =
+      head o n ps ks (flatMap variantFieldTys vs)
+    go (DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeFieldTy = fty, newtypeOrigin = o }) =
+      head o n ps ks [fty]
+    go (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasOrigin = o }) =
+      head o n ps ks [rhs]
+    go _ = None
+
+declaredParamKinds : GraphCtx ->
+  List String ->
+  List (Option KindAnn) ->
+  List (Option Kind)
+declaredParamKinds gctx ps ks = map (map (kindAnnAtom gctx)) (padAnns ps ks)
+
+-- The resolved parameter kinds of every head of [ds], one entry per
+-- declaration (`None` for a declaration that declares no head).  [known]
+-- answers for the heads outside [ds]; the heads of [ds] are iterated to a
+-- fixpoint, so a head may pass a parameter on to one declared after it.
+export
+declKindsIn : GraphCtx ->
+  List (TabKey, List Kind) ->
+  List Decl ->
+  List (Option (TabKey, List Kind))
+declKindsIn gctx known ds = map (map snd) (declKindsSolved gctx known ds)
+
+-- [declKindsIn]'s heads as a table.
+export
+declKindEntriesIn : GraphCtx ->
+  List (TabKey, List Kind) ->
+  List Decl ->
+  List (TabKey, List Kind)
+declKindEntriesIn gctx known ds = somes (declKindsIn gctx known ds)
+
+-- The entries of the heads of [ds] whose kinds leave the module, solved over
+-- all of [ds]: a public head may pass a parameter to a private one.
+export
+declKindEntriesPublicIn : GraphCtx ->
+  List (TabKey, List Kind) ->
+  List Decl ->
+  List (TabKey, List Kind)
+declKindEntriesPublicIn gctx known ds =
+  filterMap
+    (s => match s
+      Some (True, entry) => Some entry
+      _ => None)
+    (declKindsSolved gctx known ds)
+
+-- Only a head with a constructor parameter can fix another head's parameter
+-- at its positions, so only those rows of [known] are indexed for that; the
+-- whole of [known] is indexed only when a head is passed to a variable.
+declKindsSolved : GraphCtx ->
+  List (TabKey, List Kind) ->
+  List Decl ->
+  List (Option (Bool, (TabKey, List Kind)))
+declKindsSolved gctx known ds =
+  let heads = kindHeadsOf gctx ds
+  let arrows =
+    if anyList kindHeadInfers heads then
+      filterList (e => anyList kindHasArrow (snd e)) known
+    else
+      []
+  let others = if kindHeadsPassHeads heads then tabNameIndex known else omEmpty
+  let start = map (map kindHeadStart) heads
+  let solved = kindsFixpoint arrows others heads (listLen ds) start
+  withPublicity heads solved
+
+-- Whether the kinds of the heads of [ds] read the heads they are solved
+-- against beyond those with a constructor parameter (`declKindsSolved`).
+export
+declKindsReadKnown : GraphCtx -> List Decl -> Bool
+declKindsReadKnown gctx ds = kindHeadsPassHeads (kindHeadsOf gctx ds)
+
+kindHeadsPassHeads : List (Option KindHead) -> Bool
+kindHeadsPassHeads heads =
+  anyList (h => anyList passesHead h.khUses) (somes heads)
+
+-- Whether [ty] passes a head to a variable (`f Option`), the one use whose
+-- kind reads the head's own (`argKindOf`).
+passesHead : Ty -> Bool
+passesHead ty = match tyAppSpine ty
+  (TyVar _, args) => anyList isHeadArg args || anyList passesHead args
+  (_, []) => passesHeadIn ty
+  (hd, args) => passesHeadIn hd || anyList passesHead args
+
+isHeadArg : Ty -> Bool
+isHeadArg ty = match tyAppSpine ty
+  (TyCon { tyConName = _ }, _) => True
+  _ => False
+
+passesHeadIn : Ty -> Bool
+passesHeadIn (TyFun a b) = passesHead a || passesHead b
+passesHeadIn (TyTuple ts) = anyList passesHead ts
+passesHeadIn (TyEffect _ _ t) = passesHead t
+passesHeadIn (TyConstrained _ t) = passesHead t
+passesHeadIn (TyNamed _ t _) = passesHead t
+passesHeadIn (TyQual t _ _) = passesHead t
+passesHeadIn _ = False
+
+kindHeadStart : KindHead -> (TabKey, List Kind)
+kindHeadStart h = (h.khKey, map (optionOr KType) h.khDeclared)
+
+withPublicity : List (Option KindHead) ->
+  List (Option (TabKey, List Kind)) ->
+  List (Option (Bool, (TabKey, List Kind)))
+withPublicity ((Some h) :: hs) ((Some e) :: es) =
+  Some (h.khPublic, e) :: withPublicity hs es
+withPublicity (_ :: hs) (_ :: es) = None :: withPublicity hs es
+withPublicity _ _ = []
+
+-- A round can carry a constructor kind one head further along a chain of
+-- heads passing a parameter on, so one round per declaration bounds it.
+kindsFixpoint : List (TabKey, List Kind) ->
+  OrdMap (List (TabKey, List Kind)) ->
+  List (Option KindHead) ->
+  Int ->
+  List (Option (TabKey, List Kind)) ->
+  List (Option (TabKey, List Kind))
+kindsFixpoint arrows others heads fuel0 cur0 = go fuel0 cur0
+  where
+    go fuel cur =
+      let table = tabNameIndex (somes cur ++ arrows)
+      let reads = KindReads {
+        krSlots = headKindsIn table,
+        krHeads =
+          o n => match tabNameLookup table (tyTabKey o n)
+            Some kinds => Some kinds
+            None => headKindsIn others o n,
+        krIfaces = _ _ => None,
+      }
+      let next = map (map (kindHeadRound reads)) heads
+      if fuel <= 0 || sameKindRows cur next then next else go (fuel - 1) next
+
+kindHeadInfers : Option KindHead -> Bool
+kindHeadInfers None = False
+kindHeadInfers (Some h) = anyList isNone h.khDeclared
+
+-- A head whose parameters are all declared has nothing to infer.
+kindHeadRound : KindReads -> KindHead -> (TabKey, List Kind)
+kindHeadRound reads h =
+  let evidence =
+    if anyList isNone h.khDeclared then kindEvidence reads h else []
+  (h.khKey, paramKindsFrom evidence h.khParams h.khDeclared)
+
+-- The constructor kinds the uses of a head's parameters fix, its declared
+-- kinds known.
+kindEvidence : KindReads -> KindHead -> List (String, Kind)
+kindEvidence reads h =
+  filterList
+    (e => kindHasArrow (snd e))
+    (varKindsOf
+      reads
+      (declaredPairs h.khParams h.khDeclared)
+      (map (t => (Some KType, t)) h.khUses))
+
+declaredPairs : List String -> List (Option Kind) -> List (String, Kind)
+declaredPairs (p :: ps) ((Some k) :: ds) = (p, k) :: declaredPairs ps ds
+declaredPairs (_ :: ps) (None :: ds) = declaredPairs ps ds
+declaredPairs _ _ = []
+
+-- A head's parameter kinds from a name index (`tabNameIndex`), a builtin's
+-- where the index has none.
+export
+headKindsIn : OrdMap (List (TabKey, List Kind)) ->
+  TyConOrigin ->
+  String ->
+  Option (List Kind)
+headKindsIn index o n = match tabNameLookup index (tyTabKey o n)
+  Some kinds => Some kinds
+  None => builtinParamKinds o n
+
+-- A builtin head's parameter kinds: a tuple takes a `Type` per component,
+-- `List`, `Ref` and `Array` take one, and every other primitive none.  A head
+-- the language provides carries `OriginBuiltin`, and only such a head does.
+builtinParamKinds : TyConOrigin -> String -> Option (List Kind)
+builtinParamKinds OriginBuiltin n
+  | contains n ["List", "Ref", "Array"] = Some [KType]
+  | otherwise = match tupleTagArity n
+    Some k => Some (map (_ => KType) [1..=k])
+    None => Some []
+builtinParamKinds _ _ = None
+
+-- The declared kinds of the data type [key] where it is written applied to
+-- [args], no more of them than it has parameters.  A partial application
+-- (`Lz <Stdout>` where a `Type -> Type` is wanted) has its arguments read at
+-- their parameters' kinds as a saturated one has; every reader of a written
+-- application asks here, so none reads a row or an authority slot the others
+-- took for a type.
+export
+appliedKinds : OrdMap (List (TabKey, List Kind)) ->
+  TabKey ->
+  List a ->
+  Option (List Kind)
+appliedKinds index key args = match tabNameLookup index key
+  Some kinds if listLen args <= listLen kinds => Some kinds
+  _ => None
+
+paramKindsFrom : List (String, Kind) ->
+  List String ->
+  List (Option Kind) ->
+  List Kind
+paramKindsFrom ev (_ :: ps) ((Some k) :: ds) = k :: paramKindsFrom ev ps ds
+paramKindsFrom ev (p :: ps) (None :: ds) =
+  optionOr KType (lookupAssoc p ev) :: paramKindsFrom ev ps ds
+paramKindsFrom _ _ _ = []
+
+sameKindRows : List (Option (TabKey, List Kind)) ->
+  List (Option (TabKey, List Kind)) ->
+  Bool
+sameKindRows ((Some (_, a)) :: as2) ((Some (_, b)) :: bs) =
+  kindsEq a b && sameKindRows as2 bs
+sameKindRows (None :: as2) (None :: bs) = sameKindRows as2 bs
+sameKindRows [] [] = True
+sameKindRows _ _ = False
+
+export
+kindsEq : List Kind -> List Kind -> Bool
+kindsEq (a :: as2) (b :: bs) = kindEq a b && kindsEq as2 bs
+kindsEq [] [] = True
+kindsEq _ _ = False
+
+-- An interface may abstract over a row-indexed constructor (`f : Row -> Type -> Type`), so
+-- that its methods carry the grade in the type index: `gandThen : f e a -> (a -> <e> f e b)
+-- -> f e b` (EFFECTS-SEMANTICS section 6, "Graded interfaces").  Without the kind, the `e`
+-- of `f e a` would be a type variable.
+--
+-- Inference: slot i of typaram `p` is KRow
+-- iff SOME application `p … a_i …` in a method signature puts a bare NAME at slot
+-- i that the SAME signature also uses in an effect-tail position (`<e>`).  The
+-- per-interface union matters: `gpure : a -> f e a` alone would infer slot 0 as
+-- KType, and disagreeing slot kinds across two methods of one interface would
+-- elaborate the same index to a row in one and a tyvar in the other.
+--
+-- No table stores the inference's result.  The inference above (`ifaceParamKindsOf`) has one
+-- consumer, the evidence `checkDeclaredKinds` gives the author of an interface
+-- whose parameter needed an annotation (`checkIfaceHeadKinds`).  The per-method
+-- scope comes from the declared kinds (`declGradedScope`), and stage K's `CE` from
+-- the declared kinds and the uses (`ifaceParamKindsDecl`).
+export
+anyKRow : List Kind -> Bool
+anyKRow [] = False
+anyKRow (KRow :: _) = True
+anyKRow (_ :: rest) = anyKRow rest
+
+-- Whether a slot of kind [k] is an index, an effect row or an authority.
+export
+kindIsIndex : Kind -> Bool
+kindIsIndex (KRow | KAuth _ _) = True
+kindIsIndex (KType | KArrow _ _) = False
+
+-- ── the slot key shape ──────────
+-- `CE` finds an interface's row by `ceRowKey`, and a slot's kinds by its position in the
+-- row (`ceRowParamKinds`).
+--
+-- A type parameter's name is no key: `rowArgNames`/`fromAstTypeE` elaborate every
+-- signature, so a table from `f` to its kinds would be read by every unrelated `f a b` of
+-- the program.  The scope is therefore an argument (`rowArgNamesIn`), and it comes from
+-- the declaration being elaborated.  An interface parameter is graded iff its head writes
+-- an arrow kind with an `Effect` or an `Authority` in it
+-- (`(f : Effect -> Type -> Type)`, EFFECTS-SEMANTICS §6.3, §6.8).  [anns] is positional
+-- with the parameters.
+export
+declGradedScope : GraphCtx ->
+  List String ->
+  List (Option KindAnn) ->
+  List (String, List Kind)
+declGradedScope gctx ps0 anns0 = go ps0 anns0
+  where
+    go [] _ = []
+    go (p :: ps) [] = go (p :: ps) [None]
+    go (p :: ps) (a :: anns) =
+      declGradedScopeAdd p (declaredSlotKinds gctx a) (go ps anns)
+
+-- The slot kinds a parameter's declared arrow kind gives it; none otherwise.
+declaredSlotKinds : GraphCtx -> Option KindAnn -> List Kind
+declaredSlotKinds gctx (Some (KindArrow a b)) =
+  kindAnnSlots gctx (KindArrow a b)
+declaredSlotKinds _gctx _ = []
+
+-- An interface parameter's RESOLVED slot kinds (§6.3): the declared arrow
+-- kind's slots where one is written; otherwise the slots of the constructor
+-- kinds its uses fix, in the `requires` clauses and in the methods, joined
+-- (`kindJoin`), each method's own variables on their own (`varKindsOf`).  An
+-- unannotated parameter is never `Effect`-kinded, so only a use over `Type`
+-- counts.
+export
+ifaceParamKindsDecl : GraphCtx ->
+  KindReads ->
+  Option KindAnn ->
+  String ->
+  List Super ->
+  List IfaceMethod ->
+  List Kind
+ifaceParamKindsDecl gctx _ (Some (KindArrow a b)) _ _ _ =
+  kindAnnSlots gctx (KindArrow a b)
+ifaceParamKindsDecl _gctx reads _ p supers methods =
+  let uses =
+    flatMap (superParamKinds reads.krIfaces p) supers
+      ++ flatMap (methodParamKind reads p) methods
+  match filterList kindHasArrow uses
+    k :: ks => kindParams (fold kindJoin k ks)
+    [] => []
+
+-- The kind one method's signature gives [p], if it gives one.
+methodParamKind : KindReads -> String -> IfaceMethod -> List Kind
+methodParamKind reads p (IfaceMethod _ mty _ _) =
+  match lookupAssoc p (varKindsOf reads [] [(Some KType, mty)])
+    Some k => [k]
+    None => []
+
+-- The kind `requires S … p …` gives [p]: the super's parameter kind at each
+-- position [p] is passed.
+superParamKinds : (TyConOrigin -> String -> Option (List Kind)) ->
+  String ->
+  Super ->
+  List Kind
+superParamKinds ifaces p (Super { superHead = n, superParams = ps, superOrigin = o }) =
+  match ifaces o n
+    Some kinds => map snd (filterList (pk => fst pk == p) (zipL ps kinds))
+    None => []
+
+declGradedScopeAdd : String ->
+  List Kind ->
+  List (String, List Kind) ->
+  List (String, List Kind)
+declGradedScopeAdd p kinds rest
+  | anyList kindIsIndex kinds = (p, kinds) :: rest
+  | otherwise = rest
+
+-- Slot kinds of interface typaram [p].  Arity is the FIRST application's; an
+-- application at any other arity is ignored (every lookup site guards on the arity
+-- anyway, so a mixed-arity head simply stays opaque).
+export
+ifaceParamKindsOf : String -> List IfaceMethod -> List Kind
+ifaceParamKindsOf p methods = match flatMap (ifaceMethodVarApps p) methods
+  [] => []
+  apps@((args0, _) :: _) =>
+    ifaceSlotKinds
+      (listLen args0)
+      (filterList (a => listLen (fst a) == listLen args0) apps)
+
+-- every application of [p] in one method signature, paired with that signature's
+-- effect-tail names (the "same signature" side of the KRow rule).
+ifaceMethodVarApps : String -> IfaceMethod -> List (List Ty, List String)
+ifaceMethodVarApps p (IfaceMethod _ mty _ _) =
+  let tails = dedup (effTailNames mty)
+  map (args => (args, tails)) (varHeadApps p mty)
+
+ifaceSlotKinds : Int -> List (List Ty, List String) -> List Kind
+ifaceSlotKinds arity apps = go 0
+  where
+    go i
+      | i >= arity = []
+      | otherwise = (if anySlotIsRow i apps then KRow else KType) :: go (i + 1)
+
+anySlotIsRow : Int -> List (List Ty, List String) -> Bool
+anySlotIsRow _ [] = False
+anySlotIsRow i ((args, tails) :: rest) = match nthTy i args
+  Some (TyVar n) => contains n tails || anySlotIsRow i rest
+  _ => anySlotIsRow i rest
+
+-- every application whose SPINE HEAD is the type VARIABLE [p], as its argument
+-- list.  The head of a spine is an atom (TyCon/TyVar), so recursing through the
+-- arguments alone covers the whole tree.
+varHeadApps : String -> Ty -> List (List Ty)
+varHeadApps p (TyApp a b) =
+  let sp = tyAppSpine (TyApp a b)
+  varHeadHere p (fst sp) (snd sp) ++ flatMap (varHeadApps p) (snd sp)
+varHeadApps p (TyFun a b) = varHeadApps p a ++ varHeadApps p b
+varHeadApps p (TyTuple ts) = flatMap (varHeadApps p) ts
+varHeadApps p (TyEffect _ _ t) = varHeadApps p t
+varHeadApps p (TyConstrained _ t) = varHeadApps p t
+varHeadApps p (TyNamed _ t _) = varHeadApps p t
+varHeadApps p (TyQual t _ _) = varHeadApps p t
+varHeadApps _ (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+
+varHeadHere : String -> Ty -> List Ty -> List (List Ty)
+varHeadHere p (TyVar h) args
+  | h == p = [args]
+  | otherwise = []
+varHeadHere _ _ _ = []

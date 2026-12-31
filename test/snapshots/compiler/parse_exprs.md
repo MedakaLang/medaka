@@ -1,5 +1,5 @@
 # META
-source_lines=2423
+source_lines=2424
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/parse_exprs.mdk - the grammar of expressions, statements,
@@ -8,10 +8,8 @@ stages=DESUGAR,MARK
 -- `binLevel` reads the raw `ParserE` representation, which allocates nothing at a
 -- level that has no operator.
 
-import frontend.parse_hints.{
-  matchContinuationHint, letMutRemovedMsg, isLineEndTok, isBracketOpenTok,
-  isBracketCloseTok
-}
+import frontend.parse_hints.{matchContinuationHint}
+import frontend.parse_prescan.{letMutRemovedMsg}
 import frontend.parse_foreign.{recordNeedsCtorMsg}
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark, runPWith,
@@ -31,7 +29,10 @@ import frontend.ast.{
   LetBind(..), Expr(..), Loc(..), noDeclLoc
 }
 import frontend.lexer.{Token(..), isThenTok}
-import frontend.lex_token.{isDeferTok, isEqualTok, isCloseDelim}
+import frontend.lex_token.{
+  isBracketCloseTok, isBracketOpenTok, isCloseDelim, isDeferTok, isEqualTok,
+  isLineEndTok
+}
 import support.util.{reverseL, joinWith}
 import list.{last}
 import frontend.parse_names.{
@@ -2427,14 +2428,15 @@ fieldPathExtend (Some (x, fs)) f = Some (x, fs ++ [f])
 fieldPathExtend None _ = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "parse_hints") ((mem "matchContinuationHint" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
+(DUse false (UseGroup ("frontend" "parse_hints") ((mem "matchContinuationHint" false))))
+(DUse false (UseGroup ("frontend" "parse_prescan") ((mem "letMutRemovedMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_foreign") ((mem "recordNeedsCtorMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "runPWith" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "many" false) (mem "sepBy1" false) (mem "sepThen" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "noteDiscarded" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "guardMiss" false) (mem "OpPlace" true) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "unminted" false) (mem "negateLiteral" false) (mem "Lit" true) (mem "Ty" true) (mem "Pat" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "isThenTok" false))))
-(DUse false (UseGroup ("frontend" "lex_token") ((mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isCloseDelim" false))))
+(DUse false (UseGroup ("frontend" "lex_token") ((mem "isBracketCloseTok" false) (mem "isBracketOpenTok" false) (mem "isCloseDelim" false) (mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isLineEndTok" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingComma" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "operatorPlace" false) (mem "placeOfToken" false) (mem "isCtorName" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperQualTail" false))))
@@ -3156,14 +3158,15 @@ fieldPathExtend None _ = None
 (DFunDef false "fieldPathExtend" ((PCon "None") PWild) (EVar "None"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "parse_hints") ((mem "matchContinuationHint" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
+(DUse false (UseGroup ("frontend" "parse_hints") ((mem "matchContinuationHint" false))))
+(DUse false (UseGroup ("frontend" "parse_prescan") ((mem "letMutRemovedMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_foreign") ((mem "recordNeedsCtorMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "runPWith" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "many" false) (mem "sepBy1" false) (mem "sepThen" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "noteDiscarded" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "guardMiss" false) (mem "OpPlace" true) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "unminted" false) (mem "negateLiteral" false) (mem "Lit" true) (mem "Ty" true) (mem "Pat" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "isThenTok" false))))
-(DUse false (UseGroup ("frontend" "lex_token") ((mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isCloseDelim" false))))
+(DUse false (UseGroup ("frontend" "lex_token") ((mem "isBracketCloseTok" false) (mem "isBracketOpenTok" false) (mem "isCloseDelim" false) (mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isLineEndTok" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingComma" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "operatorPlace" false) (mem "placeOfToken" false) (mem "isCtorName" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperQualTail" false))))

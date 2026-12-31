@@ -1,0 +1,22 @@
+directInferredPredOf : List Int -> PredAt -> List ResidualPred
+directInferredPreds : List Int -> List PredAt -> List ResidualPred
+goalResiduals : SiteCtx -> ReqWalk -> Map String Unit -> (IfaceRef -> List Mono -> Bool) -> (IfaceRef -> List Mono -> Bool) -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
+hasLead : ResidualPred -> Bool
+keepBoundResidualPred : ModuleCtx -> List Int -> (IfaceRef, List Mono) -> List ResidualPred
+predsLeftOver : ModuleCtx -> List Int -> Int -> Int -> List ResidualPred
+prerequisiteOnWalk : ModuleCtx -> ReqWalk -> UObligation -> List (UObligation, ReqWalk)
+reqObligationsFor : HeadUse -> SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
+reqWalkReported : ModuleCtx -> Option Loc -> ReqStep -> Option ReqWalk
+requiresCycleMsg : ModuleCtx -> IfaceRef -> List Mono -> IfaceRef -> List Mono -> String
+requiresDepthMsg : IfaceRef -> List Mono -> String
+requiringImplLabel : ModuleCtx -> IfaceRef -> List Mono -> String
+residualBoundPreds : SiteCtx -> Bool -> List Int -> PredAt -> List ResidualPred
+residualInferredPredOf : ModuleCtx -> List Int -> PredAt -> List ResidualPred
+residualInferredPreds : ModuleCtx -> List Int -> List PredAt -> List ResidualPred
+residualMixedPred : ModuleCtx -> List Int -> IfaceRef -> List Mono -> List ResidualPred
+residualPredsOf : SiteCtx -> List Int -> ReqWalk -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
+residualRefutableNow : ModuleCtx -> IfaceRef -> List Mono -> Bool
+superCarriedResiduals : GraphCtx -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
+superGoalEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry
+superGoalsEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry
+unroutedResidual : SiteCtx -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)

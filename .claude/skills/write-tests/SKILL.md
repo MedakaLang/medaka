@@ -193,8 +193,9 @@ original prediction:
   disposed, its unit-test-shaped sites stayed in-file because they asserted
   properties of private record types and widening the central module for test
   access was out of scope. The Phase 4 split reversed that: each `tc_*` module
-  has a `tc_<name>_test.mdk` sibling, and `typecheck_test.mdk` holds only what
-  tests the entry. Put a new typechecker test in the sibling of the module that
+  has a `tc_<name>_test.mdk` sibling. Tests of a whole check are in the
+  `typecheck_<subject>_test.mdk` files, and `typecheck_test.mdk` holds those of
+  the entry's own drives. Put a new typechecker test in the sibling of the module that
   owns the declaration (`compiler/types/ARCHITECTURE.md` names the owner).
 - **`compiler/types/route_key.mdk` → stayed in-file.** Its fixtures
   (`rkTyInt`/`rkTyBool`/`rkTyList`) are *also* pinned by the #1110 ratchet

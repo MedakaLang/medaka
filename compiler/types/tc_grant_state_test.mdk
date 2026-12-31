@@ -1,0 +1,39 @@
+-- Tests of `types.tc_grant_state`: the formats of the grant keys and the writer of a
+-- grant-id table.
+
+import types.tc_grant_state.{grantTopKey, methodGrantKey, setGrantIds}
+import test.{expectEqual}
+import support.ordmap.{omEmpty, omInsert, omLookup, omSize}
+
+test "grantTopKey: a top-level binder's key is its module id, a bar, then its name" =
+  expectEqual "m|f" (grantTopKey "m" "f")
+
+test "grantTopKey: the same name in two modules gets two keys" =
+  expectEqual ["a|f", "b|f"] [grantTopKey "a" "f", grantTopKey "b" "f"]
+
+test "methodGrantKey: a method's key is its interface word, a hash, then its name" =
+  expectEqual "Eq#eq" (methodGrantKey "Eq" "eq")
+
+test "methodGrantKey: differs from grantTopKey on the same two words" =
+  expectEqual ["m|f", "m#f"] [grantTopKey "m" "f", methodGrantKey "m" "f"]
+
+test "setGrantIds: a nonempty id list is recorded under its key" =
+  let table = Ref omEmpty
+  setGrantIds table ("m|f", [3, 4])
+  expectEqual (Some [3, 4]) (omLookup "m|f" table.value)
+
+test "setGrantIds: an empty id list deletes the row the key held" =
+  let table = Ref (omInsert "m|f" [3] omEmpty)
+  setGrantIds table ("m|f", [])
+  expectEqual (None, 0) (omLookup "m|f" table.value, omSize table.value)
+
+test "setGrantIds: an empty id list leaves no row where there was none" =
+  let table = Ref omEmpty
+  setGrantIds table ("m|g", [])
+  expectEqual 0 (omSize table.value)
+
+test "setGrantIds: a later nonempty list replaces the earlier one" =
+  let table = Ref omEmpty
+  setGrantIds table ("m|f", [1])
+  setGrantIds table ("m|f", [2, 5])
+  expectEqual (Some [2, 5]) (omLookup "m|f" table.value)

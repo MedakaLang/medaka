@@ -1,5 +1,5 @@
 # META
-source_lines=510
+source_lines=525
 stages=SOURCE,DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..), renderParseProblem}
@@ -465,6 +465,21 @@ export
 isLayoutTok : Token -> Bool
 isLayoutTok = isNoiseTok
 
+-- A token that ends the logical line it is on, for a scan of the tokens.
+export
+isLineEndTok : Token -> Bool
+isLineEndTok t = isLayoutTok t || isEofTok t
+
+-- The brackets that a scan counts to stay at its own depth: those of
+-- `isOpenDelim` and `isCloseDelim` but for `[|` and `|]`.
+export
+isBracketOpenTok : Token -> Bool
+isBracketOpenTok t = isOpenDelim t && t /= TLArray
+
+export
+isBracketCloseTok : Token -> Bool
+isBracketCloseTok t = isCloseDelim t && t /= TRArray
+
 export
 isOpenDelim : Token -> Bool
 isOpenDelim TLParen = True
@@ -782,6 +797,12 @@ isElseTok _ = False
 (DFunDef false "isWhereTok" (PWild) (EVar "False"))
 (DTypeSig true "isLayoutTok" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isLayoutTok" () (EVar "isNoiseTok"))
+(DTypeSig true "isLineEndTok" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "isLineEndTok" ((PVar "t")) (EBinOp "||" (EApp (EVar "isLayoutTok") (EVar "t")) (EApp (EVar "isEofTok") (EVar "t"))))
+(DTypeSig true "isBracketOpenTok" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "isBracketOpenTok" ((PVar "t")) (EBinOp "&&" (EApp (EVar "isOpenDelim") (EVar "t")) (EBinOp "/=" (EVar "t") (EVar "TLArray"))))
+(DTypeSig true "isBracketCloseTok" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "isBracketCloseTok" ((PVar "t")) (EBinOp "&&" (EApp (EVar "isCloseDelim") (EVar "t")) (EBinOp "/=" (EVar "t") (EVar "TRArray"))))
 (DTypeSig true "isOpenDelim" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isOpenDelim" ((PCon "TLParen")) (EVar "True"))
 (DFunDef false "isOpenDelim" ((PCon "TLBracket")) (EVar "True"))
@@ -1082,6 +1103,12 @@ isElseTok _ = False
 (DFunDef false "isWhereTok" (PWild) (EVar "False"))
 (DTypeSig true "isLayoutTok" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isLayoutTok" () (EVar "isNoiseTok"))
+(DTypeSig true "isLineEndTok" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "isLineEndTok" ((PVar "t")) (EBinOp "||" (EApp (EVar "isLayoutTok") (EVar "t")) (EApp (EVar "isEofTok") (EVar "t"))))
+(DTypeSig true "isBracketOpenTok" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "isBracketOpenTok" ((PVar "t")) (EBinOp "&&" (EApp (EVar "isOpenDelim") (EVar "t")) (EBinOp "/=" (EVar "t") (EVar "TLArray"))))
+(DTypeSig true "isBracketCloseTok" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "isBracketCloseTok" ((PVar "t")) (EBinOp "&&" (EApp (EVar "isCloseDelim") (EVar "t")) (EBinOp "/=" (EVar "t") (EVar "TRArray"))))
 (DTypeSig true "isOpenDelim" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isOpenDelim" ((PCon "TLParen")) (EVar "True"))
 (DFunDef false "isOpenDelim" ((PCon "TLBracket")) (EVar "True"))

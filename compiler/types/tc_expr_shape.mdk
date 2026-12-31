@@ -1,0 +1,190 @@
+-- What inference asks of an expression's syntax alone: whether it builds a value or ends in a
+-- lambda, the head and arguments of an application, the span a report points at.  No type is
+-- read here.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.tc_term_env.{lookupLocalFlag}
+import types.tc_solve.{localSourceName}
+import types.tc_diag_text.{appSpineName}
+import types.tc_types.{TcEnv(..)}
+import frontend.ast.{Arm(..), DoStmt(..), Expr(..), Lit(..), Loc(..), Pat(..)}
+import support.util.{
+  anyList,
+  listLen,
+  splitOnChar,
+}
+import frontend.desugar.{exprSpanLoc}
+import list.{last}
+
+export
+stmtSpanLoc : DoStmt -> Option Loc
+stmtSpanLoc (DoExpr e) = exprSpanLoc e
+stmtSpanLoc (DoLet _ _ _ e _) = exprSpanLoc e
+stmtSpanLoc (DoAssign _ e) = exprSpanLoc e
+stmtSpanLoc (DoBind _ e) = exprSpanLoc e
+
+-- The name [base] was written as, where it is one: an occurrence of a `let`
+-- carries the name the mark pass gave its binder, and a binder a pass made
+-- (the shared base of a dotted update) has a `$` and is no name of the program's.
+export
+baseName : Expr -> Option String
+baseName (EVar x | ERef x _) = writtenName x
+baseName (EDictAt x _ _ | EMethodAt x _ _) = writtenName (localSourceName x)
+baseName _ = None
+
+writtenName : String -> Option String
+writtenName x = match splitOnChar '$' x
+  [written] if written /= "" => Some written
+  _ => None
+
+-- The name an occurrence spells, whichever form marking gave it.
+export
+occurrenceName : Expr -> Option String
+occurrenceName (EVar x | ERef x _ | EMethodAt x _ _ | EDictAt x _ _) = Some x
+occurrenceName _ = None
+
+-- Whether [e] builds a new value: a list, a cons, a tuple, or an application,
+-- whose result nothing else holds yet (a pipe is an application, a `do`
+-- block the one it lowers to, and a container literal the one its pin holds).
+export
+buildsValue : Expr -> Bool
+buildsValue (ELoc _ inner) = buildsValue inner
+buildsValue (EListLit _) = True
+buildsValue (EArrayLit _) = True
+buildsValue (EBinOp "::" _ _ _) = True
+buildsValue (ETuple _) = True
+buildsValue (EApp _ _) = True
+buildsValue (EBinOp "|>" _ _ _) = True
+buildsValue (EDoOrigin _ inner) = buildsValue inner
+buildsValue (EHeadAnnot inner _) = buildsValue inner
+-- Every other form names or computes a value that exists already.
+-- lint-disable-next-line rule-walker-wildcard
+buildsValue _ = False
+
+-- The spelling of an application's head, when it is not a body-local binder.
+export
+calleeName : TcEnv -> Expr -> Option String
+calleeName env appExpr = match appSpineName appExpr
+  Some name if not (lookupLocalFlag env name) => Some name
+  _ => None
+
+export
+endsInLambda : Expr -> Bool
+endsInLambda e = endsIn isLambda e
+
+isLambda : Expr -> Bool
+isLambda (ELam _ _) = True
+-- Every other form is not one.
+-- lint-disable-next-line rule-walker-wildcard
+isLambda _ = False
+
+-- Whether one of the parts whose value [e] takes satisfies [leaf].
+export
+endsIn : (Expr -> Bool) -> Expr -> Bool
+endsIn leaf (ELoc _ e) = endsIn leaf e
+endsIn leaf (EIf _ t e) = endsIn leaf t || endsIn leaf e
+endsIn leaf (EMatch _ arms) = anyList ((Arm _ _ body) => endsIn leaf body) arms
+endsIn leaf (ELet _ _ _ _ body) = endsIn leaf body
+endsIn leaf (ELetGroup _ body) = endsIn leaf body
+endsIn leaf (EBlock stmts) = match last stmts
+  Some (DoExpr e) => endsIn leaf e
+  _ => False
+-- Every other form is a value of its own, not one of its parts'.
+endsIn leaf e = leaf e
+
+-- the application spine of [e]: its head and its arguments in order, looking
+-- through the location wrappers that sit between one application node and
+-- the next.  A non-application returns itself with no arguments.
+export
+appSpineExpr : Expr -> (Expr, List Expr)
+appSpineExpr e = appSpineExprGo e []
+
+-- Outermost node first, so each argument is prepended as it is met and the list
+-- is already in application order.
+appSpineExprGo : Expr -> List Expr -> (Expr, List Expr)
+appSpineExprGo (EApp f x) args = appSpineExprGo f (x :: args)
+appSpineExprGo (ELoc _ (EApp f x)) args = appSpineExprGo (EApp f x) args
+appSpineExprGo e args = (e, args)
+
+-- a head `inferAppExpr` would take through its plain arm: an ordinary variable
+-- or a dictionary reference.  Anything else keeps the argument-first order.
+export
+plainAppHead : Expr -> Bool
+plainAppHead (ELoc _ inner) = plainAppHead inner
+plainAppHead (EVar _) = True
+plainAppHead (ERef _ _) = True
+plainAppHead (EDictAt _ _ _) = True
+plainAppHead _ = False
+
+-- A lambda under its location wrappers, with the innermost location, its
+-- parameters and its body.  A parenthesised lambda is under two: the atom's
+-- and the lambda's own.  Any other argument takes the ordinary path.
+export
+lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
+lamUnderLoc (ELam pats body) = Some (None, pats, body)
+lamUnderLoc (ELoc l (ELam pats body)) = Some (Some l, pats, body)
+lamUnderLoc (ELoc _ (inner@(ELoc _ _))) = lamUnderLoc inner
+lamUnderLoc _ = None
+
+-- The argument node of an application, when the callee's syntax is an
+-- application at all; every other node is not one and has no argument to
+-- abstract (the catch-all is the projection's negative answer, not an
+-- unhandled constructor).
+export
+appArgExpr : Expr -> Option Expr
+appArgExpr (ELoc _ e) = appArgExpr e
+appArgExpr (EApp _ x) = Some x
+appArgExpr _ = None
+
+-- The function node, by the same reading.
+export
+appCalleeExpr : Expr -> Option Expr
+appCalleeExpr (ELoc _ e) = appCalleeExpr e
+appCalleeExpr (EApp f _) = Some f
+appCalleeExpr _ = None
+
+-- Source arity is the count of syntactic lambda parameters under the transparent
+-- wrappers; every other expression is a computation that yields its value when
+-- forced, so it has arity 0 even when that value turns out to be a function
+-- (a conditional between two lambdas is a thunk producing a closure). The
+-- catch-all is that rule, not a set of unhandled constructors.
+export
+sourceBindingArity : Expr -> Int
+sourceBindingArity (ELoc _ expr) = sourceBindingArity expr
+sourceBindingArity (EDoOrigin _ expr) = sourceBindingArity expr
+sourceBindingArity (EAnnot expr _) = sourceBindingArity expr
+sourceBindingArity (EHeadAnnot expr _) = sourceBindingArity expr
+sourceBindingArity (ELetGroup _ expr) = sourceBindingArity expr
+sourceBindingArity (ELam pats _) = listLen pats
+sourceBindingArity _ = 0
+
+export
+patIsVar : Pat -> Bool
+patIsVar (PVar _ _ _) = True
+patIsVar _ = False
+
+-- The parser builds an omitted `else` as a bare unit literal (`elseBranch`,
+-- `compiler/frontend/parser.mdk`) and wraps every atom it reads in `ELoc`, a
+-- written `()` included, so only an omitted branch arrives unwrapped.  The
+-- final clause is a deliberate catch-all: the question is whether the branch is
+-- exactly that one parser-built shape, and every other constructor, including
+-- one added to `Expr` later, is a written branch.
+export
+isOmittedElse : Expr -> Bool
+isOmittedElse (ELit LUnit) = True
+isOmittedElse _ = False
+
+-- The span of the expression whose value [e] is: a `let … in`, which has no
+-- span of its own, returns its body's value, and a block returns its last
+-- statement's.
+export
+valueSpanLoc : Expr -> Option Loc
+valueSpanLoc (ELoc l _) = Some l
+valueSpanLoc (ELet _ _ _ _ body) = valueSpanLoc body
+valueSpanLoc (ELetGroup _ body) = valueSpanLoc body
+valueSpanLoc (EBlock stmts) = match last stmts
+  Some (DoExpr e) => valueSpanLoc e
+  _ => exprSpanLoc (EBlock stmts)
+valueSpanLoc e = exprSpanLoc e

@@ -5,7 +5,7 @@ import frontend.ast.{
   noBinderId, declBinderNames
 }
 import backend.impl_groups.{ImplClauseGroup}
-import backend.wasm_demand.{JsImport(..), jsImportField}
+import backend.wasm_host_imports.{JsImport(..), jsImportField}
 import backend.trmc_analysis.{
   isTrmcFn, isTrmcImpl, ctorTailIsCons, dispEntriesOf, dispMembersOf, dispRootOf
 }

@@ -1,0 +1,20 @@
+appendOp : DynCtx -> Mono -> Mono -> Mono
+binopOf : TcEnv -> EvId -> String -> Expr -> Expr -> Ref Route -> Mono -> Mono -> Mono
+binopSpanLoc : Expr -> Expr -> Option Loc
+boolOp : DynCtx -> Mono -> Mono -> Mono
+composeOp : DynCtx -> Mono -> Mono -> Bool -> Mono
+composedCallAt : TcEnv -> Expr -> Mono -> Unit
+composedSlot : String -> Expr -> Expr -> Mono -> Mono -> Option (Expr, Mono, Mono)
+consOp : DynCtx -> Mono -> Mono -> Mono
+derefOp : DynCtx -> Mono -> Mono
+eqCompareOp : DynCtx -> Mono -> Mono -> Mono
+inferBinop : DynCtx -> String -> Mono -> Mono -> Mono
+inferUnop : DynCtx -> String -> Mono -> Mono
+negateOp : DynCtx -> Mono -> Mono
+noteChainedOp : ModuleCtx -> Option Loc -> Expr -> Unit
+numArithOp : DynCtx -> Mono -> Mono -> Mono
+operandSpan : Expr -> Option Loc
+ordCompareOp : DynCtx -> Mono -> Mono -> Mono
+parameterOf : Mono -> Option Mono
+pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
+unopSpanLoc : Loc -> Expr -> Option Loc

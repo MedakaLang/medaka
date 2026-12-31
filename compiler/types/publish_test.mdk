@@ -1,8 +1,13 @@
-import support.diag_codes.{DiagCode(..), codeText}
-import types.tc_types.{
-  Driven(..), StepKeys(..), DriveOutputs(..), InvocationView(..),
-  DriveInputs(..), ElabFacts(..)
+import types.tc_decl_envs.{InvocationView(..)}
+import types.tc_state.{tcConfigOf}
+import types.tc_drive.{
+  Driven(..), StepKeys(..), DriveOutputs(..), DriveInputs(..), ElabFacts(..)
 }
+import types.tc_solve_test_support_test.{
+  drive, rendered, linkCount, numericPreludeSource, accRenderChecked
+}
+import types.tc_test_support_test.{intM}
+import support.diag_codes.{DiagCode(..), codeText}
 import types.module_interface_test.{ownerAtoms}
 import list.{take, drop, zip, filter, takeWhile, dropWhile, sort}
 -- Unit tests for the published shapes' zonk, freeze, validator and graph report
@@ -39,20 +44,15 @@ import types.disposition.{emptyDispositionTable, DispositionTable}
 import types.evidence_coverage.{EvShape(..), evShapeOf}
 import types.runtime_types.{binderOrdinal, emptyBinderTypes}
 import map.{values}
-import types.tc_state.{tcConfigOf}
 import types.typecheck.{
   checkModules, checkModulesAllLines, checkModulesChainReportFor,
   checkModulesDiagsChain, checkModulesPartialK, checkOneReportK,
   checkOneSchemeFullK, defaultDriveInputs, driveInputsFor,
   elaborateModulesWithReport, tcCode, tcMsg
 }
-import types.tc_solve_test_support_test.{
-  drive, rendered, linkCount, numericPreludeSource, accRenderChecked
-}
 import frontend.resolve.{
   keyedWalk, openWalk, resolveFile, resolveGraph, ResolvedProgram
 }
-import types.tc_test_support_test.{intM}
 import driver.diagnostics.{analyzeProjectReport, freshLoad, openQuery}
 import driver.stdlib_exports.{noStdlibExports}
 import driver.interface_files.{shippedInputs}

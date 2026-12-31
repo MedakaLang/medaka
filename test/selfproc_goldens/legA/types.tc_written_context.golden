@@ -1,0 +1,21 @@
+annotationHasTypes : WrittenContext -> IfaceRef -> List Mono -> Bool
+annotationOwes : ModuleCtx -> WrittenContext -> UObligation -> Bool
+checkWrittenContext : ModuleCtx -> WrittenContext -> List UObligation -> Unit
+checkWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
+fixesDeclaredVariable : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> Bool
+frozenAnnotationGoal : ModuleCtx -> WrittenContext -> UObligation -> Option (WrittenContext, UObligation)
+gateRefutes : ModuleCtx -> IfaceRef -> List Mono -> Bool
+gateRefutesSigned : ModuleCtx -> IfaceRef -> List Mono -> Bool
+goalIsOpen : WrittenContext -> List Mono -> Bool
+judgeAnnotatedGoal : ModuleCtx -> AnnotatedGoal -> Unit
+judgeGoalUnder : ModuleCtx -> WrittenContext -> (IfaceRef -> List Mono -> Bool) -> UObligation -> Unit
+judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
+mentionsDeclared : WrittenContext -> List Mono -> Bool
+reportNeedsSpecificType : ModuleCtx -> WrittenContext -> PredAt -> Unit
+reportUncovered : ModuleCtx -> WrittenContext -> UObligation -> (IfaceRef, List Mono) -> Unit
+settleWrittenGoal : ModuleCtx -> Map Int Unit -> HeldWrittenGoal -> Option (WrittenContext, UObligation)
+settleWrittenGoals : ModuleCtx -> Map Int Unit -> List (WrittenContext, UObligation)
+slotAt : (Mono -> Mono) -> PredicateSlot -> PredicateSlot
+standingAnnotation : WrittenContext -> Option WrittenContext
+statedAsWritten : ModuleCtx -> WrittenContext -> UObligation -> IfaceRef -> List Mono -> Bool
+statedForSome : ModuleCtx -> WrittenContext -> IfaceRef -> List Mono -> ScopeId -> Bool

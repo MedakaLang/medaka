@@ -3,6 +3,12 @@
 -- in `tc_mark_test`, which reuses the fixtures here.  Each test builds the module record it
 -- reads; none reaches the inference recursion.
 
+import types.tc_goals.{EvCell(..)}
+import types.tc_types.{GraphRun(..)}
+import types.tc_slots.{CSlot(..)}
+import types.tc_shadow.{callSlotMonos, methodCellLookup}
+import types.tc_state.{probeGraphCtx}
+import types.tc_test_support_test.{boolM, ifaceOf, intM, varM}
 import test.{
   expectAll,
   expectEqual,
@@ -12,23 +18,6 @@ import frontend.ast.{
 }
 import types.repr.{
   ppMono,
-}
-import types.tc_shadow.{
-  callSlotMonos,
-  methodCellLookup,
-}
-import types.tc_state.{
-  probeGraphCtx,
-}
-import types.tc_test_support_test.{
-  boolM,
-  ifaceOf,
-  intM,
-  varM,
-}
-import types.tc_types.{
-  CSlot(..),
-  EvCell(..),
 }
 import support.util.{
   joinNl,

@@ -15,6 +15,7 @@ stages=DESUGAR,MARK
 -- functions never share a symbol.  Elaboration's own tables are keyed by the
 -- author's spellings.
 
+import types.tc_drive.{DriveOutputs}
 import support.symbol_encoding.{encodePair}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.extern_source.{externSourceHeadRows}
@@ -22,7 +23,6 @@ import frontend.ast.{externDecls}
 import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{Decl(..), SiblingPair(..)}
-import types.tc_types.{DriveOutputs}
 import ir.core_ir.{CProgram(..), CBind(..), ImplPin}
 import ir.core_pass.{PassConfig}
 import ir.instance_symbols.{ifaceImplHeadTable}
@@ -362,6 +362,7 @@ packageMain () = match args ()
   _ => failWith "usage: <runtime.mdk> <core.mdk> <stdlib-root>"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "externSourceHeadRows" false))))
@@ -369,7 +370,6 @@ packageMain () = match args ()
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "SiblingPair" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "ImplPin" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" false))))
 (DUse false (UseGroup ("ir" "instance_symbols") ((mem "ifaceImplHeadTable" false))))
@@ -430,6 +430,7 @@ packageMain () = match args ()
 (DFunDef false "packageMain" ((PLit LUnit)) (EMatch (EApp (EVar "args") (ELit LUnit)) (arm (PList (PVar "runtimeP") (PVar "coreP") (PVar "stdlibRoot")) () (EMatch (EApp (EApp (EApp (EVar "buildPackageAt") (EVar "runtimeP")) (EVar "coreP")) (EVar "stdlibRoot")) (arm (PCon "Ok" (PVar "artifact")) () (EApp (EVar "putStr") (EFieldAccess (EVar "artifact") "nativeText"))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "failWith") (EVar "reason"))))) (arm PWild () (EApp (EVar "failWith") (ELit (LString "usage: <runtime.mdk> <core.mdk> <stdlib-root>"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "externSourceHeadRows" false))))
@@ -437,7 +438,6 @@ packageMain () = match args ()
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "SiblingPair" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "ImplPin" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" false))))
 (DUse false (UseGroup ("ir" "instance_symbols") ((mem "ifaceImplHeadTable" false))))

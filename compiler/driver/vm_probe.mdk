@@ -1,3 +1,6 @@
+import types.tc_drive.{
+  Driven(..), ElabResult, DriveInputs(..), DriveOutputs(..)
+}
 import tools.vm_run.{
   ScalarProgram(..), compilePreparedVm, VmCompileInput(..), runScalarObject,
   lowerPreparedVm, entryIndex, prepareExternalVm, RunProgram(..), LinkCounts
@@ -28,7 +31,6 @@ import ir.core_ir.{CProgram(..)}
 import ir.method_facts.{ctorFieldTypeNames}
 import ir.lower_passes.{noInlineFnNames}
 import ir.core_pass.{defaultPassConfig}
-import types.tc_types.{Driven(..), ElabResult}
 import frontend.ast.{externDecls}
 import driver.package_graph.{entryDirOf}
 import test_process.{
@@ -40,7 +42,6 @@ import frontend.ast.{Decl, TyConOrigin(..)}
 import frontend.parser.{parseLocated}
 import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import types.typecheck.{driveInputsFor, elaborateModulesWithReport}
-import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
 import types.publish.{CheckedProgram, PubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}

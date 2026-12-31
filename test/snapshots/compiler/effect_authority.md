@@ -225,7 +225,7 @@ hasOrder (PUnit | PSet _ | PProduct _) = False
 -- least solution above one there is that domain's top.  A text authority is
 -- read in a path or a program domain's own order (`retagParam`), since a
 -- string enters a text bound only when it lies within it as a path too
--- (`pathReading`, compiler/types/tc_unify.mdk).  A variable of another order
+-- (`pathReading`, compiler/types/tc_unify_authority.mdk).  A variable of another order
 -- is the top, a text variable included: what it comes to stand for is not
 -- known here, and a term that held it would change its order when it is
 -- solved, so one cell could be read in two orders.  Every link's target is

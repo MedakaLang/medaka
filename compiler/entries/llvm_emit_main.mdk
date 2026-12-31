@@ -1,3 +1,4 @@
+import types.tc_elab.{grantWholeDomain}
 import types.capability_manifest.{ManifestRequirement(..)}
 -- Driver for the Stage 2.4 LLVM de-risking spike (STAGE2-DESIGN.md §2.4).
 --
@@ -23,7 +24,6 @@ import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
-import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import backend.llvm_emit.{emitProgram, makeEmitInput}

@@ -32,7 +32,7 @@ the OCaml compiler was deleted. Verify, don't assume, including the names below.
   no `TypeError` ADT and no `fail`/`raise` path. Don't add early exit/panic paths,
   and don't short-circuit a later phase because an earlier one failed.
 - **Level bracketing must be exception-safe.** Generalization uses Rémy levels:
-  hand-balanced `enterLevel ()` / `exitLevel ()` (`tc_unify.mdk`)
+  hand-balanced `enterLevel ()` (`tc_vars.mdk`) / `exitLevel ()` (`tc_deferred.mdk`)
   pairs around the `currentLevel` cell (`ModuleCells`, `tc_types.mdk`). A non-local exit *between* them permanently
   increments the level. Each module check mints a fresh `ModuleCtx` (`freshModuleCtx`)
   on entry, so a leak is wiped before the next run; and within a single run the
@@ -69,9 +69,9 @@ The non-obvious rule if you touch any of this: **a non-generalized binding must
 have its free vars *lowered* to `currentLevel`, not merely wrapped in a
 monotype.** Otherwise the vars sit at a deeper level and an *enclosing* `let`'s
 `generalize` picks them up — reopening the unsoundness one scope out.
-`genBindingRestricted` does this via `lowerToCurrent` (`tc_unify.mdk`); the non-`PVar` pattern
+`genBindingRestricted` does this via `lowerToCurrent` (`tc_vars.mdk`); the non-`PVar` pattern
 path gets it for free because `unify` lowers through `occursAdjust`
-(both `tc_unify.mdk`). Note `Ref` is a *constructor* (`extern Ref : a -> Ref a`), so — like
+(`tc_unify.mdk` and `tc_vars.mdk`). Note `Ref` is a *constructor* (`extern Ref : a -> Ref a`), so — like
 SML/OCaml's `ref` — constructor applications are deliberately expansive.
 
 ## Adding a type error
@@ -113,7 +113,7 @@ The mechanical loop:
 
 1. **Message builder** — write (or reuse) a `…Msg : … -> String` helper that formats
    the message from the names + `Mono`s involved. Real examples: `effectLeakMsg`
-   (`tc_unify.mdk`), `effectParamMsg` (`effect_param_decode.mdk`), `ambiguousImplMsg` (`tc_diag_text.mdk`; the
+   (`tc_unify_rows.mdk`), `effectParamMsg` (`effect_param_decode.mdk`), `ambiguousImplMsg` (`tc_diag_text.mdk`; the
    context-free message builders live there). Grep for an
    existing `Msg` builder near the error family you're adding and mirror it.
    **When a message names two or more types**, render them through one shared
@@ -141,14 +141,14 @@ layer table is in `compiler/types/ARCHITECTURE.md` (section "Layer order"), and 
 
 | Area | Real names |
 |---|---|
-| Unification / generalization | `tc_scheme.mdk`: `generalize`, `instantiate`; `tc_unify.mdk`: `unify`, `freshVar`, `enterLevel`/`exitLevel`, `lowerToCurrent`, `occursAdjust`; `repr.mdk`: `normalize`; `tc_state.mdk`: `freshModuleCtx` |
-| Value restriction | `tc_groups.mdk`: `valueObstacle`, `isNonexpansive`, `genBindingRestricted`; `tc_unify.mdk`: `lowerToCurrent`, `occursAdjust` |
+| Unification / generalization | `tc_scheme.mdk`: `generalize`, `instantiate`; `tc_unify.mdk`: `unify`; `tc_vars.mdk`: `freshVar`, `enterLevel`, `lowerToCurrent`, `occursAdjust`; `tc_deferred.mdk`: `exitLevel`; `repr.mdk`: `normalize`; `tc_state.mdk`: `freshModuleCtx` |
+| Value restriction | `tc_groups.mdk`: `valueObstacle`, `isNonexpansive`, `genBindingRestricted`; `tc_vars.mdk`: `lowerToCurrent`, `occursAdjust` |
 | Errors / rendering | `tc_diag.mdk`: `pushTypeError`, `pushTypeErrorOnce`, `pushTypeErrorOnceAt`, `pushTypeErrorHelpFixAt`; `tc_state.mdk`: `mctxAt`; `repr.mdk`: `ppMono`, `ppScheme`, `ppMonosShared`; `tc_diag_text.mdk`: the context-free message builders |
 | Group inference (letrec/SCC) | `tc_module.mdk`: `processSCCs` → `processSCC`; `tc_groups.mdk`: `sccSchemes`, `isLetrecGroup` |
 | Constraint obligations | `tc_occurrence.mdk`: `recordCallObligations`, `recordImplObligation`; `tc_scheme.mdk`: `recordSchemeCallObligations`; `schemeObligationsRef` is a `ModuleCells` cell. `allConcreteHeads` (`tc_mono.mdk`) is the is-it-ground test the obligation checkers gate on (`checkCallObligationsU`, `checkReqOne` in `tc_solve_check.mdk`). |
 | Interfaces / supers | `tc_scope.mdk`: `methodEntryHere`; `tc_scheme.mdk`: `lookupQualPayload`; the one closure combinator `superClosure`/`directSupers` (`compiler/types/superclass.mdk`). A dictionary carries its direct supers (DICT §2): an instance's supers are solved at its construction goal (`directSuperGoals`, `superRoutesAt`, `tc_solve_entail.mdk`), and a given's super is a projection (`RProj`, `givenEntryRoute` in `tc_solve_givens.mdk`), never selected again |
-| Impls | `ImplRow` (the impl-table row, `tc_types.mdk`), `ieSelectRowByIface` (the interface-keyed row selector, `tc_solve_entail.mdk`) |
-| Coherence | All in `tc_global.mdk` except `cohOverlap` (`tc_mono.mdk`): `checkCoherence` → `cohRowsOwnedBy` → `cohImplOfRow` → `cohScan` → `cohOverlap` (bidirectional unification: two impls overlap iff their head-type lists unify under one substitution). The input is a projection of stage K's `IE` rows, not a decl walk, and the interface half is compared by identity via `ieRowIfaceMatches` (`tc_env.mdk`) = `sameTyConHead`, **never** `ifaceIdMatches`, which is its exact inverse and would turn every unstamped-origin conflict into a silent accept. **Program impls are paired with the prelude's impls** (ordinal 0 on the Module arm; `cohPreludeRows`), so a program impl α-equal to a prelude impl is a hard `T-CONFLICTING-IMPL` at the program's impl (DICT §6.1 point 5); prelude-vs-prelude pairs are never reported, and the whole-graph sweep (`cohRowsOf`) leaves the prelude to the per-module sweep. The sweep is CLASSIFIED, not single-verdict: `cohClassify` splits an overlapping non-ranked pair into a HARD `T-CONFLICTING-IMPL` (mutually ⊑ / α-equal heads, a DICT §6 C1 violation nothing downstream catches) and a SOFT `W-INCOMPARABLE-IMPLS` warning (⊑-incomparable heads, condition (a) alone, whose acceptance is per-goal and belongs to `pickMostSpecificEntry` in `tc_solve_entail.mdk`). `cohScan` therefore returns ONE OF EACH class rather than the first conflict: reporting only the first would let a soft pair hide a hard one. |
+| Impls | `ImplRow` (the impl-table row, `tc_decl_envs.mdk`), `ieSelectRowByIface` (the interface-keyed row selector, `tc_solve_entail.mdk`) |
+| Coherence | All in `tc_global.mdk` except `cohOverlap` (`tc_mono.mdk`): `checkCoherence` → `cohRowsOwnedBy` → `cohImplOfRow` → `cohScan` → `cohOverlap` (bidirectional unification: two impls overlap iff their head-type lists unify under one substitution). The input is a projection of stage K's `IE` rows, not a decl walk, and the interface half is compared by identity via `ieRowIfaceMatches` (`tc_impl_env.mdk`) = `sameTyConHead`, **never** `ifaceIdMatches`, which is its exact inverse and would turn every unstamped-origin conflict into a silent accept. **Program impls are paired with the prelude's impls** (ordinal 0 on the Module arm; `cohPreludeRows`), so a program impl α-equal to a prelude impl is a hard `T-CONFLICTING-IMPL` at the program's impl (DICT §6.1 point 5); prelude-vs-prelude pairs are never reported, and the whole-graph sweep (`cohRowsOf`) leaves the prelude to the per-module sweep. The sweep is CLASSIFIED, not single-verdict: `cohClassify` splits an overlapping non-ranked pair into a HARD `T-CONFLICTING-IMPL` (mutually ⊑ / α-equal heads, a DICT §6 C1 violation nothing downstream catches) and a SOFT `W-INCOMPARABLE-IMPLS` warning (⊑-incomparable heads, condition (a) alone, whose acceptance is per-goal and belongs to `pickMostSpecificEntry` in `tc_solve_entail.mdk`). `cohScan` therefore returns ONE OF EACH class rather than the first conflict: reporting only the first would let a soft pair hide a hard one. |
 | Data / record / alias registration | `tc_decls.mdk`: `registerData`, `registerVariants`, `registerRecordInfoKeyed`, `buildAliasGraphEntry`, `rejectCyclicAliases`; `tc_decls_types.mdk`: `fromAstTypeE`; `aliasTableRef` is a `ModuleCells` cell |
 | The entry and the verbs | `typecheck.mdk`: `checkOneDiags`, `checkOneSchemeFullK`, `driveGraphK`, `checkModules`, `elaborateModules` |
 

@@ -1,0 +1,15 @@
+bareVarIds : List Mono -> Option (List Int)
+callOblsWindow : ModuleCtx -> Int -> List PredAt
+callPredOf : PredAt -> List PredAt
+dispatchMonosOf : List String -> Ty -> Mono -> List Mono
+distinctVarPreds : List PredAt -> List PredAt
+goalPredsOver : ModuleCtx -> List PredAt -> List UObligation -> List Int -> List PredAt
+isWholeVector : GraphCtx -> IfaceRef -> List Mono -> Bool
+liveCallObls : ModuleCtx -> Int -> List PredAt
+noVarKey : Int
+oblPredAt : GraphCtx -> UObligation -> PredAt
+oblPredOf : GraphCtx -> UObligation -> List PredAt
+predsAbout : Map Int (Map Int PredAt) -> List Int -> List PredAt
+predsByVar : List PredAt -> Map Int (Map Int PredAt)
+wholeGoals : ModuleCtx -> List UObligation -> List PredAt
+wholeReads : Int

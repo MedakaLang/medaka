@@ -1,17 +1,22 @@
 -- Tests of `types.tc_scheme`: what a generalized type quantifies, that an instance is the
 -- scheme's type with fresh variables, and which imported callees read as unconstrained.
 
+import types.tc_mark_sets.{MarkSets(..)}
+import types.tc_scheme.{generalize, instantiate, qualPredicateSlots}
+import types.tc_unify.{unify}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
+import types.tc_mono.{monoUnboundIds, tconBuiltin}
+import types.tc_slot_tables.{qualTableOf}
+import types.tc_vars.{enterLevel}
+import types.tc_deferred.{exitLevel}
+import types.tc_mono_test.{MTy(..), varsOf}
+import types.tc_test_support_test.{codesOf, fresh, placeholderMarkSets}
+import types.tc_unify_test.{shapes}
+import types.tc_vars_test.{buildFresh}
 import support.ordmap.{omEmpty, omInsert}
 import test.{expectAll, expectEach, expectEqual, expectFalse, expectTrue}
 import types.effect_rows.{pureRow}
 import types.repr.{Mono(..), Scheme(..)}
-import types.tc_mono.{monoUnboundIds, tconBuiltin}
-import types.tc_mono_test.{MTy(..), varsOf}
-import types.tc_scheme.{generalize, instantiate, qualPredicateSlots}
-import types.tc_test_support_test.{codesOf, fresh, placeholderMarkSets}
-import types.tc_types.{GraphCtx(..), MarkSets(..), ModuleCtx(..), qualTableOf}
-import types.tc_unify.{enterLevel, exitLevel, unify}
-import types.tc_unify_test.{buildFresh, shapes}
 
 -- ── generalization and instantiation ──────────────────────────────────────
 

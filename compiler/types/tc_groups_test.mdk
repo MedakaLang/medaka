@@ -13,6 +13,22 @@
 -- recursion, and the mark pass over groups is tested in `tc_mark_test`.  Not driven here:
 -- `nestedRequireGoals` over an obligation and the impl table of a hand-written module.
 
+import types.tc_term_env.{addCtor}
+import types.tc_grants.{clausesOf}
+import types.tc_groups.{
+  allEVars, checkAnnotTooGeneral, checkLetGroupCycles, checkLetRecDecls,
+  checkRecBindNonFunction, clausesNamed, constraintVarIfaceMonos, declRefNames,
+  depGraphMap, exprLoc, groupClauses, groupNames, isLetrecGroup, isNonexpansive,
+  letGroupComponents, nestedRequireGoals, residualsOf, sccProtectedSignatureIds,
+  sigConstraintArgTys, sigConstraints
+}
+import types.tc_state.{wAll}
+import types.tc_mono.{monoScheme, tconBuiltin}
+import types.tc_env.{declTopFnNames, funDefs}
+import types.tc_test_support_test.{
+  at, boolM, codesOf, declsOf, envsOf, fresh, ifaceOf, intM, inRootScope, intTy,
+  noCtorOrigin, oblOver, pvar, varM, withFirstSig, envFor
+}
 import test.{
   expectSatisfies,
   Expectation,
@@ -44,37 +60,7 @@ import frontend.ast_walk.{childExprs}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import types.repr.{AuthResidual(..), Mono(..), ppMono}
-import types.tc_mono.{monoScheme, tconBuiltin}
-import types.tc_grants.{clausesOf}
-import types.tc_env.{addCtor, declTopFnNames, funDefs}
-import types.tc_groups.{
-  allEVars,
-  checkAnnotTooGeneral,
-  checkLetGroupCycles,
-  checkLetRecDecls,
-  checkRecBindNonFunction,
-  clausesNamed,
-  constraintVarIfaceMonos,
-  declRefNames,
-  depGraphMap,
-  exprLoc,
-  groupClauses,
-  groupNames,
-  isLetrecGroup,
-  isNonexpansive,
-  letGroupComponents,
-  nestedRequireGoals,
-  residualsOf,
-  sccProtectedSignatureIds,
-  sigConstraintArgTys,
-  sigConstraints,
-}
-import types.tc_test_support_test.{
-  at, boolM, codesOf, declsOf, envsOf, fresh, ifaceOf, intM, inRootScope, intTy,
-  noCtorOrigin, oblOver, pvar, varM, withFirstSig, envFor
-}
 import types.publish.{tcCode, tcLoc, tcMsg}
-import types.tc_state.{wAll}
 import support.diag_codes.{codeText}
 import support.ordmap.{omEmpty, omKeys, omLookup}
 import map as IdMap

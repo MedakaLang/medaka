@@ -1,0 +1,6 @@
+oblDispatchMonos : UObligation -> List Mono
+oblDispatchMonosGo : String -> List String -> Ty -> Mono -> List Mono
+registerAmbiguousConstraintsOwnedBy : ModuleCtx -> Int -> Option Int -> List UObligation -> List Mono -> Unit
+registerAmbiguousGo : ModuleCtx -> List UObligation -> Int -> List Int -> List Int -> Unit
+registerDispatchMonos : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Int -> List Int -> List Int -> Unit
+registerOneAmbiguous : ModuleCtx -> IfaceRef -> List String -> Ty -> Mono -> Option Loc -> ScopeId -> Int -> List Int -> List Int -> Unit

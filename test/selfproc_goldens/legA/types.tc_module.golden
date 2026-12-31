@@ -42,7 +42,6 @@ failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
 forcedEnv : ScopedMember -> TcEnv -> TcEnv
 functionScheme : Scheme -> Bool
 globalStanding : ModuleCtx -> String -> Ident -> GlobalStanding
-goalMarks : ModuleCtx -> GoalMarks
 graphMarksNow : GraphCtx -> Unit -> GraphMarks
 groupRefFaults : (String -> Ident -> GlobalStanding) -> Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
 groupUnownedIds : Bool -> List Mono -> Map String Unit -> Map String Unit

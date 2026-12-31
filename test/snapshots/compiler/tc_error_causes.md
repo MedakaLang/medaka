@@ -1,5 +1,5 @@
 # META
-source_lines=723
+source_lines=724
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_error_causes: what the type errors of a module come from.
@@ -14,6 +14,13 @@ stages=DESUGAR,MARK
 -- What a report clashes on is read from the types it carries (`Clash`), never from its
 -- text.
 
+import types.tc_diag_text.{exportedIntHelp, performingLocalHelp}
+import types.tc_types.{ModuleCtx}
+import types.tc_diag.{stdlibOwnsModule}
+import types.tc_mono.{
+  headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
+}
+import types.tc_bindings.{ModuleSeed}
 import frontend.ast.{
   Arm(..), BinderId(..), Decl(..), DoStmt(..), Expr(..), FunClause(..),
   Guard(..), GuardArm(..), LetBind(..), Loc(..), NameRef(..), Pat, patBinders,
@@ -32,12 +39,6 @@ import types.publish.{
   ArgumentPlace(..), Behind(..), Clash(..), TcDiag(..), tcLoc
 }
 import types.repr.{Mono(..), Scheme(..), normalize}
-import types.tc_diag.{stdlibOwnsModule}
-import types.tc_diag_text.{exportedIntHelp, performingLocalHelp}
-import types.tc_mono.{
-  headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
-}
-import types.tc_types.{ModuleCtx, ModuleSeed}
 import list.{findMap, indexed, last, sort, sortOn, unique, uniqueOn, zipWith}
 import map as Map
 import set as Set
@@ -727,6 +728,11 @@ pointed : Int -> List String -> OrdMap Int -> OrdMap Int
 pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false) (mem "performingLocalHelp" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "stdlibOwnsModule" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleSeed" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "LetBind" true) (mem "Loc" true) (mem "NameRef" true) (mem "Pat" false) (mem "patBinders" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "childExprs" false) (mem "declBodies" false) (mem "DeclBody" true) (mem "firstExprLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve_error_text") ((mem "againOnLines" false))))
@@ -735,10 +741,6 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ArgumentPlace" true) (mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "tcLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "stdlibOwnsModule" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false) (mem "performingLocalHelp" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "ModuleSeed" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "sort" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueOn" false) (mem "zipWith" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseAlias ("set") "Set"))
@@ -909,6 +911,11 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DFunDef false "pointed" ((PVar "group") (PVar "keys") (PVar "groupOf")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "k")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "group")) (EVar "acc")))) (EVar "groupOf")) (EVar "keys")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false) (mem "performingLocalHelp" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "stdlibOwnsModule" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleSeed" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "LetBind" true) (mem "Loc" true) (mem "NameRef" true) (mem "Pat" false) (mem "patBinders" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "childExprs" false) (mem "declBodies" false) (mem "DeclBody" true) (mem "firstExprLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve_error_text") ((mem "againOnLines" false))))
@@ -917,10 +924,6 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ArgumentPlace" true) (mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "tcLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "stdlibOwnsModule" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false) (mem "performingLocalHelp" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "ModuleSeed" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "sort" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueOn" false) (mem "zipWith" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseAlias ("set") "Set"))

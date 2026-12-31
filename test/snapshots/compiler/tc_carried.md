@@ -1,5 +1,5 @@
 # META
-source_lines=766
+source_lines=769
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_carried: the undecided goals of a closing binding boundary, by what becomes of them:
@@ -16,19 +16,22 @@ stages=DESUGAR,MARK
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.tc_types.{ModuleCtx, OpenEffectScope(..), UObligation, siteFor}
+import types.tc_num_default.{connectedIds}
+import types.tc_solve.{goalsCarried, uOblArgs}
+import types.tc_unify.{unify}
+import types.tc_goals.{UObligation}
+import types.tc_types.{ModuleCtx, siteFor}
+import types.tc_unify_rows.{bindRow}
+import types.tc_solve_entail.{undecidedGoals}
+import types.tc_state.{mctxAt, wLive, wWindow}
 import types.tc_mono.{
   authCellsIn, containsI, effectCells, effvarLevel, monoUnboundIds,
   monoVarCells, oblArgKeyNaming, schemeAuthIds, schemeIds, sourcesBeside,
   tyvarId, dedupI
 }
-import types.tc_solve.{goalsCarried, uOblArgs}
-import types.tc_solve_check.{connectedIds}
-import types.tc_solve_entail.{undecidedGoals}
-import types.tc_state.{mctxAt, wLive, wWindow}
-import types.tc_unify.{
-  bindRow, closeVariables, lowerAuthLevels, lowerRowLevels,
-  monoUnboundVarLevels, unify
+import types.tc_held.{OpenEffectScope(..)}
+import types.tc_vars.{
+  closeVariables, lowerAuthLevels, lowerRowLevels, monoUnboundVarLevels
 }
 import types.effect_authority.{
   Authority(..), Authvar(..), authVars, authvarId, authvarLevel, isClosedLevel,
@@ -770,13 +773,17 @@ componentKey bounds component cells =
   "\{goals}|\{joinWith ";" (map boundsOf cells)}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "OpenEffectScope" true) (mem "UObligation" false) (mem "siteFor" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "containsI" false) (mem "effectCells" false) (mem "effvarLevel" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "oblArgKeyNaming" false) (mem "schemeAuthIds" false) (mem "schemeIds" false) (mem "sourcesBeside" false) (mem "tyvarId" false) (mem "dedupI" false))))
+(DUse false (UseGroup ("types" "tc_num_default") ((mem "connectedIds" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "goalsCarried" false) (mem "uOblArgs" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "connectedIds" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "unify" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "UObligation" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_unify_rows") ((mem "bindRow" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "undecidedGoals" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wLive" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "bindRow" false) (mem "closeVariables" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "monoUnboundVarLevels" false) (mem "unify" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "containsI" false) (mem "effectCells" false) (mem "effvarLevel" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "oblArgKeyNaming" false) (mem "schemeAuthIds" false) (mem "schemeIds" false) (mem "sourcesBeside" false) (mem "tyvarId" false) (mem "dedupI" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "OpenEffectScope" true))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "closeVariables" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "monoUnboundVarLevels" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authVars" false) (mem "authvarId" false) (mem "authvarLevel" false) (mem "isClosedLevel" false) (mem "linkAuthvar" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "ScopeRoles" true) (mem "IndexBound" true))))
@@ -894,13 +901,17 @@ componentKey bounds component cells =
 (DFunDef false "componentKey" ((PVar "bounds") (PVar "component") (PVar "cells")) (EBlock (DoLet false false (PVar "places") (EApp (EVar "IdMap.fromList") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "i") (PVar "c"))) (ETuple (EApp (EVar "openVarKey") (EVar "c")) (EVar "i")))) (EApp (EVar "indexed") (EVar "cells"))))) (DoLet false true (PVar "nameAt") (ELam ((PVar "keyOf")) (ELam ((PVar "id")) (EMatch (EApp (EApp (EVar "IdMap.get") (EApp (EVar "keyOf") (EVar "id"))) (EVar "places")) (arm (PCon "Some" (PVar "i")) () (EBinOp "++" (EBinOp "++" (ELit (LString "o")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (arm (PCon "None") () (EApp (EVar "intToString") (EVar "id"))))))) (DoLet false false (PVar "argKey") (EApp (EApp (EVar "oblArgKeyNaming") (EApp (EVar "nameAt") (ELam ((PVar "$sec$s")) (EBinOp "*" (ELit (LInt 2)) (EVar "$sec$s"))))) (EApp (EVar "nameAt") (EVar "indexVarKey")))) (DoLet false true (PVar "boundKey") (ELam ((PVar "b")) (EMatch (EVar "b") (arm (PCon "RowBound" (PVar "row")) () (EApp (EVar "argKey") (EApp (EVar "TEff") (EVar "row")))) (arm (PCon "AuthBound" (PVar "q")) () (EApp (EVar "argKey") (EApp (EVar "TAuth") (EVar "q"))))))) (DoLet false true (PVar "boundsOf") (ELam ((PVar "cell")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "openIndexId") (EVar "cell")) (EApp (EVar "flatMap") (ELam ((PVar "id")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "bounds")))))) (EApp (EVar "map") (EVar "boundKey"))) (EVar "sort")) (EVar "unique")) (EApp (EVar "joinWith") (ELit (LString ",")))))) (DoLet false false (PVar "goals") (EApp (EApp (EVar "joinWith") (ELit (LString ";"))) (EApp (EApp (EVar "map") (ELam ((PVar "g")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EFieldAccess (EVar "g") "ogIface") "irOrigin")) (EFieldAccess (EFieldAccess (EVar "g") "ogIface") "irName"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (EVar "argKey")) (EFieldAccess (EVar "g") "ogArgs"))))) (ELit (LString ""))))) (EVar "component")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "goals"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ";"))) (EApp (EApp (EVar "map") (EVar "boundsOf")) (EVar "cells"))))) (ELit (LString ""))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "OpenEffectScope" true) (mem "UObligation" false) (mem "siteFor" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "containsI" false) (mem "effectCells" false) (mem "effvarLevel" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "oblArgKeyNaming" false) (mem "schemeAuthIds" false) (mem "schemeIds" false) (mem "sourcesBeside" false) (mem "tyvarId" false) (mem "dedupI" false))))
+(DUse false (UseGroup ("types" "tc_num_default") ((mem "connectedIds" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "goalsCarried" false) (mem "uOblArgs" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "connectedIds" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "unify" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "UObligation" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_unify_rows") ((mem "bindRow" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "undecidedGoals" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wLive" false) (mem "wWindow" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "bindRow" false) (mem "closeVariables" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "monoUnboundVarLevels" false) (mem "unify" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "containsI" false) (mem "effectCells" false) (mem "effvarLevel" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "oblArgKeyNaming" false) (mem "schemeAuthIds" false) (mem "schemeIds" false) (mem "sourcesBeside" false) (mem "tyvarId" false) (mem "dedupI" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "OpenEffectScope" true))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "closeVariables" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "monoUnboundVarLevels" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authVars" false) (mem "authvarId" false) (mem "authvarLevel" false) (mem "isClosedLevel" false) (mem "linkAuthvar" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "ScopeRoles" true) (mem "IndexBound" true))))

@@ -461,6 +461,21 @@ export
 isLayoutTok : Token -> Bool
 isLayoutTok = isNoiseTok
 
+-- A token that ends the logical line it is on, for a scan of the tokens.
+export
+isLineEndTok : Token -> Bool
+isLineEndTok t = isLayoutTok t || isEofTok t
+
+-- The brackets that a scan counts to stay at its own depth: those of
+-- `isOpenDelim` and `isCloseDelim` but for `[|` and `|]`.
+export
+isBracketOpenTok : Token -> Bool
+isBracketOpenTok t = isOpenDelim t && t /= TLArray
+
+export
+isBracketCloseTok : Token -> Bool
+isBracketCloseTok t = isCloseDelim t && t /= TRArray
+
 export
 isOpenDelim : Token -> Bool
 isOpenDelim TLParen = True

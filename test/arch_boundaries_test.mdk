@@ -621,6 +621,24 @@ test "arch_boundaries: types.tc_state closure matches its golden" =
 test "arch_boundaries: types.tc_env closure matches its golden" =
   closurePin "types.tc_env"
 
+test "arch_boundaries: types.tc_param_kinds closure matches its golden" =
+  closurePin "types.tc_param_kinds"
+
+test "arch_boundaries: types.tc_class_env closure matches its golden" =
+  closurePin "types.tc_class_env"
+
+test "arch_boundaries: types.tc_impl_env closure matches its golden" =
+  closurePin "types.tc_impl_env"
+
+test "arch_boundaries: types.tc_malformed_heads closure matches its golden" =
+  closurePin "types.tc_malformed_heads"
+
+test "arch_boundaries: types.tc_method_env closure matches its golden" =
+  closurePin "types.tc_method_env"
+
+test "arch_boundaries: types.tc_term_env closure matches its golden" =
+  closurePin "types.tc_term_env"
+
 test "arch_boundaries: types.tc_diag closure matches its golden" =
   closurePin "types.tc_diag"
 
@@ -628,7 +646,7 @@ test "arch_boundaries: types.tc_diag_text closure matches its golden" =
   closurePin "types.tc_diag_text"
 
 -- Every module of the typecheck family that sits above `tc_diag_text`: all of them
--- except the modules the leaf may import (`tc_types`, `tc_mono`) and the leaf itself.
+-- except the modules the leaf may import (the data modules, `tc_mono`) and the leaf itself.
 -- Derived from `typecheckFamily`, so a row added there is covered when it lands. A
 -- golden can be re-blessed; this set cannot.
 aboveDiagText : List String
@@ -636,7 +654,7 @@ aboveDiagText =
   filter
     (m =>
       m /= "types.tc_mono"
-        && m /= "types.tc_types"
+        && not (elem m dataModules)
         && m /= "types.tc_diag_text")
     typecheckFamily
 
@@ -859,6 +877,36 @@ test "arch_boundaries: types.tc_pat closure matches its golden" =
 
 test "arch_boundaries: types.tc_infer_records closure matches its golden" =
   closurePin "types.tc_infer_records"
+
+test "arch_boundaries: types.tc_expr_shape closure matches its golden" =
+  closurePin "types.tc_expr_shape"
+
+test "arch_boundaries: types.tc_match_checks closure matches its golden" =
+  closurePin "types.tc_match_checks"
+
+test "arch_boundaries: types.tc_literal_ranges closure matches its golden" =
+  closurePin "types.tc_literal_ranges"
+
+test "arch_boundaries: types.tc_discard closure matches its golden" =
+  closurePin "types.tc_discard"
+
+test "arch_boundaries: types.tc_value_slots closure matches its golden" =
+  closurePin "types.tc_value_slots"
+
+test "arch_boundaries: types.tc_application closure matches its golden" =
+  closurePin "types.tc_application"
+
+test "arch_boundaries: types.tc_operators closure matches its golden" =
+  closurePin "types.tc_operators"
+
+test "arch_boundaries: types.tc_infer_names closure matches its golden" =
+  closurePin "types.tc_infer_names"
+
+test "arch_boundaries: types.tc_signatures closure matches its golden" =
+  closurePin "types.tc_signatures"
+
+test "arch_boundaries: types.tc_local_binding closure matches its golden" =
+  closurePin "types.tc_local_binding"
 
 test "arch_boundaries: types.tc_infer closure matches its golden" =
   closurePin "types.tc_infer"
@@ -1699,18 +1747,56 @@ bundleFieldNames ls recName =
   let body = takeWhile (l => not (startsWith "}" l)) after
   map (f => "\{recName}.\{f}") (filterMap fieldNameOf body)
 
--- The modules of the `types.typecheck` family: the entry module and the leaf modules
--- its rows are partitioned into.
+-- The modules that hold the typechecker's data alone, in the order of the layer table.
+-- The bundle records are declared in the last two.
+dataModules : List String
+dataModules = [
+  "types.tc_decl_envs",
+  "types.tc_slots",
+  "types.tc_slot_tables",
+  "types.tc_goals",
+  "types.tc_boundary_goals",
+  "types.tc_walks",
+  "types.tc_grant_state",
+  "types.tc_mark_sets",
+  "types.tc_trace",
+  "types.tc_bindings",
+  "types.tc_bodies",
+  "types.tc_held",
+  "types.tc_impl_match",
+  "types.tc_types",
+  "types.tc_drive",
+]
+
+-- The modules of the `types.typecheck` family that infer and solve: the entry module and
+-- the leaf modules its rows are partitioned into.
 typecheckFamily : List String
 typecheckFamily = [
   "types.typecheck",
   "types.tc_mono",
   "types.tc_state",
   "types.tc_env",
+  "types.tc_param_kinds",
+  "types.tc_class_env",
+  "types.tc_impl_env",
+  "types.tc_malformed_heads",
+  "types.tc_method_env",
+  "types.tc_term_env",
   "types.tc_diag_text",
   "types.tc_diag",
   "types.tc_scope",
+  "types.tc_vars",
+  "types.tc_recording",
+  "types.tc_whole_labels",
+  "types.tc_authority_report",
+  "types.tc_mismatch",
+  "types.tc_slot_variance",
+  "types.tc_unify_authority",
+  "types.tc_unify_rows",
   "types.tc_unify",
+  "types.tc_joins",
+  "types.tc_unify_into",
+  "types.tc_deferred",
   "types.tc_scheme",
   "types.tc_decls_variance",
   "types.tc_decls_alias",
@@ -1721,6 +1807,12 @@ typecheckFamily = [
   "types.tc_solve_givens",
   "types.tc_solve_entail",
   "types.tc_solve",
+  "types.tc_goal_preds",
+  "types.tc_residual",
+  "types.tc_ambiguity",
+  "types.tc_num_default",
+  "types.tc_undetermined",
+  "types.tc_written_context",
   "types.tc_solve_check",
   "types.tc_shadow",
   "types.tc_grants",
@@ -1731,6 +1823,16 @@ typecheckFamily = [
   "types.tc_groups",
   "types.tc_pat",
   "types.tc_infer_records",
+  "types.tc_expr_shape",
+  "types.tc_match_checks",
+  "types.tc_literal_ranges",
+  "types.tc_discard",
+  "types.tc_value_slots",
+  "types.tc_application",
+  "types.tc_operators",
+  "types.tc_infer_names",
+  "types.tc_signatures",
+  "types.tc_local_binding",
   "types.tc_infer",
   "types.tc_elab",
   "types.tc_global",
@@ -1750,11 +1852,11 @@ typecheckFamilyLines : List (String, List String) -> List String
 typecheckFamilyLines mods = flatMap (m => linesFor m mods) typecheckFamily
 
 -- The cell census: the column-0 `name = Ref` cells of the typecheck family, then
--- the `Bundle.field` names of the `tc_types` bundles.
+-- the `Bundle.field` names of the bundles the data modules declare.
 cellCensus : List (String, List String) -> List String
 cellCensus mods =
   filterMap cellName (typecheckFamilyLines mods)
-    ++ bundleNames (linesFor "types.tc_types" mods)
+    ++ bundleNames (flatMap (m => linesFor m mods) dataModules)
 
 -- Names in exactly one of the two lists, sorted.
 symmetricDifference : List String -> List String -> List String

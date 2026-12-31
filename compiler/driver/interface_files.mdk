@@ -1,6 +1,9 @@
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
 -- its stdlib modules, their verdicts and stale lines, and the caches they seed.
 
+import types.tc_decls_types.{populateEffectDomainsGraph}
+import types.tc_state.{probeGraphCtx, raiseHighWaterTo, reserveModuleEvidence}
+import types.tc_drive.{DriveInputs(..)}
 import list.{take, zip, reverse, last}
 import string as S
 import support.path.{joinPath, dirOf, stripMdk, hostTextAt, canonicalOrSelf}
@@ -35,8 +38,6 @@ import types.module_interface_sexp.{
 }
 import types.module_tree_ids.{relocateTreeInterface}
 import types.module_tree_sexp.{treeFileCodec}
-import types.tc_state.{probeGraphCtx, raiseHighWaterTo, reserveModuleEvidence}
-import types.tc_decls_types.{populateEffectDomainsGraph}
 import types.target_profile.{selectedProfile}
 import types.typecheck.{driveInputsFor, ioJoinAtoms}
 import frontend.desugar_cache.{
@@ -45,7 +46,6 @@ import frontend.desugar_cache.{
 import frontend.desugar.{reserveBinderOrdinals}
 import frontend.ast.{Decl, noBinderId, unminted}
 import frontend.parser.{ParseError, parseLocatedResult}
-import types.tc_types.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
 import types.serve_policy.{
   fileServable, headedModules, symbolSharers, ServedLibraries(..)

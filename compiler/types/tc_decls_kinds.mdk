@@ -9,6 +9,21 @@
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
+import types.tc_decls_variance.{payloadAstTypes, variantPayload}
+import types.tc_diag_text.{
+  aliasArityMsg, typeInRowSlotMsg, writtenKindArityMsg, writtenKindMismatchMsg
+}
+import types.tc_types.{ModuleCtx}
+import types.tc_diag.{pushTypeErrorOncePerSite, typeErrorsArmed}
+import types.tc_param_kinds.{
+  KindReads(..), headKindsIn, kindClashes, kindEq, kindOfParams, kindParams,
+  kindTypeOnly, varKindsOf
+}
+import types.tc_class_env.{ceParamKindsAt}
+import types.tc_decl_envs.{Kind(..)}
+import types.tc_mono.{tyAppSpine, tyVarNames}
+import types.tc_env.{aliasRow, declEnvsOrdOf, tyTabKey}
+import types.tc_vars.{refusedTvMap}
 import frontend.ast.{
   ConPayload(..), Constraint(..), Decl(..), Field(..), Loc(..), Ty(..),
   TyConOrigin, Variant(..), firstTyLoc, firstTyLocList, orElseLoc
@@ -20,19 +35,6 @@ import support.util.{
   lookupAssoc, reverseL, zipL
 }
 import types.repr.{Mono, ppConName, ppTy}
-import types.tc_decls_variance.{payloadAstTypes, variantPayload}
-import types.tc_diag.{pushTypeErrorOncePerSite, typeErrorsArmed}
-import types.tc_diag_text.{
-  aliasArityMsg, typeInRowSlotMsg, writtenKindArityMsg, writtenKindMismatchMsg
-}
-import types.tc_env.{
-  KindReads(..), aliasRow, ceParamKindsAt, declEnvsOrdOf, headKindsIn,
-  kindClashes, kindEq, kindOfParams, kindParams, kindTypeOnly, tyTabKey,
-  varKindsOf
-}
-import types.tc_mono.{tyAppSpine, tyVarNames}
-import types.tc_types.{Kind(..), ModuleCtx}
-import types.tc_unify.{refusedTvMap}
 
 -- ── Written-type kinds (EFFECTS-SEMANTICS §6.2, §6.4) ───────────────────
 -- Every written type agrees with the kinds of what it applies: a head's

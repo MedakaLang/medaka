@@ -4,8 +4,10 @@
 import ir.constructor_facts.{ConstructorFacts}
 import support.symbol_encoding.{encodePair}
 import backend.wasm_repr.{LocalSlot(..), WasmRepr(..)}
-import backend.wasm_demand.{Env, WasmTypeContext, isValBind, wasmTypeContext}
-import backend.wasm_demand as WD
+import backend.wasm_core_shapes.{isValBind}
+import backend.wasm_scope.{Env}
+import backend.wasm_static_types.{WasmTypeContext, wasmTypeContext}
+import backend.wasm_static_types as StaticTypes
 import backend.trmc_analysis.{SelfRef(..), TrmcVerdicts}
 import ir.core_walk.{bindName}
 import frontend.ast.{Addr(..), Loc(..), Pat(..), noDeclLoc}
@@ -363,15 +365,15 @@ findByKeyArityW tag siteArity xs0 = go xs0
 
 export
 varStamp : Prog -> Env -> String -> RuntimeType
-varStamp prog = WD.varStamp (progIndex prog).typeContext
+varStamp prog = StaticTypes.varStamp (progIndex prog).typeContext
 
 export
 returnStamp : Prog -> Env -> String -> RuntimeType
-returnStamp prog = WD.returnStamp (progIndex prog).typeContext
+returnStamp prog = StaticTypes.returnStamp (progIndex prog).typeContext
 
 export
 cexprStamp : Prog -> Env -> CExpr -> RuntimeType
-cexprStamp prog = WD.cexprStamp (progIndex prog).typeContext
+cexprStamp prog = StaticTypes.cexprStamp (progIndex prog).typeContext
 
 -- is [e] statically a Float?
 export

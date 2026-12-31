@@ -1,5 +1,5 @@
 # META
-source_lines=1932
+source_lines=1892
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_occurrence: method and literal occurrence inference, operator dispatch-site recording,
@@ -14,108 +14,68 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_mark`, `tc_groups`,
 -- `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_term_env.{
+  bindingDeclared, hasImportDefiner, lookupLocalFlag, lookupMethodRow, lookupVar
+}
 import types.tc_scheme.{
   qualConstraintDecl, qualPredicateSlots, qualConstraintKey, instantiateTracked,
   instantiateMethodTracked, forceInstantiation, instantiateValueTracked,
   zipSlotVecs, instantiateLegacyVarTracked
 }
-import support.diag_codes.{DiagCode(..)}
-import types.tc_diag.{pushTypeError}
-import types.tc_diag_text.{unboundVarMsg}
-import types.tc_types.{
-  DeclarationNote(..),
-  TraceSink(..),
-  DispatchTrace(..),
-  methodPredicateSlotsFor,
-  PredicateSlotIndex,
-  predicateSlotIndexLookup,
-  SiteKind(..),
-  OblProjection(..),
-  NumericPredicateTraceStage(..),
-  MethodReturnTraceStage(..),
-  GoalPayload(..),
-  EvDest(..),
-  BuiltinClass(..),
-  EvCell(..),
-  GoalKind(..),
-  GraphCtx(..),
-  LitLocs(..),
-  MethodPredicateTemplate(..),
-  MethodReturnRequest(..),
-  Obligation(..),
-  PendingDictApp(..),
-  PendingMethodDict(..),
-  Predicate(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  Provenance(..),
-  SiteCell(..),
-  UObligation(..),
-  CDeclared,
-  CSlot,
-  MethodInstantiationSubst,
-  MethodPredicateSlot,
-  MethodSchemeRow,
-  MethodTrackedInstantiation,
-  ModuleCtx,
-  PendingEntry(..),
-  RecDictApp(..),
-  TcEnv,
-  ValueScheme,
-  MethodEntry(..),
-}
-import types.tc_mono.{
-  locSpanKey,
-  argMentions,
-  funArity,
-  isMonoScheme,
-  nthFunDomain,
-  litLocList,
-  rootIdOf,
-  stripArrows,
-  stripTyConstraints,
-  substMono,
-  tconBuiltin,
-  tconUnresolved,
-  tyVarNames,
-}
-import types.tc_state.{
-  currentScopeStore,
-  wPush,
-}
-import types.tc_env.{
-  bindingDeclared, builtinIfaceRef, dispatchTyparams, hasImportDefiner,
-  lookupLocalFlag, lookupMethodRow, lookupVar, methodArgs, methodSlotKey,
-  originMethodName
-}
-import types.tc_scope.{
-  standaloneValueHere,
-  admittedIfaceWord,
-  argDispatchOf,
-  methodAdmittedHere,
-  methodEntryHere,
-  methodIfaceHere,
-  reportAmbiguousAliasUse,
-}
-import types.tc_unify.{
-  captureScope, freshVar, openRow, recordObl, recordOblAt, unifyIn
-}
-import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
-import types.tc_solve_entail.{noteNumericPredicateTrace}
 import types.tc_solve.{
   builtinClassPresent, localSourceName, methodPredicateTemplateHasAbsent,
   noteMethodReturnTrace, pushDictApp, pushGoal
 }
-import types.tc_solve_check.{dispatchMonosOf}
-import types.tc_shadow.{
-  callArgVecsV,
-  callSlotMonos,
-  declaredConstraintFor,
-  declaredEffectsAt,
-  declaredRowsAt,
-  standaloneValueBinding,
+import types.tc_diag_text.{unboundVarMsg}
+import types.tc_unify.{unifyIn}
+import types.tc_goals.{
+  SiteKind(..), OblProjection(..), GoalPayload(..), EvDest(..), EvCell(..),
+  GoalKind(..), MethodReturnRequest(..), Obligation(..), PendingDictApp(..),
+  PendingMethodDict(..), Predicate(..), Provenance(..), SiteCell(..),
+  UObligation(..), MethodInstantiationSubst, MethodTrackedInstantiation,
+  PendingEntry(..), RecDictApp(..)
+}
+import types.tc_types.{
+  DeclarationNote(..), TraceSink(..), DispatchTrace(..),
+  methodPredicateSlotsFor, GraphCtx(..), ModuleCtx, TcEnv
+}
+import types.tc_diag.{pushTypeError}
+import types.tc_slots.{
+  MethodPredicateTemplate(..), PredicateSlot(..), PredicateSlotArgs(..),
+  CDeclared, CSlot, MethodPredicateSlot, MethodSchemeRow
 }
 import types.tc_grants.{evOrdinal, recordMethodGrantOcc}
+import types.tc_trace.{
+  NumericPredicateTraceStage(..), MethodReturnTraceStage(..)
+}
+import types.tc_shadow.{
+  callArgVecsV, callSlotMonos, declaredConstraintFor, declaredEffectsAt,
+  declaredRowsAt, standaloneValueBinding
+}
+import types.tc_recording.{captureScope, recordObl, recordOblAt}
+import types.tc_solve_entail.{noteNumericPredicateTrace}
+import types.tc_decl_envs.{BuiltinClass(..), MethodEntry(..)}
+import types.tc_method_env.{
+  dispatchTyparams, methodArgs, methodSlotKey, originMethodName
+}
+import types.tc_state.{currentScopeStore, wPush}
+import types.tc_goal_preds.{dispatchMonosOf}
+import types.tc_mono.{
+  locSpanKey, argMentions, funArity, isMonoScheme, nthFunDomain, litLocList,
+  rootIdOf, stripArrows, stripTyConstraints, substMono, tconBuiltin,
+  tconUnresolved, tyVarNames
+}
+import types.tc_scope.{
+  standaloneValueHere, admittedIfaceWord, argDispatchOf, methodAdmittedHere,
+  methodEntryHere, methodIfaceHere, reportAmbiguousAliasUse
+}
+import types.tc_env.{builtinIfaceRef}
+import types.tc_held.{LitLocs(..)}
+import types.tc_slot_tables.{PredicateSlotIndex, predicateSlotIndexLookup}
+import types.tc_bindings.{ValueScheme}
+import types.tc_vars.{freshVar, openRow}
+import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
+import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   arithDispatchMethod,
   binopMethod,
@@ -1936,22 +1896,33 @@ evIdModule : EvId -> String
 evIdModule (EvId m _) = m
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "bindingDeclared" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false))))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "qualConstraintDecl" false) (mem "qualPredicateSlots" false) (mem "qualConstraintKey" false) (mem "instantiateTracked" false) (mem "instantiateMethodTracked" false) (mem "forceInstantiation" false) (mem "instantiateValueTracked" false) (mem "zipSlotVecs" false) (mem "instantiateLegacyVarTracked" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "unboundVarMsg" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "LitLocs" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false) (mem "MethodEntry" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "locSpanKey" false) (mem "argMentions" false) (mem "funArity" false) (mem "isMonoScheme" false) (mem "nthFunDomain" false) (mem "litLocList" false) (mem "rootIdOf" false) (mem "stripArrows" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPush" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "bindingDeclared" false) (mem "builtinIfaceRef" false) (mem "dispatchTyparams" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "standaloneValueHere" false) (mem "admittedIfaceWord" false) (mem "argDispatchOf" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false) (mem "reportAmbiguousAliasUse" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "captureScope" false) (mem "freshVar" false) (mem "openRow" false) (mem "recordObl" false) (mem "recordOblAt" false) (mem "unifyIn" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotIds" false) (mem "predicateSlotIdsAt" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "noteNumericPredicateTrace" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "builtinClassPresent" false) (mem "localSourceName" false) (mem "methodPredicateTemplateHasAbsent" false) (mem "noteMethodReturnTrace" false) (mem "pushDictApp" false) (mem "pushGoal" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "dispatchMonosOf" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "callArgVecsV" false) (mem "callSlotMonos" false) (mem "declaredConstraintFor" false) (mem "declaredEffectsAt" false) (mem "declaredRowsAt" false) (mem "standaloneValueBinding" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "unboundVarMsg" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "SiteKind" true) (mem "OblProjection" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "Provenance" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "MethodInstantiationSubst" false) (mem "MethodTrackedInstantiation" false) (mem "PendingEntry" true) (mem "RecDictApp" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "GraphCtx" true) (mem "ModuleCtx" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "MethodPredicateTemplate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "recordMethodGrantOcc" false))))
+(DUse false (UseGroup ("types" "tc_trace") ((mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "callArgVecsV" false) (mem "callSlotMonos" false) (mem "declaredConstraintFor" false) (mem "declaredEffectsAt" false) (mem "declaredRowsAt" false) (mem "standaloneValueBinding" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "captureScope" false) (mem "recordObl" false) (mem "recordOblAt" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "noteNumericPredicateTrace" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "BuiltinClass" true) (mem "MethodEntry" true))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "dispatchTyparams" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPush" false))))
+(DUse false (UseGroup ("types" "tc_goal_preds") ((mem "dispatchMonosOf" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "locSpanKey" false) (mem "argMentions" false) (mem "funArity" false) (mem "isMonoScheme" false) (mem "nthFunDomain" false) (mem "litLocList" false) (mem "rootIdOf" false) (mem "stripArrows" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "standaloneValueHere" false) (mem "admittedIfaceWord" false) (mem "argDispatchOf" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false) (mem "reportAmbiguousAliasUse" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "LitLocs" true))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ValueScheme" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "freshVar" false) (mem "openRow" false))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotIds" false) (mem "predicateSlotIdsAt" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "arithDispatchMethod" false) (mem "binopMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "FieldAssign" true) (mem "ImplSource" false) (mem "Constraint" true) (mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "negateLiteral" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Effvar" false))))
@@ -2219,22 +2190,33 @@ evIdModule (EvId m _) = m
 (DFunDef false "evIdModule" ((PCon "EvId" (PVar "m") PWild)) (EVar "m"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "bindingDeclared" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false))))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "qualConstraintDecl" false) (mem "qualPredicateSlots" false) (mem "qualConstraintKey" false) (mem "instantiateTracked" false) (mem "instantiateMethodTracked" false) (mem "forceInstantiation" false) (mem "instantiateValueTracked" false) (mem "zipSlotVecs" false) (mem "instantiateLegacyVarTracked" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "unboundVarMsg" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "LitLocs" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false) (mem "MethodEntry" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "locSpanKey" false) (mem "argMentions" false) (mem "funArity" false) (mem "isMonoScheme" false) (mem "nthFunDomain" false) (mem "litLocList" false) (mem "rootIdOf" false) (mem "stripArrows" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPush" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "bindingDeclared" false) (mem "builtinIfaceRef" false) (mem "dispatchTyparams" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "standaloneValueHere" false) (mem "admittedIfaceWord" false) (mem "argDispatchOf" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false) (mem "reportAmbiguousAliasUse" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "captureScope" false) (mem "freshVar" false) (mem "openRow" false) (mem "recordObl" false) (mem "recordOblAt" false) (mem "unifyIn" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotIds" false) (mem "predicateSlotIdsAt" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "noteNumericPredicateTrace" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "builtinClassPresent" false) (mem "localSourceName" false) (mem "methodPredicateTemplateHasAbsent" false) (mem "noteMethodReturnTrace" false) (mem "pushDictApp" false) (mem "pushGoal" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "dispatchMonosOf" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "callArgVecsV" false) (mem "callSlotMonos" false) (mem "declaredConstraintFor" false) (mem "declaredEffectsAt" false) (mem "declaredRowsAt" false) (mem "standaloneValueBinding" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "unboundVarMsg" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "SiteKind" true) (mem "OblProjection" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "Provenance" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "MethodInstantiationSubst" false) (mem "MethodTrackedInstantiation" false) (mem "PendingEntry" true) (mem "RecDictApp" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "GraphCtx" true) (mem "ModuleCtx" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "MethodPredicateTemplate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "recordMethodGrantOcc" false))))
+(DUse false (UseGroup ("types" "tc_trace") ((mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "callArgVecsV" false) (mem "callSlotMonos" false) (mem "declaredConstraintFor" false) (mem "declaredEffectsAt" false) (mem "declaredRowsAt" false) (mem "standaloneValueBinding" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "captureScope" false) (mem "recordObl" false) (mem "recordOblAt" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "noteNumericPredicateTrace" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "BuiltinClass" true) (mem "MethodEntry" true))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "dispatchTyparams" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPush" false))))
+(DUse false (UseGroup ("types" "tc_goal_preds") ((mem "dispatchMonosOf" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "locSpanKey" false) (mem "argMentions" false) (mem "funArity" false) (mem "isMonoScheme" false) (mem "nthFunDomain" false) (mem "litLocList" false) (mem "rootIdOf" false) (mem "stripArrows" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "standaloneValueHere" false) (mem "admittedIfaceWord" false) (mem "argDispatchOf" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodIfaceHere" false) (mem "reportAmbiguousAliasUse" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "LitLocs" true))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ValueScheme" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "freshVar" false) (mem "openRow" false))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotIds" false) (mem "predicateSlotIdsAt" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "arithDispatchMethod" false) (mem "binopMethod" false) (mem "unopMethod" false) (mem "methodLevelConstraints" false) (mem "FieldAssign" true) (mem "ImplSource" false) (mem "Constraint" true) (mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "negateLiteral" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Effvar" false))))

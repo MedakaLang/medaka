@@ -1,0 +1,507 @@
+{- | Verdict rows of `diff_compiler_dict_semantics_test.mdk`: which constraints enter a
+   scheme and what a signature may promise (`docs/spec/DICT-SEMANTICS.md` §4, §9).
+   Contexts declared and inferred, local binders, recursive groups, and goals that are
+   deferred to a caller. -}
+
+import dict_rows_test_support.{CodeAssert(..), Expect(..), Row(..)}
+
+export
+generalizationRows : List Row
+generalizationRows = [
+  Row {
+    entry = "s8-i1-dict-param-order.mdk",
+    label =
+      "§8 I1 / §4 `gen`, the order half: a signature of two predicates, with the two impls at the same type but different bodies, so only position distinguishes the dictionaries",
+    expect = Prints "503\n",
+  },
+  Row {
+    entry = "s4-gen-sig-declared-context-kept.mdk",
+    label =
+      "§4 `gen-sig` (#619): a declared predicate the body never dispatches on is still abstracted and still displayed (#610). The value 9 is the same either way, so only the section-2 scheme can see it",
+    expect = Prints "9\n",
+  },
+  Row {
+    entry = "s4-gen-sig-violating-caller-rejected.mdk",
+    label =
+      "§4 `var`: the declared context restricts callers even when the body contains no method occurrence (#610)",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s4-gen-sig-body-needs-more-rejected.mdk",
+    label =
+      "§4 `gen-sig` side condition `Q_sig ⊩ P'ᵢ` with `Q_sig` empty: a signature is a contract the body must satisfy, not a floor it can raise -- rejected, never silently widened",
+    expect = Rejects [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "s4-gen-sig-num-result-rejected.mdk",
+    label =
+      "§4 signature authority: an unconstrained result variable cannot satisfy the body literal Num requirement; reject at the definition instead of silently narrowing the signature to Int (#830 numeric pin)",
+    expect = Rejects [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "s4-gen-sig-num-result-control.mdk",
+    label =
+      "§4 concrete result control: the declared Int result supplies the literal instance while the argument remains polymorphic; the call returns 42",
+    expect = Prints "42\n",
+  },
+  Row {
+    entry = "unsignatured-arith-helper-at-float-and-user-num-accepted.mdk",
+    label =
+      "§4 generalization: an unsignatured `double x = x + x` is `Num a => a -> a` and dispatches its `+` through the prelude `Num Float` at 1.25 and through the user `impl Num V` at `V 21`; the group is re-marked after inference (`markRecursiveOccurrences`)",
+    expect = Prints "2.5\n42\n",
+  },
+  Row {
+    entry = "s4-gen-sig-superclass-redundant-dropped.mdk",
+    label =
+      "§4 `gen-sig` + §3 `super` + §6 C2 diamond: `B a` inferred by the body is entailed by the declared `C a` via requires-closure, so it is dropped from the scheme (not merged); `super` is projection, and both diamond arms agree",
+    expect = Prints "23\n",
+  },
+  Row {
+    entry = "s4-gen-residual-inferred-context.mdk",
+    label =
+      "§4 `gen` + §4.2 OD2, the legal cell of #1549. The body poses `Tag (Wrap t)`; §3 `inst` reduces it through `impl Tag (Wrap a) requires Tag a`, and the residual `Tag t` is over a generalizable variable, so `gen` abstracts a dictionary for it. The value is the same without that dictionary; the section-2 scheme and the section-3 dictionary arity are what tell",
+    expect = Prints "wrap(int)\n",
+  },
+  Row {
+    entry = "s4-gen-residual-unwitnessed-caller-rejected.mdk",
+    label =
+      "§4 `var` over the same residual: once `Tag a` is in the scheme a caller must discharge it, and `Tag NoTag` has no instance. Displaying the context without posing the goal keeps the sibling green and accepts this file",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s4-gen-residual-no-requires-control.mdk",
+    label =
+      "one-token control for the two rows above: the `Wrap` impl drops its `requires`. With no residual the context is empty, `nest : a -> String` is the principal scheme and `nest NoTag` is legal. A reducer that deferred the goal's own free variables instead of the matched instance's residual would invent `Tag a` here; the section-2 row asserts that the context stays empty",
+    expect = Prints "wrap\n",
+  },
+  Row {
+    entry = "s4-gen-sig-residual-uncovered-rejected.mdk",
+    label =
+      "§4 `gen-sig` side condition with `Q_sig` empty and the inferred predicate arriving as a `requires` residual, the signed cell of #1549. In s4-gen-sig-body-needs-more-rejected the predicate is inferred directly; a check that tests the recorded `Tag (Wrap a)` finds no bare type variable and stays silent here",
+    expect = Rejects [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "s4-gen-residual-xmod/main.mdk",
+    label =
+      "§4 `gen` + §4.2 OD6(a) across a module boundary (#1549): the residual is produced by the impl in iface.mdk, deferred into a scheme in nest.mdk, and discharged by `var` in main.mdk, so this row sees a scheme context or a dictionary arity that does not cross. Bare `check` prints the entry's bindings only, so the section-3 arity row carries the discrimination",
+    expect = Prints "wrap(int)\n",
+  },
+  Row {
+    entry = "s4-gen-sig-residual-covered-control.mdk",
+    label =
+      "accept-side control for s4-gen-sig-residual-uncovered-rejected: a signature that covers its residual is accepted. Three coverings in one file: the residual is the declared predicate; the residual `Eq a` is entailed by the declared `Ord a` and is dropped, not merged (section 2 asserts that the scheme stays `Ord a =>`); and a concrete argument whose reduction ends ground, leaving no residual",
+    expect = Prints "wrap(int)\nTrue\nwrap(int)\n",
+  },
+  Row {
+    entry = "s4-gen-residual-mixed-vector-rejected.mdk",
+    label =
+      "§4 `gen`/§4.2 OD2, the reject half of #1560: a residual whose argument vector mixes a concrete-headed argument with a bare type variable (`Conv (Wrap t) u`) is reduced per argument, so `Conv a b` reaches `f`'s context and §4 `var` poses it at the call: `f NoConv True` has no witness. s4-joint-residual-rdict-native is the legal joint residual",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s4-gen-residual-mixed-vector-accepted.mdk",
+    label =
+      "§4 `gen`, the accept half of #1560: the vector is mixed (`Conv (Wrap t) u`) and the residual is the 1-ary `Tag t`, so `f` abstracts one dictionary and prints `w:int`. The value is the same without that dictionary; the section-3 arity row, 3 against 2, is what tells",
+    expect = Prints "start\nw:int\n",
+  },
+  Row {
+    entry = "s4-joint-residual-rdict-native.mdk",
+    label =
+      "§4 legal joint residual (#1560): `Conv (Wrap t) u` reduces to one `Conv t u` predicate, whose dictionary is forwarded to the conditional impl. Evaluator and built native must agree exactly on the two-line answer",
+    expect = Prints "start\nw:int-bool\n",
+  },
+  Row {
+    entry = "s4-joint-residual-direct-control.mdk",
+    label =
+      "§4 control (#1560): the same two-parameter dictionary arrives directly rather than through a conditional-impl residual. Exact agreement on `int-bool` localises a failure to joint residual forwarding",
+    expect = Prints "start\nint-bool\n",
+  },
+  Row {
+    entry = "s4-gen-residual-mixed-no-requires-control.mdk",
+    label =
+      "one-token control for the two mixed-vector rows: the `requires` is removed, so there is no residual and the context must stay empty, which section 2 asserts and the value cannot. A reducer that deferred the goal's free variables instead of the matched instance's residual would invent `Conv a b` here and reject a legal program",
+    expect = Prints "start\nw\n",
+  },
+  Row {
+    entry = "s4-gen-rec-shared-dict-params.mdk",
+    label =
+      "§4 `gen-rec` (#44 vein): a mutually-recursive group shares one `λ d̄.` prefix; recursive occurrences reuse the group's dict params instead of re-entering entailment",
+    expect = Prints "True\nTrue\n",
+  },
+  Row {
+    entry = "s4-gen-rec-nary-one-predicate-slot.mdk",
+    label =
+      "§4 `gen-rec` n-ary slot discriminator: `Ix a b` is one predicate with two bound ids, so the recursive call forwards exactly one dict and the exact answer remains 7. Re-shattering ids into cardinality shifts the recursive arguments",
+    expect = Prints "7\n",
+  },
+  Row {
+    entry = "s4-gen-rec-inferred-context.mdk",
+    label =
+      "§4 `gen-rec` with the context inferred rather than ascribed, a different code path from its `gen-sig` twin (#610). Both bodies dispatch, so this row does not tell a dictionary sourced from the group from one sourced from the binding; s4-gen-rec-inferred-asymmetric does",
+    expect = Prints "True\nTrue\n",
+  },
+  Row {
+    entry = "s4-gen-rec-inferred-asymmetric.mdk",
+    label =
+      "§4 `gen-rec`: an inferred mutually recursive group in which only one body dispatches still shares the group's `Sz a` dictionary (#1133), so the asymmetric cross-call threads it. Both schemes read `Sz a =>`, and the answer is the hand-derived `True` / `True`. Controls: the ascribed twin and the symmetric inferred row",
+    expect = Prints "True\nTrue\n",
+  },
+  Row {
+    entry = "s9-vector-valued-entailment-rejected.mdk",
+    label =
+      "§9 signature authority: the `Q_sig ⊩ P'ᵢ` side condition is vector-valued -- `{Ix a b, Ix c d}` does not entail a joint `Ix a d` even though every argument appears. The row that separates a real n-ary obligation from #607's two single-param facts",
+    expect = Rejects [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "s4-2-mixed-vector-no-impl-rejected.mdk",
+    label =
+      "§3/§4.2 an inferred binding raises `Conv (Wrap a) b`, one structured argument and one open type variable, against a program declaring only `impl Conv Int Bool` (#1578). One φ against the whole vector has no solution for `Wrap a = Int`, and `main` forces the ground `Conv (Wrap Int) Bool`, equally unsatisfiable. No location is pinned: the reject may move between the definition and the call. One impl, so Section 4 derives no pair",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s4-2-inferred-ground-arg-predicate-checked.mdk",
+    label =
+      "§4 `gen` + §4.2 the inferred `useIx x = ix x <Char literal>` generalises over `Ix a Char`, whose second argument is ground (#1905); `main` instantiates `a := Char`, and the program declares only `impl Ix Int Char`, so `Ix Char Char` has no instance. Dropping the ground `Char` from the deferred obligation leaves a one-argument goal that matches. One impl, so Section 4 derives no pair",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s4-2-dedup-collision-check-not-skipped.mdk",
+    label =
+      "§4.2 OD5/OD6 deduplicating two call obligations suppresses the report of a duplicate, never the check (#1330). Two `println` calls of a 2-tuple dispatch `Display` at the same tuple head, so their obligations share a key, and `data Color = Red` has no Display impl. Both `println` lines are needed: without either, or with another tuple shape, there is no collision and the row tests nothing",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s-structured-carry-declared-context-rejected.mdk",
+    label =
+      "§1/§4 a declared context whose predicate argument is structured, `Conv (Wrap a) b`, reaches the call site as the whole instantiated predicate (#1937). The Char call gives the goal `Conv (Wrap Char) Bool`, and the only impl is `Conv (Wrap Int) Bool`, so the matching set is empty. s-structured-carry-declared-context-kept is the accept half: dropping structured contexts would reject both. No location is pinned; one impl, so Section 4 derives no pair",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s-structured-carry-declared-context-kept.mdk",
+    label =
+      "§1/§4 the accept half of s-structured-carry-declared-context-rejected (#1937): the same structured declared context, called where the goal is satisfiable (a := Int, b := Bool). The value is the same when the context is erased, so section 2 carries the row: the scheme must display the context. One impl, so Section 4 derives no pair",
+    expect = Prints "wrap-int-bool\n",
+  },
+  Row {
+    entry = "s-open-world-declared-context-uncalled-accepted.mdk",
+    label =
+      "§4.2 OD2 a goal is refutable only when no instantiation of it can be satisfied, and `match(IE, π)` is read against the loaded graph, which never contains the module's dependents (#1939). So a goal that still carries a type variable defers. Neither `f1` nor `f2` is called, so nothing is adjudicated. Both are needed, since they take different channels: `f1`'s one-parameter `Tag (Wrap a)` the call-obligation check, `f2`'s `Conv (Wrap a) b` the residual one. s-open-world-unsatisfiable-use-site-rejected is the reject half, without which deleting the check would pass",
+    expect = Prints "open-world\n",
+  },
+  Row {
+    entry = "s-open-world-unsatisfiable-use-site-rejected.mdk",
+    label =
+      "§3 `inst`, the reject half of s-open-world-declared-context-uncalled-accepted (#1939): deferral moves a verdict, it does not remove one. The same legal `f1 : Tag (Wrap a) => …`, called at `a := Int`, poses the ground goal `Tag (Wrap Int)`, and the only `Tag` impl is at `Int`. Keep `impl Tag Int`: without it the reject is that nothing implements `Tag`, not that this argument does not. No location is pinned: which site owns a deferred goal's verdict is not the claim. One impl, so Section 4 derives no pair",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s-open-world-library-dependent-impl/lib.mdk",
+    label =
+      "§4.2 OD2 `medaka check` of a library module alone (#1938), the one entry here that is not a project root. `describe x = tag (Wrap x)` infers the residual `Tag (Wrap a)`, and the impl that satisfies it is in impls.mdk, which imports lib and so is not in lib's own graph. Check accepts, and the assertion is the absent code. `run` and `build` reject because lib.mdk has no `main`, which is not this row's subject",
+    expect = OnlyCheckAccepts [Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s-open-world-library-dependent-impl/main.mdk",
+    label =
+      "§4.2 the project half of #1938: the whole graph loaded, `Tag (Wrap Wid)` satisfied by the dependent's own `Wid`. The verdict on lib.mdk's goal is decided per module, over that module's own graph, so a wrong refutation there rejects the whole project although the satisfying impl is loaded. `main` keeps a direct `tag` call so the row stays an open-world control. One impl, so Section 4 derives no pair",
+    expect = Prints "wrap-wid\n",
+  },
+  Row {
+    entry = "s-unentailed-structured-body-goal-rejected.mdk",
+    label =
+      "§4.2/§5 to defer a predicate is to forward it to the binder that quantifies its variables (#1959). `g`'s binder is a signature, which is fixed, so a body goal its context does not carry (`Tag (Box a)` where only `Tag (Wrap a)` is declared) can be forwarded nowhere and is refused. Keep the first component: `tagOf (Wrap x)` is the declared context and must keep deferring, and both goals are of one interface on one variable, so only the structure tells them apart. No location is pinned",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s-nested-rigid-structured-goal-rejected.mdk",
+    label =
+      "§8 I6.1 a goal open only in a rigid nested inside a structured argument is refused. `use : Bad a -> Int` poses `Q (Wrap a)` with `a` rigid, and the one impl is of `Q (Wrap Bool)`. The goal's head is the constructor `Wrap`, so a test of the head alone would defer a goal that never grounds, and deferring is dropping. The bare sibling, `Q a`, is refused by its head",
+    expect = Rejects [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "g4-where-multi-type.mdk",
+    label =
+      "§4.1 G4 (#2095, #1082): #1052's `where` spelling. `g` generalizes over `Sz v` and is dictionary-abstracted, so its uses at Int and Bool solve their own instances: 1 + 2 = 3. A dictionary shared between the uses would print 2 or 4",
+    expect = Prints "3\n",
+  },
+  Row {
+    entry = "g4-let-multi-type.mdk",
+    label =
+      "§4.1 G4 (#2095, #1052): the `let` spelling of the row above. Every local binding site abstracts the same way, so the binder form cannot change the answer: 3",
+    expect = Prints "3\n",
+  },
+  Row {
+    entry = "g4-default-body-local-two-types.mdk",
+    label =
+      "§4.1 G4 (#1082): the abstracted `let` sited in an interface default body, used at the receiver and at Cat. The receiver use is answered by the default body's receiver given, the Cat use by its impl, directly and through a `Tagged a =>` wrapper. A dictionary shared by the two uses would print dog!dog! or cat!cat! for Dog",
+    expect = Prints "cat!cat!|dog!cat!|dog!cat!\n",
+  },
+  Row {
+    entry = "g4-multi-type-control.mdk",
+    label =
+      "§4.1 G4 (#2095) control for the two rows above: the same abstracted `where` helper used at one type, so both applications forward `both`'s single given: 1 + 1 = 2",
+    expect = Prints "2\n",
+  },
+  Row {
+    entry = "g4-ground-type-local-two-types.mdk",
+    label =
+      "§4.1 G4 (#2095, #2032): a local forwarding to the prelude's `debug`, used at two ground types with no enclosing polymorphic signature. It generalizes over `Debug a` and each use solves its own instance: `1` then `True`",
+    expect = Prints "1\nTrue\n",
+  },
+  Row {
+    entry = "local-goal-on-enclosing-var.mdk",
+    label =
+      "§4 `gen` at a local binder: `f = i => v[i]` keeps `Index c i e` with the enclosing `c` as itself, so `g2 : Index a Int b => a -> b` and the call at `String` poses `Index (Array Float) Int String`, which no instance answers",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "local-goal-on-enclosing-var-control.mdk",
+    label =
+      "control for the enclosing-variable row: the same `g2` at the element type. Hand-derived: 1.5 + 1.0 = 2.5",
+    expect = Prints "2.5\n",
+  },
+  Row {
+    entry = "g2-literal-is-a-value.mdk",
+    label =
+      "§4.1 G2: a construction holding an integer literal generalizes at a top-level, signed, `let` and `where` binder, the numeral itself keeping one type (#3949)",
+    expect =
+      Prints "(1, 7, a)\n(2, 7, a)\n(101.5, 2, 2.5)\n(2, 2.5)\n(3, 1, 1)\n",
+  },
+  Row {
+    entry = "g2-literal-beside-ref-rejected.mdk",
+    label =
+      "§4.1 G2: a literal beside a mutable cell leaves the construction expansive, so the cell keeps one type",
+    expect = Rejects [Present "T-TYPE-MISMATCH"],
+  },
+  Row {
+    entry = "g5-omitted-param-top-level.mdk",
+    label =
+      "§4.1 G5: a top-level binding quantifies the parameter its method omits, and each use runs the instance of its own argument",
+    expect = Prints "box int\nbox string\nfoo!\n",
+  },
+  Row {
+    entry = "g5-omitted-param-recursive-group.mdk",
+    label =
+      "§4.1 G5: a recursive group, top-level or local, quantifies the omitted parameter, so uses at instances that differ at it stay apart",
+    expect = Prints "foo\nodd box int\nfoo\nodd box int\n",
+  },
+  Row {
+    entry = "g5-intermediate-type.mdk",
+    label =
+      "§4.1 G5: the type of an intermediate value, joined to the argument by one goal, joins the omitted parameter of the next",
+    expect = Prints "box int, box string\nbox int, box string\n",
+  },
+  Row {
+    entry = "g5-intermediate-type-whole-goal.mdk",
+    label =
+      "§4.1 G5: a goal on an intermediate type enters the scheme whole, never its first position alone",
+    expect =
+      Prints
+        "int bool, foo bool, d int, d foo\nint bool, foo bool, d int, d foo\n",
+  },
+  Row {
+    entry = "g5-withheld-variable.mdk",
+    label =
+      "§4.1 G5 + §6.3 D3 clause 3: a withheld variable a goal joins to the argument is quantified, by a top-level binding as by a local one",
+    expect = Prints "N 9\nN 9\n",
+  },
+  Row {
+    entry = "g5-alike-goals-one-dictionary.mdk",
+    label =
+      "§4.1 G5: goals alike but for their open variables share one dictionary, however many calls pose them",
+    expect = Prints "foo,foo,foo,foo\nbox int,box int,box int,box int\n",
+  },
+  Row {
+    entry = "g5-omitted-param-use-ambiguous.mdk",
+    label =
+      "§4.1 G5 + §3 Reject: a use whose argument type leaves two instances is the ambiguous one",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "g5-unjoined-variable-ambiguous.mdk",
+    label =
+      "§4.1 G5: a variable no goal joins to the binding's type is ambiguous in the binding",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "g5-partner-variable-two-uses.mdk",
+    label =
+      "§4.1 G5: a group member's uses pose its goals on a partner's variable each at a variable of its own",
+    expect =
+      Prints "int-char Int\nbool-string Bool\nbool-string Bool\nint-char Int\n",
+  },
+  Row {
+    entry = "g5-partner-variable-local-group.mdk",
+    label =
+      "§4.1 G5: the uses of a member of a `where` component pose its goals on a partner's variable each at a variable of its own",
+    expect =
+      Prints
+        "int-char 0 True, bool-string 0 True, int-char 2 True, bool-string 1 True\nint 2, float 1.5\n",
+  },
+  Row {
+    entry = "g5-partner-variable-local-ambiguous.mdk",
+    label =
+      "§4.1 G5: a use of a `where` member that leaves a partner's variable to two instances is ambiguous at the use",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE", Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "g5-partner-variable-use-ambiguous.mdk",
+    label =
+      "§4.1 G5: a use that leaves a partner's variable to two instances is ambiguous at the use",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "g5-partial-variable-ambiguous.mdk",
+    label =
+      "§4.1 G5 + §6.3 D3 clause 2: a goal on a variable one member's type lacks joins nothing into the group's scheme",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "signed-member-goal-stays-its-own.mdk",
+    label =
+      "§4.2 OD2 in a recursive group: a signed member's goal on a variable an unsigned member does not quantify is no part of the unsigned member's context",
+    expect = Prints "t\n(7,t)(7,t)t\n(4,5)5\n",
+  },
+  Row {
+    entry = "impl-body-local-goal-is-its-uses.mdk",
+    label =
+      "§4.1 G4 #5835: a local function's goal over its own variable is its uses' to answer inside an impl body",
+    expect = Prints "isbsbox dz\nisbs\n",
+  },
+  Row {
+    entry = "impl-body-local-goal-use-undeclared.mdk",
+    label =
+      "§4.1 G4 #5835's refused twin: a use of the local poses a goal `requires` does not give",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "impl-body-local-goal-head-leaf.mdk",
+    label =
+      "§4.1 G4 #5835's refused twin: the local's goal reduces to one on the head variable alone",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "context-row-only.mdk",
+    label =
+      "§3 assum: a context over a row variable alone is a given of the body and is supplied by the caller (#5802)",
+    expect = Prints "1\n",
+  },
+  Row {
+    entry = "context-row-only-caller-rejected.mdk",
+    label =
+      "§4 var: the caller of the row above instantiates the row to one with no instance",
+    expect = Rejects [Present "T-EFFECT-LEAK"],
+  },
+  Row {
+    entry = "context-closed-given.mdk",
+    label =
+      "§4 gen-sig: a context over no type variable is abstracted by every form of binding and supplied at every use (#5802)",
+    expect = Prints "5\n5\n6\n1\n5\n5\n6\n7\n[5, 6]\n",
+  },
+  Row {
+    entry = "context-closed-super-and-group.mdk",
+    label =
+      "§3 super, §4 gen-rec: a given over no type variable projects its superinterfaces and is passed around a recursive group",
+    expect = Prints "9\n9\n11\n",
+  },
+  Row {
+    entry = "context-closed-caller-rejected.mdk",
+    label =
+      "§4 var: a caller with no instance for the closed predicate its callee declares is refused at the call",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "context-closed-method-caller-rejected.mdk",
+    label = "§4 var: the same for a predicate in a method's own context",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "context-closed-expansive-rejected.mdk",
+    label =
+      "§4.1 G2: a context over no type variable on a body that is not a value is refused: the body would run again at every use",
+    expect = Rejects [Present "T-SIG-OVER-EXPANSIVE"],
+  },
+  Row {
+    entry = "context-main-rejected.mdk",
+    label =
+      "§4 var: `main` writes no context, since nothing uses it to supply one",
+    expect = Rejects [Present "T-SIG-OVER-EXPANSIVE"],
+  },
+  Row {
+    entry = "context-closed-reference-value.mdk",
+    label =
+      "§4.1 G2 (a): a context over no type variable makes the binding abstract a dictionary, so a reference that takes evidence is a value in it",
+    expect = Prints "None\n",
+  },
+  Row {
+    entry = "chained-constraints-dictionary-order.mdk",
+    label =
+      "#3769: `C a => D b => t` is `(C a, D b) => t`, its dictionaries in source order",
+    expect = Prints "17\n175\n",
+  },
+  Row {
+    entry = "chained-constraints-missing-rejected.mdk",
+    label =
+      "#3769, the refused twin: a constraint the chain does not state is still missing",
+    expect = Rejects [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "recursive-group-unsigned-member-principal.mdk",
+    label =
+      "#3955, HM-CORE §5: a reference to a signed member is no dependency, so the unsigned one generalizes before it",
+    expect = Prints "Some (Some True)\nSome \"s\"\n",
+  },
+  Row {
+    entry = "recursive-group-unsigned-member-needs-more-rejected.mdk",
+    label =
+      "#3955, the refused twin: what the unsigned member needs, the signed one must declare",
+    expect = Rejects [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "unsigned-blanket-goal-scheme.mdk",
+    label =
+      "#4137, §6.1.3 R-STABLE: an unsigned binder keeps the goal a more specific instance could answer, and a signed one commits",
+    expect = Prints "bool-int\nsub\nsub\n",
+  },
+  Row {
+    entry = "signed-binder-blanket-instance.mdk",
+    label =
+      "#4132, §6.1 / §3 inst: a signed binder's goal at a constructed argument is closed, so the blanket instance answers it",
+    expect = Prints "sub\nsub\n",
+  },
+  Row {
+    entry = "recursive-group-unsigned-member-numeric-result.mdk",
+    label =
+      "#3955, §6.3 D3: the result of an unsigned member that a signed one still to be inferred uses is not defaulted",
+    expect = Prints "0.0\n0\n",
+  },
+  Row {
+    entry = "recursive-group-awaited-value-defaults.mdk",
+    label =
+      "§6.3 D3: a numeral a member that does not generalize holds, which no signed member of its group fixes, defaults when the group ends",
+    expect = Prints "0\n7\n1.0\n3\n",
+  },
+  Row {
+    entry = "recursive-group-unsigned-member-one-instance.mdk",
+    label =
+      "#3955, §3: nor is it determined by the one instance, which would fix the signed member's declared variable",
+    expect = Prints "7\n",
+  },
+  Row {
+    entry = "recursive-group-member-only-variable-ambiguous.mdk",
+    label =
+      "§4.1 G5, §3 OD3: a goal on a variable only one member of a recursive group mentions, posed at a use of another member, has two impls that unify and nothing that chooses; it is ambiguous, not unimplemented",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE", Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "recursive-group-member-only-variable-fixed.mdk",
+    label =
+      "...while a use of the member that mentions the variable fixes it: `wide 2 1 [\"a\"]` reaches the `List String` impl through `nar`",
+    expect = Prints "strings\n",
+  },
+  Row {
+    entry = "recursive-group-member-only-variable-no-impl.mdk",
+    label = "...and at a type no impl unifies with, the same goal is T-NO-IMPL",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+]

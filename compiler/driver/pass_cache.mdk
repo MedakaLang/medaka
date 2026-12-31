@@ -1,12 +1,12 @@
 -- compiler/driver/pass_cache.mdk — the per-module results an analysis under a keyed prelude
 -- serves to the next one: resolve verdicts and raw-tree diagnostics.
 
+import types.tc_drive.{DriveOutputs(..)}
 import driver.diagnostic_value.{Diag(..)}
 import frontend.ast.{Decl(..)}
 import frontend.resolve.{ResolvedModule}
 import frontend.visibility.{ModuleExports, useModuleIds}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys, omRestrict}
-import types.tc_types.{DriveOutputs(..)}
 import driver.load_records.{LoadedDecls(..), loadedSourceOf}
 import support.util.{joinNl, anyList, allList, filterList, lenKey}
 import backend.llvm_symbols as LlvmSymbols

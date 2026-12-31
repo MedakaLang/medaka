@@ -15,7 +15,26 @@
 -- component is read when called (`guard`); a direct lambda argument of a `Deferred*` call in
 -- guarded position is delayed (`delay`).  An edge renders as `target kind position`.
 
-import types.tc_types.{emptyMethodRowUniverse}
+import types.tc_types.{GraphCtx, StampCtx(..)}
+import types.tc_slots.{emptyMethodRowUniverse}
+import types.tc_init.{
+  InitEdgeKind(..), InitGraph(..), InitInputs, InitViolation(..),
+  StoredFacts(..), InitMention(..), InitNode(..), InitNodeKind(..),
+  InitPosition(..), MayReach(..), checkInitRules, initGraphOf, initValueGraphOf,
+  bindsValue, initInputsAt, initOrder, initRulesAndOrder, mayReach,
+  narrowSolvedSites, orderOver, storedFactsAt
+}
+import types.tc_mark.{constrainedSigNames}
+import types.tc_state.{emptyDeclEnvAcc}
+import types.tc_scope.{seedFromBindings}
+import types.tc_module.{calleeOwnerOf, checkModuleFullDiags}
+import types.tc_decls.{
+  buildDeclEnvs, declEnvModulesFrom, publicModuleExports, declEnvModule
+}
+import types.tc_bindings.{ExportBinding(..)}
+import types.tc_stamp.{drainStampQueue, solvedRoutesOf}
+import types.tc_mark_test.{installMarkSets, stampedUnits}
+import types.tc_test_support_test.{fresh}
 import frontend.route.{instanceRoute}
 import frontend.ast.{
   Decl, EvId, Loc(..), Route(..), binopDispatchMethod, unopMethod
@@ -26,39 +45,7 @@ import frontend.parser.{parse, parseWithPositionsLocated}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys}
 import support.util.{isEmptyL, joinWith, sortUniqS}
 import test.{expectAll, expectEach, expectEqual, expectFalse, expectTrue}
-import types.tc_decls.{buildDeclEnvs, declEnvModulesFrom, publicModuleExports}
-import types.tc_env.{declEnvModule, emptyDeclEnvAcc}
 import types.stored_reads.{StoredTable, emptyStored}
-import types.tc_init.{
-  InitEdgeKind(..),
-  InitGraph(..),
-  InitInputs,
-  InitViolation(..),
-  StoredFacts(..),
-  InitMention(..),
-  InitNode(..),
-  InitNodeKind(..),
-  InitPosition(..),
-  MayReach(..),
-  checkInitRules,
-  initGraphOf,
-  initValueGraphOf,
-  bindsValue,
-  initInputsAt,
-  initOrder,
-  initRulesAndOrder,
-  mayReach,
-  narrowSolvedSites,
-  orderOver,
-  storedFactsAt,
-}
-import types.tc_mark_test.{installMarkSets, stampedUnits}
-import types.tc_module.{calleeOwnerOf, checkModuleFullDiags}
-import types.tc_stamp.{drainStampQueue, solvedRoutesOf}
-import types.tc_scope.{seedFromBindings}
-import types.tc_mark.{constrainedSigNames}
-import types.tc_test_support_test.{fresh}
-import types.tc_types.{ExportBinding(..), GraphCtx, StampCtx(..)}
 
 -- ── the harness ──────────────────────────────────────────────────────────────
 

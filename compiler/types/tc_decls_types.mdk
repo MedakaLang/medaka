@@ -22,114 +22,57 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.tc_decls_alias.{
-  aliasParamLabels, expandAliasHeadTy, refuseUnplacedParams, substRowTailsAt
-}
+import types.tc_decls_variance.{payloadAstTypes, variantPayload}
 import types.tc_decls_kinds.{
   KindScope, headParamKinds, reportIfaceArity, reportWrittenKinds,
   writtenTypeSpan
 }
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  AliasTable(..),
-  Kind(..),
-  SigVars(..),
-  AliasUse(..),
-  GraphCtx,
-  ModuleCtx,
-}
-import types.tc_mono.{
-  joinCellOf,
-  newEffvarId,
-  tconBuiltin,
-  tconFrom,
-  tupleMono,
-  tyAppSpine,
-  tyVarNames,
-  isUnboundTvar,
-}
-import types.type_spelling.{writtenHeads}
 import types.tc_diag_text.{
-  aliasArityMsg,
-  authorityAsTypeMsg,
-  authorityParamAsRowMsg,
-  authorityParamAsTypeMsg,
-  authorityTermAsTypeMsg,
-  binderDomainMsg,
-  hostLabelHiddenHelp,
-  binderOrderMsg,
-  binderDomainTypeMsg,
-  boundOffTextHelp,
-  boundOffTextMsg,
-  binderNoDomainMsg,
-  binderTypeMsg,
-  effectArrowOnDataHeadMsg,
-  effectParamAsTypeMsg,
-  exactInPatternSlotMsg,
-  ifaceParamAuthorityKindMsg,
-  ifaceParamEffectKindMsg,
-  ifaceSlotDeclaredTypeMsg,
-  joinDomainMsg,
-  mixedVariableMsg,
-  fieldBinderMsg,
-  nameNotAuthorityMsg,
-  unplacedParamProblem,
-  nestedBinderMsg,
-  ordinaryInPatternSlotMsg,
-  patternDomainMsg,
-  phantomExportMsg,
-  qualifierLabelOrderMsg,
-  headRowMsg,
-  qualifierShapeMsg,
-  qualifierBinderTypeMsg,
-  renderKindArrow,
-  requiresKindMsg,
-  rowKindMismatchMsg,
-  rowUnderRowMsg,
-  ShownRow(..),
-  strayRowMsg,
-  typeAsAuthorityMsg,
-  typeInRowSlotMsg,
-  typeParamAsRowMsg,
-  typeVarAsAuthorityMsg,
-  unannotatedGradedParamMsg,
-  unannotatedRowParamMsg,
+  aliasArityMsg, authorityAsTypeMsg, authorityParamAsRowMsg,
+  authorityParamAsTypeMsg, authorityTermAsTypeMsg, binderDomainMsg,
+  hostLabelHiddenHelp, binderOrderMsg, binderDomainTypeMsg, boundOffTextHelp,
+  boundOffTextMsg, binderNoDomainMsg, binderTypeMsg, effectArrowOnDataHeadMsg,
+  effectParamAsTypeMsg, exactInPatternSlotMsg, ifaceParamAuthorityKindMsg,
+  ifaceParamEffectKindMsg, ifaceSlotDeclaredTypeMsg, joinDomainMsg,
+  mixedVariableMsg, fieldBinderMsg, nameNotAuthorityMsg, unplacedParamProblem,
+  nestedBinderMsg, ordinaryInPatternSlotMsg, patternDomainMsg, phantomExportMsg,
+  qualifierLabelOrderMsg, headRowMsg, qualifierShapeMsg, qualifierBinderTypeMsg,
+  renderKindArrow, requiresKindMsg, rowKindMismatchMsg, rowUnderRowMsg,
+  ShownRow(..), strayRowMsg, typeAsAuthorityMsg, typeInRowSlotMsg,
+  typeParamAsRowMsg, typeVarAsAuthorityMsg, unannotatedGradedParamMsg,
+  unannotatedRowParamMsg
+}
+import types.tc_authority_report.{
+  atomBindersIn, authSlotNamesIn, namedArgDomains
+}
+import types.tc_types.{GraphCtx, ModuleCtx}
+import types.tc_diag.{
+  pushTypeError, pushTypeErrorAt, pushTypeErrorOnce, pushTypeErrorOnceAt,
+  pushTypeErrorHelpOncePerSite, pushTypeErrorOncePerSite, leavingSaidErrors
+}
+import types.tc_param_kinds.{
+  appliedKinds, kindEq, kindsEq, kindParams, anyKRow, ifaceParamKindsOf,
+  kindAnnSlots, padAnns
+}
+import types.tc_class_env.{ceLookupAt, ceRowParamKinds}
+import types.tc_decl_envs.{AliasTable(..), Kind(..), SigVars(..), AliasUse(..)}
+import types.tc_decls_alias.{
+  aliasParamLabels, expandAliasHeadTy, refuseUnplacedParams, substRowTailsAt
 }
 import types.tc_state.{emptySigVars, mctxAtIfSome}
+import types.tc_mono.{
+  joinCellOf, newEffvarId, tconBuiltin, tconFrom, tupleMono, tyAppSpine,
+  tyVarNames, isUnboundTvar
+}
 import types.tc_env.{
-  aliasRow,
-  appliedKinds,
-  tabNameLookup,
-  kindEq,
-  kindParams,
-  anyKRow,
-  ceLookupAt,
-  ceRowParamKinds,
-  declEnvsOrdOf,
-  domainHasPatterns,
-  dtopFor,
-  effTailNames,
-  ifaceParamKindsOf,
-  ifaceTabKey,
-  kindAnnSlots,
-  padAnns,
-  removeAllS,
-  tyTabKey,
+  aliasRow, tabNameLookup, declEnvsOrdOf, domainHasPatterns, dtopFor,
+  effTailNames, ifaceTabKey, removeAllS, tyTabKey
 }
-import types.tc_diag.{
-  pushTypeError,
-  pushTypeErrorAt,
-  pushTypeErrorOnce,
-  pushTypeErrorOnceAt,
-  pushTypeErrorHelpOncePerSite,
-  pushTypeErrorOncePerSite,
-  leavingSaidErrors,
+import types.tc_vars.{
+  freshAuthBinderRanged, freshAuthvarRanged, freshEffMap, freshTvMap, freshVar
 }
-import types.tc_unify.{
-  atomBindersIn, authSlotNamesIn, freshAuthBinderRanged, freshAuthvarRanged,
-  freshEffMap, freshTvMap, freshVar, namedArgDomains
-}
-import types.tc_decls_variance.{payloadAstTypes, variantPayload}
+import support.diag_codes.{DiagCode(..)}
+import types.type_spelling.{writtenHeads}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
@@ -237,7 +180,6 @@ import types.effect_param_decode.{
   writtenParam,
 }
 import types.registry.{regKeyOfTab}
-export import types.tc_env.{kindsEq}
 
 -- The effect-label domain registry maps a label's identity key (`labelKey`) to the
 -- top param of its declared domain.  A `PPrefix None` entry means "Prefix domain

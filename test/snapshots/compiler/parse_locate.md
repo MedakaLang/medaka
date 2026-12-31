@@ -1,5 +1,5 @@
 # META
-source_lines=63
+source_lines=73
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.lex_token.{Token(..), peekTok, isEofTok, isLayoutTok}
@@ -7,6 +7,17 @@ import frontend.parse_diagnostic.{
   ParseDiagnostic, ParseDiagnosticKind, locateParseProblem
 }
 import support.source_index.{SourceIndex}
+
+-- A source and its tokens, from which the place of a failure is read.  [offs] holds
+-- each token's start offset; [index] and [ends], the end offsets, are built only for
+-- an error.
+public export data LexedText = LexedText {
+  src : String,
+  index : Unit -> SourceIndex,
+  toks : Array Token,
+  offs : Array Int,
+  ends : Unit -> Array Int,
+}
 
 offsetAt : Array Int -> Int -> Int -> Int
 offsetAt offs srcLen i
@@ -47,15 +58,14 @@ lastTextEnd toks ends from = go from
 -- A failure at the end of the input is located just after the program's last token:
 -- the line a trailing line break or a comment leaves below it holds no fault.
 export
-locateTokenDiagnostic : (Unit -> SourceIndex) ->
-  Array Token ->
-  Array Int ->
-  Array Int ->
-  Int ->
+locateTokenDiagnostic : LexedText ->
   ParseDiagnosticKind ->
   Int ->
   ParseDiagnostic
-locateTokenDiagnostic index toks offs ends srcLen kind pos =
+locateTokenDiagnostic text kind pos =
+  let LexedText { toks, offs, ... } = text
+  let srcLen = stringLength text.src
+  let ends = text.ends ()
   let (start, end) = match endOfText toks ends pos
     Some at => (at, at)
     None =>
@@ -64,11 +74,12 @@ locateTokenDiagnostic index toks offs ends srcLen kind pos =
         (start, srcLen)
       else
         (start, max start (offsetAt ends srcLen pos))
-  locateParseProblem (index ()) start end kind
+  locateParseProblem (text.index ()) start end kind
 # DESUGAR
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "peekTok" false) (mem "isEofTok" false) (mem "isLayoutTok" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseDiagnosticKind" false) (mem "locateParseProblem" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false))))
+(DData Public "LexedText" () ((variant "LexedText" (ConNamed (field "src" (TyCon "String")) (field "index" (TyFun (TyCon "Unit") (TyCon "SourceIndex"))) (field "toks" (TyApp (TyCon "Array") (TyCon "Token"))) (field "offs" (TyApp (TyCon "Array") (TyCon "Int"))) (field "ends" (TyFun (TyCon "Unit") (TyApp (TyCon "Array") (TyCon "Int"))))))) ())
 (DTypeSig false "offsetAt" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "offsetAt" ((PVar "offs") (PVar "srcLen") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "offs"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "offs")) (EIf (EVar "otherwise") (EVar "srcLen") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "locateOffset" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
@@ -79,12 +90,13 @@ locateTokenDiagnostic index toks offs ends srcLen kind pos =
 (DFunDef false "layoutOnlyFrom" ((PVar "toks") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "toks"))) (EVar "True") (EIf (EBinOp "||" (EApp (EVar "isEofTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i"))) (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i")))) (EApp (EApp (EVar "layoutOnlyFrom") (EVar "toks")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "lastTextEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "lastTextEnd" ((PVar "toks") (PVar "ends") (PVar "from")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "ends")))) (EVar "None") (EIf (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i"))) (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "Some") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ends"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "from"))))
-(DTypeSig true "locateTokenDiagnostic" (TyFun (TyFun (TyCon "Unit") (TyCon "SourceIndex")) (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "ParseDiagnosticKind") (TyFun (TyCon "Int") (TyCon "ParseDiagnostic")))))))))
-(DFunDef false "locateTokenDiagnostic" ((PVar "index") (PVar "toks") (PVar "offs") (PVar "ends") (PVar "srcLen") (PVar "kind") (PVar "pos")) (EBlock (DoLet false false (PTuple (PVar "start") (PVar "end")) (EMatch (EApp (EApp (EApp (EVar "endOfText") (EVar "toks")) (EVar "ends")) (EVar "pos")) (arm (PCon "Some" (PVar "at")) () (ETuple (EVar "at") (EVar "at"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "start") (EApp (EApp (EApp (EApp (EVar "locateOffset") (EVar "toks")) (EVar "offs")) (EVar "srcLen")) (EVar "pos"))) (DoExpr (EIf (EBinOp "||" (EBinOp ">=" (EVar "pos") (EApp (EVar "arrayLength") (EVar "toks"))) (EApp (EVar "isEofTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "pos")))) (ETuple (EVar "start") (EVar "srcLen")) (ETuple (EVar "start") (EApp (EApp (EVar "max") (EVar "start")) (EApp (EApp (EApp (EVar "offsetAt") (EVar "ends")) (EVar "srcLen")) (EVar "pos")))))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "locateParseProblem") (EApp (EVar "index") (ELit LUnit))) (EVar "start")) (EVar "end")) (EVar "kind")))))
+(DTypeSig true "locateTokenDiagnostic" (TyFun (TyCon "LexedText") (TyFun (TyCon "ParseDiagnosticKind") (TyFun (TyCon "Int") (TyCon "ParseDiagnostic")))))
+(DFunDef false "locateTokenDiagnostic" ((PVar "text") (PVar "kind") (PVar "pos")) (EBlock (DoLet false false (PRec "LexedText" ((rf "toks" None) (rf "offs" None)) true) (EVar "text")) (DoLet false false (PVar "srcLen") (EApp (EVar "stringLength") (EFieldAccess (EVar "text") "src"))) (DoLet false false (PVar "ends") (EApp (EFieldAccess (EVar "text") "ends") (ELit LUnit))) (DoLet false false (PTuple (PVar "start") (PVar "end")) (EMatch (EApp (EApp (EApp (EVar "endOfText") (EVar "toks")) (EVar "ends")) (EVar "pos")) (arm (PCon "Some" (PVar "at")) () (ETuple (EVar "at") (EVar "at"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "start") (EApp (EApp (EApp (EApp (EVar "locateOffset") (EVar "toks")) (EVar "offs")) (EVar "srcLen")) (EVar "pos"))) (DoExpr (EIf (EBinOp "||" (EBinOp ">=" (EVar "pos") (EApp (EVar "arrayLength") (EVar "toks"))) (EApp (EVar "isEofTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "pos")))) (ETuple (EVar "start") (EVar "srcLen")) (ETuple (EVar "start") (EApp (EApp (EVar "max") (EVar "start")) (EApp (EApp (EApp (EVar "offsetAt") (EVar "ends")) (EVar "srcLen")) (EVar "pos")))))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "locateParseProblem") (EApp (EFieldAccess (EVar "text") "index") (ELit LUnit))) (EVar "start")) (EVar "end")) (EVar "kind")))))
 # MARK
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "peekTok" false) (mem "isEofTok" false) (mem "isLayoutTok" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnostic" false) (mem "ParseDiagnosticKind" false) (mem "locateParseProblem" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false))))
+(DData Public "LexedText" () ((variant "LexedText" (ConNamed (field "src" (TyCon "String")) (field "index" (TyFun (TyCon "Unit") (TyCon "SourceIndex"))) (field "toks" (TyApp (TyCon "Array") (TyCon "Token"))) (field "offs" (TyApp (TyCon "Array") (TyCon "Int"))) (field "ends" (TyFun (TyCon "Unit") (TyApp (TyCon "Array") (TyCon "Int"))))))) ())
 (DTypeSig false "offsetAt" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "offsetAt" ((PVar "offs") (PVar "srcLen") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "offs"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "offs")) (EIf (EVar "otherwise") (EVar "srcLen") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "locateOffset" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
@@ -95,5 +107,5 @@ locateTokenDiagnostic index toks offs ends srcLen kind pos =
 (DFunDef false "layoutOnlyFrom" ((PVar "toks") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "toks"))) (EVar "True") (EIf (EBinOp "||" (EApp (EVar "isEofTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i"))) (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i")))) (EApp (EApp (EVar "layoutOnlyFrom") (EVar "toks")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "lastTextEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "lastTextEnd" ((PVar "toks") (PVar "ends") (PVar "from")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "ends")))) (EVar "None") (EIf (EApp (EVar "isLayoutTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "i"))) (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EApp (EVar "Some") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "ends"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "from"))))
-(DTypeSig true "locateTokenDiagnostic" (TyFun (TyFun (TyCon "Unit") (TyCon "SourceIndex")) (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "ParseDiagnosticKind") (TyFun (TyCon "Int") (TyCon "ParseDiagnostic")))))))))
-(DFunDef false "locateTokenDiagnostic" ((PVar "index") (PVar "toks") (PVar "offs") (PVar "ends") (PVar "srcLen") (PVar "kind") (PVar "pos")) (EBlock (DoLet false false (PTuple (PVar "start") (PVar "end")) (EMatch (EApp (EApp (EApp (EVar "endOfText") (EVar "toks")) (EVar "ends")) (EVar "pos")) (arm (PCon "Some" (PVar "at")) () (ETuple (EVar "at") (EVar "at"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "start") (EApp (EApp (EApp (EApp (EVar "locateOffset") (EVar "toks")) (EVar "offs")) (EVar "srcLen")) (EVar "pos"))) (DoExpr (EIf (EBinOp "||" (EBinOp ">=" (EVar "pos") (EApp (EVar "arrayLength") (EVar "toks"))) (EApp (EVar "isEofTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "pos")))) (ETuple (EVar "start") (EVar "srcLen")) (ETuple (EVar "start") (EApp (EApp (EMethodRef "max") (EVar "start")) (EApp (EApp (EApp (EVar "offsetAt") (EVar "ends")) (EVar "srcLen")) (EVar "pos")))))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "locateParseProblem") (EApp (EMethodRef "index") (ELit LUnit))) (EVar "start")) (EVar "end")) (EVar "kind")))))
+(DTypeSig true "locateTokenDiagnostic" (TyFun (TyCon "LexedText") (TyFun (TyCon "ParseDiagnosticKind") (TyFun (TyCon "Int") (TyCon "ParseDiagnostic")))))
+(DFunDef false "locateTokenDiagnostic" ((PVar "text") (PVar "kind") (PVar "pos")) (EBlock (DoLet false false (PRec "LexedText" ((rf "toks" None) (rf "offs" None)) true) (EVar "text")) (DoLet false false (PVar "srcLen") (EApp (EVar "stringLength") (EFieldAccess (EVar "text") "src"))) (DoLet false false (PVar "ends") (EApp (EFieldAccess (EVar "text") "ends") (ELit LUnit))) (DoLet false false (PTuple (PVar "start") (PVar "end")) (EMatch (EApp (EApp (EApp (EVar "endOfText") (EVar "toks")) (EVar "ends")) (EVar "pos")) (arm (PCon "Some" (PVar "at")) () (ETuple (EVar "at") (EVar "at"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "start") (EApp (EApp (EApp (EApp (EVar "locateOffset") (EVar "toks")) (EVar "offs")) (EVar "srcLen")) (EVar "pos"))) (DoExpr (EIf (EBinOp "||" (EBinOp ">=" (EVar "pos") (EApp (EVar "arrayLength") (EVar "toks"))) (EApp (EVar "isEofTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "pos")))) (ETuple (EVar "start") (EVar "srcLen")) (ETuple (EVar "start") (EApp (EApp (EMethodRef "max") (EVar "start")) (EApp (EApp (EApp (EVar "offsetAt") (EVar "ends")) (EVar "srcLen")) (EVar "pos")))))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "locateParseProblem") (EApp (EFieldAccess (EVar "text") "index") (ELit LUnit))) (EVar "start")) (EVar "end")) (EVar "kind")))))

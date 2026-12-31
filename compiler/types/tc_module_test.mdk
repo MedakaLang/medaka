@@ -10,13 +10,41 @@
 -- whole module's overlay contributes are observed as the module's errors and as the drain's
 -- unrouted-dispatch findings, since an overlay that changes no verdict is not observable below
 -- the entry.  What a whole check elaborates is
--- observed through `types.typecheck` in `typecheck_test`.
+-- observed through `types.typecheck` in `typecheck_core_test`.
 
+import types.tc_mark_sets.{MarkSets(..)}
+import types.tc_solve.{methodReturnArgs}
+import types.tc_goals.{PendingEntry(..), SiteKind(..)}
+import types.tc_types.{siteFor, DrainFinding(..), GraphCtx(..), ModuleCtx}
+import types.tc_slots.{MethodSchemeRow(..)}
+import types.tc_solve_entail.{ieSelectRowByIface, rowRouteKey}
+import types.tc_decl_envs.{DeclEnvs(..)}
+import types.tc_state.{
+  probeGraphCtx, initialModuleCtx, emptyDeclEnvAcc, checkRunResidue,
+  plainModuleSeed
+}
+import types.tc_elab.{resolveExactReturnSite, drivenEvidence}
+import types.tc_mono.{stripArrows, tconBuiltin}
+import types.tc_module.{
+  checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,
+  externSchemesGo, globalStanding, settleClosedBody
+}
+import types.tc_drive.{CheckedModule(..)}
+import types.tc_decls.{
+  ifaceMethodSchemeRows, declEnvModule, buildDeclEnvs, declEnvModulesFrom
+}
+import types.tc_bindings.{ModuleSeed(..)}
+import types.tc_stamp.{drainStampQueue}
 import types.tc_occurrence_test.{
   firstMethodRow, methodReturnProbeRequest, methodReturnProbeCodes,
   methodReturnProbeScope, methodReturnProbeSpelling, inFreshRun
 }
-import types.tc_env_test.{buildFlatImplEnv}
+import types.tc_impl_env_test.{buildFlatImplEnv}
+import types.tc_mark_test.{installMarkSets, stampedUnits}
+import types.tc_test_support_test.{
+  codesOf, declsOf, fresh, routeTag, sizeable, methodReturnProbeIface,
+  methodReturnProbeImpl
+}
 import support.diag_codes.{DiagCode(..), codeText}
 import frontend.exhaust.{oracleAccEmpty}
 import frontend.resolved_check.{GlobalStanding(..)}
@@ -28,39 +56,10 @@ import frontend.ast.{
   Route(..), Ty(..), TyConOrigin(..), mkIdent, tyConBuiltin
 }
 import frontend.name_scope_test.{bareVarsOf, declRef, refsOf}
-import types.tc_state.{probeGraphCtx, initialModuleCtx}
-import types.tc_solve.{methodReturnArgs}
-import types.tc_mark_test.{installMarkSets, stampedUnits}
-import types.tc_mono.{stripArrows}
-import types.tc_elab.{resolveExactReturnSite}
-import types.tc_types.{
-  CheckedModule(..), siteFor, MethodSchemeRow(..), PendingEntry(..),
-  SiteKind(..)
-}
-import types.tc_solve_entail.{ieSelectRowByIface, rowRouteKey}
-import types.tc_decls.{ifaceMethodSchemeRows}
-import types.tc_elab.{drivenEvidence}
 import support.ordmap.{omEmpty, omFromPairs}
 import types.registry.{identKey}
 import types.repr.{Scheme(..), ppScheme}
 import types.publish.{TcDiag(..), tcCode}
-import types.tc_decls.{buildDeclEnvs, declEnvModulesFrom}
-import types.tc_env.{declEnvModule, emptyDeclEnvAcc}
-import types.tc_mono.{tconBuiltin}
-import types.tc_state.{checkRunResidue, plainModuleSeed}
-import types.tc_test_support_test.{
-  codesOf, declsOf, fresh, routeTag, sizeable, methodReturnProbeIface,
-  methodReturnProbeImpl
-}
-import types.tc_types.{
-  DeclEnvs(..), DrainFinding(..), GraphCtx(..), MarkSets(..), ModuleCtx,
-  ModuleSeed(..)
-}
-import types.tc_module.{
-  checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,
-  externSchemesGo, globalStanding, settleClosedBody
-}
-import types.tc_stamp.{drainStampQueue}
 import support.util.{lookupAssoc}
 
 methodReturnProbeRouteKey : Route -> String

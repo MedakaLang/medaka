@@ -1,6 +1,7 @@
 -- A bytecode host retains writable linkage for runtimes that install linked
 -- file paths in its site table.
 
+import types.tc_elab.{grantWholeDomain}
 import backend.emit_plan.{buildEmitPlanWithIdentity}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
@@ -12,7 +13,6 @@ import frontend.source_sites.{stampModulePaths}
 import types.annotate.{annotateProgram}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.program_facts.{emptyFacts}
-import types.tc_elab.{grantWholeDomain}
 import ir.method_facts.{ctorFieldTypeNames}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import string.{contains, join, lines, startsWith}

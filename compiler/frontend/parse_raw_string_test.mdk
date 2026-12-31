@@ -1,0 +1,37 @@
+import frontend.lex_token.{Token(..), peekTok}
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import frontend.parse_locate.{LexedText(..)}
+import frontend.parse_raw_string.{rawLiteralAfterDot}
+import support.source_index.{indexSource}
+import test.{expectEach, expectEqual, expectNone}
+
+rawAfterDot : String -> Option Int
+rawAfterDot src =
+  let (tokens, pairs) = tokenizeWithOffsetPairs src
+  let toks = arrayFromList tokens
+  let text = LexedText {
+    src = src,
+    index = () => indexSource src,
+    toks = toks,
+    offs = arrayFromList (map fst pairs),
+    ends = () => arrayFromList (map snd pairs),
+  }
+  andThen
+    (find (i => peekTok toks i == TDot) [0..arrayLength toks - 1])
+    (rawLiteralAfterDot text)
+
+test "a dot glued to a raw literal reports the literal for each receiver shape" = expectEach
+  [
+    ("field", expectEqual (Some 4) (rawAfterDot "x = p.r\"x\"")),
+    ("qualified", expectEqual (Some 4) (rawAfterDot "x = M.r\"x\"")),
+    ("parenthesised", expectEqual (Some 6) (rawAfterDot "x = (e).r\"x\"")),
+  ]
+
+test "spaced, plain and longer-named literals are not glued raw literals" = expectEach
+  [
+    ("space", expectNone (rawAfterDot "x = p.r \"x\"")),
+    ("plain string", expectNone (rawAfterDot "x = p.\"x\"")),
+    ("longer field", expectNone (rawAfterDot "x = p.rx\"y\"")),
+    ("no dot", expectNone (rawAfterDot "x = r\"x\"")),
+    ("range", expectNone (rawAfterDot "x = [a..r\"x\"]")),
+  ]

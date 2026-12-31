@@ -20,6 +20,9 @@ stages=DESUGAR,MARK
 -- the elaborated root module, so sharing the injected trees with them is inert;
 -- the injection is empty for a module with no doctests.
 
+import types.tc_drive.{
+  Driven(..), DriveInputs, DriveOutputs, ElabResult(..), StepKeys(..)
+}
 import frontend.ast.{Decl, Loc(..), SiblingPair, injectIntoLast}
 import tools.target_parse.{TestTarget(..), targetRaw}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -43,9 +46,6 @@ import driver.interface_files.{
 import types.typecheck.{
   TcDiag(..), driveInputsFor, elaborateModules, elaborateModulesChainReport,
   elaborateModulesWithReport
-}
-import types.tc_types.{
-  Driven(..), DriveInputs, DriveOutputs, ElabResult(..), StepKeys(..)
 }
 import types.publish.{TcReport, eachReport}
 import types.module_interface.{retainModuleInterfaces}
@@ -1063,6 +1063,7 @@ perfRow label ops work =
   result
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true) (mem "DriveInputs" false) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true) (mem "SiblingPair" false) (mem "injectIntoLast" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "targetRaw" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
@@ -1075,7 +1076,6 @@ perfRow label ops work =
 (DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibOwnership" false) (mem "fileOwnership" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "seedStdlibTreeFiles" false) (mem "shippedModuleParser" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "driveInputsFor" false) (mem "elaborateModules" false) (mem "elaborateModulesChainReport" false) (mem "elaborateModulesWithReport" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "DriveInputs" false) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" false) (mem "eachReport" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
@@ -1229,6 +1229,7 @@ perfRow label ops work =
 (DFunDef false "perfRow" ((PVar "label") (PVar "ops") (PVar "work")) (EBlock (DoLet false false (PVar "t0") (EApp (EVar "now") (ELit LUnit))) (DoLet false false (PVar "result") (EApp (EVar "work") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitPhase") (EApp (EVar "perfEnabled") (ELit LUnit))) (EVar "label")) (EBinOp "-" (EApp (EVar "now") (ELit LUnit)) (EVar "t0"))) (EVar "ops"))) (DoExpr (EVar "result"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true) (mem "DriveInputs" false) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true) (mem "SiblingPair" false) (mem "injectIntoLast" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "targetRaw" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
@@ -1241,7 +1242,6 @@ perfRow label ops work =
 (DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibOwnership" false) (mem "fileOwnership" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "loadPreludeInterface" false) (mem "loadPreludeElab" false) (mem "treesLoaded" false) (mem "seedStdlibTreeFiles" false) (mem "shippedModuleParser" false) (mem "withHeldPrelude" false) (mem "FileVerdict" false) (mem "SideFile" true) (mem "PreludeInputs" true) (mem "staleLine" false) (mem "preludeDeclsVerdict" false) (mem "reportStaleLine" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "driveInputsFor" false) (mem "elaborateModules" false) (mem "elaborateModulesChainReport" false) (mem "elaborateModulesWithReport" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "DriveInputs" false) (mem "DriveOutputs" false) (mem "ElabResult" true) (mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" false) (mem "eachReport" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))

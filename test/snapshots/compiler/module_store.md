@@ -24,6 +24,8 @@ stages=DESUGAR,MARK
 -- sees one writer's whole file, and a pair from two writers fails the digest the
 -- trees file holds of its interface.
 
+import types.tc_state.{interfaceHighWater}
+import types.tc_drive.{StepKeys(..)}
 import string as S
 import list.{sortBy, take}
 import support.path.{cacheRootOf, dirOf, joinPath}
@@ -76,9 +78,7 @@ import types.prelude_interface.{
 }
 import support.sexp_value.{SExp(..), renderSExp}
 import types.target_profile.{selectedProfile}
-import types.tc_state.{interfaceHighWater}
 import types.publish.{TcDiag}
-import types.tc_types.{StepKeys(..)}
 import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
 
 -- ── the store ────────────────────────────────────────────────────────────────
@@ -1087,6 +1087,8 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
   ])
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_state") ((mem "interfaceHighWater" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "StepKeys" true))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false) (mem "dirOf" false) (mem "joinPath" false))))
@@ -1116,9 +1118,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true) (mem "currentPreludeInterface" false) (mem "preludeCacheHit" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "renderSExp" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "interfaceHighWater" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkModulesDiagsChain" false) (mem "driveInputsFor" false))))
 (DTypeSig false "moduleStoreEnv" (TyCon "String"))
 (DFunDef false "moduleStoreEnv" () (ELit (LString "MEDAKA_MODULE_STORE")))
@@ -1248,6 +1248,8 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DFunDef false "persistParse" ((PVar "store") (PVar "writable") (PCon "ParsedMiss" (PVar "file") (PVar "digest") (PVar "decls"))) (EApp (EApp (EVar "storeWrite") (EVar "writable")) (ELam (PWild) (EListLit (ETuple (EVar "file") (EApp (EApp (EVar "savedSyntaxFile") (EApp (EApp (EApp (EVar "moduleDeclsKey") (ELit (LString ""))) (EVar "digest")) (EFieldAccess (EVar "store") "stCompiler"))) (EVar "decls")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_state") ((mem "interfaceHighWater" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "StepKeys" true))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseGroup ("list") ((mem "sortBy" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "path") ((mem "cacheRootOf" false) (mem "dirOf" false) (mem "joinPath" false))))
@@ -1277,9 +1279,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "InterfaceKey" true) (mem "currentPreludeInterface" false) (mem "preludeCacheHit" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "renderSExp" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "interfaceHighWater" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "StepKeys" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkModulesDiagsChain" false) (mem "driveInputsFor" false))))
 (DTypeSig false "moduleStoreEnv" (TyCon "String"))
 (DFunDef false "moduleStoreEnv" () (ELit (LString "MEDAKA_MODULE_STORE")))

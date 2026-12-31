@@ -20,6 +20,8 @@
 -- sees one writer's whole file, and a pair from two writers fails the digest the
 -- trees file holds of its interface.
 
+import types.tc_state.{interfaceHighWater}
+import types.tc_drive.{StepKeys(..)}
 import string as S
 import list.{sortBy, take}
 import support.path.{cacheRootOf, dirOf, joinPath}
@@ -72,9 +74,7 @@ import types.prelude_interface.{
 }
 import support.sexp_value.{SExp(..), renderSExp}
 import types.target_profile.{selectedProfile}
-import types.tc_state.{interfaceHighWater}
 import types.publish.{TcDiag}
-import types.tc_types.{StepKeys(..)}
 import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
 
 -- ── the store ────────────────────────────────────────────────────────────────

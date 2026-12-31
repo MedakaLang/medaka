@@ -5,6 +5,7 @@
 -- The interpreter's rows come from the worker child (`tools/test_worker.mdk`),
 -- which plans with the functions here.
 
+import types.tc_diag_text.{tcDiagGoalKey}
 import frontend.ast.{Decl(..), Loc(..), PropParam(..), Ty}
 import list.{findMap, reverse, zipWith}
 import tools.target_parse.{TestTarget}
@@ -27,7 +28,6 @@ import tools.test_pins.{TargetPins}
 import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{filterList, reverseL, anyList}
-import types.tc_diag_text.{tcDiagGoalKey}
 import tools.test_options.{TestOptions}
 import tools.test_selection.{propRequestsFor}
 import tools.test_trees.{

@@ -2,6 +2,7 @@
 -- a VM session (`repl_session`), linked against the standard library package
 -- of this binary. Values live in the session between inputs, and a runtime
 -- error is the failure of the input that raised it.
+import types.tc_drive.{DriveInputs}
 import frontend.ast.{Decl(..), ExternDecl(..)}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.parser.{
@@ -33,7 +34,6 @@ import tools.repl_session.{
 import types.publish.{ModDiags(..), PubScheme(..), TcReport(..), ppPubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{selectedProfile}
-import types.tc_types.{DriveInputs}
 import tools.doctest.{hasUseDecls}
 import tools.repl.{
   importRoots, importedModules, needsMore, printParseErr, replResultScheme

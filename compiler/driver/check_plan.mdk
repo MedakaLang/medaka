@@ -2,6 +2,7 @@
 -- handed on as their heads, served from files or from the check store, and what is kept
 -- there once the front end has run.
 
+import types.tc_drive.{DriveInputs(..)}
 import driver.diagnostics.{
   ChainSteps(..), CheckDump, Diag, FrontInput(..), FrontOutput(..),
   FrontPolicy(..), FrontProgram(..), StoredModules(..), checkFrontDrive,
@@ -29,7 +30,6 @@ import support.ordmap.{
 import support.util.{dedup, initList}
 import types.publish.{TcDiag}
 import types.serve_policy.{ServedLibraries}
-import types.tc_types.{DriveInputs(..)}
 
 -- The front end of a planned check, which keeps what it finds of each module before
 -- the entry when it has a store.

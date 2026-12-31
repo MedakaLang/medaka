@@ -1,3 +1,4 @@
+import types.tc_mark_test.{stampedUnits}
 import ir.core_ir.{
   CArm(..), CGuard(..), CTree(..), CTBranch(..), CHead(..), FailSite(..),
   CImplEntry(..), CImplBody(..), noImplSym, CallSite(..), CallMode(..)
@@ -17,7 +18,6 @@ import ir.core_ir.{
 import frontend.ast.{Loc(..), Lit(..), noBinderId, noDeclLoc}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import types.tc_mark_test.{stampedUnits}
 import types.private_mangle.{mangleUnits}
 import types.dispatch_keys.{buildCtorToType}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}

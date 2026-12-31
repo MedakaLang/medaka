@@ -6,8 +6,8 @@ stages=DESUGAR,MARK
 -- self calls that are jumps.
 
 import backend.wasm_symbol_names as WN
-import backend.wasm_demand.{Env, JsImport(..)}
-import backend.wasm_demand as WD
+import backend.wasm_scope.{Env, EnvRef(..), envLookup}
+import backend.wasm_host_imports.{JsImport(..)}
 import backend.wasm_closures as WC
 import support.util.{reverseL}
 import support.symbol_origin.{SymbolOrigin(..)}
@@ -33,8 +33,8 @@ selfLoopBodyW prog lines = match (progFnCtx prog).selfLoop
 -- function given all its parameters is called itself.
 export
 applyLocalW : Prog -> Env -> String -> CallEndW -> Int -> List String
-applyLocalW prog env x end n = match WD.envLookup x env
-  WD.LocalFunction _ symbol arity if arity == n =>
+applyLocalW prog env x end n = match envLookup x env
+  LocalFunction _ symbol arity if arity == n =>
     let packed =
       if WC.isDirectArity n then
         []
@@ -140,8 +140,8 @@ endValueW CallTailW = ["return"]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "JsImport" true))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "EnvRef" true) (mem "envLookup" false))))
+(DUse false (UseGroup ("backend" "wasm_host_imports") ((mem "JsImport" true))))
 (DUse false (UseAlias ("backend" "wasm_closures") "WC"))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
@@ -153,7 +153,7 @@ endValueW CallTailW = ["return"]
 (DTypeSig true "selfLoopBodyW" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "selfLoopBodyW" ((PVar "prog") (PVar "lines")) (EMatch (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "selfLoop") (arm (PCon "Some" (PVar "loop")) ((GBool (EUnOp "!" (EFieldAccess (EVar "loop") "jumped")))) (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (ELit (LString "loop ")) (EApp (EApp (EVar "labelName") (EVar "WN.WTmcLoop")) (ELit (LInt 0))))) (EApp (EVar "indent") (EVar "lines"))) (EListLit (ELit (LString "end")) (ELit (LString "unreachable"))))) (arm PWild () (EVar "lines"))))
 (DTypeSig true "applyLocalW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyCon "CallEndW") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "applyLocalW" ((PVar "prog") (PVar "env") (PVar "x") (PVar "end") (PVar "n")) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "x")) (EVar "env")) (arm (PCon "WD.LocalFunction" PWild (PVar "symbol") (PVar "arity")) ((GBool (EBinOp "==" (EVar "arity") (EVar "n")))) (EBlock (DoLet false false (PVar "packed") (EIf (EApp (EVar "WC.isDirectArity") (EVar "n")) (EListLit) (EListLit (EBinOp "++" (ELit (LString "array.new_fixed $argarr ")) (EApp (EVar "intToString") (EVar "n")))))) (DoExpr (EApp (EApp (EVar "optionOr") (EBinOp "++" (EVar "packed") (EListLit (EApp (EApp (EApp (EApp (EVar "callFnW") (EVar "prog")) (EVar "end")) (EVar "symbol")) (EApp (EVar "codeOperandsW") (EVar "n")))))) (EApp (EApp (EApp (EVar "selfJumpW") (EVar "prog")) (EVar "end")) (EVar "symbol")))))) (arm PWild () (EApp (EApp (EApp (EVar "applyW") (EVar "prog")) (EVar "end")) (EVar "n")))))
+(DFunDef false "applyLocalW" ((PVar "prog") (PVar "env") (PVar "x") (PVar "end") (PVar "n")) (EMatch (EApp (EApp (EVar "envLookup") (EVar "x")) (EVar "env")) (arm (PCon "LocalFunction" PWild (PVar "symbol") (PVar "arity")) ((GBool (EBinOp "==" (EVar "arity") (EVar "n")))) (EBlock (DoLet false false (PVar "packed") (EIf (EApp (EVar "WC.isDirectArity") (EVar "n")) (EListLit) (EListLit (EBinOp "++" (ELit (LString "array.new_fixed $argarr ")) (EApp (EVar "intToString") (EVar "n")))))) (DoExpr (EApp (EApp (EVar "optionOr") (EBinOp "++" (EVar "packed") (EListLit (EApp (EApp (EApp (EApp (EVar "callFnW") (EVar "prog")) (EVar "end")) (EVar "symbol")) (EApp (EVar "codeOperandsW") (EVar "n")))))) (EApp (EApp (EApp (EVar "selfJumpW") (EVar "prog")) (EVar "end")) (EVar "symbol")))))) (arm PWild () (EApp (EApp (EApp (EVar "applyW") (EVar "prog")) (EVar "end")) (EVar "n")))))
 (DTypeSig true "applyW" (TyFun (TyCon "Prog") (TyFun (TyCon "CallEndW") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "applyW" ((PVar "prog") (PVar "end") (PVar "n")) (EIf (EApp (EVar "WC.isDirectArity") (EVar "n")) (EBlock (DoLet false false (PVar "emit") (EApp (EVar "progEmit") (EVar "prog"))) (DoLet false false (PVar "use") (EUnOp "!" (EFieldAccess (EVar "emit") "closureUse"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "n")) (EFieldAccess (EVar "use") "applied"))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "closureUse")) (ERecordUpdate (EVar "use") ((fa "applied" (EBinOp "::" (EVar "n") (EFieldAccess (EVar "use") "applied")))))) (ELit LUnit))) (DoExpr (EListLit (EApp (EApp (EApp (EApp (EVar "callFnW") (EVar "prog")) (EVar "end")) (EBinOp "++" (EBinOp "++" (ELit (LString "mdk_ap")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "")))) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))) (EListLit (EBinOp "++" (ELit (LString "array.new_fixed $argarr ")) (EApp (EVar "intToString") (EVar "n"))) (EApp (EApp (EApp (EVar "applyPackedW") (EVar "prog")) (EVar "end")) (EVar "n")))))
 (DTypeSig true "applyPackedW" (TyFun (TyCon "Prog") (TyFun (TyCon "CallEndW") (TyFun (TyCon "Int") (TyCon "String")))))
@@ -181,8 +181,8 @@ endValueW CallTailW = ["return"]
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "JsImport" true))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "EnvRef" true) (mem "envLookup" false))))
+(DUse false (UseGroup ("backend" "wasm_host_imports") ((mem "JsImport" true))))
 (DUse false (UseAlias ("backend" "wasm_closures") "WC"))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
@@ -194,7 +194,7 @@ endValueW CallTailW = ["return"]
 (DTypeSig true "selfLoopBodyW" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "selfLoopBodyW" ((PVar "prog") (PVar "lines")) (EMatch (EFieldAccess (EApp (EVar "progFnCtx") (EVar "prog")) "selfLoop") (arm (PCon "Some" (PVar "loop")) ((GBool (EUnOp "!" (EFieldAccess (EVar "loop") "jumped")))) (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (ELit (LString "loop ")) (EApp (EApp (EVar "labelName") (EVar "WN.WTmcLoop")) (ELit (LInt 0))))) (EApp (EVar "indent") (EVar "lines"))) (EListLit (ELit (LString "end")) (ELit (LString "unreachable"))))) (arm PWild () (EVar "lines"))))
 (DTypeSig true "applyLocalW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyCon "CallEndW") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "applyLocalW" ((PVar "prog") (PVar "env") (PVar "x") (PVar "end") (PVar "n")) (EMatch (EApp (EApp (EVar "WD.envLookup") (EVar "x")) (EVar "env")) (arm (PCon "WD.LocalFunction" PWild (PVar "symbol") (PVar "arity")) ((GBool (EBinOp "==" (EVar "arity") (EVar "n")))) (EBlock (DoLet false false (PVar "packed") (EIf (EApp (EVar "WC.isDirectArity") (EVar "n")) (EListLit) (EListLit (EBinOp "++" (ELit (LString "array.new_fixed $argarr ")) (EApp (EVar "intToString") (EVar "n")))))) (DoExpr (EApp (EApp (EVar "optionOr") (EBinOp "++" (EVar "packed") (EListLit (EApp (EApp (EApp (EApp (EVar "callFnW") (EVar "prog")) (EVar "end")) (EVar "symbol")) (EApp (EVar "codeOperandsW") (EVar "n")))))) (EApp (EApp (EApp (EVar "selfJumpW") (EVar "prog")) (EVar "end")) (EVar "symbol")))))) (arm PWild () (EApp (EApp (EApp (EVar "applyW") (EVar "prog")) (EVar "end")) (EVar "n")))))
+(DFunDef false "applyLocalW" ((PVar "prog") (PVar "env") (PVar "x") (PVar "end") (PVar "n")) (EMatch (EApp (EApp (EVar "envLookup") (EVar "x")) (EVar "env")) (arm (PCon "LocalFunction" PWild (PVar "symbol") (PVar "arity")) ((GBool (EBinOp "==" (EVar "arity") (EVar "n")))) (EBlock (DoLet false false (PVar "packed") (EIf (EApp (EVar "WC.isDirectArity") (EVar "n")) (EListLit) (EListLit (EBinOp "++" (ELit (LString "array.new_fixed $argarr ")) (EApp (EVar "intToString") (EVar "n")))))) (DoExpr (EApp (EApp (EVar "optionOr") (EBinOp "++" (EVar "packed") (EListLit (EApp (EApp (EApp (EApp (EVar "callFnW") (EVar "prog")) (EVar "end")) (EVar "symbol")) (EApp (EVar "codeOperandsW") (EVar "n")))))) (EApp (EApp (EApp (EVar "selfJumpW") (EVar "prog")) (EVar "end")) (EVar "symbol")))))) (arm PWild () (EApp (EApp (EApp (EVar "applyW") (EVar "prog")) (EVar "end")) (EVar "n")))))
 (DTypeSig true "applyW" (TyFun (TyCon "Prog") (TyFun (TyCon "CallEndW") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "applyW" ((PVar "prog") (PVar "end") (PVar "n")) (EIf (EApp (EVar "WC.isDirectArity") (EVar "n")) (EBlock (DoLet false false (PVar "emit") (EApp (EVar "progEmit") (EVar "prog"))) (DoLet false false (PVar "use") (EUnOp "!" (EFieldAccess (EVar "emit") "closureUse"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "n")) (EFieldAccess (EVar "use") "applied"))) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "closureUse")) (ERecordUpdate (EVar "use") ((fa "applied" (EBinOp "::" (EVar "n") (EFieldAccess (EVar "use") "applied")))))) (ELit LUnit))) (DoExpr (EListLit (EApp (EApp (EApp (EApp (EVar "callFnW") (EVar "prog")) (EVar "end")) (EBinOp "++" (EBinOp "++" (ELit (LString "mdk_ap")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "")))) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))) (EListLit (EBinOp "++" (ELit (LString "array.new_fixed $argarr ")) (EApp (EVar "intToString") (EVar "n"))) (EApp (EApp (EApp (EVar "applyPackedW") (EVar "prog")) (EVar "end")) (EVar "n")))))
 (DTypeSig true "applyPackedW" (TyFun (TyCon "Prog") (TyFun (TyCon "CallEndW") (TyFun (TyCon "Int") (TyCon "String")))))

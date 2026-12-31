@@ -1,7 +1,19 @@
 # META
-source_lines=308
+source_lines=313
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_types.{GraphCtx(..), CrossRun(..), GraphRun(..)}
+import types.tc_slots.{
+  emptyMethodRowUniverse, PredicateSlot(..), PredicateSlotArgs(..),
+  MethodPredicateSlot(..), CDeclaredPrefix
+}
+import types.tc_decl_envs.{
+  BuiltinClasses, RecordInfo(..), InvocationView, PublishedInvocationView
+}
+import types.tc_slot_tables.{
+  qualTableOf, qualRows, qualEmpty, funSlotRows, funSlotTableOf
+}
+import types.tc_bindings.{ModuleBindings(..)}
 import types.invocation_basis.{publishInvocationView}
 -- The prelude interface as a value, and the one process cache that holds it.
 --
@@ -35,13 +47,6 @@ import types.publish.{
 import types.registry.{SpellingPop, spMap}
 import types.repr.{Mono, Scheme, IfaceRef, VecObl}
 import types.stored_reads.{StoredRow, addStored, emptyStored, storedRowsOf}
-import types.tc_types.{
-  emptyMethodRowUniverse, qualTableOf, qualRows, qualEmpty, GraphCtx(..),
-  CrossRun(..), GraphRun(..), BuiltinClasses, PredicateSlot(..),
-  PredicateSlotArgs(..), MethodPredicateSlot(..), CDeclaredPrefix,
-  RecordInfo(..), ModuleBindings(..), InvocationView, PublishedInvocationView,
-  funSlotRows, funSlotTableOf
-}
 
 -- ── the interface value ─────────────────────────────────────────────────────
 
@@ -312,6 +317,11 @@ keysMatch a b
   | otherwise = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "CrossRun" true) (mem "GraphRun" true))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "emptyMethodRowUniverse" false) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "BuiltinClasses" false) (mem "RecordInfo" true) (mem "InvocationView" false) (mem "PublishedInvocationView" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "qualTableOf" false) (mem "qualRows" false) (mem "qualEmpty" false) (mem "funSlotRows" false) (mem "funSlotTableOf" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleBindings" true))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "publishInvocationView" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "DataVis" false) (mem "Variant" false))))
 (DUse false (UseGroup ("list") ((mem "mapAccum" false) (mem "zip" false))))
@@ -324,7 +334,6 @@ keysMatch a b
 (DUse false (UseGroup ("types" "registry") ((mem "SpellingPop" false) (mem "spMap" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" false) (mem "Scheme" false) (mem "IfaceRef" false) (mem "VecObl" false))))
 (DUse false (UseGroup ("types" "stored_reads") ((mem "StoredRow" false) (mem "addStored" false) (mem "emptyStored" false) (mem "storedRowsOf" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "qualTableOf" false) (mem "qualRows" false) (mem "qualEmpty" false) (mem "GraphCtx" true) (mem "CrossRun" true) (mem "GraphRun" true) (mem "BuiltinClasses" false) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" false) (mem "RecordInfo" true) (mem "ModuleBindings" true) (mem "InvocationView" false) (mem "PublishedInvocationView" false) (mem "funSlotRows" false) (mem "funSlotTableOf" false))))
 (DData Public "PreludeInterface" () ((variant "PreludeInterface" (ConNamed (field "piMethodDispatchIdx" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int")))) (field "piDataCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyCon "DataVis") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Variant")))))) (field "piCtorPop" (TyApp (TyCon "SpellingPop") (TyCon "PubScheme"))) (field "piRecordPop" (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))) (field "piBuiltinClasses" (TyCon "BuiltinClasses")) (field "piFunPredicateSlots" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "piFunPredicateSlotsQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "piFunConstraintDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix")))) (field "piFunConstraintDeclaredQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "CDeclaredPrefix")))) (field "piMethodPredicateSlots" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))) (field "piMethodPredicateSlotsQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))) (field "piCtorExistentials" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "piAnyExistentials" (TyCon "Bool")) (field "piExternNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "piTyvarNext" (TyCon "Int")) (field "piEffvarNext" (TyCon "Int")) (field "piCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "piStandaloneNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "piInvocationView" (TyCon "PublishedInvocationView")) (field "piInitOrder" (TyApp (TyCon "List") (TyCon "String"))) (field "piStoredReads" (TyApp (TyCon "List") (TyCon "StoredRow")))))) ())
 (DData Public "GraphRunSeed" () ((variant "GraphRunSeed" (ConNamed (field "grsCtorExistentials" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "grsAnyExistentials" (TyCon "Bool")) (field "grsTyvarNext" (TyCon "Int")) (field "grsEffvarNext" (TyCon "Int"))))) ())
 (DTypeSig false "zonkMonoList" (TyFun (TyCon "ZState") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyTuple (TyCon "ZState") (TyApp (TyCon "List") (TyCon "Mono"))))))
@@ -370,6 +379,11 @@ keysMatch a b
 (DFunDef false "keysMatch" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EFieldAccess (EVar "a") "ikFormat") (EFieldAccess (EVar "b") "ikFormat")) (EApp (EVar "Some") (ELit (LString "format"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "a") "ikSources") (EFieldAccess (EVar "b") "ikSources")) (EApp (EVar "Some") (ELit (LString "sources"))) (EIf (EBinOp "/=" (EFieldAccess (EVar "a") "ikCompiler") (EFieldAccess (EVar "b") "ikCompiler")) (EApp (EVar "Some") (ELit (LString "compiler"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "CrossRun" true) (mem "GraphRun" true))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "emptyMethodRowUniverse" false) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "BuiltinClasses" false) (mem "RecordInfo" true) (mem "InvocationView" false) (mem "PublishedInvocationView" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "qualTableOf" false) (mem "qualRows" false) (mem "qualEmpty" false) (mem "funSlotRows" false) (mem "funSlotTableOf" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleBindings" true))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "publishInvocationView" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "DataVis" false) (mem "Variant" false))))
 (DUse false (UseGroup ("list") ((mem "mapAccum" false) (mem "zip" false))))
@@ -382,7 +396,6 @@ keysMatch a b
 (DUse false (UseGroup ("types" "registry") ((mem "SpellingPop" false) (mem "spMap" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" false) (mem "Scheme" false) (mem "IfaceRef" false) (mem "VecObl" false))))
 (DUse false (UseGroup ("types" "stored_reads") ((mem "StoredRow" false) (mem "addStored" false) (mem "emptyStored" false) (mem "storedRowsOf" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "qualTableOf" false) (mem "qualRows" false) (mem "qualEmpty" false) (mem "GraphCtx" true) (mem "CrossRun" true) (mem "GraphRun" true) (mem "BuiltinClasses" false) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "MethodPredicateSlot" true) (mem "CDeclaredPrefix" false) (mem "RecordInfo" true) (mem "ModuleBindings" true) (mem "InvocationView" false) (mem "PublishedInvocationView" false) (mem "funSlotRows" false) (mem "funSlotTableOf" false))))
 (DData Public "PreludeInterface" () ((variant "PreludeInterface" (ConNamed (field "piMethodDispatchIdx" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int")))) (field "piDataCtors" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyCon "DataVis") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Variant")))))) (field "piCtorPop" (TyApp (TyCon "SpellingPop") (TyCon "PubScheme"))) (field "piRecordPop" (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo"))) (field "piBuiltinClasses" (TyCon "BuiltinClasses")) (field "piFunPredicateSlots" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "piFunPredicateSlotsQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (field "piFunConstraintDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix")))) (field "piFunConstraintDeclaredQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "CDeclaredPrefix")))) (field "piMethodPredicateSlots" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))) (field "piMethodPredicateSlotsQual" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot"))))) (field "piCtorExistentials" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "piAnyExistentials" (TyCon "Bool")) (field "piExternNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "piTyvarNext" (TyCon "Int")) (field "piEffvarNext" (TyCon "Int")) (field "piCore" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme")))) (field "piStandaloneNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "piInvocationView" (TyCon "PublishedInvocationView")) (field "piInitOrder" (TyApp (TyCon "List") (TyCon "String"))) (field "piStoredReads" (TyApp (TyCon "List") (TyCon "StoredRow")))))) ())
 (DData Public "GraphRunSeed" () ((variant "GraphRunSeed" (ConNamed (field "grsCtorExistentials" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))) (field "grsAnyExistentials" (TyCon "Bool")) (field "grsTyvarNext" (TyCon "Int")) (field "grsEffvarNext" (TyCon "Int"))))) ())
 (DTypeSig false "zonkMonoList" (TyFun (TyCon "ZState") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyTuple (TyCon "ZState") (TyApp (TyCon "List") (TyCon "Mono"))))))

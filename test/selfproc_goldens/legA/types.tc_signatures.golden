@@ -1,0 +1,8 @@
+checkAnnotatedGoals : TcEnv -> (Ty, List (String, Mono), List PredicateSlot) -> ScopeId -> Int -> Int -> Unit
+checkAnnotationRow : ModuleCtx -> Ty -> Unit
+contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
+declareRigidVars : ModuleCtx -> List String -> Unit
+openAnnotationScope : ModuleCtx -> Mono -> List PredicateSlot -> ScopeId
+preunifySigsEx : ModuleCtx -> List ScopedMember -> (List ConstraintReg, List (String, Ty, List (String, Mono)))
+standsAtLevel : Int -> Mono -> Bool
+writtenPredicates : ModuleCtx -> Ty -> List (String, Mono) -> SigVars -> List PredicateSlot

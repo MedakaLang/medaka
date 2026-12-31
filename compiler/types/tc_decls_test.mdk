@@ -10,6 +10,35 @@
 -- variance tables are `tc_decls_variance`'s and are not read here.  Each test mints its own
 -- graph and module records.
 
+import types.tc_term_env.{lookupCtor, lookupRecordByName}
+import types.tc_types.{ModuleCtx(..), GraphCtx}
+import types.tc_param_kinds.{declKindEntriesIn}
+import types.tc_decl_envs.{
+  CeRow(..), DataEnv(..), DeclEnvModule(..), DeclEnvs(..), RecordInfo(..),
+  DeclEnvSeedAcc(..), Kind(..)
+}
+import types.tc_decls_types.{sigConstraintsOf}
+import types.tc_state.{
+  probeGraphCtx, initialModuleCtx, emptyDeclEnvAcc, emptyDataEnv
+}
+import types.tc_mono.{tconBuiltin, schemeMono}
+import types.tc_drive.{DriveInputs}
+import types.tc_env.{aliasTable, aliasUniverseAt, definersIn}
+import types.tc_decls.{
+  declEnvReachIndex, addFieldOwners, buildDeclEnvs, constraintIface,
+  constraintNameMonos, constraintVarNames, dataEnvFromDeclsGo, graphAliasRow,
+  isAliasDecl, pubTopFnNames, publicModuleExports, registerAllData,
+  rejectCyclicAliases, sigToScheme, stampGraphDecls, tyConNamesInTy,
+  withDeclParamKinds, builtinClassesOf, ifaceMethodSchemeRows, numLitRowIn,
+  declEnvModule, dataEnvFinish, dataEnvFromRowsGo, declEnvDeclFieldOwners,
+  declEnvRowKindEntries, declEnvSeedChain
+}
+import types.tc_bindings.{ModuleBindings(..), ExportBinding(..)}
+import types.tc_mark_test.{answersOf, stampedUnits}
+import types.tc_test_support_test.{
+  codesOf, declsOf, firstSig, fresh, noCtorOrigin, sizeable, withFirstSig,
+  methodRowTestIface, envFor
+}
 import list.{
   indexed,
   reverse,
@@ -32,45 +61,7 @@ import frontend.ast.{
 }
 import support.ordmap.{omEmpty, omKeys, omLookup}
 import types.repr.{ppMono, ppScheme, ppTy}
-import types.tc_types.{
-  CeRow(..),
-  DataEnv(..),
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  RecordInfo(..),
-  ModuleCtx(..),
-  ModuleBindings(..),
-  ExportBinding(..),
-}
-import types.tc_env.{
-  aliasTable, declEnvModule, emptyDeclEnvAcc, lookupCtor, lookupRecordByName,
-  declKindEntriesIn
-}
-import types.tc_state.{probeGraphCtx, initialModuleCtx}
 import types.typecheck.{defaultDriveInputs}
-import types.tc_mark_test.{answersOf, stampedUnits}
-import types.tc_test_support_test.{
-  codesOf, declsOf, firstSig, fresh, noCtorOrigin, sizeable, withFirstSig,
-  methodRowTestIface, envFor
-}
-import types.tc_decls_types.{
-  sigConstraintsOf,
-}
-import types.tc_mono.{tconBuiltin, schemeMono}
-import types.tc_decls.{
-  declEnvReachIndex, addFieldOwners, buildDeclEnvs, constraintIface,
-  constraintNameMonos, constraintVarNames, dataEnvFromDeclsGo, graphAliasRow,
-  isAliasDecl, pubTopFnNames, publicModuleExports, registerAllData,
-  rejectCyclicAliases, sigToScheme, stampGraphDecls, tyConNamesInTy,
-  withDeclParamKinds, builtinClassesOf, ifaceMethodSchemeRows, numLitRowIn
-}
-import types.tc_decls.{
-  dataEnvFinish,
-  dataEnvFromRowsGo,
-  declEnvDeclFieldOwners,
-  declEnvRowKindEntries,
-  declEnvSeedChain,
-}
 import frontend.ast.{
   Attr(..),
   ConPayload(..),
@@ -81,21 +72,12 @@ import frontend.ast.{
   TyConOrigin(..),
 }
 import frontend.name_scope_test.{declRef, refsOf}
-import types.tc_types.{
-  DeclEnvSeedAcc(..),
-  DriveInputs,
-  GraphCtx,
-  Kind(..),
-}
 import frontend.ast.{
   Field(..), Ident(..), TabKey(..), Variant(..), noBinderId, noDeclLoc,
   tyConBuiltin
 }
 import support.ordmap.{OrdMap, omFromNames, omFromPairs}
-import types.tc_env.{aliasUniverseAt}
-import types.tc_state.{emptyDataEnv}
 import support.util.{joinWith, listLen, lookupAssoc, reverseL}
-import types.tc_env.{definersIn}
 
 -- the population half: `kindHeadOf` mirrors `registerData`/`registerVariants` ARM FOR
 -- ARM.  `registerData` unwraps `DAttrib`, so this mirror unwraps with it.  Keeping the

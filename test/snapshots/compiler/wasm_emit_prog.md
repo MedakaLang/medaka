@@ -1,5 +1,5 @@
 # META
-source_lines=419
+source_lines=421
 stages=DESUGAR,MARK
 # SOURCE
 -- The program being emitted (`Prog`): its lookup tables, and what is true of the
@@ -8,8 +8,10 @@ stages=DESUGAR,MARK
 import ir.constructor_facts.{ConstructorFacts}
 import support.symbol_encoding.{encodePair}
 import backend.wasm_repr.{LocalSlot(..), WasmRepr(..)}
-import backend.wasm_demand.{Env, WasmTypeContext, isValBind, wasmTypeContext}
-import backend.wasm_demand as WD
+import backend.wasm_core_shapes.{isValBind}
+import backend.wasm_scope.{Env}
+import backend.wasm_static_types.{WasmTypeContext, wasmTypeContext}
+import backend.wasm_static_types as StaticTypes
 import backend.trmc_analysis.{SelfRef(..), TrmcVerdicts}
 import ir.core_walk.{bindName}
 import frontend.ast.{Addr(..), Loc(..), Pat(..), noDeclLoc}
@@ -367,15 +369,15 @@ findByKeyArityW tag siteArity xs0 = go xs0
 
 export
 varStamp : Prog -> Env -> String -> RuntimeType
-varStamp prog = WD.varStamp (progIndex prog).typeContext
+varStamp prog = StaticTypes.varStamp (progIndex prog).typeContext
 
 export
 returnStamp : Prog -> Env -> String -> RuntimeType
-returnStamp prog = WD.returnStamp (progIndex prog).typeContext
+returnStamp prog = StaticTypes.returnStamp (progIndex prog).typeContext
 
 export
 cexprStamp : Prog -> Env -> CExpr -> RuntimeType
-cexprStamp prog = WD.cexprStamp (progIndex prog).typeContext
+cexprStamp prog = StaticTypes.cexprStamp (progIndex prog).typeContext
 
 -- is [e] statically a Float?
 export
@@ -425,8 +427,10 @@ collectValNames groups = map bindName (filterList isValBind groups)
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("backend" "wasm_repr") ((mem "LocalSlot" true) (mem "WasmRepr" true))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "WasmTypeContext" false) (mem "isValBind" false) (mem "wasmTypeContext" false))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_core_shapes") ((mem "isValBind" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false))))
+(DUse false (UseGroup ("backend" "wasm_static_types") ((mem "WasmTypeContext" false) (mem "wasmTypeContext" false))))
+(DUse false (UseAlias ("backend" "wasm_static_types") "StaticTypes"))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "SelfRef" true) (mem "TrmcVerdicts" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Loc" true) (mem "Pat" true) (mem "noDeclLoc" false))))
@@ -511,11 +515,11 @@ collectValNames groups = map bindName (filterList isValBind groups)
 (DTypeSig false "findByKeyArityW" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))
 (DFunDef false "findByKeyArityW" ((PVar "tag") (PVar "siteArity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "entry") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "implEntryAnswersW") (EVar "tag")) (EVar "entry")) (EBinOp "==" (EApp (EVar "implEntryDeclaredArity") (EVar "entry")) (EVar "siteArity"))) (EApp (EVar "Some") (EVar "entry")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "varStamp" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "RuntimeType")))))
-(DFunDef false "varStamp" ((PVar "prog")) (EApp (EVar "WD.varStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
+(DFunDef false "varStamp" ((PVar "prog")) (EApp (EVar "StaticTypes.varStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
 (DTypeSig true "returnStamp" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "RuntimeType")))))
-(DFunDef false "returnStamp" ((PVar "prog")) (EApp (EVar "WD.returnStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
+(DFunDef false "returnStamp" ((PVar "prog")) (EApp (EVar "StaticTypes.returnStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
 (DTypeSig true "cexprStamp" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyCon "RuntimeType")))))
-(DFunDef false "cexprStamp" ((PVar "prog")) (EApp (EVar "WD.cexprStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
+(DFunDef false "cexprStamp" ((PVar "prog")) (EApp (EVar "StaticTypes.cexprStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
 (DTypeSig true "cexprIsFloat" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "cexprIsFloat" ((PVar "prog") (PVar "env") (PVar "e")) (EBinOp "==" (EApp (EApp (EApp (EVar "cexprStamp") (EVar "prog")) (EVar "env")) (EVar "e")) (EVar "RTFloat")))
 (DTypeSig true "progWithOrBlocks" (TyFun (TyApp (TyCon "List") (TyCon "OrArm")) (TyFun (TyCon "Prog") (TyCon "Prog"))))
@@ -537,8 +541,10 @@ collectValNames groups = map bindName (filterList isValBind groups)
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("backend" "wasm_repr") ((mem "LocalSlot" true) (mem "WasmRepr" true))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "WasmTypeContext" false) (mem "isValBind" false) (mem "wasmTypeContext" false))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_core_shapes") ((mem "isValBind" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false))))
+(DUse false (UseGroup ("backend" "wasm_static_types") ((mem "WasmTypeContext" false) (mem "wasmTypeContext" false))))
+(DUse false (UseAlias ("backend" "wasm_static_types") "StaticTypes"))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "SelfRef" true) (mem "TrmcVerdicts" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Loc" true) (mem "Pat" true) (mem "noDeclLoc" false))))
@@ -623,11 +629,11 @@ collectValNames groups = map bindName (filterList isValBind groups)
 (DTypeSig false "findByKeyArityW" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))
 (DFunDef false "findByKeyArityW" ((PVar "tag") (PVar "siteArity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "entry") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "implEntryAnswersW") (EVar "tag")) (EVar "entry")) (EBinOp "==" (EApp (EVar "implEntryDeclaredArity") (EVar "entry")) (EVar "siteArity"))) (EApp (EVar "Some") (EVar "entry")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "varStamp" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "RuntimeType")))))
-(DFunDef false "varStamp" ((PVar "prog")) (EApp (EVar "WD.varStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
+(DFunDef false "varStamp" ((PVar "prog")) (EApp (EVar "StaticTypes.varStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
 (DTypeSig true "returnStamp" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "RuntimeType")))))
-(DFunDef false "returnStamp" ((PVar "prog")) (EApp (EVar "WD.returnStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
+(DFunDef false "returnStamp" ((PVar "prog")) (EApp (EVar "StaticTypes.returnStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
 (DTypeSig true "cexprStamp" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyCon "RuntimeType")))))
-(DFunDef false "cexprStamp" ((PVar "prog")) (EApp (EVar "WD.cexprStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
+(DFunDef false "cexprStamp" ((PVar "prog")) (EApp (EVar "StaticTypes.cexprStamp") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")))
 (DTypeSig true "cexprIsFloat" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "cexprIsFloat" ((PVar "prog") (PVar "env") (PVar "e")) (EBinOp "==" (EApp (EApp (EApp (EVar "cexprStamp") (EVar "prog")) (EVar "env")) (EVar "e")) (EVar "RTFloat")))
 (DTypeSig true "progWithOrBlocks" (TyFun (TyApp (TyCon "List") (TyCon "OrArm")) (TyFun (TyCon "Prog") (TyCon "Prog"))))

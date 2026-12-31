@@ -13,176 +13,92 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_effects.{scopeRolesOf}
+import types.tc_term_env.{
+  envAlphaLets, extendLocalVar, lookupCtorIdent, seedAlphaLets
+}
 import types.tc_scheme.{generalizeBindingDeclared, quantifiesNothing}
 import types.tc_decls_kinds.{writtenTypeRecovers}
-import support.diag_codes.{DiagCode(..)}
-import list.{findMap, indexed, mapWithIndex, sortBy, zip, lookup}
-import types.tc_types.{
-  dynFor,
-  OblProjection(..),
-  GoalReach(..),
-  BindingRole(..),
-  BuiltinClass(..),
-  Predicate(..),
-  Provenance(..),
-  RecDictApp(..),
-  UObligation(..),
-  ConstraintReg,
-  DeclEnvModule,
-  DynCtx,
-  GoalPayload(..),
-  GoalWindow,
-  GraphCtx,
-  HeldWrittenGoal(..),
-  ImplRow(..),
-  InstRef(..),
-  ModuleCtx,
-  Obligation,
-  ReqStep(..),
-  ReqWalk,
-  ScopedMember,
-  SigVars,
-  SiteKind(..),
-  siteFor,
-  TcEnv,
-  ReqStep(..),
-}
-import types.tc_mono.{
-  authCellsIn,
-  boundedCells,
-  boundsOf,
-  oncePerVars,
-  boundTyvarIds,
-  cohApply,
-  containsI,
-  declaredOblArgId,
-  declaredOblArgOk,
-  dedupI,
-  hasDupI,
-  headsUnifier,
-  isUnboundTvar,
-  monoUnboundIds,
-  monoVarCells,
-  monoVectorClosed,
-  oblArgKey,
-  patVarsListTc,
-  patVarsTc,
-  propParamNamesTc,
-  schemeIds,
-  schemeMono,
-  sigCellsOf,
-  sigTvarIds,
-  tyvarId,
-  tyVarNames,
-  unrigidSig,
-  idSetInsertAll,
+import types.tc_num_default.{handOffPartialVars, joinedVars, uncarriedVars}
+import types.tc_solve.{
+  determineByUniqueInstance, equateGoalIndices, goalsMark,
+  determinePrerequisite, goalVarsAllHeld, goalWindowOf, posedByLocalUses,
+  goalsSince, isLocalAbsName, localSourceName, methodReturnArgs,
+  recDictAppEntry, reqToObligation, uOblArgs, noteWalkGoalFollowed,
+  walkGoalFollowed
 }
 import types.tc_diag_text.{
-  annotTooGeneralMsg,
-  openedGoalMsg,
-  groundedSigVarMsg,
-  letRecNonFunctionMsg,
-  localCyclicValueMsg,
-  escapedSigVarsMsg,
-  contextOverExpansiveMsg,
-  mainContextMsg,
-  sigOverExpansiveMsg,
-  sigTooGeneralMsg,
-  siblingSharedSigVarMsg,
+  annotTooGeneralMsg, openedGoalMsg, groundedSigVarMsg, letRecNonFunctionMsg,
+  localCyclicValueMsg, escapedSigVarsMsg, contextOverExpansiveMsg,
+  mainContextMsg, sigOverExpansiveMsg, sigTooGeneralMsg, siblingSharedSigVarMsg
 }
-import types.tc_state.{mctxAtIfSome, wLive}
-import types.tc_env.{
-  builtinIfaceRef,
-  ceLookupAt,
-  ceRowOrd,
-  envAlphaLets,
-  extendLocalVar,
-  foldFunClauses,
-  funClausePair,
-  ieRowIface,
-  ieRowInst,
-  ieRowOrd,
-  ieRowTys,
-  ieRowsOwnedBy,
-  ifaceTabKey,
-  implMethodNameTc,
-  lookupCtorIdent,
-  namesToSet,
-  originMethodName,
-  seedAlphaLets,
+import types.tc_goals.{
+  OblProjection(..), Predicate(..), Provenance(..), RecDictApp(..),
+  UObligation(..), GoalPayload(..), Obligation, SiteKind(..)
 }
+import types.tc_types.{dynFor, DynCtx, GraphCtx, ModuleCtx, siteFor, TcEnv}
 import types.tc_diag.{
   boundaryOwnsOpen, ppTypeHere, pushTypeError, pushTypeErrorAt,
   pushTypeErrorOnceAt
 }
-import types.route_key.{ifaceWordOf}
-import types.effect_authority.{
-  authvarId, authvarLevel, authvarName, isClosedLevel, unboundAuthvar,
-  Authority(..), Authvar
-}
-import types.tc_unify.{
-  isPoisoned, dropLiveVars, escapedVariables, freeGenVars, poisonVars,
-  lowerAuthLevels, monoUnboundVarLevels, lowerRowLevels, lowerToCurrent,
-  unifyInto, wantAuthorityWith
-}
-import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
-import types.tc_decls.{constraintNameMonos}
-import types.tc_solve_givens.{
-  goalGivenAt, lookupPredicateSlots, predicateSlotKnownArgs
-}
-import types.tc_scope.{methodIfaceHere}
+import types.tc_init.{InitViolation(..), localCycles}
+import types.tc_class_env.{ceLookupAt, ceRowOrd}
+import types.tc_grants.{clausesAt, clausesOf, evOrdinal}
 import types.tc_solve_entail.{
-  determinedGoalInstance,
-  freshRowHeadsTvs,
-  openRowReqMatch,
-  goalCandidates,
-  goalIsProjection,
-  goalReach,
-  goalRows,
-  occurrenceParamMonos,
-  rowHeadMatches,
-  selectedRowReqMatch,
-  reqWalkEnter,
-  reqWalkSeed,
+  determinedGoalInstance, freshRowHeadsTvs, openRowReqMatch, goalCandidates,
+  goalIsProjection, goalReach, goalRows, occurrenceParamMonos, rowHeadMatches,
+  selectedRowReqMatch, reqWalkEnter, reqWalkSeed
 }
-import types.tc_solve.{
-  determineByUniqueInstance,
-  equateGoalIndices,
-  determinePrerequisite,
-  goalVarsAllHeld,
-  goalWindowOf,
-  posedByLocalUses,
-  goalsSince,
-  isLocalAbsName,
-  localSourceName,
-  methodReturnArgs,
-  recDictAppEntry,
-  reqToObligation,
-  uOblArgs,
-  noteWalkGoalFollowed,
-  walkGoalFollowed,
+import types.tc_unify_into.{unifyInto}
+import types.tc_decl_envs.{
+  BuiltinClass(..), DeclEnvModule, ImplRow(..), InstRef(..), SigVars
 }
-import types.tc_solve_check.{
-  goalPredsOver,
-  handOffPartialVars,
-  joinedVars,
-  predsLeftOver,
-  oblPredAt,
-  PredAt(..),
-  ResidualPred(..),
-  residualBoundPreds,
-  uncarriedVars,
-  undeterminedGoalExempt,
-  prerequisiteOnWalk,
+import types.tc_method_env.{originMethodName}
+import types.tc_boundary_goals.{GoalWindow, HeldWrittenGoal(..)}
+import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
+import types.tc_state.{mctxAtIfSome, wLive, wMark}
+import types.tc_goal_preds.{goalPredsOver, oblPredAt, PredAt(..)}
+import types.tc_mono.{
+  authCellsIn, boundedCells, boundsOf, oncePerVars, boundTyvarIds, cohApply,
+  containsI, declaredOblArgId, declaredOblArgOk, dedupI, hasDupI, headsUnifier,
+  isUnboundTvar, monoUnboundIds, monoVarCells, monoVectorClosed, oblArgKey,
+  patVarsListTc, patVarsTc, propParamNamesTc, schemeIds, schemeMono, sigCellsOf,
+  sigTvarIds, tyvarId, tyVarNames, unrigidSig, idSetInsertAll
+}
+import types.tc_residual.{
+  predsLeftOver, ResidualPred(..), residualBoundPreds, prerequisiteOnWalk
+}
+import types.tc_bodies.{BindingRole(..), ConstraintReg, ScopedMember}
+import types.tc_scope.{methodIfaceHere}
+import types.tc_impl_env.{
+  ieRowIface, ieRowInst, ieRowOrd, ieRowTys, ieRowsOwnedBy, implMethodNameTc
 }
 import types.tc_carried.{
   alikeComponents, anchoredComponents, joinAlike, openGoals, openTypeIds,
   quantifyCarriedIndices, suppliedByContext, AlikeComponents(..), ScopeTypes(..)
 }
-import types.tc_effects.{scopeRolesOf}
-import types.tc_grants.{clausesAt, clausesOf, evOrdinal}
-import types.tc_init.{InitViolation(..), localCycles}
+import types.tc_unify_authority.{wantAuthorityWith}
 import types.tc_occurrence.{ctorHeadShaped, isSyntacticValue, valueReferences}
+import types.tc_env.{
+  builtinIfaceRef, foldFunClauses, funClausePair, ifaceTabKey, namesToSet
+}
+import types.tc_undetermined.{undeterminedGoalExempt}
+import types.tc_decls.{constraintNameMonos}
+import types.tc_vars.{
+  isPoisoned, dropLiveVars, escapedVariables, freeGenVars, poisonVars,
+  lowerAuthLevels, monoUnboundVarLevels, lowerRowLevels, lowerToCurrent
+}
+import types.tc_walks.{GoalReach(..), ReqStep(..), ReqWalk}
+import types.tc_solve_givens.{
+  goalGivenAt, lookupPredicateSlots, predicateSlotKnownArgs
+}
+import support.diag_codes.{DiagCode(..)}
+import list.{findMap, indexed, mapWithIndex, sortBy, zip, lookup}
+import types.route_key.{ifaceWordOf}
+import types.effect_authority.{
+  authvarId, authvarLevel, authvarName, isClosedLevel, unboundAuthvar,
+  Authority(..), Authvar
+}
 import frontend.ast.{
   constraintTakesSlot, Arm(..), BinderId(..), Constraint(..), Decl(..),
   DoStmt(..), Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
@@ -318,6 +234,14 @@ public export data GoalMarks = GoalMarks {
   gmGoals : Int,
   gmObls : Int,
   gmCalls : Int,
+}
+
+export
+goalMarks : ModuleCtx -> GoalMarks
+goalMarks mctx = GoalMarks {
+  gmGoals = goalsMark mctx.mcGraph (),
+  gmObls = wMark mctx.mcCells.implObls,
+  gmCalls = wMark mctx.mcCells.obls,
 }
 
 -- What makes a binding evaluate once something its uses would share: the form of its

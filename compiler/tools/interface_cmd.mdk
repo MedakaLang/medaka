@@ -18,6 +18,8 @@
    under the key of its import closure. Its companion `.mdke` holds the marked
    declarations and evidence needed by elaboration. -}
 
+import types.tc_state.{interfaceHighWater}
+import types.tc_drive.{StepKeys(..)}
 import support.path.{hostText, hostTextAt, dirOf, baseName, joinPath}
 import args.{
   Args, ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parse, flag,
@@ -67,7 +69,6 @@ import types.module_interface_sexp.{
   isModuleFile, readModuleFileKeyWith
 }
 import types.module_tree_sexp.{treeFileCodec, treeFileTag, treePayloadOf}
-import types.tc_state.{interfaceHighWater}
 import types.interface_sexp.{
   PreludeInterfaceFile(..), InterfaceSection(..), encodeInterface,
   readInterface, readInterfaceGated, renderFault, mergeSections
@@ -86,7 +87,6 @@ import types.prelude_interface.{
 }
 import types.publish.{ppPubScheme}
 import types.target_profile.{TargetProfile, lookupProfile, selectedProfile}
-import types.tc_types.{StepKeys(..)}
 import types.typecheck.{elaborateModulesChainReport}
 
 -- ── help ────────────────────────────────────────────────────────────────────

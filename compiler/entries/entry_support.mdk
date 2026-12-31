@@ -1,3 +1,6 @@
+import types.tc_drive.{
+  Driven(..), ElabResult(..), DriveInputs(..), DriveOutputs(..), StepKeys(..)
+}
 import frontend.source_sites as SourceSites
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omKeys, omLookup, omSize
@@ -98,9 +101,6 @@ export import support.util.{rootsOrDefault}
 import support.util.{
   anyList, contains, dedup, filterList, isEmptyL, preludeModuleId, splitLast,
   startsWith, joinNl
-}
-import types.tc_types.{
-  Driven(..), ElabResult(..), DriveInputs(..), DriveOutputs(..), StepKeys(..)
 }
 import types.typecheck.{
   checkOneDiags,

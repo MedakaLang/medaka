@@ -2,6 +2,7 @@
 -- JSON reports, and their exit codes.  The front end is `driver/diagnostics.mdk`, what
 -- a check serves or stores `driver/check_plan.mdk`, many targets `driver/check_many.mdk`.
 
+import types.tc_drive.{DriveInputs(..)}
 import driver.cli_args.{requireArgs}
 import driver.judge_text.{judgeText}
 import driver.check_plan.{
@@ -63,7 +64,6 @@ import driver.check_json.{
   ppCheckJson
 }
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
 import tools.test_options.{Report(..)}
 import tools.mcp_check.{checkChangedText}
 

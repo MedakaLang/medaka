@@ -10,108 +10,68 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_mark`, `tc_groups`,
 -- `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_term_env.{
+  bindingDeclared, hasImportDefiner, lookupLocalFlag, lookupMethodRow, lookupVar
+}
 import types.tc_scheme.{
   qualConstraintDecl, qualPredicateSlots, qualConstraintKey, instantiateTracked,
   instantiateMethodTracked, forceInstantiation, instantiateValueTracked,
   zipSlotVecs, instantiateLegacyVarTracked
 }
-import support.diag_codes.{DiagCode(..)}
-import types.tc_diag.{pushTypeError}
-import types.tc_diag_text.{unboundVarMsg}
-import types.tc_types.{
-  DeclarationNote(..),
-  TraceSink(..),
-  DispatchTrace(..),
-  methodPredicateSlotsFor,
-  PredicateSlotIndex,
-  predicateSlotIndexLookup,
-  SiteKind(..),
-  OblProjection(..),
-  NumericPredicateTraceStage(..),
-  MethodReturnTraceStage(..),
-  GoalPayload(..),
-  EvDest(..),
-  BuiltinClass(..),
-  EvCell(..),
-  GoalKind(..),
-  GraphCtx(..),
-  LitLocs(..),
-  MethodPredicateTemplate(..),
-  MethodReturnRequest(..),
-  Obligation(..),
-  PendingDictApp(..),
-  PendingMethodDict(..),
-  Predicate(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  Provenance(..),
-  SiteCell(..),
-  UObligation(..),
-  CDeclared,
-  CSlot,
-  MethodInstantiationSubst,
-  MethodPredicateSlot,
-  MethodSchemeRow,
-  MethodTrackedInstantiation,
-  ModuleCtx,
-  PendingEntry(..),
-  RecDictApp(..),
-  TcEnv,
-  ValueScheme,
-  MethodEntry(..),
-}
-import types.tc_mono.{
-  locSpanKey,
-  argMentions,
-  funArity,
-  isMonoScheme,
-  nthFunDomain,
-  litLocList,
-  rootIdOf,
-  stripArrows,
-  stripTyConstraints,
-  substMono,
-  tconBuiltin,
-  tconUnresolved,
-  tyVarNames,
-}
-import types.tc_state.{
-  currentScopeStore,
-  wPush,
-}
-import types.tc_env.{
-  bindingDeclared, builtinIfaceRef, dispatchTyparams, hasImportDefiner,
-  lookupLocalFlag, lookupMethodRow, lookupVar, methodArgs, methodSlotKey,
-  originMethodName
-}
-import types.tc_scope.{
-  standaloneValueHere,
-  admittedIfaceWord,
-  argDispatchOf,
-  methodAdmittedHere,
-  methodEntryHere,
-  methodIfaceHere,
-  reportAmbiguousAliasUse,
-}
-import types.tc_unify.{
-  captureScope, freshVar, openRow, recordObl, recordOblAt, unifyIn
-}
-import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
-import types.tc_solve_entail.{noteNumericPredicateTrace}
 import types.tc_solve.{
   builtinClassPresent, localSourceName, methodPredicateTemplateHasAbsent,
   noteMethodReturnTrace, pushDictApp, pushGoal
 }
-import types.tc_solve_check.{dispatchMonosOf}
-import types.tc_shadow.{
-  callArgVecsV,
-  callSlotMonos,
-  declaredConstraintFor,
-  declaredEffectsAt,
-  declaredRowsAt,
-  standaloneValueBinding,
+import types.tc_diag_text.{unboundVarMsg}
+import types.tc_unify.{unifyIn}
+import types.tc_goals.{
+  SiteKind(..), OblProjection(..), GoalPayload(..), EvDest(..), EvCell(..),
+  GoalKind(..), MethodReturnRequest(..), Obligation(..), PendingDictApp(..),
+  PendingMethodDict(..), Predicate(..), Provenance(..), SiteCell(..),
+  UObligation(..), MethodInstantiationSubst, MethodTrackedInstantiation,
+  PendingEntry(..), RecDictApp(..)
+}
+import types.tc_types.{
+  DeclarationNote(..), TraceSink(..), DispatchTrace(..),
+  methodPredicateSlotsFor, GraphCtx(..), ModuleCtx, TcEnv
+}
+import types.tc_diag.{pushTypeError}
+import types.tc_slots.{
+  MethodPredicateTemplate(..), PredicateSlot(..), PredicateSlotArgs(..),
+  CDeclared, CSlot, MethodPredicateSlot, MethodSchemeRow
 }
 import types.tc_grants.{evOrdinal, recordMethodGrantOcc}
+import types.tc_trace.{
+  NumericPredicateTraceStage(..), MethodReturnTraceStage(..)
+}
+import types.tc_shadow.{
+  callArgVecsV, callSlotMonos, declaredConstraintFor, declaredEffectsAt,
+  declaredRowsAt, standaloneValueBinding
+}
+import types.tc_recording.{captureScope, recordObl, recordOblAt}
+import types.tc_solve_entail.{noteNumericPredicateTrace}
+import types.tc_decl_envs.{BuiltinClass(..), MethodEntry(..)}
+import types.tc_method_env.{
+  dispatchTyparams, methodArgs, methodSlotKey, originMethodName
+}
+import types.tc_state.{currentScopeStore, wPush}
+import types.tc_goal_preds.{dispatchMonosOf}
+import types.tc_mono.{
+  locSpanKey, argMentions, funArity, isMonoScheme, nthFunDomain, litLocList,
+  rootIdOf, stripArrows, stripTyConstraints, substMono, tconBuiltin,
+  tconUnresolved, tyVarNames
+}
+import types.tc_scope.{
+  standaloneValueHere, admittedIfaceWord, argDispatchOf, methodAdmittedHere,
+  methodEntryHere, methodIfaceHere, reportAmbiguousAliasUse
+}
+import types.tc_env.{builtinIfaceRef}
+import types.tc_held.{LitLocs(..)}
+import types.tc_slot_tables.{PredicateSlotIndex, predicateSlotIndexLookup}
+import types.tc_bindings.{ValueScheme}
+import types.tc_vars.{freshVar, openRow}
+import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
+import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   arithDispatchMethod,
   binopMethod,

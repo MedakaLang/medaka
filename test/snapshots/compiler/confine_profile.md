@@ -10,6 +10,7 @@ stages=DESUGAR,MARK
 -- (docs/design/HOST-AUTHORITY-DESIGN.md, rule 2).  `medaka manifest` prints
 -- that row for a policy to grant, and prints a path that climbs (`../x/*`) as
 -- the whole label; the profile keeps the element.
+import types.tc_drive.{DriveOutputs}
 import frontend.ast.{TyConOrigin(..)}
 import types.capability_manifest.{
   CapabilityManifest(..),
@@ -22,7 +23,6 @@ import types.capability_manifest.{
   lookupManifest,
 }
 import types.effect_domain.{Param(..), canonParam}
-import types.tc_types.{DriveOutputs}
 import string.{byteLength, contains, join}
 
 -- The variable `medaka build` sets for its emitter child when the binary is
@@ -99,10 +99,10 @@ authorityElements (FrozenJoin parts) =
 authorityElements (FrozenVar _) = None
 authorityElements (FrozenProduct _) = None
 # DESUGAR
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "InvocationProtocol" true) (mem "ManifestLookup" true) (mem "ManifestRequest" true) (mem "ManifestRequirement" true) (mem "lookupManifest" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("string") ((mem "byteLength" false) (mem "contains" false) (mem "join" false))))
 (DTypeSig true "confineEmitEnv" (TyCon "String"))
 (DFunDef false "confineEmitEnv" () (ELit (LString "MEDAKA_EMIT_CONFINE")))
@@ -124,10 +124,10 @@ authorityElements (FrozenProduct _) = None
 (DFunDef false "authorityElements" ((PCon "FrozenVar" PWild)) (EVar "None"))
 (DFunDef false "authorityElements" ((PCon "FrozenProduct" PWild)) (EVar "None"))
 # MARK
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "InvocationProtocol" true) (mem "ManifestLookup" true) (mem "ManifestRequest" true) (mem "ManifestRequirement" true) (mem "lookupManifest" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("string") ((mem "byteLength" false) (mem "contains" false) (mem "join" false))))
 (DTypeSig true "confineEmitEnv" (TyCon "String"))
 (DFunDef false "confineEmitEnv" () (ELit (LString "MEDAKA_EMIT_CONFINE")))

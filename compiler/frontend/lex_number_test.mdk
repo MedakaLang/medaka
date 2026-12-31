@@ -1,0 +1,61 @@
+import test.{Expectation, expectEach, expectEqual}
+import string.{repeat}
+import frontend.lex_token.{Token(..)}
+import frontend.lex_literal.{LexError(..)}
+import frontend.lex_number.{readNumber}
+import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
+
+-- What `readNumber` answers for a text: the literal it read, or why it did not, and
+-- where that ends.
+data Reading =
+  | Whole Int Int
+  | Wide Int Int Int
+  | Real Float Int
+  | TooLarge Int
+  | Glued String String Int
+  | Unexpected
+  deriving (Eq, Debug)
+
+reading : String -> Reading
+reading text = match readNumber (stringToChars text) 0
+  Ok (TInt n _, end) => Whole n end
+  Ok (TWideInt hi lo _, end) => Wide hi lo end
+  Ok (TFloat x, end) => Real x end
+  Err (LexError IntegerOverflow 0 end) => TooLarge end
+  Err (LexError (GluedNumber number name) 0 end) => Glued number name end
+  _ => Unexpected
+
+readsAs : String -> Reading -> (String, Expectation)
+readsAs text expected = (text, expectEqual expected (reading text))
+
+-- Each text, read to its end.
+eachReads : (Int -> Reading) -> List String -> List (String, Expectation)
+eachReads expected texts =
+  map (text => readsAs text (expected (stringLength text))) texts
+
+test "an integer is an Int up to 2^62, then wide up to 2^64 - 1, in every base" =
+  expectEach
+    (eachReads (Whole 4611686018427387903) [
+        "4611686018427387903", "0x3FFF_FFFF_FFFF_FFFF"
+      ]
+      ++ eachReads (Whole intMinBound) [
+        "4611686018427387904",
+        "0x4000000000000000",
+        "0o\{"4" ++ repeat 20 "0"}",
+        "0b\{"1" ++ repeat 62 "0"}",
+      ]
+      ++ eachReads (Wide 1073741824 1) [
+        "4611686018427387905", "0x4000000000000001"
+      ]
+      ++ eachReads (Wide 4294967295 4294967295) [
+        "18446744073709551615", "0xffffffffffffffff"
+      ]
+      ++ eachReads TooLarge ["18446744073709551616", "0x10000000000000000"])
+
+test "a number ends where the range, the access or the space after it begins" = expectEach
+  [
+    readsAs "5..7" (Whole 5 1),
+    readsAs "5.name" (Whole 5 1),
+    readsAs "1.5e3 x" (Real 1500.0 5),
+    readsAs "1e x" (Glued "1" "e" 2),
+  ]

@@ -254,8 +254,8 @@ wTrmcBuildsBuiltinList prog self arity clauses =
     (flatMap (c => wTrmcCtorTailExprs prog self arity (clauseBodyOf c)) clauses)
 
 -- A dispatch group is a set of functions that call one another in tail position and cons
--- onto each other's results: a lexer whose `scan` calls `scanLower`, which answers
--- `tok :: scan rest`.  None is a loop of its own, and as plain functions they take a frame
+-- onto each other's results: a lexer whose loop calls the scanner of a word, which
+-- answers its token consed onto the loop's result.  None is a loop of its own, and as plain functions they take a frame
 -- a token.  The plan finds the groups (`EmitPlan.dispGroups`).
 --
 -- The group's destination is in globals.  A member's leaf that conses onto a call of a

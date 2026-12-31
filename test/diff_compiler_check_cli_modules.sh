@@ -2153,7 +2153,7 @@ fi
 # declared `Ty` into a `Scheme` OUTSIDE `stampTyOrigins`' walk, so every `Mono`
 # flowing out of an extern's declared type reached its consumers `OriginUnresolved`
 # on BOTH driver arms.  It now stamps the extern signatures from the prelude rung
-# of the drive's scope answers (compiler/types/tc_types.mdk).
+# of the drive's scope answers (compiler/types/tc_mark_sets.mdk).
 #
 # 🔬 WHAT WAS MEASURED, first-hand, on this tree, rather than inferred.  The
 # goal-side dispatch head for a user-declared interface at `Float`, dumped by a

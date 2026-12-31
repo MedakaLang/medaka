@@ -4,6 +4,20 @@
 -- model type language (`MTy`) whose reading as a `Mono` is the generator; the expected
 -- answer of each law is computed on the model, never read back from the module under test.
 
+import types.tc_goals.{MethodInstantiationSubst(..)}
+import types.tc_state.{probeGraphCtx}
+import types.tc_mono.{
+  sigTvarIds, patVarsTc, tyAppSpine, tyVarNames, anyMember, arrowArity,
+  cohApply, cohEqMono, cohOverlap, cohOverlapGo, declaredOblArgOk, hasHeadTycon,
+  headTyconMono, headTyconNameMono, groupArgUnboundIds, monoArrowUnboundIds,
+  monoClosed, monoHasAuthority, monoHasQualifier, monoSameGiven, monoUnboundIds,
+  monoTyvarIds, monoVarCells, monoIndexEffvarIds, tyvarId, nthFunDomain,
+  oblArgKey, peelArrows, qualifierDebtHolds, qualifierDebtsOf,
+  resultAfterArrows, slotFor, selectionArgKey, stripArrows, substMono,
+  substOblArgs, tconBuiltin, tconFrom, tconUnresolved, tupleMono, hasDupI,
+  anyContainsI
+}
+import types.tc_test_support_test.{at, noCtorOrigin, pvar}
 import list.{lookup, unique, zip}
 import test.{
   Expectation,
@@ -21,57 +35,10 @@ import frontend.ast.{
   TyConOrigin(..), Ty(..), Pat(..), RecPatField(..), Lit(..), patBoundNames,
   patBindings, recFieldBindings, noBinderId
 }
-import types.tc_test_support_test.{at, noCtorOrigin, pvar}
 import types.effect_rows.{EffRow(..), Effvar(..), pureRow}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
 import types.repr.{Mono(..), Tyvar(..), ppMono, tupleSpine}
-import types.tc_mono.{
-  sigTvarIds,
-  patVarsTc,
-  tyAppSpine,
-  tyVarNames,
-  anyMember,
-  arrowArity,
-  cohApply,
-  cohEqMono,
-  cohOverlap,
-  cohOverlapGo,
-  declaredOblArgOk,
-  hasHeadTycon,
-  headTyconMono,
-  headTyconNameMono,
-  groupArgUnboundIds,
-  monoArrowUnboundIds,
-  monoClosed,
-  monoHasAuthority,
-  monoHasQualifier,
-  monoSameGiven,
-  monoUnboundIds,
-  monoTyvarIds,
-  monoVarCells,
-  monoIndexEffvarIds,
-  tyvarId,
-  nthFunDomain,
-  oblArgKey,
-  peelArrows,
-  qualifierDebtHolds,
-  qualifierDebtsOf,
-  resultAfterArrows,
-  slotFor,
-  selectionArgKey,
-  stripArrows,
-  substMono,
-  substOblArgs,
-  tconBuiltin,
-  tconFrom,
-  tconUnresolved,
-  tupleMono,
-  hasDupI,
-  anyContainsI,
-}
-import types.tc_state.{probeGraphCtx}
-import types.tc_types.{MethodInstantiationSubst(..)}
 
 -- The model: a constructor leaf, a numbered variable leaf, an application, an arrow.
 -- A term with no `MVar` is closed.

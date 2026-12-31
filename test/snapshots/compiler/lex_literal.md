@@ -1,10 +1,12 @@
 # META
-source_lines=675
+source_lines=689
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..), UnicodeProblem(..)}
 import frontend.lex_token.{Token(..), RawTok(..)}
-import support.char.{isQuote, isApos, isBackslash, isNL, isCR, isHexDigit}
+import support.char.{
+  isQuote, isApos, isBackslash, isNL, isCR, isHexDigit, isAlnum
+}
 import support.util.{joinWith}
 import list.{reverse}
 import string.{concat, toUtf8}
@@ -26,6 +28,18 @@ public export data LiteralRead = LiteralRead String Int LiteralStop Bool
 
 at : Array Char -> Int -> Char
 at src i = arrayGetUnsafe i src
+
+-- The character at `i`, or a NUL past the end, which no token begins or goes on with.
+export
+charAt : Array Char -> Int -> Char
+charAt src i = if i < arrayLength src then arrayGetUnsafe i src else '\0'
+
+-- The end of the run of identifier characters from `p0`.
+export
+identEnd : Array Char -> Int -> Int
+identEnd src p0 = go p0
+  where
+    go p = if isAlnum (charAt src p) then go (p + 1) else p
 
 export
 copyCharRange : Array Char -> Int -> Int -> String
@@ -681,7 +695,7 @@ rawTripleGo src len open p0 = go p0
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true) (mem "UnicodeProblem" true))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "RawTok" true))))
-(DUse false (UseGroup ("support" "char") ((mem "isQuote" false) (mem "isApos" false) (mem "isBackslash" false) (mem "isNL" false) (mem "isCR" false) (mem "isHexDigit" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isQuote" false) (mem "isApos" false) (mem "isBackslash" false) (mem "isNL" false) (mem "isCR" false) (mem "isHexDigit" false) (mem "isAlnum" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "concat" false) (mem "toUtf8" false))))
@@ -695,6 +709,10 @@ rawTripleGo src len open p0 = go p0
 (DData Public "LiteralRead" () ((variant "LiteralRead" (ConPos (TyCon "String") (TyCon "Int") (TyCon "LiteralStop") (TyCon "Bool")))) ())
 (DTypeSig false "at" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Char"))))
 (DFunDef false "at" ((PVar "src") (PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "src")))
+(DTypeSig true "charAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Char"))))
+(DFunDef false "charAt" ((PVar "src") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "src"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "src")) (ELit (LChar "\0"))))
+(DTypeSig true "identEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "identEnd" ((PVar "src") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EApp (EVar "isAlnum") (EApp (EApp (EVar "charAt") (EVar "src")) (EVar "p"))) (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "p"))))) (EApp (EVar "go") (EVar "p0"))))
 (DTypeSig true "copyCharRange" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "copyCharRange" ((PVar "src") (PVar "start") (PVar "endp")) (EIf (EBinOp "<=" (EVar "endp") (EVar "start")) (ELit (LString "")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "endp") (EVar "start"))) (EApp (EApp (EVar "at") (EVar "src")) (EVar "start")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "start")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "endp") (EVar "start")))) (DoExpr (EApp (EVar "stringFromChars") (EVar "out")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "commonEscDecode" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "String"))))
@@ -882,7 +900,7 @@ rawTripleGo src len open p0 = go p0
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true) (mem "UnicodeProblem" true))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "RawTok" true))))
-(DUse false (UseGroup ("support" "char") ((mem "isQuote" false) (mem "isApos" false) (mem "isBackslash" false) (mem "isNL" false) (mem "isCR" false) (mem "isHexDigit" false))))
+(DUse false (UseGroup ("support" "char") ((mem "isQuote" false) (mem "isApos" false) (mem "isBackslash" false) (mem "isNL" false) (mem "isCR" false) (mem "isHexDigit" false) (mem "isAlnum" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "concat" false) (mem "toUtf8" false))))
@@ -896,6 +914,10 @@ rawTripleGo src len open p0 = go p0
 (DData Public "LiteralRead" () ((variant "LiteralRead" (ConPos (TyCon "String") (TyCon "Int") (TyCon "LiteralStop") (TyCon "Bool")))) ())
 (DTypeSig false "at" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Char"))))
 (DFunDef false "at" ((PVar "src") (PVar "i")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "src")))
+(DTypeSig true "charAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Char"))))
+(DFunDef false "charAt" ((PVar "src") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "src"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "src")) (ELit (LChar "\0"))))
+(DTypeSig true "identEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "identEnd" ((PVar "src") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EApp (EVar "isAlnum") (EApp (EApp (EVar "charAt") (EVar "src")) (EVar "p"))) (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EVar "p"))))) (EApp (EVar "go") (EVar "p0"))))
 (DTypeSig true "copyCharRange" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "copyCharRange" ((PVar "src") (PVar "start") (PVar "endp")) (EIf (EBinOp "<=" (EVar "endp") (EVar "start")) (ELit (LString "")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "endp") (EVar "start"))) (EApp (EApp (EVar "at") (EVar "src")) (EVar "start")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "src")) (EVar "start")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "endp") (EVar "start")))) (DoExpr (EApp (EVar "stringFromChars") (EVar "out")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "commonEscDecode" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "String"))))

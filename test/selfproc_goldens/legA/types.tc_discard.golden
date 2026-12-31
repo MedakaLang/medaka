@@ -1,0 +1,10 @@
+checkStmtNotDiscarded : DynCtx -> List UObligation -> Mono -> Expr -> Unit
+inPlaceIndexMutTypes : List (Option HeadKey)
+isInPlaceIndexAssign : Mono -> Expr -> Bool
+isSetIndexMethod : Expr -> Bool
+isTestExpectation : Mono -> Bool
+judgeIndexDiscard : (Mono, ModuleCtx, Expr) -> Unit
+otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
+pushDiscardedValueDesc : ModuleCtx -> String -> Expr -> Unit
+pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
+settleIndexDiscards : ModuleCtx -> Bool -> Unit

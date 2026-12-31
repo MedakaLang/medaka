@@ -7,9 +7,9 @@
 -- Everything else the typechecker does is a `tc_*` module's: the per-module check is
 -- `types/tc_module.mdk`'s, interfaces, impls and coherence are `types/tc_global.mdk`'s, the
 -- dict-passing elaboration the backends consume is `types/tc_elab.mdk`'s, the expression
--- recursion and exhaustiveness are `types/tc_infer.mdk`'s and `types/tc_infer_records.mdk`'s,
+-- recursion is `types/tc_infer.mdk`'s, exhaustiveness is `types/tc_match_checks.mdk`'s,
 -- and the solver lives in the `tc_solve*` modules. `checkMatchExhaustive`
--- (`compiler/frontend/exhaust.mdk`) is called once per `EMatch` from `tc_infer`
+-- (`compiler/frontend/exhaust.mdk`) is called once per `EMatch` from `tc_match_checks`
 -- ([P-EXHAUST-IN-TYPECHECK]). Architecture doc: `compiler/types/ARCHITECTURE.md`.
 --
 -- Spec: TYPECHECK-CONTRACTS section 4, section 5; DICT section 7.1, section 8.
@@ -42,9 +42,91 @@
 -- is no second stamper order; `checkOne*` and `elaborateOneFacts`
 -- supply the one-module entry surface.
 
+import types.tc_mark_sets.{PreludeAnswer, MarkSets(..), PreludeMarkFacts(..)}
 import types.tc_scheme.{
   instantiateTracked, recordSchemeCallObligations, lookupSchemeObls
 }
+import types.tc_solve.{
+  goalsMark, publicationFacts, returnPosMethodNames, routesOfMonosTopV
+}
+import types.tc_diag_text.{
+  prependConflict, prependIncomparable, dropAmbiguity, stickyDiagsInPushOrder
+}
+import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
+import types.tc_solve_check.{checkCallObligationsU}
+import types.tc_unify.{unify}
+import types.tc_goals.{
+  SiteKind(..), Provenance(..), GoalPayload(..), Predicate(..)
+}
+import types.tc_types.{
+  siteFor, GraphCtx(..), GraphRun(..), ModuleCtx(..), DrainFinding(..)
+}
+import types.tc_class_env.{ceLookupAt, ceRowMethodNames, ceRowRequired}
+import types.tc_grants.{grantOrder}
+import types.tc_global.{graphCoherenceConflict}
+import types.tc_recording.{openScope, recordObl, closeScope}
+import types.tc_solve_entail.{directSuperGoals}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), DeclEnvs(..), ImplRow(..), ImplEnv(..), ClassEnv(..),
+  InvocationView(..)
+}
+import types.tc_groups.{allEVars}
+import types.tc_method_env.{ifaceNamedMethodRows, importerMethodRows}
+import types.tc_boundary_goals.{NumBoundaryDisposition(..), DeclaringBinder(..)}
+import types.tc_decls_types.{populateEffectDomainsGraph}
+import types.tc_mark.{
+  constrainedSigNames, markDictNames, markSetsOf, scopeAnswersOf
+}
+import types.tc_state.{
+  builtinCtors, callUOblsWindow, checkRunResidue, currentScopeStore,
+  emptyDataEnv, freshGraphRun, graphLineageRun, initialGraphCtx,
+  initialModuleCtx, interners, internersOf, mctxAt, tcConfigOf, mintGraphCtx,
+  noteHighWater, noteInterners, raiseToHighWater, wMark, emptyDeclEnvAcc
+}
+import types.tc_elab.{dictPassModulesIfEnabled, drivenEvidence}
+import types.tc_mono.{
+  anyMember, dedupI, headTyconMono, instantiateFields, invocationHeadKey,
+  monoUnboundIds, substMono, tconBuiltin
+}
+import types.tc_scope.{
+  importFormRows, memberAliasSpellings, qualifiedAliasSpellings,
+  renameAliasedMethods, seedExplicitOverWild, seedFromBindings
+}
+import types.tc_impl_env.{
+  ieRowInst, ieRowMethodNames, ieRowOrd, ieRowsAll, ieRowTriple, instRefMid,
+  instRefSeq
+}
+import types.tc_module.{
+  publishCore, publishOwn, publishedCore, claimModuleSymbols, checkBodyImpl,
+  checkGraphFinish, checkModuleFull, checkModuleFullDiags, externSchemesGo,
+  captureEntryTables, settleClosedBody
+}
+import types.tc_occurrence.{
+  argDispatchIndices, argDispatchIndicesById, methodConstraintNames
+}
+import types.tc_drive.{
+  CheckedModule(..), Driven(..), ServeStep(..), Accumulate(..), ModulePlace(..),
+  FoldPlan(..), DriveInputs(..), DriveArgs(..), DriveOutputs(..),
+  withPublishedManifests, manifestDriverFor, drivePrelude, PreludePreamble(..),
+  GraphOut(..), ModuleServe(..), GraphDrive(..), GraphPreamble(..),
+  ElabResult(..), elabFactsOf
+}
+import types.tc_env.{
+  aliasOwnAt, aliasUniverseAt, funDefs, ifaceTabKey, namesToSet, ordOfIndex,
+  publicDataDecls
+}
+import types.tc_decls.{
+  buildDeclEnvs, dataEnvFromDeclsGo, declEnvAccOf, declEnvModulesFrom,
+  importerDefiners, noExportsSeen, privateModuleExports, publicModuleExports,
+  siblingDepEnv, stampGraphDecls, tagModuleExports, withDeclParamKinds,
+  declEnvModule
+}
+import types.tc_bindings.{ModuleBindings(..), ExportBinding(..), ModuleSeed}
+import types.tc_vars.{ambiguousImportTyvarId, enterLevel, freshVar}
+import types.tc_stamp.{
+  captureTypeErrors, drainStampQueue, prependInterfaces, verdictFinding
+}
+import types.tc_deferred.{exitLevel}
 import types.invocation_basis.{
   invocationViewOf,
   seatInvocationView,
@@ -104,50 +186,6 @@ import types.effect_rows.{
 }
 import types.effect_solver as EffectSolver
 import types.effect_invocation.{InvocationOps(..)}
-import types.tc_types.{
-  CheckedModule(..),
-  Driven(..),
-  SiteKind(..),
-  ServeStep(..),
-  Provenance(..),
-  NumBoundaryDisposition(..),
-  GoalPayload(..),
-  DeclaringBinder(..),
-  Accumulate(..),
-  ModulePlace(..),
-  FoldPlan(..),
-  siteFor,
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  ImplRow(..),
-  ImplEnv(..),
-  ClassEnv(..),
-  GraphCtx(..),
-  DriveInputs(..),
-  DriveArgs(..),
-  DriveOutputs(..),
-  withPublishedManifests,
-  manifestDriverFor,
-  drivePrelude,
-  PreludeAnswer,
-  Predicate(..),
-  GraphRun(..),
-  ModuleCtx(..),
-  InvocationView(..),
-  ModuleBindings(..),
-  ExportBinding(..),
-  ModuleSeed,
-  PreludePreamble(..),
-  GraphOut(..),
-  ModuleServe(..),
-  GraphDrive(..),
-  GraphPreamble(..),
-  ElabResult(..),
-  elabFactsOf,
-  DrainFinding(..),
-  MarkSets(..),
-  PreludeMarkFacts(..),
-}
 import map as IdMap
 
 import types.evidence.{ScopeId(..)}
@@ -288,140 +326,6 @@ import types.prelude_elab.{
   heldPreludeEvCounter,
   preludeElabFor,
   withShippedRows,
-}
-import types.tc_mono.{
-  anyMember,
-  dedupI,
-  headTyconMono,
-  instantiateFields,
-  invocationHeadKey,
-  monoUnboundIds,
-  substMono,
-  tconBuiltin,
-}
-import types.tc_state.{
-  builtinCtors,
-  callUOblsWindow,
-  checkRunResidue,
-  currentScopeStore,
-  emptyDataEnv,
-  freshGraphRun,
-  graphLineageRun,
-  initialGraphCtx,
-  initialModuleCtx,
-  interners,
-  internersOf,
-  mctxAt,
-  tcConfigOf,
-  mintGraphCtx,
-  noteHighWater,
-  noteInterners,
-  raiseToHighWater,
-  wMark,
-}
-import types.tc_env.{
-  aliasOwnAt,
-  aliasUniverseAt,
-  ceLookupAt,
-  ceRowMethodNames,
-  ceRowRequired,
-  declEnvModule,
-  emptyDeclEnvAcc,
-  funDefs,
-  ieRowInst,
-  ieRowMethodNames,
-  ieRowOrd,
-  ieRowsAll,
-  ieRowTriple,
-  ifaceNamedMethodRows,
-  ifaceTabKey,
-  instRefMid,
-  instRefSeq,
-  importerMethodRows,
-  namesToSet,
-  ordOfIndex,
-  publicDataDecls,
-}
-import types.tc_diag_text.{
-  prependConflict,
-  prependIncomparable,
-  dropAmbiguity,
-  stickyDiagsInPushOrder,
-}
-import types.tc_scope.{
-  importFormRows,
-  memberAliasSpellings,
-  qualifiedAliasSpellings,
-  renameAliasedMethods,
-  seedExplicitOverWild,
-  seedFromBindings,
-}
-import types.tc_unify.{
-  openScope, ambiguousImportTyvarId, enterLevel, exitLevel, freshVar, recordObl,
-  unify, closeScope
-}
-import types.tc_decls_types.{
-  populateEffectDomainsGraph,
-}
-import types.tc_decls.{
-  buildDeclEnvs,
-  dataEnvFromDeclsGo,
-  declEnvAccOf,
-  declEnvModulesFrom,
-  importerDefiners,
-  noExportsSeen,
-  privateModuleExports,
-  publicModuleExports,
-  siblingDepEnv,
-  stampGraphDecls,
-  tagModuleExports,
-  withDeclParamKinds,
-}
-import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
-import types.tc_solve_entail.{
-  directSuperGoals,
-}
-import types.tc_solve.{
-  goalsMark, publicationFacts, returnPosMethodNames, routesOfMonosTopV
-}
-import types.tc_solve_check.{
-  checkCallObligationsU,
-}
-import types.tc_grants.{grantOrder}
-import types.tc_mark.{
-  constrainedSigNames,
-  markDictNames,
-  markSetsOf,
-  scopeAnswersOf,
-}
-import types.tc_occurrence.{
-  argDispatchIndices, argDispatchIndicesById, methodConstraintNames
-}
-import types.tc_groups.{
-  allEVars,
-}
-import types.tc_elab.{
-  dictPassModulesIfEnabled,
-  drivenEvidence,
-}
-import types.tc_global.{
-  graphCoherenceConflict,
-}
-import types.tc_module.{
-  publishCore,
-  publishOwn,
-  publishedCore,
-  claimModuleSymbols,
-  checkBodyImpl,
-  checkGraphFinish,
-  checkModuleFull,
-  checkModuleFullDiags,
-  externSchemesGo,
-  captureEntryTables,
-  settleClosedBody,
-}
-import types.tc_stamp.{
-  captureTypeErrors, drainStampQueue, prependInterfaces, verdictFinding
 }
 
 -- What `IO` joins in this drive: the selected profile's grants of the alias

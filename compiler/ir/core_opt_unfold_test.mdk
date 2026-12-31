@@ -1,3 +1,4 @@
+import types.tc_elab.{grantWholeDomain}
 import support.ordmap.{omEmpty, omInsert}
 import test.{
   Expectation, expectAll, expectEqual, expectNone, expectFalse, expectTrue,
@@ -8,7 +9,6 @@ import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar}
 import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateOneFacts}
-import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{ProgramFacts}
 import ir.core_ir.{
   CBind(..),

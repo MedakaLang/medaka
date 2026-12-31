@@ -19,46 +19,34 @@
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  qualRowsAt,
-  qualModuleRows,
-  QualTable,
-  ScopeClass(..),
-  AbsorptionEvent(..),
-  MethodScope(..),
-  Predicate(..),
-  UObligation(..),
-  Windowed(..),
-  DeclEnvs,
-  GraphCtx,
-  MethodEntry,
-  MethodEnv,
-  MethodRow,
-  MethodSchemeRow,
-  ModuleCtx,
-  ModuleSeed(..),
-  ExportBinding(..),
-  RecordInfo,
-  TcEnv,
-  AliasKeyBinding(..),
-  MethodEntry(..),
+import types.tc_mark_sets.{ScopeClass(..), AliasKeyBinding(..)}
+import types.tc_term_env.{
+  extendMethodRow, lookupBinding, lookupCtor, lookupHeadRecord
+}
+import types.tc_diag_text.{
+  ambigReexportHelp, ambigReexportMsg, ambiguousAliasUseMsg
+}
+import types.tc_goals.{Predicate(..), UObligation(..)}
+import types.tc_types.{GraphCtx, ModuleCtx, TcEnv}
+import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
+import types.tc_slots.{MethodSchemeRow}
+import types.tc_decl_envs.{
+  MethodScope(..), DeclEnvs, MethodEnv, MethodRow, RecordInfo, MethodEntry(..)
+}
+import types.tc_method_env.{
+  addIfaceRows, ifaceMethodNames, ifaceMethodRows, lookupIdxById,
+  lookupMethodRowById, importerMethodRows, importerIfaceIndex, methodPreludeRow,
+  methodRowById, methodRowCanCarry, methodRowCand, methodRowIface,
+  carriedMethodNames, originMethodName, reexportedMethodNames, selectIfaceRows
 }
 import types.tc_env.{
-  addIfaceRows, declEnvVisibleAt, declTopFnNames, extendMethodRow,
-  graphAmbigValues, ifaceMethodNames, ifaceMethodRows, importedBindings,
-  lookupBinding, lookupCtor, lookupIdxById, lookupMethodRowById,
-  importerMethodRows, importerIfaceIndex, methodPreludeRow, methodRowById,
-  methodRowCanCarry, methodRowCand, methodRowIface, namesToSet,
-  carriedMethodNames, originMethodName, reexportedMethodNames, variantNamed,
-  selectIfaceRows, lookupHeadRecord
+  declEnvVisibleAt, declTopFnNames, graphAmbigValues, importedBindings,
+  namesToSet, variantNamed
 }
-import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
-import types.tc_diag_text.{
-  ambigReexportHelp,
-  ambigReexportMsg,
-  ambiguousAliasUseMsg,
-}
+import types.tc_held.{AbsorptionEvent(..), Windowed(..)}
+import types.tc_slot_tables.{qualRowsAt, qualModuleRows, QualTable}
+import types.tc_bindings.{ModuleSeed(..), ExportBinding(..)}
+import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   ConPayload(..),
   Decl(..),

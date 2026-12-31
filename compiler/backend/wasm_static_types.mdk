@@ -1,0 +1,329 @@
+-- The static type of a binder, a call and an expression, read from the stamps Core
+-- carries, and the instruction the types of a binary operator select.
+
+import frontend.ast.{isTaggedFixedHead}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CExpr(..), CStmt(..), CArm(..), CallSite(..),
+  CallMode(..), litRuntimeType
+}
+import ir.extern_types.{ExternDeclFact(..)}
+import ir.extern_lower.{externRuntimeKey}
+import backend.trmc_analysis.{bindName}
+import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
+import support.ordmap.{
+  OrdMap, omEmpty, omLookup, omHasKey, omFromNames, omFromPairs
+}
+import support.util.{reverseL, filterList, contains}
+import backend.wasm_core_shapes.{appHead, isValBind}
+import backend.wasm_scope.{
+  Env, EnvRef(..), envBindGroups, envBindPat, envHas, envLookup
+}
+
+public export data WasmTypeContext = WasmTypeContext {
+  rows : OrdMap BinderRow,
+  tops : OrdMap BinderRow,
+  fnNames : OrdMap Unit,
+  valNames : OrdMap Unit,
+  externFacts : OrdMap ExternDeclFact,
+  ctorFloatFields : OrdMap (List Int),
+  ctorArities : List (String, Int),
+}
+
+export
+wasmTypeContext : OrdMap (List Int) -> CProgram -> WasmTypeContext
+wasmTypeContext ctorFields (CProgram groups ctorArs _ _ _ facts) =
+  let rows =
+    omFromPairs
+      (reverseL
+        (map
+          (row => (intToString (binderOrdinal row.brId), row))
+          facts.factBinders))
+      omEmpty
+  WasmTypeContext {
+    rows = rows,
+    tops =
+      omFromPairs
+        (reverseL
+          (filterMap
+            ((CBind n _ _ bid) =>
+              map
+                (row => (n, row))
+                (omLookup (intToString (binderOrdinal bid)) rows))
+            groups))
+        omEmpty,
+    fnNames =
+      omFromNames
+        (map
+          bindName
+          (filterList (b => bindName b /= "main" && not (isValBind b)) groups))
+        omEmpty,
+    valNames =
+      omFromNames
+        (map
+          bindName
+          (filterList (b => bindName b /= "main" && isValBind b) groups))
+        omEmpty,
+    externFacts = facts.factExterns,
+    ctorFloatFields = ctorFields,
+    ctorArities = ctorArs,
+  }
+
+runtimeKeyD : WasmTypeContext -> String -> String
+runtimeKeyD ctx symbol = optionOr "" (externRuntimeKey ctx.externFacts symbol)
+
+stampRowOf : WasmTypeContext -> String -> Option BinderRow
+stampRowOf prog ord = omLookup ord prog.rows
+
+-- the stamp row of the binder a reference to [x] reaches: its local binder when
+-- [x] is bound in [env], else the top-level binding of that name
+varRow : WasmTypeContext -> Env -> String -> Option BinderRow
+varRow prog env x = match envLookup x env
+  LocalBinder ord | LocalFunction ord _ _ => stampRowOf prog ord
+  LocalUnstamped => None
+  LocalSynthetic _ => None
+  NotLocal => omLookup x prog.tops
+
+-- what a reference to [x] holds; RTValue where no row states it
+export
+varStamp : WasmTypeContext -> Env -> String -> RuntimeType
+varStamp prog env x = match varRow prog env x
+  Some row => row.brType
+  None => RTValue
+
+-- what a call to [fn] returns once saturated: its return stamp, or for a runtime
+-- extern (a name no binder in the program has) the result type its declaration in
+-- `stdlib/runtime.mdk` gives
+export
+returnStamp : WasmTypeContext -> Env -> String -> RuntimeType
+returnStamp prog env fn = match varRow prog env fn
+  Some row => optionOr RTValue row.brReturns
+  None =>
+    if envHas fn env
+      || omHasKey fn prog.fnNames
+      || omHasKey fn prog.valNames then
+      RTValue
+    else
+      externResultStamp (runtimeKeyD prog fn)
+
+-- The result type of the runtime extern [fn], for the externs whose result
+-- decides how a value is printed or computed on.  RTValue where it is none of
+-- them.
+externResultStamp : String -> RuntimeType
+externResultStamp fn =
+  if contains fn [
+    "intToString",
+    "charToStr",
+    "stringConcat",
+    "stringSlice",
+    "stringSliceBytes",
+    "stringToUpper",
+    "stringToLower",
+    "floatToString",
+    "stringFromChars",
+    "stringFromUtf8Bytes",
+  ] then
+    RTString
+  else if contains fn [
+    "randomBool",
+    "charIsAlpha",
+    "charIsSpace",
+    "charIsUpper",
+    "charIsLower",
+    "charIsPunct",
+  ] then
+    RTBool
+  else if contains fn ["randomChar", "charToUpper", "charToLower"] then
+    RTChar
+  else if contains fn ["intToFloat", "randomFloat"] then
+    RTFloat
+  else if contains fn [
+    "putStr", "putStrLn", "ePutStr", "ePutStrLn", "flushStdout"
+  ] then
+    RTUnit
+  else
+    RTValue
+
+-- The static type of [e], read off stamped Core without emitting it: a literal
+-- states its own type, a variable its binder's stamp, an operator node its
+-- stamped scalar tag (or its operands'), and a saturated call its callee's
+-- return stamp.  RTValue where nothing states it.
+export
+cexprStamp : WasmTypeContext -> Env -> CExpr -> RuntimeType
+cexprStamp _ _ (CLit l) = litRuntimeType l
+cexprStamp _ _ (CVar "True" _) = RTBool
+cexprStamp _ _ (CVar "False" _) = RTBool
+cexprStamp prog env (CVar x _) =
+  if runtimeKeyD prog x == "pi" || runtimeKeyD prog x == "e" then
+    RTFloat
+  else
+    varStamp prog env x
+cexprStamp prog env (CBinPrim op l r tag _) =
+  if isCmpOp op then
+    RTBool
+  else if op == "::" then
+    RTCon
+  else if isArithOp op then
+    arithStamp prog env tag l r
+  else
+    appendStamp (cexprStamp prog env l) (cexprStamp prog env r)
+cexprStamp prog env (CUnOp "-" x tag _) = negationStamp prog env tag x
+cexprStamp prog env (CIf _ t f) =
+  stampOrElse (cexprStamp prog env t) (cexprStamp prog env f)
+cexprStamp prog env (CLet _ pat _ b) = cexprStamp prog (envBindPat pat env) b
+cexprStamp prog env (CLetGroup binds b) =
+  cexprStamp prog (envBindGroups binds env) b
+cexprStamp prog env (CBlock stmts) = blockStamp prog env stmts
+cexprStamp prog env (CStatic e) = cexprStamp prog env e
+cexprStamp prog env (CDecision _ arms _) = armsStamp prog env arms
+cexprStamp prog env (CMatch _ arms) = armsStamp prog env arms
+cexprStamp prog env (app@(CApp _ _ (CallSite mode _ _))) = match mode
+  CallPartial _ => RTValue
+  CallOver _ => RTValue
+  _ => match appHead app
+    CVar fn _ => returnStamp prog env fn
+    CDict fn _ => returnStamp prog env fn
+    _ => RTValue
+cexprStamp prog _ (CFieldAccess _ _ recName ord) =
+  if ord >= 0
+    && any (== ord) (optionOr [] (omLookup recName prog.ctorFloatFields)) then
+    RTFloat
+  else
+    RTValue
+-- These nodes state no scalar type.
+cexprStamp _ _ (CUnOp _ _ _ _ | CLam _ _ | CTuple _ | CList _ | CArray _ | CRecord _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+  RTValue
+
+-- `++` appends two Strings or two Lists.  Where neither operand states which,
+-- the result prints as a String: a List-valued `main` has no print.
+appendStamp : RuntimeType -> RuntimeType -> RuntimeType
+appendStamp RTValue RTValue = RTString
+appendStamp a RTValue = a
+appendStamp _ b = b
+
+-- A negation's result: the typechecker's scalar tag where it states one, else the
+-- operand's.
+export
+negationStamp : WasmTypeContext -> Env -> String -> CExpr -> RuntimeType
+negationStamp prog env tag x
+  | tag == "Float" = RTFloat
+  | tag == "Int" = RTInt
+  | otherwise = cexprStamp prog env x
+
+-- the arithmetic result of two operands: the typechecker's scalar tag where it
+-- states one, else a Float operand makes a Float result
+arithStamp : WasmTypeContext -> Env -> String -> CExpr -> CExpr -> RuntimeType
+arithStamp prog env tag l r =
+  if tag == "Float" then
+    RTFloat
+  else if tag == "U64" then
+    RTU64
+  else if tag == "I64" then
+    RTI64
+  else if isTaggedFixedHead tag then
+    RTInt
+  else
+    stampOrElse (cexprStamp prog env l) (cexprStamp prog env r)
+
+-- [a] where it states a type, else [b]
+stampOrElse : RuntimeType -> RuntimeType -> RuntimeType
+stampOrElse RTValue b = b
+stampOrElse a _ = a
+
+blockStamp : WasmTypeContext -> Env -> List CStmt -> RuntimeType
+blockStamp _ _ [] = RTValue
+blockStamp prog env [CSExpr e] = cexprStamp prog env e
+blockStamp prog env ((CSLet _ pat _) :: rest) =
+  blockStamp prog (envBindPat pat env) rest
+blockStamp prog env (_ :: rest) = blockStamp prog env rest
+
+armsStamp : WasmTypeContext -> Env -> List CArm -> RuntimeType
+armsStamp prog env xs0 = go xs0
+  where
+    go [] = RTValue
+    go ((CArm pat _ body) :: rest) =
+      stampOrElse (cexprStamp prog (envBindPat pat env) body) (go rest)
+    go ((CArmAlt _ _ _) :: rest) = go rest
+
+isPolyNumBinop : WasmTypeContext -> Env -> CExpr -> CExpr -> Bool
+isPolyNumBinop prog env l r =
+  isPolyNumOperand prog env l || isPolyNumOperand prog env r
+
+isPolyNumOperand : WasmTypeContext -> Env -> CExpr -> Bool
+isPolyNumOperand prog env (CVar x _) = match varRow prog env x
+  Some row => row.brType == RTValue
+  None => False
+isPolyNumOperand _ _ _ = False
+
+isArithOp : String -> Bool
+isArithOp op = contains op ["+", "-", "*", "/", "%"]
+
+export
+isCmpOp : String -> Bool
+isCmpOp op = contains op ["==", "/=", "<", ">", "<=", ">="]
+
+-- How a binary operator computes, which its tag and its operands' types decide.
+public export data WasmBin =
+  -- over raw i64s, an `Int` or another type whose order and equality are its word's
+  | BinInt
+  -- as `BinInt`, and brought back into the range of its fixed width
+  | BinFixed
+  | BinU64
+  | BinI64
+  | BinFloat
+  -- a comparison of two strings
+  | BinString
+  -- a comparison the runtime makes by the shape of the left operand
+  | BinValueCmp
+  -- the same in a program that has no strings: the operands are numbers
+  | BinNumberCmp
+  -- arithmetic the runtime does by the shape of the left operand
+  | BinValueArith
+  deriving (Eq)
+
+-- [str] is whether the program has strings.
+export
+selectWasmBin : WasmTypeContext ->
+  Bool ->
+  Env ->
+  String ->
+  CExpr ->
+  CExpr ->
+  String ->
+  WasmBin
+selectWasmBin ctx str env op l r tag
+  | not cmp && not arith = BinInt
+  | arith && isTaggedFixedHead tag = BinFixed
+  | tag == "U64" = BinU64
+  | tag == "I64" = BinI64
+  -- the stamp decides, whatever the operands' own binders say
+  | tag == "Int" || cmp && isWordTag tag = BinInt
+  | cmp && tag == "String" = BinString
+  | tag == "Float"
+    || cexprStamp ctx env l == RTFloat
+    || cexprStamp ctx env r == RTFloat = BinFloat
+  | cmp && str = BinValueCmp
+  | isPolyNumBinop ctx env l r = if cmp then BinNumberCmp else BinValueArith
+  | otherwise = BinInt
+  where
+    cmp = isCmpOp op
+    arith = isArithOp op
+
+-- A comparison stamped with one of these reads both operands as machine integers:
+-- an `Int`-shaped value whose order and equality are its word's.
+isWordTag : String -> Bool
+isWordTag tag = tag == "Char" || tag == "Bool" || isTaggedFixedHead tag
+
+-- collect the 0-based indices of "Float" fields from a type-head list.
+floatFieldIndices : List String -> Int -> List Int
+floatFieldIndices [] _ = []
+floatFieldIndices ("Float" :: rest) i = i :: floatFieldIndices rest (i + 1)
+floatFieldIndices (_ :: rest) i = floatFieldIndices rest (i + 1)
+
+-- the positions of each constructor's `Float` fields, from its fields' type heads
+export
+ctorFloatFieldIndex : List (String, List String) -> OrdMap (List Int)
+ctorFloatFieldIndex fields =
+  omFromPairs
+    (reverseL
+      (map ((ctor, typeNames) => (ctor, floatFieldIndices typeNames 0)) fields))
+    omEmpty

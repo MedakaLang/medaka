@@ -1,11 +1,10 @@
 # META
-source_lines=307
+source_lines=301
 stages=DESUGAR,MARK
 # SOURCE
 -- Patterns: the instructions that test a value against one and bind its variables.
 
-import backend.wasm_demand.{Env, envEmpty}
-import backend.wasm_demand as WD
+import backend.wasm_scope.{Env, envBind, envEmpty}
 import frontend.ast.{BinderId(..), Lit(..), Pat(..)}
 import support.util.{listLen}
 import backend.emit_support.{rngBound}
@@ -238,11 +237,6 @@ patTestBindCon prog c xs0 occ clLabel env0 i0 = go xs0 env0 i0
 -- (`envBind`), scoped exactly as the name is: an inner binding replaces the
 -- outer one in its own scope only.  A fact is never stored under a name.
 
--- [env] extended with the stamped binder [x]
-export
-envBind : String -> BinderId -> Env -> Env
-envBind = WD.envBind
-
 -- the instructions that bind a pattern's names to the value [v] pushes, and the scope
 -- with them
 export
@@ -311,8 +305,7 @@ bindConFieldsGo prog env0 c xs0 v i0 = go env0 xs0 i0
       (cur ++ more, env3)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "envEmpty" false))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "envBind" false) (mem "envEmpty" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Lit" true) (mem "Pat" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "rngBound" false))))
@@ -345,8 +338,6 @@ bindConFieldsGo prog env0 c xs0 v i0 = go env0 xs0 i0
 (DFunDef false "patTestBindList" ((PVar "prog") (PVar "ps0") (PVar "occ0") (PVar "clLabel") (PVar "env0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "occ") (PVar "env")) (EApp (EApp (EApp (EVar "PatCode") (EBinOp "++" (EVar "occ") (EListLit (ELit (LString "ref.test (ref $C_Cons)")) (EBinOp "++" (ELit (LString "br_if ")) (EVar "clLabel"))))) (EListLit)) (EVar "env"))) (clause ((PCons (PVar "p") (PVar "ps")) (PVar "occ") (PVar "env")) (EBlock (DoLet false false (PVar "consTest") (EBinOp "++" (EVar "occ") (EListLit (ELit (LString "ref.test (ref $C_Cons)")) (ELit (LString "i32.eqz")) (EBinOp "++" (ELit (LString "br_if ")) (EVar "clLabel"))))) (DoLet false false (PVar "hSnip") (EBinOp "++" (EVar "occ") (EListLit (ELit (LString "ref.cast (ref $C_Cons)")) (ELit (LString "struct.get $C_Cons 1"))))) (DoLet false false (PVar "tSnip") (EBinOp "++" (EVar "occ") (EListLit (ELit (LString "ref.cast (ref $C_Cons)")) (ELit (LString "struct.get $C_Cons 2"))))) (DoLet false false (PCon "PatCode" (PVar "ht") (PVar "hb") (PVar "env2")) (EApp (EApp (EApp (EApp (EApp (EVar "patTestBind") (EVar "prog")) (EVar "p")) (EVar "hSnip")) (EVar "clLabel")) (EVar "env"))) (DoLet false false (PCon "PatCode" (PVar "tt") (PVar "tb") (PVar "env3")) (EApp (EApp (EApp (EVar "go") (EVar "ps")) (EVar "tSnip")) (EVar "env2"))) (DoExpr (EApp (EApp (EApp (EVar "PatCode") (EBinOp "++" (EBinOp "++" (EVar "consTest") (EVar "ht")) (EVar "tt"))) (EBinOp "++" (EVar "hb") (EVar "tb"))) (EVar "env3"))))))) (EApp (EApp (EApp (EVar "go") (EVar "ps0")) (EVar "occ0")) (EVar "env0"))))
 (DTypeSig false "patTestBindCon" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyCon "PatCode")))))))))
 (DFunDef false "patTestBindCon" ((PVar "prog") (PVar "c") (PVar "xs0") (PVar "occ") (PVar "clLabel") (PVar "env0") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "env") PWild) (EApp (EApp (EApp (EVar "PatCode") (EListLit)) (EListLit)) (EVar "env"))) (clause ((PCons (PVar "p") (PVar "rest")) (PVar "env") (PVar "i")) (EBlock (DoLet false false (PVar "fieldSnip") (EBinOp "++" (EVar "occ") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "ctorStructName") (EVar "c")))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "ctorStructName") (EVar "c"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString "")))))) (DoLet false false (PCon "PatCode" (PVar "ft") (PVar "fb") (PVar "env2")) (EApp (EApp (EApp (EApp (EApp (EVar "patTestBind") (EVar "prog")) (EVar "p")) (EVar "fieldSnip")) (EVar "clLabel")) (EVar "env"))) (DoLet false false (PCon "PatCode" (PVar "rt") (PVar "rb") (PVar "env3")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "env2")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "PatCode") (EBinOp "++" (EVar "ft") (EVar "rt"))) (EBinOp "++" (EVar "fb") (EVar "rb"))) (EVar "env3"))))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "env0")) (EVar "i0"))))
-(DTypeSig true "envBind" (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyCon "Env") (TyCon "Env")))))
-(DFunDef false "envBind" () (EVar "WD.envBind"))
 (DTypeSig true "bindPatRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Env")))))))
 (DFunDef false "bindPatRef" ((PVar "_prog") (PVar "env") (PCon "PWild") (PVar "_v")) (ETuple (EListLit) (EVar "env")))
 (DFunDef false "bindPatRef" ((PVar "_prog") (PVar "env") (PCon "PLit" PWild) (PVar "_v")) (ETuple (EListLit) (EVar "env")))
@@ -366,8 +357,7 @@ bindConFieldsGo prog env0 c xs0 v i0 = go env0 xs0 i0
 (DFunDef false "bindConFieldsGo" ((PVar "prog") (PVar "env0") (PVar "c") (PVar "xs0") (PVar "v") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "env") (PList) PWild) (ETuple (EListLit) (EVar "env"))) (clause ((PVar "env") (PCons (PVar "p") (PVar "rest")) (PVar "i")) (EBlock (DoLet false false (PVar "fieldSnippet") (EBinOp "++" (EVar "v") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "ctorStructName") (EVar "c")))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "ctorStructName") (EVar "c"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString "")))))) (DoLet false false (PTuple (PVar "cur") (PVar "env2")) (EApp (EApp (EApp (EApp (EVar "bindPatRef") (EVar "prog")) (EVar "env")) (EVar "p")) (EVar "fieldSnippet"))) (DoLet false false (PTuple (PVar "more") (PVar "env3")) (EApp (EApp (EApp (EVar "go") (EVar "env2")) (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (ETuple (EBinOp "++" (EVar "cur") (EVar "more")) (EVar "env3"))))))) (EApp (EApp (EApp (EVar "go") (EVar "env0")) (EVar "xs0")) (EVar "i0"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "envEmpty" false))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "envBind" false) (mem "envEmpty" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Lit" true) (mem "Pat" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "rngBound" false))))
@@ -400,8 +390,6 @@ bindConFieldsGo prog env0 c xs0 v i0 = go env0 xs0 i0
 (DFunDef false "patTestBindList" ((PVar "prog") (PVar "ps0") (PVar "occ0") (PVar "clLabel") (PVar "env0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "occ") (PVar "env")) (EApp (EApp (EApp (EVar "PatCode") (EBinOp "++" (EVar "occ") (EListLit (ELit (LString "ref.test (ref $C_Cons)")) (EBinOp "++" (ELit (LString "br_if ")) (EVar "clLabel"))))) (EListLit)) (EVar "env"))) (clause ((PCons (PVar "p") (PVar "ps")) (PVar "occ") (PVar "env")) (EBlock (DoLet false false (PVar "consTest") (EBinOp "++" (EVar "occ") (EListLit (ELit (LString "ref.test (ref $C_Cons)")) (ELit (LString "i32.eqz")) (EBinOp "++" (ELit (LString "br_if ")) (EVar "clLabel"))))) (DoLet false false (PVar "hSnip") (EBinOp "++" (EVar "occ") (EListLit (ELit (LString "ref.cast (ref $C_Cons)")) (ELit (LString "struct.get $C_Cons 1"))))) (DoLet false false (PVar "tSnip") (EBinOp "++" (EVar "occ") (EListLit (ELit (LString "ref.cast (ref $C_Cons)")) (ELit (LString "struct.get $C_Cons 2"))))) (DoLet false false (PCon "PatCode" (PVar "ht") (PVar "hb") (PVar "env2")) (EApp (EApp (EApp (EApp (EApp (EVar "patTestBind") (EVar "prog")) (EVar "p")) (EVar "hSnip")) (EVar "clLabel")) (EVar "env"))) (DoLet false false (PCon "PatCode" (PVar "tt") (PVar "tb") (PVar "env3")) (EApp (EApp (EApp (EVar "go") (EVar "ps")) (EVar "tSnip")) (EVar "env2"))) (DoExpr (EApp (EApp (EApp (EVar "PatCode") (EBinOp "++" (EBinOp "++" (EVar "consTest") (EVar "ht")) (EVar "tt"))) (EBinOp "++" (EVar "hb") (EVar "tb"))) (EVar "env3"))))))) (EApp (EApp (EApp (EVar "go") (EVar "ps0")) (EVar "occ0")) (EVar "env0"))))
 (DTypeSig false "patTestBindCon" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "Env") (TyFun (TyCon "Int") (TyCon "PatCode")))))))))
 (DFunDef false "patTestBindCon" ((PVar "prog") (PVar "c") (PVar "xs0") (PVar "occ") (PVar "clLabel") (PVar "env0") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "env") PWild) (EApp (EApp (EApp (EVar "PatCode") (EListLit)) (EListLit)) (EVar "env"))) (clause ((PCons (PVar "p") (PVar "rest")) (PVar "env") (PVar "i")) (EBlock (DoLet false false (PVar "fieldSnip") (EBinOp "++" (EVar "occ") (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "ref.cast (ref $")) (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "ctorStructName") (EVar "c")))) (ELit (LString ")"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EApp (EApp (EVar "typeNameW") (EVar "prog")) (EApp (EVar "ctorStructName") (EVar "c"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (ELit (LString "")))))) (DoLet false false (PCon "PatCode" (PVar "ft") (PVar "fb") (PVar "env2")) (EApp (EApp (EApp (EApp (EApp (EVar "patTestBind") (EVar "prog")) (EVar "p")) (EVar "fieldSnip")) (EVar "clLabel")) (EVar "env"))) (DoLet false false (PCon "PatCode" (PVar "rt") (PVar "rb") (PVar "env3")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "env2")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "PatCode") (EBinOp "++" (EVar "ft") (EVar "rt"))) (EBinOp "++" (EVar "fb") (EVar "rb"))) (EVar "env3"))))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "env0")) (EVar "i0"))))
-(DTypeSig true "envBind" (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyCon "Env") (TyCon "Env")))))
-(DFunDef false "envBind" () (EVar "WD.envBind"))
 (DTypeSig true "bindPatRef" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Env")))))))
 (DFunDef false "bindPatRef" ((PVar "_prog") (PVar "env") (PCon "PWild") (PVar "_v")) (ETuple (EListLit) (EVar "env")))
 (DFunDef false "bindPatRef" ((PVar "_prog") (PVar "env") (PCon "PLit" PWild) (PVar "_v")) (ETuple (EListLit) (EVar "env")))

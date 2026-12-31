@@ -4,9 +4,20 @@
 -- by (`positionBindings`, `repeatedBindings`, `paramMonoOf`, `goalHeadCon`,
 -- `goalIsProjection`), and the identity word of an instance row (`rowRouteKey`).  The
 -- judgment `P |- pi ~> e` through one whole check, and the property that a goal's route
--- does not depend on the order its instances are declared in, are in `typecheck_test`.
+-- does not depend on the order its instances are declared in, are in `typecheck_instances_test`.
 
+import types.tc_types.{siteFor}
+import types.tc_solve_entail.{
+  enteredGoalKey, goalHeadCon, goalIsProjection, headScopeAt, paramMonoOf,
+  positionBindings, reqWalkEnter, reqWalkSeed, reqWalkStart, repeatedBindings,
+  routeWalkMemoized, rowRouteKey, stampOpRouteVal
+}
+import types.tc_decl_envs.{ImplRow(..), InstRef(..)}
+import types.tc_state.{probeGraphCtx}
 import types.tc_mono.{tconFrom, tconBuiltin}
+import types.tc_vars.{freshEffvar}
+import types.tc_walks.{HeadScope(..), ReqStep(..), ReqWalk}
+import types.tc_test_support_test.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
 import list.{head, reverse}
 import test.{
   Expectation,
@@ -25,25 +36,9 @@ import types.evidence.{ScopeId(..)}
 import frontend.parser.{parse}
 import support.util.{allList, joinNl, splitOnChar}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
-import types.tc_solve_entail.{
-  enteredGoalKey, goalHeadCon, goalIsProjection, headScopeAt, paramMonoOf,
-  positionBindings, reqWalkEnter, reqWalkSeed, reqWalkStart, repeatedBindings,
-  routeWalkMemoized, rowRouteKey, stampOpRouteVal
-}
 import types.evidence_complete.{Inner(..), innerNone}
 import types.effect_rows.{EffRow(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
-import types.tc_test_support_test.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
-import types.tc_state.{probeGraphCtx}
-import types.tc_unify.{freshEffvar}
-import types.tc_types.{
-  HeadScope(..),
-  ImplRow(..),
-  InstRef(..),
-  ReqStep(..),
-  ReqWalk,
-  siteFor,
-}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 

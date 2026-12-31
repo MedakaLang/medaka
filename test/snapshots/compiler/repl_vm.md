@@ -6,6 +6,7 @@ stages=DESUGAR,MARK
 -- a VM session (`repl_session`), linked against the standard library package
 -- of this binary. Values live in the session between inputs, and a runtime
 -- error is the failure of the input that raised it.
+import types.tc_drive.{DriveInputs}
 import frontend.ast.{Decl(..), ExternDecl(..)}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.parser.{
@@ -37,7 +38,6 @@ import tools.repl_session.{
 import types.publish.{ModDiags(..), PubScheme(..), TcReport(..), ppPubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{selectedProfile}
-import types.tc_types.{DriveInputs}
 import tools.doctest.{hasUseDecls}
 import tools.repl.{
   importRoots, importedModules, needsMore, printParseErr, replResultScheme
@@ -596,6 +596,7 @@ prompt host state pending =
           prompt host (dispatchInput host state source) ""
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false))))
@@ -617,7 +618,6 @@ prompt host state pending =
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "PubScheme" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "hasUseDecls" false))))
 (DUse false (UseGroup ("tools" "repl") ((mem "importRoots" false) (mem "importedModules" false) (mem "needsMore" false) (mem "printParseErr" false) (mem "replResultScheme" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "unique" false) (mem "span" false))))
@@ -739,6 +739,7 @@ prompt host state pending =
 (DFunDef false "prompt" ((PVar "host") (PVar "state") (PVar "pending")) (EBlock (DoExpr (EApp (EVar "putStr") (EIf (EBinOp "==" (EVar "pending") (ELit (LString ""))) (ELit (LString "> ")) (ELit (LString "  "))))) (DoExpr (EMatch (EApp (EVar "readLineOpt") (ELit LUnit)) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "line")) () (EBlock (DoLet false false (PVar "command") (EApp (EVar "trimAscii") (EVar "line"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "pending") (ELit (LString ""))) (EApp (EApp (EVar "startsWith") (ELit (LString ":"))) (EVar "command"))) (EMatch (EApp (EApp (EApp (EVar "runCommand") (EVar "host")) (EVar "state")) (EVar "command")) (arm (PCon "Some" (PVar "next")) () (EApp (EApp (EApp (EVar "prompt") (EVar "host")) (EVar "next")) (ELit (LString "")))) (arm (PCon "None") () (ELit LUnit))) (EBlock (DoLet false false (PVar "source") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pending"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "line"))) (ELit (LString "\n")))) (DoExpr (EIf (EApp (EVar "needsMore") (EVar "source")) (EApp (EApp (EApp (EVar "prompt") (EVar "host")) (EVar "state")) (EVar "source")) (EApp (EApp (EApp (EVar "prompt") (EVar "host")) (EApp (EApp (EApp (EVar "dispatchInput") (EVar "host")) (EVar "state")) (EVar "source"))) (ELit (LString ""))))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false))))
@@ -760,7 +761,6 @@ prompt host state pending =
 (DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "PubScheme" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "hasUseDecls" false))))
 (DUse false (UseGroup ("tools" "repl") ((mem "importRoots" false) (mem "importedModules" false) (mem "needsMore" false) (mem "printParseErr" false) (mem "replResultScheme" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "unique" false) (mem "span" false))))

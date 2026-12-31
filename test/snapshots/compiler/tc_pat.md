@@ -1,5 +1,5 @@
 # META
-source_lines=972
+source_lines=948
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_pat: pattern inference: literal, constructor, tuple, list, record and existential-opening
@@ -14,65 +14,44 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_infer_records`,
 -- `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_term_env.{
+  builtBy, extendLocalVars, lookupCtor, lookupHeadRecord
+}
 import types.tc_scheme.{
   freshAuthSubstOpening, freshAuthSubstOpeningIn, freshSubst, freshEffSubst,
   freshRecordRows
 }
-import support.diag_codes.{DiagCode(..)}
-import support.ordmap.{
-  OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
-}
-import types.tc_types.{
-  DynCtx,
-  dynFor,
-  ExistentialScope(..),
-  GraphCtx,
-  LocalBinder(..),
-  ModuleCtx,
-  PendingBinder(..),
-  RecordInfo(..),
-  TcEnv,
-}
-import types.tc_mono.{
-  authCellsIn,
-  foldrFun,
-  funArity,
-  headsClash,
-  litType,
-  monoScheme,
-  peelArrows,
-  recordAuthCells,
-  resultAfterArrows,
-  spineArgs,
-  substMono,
-  tconBuiltin,
-  tupleMono,
-  tyvarId,
-}
+import types.tc_solve.{localSourceName}
 import types.tc_diag_text.{
-  boxedLitPatHelp,
-  boxedLitPatMsg,
-  existentialEscapeMsg,
-  existentialScopeMsg,
-  orTooManyMsg,
-  patternArityMsg,
-  unknownCtorMsg,
-  unknownFieldMsg,
-  unknownRecordMsg,
-  repeatedPatFieldMsg,
+  boxedLitPatHelp, boxedLitPatMsg, existentialEscapeMsg, existentialScopeMsg,
+  orTooManyMsg, patternArityMsg, unknownCtorMsg, unknownFieldMsg,
+  unknownRecordMsg, repeatedPatFieldMsg, mismatchSides
 }
-import types.tc_state.{dynAtIfSome, envAtIfSome}
-import types.tc_env.{builtBy, extendLocalVars, lookupCtor, lookupHeadRecord}
+import types.tc_unify.{bindFrom, unifyIn}
+import types.tc_types.{
+  DynCtx, dynFor, ExistentialScope(..), GraphCtx, ModuleCtx, TcEnv
+}
 import types.tc_diag.{
   erredDuring, pushTypeError, pushTypeErrorAt, recordOncePerBinding,
   recordTypeError, typeScopeHere
 }
-import types.tc_unify.{
-  bindFrom, enterLevel, exitLevel, freshVar, lowerToCurrent, operandSlot,
-  raiseAuthvarLevel, unifyIn
-}
-import types.tc_solve.{localSourceName}
 import types.tc_grants.{markSourceless}
+import types.tc_unify_into.{operandSlot}
+import types.tc_decl_envs.{RecordInfo(..)}
+import types.tc_state.{dynAtIfSome, envAtIfSome}
+import types.tc_mono.{
+  authCellsIn, foldrFun, funArity, headsClash, litType, monoScheme, peelArrows,
+  recordAuthCells, resultAfterArrows, spineArgs, substMono, tconBuiltin,
+  tupleMono, tyvarId
+}
+import types.tc_held.{PendingBinder(..)}
+import types.tc_bindings.{LocalBinder(..)}
+import types.tc_vars.{enterLevel, freshVar, lowerToCurrent, raiseAuthvarLevel}
+import types.tc_deferred.{exitLevel}
+import support.diag_codes.{DiagCode(..)}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
+}
 import types.effect_authority.{
   Authority(..), Authvar(..), authvarId, authvarLevel, authvarName, closedLevel
 }
@@ -96,9 +75,6 @@ import frontend.ast.{
 }
 import types.effect_bindings.{BindingSummary(..)}
 import types.repr.{Mono(..), Scheme(..), VecObl, normalize, ppMono}
-import types.tc_diag_text.{
-  mismatchSides,
-}
 import types.publish.{Behind(..), Clash(..), TcDiag(..)}
 import support.util.{
   allList, anyList, filterList, i64HalvesLiteral, listLen, lookupAssoc,
@@ -976,23 +952,28 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
   recordBinderType gctx bid name summary.bsValue (Some summary.bsArity) False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "builtBy" false) (mem "extendLocalVars" false) (mem "lookupCtor" false) (mem "lookupHeadRecord" false))))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "freshAuthSubstOpening" false) (mem "freshAuthSubstOpeningIn" false) (mem "freshSubst" false) (mem "freshEffSubst" false) (mem "freshRecordRows" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "localSourceName" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "boxedLitPatHelp" false) (mem "boxedLitPatMsg" false) (mem "existentialEscapeMsg" false) (mem "existentialScopeMsg" false) (mem "orTooManyMsg" false) (mem "patternArityMsg" false) (mem "unknownCtorMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "repeatedPatFieldMsg" false) (mem "mismatchSides" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "bindFrom" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "ExistentialScope" true) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "recordOncePerBinding" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "markSourceless" false))))
+(DUse false (UseGroup ("types" "tc_unify_into") ((mem "operandSlot" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "RecordInfo" true))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "envAtIfSome" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "foldrFun" false) (mem "funArity" false) (mem "headsClash" false) (mem "litType" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "recordAuthCells" false) (mem "resultAfterArrows" false) (mem "spineArgs" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "PendingBinder" true))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "LocalBinder" true))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "enterLevel" false) (mem "freshVar" false) (mem "lowerToCurrent" false) (mem "raiseAuthvarLevel" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "exitLevel" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "ExistentialScope" true) (mem "GraphCtx" false) (mem "LocalBinder" true) (mem "ModuleCtx" false) (mem "PendingBinder" true) (mem "RecordInfo" true) (mem "TcEnv" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "foldrFun" false) (mem "funArity" false) (mem "headsClash" false) (mem "litType" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "recordAuthCells" false) (mem "resultAfterArrows" false) (mem "spineArgs" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "boxedLitPatHelp" false) (mem "boxedLitPatMsg" false) (mem "existentialEscapeMsg" false) (mem "existentialScopeMsg" false) (mem "orTooManyMsg" false) (mem "patternArityMsg" false) (mem "unknownCtorMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "repeatedPatFieldMsg" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "envAtIfSome" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtBy" false) (mem "extendLocalVars" false) (mem "lookupCtor" false) (mem "lookupHeadRecord" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "recordOncePerBinding" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "bindFrom" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "lowerToCurrent" false) (mem "operandSlot" false) (mem "raiseAuthvarLevel" false) (mem "unifyIn" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "localSourceName" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "markSourceless" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authvarName" false) (mem "closedLevel" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Ident" false) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "RecPatField" true) (mem "TyConOrigin" false) (mem "mkIdent" false) (mem "isBoxed64Head" false) (mem "isTaggedFixedHead" false) (mem "orCountProduct" false) (mem "orElseLoc" false) (mem "patLoc" false) (mem "writtenLoc" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "mismatchSides" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "filterList" false) (mem "i64HalvesLiteral" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "u64HalvesHex" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false))))
@@ -1198,23 +1179,28 @@ recordLetBindType gctx (LetBind name _ _ bid, (_, summary)) =
 (DFunDef false "recordLetBindType" ((PVar "gctx") (PTuple (PCon "LetBind" (PVar "name") PWild PWild (PVar "bid")) (PTuple PWild (PVar "summary")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recordBinderType") (EVar "gctx")) (EVar "bid")) (EVar "name")) (EFieldAccess (EVar "summary") "bsValue")) (EApp (EVar "Some") (EFieldAccess (EVar "summary") "bsArity"))) (EVar "False")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "builtBy" false) (mem "extendLocalVars" false) (mem "lookupCtor" false) (mem "lookupHeadRecord" false))))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "freshAuthSubstOpening" false) (mem "freshAuthSubstOpeningIn" false) (mem "freshSubst" false) (mem "freshEffSubst" false) (mem "freshRecordRows" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "localSourceName" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "boxedLitPatHelp" false) (mem "boxedLitPatMsg" false) (mem "existentialEscapeMsg" false) (mem "existentialScopeMsg" false) (mem "orTooManyMsg" false) (mem "patternArityMsg" false) (mem "unknownCtorMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "repeatedPatFieldMsg" false) (mem "mismatchSides" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "bindFrom" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "ExistentialScope" true) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "recordOncePerBinding" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "markSourceless" false))))
+(DUse false (UseGroup ("types" "tc_unify_into") ((mem "operandSlot" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "RecordInfo" true))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "envAtIfSome" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "foldrFun" false) (mem "funArity" false) (mem "headsClash" false) (mem "litType" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "recordAuthCells" false) (mem "resultAfterArrows" false) (mem "spineArgs" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "PendingBinder" true))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "LocalBinder" true))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "enterLevel" false) (mem "freshVar" false) (mem "lowerToCurrent" false) (mem "raiseAuthvarLevel" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "exitLevel" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "dynFor" false) (mem "ExistentialScope" true) (mem "GraphCtx" false) (mem "LocalBinder" true) (mem "ModuleCtx" false) (mem "PendingBinder" true) (mem "RecordInfo" true) (mem "TcEnv" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "foldrFun" false) (mem "funArity" false) (mem "headsClash" false) (mem "litType" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "recordAuthCells" false) (mem "resultAfterArrows" false) (mem "spineArgs" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "boxedLitPatHelp" false) (mem "boxedLitPatMsg" false) (mem "existentialEscapeMsg" false) (mem "existentialScopeMsg" false) (mem "orTooManyMsg" false) (mem "patternArityMsg" false) (mem "unknownCtorMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "repeatedPatFieldMsg" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "dynAtIfSome" false) (mem "envAtIfSome" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtBy" false) (mem "extendLocalVars" false) (mem "lookupCtor" false) (mem "lookupHeadRecord" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "recordOncePerBinding" false) (mem "recordTypeError" false) (mem "typeScopeHere" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "bindFrom" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "lowerToCurrent" false) (mem "operandSlot" false) (mem "raiseAuthvarLevel" false) (mem "unifyIn" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "localSourceName" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "markSourceless" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authvarId" false) (mem "authvarLevel" false) (mem "authvarName" false) (mem "closedLevel" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "Ident" false) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "RecPatField" true) (mem "TyConOrigin" false) (mem "mkIdent" false) (mem "isBoxed64Head" false) (mem "isTaggedFixedHead" false) (mem "orCountProduct" false) (mem "orElseLoc" false) (mem "patLoc" false) (mem "writtenLoc" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "VecObl" false) (mem "normalize" false) (mem "ppMono" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "mismatchSides" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "filterList" false) (mem "i64HalvesLiteral" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "u64HalvesHex" false) (mem "zipL" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false))))

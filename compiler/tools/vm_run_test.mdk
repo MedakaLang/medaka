@@ -1,3 +1,5 @@
+import types.tc_decl_envs.{DeclEnvModule(..)}
+import types.tc_drive.{Driven(..), StepKeys(..)}
 import test_process.{
   underRoot, withScratchDir, boundedVerb, boundedVerbSeconds,
   spawnTimeoutSeconds
@@ -16,7 +18,6 @@ import frontend.ast.{Decl}
 import types.program_facts.{factsOfElab}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{driveInputsFor, elaborateModulesKeyed}
-import types.tc_types.{Driven(..), StepKeys(..), DeclEnvModule(..)}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees, executedMainRequirement

@@ -21,116 +21,38 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_decls_variance.{
+  declEnvPolarityChain, declEnvPolarityEntriesFix, paramOccurrences,
+  payloadAstTypes, seedParamPolarityFixpointScoped, variantPayload
+}
+import types.tc_mark_sets.{ScopeAnswers(..), driveScopeAnswers}
+import types.tc_term_env.{addCtor}
 import types.tc_decls_kinds.{
   kindScopeOf, reportWrittenKinds, recoveredVariants, recoveredScope
 }
-import types.tc_decls_alias.{signatureSpine, aliasExpansion, atomUnplaced}
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  ClassEnv(..), AliasTable, methodPredicateSlotsFor, OverlayHit(..),
-  PredicateSlotArgs(..), AliasDecl(..), BuiltinClass(..), BuiltinClasses(..),
-  DataEnv(..), DataTypeDecl(..), DeclEnvAcc(..), DeclEnvs(..),
-  DeclEnvSeedAcc(..), Kind(..), Polarity(..), PolarityTable,
-  MethodPredicateSlot(..), MethodPredicateTemplate(..), MethodSchemeRow(..),
-  PredicateSlot(..), SigVars(..), DeclEnvModule, DriveInputs(..),
-  ExportBinding(..), GraphCtx, ModuleBindings(..), ModuleCtx, RecordInfo(..),
-  ScopeAnswers(..), TcEnv, driveScopeAnswers
-}
-import types.tc_mono.{
-  applyParams,
-  authvarIdOf,
-  collectAuthvarIds,
-  collectRowEffvarIds,
-  collectTyIds,
-  effvarIdOf,
-  foldrFun,
-  isUnboundTvar,
-  monoTyvarId,
-  schemeIds,
-  sourcesBeside,
-  boundsOf,
-  tconFrom,
-  tyAppSpine,
-  tyVarNames,
-}
-import types.tc_state.{emptyBuiltinClasses, envAt, envAtIfSome, mctxAtIfSome}
-import types.tc_env.{
-  ifaceTabKey,
-  aliasRow,
-  aliasTable,
-  aliasTableWith,
-  appliedKinds,
-  tabNameLookup,
-  tabNameIndex,
-  tabNameIndexOnto,
-  padAnns,
-  addCtor,
-  buildClassEnvGo,
-  buildImplEnvGo,
-  builtinIfaceRef,
-  ceRowDoneKey,
-  ceRowSupers,
-  classEnvFinish,
-  declEnvDeclsOf,
-  declEnvModule,
-  declEnvImportClosure,
-  declEnvRowVisible,
-  declEnvSiblingSees,
-  declEnvVisibleTo,
-  declGradedScope,
-  declKindEntriesIn,
-  declKindsReadKnown,
-  declKindEntriesPublicIn,
-  declKindsIn,
-  declParamKinds,
-  declTopFnNames,
-  definersIn,
-  graphPubDefiners,
-  dtopFor,
-  effTailNames,
-  implAccFinish,
-  implScopesOf,
-  markMalformedHeads,
-  importLocFor,
-  moduleReaches,
-  kindHasArrow,
-  kindPublicDataDecl,
-  methodEnvGo,
-  methodSlotKey,
-  namesToSet,
-  publicDataDecl,
-  rangedOver,
-  removeAllS,
-  sameIfaceDecl,
-  tyTabKey,
-  useModuleId,
-}
+import types.tc_malformed_heads.{markMalformedHeads}
+import types.tc_authority_report.{namedArgDomains}
+import types.tc_types.{methodPredicateSlotsFor, GraphCtx, ModuleCtx, TcEnv}
 import types.tc_diag.{pushTypeErrorOncePerSite}
-import types.tc_scope.{importFormRows}
-import types.tc_unify.{
-  atomsEscape,
-  freshAuthBinderRanged,
-  freshAuthvar,
-  freshAuthvarRanged,
-  withWrittenDomain,
-  freshEffMap,
-  freshEffvar,
-  freshTvMap,
-  refusedTvMap,
-  freshVar,
-  namedArgDomains,
-  wantAuthority,
-  freshVars,
+import types.tc_unify_rows.{atomsEscape}
+import types.tc_slots.{
+  PredicateSlotArgs(..), MethodPredicateSlot(..), MethodPredicateTemplate(..),
+  MethodSchemeRow(..), PredicateSlot(..)
 }
-import types.invocation_basis.{setPolarityTable}
-import types.tc_decls_variance.{
-  declEnvPolarityChain,
-  declEnvPolarityEntriesFix,
-  paramOccurrences,
-  payloadAstTypes,
-  seedParamPolarityFixpointScoped,
-  variantPayload,
+import types.tc_param_kinds.{
+  appliedKinds, padAnns, declGradedScope, declKindEntriesIn, declKindsReadKnown,
+  declKindEntriesPublicIn, declKindsIn, declParamKinds, kindHasArrow
 }
+import types.tc_class_env.{
+  buildClassEnvGo, ceRowDoneKey, ceRowSupers, classEnvFinish
+}
+import types.tc_decl_envs.{
+  ClassEnv(..), AliasTable, OverlayHit(..), AliasDecl(..), BuiltinClass(..),
+  BuiltinClasses(..), DataEnv(..), DataTypeDecl(..), DeclEnvAcc(..),
+  DeclEnvs(..), DeclEnvSeedAcc(..), Kind(..), Polarity(..), PolarityTable,
+  SigVars(..), DeclEnvModule(..), RecordInfo(..)
+}
+import types.tc_method_env.{methodEnvGo, methodSlotKey}
 import types.tc_decls_types.{
   atomsOfWritten, authArgBindersIn, authorityBinderBound, authorityNamesWritten,
   binderDomainsIn, writtenBinderBounds, bindingForceFromAst, fromAstTypeE,
@@ -140,6 +62,32 @@ import types.tc_decls_types.{
   sigConstraintsOf, rowArgNamesIn, sigVarsWithAuths, typeHeadsOf,
   writtenBindingForce, reportMixedVariables, dedupByName
 }
+import types.tc_decls_alias.{signatureSpine, aliasExpansion, atomUnplaced}
+import types.tc_state.{emptyBuiltinClasses, envAt, envAtIfSome, mctxAtIfSome}
+import types.tc_mono.{
+  applyParams, authvarIdOf, collectAuthvarIds, collectRowEffvarIds,
+  collectTyIds, effvarIdOf, foldrFun, isUnboundTvar, monoTyvarId, schemeIds,
+  sourcesBeside, boundsOf, tconFrom, tyAppSpine, tyVarNames
+}
+import types.tc_scope.{importFormRows}
+import types.tc_impl_env.{buildImplEnvGo, implAccFinish, implScopesOf}
+import types.tc_unify_authority.{wantAuthority}
+import types.tc_drive.{DriveInputs(..)}
+import types.tc_env.{
+  ifaceTabKey, publicDataDecls, aliasRow, aliasTable, aliasTableWith,
+  tabNameLookup, tabNameIndex, tabNameIndexOnto, builtinIfaceRef,
+  declEnvDeclsOf, declEnvImportClosure, declEnvRowVisible, declEnvSiblingSees,
+  declEnvVisibleTo, declTopFnNames, definersIn, graphPubDefiners, dtopFor,
+  effTailNames, importLocFor, moduleReaches, kindPublicDataDecl, namesToSet,
+  publicDataDecl, rangedOver, removeAllS, sameIfaceDecl, tyTabKey, useModuleId
+}
+import types.tc_bindings.{ExportBinding(..), ModuleBindings(..)}
+import types.tc_vars.{
+  freshAuthBinderRanged, freshAuthvar, freshAuthvarRanged, withWrittenDomain,
+  freshEffMap, freshEffvar, freshTvMap, refusedTvMap, freshVar, freshVars
+}
+import support.diag_codes.{DiagCode(..)}
+import types.invocation_basis.{setPolarityTable}
 import types.effect_authority.{
   Authority(..), Authvar(..), authvarId, authvarBound, boundAuthvar,
   plainBinder, unboundAuthvar
@@ -524,7 +472,7 @@ isEffectKind (Some KindEffect) = True
 isEffectKind _ = False
 
 -- The population half, with the `DAttrib` unwrap and the arms of the kinds
--- (`tc_env.kindHeadOf`) save the one for a `DTypeAlias`.  That omission
+-- (`tc_param_kinds.kindHeadOf`) save the one for a `DTypeAlias`.  That omission
 -- is deliberate and matches the WRITER: `recordParamRowAtoms` is reached only
 -- through `registerVariants`, which `registerData` calls from its `DData` and
 -- `DNewtype` arms only (its alias arm writes `aliasTableRef` instead), so an
@@ -2617,6 +2565,23 @@ declEnvModulesFrom : GraphCtx ->
   List DeclEnvModule
 declEnvModulesFrom gctx k mods =
   withSiblingOrd gctx.config.value.tcSibling (declEnvRowsFrom gctx k mods)
+
+-- The only way to build a row, so that what it computes in advance agrees with
+-- `demDecls`, which holds every declaration of the module: `demPubDecls` is the public
+-- ones, and `demKindEntries` the kinds that a reader may see (`kindPublicDataDecl`), each
+-- worked out once for the run.  `declEnvRowVisible` picks which one a reader gets.
+-- They are the entries against no imported head: a reader that sees an imported
+-- head with a constructor parameter recomputes them (`declEnvRowKindEntries`).
+export
+declEnvModule : GraphCtx -> Int -> String -> List Decl -> DeclEnvModule
+declEnvModule gctx k mid decls = DeclEnvModule {
+  demOrd = k,
+  demId = mid,
+  demDecls = decls,
+  demPubDecls = publicDataDecls decls,
+  demKindEntries = declKindEntriesPublicIn gctx [] decls,
+  demSiblingOrd = None,
+}
 
 declEnvRowsFrom : GraphCtx ->
   Int ->

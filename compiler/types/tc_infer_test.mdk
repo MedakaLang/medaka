@@ -17,90 +17,60 @@
 -- flows into the parameter at its position, and a field read after an update has the type its
 -- record was built at. Not driven here: the occurrences of an ordinary method or dictionary
 -- (`EMethodAt`, `EDictAt`), which read method scheme rows only a drive builds; and the
--- effect a standalone's arrow performs at its call. `typecheck_test` drives whole checks and
+-- effect a standalone's arrow performs at its call. The `typecheck_*_test` files drive whole checks and
 -- `drive_independence_test` the match-warning flag.
 
-import support.diag_codes.{codeText}
-import support.util.{joinWith}
-import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
-  expectLessThan, expectTrue
+import types.tc_mark_sets.{MarkCtx(..), ModuleMarking(..)}
+import types.tc_effects.{beginEffectSummaryScope, freshEffectSummary}
+import types.tc_term_env.{extendVar}
+import types.tc_diag_text.{locKey}
+import types.tc_signatures.{preunifySigsEx}
+import types.tc_types.{ModuleCtx(..), TcEnv}
+import types.tc_grants.{clausesOf}
+import types.tc_infer.{
+  infer, inferBindingChecked, inferExpected, inferMemberClauses
 }
+import types.tc_recording.{captureScope, closeScope, openScope}
+import types.tc_decl_envs.{BuiltinClass(..)}
+import types.tc_mark.{markGroupClauses}
+import types.tc_state.{currentScopeStore, wAll}
+import types.tc_mono.{monoScheme, tconBuiltin, tconFrom}
+import types.tc_bodies.{DeclaredIndices(..), ScopedMember(..)}
+import types.tc_env.{builtinClassName}
+import types.tc_held.{CheckedArms(..)}
+import types.tc_vars.{freshVar}
+import types.tc_deferred.{settleFieldReads}
+import types.tc_test_support_test.{
+  at, boolM, codesOf, envWithData, fst3, intM, genKinds, kindLit, kindName,
+  nthInt, messagesOf, pvar, stamped, scoped, scopedWith, recordShapes, unitKind,
+  withFirstSig, envFor
+}
+import support.diag_codes.{codeText}
+import support.util.{joinWith, isEmptyL, isNonEmptyL, listLen}
+import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue}
 import frontend.ast.{
-  NameRef(..),
-  noBinderId,
-  Decl(..),
-  EvId(..),
-  Route(..),
-  Arm(..),
-  DoStmt(..),
-  Expr(..),
-  Guard(..),
-  Lit(..),
-  Loc(..),
-  Pat(..),
-  Ty,
-  TyConOrigin(..),
+  Decl(..), Arm(..), Expr(..), Guard(..), Lit(..), Loc(..), Pat(..), Ty,
+  TyConOrigin(..)
 }
 import frontend.desugar.{desugar}
 import frontend.parser.{parse}
 import list.{drop, unique, range, reverse, sort, zip}
-import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
-import types.repr.{IfaceRef(..), Mono(..), Scheme(..), ppMono}
-import types.tc_env.{builtinClassName, extendVar}
-import types.tc_infer.{
-  appArgLoc,
-  checkDeferredMatches,
-  checkFixedWidthLiterals,
-  checkMatchChecks,
-  checkWideLiterals,
-  declareRigidVars,
-  doChainIsDeferred,
-  infer,
-  inferBindingChecked,
-  inferExpected,
-  inferMemberClauses,
-  preunifySigsEx,
-  pushDiscardedValueError,
-  valueSpanLoc,
-}
-import types.tc_diag_text.{locKey}
+import types.publish.{TcDiag(..), tcCode, tcMsg}
+import types.repr.{Mono(..), ppMono}
 import types.effect_bindings.{BindingSummary(..), newBindingSummary}
 import types.effect_rows.{pureRow}
-import types.tc_effects.{beginEffectSummaryScope, freshEffectSummary}
-import types.tc_grants.{clausesOf}
-import types.tc_mark.{markGroupClauses}
-import types.tc_mono.{
-  monoScheme,
-  tconBuiltin,
-  tconFrom,
-  tconUnresolved,
-}
-import types.tc_unify.{
-  captureScope, freshVar, closeScope, openScope, settleFieldReads
-}
-import types.tc_test_support_test.{
-  at, boolM, codesOf, envWithData, fst3, intM, genKinds, kindLit, kindName,
-  nthInt, messagesOf, pvar, stamped, scoped, scopedWith, varM, recordShapes,
-  unitKind, withFirstSig, envFor
-}
 
 import types.evidence.{ScopeId(..)}
-import types.tc_types.{
-  BuiltinClass(..), MarkCtx(..), ModuleCtx(..), ModuleMarking(..),
-  DeclaredIndices(..), ScopedMember(..), TcEnv, CheckedArms(..)
-}
-import support.ordmap.{omEmpty, omInsert, omKeys, omLookup}
+import support.ordmap.{omEmpty, omInsert, omLookup}
 import map as IdMap
 import types.scopes.{ScopeOwner(..), freshScope}
-import types.tc_state.{currentScopeStore, wAll}
 
 import string.{contains}
-import support.util.{isEmptyL, isNonEmptyL, joinWith, listLen}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
 -- Data the programs below match on.
+export
 shapes : String
 shapes = """
 data T = Ta | Tb
@@ -164,28 +134,20 @@ withMain m src k = match mainOf m src
   None => expectEqual "a source defining main" src
 
 -- The codes of the match warnings [m] holds.
+export
 warningCodes : ModuleCtx -> List String
 warningCodes m =
   reverse (map (d => codeText (tcCode d)) m.mcCells.matchWarnings.value)
 
--- The messages of the match warnings [m] holds.
-warningMessages : ModuleCtx -> List String
-warningMessages m = reverse (map tcMsg m.mcCells.matchWarnings.value)
-
--- The helps of the match warnings [m] holds.
-warningHelps : ModuleCtx -> List (Option String)
-warningHelps m = reverse (map tcHelp m.mcCells.matchWarnings.value)
-
 -- The type `T` of `shapes`, and the arm `c` with an empty body.
+export
 tyT : Mono
 tyT = tconFrom (OriginModule "m") "T"
 
 -- The stamp resolve writes on a constructor of `shapes`, which module "m" declares.
+export
 shapesOrigin : TyConOrigin
 shapesOrigin = OriginModule "m"
-
-armOf : String -> Arm
-armOf c = Arm (PCon c shapesOrigin []) [] (ELit LUnit)
 
 -- ── variables and lambdas ─────────────────────────────────────────────────
 
@@ -418,216 +380,6 @@ main = x => match x
         map (d => ppMono (fst3 d)) m.mcCells.matchChecksDeferred.value,
       ))
 
-test "checkMatchChecks warns of a missing constructor and of an arm that covers nothing new" = expectAll
-  [
-    checksOf [armOf "Ta"] ["W-NONEXHAUSTIVE"],
-    checksOf [armOf "Ta", armOf "Tb"] [],
-    checksOf [armOf "Ta", armOf "Tb", armOf "Ta"] ["W-UNREACHABLE-ARM"],
-    checksOf
-      [armOf "Ta", armOf "Tb", Arm PWild [] (ELit LUnit)]
-      ["W-UNREACHABLE-ARM"],
-  ]
-
--- The codes of the warnings the checks over [arms] push for a scrutinee of type `T`.
-checksOf : List Arm -> List String -> Expectation
-checksOf arms codes =
-  let m = scopedWith shapes
-  let _ = envWithData m shapes
-  checkMatchChecks m tyT (MatchArms arms)
-  expectEqual codes (warningCodes m)
-
--- An arm of an or-pattern over the constructors [names].
-orArm : List String -> Arm
-orArm names =
-  Arm (POr (map (c => PCon c shapesOrigin []) names)) [] (ELit LUnit)
-
-test "an alternative is unreachable once an arm or an alternative before it has its constructor" = expectAll
-  [
-    checksOf [orArm ["Ta", "Tb"]] [],
-    checksOf [armOf "Ta", orArm ["Ta", "Tb"]] ["W-UNREACHABLE-ALT"],
-    checksOf [orArm ["Ta", "Ta"], armOf "Tb"] ["W-UNREACHABLE-ALT"],
-    checksOf [armOf "Ta", armOf "Tb", orArm ["Ta", "Tb"]] ["W-UNREACHABLE-ARM"],
-    warnsOver "a list" """
-      main = match [Ta]
-        [(Ta | Ta)] => 'a'
-        _ => 'b'
-      """ [
-      "W-UNREACHABLE-ALT",
-    ],
-  ]
-
--- [n] arms, each of an or-pattern over two of the 2[n] constructors of a type.
-orArmsAllocation : Int -> <IO> Float
-orArmsAllocation n =
-  let ctor i = "K\{i}"
-  let decls = "data T = \{joinWith " | " (map ctor [1..=2 * n])}\n"
-  let arms = map (i => orArm [ctor (2 * i - 1), ctor (2 * i)]) [1..=n]
-  let m = scopedWith decls
-  let _ = envWithData m decls
-  let before = allocBytes ()
-  checkMatchChecks m tyT (MatchArms arms)
-  let bytes = allocBytes () - before
-  if isEmpty (warningCodes m) then bytes else panic "an arm was refused"
-
-test "the arms of many or-patterns are checked in work linear in their count" =
-  let small = orArmsAllocation 50
-  let large = orArmsAllocation 200
-  expectAll [
-    expectGreaterThan 0.0 small,
-    expectLessThan (small * 7.0) large,
-  ]
-
-test "a wildcard arm is unreachable once every constructor heads an arm, and not before" = expectAll
-  [
-    checksOf [armOf "Ta", wildArm] [],
-    checksOf [wildArm, wildArm] ["W-UNREACHABLE-ARM"],
-    checksOf [armOf "Ta", wildArm, wildArm] ["W-UNREACHABLE-ARM"],
-    checksOf [armOf "Ta", armOf "Ta", wildArm] ["W-UNREACHABLE-ARM"],
-    warnsOver "Bool" """
-      main = match True
-        True => 'a'
-        _ => 'b'
-      """ [],
-    warnsOver "Int" """
-      main = match 1
-        1 => 'a'
-        2 => 'b'
-        _ => 'c'
-      """ [],
-    warnsOver "a pair" """
-      main = match (Ta, Tb)
-        (x, y) => 'a'
-        _ => 'c'
-      """ [
-      "W-UNREACHABLE-ARM",
-    ],
-    warnsOver
-      "a pair"
-      """
-      main = match (Ta, Tb)
-        (Ta, y) => 'a'
-        _ => 'c'
-      """
-      [],
-  ]
-
-wildArm : Arm
-wildArm = Arm PWild [] (ELit LUnit)
-
--- The codes of the warnings inferring `main` of [src] pushes; [what] names the scrutinee.
-warnsOver : String -> String -> List String -> Expectation
-warnsOver what src codes =
-  let m = scopedWith shapes
-  let env = envWithData m shapes
-  withMain m src (e =>
-    let _ = infer env e
-    expectEqual (what, codes) (what, warningCodes m))
-
-test "an arm with a guard does not cover its constructor" = expectAll [
-  checksOf
-    [
-      Arm (PCon "Ta" shapesOrigin []) [GBool (ELit (LBool True))] (ELit LUnit),
-      armOf "Tb",
-    ]
-    ["W-NONEXHAUSTIVE"],
-  checksOf
-    [
-      Arm (PCon "Ta" shapesOrigin []) [GBool (ELit (LBool True))] (ELit LUnit),
-      armOf "Ta",
-      armOf "Tb",
-    ]
-    [],
-]
-
-test "an or-pattern arm covers its alternatives, a guarded one covers none, and a covered alternative warns" = expectAll
-  [
-    checksOf
-      [
-        Arm
-          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
-          []
-          (ELit LUnit),
-      ]
-      [],
-    checksOf
-      [
-        Arm
-          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
-          [GBool (ELit (LBool True))]
-          (ELit LUnit),
-      ]
-      ["W-NONEXHAUSTIVE"],
-    checksOf
-      [
-        Arm
-          (POr [PCon "Ta" shapesOrigin [], PCon "Ta" shapesOrigin []])
-          []
-          (ELit LUnit),
-        armOf "Tb",
-      ]
-      ["W-UNREACHABLE-ALT"],
-    checksOf
-      [
-        armOf "Ta",
-        Arm
-          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
-          []
-          (ELit LUnit),
-      ]
-      ["W-UNREACHABLE-ALT"],
-    checksOf
-      [
-        armOf "Ta",
-        armOf "Tb",
-        Arm
-          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
-          []
-          (ELit LUnit),
-      ]
-      ["W-UNREACHABLE-ARM"],
-  ]
-
-test "a guarded or-pattern arm re-tries later alternatives, so overlapping alternatives do not warn" = expectAll
-  [
-    checksOf
-      [
-        Arm
-          (POr [PCon "Ta" shapesOrigin [], PCon "Ta" shapesOrigin []])
-          [GBool (ELit (LBool True))]
-          (ELit LUnit),
-        armOf "Ta",
-        armOf "Tb",
-      ]
-      [],
-    checksOf
-      [
-        armOf "Ta",
-        Arm
-          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
-          [GBool (ELit (LBool True))]
-          (ELit LUnit),
-        armOf "Tb",
-      ]
-      ["W-UNREACHABLE-ALT"],
-  ]
-
-test "a refutable binding pattern warns in the words of a binding, not of a match" =
-  let m = scopedWith shapes
-  let _ = envWithData m shapes
-  checkMatchChecks m tyT (binder "Ta")
-  expectAll [
-    expectEqual ["W-NONEXHAUSTIVE"] (warningCodes m),
-    expectEqual
-      ["Warning: refutable binding pattern on `T`: missing `Tb`"]
-      (warningMessages m),
-    expectEqual
-      [
-        Some
-          "handle `Tb` with a `match` or an `if let` instead of binding the pattern directly",
-      ]
-      (warningHelps m),
-  ]
-
 -- ── lists, tuples, ranges, annotations and blocks ─────────────────────────
 
 test "the elements of a list literal join to one element type" = expectAll [
@@ -680,68 +432,6 @@ main =
   "Bool"
   [
     "this statement's value (`Char`) is discarded; only a `Unit` expression may stand alone as a statement",
-  ]
-
--- The help of each diagnostic a discarded value of type [t] pushes, in order.
-discardHelps : Mono -> List (Option String)
-discardHelps t =
-  let m = scoped ()
-  pushDiscardedValueError m t (EVar "x")
-  map tcHelp (reverse (wAll m.mcCells.typeErrors))
-
--- The text of the machine fix each diagnostic a located discarded value of type
--- [t] pushes, in order.
-discardFixes : Mono -> List (Option String)
-discardFixes t =
-  let m = scoped ()
-  pushDiscardedValueError m t (ELoc (Loc "f.mdk" 3 2 3 3) (EVar "x"))
-  map
-    ((TcDiag _ _ _ _ _ fix _) => map snd fix)
-    (reverse (wAll m.mcCells.typeErrors))
-
-stdlibExpectation : Mono
-stdlibExpectation = tconFrom (OriginModule "test") "Expectation"
-
-test "a discarded Result, Option or test Expectation offers no `let _ =` fix" =
-  let result =
-    TApp
-      (TApp (tconUnresolved "Result") (tconBuiltin "String"))
-      (tconBuiltin "Unit")
-  expectAll [
-    expectEqual [None] (discardFixes result),
-    expectEqual
-      [None]
-      (discardFixes (TApp (tconUnresolved "Option") (tconBuiltin "Int"))),
-    expectEqual [None] (discardFixes stdlibExpectation),
-    expectEqual [Some "let _ = "] (discardFixes (tconBuiltin "Int")),
-    expectEqual
-      [Some "let _ = "]
-      (discardFixes (tconFrom (OriginModule "m") "Expectation")),
-  ]
-
-test "a discarded Result, Option or Int names the fix its type calls for" = expectAll
-  [
-    expectEqual
-      [
-        Some
-          "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`",
-      ]
-      (discardHelps stdlibExpectation),
-    expectEqual
-      [
-        Some
-          "propagate the error, or name the discard with `bestEffort \"<reason>\"`",
-      ]
-      (discardHelps
-        (TApp
-          (TApp (tconUnresolved "Result") (tconBuiltin "String"))
-          (tconBuiltin "Unit"))),
-    expectEqual
-      [Some "handle the `None` case, rather than discarding the value"]
-      (discardHelps (TApp (tconUnresolved "Option") (tconBuiltin "Int"))),
-    expectEqual
-      [Some "bind it with `let _ = ...` if dropping the value is intentional"]
-      (discardHelps (tconBuiltin "Int")),
   ]
 
 test "a record-free block of lets and a final expression has the final expression's type" =
@@ -1040,129 +730,16 @@ test "an operator records one obligation on its operand when its own class is th
         ("main = x => x ++ x", BSemigroup),
       ])
 
--- ── wide literals ─────────────────────────────────────────────────────────
-
--- Whether a wide literal is written with a minus sign in front.
-data Sign = Positive | Negated deriving (Eq)
-
--- The messages checkWideLiterals pushes for one literal of type [t] with halves [hi] and [lo].
-wideMessages : Mono -> String -> Int -> Int -> Sign -> List String
-wideMessages t lx hi lo sign =
-  let m = scoped ()
-  checkWideLiterals m [(t, lx, hi, lo, sign == Negated, None)]
-  messagesOf m
-
-test "a literal of 2^62 does not fit Int and says so" =
-  expectEqual
-    ["integer literal too large for Int (max 4611686018427387903)"]
-    (wideMessages intM "4611686018427387904" 1073741824 0 Positive)
-
-test "a literal of 2^63 fits U64, and I64 only when negated" =
-  expectEqual
-    [
-      [],
-      [
-        "integer literal -9223372036854775808 does not fit U64 (0..18446744073709551615)",
-      ],
-      [
-        "integer literal 9223372036854775808 does not fit I64 (-9223372036854775808..9223372036854775807)",
-      ],
-      [],
-    ]
-    [
-      wideMessages
-        (tconBuiltin "U64")
-        "9223372036854775808"
-        2147483648
-        0
-        Positive,
-      wideMessages
-        (tconBuiltin "U64")
-        "9223372036854775808"
-        2147483648
-        0
-        Negated,
-      wideMessages
-        (tconBuiltin "I64")
-        "9223372036854775808"
-        2147483648
-        0
-        Positive,
-      wideMessages
-        (tconBuiltin "I64")
-        "9223372036854775808"
-        2147483648
-        0
-        Negated,
-    ]
-
-test "a wide literal at any other type or an undetermined one is rejected" =
-  expectEqual
-    [
-      ["integer literal 9223372036854775808 does not fit Float"],
-      [
-        "integer literal 9223372036854775808 fits only `U64` or `I64`, and its type here is undetermined",
-      ],
-    ]
-    [
-      wideMessages
-        (tconBuiltin "Float")
-        "9223372036854775808"
-        2147483648
-        0
-        Positive,
-      wideMessages (varM 7) "9223372036854775808" 2147483648 0 Positive,
-    ]
-
-test "an expression holding a wide literal parks it for the range check" =
-  let m = scopedWith shapes
-  let env = envWithData m shapes
-  withMain m "main = 9223372036854775808" (e =>
-    let t = infer env e
-    expectEqual
-      ("a", ["9223372036854775808"])
-      (
-        ppMono t,
-        map (w => lexemeOf w) m.mcCells.wideLitRanges.value,
-      ))
-
--- The lexeme of a parked wide literal.
-lexemeOf : (Mono, String, Int, Int, Bool, Option Loc) -> String
-lexemeOf (_, lx, _, _, _, _) = lx
-
 -- ── spans ─────────────────────────────────────────────────────────────────
 
+export
 arg : Loc
 arg = Loc "t.mdk" 2 3 2 9
 
 -- The span [actual] reads as [expected], by its rendered key (a `Loc` has no `Eq`).
+export
 spanIs : Option Loc -> Option Loc -> Expectation
 spanIs expected actual = expectEqual (locKey expected) (locKey actual)
-
-test "appArgLoc reads the span of the outermost argument through a located head" = expectAll
-  [
-    spanIs (Some arg) (appArgLoc (EApp (EVar "f") (ELoc arg (EVar "x")))),
-    spanIs
-      (Some arg)
-      (appArgLoc (ELoc at (EApp (EVar "f") (ELoc arg (EVar "x"))))),
-    spanIs
-      (Some arg)
-      (appArgLoc
-        (EApp (EApp (EVar "f") (ELoc at (EVar "y"))) (ELoc arg (EVar "x")))),
-    spanIs None (appArgLoc (EVar "f")),
-  ]
-
-test "valueSpanLoc reads the span of the value a binding body ends in" = expectAll
-  [
-    spanIs (Some arg) (valueSpanLoc (ELoc arg (EVar "x"))),
-    spanIs
-      (Some arg)
-      (valueSpanLoc
-        (ELet at False (pvar "a") (EVar "b") (ELoc arg (EVar "x")))),
-    spanIs
-      (Some arg)
-      (valueSpanLoc (EBlock [DoExpr (EVar "y"), DoExpr (ELoc arg (EVar "x"))])),
-  ]
 
 -- ── scopes and rigid variables ────────────────────────────────────────────
 
@@ -1180,16 +757,6 @@ test "closeScope returns to the scope that was open before" =
   let during = captureScope m ()
   closeScope m ()
   expectEqual (inner, outer) (during, captureScope m ())
-
-test "declareRigidVars records each key once and keeps the earlier ones" =
-  let m = scoped ()
-  declareRigidVars m []
-  let none = omKeys m.mcCells.declaredSigVarIds.value
-  declareRigidVars m ["a", "b"]
-  declareRigidVars m ["b", "c"]
-  expectEqual
-    ([], ["a", "b", "c"])
-    (none, sort (omKeys m.mcCells.declaredSigVarIds.value))
 
 -- ── the clauses of a binding ──────────────────────────────────────────────
 
@@ -1414,81 +981,11 @@ test "the elements of an array literal and the bounds of a range are checked" = 
 -- ── what the wide-literal check says ──────────────────────────────────────
 
 -- The help of a diagnostic.
+export
 tcHelp : TcDiag -> Option String
 tcHelp (TcDiag _ _ _ _ h _ _) = h
 
--- The diagnostics checkWideLiterals pushes for one literal, as (message, help).
-wideDiags : Mono -> String -> Int -> Int -> Sign -> List (String, Option String)
-wideDiags t lx hi lo sign =
-  let m = scoped ()
-  checkWideLiterals m [(t, lx, hi, lo, sign == Negated, None)]
-  map (d => (tcMsg d, tcHelp d)) (reverse (wAll m.mcCells.typeErrors))
-
-test "a literal just above 2^62 and one just above the I64 negative bound are named with their type" =
-  expectEqual
-    [
-      [
-        (
-          "integer literal 4611686018427387905 does not fit Int",
-          Some "only a `U64` or an `I64` holds a literal above 2^62",
-        ),
-      ],
-      [
-        (
-          "integer literal -9223372036854775809 does not fit I64 (-9223372036854775808..9223372036854775807)",
-          None,
-        ),
-      ],
-    ]
-    [
-      wideDiags intM "4611686018427387905" 1073741824 1 Positive,
-      wideDiags (tconBuiltin "I64") "9223372036854775809" 2147483648 1 Negated,
-    ]
-
-test "a parenthesised negated 2^62 at Int names the adjacent-sign form to write" =
-  expectEqual
-    [
-      [
-        (
-          "integer literal `-(4611686018427387904)` is not accepted at `Int`; write `-4611686018427387904` instead",
-          None,
-        ),
-      ],
-    ]
-    [wideDiags intM "4611686018427387904" 1073741824 0 Negated]
-
-test "a wide literal at an undetermined type is told how to annotate it" =
-  expectEqual
-    [
-      (
-        "integer literal 9223372036854775808 fits only `U64` or `I64`, and its type here is undetermined",
-        Some
-          "only a `U64` or an `I64` holds a literal above 2^62; annotate it as `(9223372036854775808 : U64)`",
-      ),
-    ]
-    (wideDiags (varM 7) "9223372036854775808" 2147483648 0 Positive)
-
 -- ── binders that share a location ─────────────────────────────────────────
-
--- A module record whose current location is [loc].
-atLoc : ModuleCtx -> Loc -> ModuleCtx
-atLoc m loc = { m | mcLoc = Some loc }
-
-binder : String -> CheckedArms
-binder c = BinderPat (PCon c shapesOrigin [])
-
-test "refutable binders at one location warn once, and at two locations warn twice" =
-  let one = scopedWith shapes
-  let _ = envWithData one shapes
-  checkMatchChecks (atLoc one at) tyT (binder "Ta")
-  checkMatchChecks (atLoc one at) tyT (binder "Tb")
-  let two = scopedWith shapes
-  let _ = envWithData two shapes
-  checkMatchChecks (atLoc two at) tyT (binder "Ta")
-  checkMatchChecks (atLoc two arg) tyT (binder "Tb")
-  expectEqual
-    (["W-NONEXHAUSTIVE"], ["W-NONEXHAUSTIVE", "W-NONEXHAUSTIVE"])
-    (warningCodes one, warningCodes two)
 
 -- ── pre-unification of several members ────────────────────────────────────
 
@@ -1579,6 +1076,7 @@ shadowedUse (ChainCase binders uses) =
     uses
 
 -- The type of `main` in [src], rendered, or `None` when the source has no `main`.
+export
 typeOfMain : ModuleCtx -> TcEnv -> String -> Option String
 typeOfMain m env src = map (e => ppMono (infer env e)) (mainOf m src)
 
@@ -2370,135 +1868,6 @@ test "a read of a field the update leaves alone is its record's, one it assigns 
       map (e => ppMono (infer env e)) (mainOf m (updateSource untouched)),
     )
 
--- ── literals at a fixed-width type, and the matches deferred to a module's end ──
-
--- The codes and messages `checkFixedWidthLiterals` pushes for the literals [lits].
-fixedWidthReport : List (Mono, Int, Option Loc) -> (List String, List String)
-fixedWidthReport lits =
-  let m = scoped ()
-  checkFixedWidthLiterals m lits
-  (codesOf m, messagesOf m)
-
-test "a literal outside the range of its fixed-width type is an overflow naming the type and the range" = expectEach
-  [
-    (
-      "above U8",
-      expectEqual
-        (["L-INT-OVERFLOW"], ["integer literal 256 does not fit U8 (0..255)"])
-        (fixedWidthReport [(tconBuiltin "U8", 256, None)]),
-    ),
-    (
-      "below U8",
-      expectEqual
-        (["L-INT-OVERFLOW"], ["integer literal -1 does not fit U8 (0..255)"])
-        (fixedWidthReport [(tconBuiltin "U8", 0 - 1, None)]),
-    ),
-    (
-      "below I32",
-      expectEqual
-        (
-          ["L-INT-OVERFLOW"],
-          [
-            "integer literal -2147483649 does not fit I32 (-2147483648..2147483647)",
-          ],
-        )
-        (fixedWidthReport [(tconBuiltin "I32", 0 - 2147483649, None)]),
-    ),
-  ]
-
-test "a literal at the edge of its fixed-width range, or at a type with no fixed width, raises nothing" = expectEach
-  [
-    (
-      "U8 top",
-      expectEqual ([], []) (fixedWidthReport [(tconBuiltin "U8", 255, None)]),
-    ),
-    (
-      "U8 bottom",
-      expectEqual ([], []) (fixedWidthReport [(tconBuiltin "U8", 0, None)]),
-    ),
-    (
-      "I32 bottom",
-      expectEqual
-        ([], [])
-        (fixedWidthReport [(tconBuiltin "I32", 0 - 2147483648, None)]),
-    ),
-    ("Int", expectEqual ([], []) (fixedWidthReport [(intM, 1000000, None)])),
-  ]
-
-test "a negative literal at U64 is an overflow" =
-  expectEqual
-    (
-      ["L-INT-OVERFLOW"],
-      ["integer literal -1 does not fit U64 (0..18446744073709551615)"],
-    )
-    (fixedWidthReport [(tconBuiltin "U64", 0 - 1, None)])
-
-test "each out-of-range literal is its own error, in source order, and one in range among them is skipped" =
-  expectEqual
-    [
-      "integer literal 300 does not fit U8 (0..255)",
-      "integer literal 301 does not fit U8 (0..255)",
-    ]
-    (snd
-      (fixedWidthReport [
-        (tconBuiltin "U8", 300, None),
-        (tconBuiltin "U8", 7, None),
-        (tconBuiltin "U8", 301, None),
-      ]))
-
-test "an overflow is reported at the literal's own location" =
-  let m = scoped ()
-  let loc = Some (Loc "lit.mdk" 4 2 4 5)
-  checkFixedWidthLiterals m [(tconBuiltin "U8", 300, loc)]
-  expectEqual
-    ["lit.mdk:4:2"]
-    (map (d => locKey (tcLoc d)) (reverse (wAll m.mcCells.typeErrors)))
-
--- The warning codes pushed by `checkDeferredMatches` over [entries], each a scrutinee type
--- and arms at no location.
-deferredCodes : List (Mono, List Arm) -> List String
-deferredCodes entries =
-  let m = scopedWith shapes
-  let _ = envWithData m shapes
-  checkDeferredMatches m (map (e => (fst e, MatchArms (snd e), None)) entries)
-  warningCodes m
-
-test "a deferred match is checked as an immediate one is" = expectEach [
-  (
-    "missing",
-    expectEqual ["W-NONEXHAUSTIVE"] (deferredCodes [(tyT, [armOf "Ta"])]),
-  ),
-  (
-    "complete",
-    expectEqual [] (deferredCodes [(tyT, [armOf "Ta", armOf "Tb"])]),
-  ),
-  (
-    "unreachable",
-    expectEqual
-      ["W-UNREACHABLE-ARM"]
-      (deferredCodes [(tyT, [armOf "Ta", armOf "Tb", armOf "Ta"])]),
-  ),
-]
-
-test "every deferred match is checked, in the order they were deferred" =
-  expectEqual
-    ["W-NONEXHAUSTIVE", "W-UNREACHABLE-ARM"]
-    (deferredCodes [
-      (tyT, [armOf "Ta"]),
-      (tyT, [armOf "Ta", armOf "Tb", armOf "Ta"]),
-    ])
-
-test "no deferred match raises no warning" = expectEqual [] (deferredCodes [])
-
-test "a deferred match warns at the span it was deferred from" =
-  let m = scopedWith shapes
-  let _ = envWithData m shapes
-  let loc = Some (Loc "m.mdk" 9 3 9 12)
-  checkDeferredMatches m [(tyT, MatchArms [armOf "Ta"], loc)]
-  expectEqual
-    ["m.mdk:9:3"]
-    (map (d => locKey (tcLoc d)) m.mcCells.matchWarnings.value)
-
 test "a byte literal is a U8, not an Int or a Char" = expectAll [
   checks "main = b'a'" "U8" [],
   says "main = if True then b'a' else 'b'" "U8" ["type mismatch: U8 vs Char"],
@@ -2518,29 +1887,6 @@ main = match 'c'
     "T-TYPE-MISMATCH",
   ],
 ]
-
--- ── which herald a lowered do-chain carries ──
-
--- The head of a lowered chain: the herald's callee inside `EDoOrigin`, applied to a statement.
-loweredChain : Expr -> Expr
-loweredChain callee = EApp (EDoOrigin (Loc "m.mdk" 1 1 1 1) callee) (ELit LUnit)
-
-test "a chain is deferred exactly when its callee is deferThen, unmarked or marked" =
-  let ev = EvId "m" 0
-  expectEqual
-    [True, True, True, True, False, False, False]
-    [
-      doChainIsDeferred (loweredChain (EVar "deferThen")),
-      doChainIsDeferred (loweredChain (ERef "deferThen" (Local noBinderId))),
-      doChainIsDeferred
-        (loweredChain (EMethodAt "deferThen" (Local noBinderId) ev)),
-      doChainIsDeferred
-        (loweredChain (EDictAt "deferThen" (Local noBinderId) ev)),
-      doChainIsDeferred (loweredChain (EVar "andThen")),
-      doChainIsDeferred
-        (loweredChain (EMethodAt "andThen" (Local noBinderId) ev)),
-      doChainIsDeferred (loweredChain (EDictAt "andThen" (Local noBinderId) ev)),
-    ]
 
 -- ── a lambda where no function is expected ────────────────────────────────
 

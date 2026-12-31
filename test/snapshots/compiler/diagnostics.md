@@ -2,6 +2,9 @@
 source_lines=2352
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_drive.{
+  Driven(..), DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
+}
 import list.{lookup, zipWith}
 import driver.stdlib_exports.{hintResErrors, noStdlibExports, hintResErrorPairs}
 import driver.stage_diags.{
@@ -67,9 +70,6 @@ import types.typecheck.{
   TcDiag(..), chainFullKey, checkModulesChainReportFor,
   checkModulesEntryFullReportK, checkModulesPartialK, driveInputsFor,
   dropModSchemes, entrySplit, ModDiags, tcMsg
-}
-import types.tc_types.{
-  Driven(..), DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
 }
 import types.target_profile.{TargetProfile, selectedProfile}
 import types.chain_key.{interfaceRows, moduleRows}
@@ -2356,6 +2356,7 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true) (mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "StepKeys" true) (mem "emptyDriveOutputs" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrors" false) (mem "noStdlibExports" false) (mem "hintResErrorPairs" false))))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "diagOfResError" false) (mem "diagOfTypeError" false) (mem "diagOfTypeWarning" false) (mem "deriveErrToDiag" false) (mem "guardWarnToDiag" false) (mem "preludeShadowWarnToDiag" false) (mem "overrideDiag" false) (mem "carriedSeverity" false) (mem "carriedFix" false) (mem "diagOfCarried" false))))
@@ -2385,7 +2386,6 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
 (DUse false (UseGroup ("types" "type_spelling") ((mem "scopeOfFile" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true) (mem "PubScheme" true) (mem "pubSchemes" false) (mem "TcReport" true) (mem "PartialAnalysis" true) (mem "partialAnalysis" false) (mem "noEntryTables" false) (mem "publishedEntrySchemes" false) (mem "pubSchemeIn" false) (mem "schemeLines" false) (mem "modSchemes" false) (mem "moduleSchemes" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "chainFullKey" false) (mem "checkModulesChainReportFor" false) (mem "checkModulesEntryFullReportK" false) (mem "checkModulesPartialK" false) (mem "driveInputsFor" false) (mem "dropModSchemes" false) (mem "entrySplit" false) (mem "ModDiags" false) (mem "tcMsg" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "StepKeys" true) (mem "emptyDriveOutputs" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "interfaceRows" false) (mem "moduleRows" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false) (mem "moduleSourceKey" false))))
@@ -2728,6 +2728,7 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
 (DFunDef false "preludeDriveInputs" ((PVar "profile") (PVar "rsrc") (PVar "csrc") (PVar "flatEntry") (PVar "owned") (PVar "sibling")) (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EVar "profile")) (EVar "flatEntry")) (EVar "owned")) ((fa "diPreludeKey" (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc")))) (fa "diSibling" (EVar "sibling")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true) (mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "StepKeys" true) (mem "emptyDriveOutputs" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrors" false) (mem "noStdlibExports" false) (mem "hintResErrorPairs" false))))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "diagOfResError" false) (mem "diagOfTypeError" false) (mem "diagOfTypeWarning" false) (mem "deriveErrToDiag" false) (mem "guardWarnToDiag" false) (mem "preludeShadowWarnToDiag" false) (mem "overrideDiag" false) (mem "carriedSeverity" false) (mem "carriedFix" false) (mem "diagOfCarried" false))))
@@ -2757,7 +2758,6 @@ preludeDriveInputs profile rsrc csrc flatEntry owned sibling = { driveInputsFor 
 (DUse false (UseGroup ("types" "type_spelling") ((mem "scopeOfFile" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true) (mem "PubScheme" true) (mem "pubSchemes" false) (mem "TcReport" true) (mem "PartialAnalysis" true) (mem "partialAnalysis" false) (mem "noEntryTables" false) (mem "publishedEntrySchemes" false) (mem "pubSchemeIn" false) (mem "schemeLines" false) (mem "modSchemes" false) (mem "moduleSchemes" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true) (mem "chainFullKey" false) (mem "checkModulesChainReportFor" false) (mem "checkModulesEntryFullReportK" false) (mem "checkModulesPartialK" false) (mem "driveInputsFor" false) (mem "dropModSchemes" false) (mem "entrySplit" false) (mem "ModDiags" false) (mem "tcMsg" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true) (mem "DriveInputs" true) (mem "DriveOutputs" true) (mem "StepKeys" true) (mem "emptyDriveOutputs" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "interfaceRows" false) (mem "moduleRows" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false) (mem "moduleSourceKey" false))))

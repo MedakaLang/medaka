@@ -1,0 +1,559 @@
+{- | Verdict rows of `diff_compiler_dict_semantics_test.mdk`: superinterfaces and
+   `requires` chains (`docs/spec/DICT-SEMANTICS.md` §2, §3, §6.1.4). What a dictionary
+   carries, what a declaration owes its superinterface, and where a chain of
+   prerequisites must stop. -}
+
+import dict_rows_test_support.{CodeAssert(..), Expect(..), Row(..)}
+
+export
+superRows : List Row
+superRows = [
+  Row {
+    entry = "s3-w1-cyclic-superinterface-rejected.mdk",
+    label =
+      "§3 W1 the superclass relation must be acyclic (else `super`-search loops) -- statically rejected, not hung",
+    expect = Rejects [Present "T-CYCLIC-SUPERINTERFACE"],
+  },
+  Row {
+    entry = "s4-requires-depth-exceeded-rejected.mdk",
+    label =
+      "§3 W2 at a generalizing binder: `requires`-nesting 33 deep shrinks one `Wrap` per step, so no step spends fuel and `deep : Tag a => a -> String` is inferred. Hand-derived: one `w` per `Wrap`, then `int`. The file name is older than the answer",
+    expect = Prints "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwint\n",
+  },
+  Row {
+    entry = "s4-requires-depth-at-limit-control.mdk",
+    label =
+      "§3 W2 control for s4-requires-depth-exceeded-rejected: one `Wrap` fewer, depth 32",
+    expect = Prints "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwint\n",
+  },
+  Row {
+    entry = "s6-1-4-supers-per-construction-goal.mdk",
+    label =
+      "§6.1 choice-point 4 / §6 C2 / §3 `super` (#1127): a use site is resolved by its predicate, not by the constraint variable's id, so a dictionary reached by superclass projection is the specific one on the native build too: 77/77, hand-derived in the fixture's header. s6-1-4-direct-constraint-control reaches the same dictionary by `assum`, and the two must agree",
+    expect = Prints "77\n77\n",
+  },
+  Row {
+    entry = "s6-1-4-direct-constraint-control.mdk",
+    label =
+      "control for s6-1-4-supers-per-construction-goal (#1127): the same instances, goal and call shape with `D a` declared directly, so `dm` is reached by §3 `assum` instead of `super`. 77/77 here with a wrong sibling places the fault in superclass projection, not in min⊑ selection",
+    expect = Prints "77\n77\n",
+  },
+  Row {
+    entry = "b1-p4-super-slot-unique-heads/main.mdk",
+    label =
+      "§3 super slots, unique heads: `both` declares one predicate and `expandSupersPairs` appends a `Base` super slot, so the definition takes two dictionaries for a one-argument function. With one impl per interface both slots carry the bare head tag, and the same dictionary constant is passed twice. The bodies differ, so a super slot that resolves to the sub's row prints 202",
+    expect = Prints "201\n",
+  },
+  Row {
+    entry = "b1-p4-super-slot-colliding-heads/main.mdk",
+    label =
+      "§3 super slots, colliding heads: two impls of `Base` at head `Box` make the appended super slot carry a different word, and section 3 pins that the site passes two distinct dictionary constants where the sibling passes one twice. 201 is also what a wrongly routed super slot can print (203 is the `Box String` row), so the symbols are the assertion and the value a floor",
+    expect = Prints "201\n",
+  },
+  Row {
+    entry = "b1-p4-super-slot-no-base-impl-rejected/main.mdk",
+    label =
+      "reject half of the two super-slot rows: without `impl Base T` the superinterface obligation is refused. It reds if the appended super slot vanishes, which the two accepting rows cannot see",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "inner-hole-below-slot-rejected/main.mdk",
+    label =
+      "§3 evidence completeness below a dictionary's children: `both (W T)` passes `Deriv (W T)`, whose `requires Deriv T` carries the super `Base T` that no impl covers, so the slot's route holds RNone two levels below its top. The judgment reads that depth from the summary the solver notes while it builds the route, so this row reds if a producer stops noting. Hand-derived: rejected on every verb, T-MISSING-SUPER-IMPL at `impl Deriv T` and T-UNROUTED-DISPATCH at the call",
+    expect =
+      Rejects [Present "T-MISSING-SUPER-IMPL", Present "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "s3-super-projected-not-reselected.mdk",
+    label =
+      "§3 `super` (#2095): the shape of `s6-1-4-supers-per-construction-goal.mdk` under other names. `Boxed`'s `requires Sz a` super slot at `useSz`'s construction goal and the top-level `sizeOf` goal on the next line both reach the min-⊑ winner among three overlapping `Sz` instances (`Sz (Box Int)`): an instance's super is solved at its construction goal, by the same judgment, so 77/77",
+    expect = Prints "77\n77\n",
+  },
+  Row {
+    entry = "s2-super-declared-single-level.mdk",
+    label =
+      "§2 one declared predicate `Hi a` whose super `Sz a` is needed in the body (#679, #993). This row pins the value; diff_compiler_dict_semantics_ir_test.mdk pins the arity of `useHi`",
+    expect = Prints "11\n",
+  },
+  Row {
+    entry = "s2-super-chain3.mdk",
+    label =
+      "§2 a three-level super chain (Top requires Mid requires Base) reached through one declared `Top a =>` dictionary (#679, #993). This row pins the value; diff_compiler_dict_semantics_ir_test.mdk pins the arity of `useTop`",
+    expect = Prints "321\n",
+  },
+  Row {
+    entry = "s2-requires-super-projected.mdk",
+    label =
+      "§2 an impl with `requires Hi a` whose own body needs Hi's super `Sz a`, exercised through a dictionary constructed with its requires (#679, #993). This row pins the value; diff_compiler_dict_semantics_ir_test.mdk pins the arity of the impl function",
+    expect = Prints "111\n",
+  },
+  Row {
+    entry = "s2-local-super-projected.mdk",
+    label =
+      "#679/#993 BEFORE-PICTURE: a dict-abstracted local closure projecting a super at two different instance types, plus a polymorphic-recursive group member forwarding a super through recursion. Both values are conformant today under the representation #993 replaces",
+    expect = Prints "11|1011|3\n",
+  },
+  Row {
+    entry = "s2-default-super-requires.mdk",
+    label =
+      "#679/#993: a default method body calling a super method on the receiver, inherited by an instance carrying `requires`. The super is projected out of the receiver dictionary the caller built; `s2-default-super-call-receiver` is the adjacent case where a more-specific super impl exists and must be the one reached",
+    expect = Prints "[b:cat]|[b:box(cat)]\n",
+  },
+  Row {
+    entry = "s2-default-super-call-receiver.mdk",
+    label =
+      "§2 an inherited default's super call on its receiver, with a more specific super impl at the receiver's type (#3509, #993). The caller builds `Fmt (Box Int)` with its `Named` super solved at that goal; the default receives that dictionary as a parameter and projects the specific `Named (Box Int)` out of it, never a super fixed per instance",
+    expect = Prints "[b:spec]|[b:gen(cat)]\n",
+  },
+  Row {
+    entry = "s2-default-super-call-receiver-xmod/main.mdk",
+    label =
+      "#3509 cross-module twin of the row above: interface and default in `fmtlib`, instances in the entry module. Same answer -- where the interface is declared does not decide how a default reaches its receiver's supers",
+    expect = Prints "[b:spec]|[b:gen(cat)]\n",
+  },
+  Row {
+    entry = "s2-default-super-head-collision/main.mdk",
+    label =
+      "§2 an inherited default's super call on its receiver while the interface's head collides with a same-spelled interface at the same type, so the receiver dictionary's word is its canonical key. The super is projected out of that dictionary and dispatches by its own instance's word",
+    expect = Prints "sq4|9\n",
+  },
+  Row {
+    entry = "s2-default-ord-requires-two-types.mdk",
+    label =
+      "every `Ord` default inherited by one `requires`-carrying instance used at two element types in one module: each shared default body reads `compare` and the element dictionary through its receiver",
+    expect = Prints "True|True|True|False|2,9|x,z|False\n",
+  },
+  Row {
+    entry = "s2-default-foldable-eta-short.mdk",
+    label =
+      "`Foldable`'s eta-short `foldMap` default (plus `length`/`isEmpty`) inherited by a same-module instance and reached through the receiver at two monoids",
+    expect = Prints "123|[4, 4, 5, 5]|3|True\n",
+  },
+  Row {
+    entry = "s2-default-requires-structured-head.mdk",
+    label =
+      "#3538: an inherited default dispatching on a structure over the interface parameter (`shL : List a -> ...`), at a `requires`-bearing instance, one- and two-parameter. The call's element dictionaries are the instance's `requires` at the interface parameter (`Sh Int` for `Sh (List Int)`), not at the argument; the last cell is a supplied method passing a sibling method as a value, whose lifted closure builds its dictionary from the enclosing one",
+    expect =
+      Prints
+        "[\"Ls1\", \"Ls2s3\"]|[\"Mc1\", \"Mc2c3\"]|[\"s1\", \"s2\"]|LLs1Ls2s3|BLs1\n",
+  },
+  Row {
+    entry = "method-given-through-super.mdk",
+    label =
+      "§3 a method body's own `=>` context is given with its superinterfaces: `w : Get2 (Box (List Int)) b => x -> b -> b` gives the body's `Get (Box (List Int)) b` through `Get2`'s `requires`, as the top-level `wt` with the same context does. Hand-derived: [1]",
+    expect = Prints "[1]\n",
+  },
+  Row {
+    entry = "requires-shrinking-given-past-fuel.mdk",
+    label =
+      "§3 W2 (#3802): `g : Tag a => a -> Int` poses `Tag (W^40 a)`, which shrinks to the declared given `Tag a` in 40 free steps. Hand-derived: 1 + 40 = 41",
+    expect = Prints "41\n",
+  },
+  Row {
+    entry = "requires-cycle-self-naming-rejected.mdk",
+    label =
+      "§3 W2 (#1575): `impl C (Box a) requires C (Box a)` leads the goal `C (Box a)` back to itself, a cycle: located T-REQUIRES-CYCLE on every verb. `build`'s own message is pinned in section 5",
+    expect = Rejects [Present "T-REQUIRES-CYCLE"],
+  },
+  Row {
+    entry = "requires-cycle-impl-body-rejected.mdk",
+    label =
+      "§3 W2 (#3801): an impl body's goal `C (Box a)` meets the self-naming `requires C (Box a)`, a cycle: located T-REQUIRES-CYCLE on every verb",
+    expect = Rejects [Present "T-REQUIRES-CYCLE"],
+  },
+  Row {
+    entry = "requires-growing-context-depth-rejected.mdk",
+    label =
+      "§3 W2, #2120: `impl Tag (Wrap a) requires Tag (Wrap (Wrap a))` grows its goal every step and never repeats one, so the fuel runs out: located T-REQUIRES-DEPTH on every verb",
+    expect = Rejects [Present "T-REQUIRES-DEPTH", Absent "T-REQUIRES-CYCLE"],
+  },
+  Row {
+    entry = "requires-super-cycle-rejected.mdk",
+    label =
+      "§2/§3 W2: `Sub (Box Int)`'s dictionary carries `Sup (Box Int)`'s, and `impl Sup (Box a) requires Sup (Box a)` repeats that goal, a cycle reached only through the super: located T-REQUIRES-CYCLE on every verb (section 5 pins `build`'s message)",
+    expect = Rejects [Present "T-REQUIRES-CYCLE"],
+  },
+  Row {
+    entry = "requires-super-cross-class-cycle-rejected.mdk",
+    label =
+      "§2/§3 W2: the super instance `impl Sup (Box a) requires D (Box a)` poses `D (Box Int)`, which `impl D (Box a) requires D (Box a)` repeats: located T-REQUIRES-CYCLE on every verb",
+    expect = Rejects [Present "T-REQUIRES-CYCLE"],
+  },
+  Row {
+    entry = "requires-super-context-unsatisfied-rejected.mdk",
+    label =
+      "§2/§3: `Sub (Box Bool)`'s dictionary carries a `Sup (Box Bool)` one, whose only instance requires the missing `Show2 Bool`, so the goal is unsatisfiable exactly as the direct `sup (Box True)` is: located T-NO-IMPL on every verb. R-SUPER-DECL also rejects `impl Sub (Box a)` at its declaration, which does not entail that instance's `Show2 a` (T-IMPL-MISSING-REQUIRES)",
+    expect = Rejects [Present "T-NO-IMPL", Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-decl-generalized-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (#3995): `impl Sub (Box a)` does not entail `Show2 a`, the context of the `Sup (Box a)` instance its head selects: T-IMPL-MISSING-REQUIRES at the impl on every verb",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-decl-signed-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (#3995), signed binder face: rejected at the impl on every verb",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-decl-impl-body-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (#3995), impl-body face: rejected at the impl on every verb",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-decl-local-let-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (#3995), local `let` face: rejected at the impl on every verb",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-decl-chain-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (#3995), the context two supers up: `impl Sub (Box a)` is the one rejected, once; `impl Sub2 (Box a)` entails the empty context of `impl Sub (Box a)`",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-decl-only-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL (#3995) is a declaration rule, the ruled narrowing: rejected at the impl with no use that needs the super dictionary",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-decl-ground-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL on a ground head: `impl Sub (Box Bool)` selects a `Sup` instance whose context `Show2 Bool` no instance provides: T-NO-IMPL at the impl on every verb, with no use of `Sub`",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-decl-derived-rejected.mdk",
+    label =
+      "§3 R-SUPER-DECL on derived impls: `deriving (Ord)` needs `Eq (V a)`, which a hand-written `impl Eq (V a) requires Debug a` makes require `Debug a`; the derived `Ord` cannot declare it, so each of V and W is rejected on every verb, at its own `data` line",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-qualified-iface-rejected/main.mdk",
+    label =
+      "§3 R-SUPER-DECL across modules: `xs` and `ys` each declare `Show2`; `impl Sub (Box a)` lacks the `requires` of the `Sup` instance that uses `xs.Show2`, and the message qualifies the interface so it is not read as `ys.Show2`",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-head-parametric-box-rejected.mdk",
+    label =
+      "§3 W-super at a parametric head: `impl Sub (Box a)` needs `Sup (Box a)`, and the only `Sup` impl is `Sup (Box Int)`, which does not cover the rigid `a`; T-MISSING-SUPER-IMPL at the impl on every verb, because no `Sub (Box a)` dictionary could carry a `Sup` one",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "requires-super-head-parametric-no-super-rejected.mdk",
+    label =
+      "§3 W-super at a parametric head with no `Sup` impl at all: `impl Sub (W2 a)` is rejected at the impl with T-MISSING-SUPER-IMPL on every verb",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "requires-super-head-parametric-ground-only-rejected.mdk",
+    label =
+      "§3 W-super at a parametric head, ground-only use: the program only ever uses `Box Int`, but `impl Sub (Box a)` is still rejected at the impl, because the impl is for every `a`",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "requires-super-head-requires-defers-to-use-rejected.mdk",
+    label =
+      "§3 W-super: `requires Sup (Box a)` is a given that answers the super goal, so the impl is accepted and the unmet `Sup (Box Bool)` is reported only at the use, as T-NO-IMPL",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "requires-super-head-nonlinear-rejected.mdk",
+    label =
+      "§3 W-super, the match is linear: `impl Sup (Pair a a)` binds its repeated `a` to one type, so it does not cover the rigid `Sup (Pair a b)` that `impl Sub (Pair a b)` needs; T-MISSING-SUPER-IMPL at the impl on every verb, as the direct `sup (Pair 1 True)` is T-NO-IMPL",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "requires-super-head-nonlinear-concrete-rejected.mdk",
+    label =
+      "§3 W-super at a concrete head, the same linear match: `impl Sup (Pair a a)` does not cover `Sup (Pair Int Bool)`, so `impl Sub (Pair Int Bool)` is T-MISSING-SUPER-IMPL at the impl on every verb",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "requires-super-head-nonlinear-context-rejected.mdk",
+    label =
+      "§3 W-super, linear match with a context: `impl Sup (Pair a a) requires Display a` does not cover `Sup (Pair a b)`, so `impl Sub (Pair a b)` is T-MISSING-SUPER-IMPL at the impl on every verb, and no use reaches a `Sup` dictionary built for `Pair Int String`",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "requires-super-head-nonlinear-consistent-accepted.mdk",
+    label =
+      "§3 W-super, the accepting half of the linear match: `impl Sup (Pair a a)` covers `Sup (Pair a a)` and `Sup (Pair Int Int)`, so both `Sub` impls are accepted and each runs its own instance on every engine",
+    expect = Prints "samesub\nsameint\n",
+  },
+  Row {
+    entry = "requires-super-head-concrete-given-accepted.mdk",
+    label =
+      "§3 W-super at a concrete head: `requires Sup (Box Int)` is a given that answers the super goal, so `impl Sub (Box Int)` is accepted with no `Sup` impl, as at a parametric head",
+    expect = Prints "ok\n",
+  },
+  Row {
+    entry = "requires-super-derived-ord-without-eq-rejected.mdk",
+    label =
+      "§3 W-super on a derived impl: `deriving (Ord)` without `Eq` leaves `Eq (Box a)` uncovered; T-MISSING-SUPER-IMPL at the `data` line on every verb, naming the `deriving` clause and the hand-written impl as remedies",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "xmod-super-impl-downstream-rejected/main.mdk",
+    label =
+      "§3 W-super across modules, concrete head: the `Sup (Box Int)` impl declared in the downstream module is outside the import closure of `a`, where `impl Sub (Box Int)` needs it, so the declaration-time super check reports T-MISSING-SUPER-IMPL at `a`; the downstream impl is itself an orphan (T-ORPHAN-IMPL)",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL", Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "xmod-super-impl-downstream-parametric-rejected/main.mdk",
+    label =
+      "§3 W-super across modules, parametric head: the `Sup (Box a)` impl declared downstream does not cover `impl Sub (Box a)` in `a` (outside `a`'s import closure) and is an orphan; T-MISSING-SUPER-IMPL and T-ORPHAN-IMPL on every verb",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL", Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "requires-super-decl-entailed.mdk",
+    label =
+      "§3 R-SUPER-DECL, the positive half: `impl Sub (Box a) requires Show2 a` entails the super instance's context and is accepted; both calls print `supisub`",
+    expect = Prints "supisub\nsupisub\n",
+  },
+  Row {
+    entry = "requires-super-overlap-context-rejected.mdk",
+    label =
+      "§6.1.4 pt 4: the ground goal selects a more specific super instance than the declaration check saw at the head, and its context `Show2 Bool` is unsatisfiable: T-NO-IMPL at the call on every verb (the use-site super walk's own case; accepted printing `suptisub` without it)",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-carried-generalized-rejected.mdk",
+    label =
+      "§6.1.4 pt 4 R-SUPER-CARRY, generalizing binder: the more specific super instance `Sub (Box (Two x))`'s construction selects requires `Show2 x`, so `f : Show2 a => a -> String` and `f True` is T-NO-IMPL at the call on every verb, rather than running `Bool` through `Show2 Int`",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-carried-signed-rejected.mdk",
+    label =
+      "§6.1.4 pt 4 R-SUPER-CARRY, signed binder: `f : a -> String` does not declare the carried `Show2 a`: T-MISSING-CONSTRAINT at `f` on every verb, because a signature must declare what its body's dictionaries need",
+    expect = Rejects [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "requires-super-carried-local-let-rejected.mdk",
+    label =
+      "§6.1.4 pt 4 R-SUPER-CARRY, local `let`: the `let` generalizes the carried `Show2 a`, so `f True` is T-NO-IMPL at the call on every verb",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-carried-impl-body-rejected.mdk",
+    label =
+      "§6.1.4 pt 4 R-SUPER-CARRY, impl body: `go`'s goal on the head variable carries `Show2 a`, which `impl Run (Box a)` does not declare: T-IMPL-MISSING-REQUIRES naming `requires Show2 a` on every verb",
+    expect = Rejects [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
+    entry = "requires-super-carried-both-instances-accepted.mdk",
+    label =
+      "§6.1.4 pt 4 R-SUPER-CARRY, the positive half: `Show2 Bool` is declared, the carried `Show2 a` is satisfied at both calls, and each runs its own instance on every engine, the built binary included",
+    expect = Prints "suptisub\nsuptbsub\n",
+  },
+  Row {
+    entry = "requires-super-carried-ground-uses-accepted.mdk",
+    label =
+      "R-SUPER-CARRY control: ground uses each select their own `Sup` instance, whose context holds",
+    expect = Prints "supsub\nsuptisub\n",
+  },
+  Row {
+    entry = "requires-super-carried-signed-given-accepted.mdk",
+    label =
+      "R-SUPER-CARRY control: `f : Show2 a => a -> String` declares the carried context, and the super dictionary is built from the caller's evidence",
+    expect = Prints "suptisub\nsuptbsub\n",
+  },
+  Row {
+    entry = "requires-super-carried-requires-given-accepted.mdk",
+    label =
+      "R-SUPER-CARRY control: `impl Sub (Box a) requires Sup (Box a)` hands the super to the use, so `f` carries `Show2 a`, satisfied at both calls",
+    expect = Prints "suptisub\nsuptbsub\n",
+  },
+  Row {
+    entry = "requires-super-carried-requires-given-rejected.mdk",
+    label =
+      "R-SUPER-CARRY control: `impl Sub (Box a) requires Sup (Box a)` with no `Show2 Bool`: T-NO-IMPL at `f True` on every verb, and the impl itself is accepted",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "requires-super-carried-requires-ground-accepted.mdk",
+    label =
+      "R-SUPER-CARRY control: `impl Sub (Box a) requires Sup (Box a)` at ground uses, each selecting its own `Sup` instance",
+    expect = Prints "supsub\nsuptisub\n",
+  },
+  Row {
+    entry = "requires-super-carried-downstream-eq-accepted.mdk",
+    label =
+      "R-SUPER-CARRY control: a program `impl Eq (List Color)` more specific than the prelude's `Eq (List a)` does not destabilize `impl Ord (List a)` (declaration stability is declined)",
+    expect = Prints "False\nLt\n",
+  },
+  Row {
+    entry = "requires-super-selection-generalized.mdk",
+    label =
+      "§6.1.3 R-STABLE over super selection (#4023): `g`'s goal `Sub (Box a)` is stable, but its super goal `Sup (Box a)` unifies with the more specific `impl Sup (Box (Two a))`, so the goal stays in the scheme as written (section 2) and `g (Two True)` builds the super the direct call builds. Hand-derived: SPECbsub twice",
+    expect = Prints "SPECbsub\nSPECbsub\n",
+  },
+  Row {
+    entry = "requires-super-selection-prelude-eq.mdk",
+    label =
+      "§6.1.3 R-STABLE over super selection (#4023): the super goal `Eq (List a)` of `h`'s `Ord (List a)` unifies with the program's `impl Eq (List Color)`, so `h` keeps `Ord (List a)` (section 2) and `h Red` selects the program impl as the direct call does. Hand-derived: False twice",
+    expect = Prints "False\nFalse\n",
+  },
+  Row {
+    entry = "requires-super-selection-stable-reduces.mdk",
+    label =
+      "§6.1.3 R-STABLE over super selection, control: only the general `impl Sup (Box a)` exists, so the super goal is stable and `g`'s goal is still reduced (section 2 pins `g : a -> String`). Hand-derived: GENsub twice",
+    expect = Prints "GENsub\nGENsub\n",
+  },
+  Row {
+    entry = "requires-super-selection-local-let.mdk",
+    label =
+      "§6.1.3 R-STABLE over super selection (#4023) at a generalized local: the `let`-bound `g` keeps `Sub (Box a)` as the top-level one does. Hand-derived: SPECbsub twice",
+    expect = Prints "SPECbsub\nSPECbsub\n",
+  },
+  Row {
+    entry = "requires-super-selection-impl-body.mdk",
+    label =
+      "§6.1.3 R-STABLE over super selection (#4023) at a generalized local inside an impl method body: `g` keeps `Sub (Box a)`. Hand-derived: SPECbsub twice",
+    expect = Prints "SPECbsub\nSPECbsub\n",
+  },
+  Row {
+    entry = "requires-super-selection-impl-head-commits.mdk",
+    label =
+      "§6.1.3 the stated price at a rigid variable, unchanged by #4023: `impl Run (W a)` holds `a` rigid in `go`'s body, so the super `Sup (Box a)` commits to the general instance when the impl is elaborated. Hand-derived: GENsub then SPECbsub",
+    expect = Prints "GENsub\nSPECbsub\n",
+  },
+  Row {
+    entry = "requires-super-selection-signed-commits.mdk",
+    label =
+      "§6.1.3 the stated price at a rigid variable, unchanged by #4023: the signed `g : a -> String` holds `a` rigid, so the super `Sup (Box a)` commits to the general instance when `g` is elaborated. Hand-derived: GENsub then SPECbsub",
+    expect = Prints "GENsub\nSPECbsub\n",
+  },
+  Row {
+    entry = "requires-super-selection-signed-caller.mdk",
+    label =
+      "§6.1.3 a signed caller of a binder that keeps `Sub (Box a)` (#4023): `k2 : b -> String` holds `b` rigid, so `Sub (Box b)` reduces through the context-free `impl Sub (Box a)` and the super commits to the general instance; `k2` needs no constraint. Hand-derived: GENsub then SPECbsub",
+    expect = Prints "GENsub\nSPECbsub\n",
+  },
+  Row {
+    entry = "requires-super-selection-signed-caller-monoid.mdk",
+    label =
+      "§6.1.3 a signed caller of a binder that keeps `Monoid (List a)` beside a program `impl Semigroup (List Color)`: the rigid `Monoid (List b)` commits to the prelude's list instances. Hand-derived: 1, 1, then 0 for the direct `h Red`",
+    expect = Prints "1\n1\n0\n",
+  },
+  Row {
+    entry = "requires-super-selection-signed-caller-applicative.mdk",
+    label =
+      "§6.1.3 a signed caller of a binder that keeps `Applicative (Result a)` beside a program `impl Mappable (Result Color)`: the rigid super commits to the prelude's `impl Mappable (Result e)`. Hand-derived: red, then green for the direct `h Red`",
+    expect = Prints "red\ngreen\n",
+  },
+  Row {
+    entry = "requires-super-selection-context-answers.mdk",
+    label =
+      "§6.1.3 with §3 R-SUPER-CARRY: the super goal `Sup (Box a)` is answered by `impl Sub (Box a) requires Sup (Box a)`'s context, so it is not tested and `g` reduces to that context (section 2 pins `g : Sup (Box a) => a -> String`). Hand-derived: BOOLsub then INTsub",
+    expect = Prints "BOOLsub\nINTsub\n",
+  },
+  Row {
+    entry = "requires-super-selection-rigid-variable-commits.mdk",
+    label =
+      "§6.1.3 a super goal over a rigid variable alone (#4065 (super route of a construction goal is empty)): the signed `g : b -> String` holds `b` rigid, so the super `D b` of `impl C (Box a) b` commits to the only matching instance, `impl D a`. Hand-derived: BLANKETc",
+    expect = Prints "BLANKETc\n",
+  },
+  Row {
+    entry = "requires-super-selection-stable-variable-requires.mdk",
+    label =
+      "§6.1.3 R-STABLE super half over a generalized variable alone (#4070 (super route re-answered at the value)): `impl Sup a requires Show2 a` is the only `Sup` instance, so the super of `Sub (Wrap Bool) b` commits to it carrying `g`'s `Show2` dictionary (section 2 pins `g : Show2 a => a -> String`). Hand-derived: SUPbsub",
+    expect = Prints "SUPbsub\n",
+  },
+  Row {
+    entry = "requires-cycle-each-site-reported.mdk",
+    label =
+      "§3 R-SC3 (#3998 (pushTypeErrorOnceAt dedups on message text)): two goal sites reach the same never-ending `requires` chain, and the two messages share their text, so each site is its own `T-REQUIRES-CYCLE`; section 5 grades both spans on every verb",
+    expect = Rejects [Present "T-REQUIRES-CYCLE"],
+  },
+  Row {
+    entry = "requires-two-growing-branches-rejected.mdk",
+    label =
+      "§3 W2: two impls that each require both of two larger goals; the walk stops at the goal with no fuel left and judges no other branch, so the refusal is immediate (#5827)",
+    expect = Rejects [Present "T-REQUIRES-DEPTH"],
+  },
+  Row {
+    entry = "s2-shared-evidence-deep.mdk",
+    label =
+      "§2: equal evidence exists once, 24 levels of an instance with two prerequisites, closed, under a binder and grown at run time",
+    expect = Prints "29\n-1356\n-1327\n-1395\n355\nLt\n",
+  },
+  Row {
+    entry = "requires-two-shared-branches-no-impl.mdk",
+    label =
+      "§3 W2: 24 steps whose two branches reach the same smaller goal, judged once each; the one goal with no instance is the refusal (#5827)",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-REQUIRES-DEPTH"],
+  },
+  Row {
+    entry = "requires-two-shared-branches.mdk",
+    label = "§3 W2: the control for the row above, every goal with an instance",
+    expect = Prints "zzbbbbbbbbbbb\n",
+  },
+  Row {
+    entry = "super-instance-repeated-row-rejected.mdk",
+    label =
+      "§3 W-super with EFFECTS §6.9: one variable the superinterface's instance repeats is not two rows (#6022)",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "super-instance-repeated-row.mdk",
+    label =
+      "§3 W-super with EFFECTS §6.9: the same impl at one row. Hand-derived: 4",
+    expect = Prints "4\n",
+  },
+  Row {
+    entry = "super-context-other-authority-rejected.mdk",
+    label =
+      "§3 W-super with EFFECTS §6.9: the context of the superinterface's instance is a goal at its authority (#6022)",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "requires-tree-shared-goals.mdk",
+    label =
+      "§3 W2: a goal many paths of a `requires` walk reach is followed once (#6032). Hand-derived: 24",
+    expect = Prints "24\n",
+  },
+  Row {
+    entry = "requires-tree-shared-goals-row.mdk",
+    label =
+      "the row above with a row variable in each instance head, minted afresh on each path. Hand-derived: 24",
+    expect = Prints "24\n",
+  },
+  Row {
+    entry = "super-context-refused-head-rejected.mdk",
+    label =
+      "§3 W-super: an impl whose head is refused owes no super instance at that head",
+    expect = Rejects [
+      Present "T-AUTHORITY-KIND",
+      Present "T-EFFECT-KIND-MISMATCH",
+      Present "T-WRITTEN-KIND-MISMATCH",
+      Present "T-IMPL-KIND-MISMATCH",
+      Absent "T-MISSING-SUPER-IMPL",
+    ],
+  },
+  Row {
+    entry = "super-instance-other-row-rejected.mdk",
+    label =
+      "§3 W-super with EFFECTS §6.9: the superinterface's instance holds at another row than the impl's head, so the impl has no superinterface dictionary (#5805)",
+    expect = Rejects [Present "T-MISSING-SUPER-IMPL"],
+  },
+  Row {
+    entry = "super-instance-same-row.mdk",
+    label =
+      "the control for the row above: the superinterface's instance is at the head's own row",
+    expect = Prints "1\n",
+  },
+  Row {
+    entry = "super-clause-unbound-variable-rejected.mdk",
+    label =
+      "§2: a superinterface argument that is no parameter of the requiring interface has no type to build a dictionary at (#4118)",
+    expect = Rejects [Present "R-UNBOUND-TYPE-VAR"],
+  },
+]

@@ -20,132 +20,77 @@
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import types.tc_scheme.{predicateSlotArgs}
-import frontend.route.{instanceRoute}
+import types.tc_unify.{unifyIn}
+import types.tc_goals.{
+  MethodInstantiationSubst(..), Provenance(..), OblProjection(..),
+  GoalPayload(..), EvDest(..), GoalKind(..), MethodReturnResolution(..),
+  Obligation(..), PendingDictApp(..), SiteKind(..), UObligation(..),
+  MethodReturnRequest, PendingEntry(..), PendingMethodDict, RecDictApp(..)
+}
 import types.tc_types.{
-  methodPredicateSlotsFor, MethodInstantiationSubst(..), siteFor,
-  Provenance(..), OblProjection(..), GoalReach(..), GoalPayload(..),
-  HeadUse(..), GivenProvenance(..), AdmittedAnswer(..), BuiltinClass(..),
-  EvDest(..), GoalKind(..), GoalWindow(..), GraphMarks(..),
-  MethodReturnMemoView(..), MethodReturnResolution(..),
-  MethodReturnTraceEntry(..), MethodReturnTraceStage(..),
-  MethodTemplateGivenResult(..), Obligation(..), PendingDictApp(..),
-  PredicateSlot(..), PredicateSlotArgs(..), SiteCtx(..), SiteKind(..),
-  SolvedGoalEntry(..), Undetermined(..), UObligation(..), DynCtx, dynFor,
-  GivenEntry, GraphCtx, ImplEnv, ImplRow(..), LocalAbs, WalkMemo(..),
-  MethodPredicateTemplate, MethodReturnRequest, MethodRow, ModuleCtx,
-  PendingEntry(..), PendingMethodDict, RecDictApp(..), ReqWalk, MethodEntry(..)
+  methodPredicateSlotsFor, siteFor, GraphMarks(..), SiteCtx(..), DynCtx, dynFor,
+  GraphCtx, LocalAbs, ModuleCtx
 }
-import types.tc_mono.{
-  allConcreteHeads,
-  typeArgKey,
-  authCellsIn,
-  effectCells,
-  cohApply,
-  cohCommonInstance,
-  cohOverlap,
-  cohOverlapGo,
-  dedupI,
-  headTyconNameMono,
-  cohEqMono,
-  tySubsumesV,
-  headsUnifier,
-  matchEqMono,
-  matchOneSided,
-  matchStep,
-  matchTyMono,
-  monoHeadIsDecl,
-  mintMarks,
-  monoMintedBefore,
-  monoSameGiven,
-  monoSizes,
-  monoTyvarIds,
-  monoUnboundIds,
-  monoVarCells,
-  monoVecSameGiven,
-  monoVectorClosed,
-  peelQual,
-  rigidSigPairs,
-  sigCellsOf,
-  sigRigidBindings,
-  stripTyConstraints,
-  substMono,
-  tyvarId,
-  walkMonosRenamed,
-  walkMonosSame,
-  unrigidSig,
+import types.tc_unify_rows.{equateIndices, equateHead}
+import types.tc_slots.{
+  GivenProvenance(..), PredicateSlot(..), PredicateSlotArgs(..), GivenEntry,
+  MethodPredicateTemplate
 }
-import types.tc_state.{
-  distinctCells,
-  mctxAt,
-  moduleWindow,
-  wMark,
-}
-import types.publish.{GraphFacts(..)}
-import types.effect_authority.{authTop, authvarDomain, linkAuthvar}
-import types.tc_env.{
-  ifaceTabKey, tyTabKey, ieRowInst, ieRowOfIface, ieRowsAll, instRefMid,
-  instRefSeq, anyArgMentions, dispatchTyparams, ieIfaceHeadRows,
-  ieRowIfaceMatches, ieRowOfIface, ieRowsAll, ieRowTys, instRefSeq, methodArgs,
-  methodRowIface, methodSlotKey, originMethodName, sameIfaceDecl
-}
-import types.tc_scope.{methodAdmittedHere, methodVisibleHere}
-import types.tc_unify.{
-  atDepthOf, enterLevel, equateIndices, equateHead, exitLevel, freshVar,
-  monoUnboundVarLevels, resolveClosedJoins, resolveShapedJoins,
-  settleFieldReads, settleReadyReads, unifyIn
-}
-import types.tc_decls_types.{reqTyToMono}
-import types.tc_solve_givens.{
-  annotatedTypesAt,
-  answersAsItStands,
-  contextVarsAt,
-  givenEvidence,
-  givenFor,
-  givenRoute,
-  givensOnChain,
-  goalGivenAt,
-  ifaceVectorsAt,
-  noteAssumption,
-  predicateSlotKnownArgs,
-  predicateSupers,
-  projectedGivenOf,
-  slotStates,
+import types.tc_trace.{
+  MethodReturnMemoView(..), MethodReturnTraceEntry(..),
+  MethodReturnTraceStage(..)
 }
 import types.tc_solve_entail.{
-  goalVectorClosed,
-  hasOpenIndex,
-  rowHoldsAt,
-  selectedHeadDiffers,
-  determinedGoalInstance,
-  directSuperGoals,
-  enteredGoalKey,
-  freshRowHeads,
-  goalCandidates,
-  goalHeadCon,
-  goalIsProjection,
-  goalRows,
-  ieSelectRowByIface,
-  paramMonoOf,
-  positionBindings,
-  repeatedBindings,
-  reqWalkMemo,
-  reqWalkStart,
-  rowFollowUps,
-  firstMeeting,
-  noGoalsMet,
-  selectionDepth,
-  routeOfD,
-  rowCountsFor,
-  rowHeadMatches,
-  rowTakesGoal,
-  rowTypesMatch,
-  rowHeadMatchesByBinding,
-  rowRouteKey,
-  selectedCallSupers,
-  selectedRowReqMatch,
-  stableGoalReach,
-  findMatchingImplReqsU,
+  goalVectorClosed, hasOpenIndex, rowHoldsAt, selectedHeadDiffers,
+  determinedGoalInstance, directSuperGoals, enteredGoalKey, freshRowHeads,
+  goalCandidates, goalHeadCon, goalIsProjection, goalRows, ieSelectRowByIface,
+  paramMonoOf, positionBindings, repeatedBindings, reqWalkMemo, reqWalkStart,
+  rowFollowUps, firstMeeting, noGoalsMet, selectionDepth, routeOfD,
+  rowCountsFor, rowHeadMatches, rowTakesGoal, rowTypesMatch,
+  rowHeadMatchesByBinding, rowRouteKey, selectedCallSupers, selectedRowReqMatch,
+  stableGoalReach, findMatchingImplReqsU
 }
+import types.tc_decl_envs.{
+  BuiltinClass(..), ImplEnv, ImplRow(..), MethodRow, MethodEntry(..)
+}
+import types.tc_method_env.{
+  anyArgMentions, dispatchTyparams, methodArgs, methodRowIface, methodSlotKey,
+  originMethodName
+}
+import types.tc_boundary_goals.{GoalWindow(..)}
+import types.tc_decls_types.{reqTyToMono}
+import types.tc_state.{distinctCells, mctxAt, moduleWindow, wMark}
+import types.tc_mono.{
+  allConcreteHeads, typeArgKey, authCellsIn, effectCells, cohApply,
+  cohCommonInstance, cohOverlap, cohOverlapGo, dedupI, headTyconNameMono,
+  cohEqMono, tySubsumesV, headsUnifier, matchEqMono, matchOneSided, matchStep,
+  matchTyMono, monoHeadIsDecl, mintMarks, monoMintedBefore, monoSameGiven,
+  monoSizes, monoTyvarIds, monoUnboundIds, monoVarCells, monoVecSameGiven,
+  monoVectorClosed, peelQual, rigidSigPairs, sigCellsOf, sigRigidBindings,
+  stripTyConstraints, substMono, tyvarId, walkMonosRenamed, walkMonosSame,
+  unrigidSig
+}
+import types.tc_scope.{methodAdmittedHere, methodVisibleHere}
+import types.tc_impl_env.{
+  ieRowInst, ieRowOfIface, ieRowsAll, instRefMid, instRefSeq, ieIfaceHeadRows,
+  ieRowIfaceMatches, ieRowTys
+}
+import types.tc_joins.{resolveClosedJoins, resolveShapedJoins}
+import types.tc_env.{ifaceTabKey, tyTabKey, sameIfaceDecl}
+import types.tc_vars.{atDepthOf, enterLevel, freshVar, monoUnboundVarLevels}
+import types.tc_walks.{
+  GoalReach(..), HeadUse(..), AdmittedAnswer(..), MethodTemplateGivenResult(..),
+  SolvedGoalEntry(..), Undetermined(..), WalkMemo(..), ReqWalk
+}
+import types.tc_deferred.{exitLevel, settleFieldReads, settleReadyReads}
+import types.tc_solve_givens.{
+  annotatedTypesAt, answersAsItStands, contextVarsAt, givenEvidence, givenFor,
+  givenRoute, givensOnChain, goalGivenAt, ifaceVectorsAt, noteAssumption,
+  predicateSlotKnownArgs, predicateSupers, projectedGivenOf, slotStates
+}
+import frontend.route.{instanceRoute}
+import types.publish.{GraphFacts(..)}
+import types.effect_authority.{authTop, authvarDomain, linkAuthvar}
 import types.solver_contract.{
   SolverFailure(..),
   ClassPredicate(..),

@@ -6,11 +6,11 @@ stages=DESUGAR,MARK
    modules, elaborated the way `package_main` hands a package its modules.
    Imported by the `package_build` and `vm_run` test siblings, so a change to
    the graph moves both. -}
+import types.tc_drive.{Driven(..)}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarIn}
 import frontend.ast.{Decl}
 import frontend.resolve.{openWalk, resolveGraph}
-import types.tc_types.{Driven(..)}
 import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
 import types.typecheck.{
   checkedFfiExternTypeNamesModules, driveInputsFor, elaborateModulesWithReport
@@ -94,11 +94,11 @@ elaborateLibraries sources = do
   Ok (runtime, factsWithEvidence elab.erEvidence facts, elab.erModules)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveGraph" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false) (mem "driveInputsFor" false) (mem "elaborateModulesWithReport" false))))
 (DUse false (UseGroup ("test_process") ((mem "underRoot" false))))
@@ -108,11 +108,11 @@ elaborateLibraries sources = do
 (DFunDef false "elaborateLibraries" ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EApp (EVar "underRoot") (ELit (LString "stdlib/runtime.mdk"))))) (ELam ((PVar "rsrc")) (ELet false (PVar "runtime") (EApp (EVar "desugar") (EApp (EVar "parse") (EVar "rsrc"))) (ELet false (PRec "Driven" ((rf "made" (PVar "elab")) (rf "outputs" None)) true) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EApp (EVar "driveInputsFor") (EVar "None")) (EVar "False")) (EListLit))) (EVar "False")) (EVar "None")) (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EVar "openWalk") (EVar "runtime")) (EListLit))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "src"))) (ETuple (EVar "m") (EApp (EApp (EVar "desugarIn") (EVar "m")) (EApp (EVar "parse") (EVar "src")))))) (EVar "sources")))) (ELet false (PVar "facts") (EApp (EApp (EApp (EApp (EVar "factsOfElabSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "elab")) (EFieldAccess (EVar "elab") "erEvidence")) (EApp (EVar "Ok") (ETuple (EVar "runtime") (EApp (EApp (EVar "factsWithEvidence") (EFieldAccess (EVar "elab") "erEvidence")) (EVar "facts")) (EFieldAccess (EVar "elab") "erModules")))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "Driven" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveGraph" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "Driven" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "checkedFfiExternTypeNamesModules" false) (mem "driveInputsFor" false) (mem "elaborateModulesWithReport" false))))
 (DUse false (UseGroup ("test_process") ((mem "underRoot" false))))

@@ -1,3 +1,4 @@
+import types.tc_elab.{grantWholeDomain}
 import backend.llvm_symbol_names as LN
 -- Shared helpers for the `llvm_emit_*_test.mdk` siblings that read emitted LLVM IR
 -- ([P-TEST-SIBLING]); it holds no tests of its own.
@@ -12,7 +13,6 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
-import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{ProgramFacts, emptyFacts}
 import ir.core_opt_unfold_test.{elaboratedWith}
 import frontend.ast.{Decl}

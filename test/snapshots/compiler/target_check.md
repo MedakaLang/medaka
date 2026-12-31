@@ -2,6 +2,7 @@
 source_lines=1230
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_drive.{DriveOutputs(..)}
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{
   CapabilityManifest(..), ManifestRequest(..), ManifestLookup(..),
@@ -77,7 +78,6 @@ import types.typecheck.{checkedFfiExternTypeNames}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import support.symbol_encoding.{encodePair}
 import tools.check_policy.{TargetInputs(..), declaredText, effectRoute}
-import types.tc_types.{DriveOutputs(..)}
 import driver.diagnostic_value.{FileDiags(..), Diag(..), Severity(..), mkDiag}
 import driver.diag_text.{
   ppDiagCliLines, ppDiagCliOfFile, readFileSafe, srcLinesArr
@@ -1234,6 +1234,7 @@ mainDefLoc ((DFunDef _ "main" _ _ l _) :: _) = Some l
 mainDefLoc (_ :: rest) = mainDefLoc rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "ManifestRequest" true) (mem "ManifestLookup" true) (mem "InvocationProtocol" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "lookupManifest" false))))
 (DUse false (UseGroup ("types" "capability_policy") ((mem "Permit" true) (mem "manifestAllowed" false) (mem "manifestAllowedBy" false) (mem "permitAmong" false) (mem "qualifiedLabel" false))))
@@ -1256,7 +1257,6 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "declaredText" false) (mem "effectRoute" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "FileDiags" true) (mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjFoldIntoFile" false))))
@@ -1497,6 +1497,7 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DFunDef false "mainDefLoc" ((PCons PWild (PVar "rest"))) (EApp (EVar "mainDefLoc") (EVar "rest")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "ManifestRequest" true) (mem "ManifestLookup" true) (mem "InvocationProtocol" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "lookupManifest" false))))
 (DUse false (UseGroup ("types" "capability_policy") ((mem "Permit" true) (mem "manifestAllowed" false) (mem "manifestAllowedBy" false) (mem "permitAmong" false) (mem "qualifiedLabel" false))))
@@ -1519,7 +1520,6 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "declaredText" false) (mem "effectRoute" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "FileDiags" true) (mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjFoldIntoFile" false))))

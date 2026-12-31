@@ -45,6 +45,7 @@ declEnvDeclFieldOwners : List Decl -> Map String (List String) -> Map String (Li
 declEnvDeclOwnerModules : String -> List Decl -> Map String (List String) -> Map String (List String)
 declEnvDefinerIndex : Map String (List (String, (String, String))) -> Map String (List (String, List String)) -> List DeclEnvModule -> (Map String (List (String, (String, String))), Map String (List (String, List String)))
 declEnvImportIndex : List DeclEnvModule -> Map String (List String) -> Map String (List String)
+declEnvModule : GraphCtx -> Int -> String -> List Decl -> DeclEnvModule
 declEnvModulesFrom : GraphCtx -> Int -> List (String, List Decl) -> List DeclEnvModule
 declEnvOrdIndex : Map String Int -> List DeclEnvModule -> Map String Int
 declEnvOverlayIndex : List DeclEnvModule -> Map String (List OverlayHit)

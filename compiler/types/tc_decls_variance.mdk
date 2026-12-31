@@ -15,13 +15,14 @@
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.tc_types.{
-  Polarity(..), Predicate(..), Windowed(..), DeclEnvModule, ModuleCtx,
-  PolarityTable
-}
+import types.tc_goals.{Predicate(..)}
+import types.tc_types.{ModuleCtx}
+import types.tc_param_kinds.{padAnns}
+import types.tc_decl_envs.{Polarity(..), DeclEnvModule, PolarityTable}
+import types.tc_slot_variance.{builtinPolarities, polarityAt}
 import types.tc_mono.{tyAppSpine}
-import types.tc_env.{declEnvVisibleTo, padAnns, tyTabKey}
-import types.tc_unify.{builtinPolarities, polarityAt}
+import types.tc_env.{declEnvVisibleTo, tyTabKey}
+import types.tc_held.{Windowed(..)}
 import frontend.visibility.{declExportsIn, nsTypes}
 import frontend.ast.{
   ConPayload(..),
@@ -309,7 +310,7 @@ polarityEq PPhantom PPhantom = True
 polarityEq _ _ = False
 
 -- The population half, with the `DAttrib` unwrap of the kinds
--- (`tc_env.kindHeadOf`).  It is a FOLD, not a `map`: each decl's entry is
+-- (`tc_param_kinds.kindHeadOf`).  It is a FOLD, not a `map`: each decl's entry is
 -- prepended to the table the NEXT decl composes against, so a wrapper declared
 -- after the type it wraps sees it.  A wrapper declared BEFORE finds no
 -- row in one pass, so `declEnvPolarityEntriesFix` above, its only caller, iterates it to

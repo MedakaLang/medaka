@@ -1,5 +1,5 @@
 # META
-source_lines=2832
+source_lines=2736
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -11,9 +11,9 @@ stages=DESUGAR,MARK
 -- Everything else the typechecker does is a `tc_*` module's: the per-module check is
 -- `types/tc_module.mdk`'s, interfaces, impls and coherence are `types/tc_global.mdk`'s, the
 -- dict-passing elaboration the backends consume is `types/tc_elab.mdk`'s, the expression
--- recursion and exhaustiveness are `types/tc_infer.mdk`'s and `types/tc_infer_records.mdk`'s,
+-- recursion is `types/tc_infer.mdk`'s, exhaustiveness is `types/tc_match_checks.mdk`'s,
 -- and the solver lives in the `tc_solve*` modules. `checkMatchExhaustive`
--- (`compiler/frontend/exhaust.mdk`) is called once per `EMatch` from `tc_infer`
+-- (`compiler/frontend/exhaust.mdk`) is called once per `EMatch` from `tc_match_checks`
 -- ([P-EXHAUST-IN-TYPECHECK]). Architecture doc: `compiler/types/ARCHITECTURE.md`.
 --
 -- Spec: TYPECHECK-CONTRACTS section 4, section 5; DICT section 7.1, section 8.
@@ -46,9 +46,91 @@ stages=DESUGAR,MARK
 -- is no second stamper order; `checkOne*` and `elaborateOneFacts`
 -- supply the one-module entry surface.
 
+import types.tc_mark_sets.{PreludeAnswer, MarkSets(..), PreludeMarkFacts(..)}
 import types.tc_scheme.{
   instantiateTracked, recordSchemeCallObligations, lookupSchemeObls
 }
+import types.tc_solve.{
+  goalsMark, publicationFacts, returnPosMethodNames, routesOfMonosTopV
+}
+import types.tc_diag_text.{
+  prependConflict, prependIncomparable, dropAmbiguity, stickyDiagsInPushOrder
+}
+import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
+import types.tc_solve_check.{checkCallObligationsU}
+import types.tc_unify.{unify}
+import types.tc_goals.{
+  SiteKind(..), Provenance(..), GoalPayload(..), Predicate(..)
+}
+import types.tc_types.{
+  siteFor, GraphCtx(..), GraphRun(..), ModuleCtx(..), DrainFinding(..)
+}
+import types.tc_class_env.{ceLookupAt, ceRowMethodNames, ceRowRequired}
+import types.tc_grants.{grantOrder}
+import types.tc_global.{graphCoherenceConflict}
+import types.tc_recording.{openScope, recordObl, closeScope}
+import types.tc_solve_entail.{directSuperGoals}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), DeclEnvs(..), ImplRow(..), ImplEnv(..), ClassEnv(..),
+  InvocationView(..)
+}
+import types.tc_groups.{allEVars}
+import types.tc_method_env.{ifaceNamedMethodRows, importerMethodRows}
+import types.tc_boundary_goals.{NumBoundaryDisposition(..), DeclaringBinder(..)}
+import types.tc_decls_types.{populateEffectDomainsGraph}
+import types.tc_mark.{
+  constrainedSigNames, markDictNames, markSetsOf, scopeAnswersOf
+}
+import types.tc_state.{
+  builtinCtors, callUOblsWindow, checkRunResidue, currentScopeStore,
+  emptyDataEnv, freshGraphRun, graphLineageRun, initialGraphCtx,
+  initialModuleCtx, interners, internersOf, mctxAt, tcConfigOf, mintGraphCtx,
+  noteHighWater, noteInterners, raiseToHighWater, wMark, emptyDeclEnvAcc
+}
+import types.tc_elab.{dictPassModulesIfEnabled, drivenEvidence}
+import types.tc_mono.{
+  anyMember, dedupI, headTyconMono, instantiateFields, invocationHeadKey,
+  monoUnboundIds, substMono, tconBuiltin
+}
+import types.tc_scope.{
+  importFormRows, memberAliasSpellings, qualifiedAliasSpellings,
+  renameAliasedMethods, seedExplicitOverWild, seedFromBindings
+}
+import types.tc_impl_env.{
+  ieRowInst, ieRowMethodNames, ieRowOrd, ieRowsAll, ieRowTriple, instRefMid,
+  instRefSeq
+}
+import types.tc_module.{
+  publishCore, publishOwn, publishedCore, claimModuleSymbols, checkBodyImpl,
+  checkGraphFinish, checkModuleFull, checkModuleFullDiags, externSchemesGo,
+  captureEntryTables, settleClosedBody
+}
+import types.tc_occurrence.{
+  argDispatchIndices, argDispatchIndicesById, methodConstraintNames
+}
+import types.tc_drive.{
+  CheckedModule(..), Driven(..), ServeStep(..), Accumulate(..), ModulePlace(..),
+  FoldPlan(..), DriveInputs(..), DriveArgs(..), DriveOutputs(..),
+  withPublishedManifests, manifestDriverFor, drivePrelude, PreludePreamble(..),
+  GraphOut(..), ModuleServe(..), GraphDrive(..), GraphPreamble(..),
+  ElabResult(..), elabFactsOf
+}
+import types.tc_env.{
+  aliasOwnAt, aliasUniverseAt, funDefs, ifaceTabKey, namesToSet, ordOfIndex,
+  publicDataDecls
+}
+import types.tc_decls.{
+  buildDeclEnvs, dataEnvFromDeclsGo, declEnvAccOf, declEnvModulesFrom,
+  importerDefiners, noExportsSeen, privateModuleExports, publicModuleExports,
+  siblingDepEnv, stampGraphDecls, tagModuleExports, withDeclParamKinds,
+  declEnvModule
+}
+import types.tc_bindings.{ModuleBindings(..), ExportBinding(..), ModuleSeed}
+import types.tc_vars.{ambiguousImportTyvarId, enterLevel, freshVar}
+import types.tc_stamp.{
+  captureTypeErrors, drainStampQueue, prependInterfaces, verdictFinding
+}
+import types.tc_deferred.{exitLevel}
 import types.invocation_basis.{
   invocationViewOf,
   seatInvocationView,
@@ -108,50 +190,6 @@ import types.effect_rows.{
 }
 import types.effect_solver as EffectSolver
 import types.effect_invocation.{InvocationOps(..)}
-import types.tc_types.{
-  CheckedModule(..),
-  Driven(..),
-  SiteKind(..),
-  ServeStep(..),
-  Provenance(..),
-  NumBoundaryDisposition(..),
-  GoalPayload(..),
-  DeclaringBinder(..),
-  Accumulate(..),
-  ModulePlace(..),
-  FoldPlan(..),
-  siteFor,
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  ImplRow(..),
-  ImplEnv(..),
-  ClassEnv(..),
-  GraphCtx(..),
-  DriveInputs(..),
-  DriveArgs(..),
-  DriveOutputs(..),
-  withPublishedManifests,
-  manifestDriverFor,
-  drivePrelude,
-  PreludeAnswer,
-  Predicate(..),
-  GraphRun(..),
-  ModuleCtx(..),
-  InvocationView(..),
-  ModuleBindings(..),
-  ExportBinding(..),
-  ModuleSeed,
-  PreludePreamble(..),
-  GraphOut(..),
-  ModuleServe(..),
-  GraphDrive(..),
-  GraphPreamble(..),
-  ElabResult(..),
-  elabFactsOf,
-  DrainFinding(..),
-  MarkSets(..),
-  PreludeMarkFacts(..),
-}
 import map as IdMap
 
 import types.evidence.{ScopeId(..)}
@@ -292,140 +330,6 @@ import types.prelude_elab.{
   heldPreludeEvCounter,
   preludeElabFor,
   withShippedRows,
-}
-import types.tc_mono.{
-  anyMember,
-  dedupI,
-  headTyconMono,
-  instantiateFields,
-  invocationHeadKey,
-  monoUnboundIds,
-  substMono,
-  tconBuiltin,
-}
-import types.tc_state.{
-  builtinCtors,
-  callUOblsWindow,
-  checkRunResidue,
-  currentScopeStore,
-  emptyDataEnv,
-  freshGraphRun,
-  graphLineageRun,
-  initialGraphCtx,
-  initialModuleCtx,
-  interners,
-  internersOf,
-  mctxAt,
-  tcConfigOf,
-  mintGraphCtx,
-  noteHighWater,
-  noteInterners,
-  raiseToHighWater,
-  wMark,
-}
-import types.tc_env.{
-  aliasOwnAt,
-  aliasUniverseAt,
-  ceLookupAt,
-  ceRowMethodNames,
-  ceRowRequired,
-  declEnvModule,
-  emptyDeclEnvAcc,
-  funDefs,
-  ieRowInst,
-  ieRowMethodNames,
-  ieRowOrd,
-  ieRowsAll,
-  ieRowTriple,
-  ifaceNamedMethodRows,
-  ifaceTabKey,
-  instRefMid,
-  instRefSeq,
-  importerMethodRows,
-  namesToSet,
-  ordOfIndex,
-  publicDataDecls,
-}
-import types.tc_diag_text.{
-  prependConflict,
-  prependIncomparable,
-  dropAmbiguity,
-  stickyDiagsInPushOrder,
-}
-import types.tc_scope.{
-  importFormRows,
-  memberAliasSpellings,
-  qualifiedAliasSpellings,
-  renameAliasedMethods,
-  seedExplicitOverWild,
-  seedFromBindings,
-}
-import types.tc_unify.{
-  openScope, ambiguousImportTyvarId, enterLevel, exitLevel, freshVar, recordObl,
-  unify, closeScope
-}
-import types.tc_decls_types.{
-  populateEffectDomainsGraph,
-}
-import types.tc_decls.{
-  buildDeclEnvs,
-  dataEnvFromDeclsGo,
-  declEnvAccOf,
-  declEnvModulesFrom,
-  importerDefiners,
-  noExportsSeen,
-  privateModuleExports,
-  publicModuleExports,
-  siblingDepEnv,
-  stampGraphDecls,
-  tagModuleExports,
-  withDeclParamKinds,
-}
-import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
-import types.tc_solve_entail.{
-  directSuperGoals,
-}
-import types.tc_solve.{
-  goalsMark, publicationFacts, returnPosMethodNames, routesOfMonosTopV
-}
-import types.tc_solve_check.{
-  checkCallObligationsU,
-}
-import types.tc_grants.{grantOrder}
-import types.tc_mark.{
-  constrainedSigNames,
-  markDictNames,
-  markSetsOf,
-  scopeAnswersOf,
-}
-import types.tc_occurrence.{
-  argDispatchIndices, argDispatchIndicesById, methodConstraintNames
-}
-import types.tc_groups.{
-  allEVars,
-}
-import types.tc_elab.{
-  dictPassModulesIfEnabled,
-  drivenEvidence,
-}
-import types.tc_global.{
-  graphCoherenceConflict,
-}
-import types.tc_module.{
-  publishCore,
-  publishOwn,
-  publishedCore,
-  claimModuleSymbols,
-  checkBodyImpl,
-  checkGraphFinish,
-  checkModuleFull,
-  checkModuleFullDiags,
-  externSchemesGo,
-  captureEntryTables,
-  settleClosedBody,
-}
-import types.tc_stamp.{
-  captureTypeErrors, drainStampQueue, prependInterfaces, verdictFinding
 }
 
 -- What `IO` joins in this drive: the selected profile's grants of the alias
@@ -2836,7 +2740,40 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_mark_sets") ((mem "PreludeAnswer" false) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "instantiateTracked" false) (mem "recordSchemeCallObligations" false) (mem "lookupSchemeObls" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "publicationFacts" false) (mem "returnPosMethodNames" false) (mem "routesOfMonosTopV" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "externDecls" false) (mem "addExternNames" false) (mem "ffiExternTypeRowsWith" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "unify" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "SiteKind" true) (mem "Provenance" true) (mem "GoalPayload" true) (mem "Predicate" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "siteFor" false) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "DrainFinding" true))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "grantOrder" false))))
+(DUse false (UseGroup ("types" "tc_global") ((mem "graphCoherenceConflict" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "openScope" false) (mem "recordObl" false) (mem "closeScope" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "directSuperGoals" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "InvocationView" true))))
+(DUse false (UseGroup ("types" "tc_groups") ((mem "allEVars" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "ifaceNamedMethodRows" false) (mem "importerMethodRows" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "NumBoundaryDisposition" true) (mem "DeclaringBinder" true))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
+(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false) (mem "markDictNames" false) (mem "markSetsOf" false) (mem "scopeAnswersOf" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "emptyDataEnv" false) (mem "freshGraphRun" false) (mem "graphLineageRun" false) (mem "initialGraphCtx" false) (mem "initialModuleCtx" false) (mem "interners" false) (mem "internersOf" false) (mem "mctxAt" false) (mem "tcConfigOf" false) (mem "mintGraphCtx" false) (mem "noteHighWater" false) (mem "noteInterners" false) (mem "raiseToHighWater" false) (mem "wMark" false) (mem "emptyDeclEnvAcc" false))))
+(DUse false (UseGroup ("types" "tc_elab") ((mem "dictPassModulesIfEnabled" false) (mem "drivenEvidence" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false) (mem "dedupI" false) (mem "headTyconMono" false) (mem "instantiateFields" false) (mem "invocationHeadKey" false) (mem "monoUnboundIds" false) (mem "substMono" false) (mem "tconBuiltin" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "instRefMid" false) (mem "instRefSeq" false))))
+(DUse false (UseGroup ("types" "tc_module") ((mem "publishCore" false) (mem "publishOwn" false) (mem "publishedCore" false) (mem "claimModuleSymbols" false) (mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "externSchemesGo" false) (mem "captureEntryTables" false) (mem "settleClosedBody" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndices" false) (mem "argDispatchIndicesById" false) (mem "methodConstraintNames" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "CheckedModule" true) (mem "Driven" true) (mem "ServeStep" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "drivePrelude" false) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "funDefs" false) (mem "ifaceTabKey" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "buildDeclEnvs" false) (mem "dataEnvFromDeclsGo" false) (mem "declEnvAccOf" false) (mem "declEnvModulesFrom" false) (mem "importerDefiners" false) (mem "noExportsSeen" false) (mem "privateModuleExports" false) (mem "publicModuleExports" false) (mem "siblingDepEnv" false) (mem "stampGraphDecls" false) (mem "tagModuleExports" false) (mem "withDeclParamKinds" false) (mem "declEnvModule" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "freshVar" false))))
+(DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "prependInterfaces" false) (mem "verdictFinding" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "exitLevel" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "invocationViewOf" false) (mem "seatInvocationView" false) (mem "captureModulesOf" false) (mem "invocationResolver" false) (mem "slotVariances" false) (mem "ctorsByHead" false) (mem "paramPolaritiesIn" false) (mem "frozenInvocationOps" false) (mem "completionInvocationViews" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "spineParts" false))))
@@ -2845,7 +2782,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "builtinLabel" false) (mem "atomWith" false) (mem "pureRow" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CheckedModule" true) (mem "Driven" true) (mem "SiteKind" true) (mem "ServeStep" true) (mem "Provenance" true) (mem "NumBoundaryDisposition" true) (mem "GoalPayload" true) (mem "DeclaringBinder" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "siteFor" false) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "GraphCtx" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "drivePrelude" false) (mem "PreludeAnswer" false) (mem "Predicate" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" false) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false) (mem "DrainFinding" true) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
@@ -2873,26 +2809,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "serve_policy") ((mem "DiagsPayload" true) (mem "ServeOps" true) (mem "StepKeys" false) (mem "diagsPayload" false) (mem "serveStateOf" false) (mem "diagsServe" false) (mem "treeServe" false) (mem "isSubject" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "PreludeInterface" false) (mem "freezeInterface" false) (mem "thawInterface" false) (mem "seedPreludeInterface" false) (mem "preludeCacheHit" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" true) (mem "heldPreludeEvCounter" false) (mem "preludeElabFor" false) (mem "withShippedRows" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false) (mem "dedupI" false) (mem "headTyconMono" false) (mem "instantiateFields" false) (mem "invocationHeadKey" false) (mem "monoUnboundIds" false) (mem "substMono" false) (mem "tconBuiltin" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "emptyDataEnv" false) (mem "freshGraphRun" false) (mem "graphLineageRun" false) (mem "initialGraphCtx" false) (mem "initialModuleCtx" false) (mem "interners" false) (mem "internersOf" false) (mem "mctxAt" false) (mem "tcConfigOf" false) (mem "mintGraphCtx" false) (mem "noteHighWater" false) (mem "noteInterners" false) (mem "raiseToHighWater" false) (mem "wMark" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "recordObl" false) (mem "unify" false) (mem "closeScope" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "buildDeclEnvs" false) (mem "dataEnvFromDeclsGo" false) (mem "declEnvAccOf" false) (mem "declEnvModulesFrom" false) (mem "importerDefiners" false) (mem "noExportsSeen" false) (mem "privateModuleExports" false) (mem "publicModuleExports" false) (mem "siblingDepEnv" false) (mem "stampGraphDecls" false) (mem "tagModuleExports" false) (mem "withDeclParamKinds" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "externDecls" false) (mem "addExternNames" false) (mem "ffiExternTypeRowsWith" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "directSuperGoals" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "publicationFacts" false) (mem "returnPosMethodNames" false) (mem "routesOfMonosTopV" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "grantOrder" false))))
-(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false) (mem "markDictNames" false) (mem "markSetsOf" false) (mem "scopeAnswersOf" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndices" false) (mem "argDispatchIndicesById" false) (mem "methodConstraintNames" false))))
-(DUse false (UseGroup ("types" "tc_groups") ((mem "allEVars" false))))
-(DUse false (UseGroup ("types" "tc_elab") ((mem "dictPassModulesIfEnabled" false) (mem "drivenEvidence" false))))
-(DUse false (UseGroup ("types" "tc_global") ((mem "graphCoherenceConflict" false))))
-(DUse false (UseGroup ("types" "tc_module") ((mem "publishCore" false) (mem "publishOwn" false) (mem "publishedCore" false) (mem "claimModuleSymbols" false) (mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "externSchemesGo" false) (mem "captureEntryTables" false) (mem "settleClosedBody" false))))
-(DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "prependInterfaces" false) (mem "verdictFinding" false))))
 (DTypeSig true "ioJoinAtoms" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "ioJoinAtoms" ((PVar "domains") (PVar "grants")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "l")) (EApp (EApp (EVar "map") (ELam ((PVar "granted")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "writtenParam") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))) (EVar "granted"))))) (EApp (EApp (EVar "lookupAssoc") (EVar "l")) (EVar "grants"))))) (EVar "hostLabels")))
 (DTypeSig false "seedAbstractRecordTypes" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Unit")))))
@@ -3183,7 +3099,40 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "preludeMarkFactsOf" ((PVar "coreDecls")) (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EApp (EVar "returnPosMethodNames") (EVar "coreDecls"))) (fa "pmfMethodConstraints" (EApp (EVar "methodConstraintNames") (EVar "coreDecls"))) (fa "pmfArgDispatch" (EApp (EVar "argDispatchIndices") (EVar "coreDecls"))) (fa "pmfArgDispatchById" (EApp (EVar "argDispatchIndicesById") (EVar "coreDecls"))) (fa "pmfConstrainedNames" (EApp (EVar "constrainedSigNames") (EVar "coreDecls"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_mark_sets") ((mem "PreludeAnswer" false) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "instantiateTracked" false) (mem "recordSchemeCallObligations" false) (mem "lookupSchemeObls" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "publicationFacts" false) (mem "returnPosMethodNames" false) (mem "routesOfMonosTopV" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "externDecls" false) (mem "addExternNames" false) (mem "ffiExternTypeRowsWith" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "unify" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "SiteKind" true) (mem "Provenance" true) (mem "GoalPayload" true) (mem "Predicate" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "siteFor" false) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "DrainFinding" true))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "grantOrder" false))))
+(DUse false (UseGroup ("types" "tc_global") ((mem "graphCoherenceConflict" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "openScope" false) (mem "recordObl" false) (mem "closeScope" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "directSuperGoals" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "InvocationView" true))))
+(DUse false (UseGroup ("types" "tc_groups") ((mem "allEVars" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "ifaceNamedMethodRows" false) (mem "importerMethodRows" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "NumBoundaryDisposition" true) (mem "DeclaringBinder" true))))
+(DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
+(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false) (mem "markDictNames" false) (mem "markSetsOf" false) (mem "scopeAnswersOf" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "emptyDataEnv" false) (mem "freshGraphRun" false) (mem "graphLineageRun" false) (mem "initialGraphCtx" false) (mem "initialModuleCtx" false) (mem "interners" false) (mem "internersOf" false) (mem "mctxAt" false) (mem "tcConfigOf" false) (mem "mintGraphCtx" false) (mem "noteHighWater" false) (mem "noteInterners" false) (mem "raiseToHighWater" false) (mem "wMark" false) (mem "emptyDeclEnvAcc" false))))
+(DUse false (UseGroup ("types" "tc_elab") ((mem "dictPassModulesIfEnabled" false) (mem "drivenEvidence" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false) (mem "dedupI" false) (mem "headTyconMono" false) (mem "instantiateFields" false) (mem "invocationHeadKey" false) (mem "monoUnboundIds" false) (mem "substMono" false) (mem "tconBuiltin" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "instRefMid" false) (mem "instRefSeq" false))))
+(DUse false (UseGroup ("types" "tc_module") ((mem "publishCore" false) (mem "publishOwn" false) (mem "publishedCore" false) (mem "claimModuleSymbols" false) (mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "externSchemesGo" false) (mem "captureEntryTables" false) (mem "settleClosedBody" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndices" false) (mem "argDispatchIndicesById" false) (mem "methodConstraintNames" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "CheckedModule" true) (mem "Driven" true) (mem "ServeStep" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "drivePrelude" false) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "funDefs" false) (mem "ifaceTabKey" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "buildDeclEnvs" false) (mem "dataEnvFromDeclsGo" false) (mem "declEnvAccOf" false) (mem "declEnvModulesFrom" false) (mem "importerDefiners" false) (mem "noExportsSeen" false) (mem "privateModuleExports" false) (mem "publicModuleExports" false) (mem "siblingDepEnv" false) (mem "stampGraphDecls" false) (mem "tagModuleExports" false) (mem "withDeclParamKinds" false) (mem "declEnvModule" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "freshVar" false))))
+(DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "prependInterfaces" false) (mem "verdictFinding" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "exitLevel" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "invocationViewOf" false) (mem "seatInvocationView" false) (mem "captureModulesOf" false) (mem "invocationResolver" false) (mem "slotVariances" false) (mem "ctorsByHead" false) (mem "paramPolaritiesIn" false) (mem "frozenInvocationOps" false) (mem "completionInvocationViews" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "spineParts" false))))
@@ -3192,7 +3141,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "builtinLabel" false) (mem "atomWith" false) (mem "pureRow" false))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseGroup ("types" "effect_invocation") ((mem "InvocationOps" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CheckedModule" true) (mem "Driven" true) (mem "SiteKind" true) (mem "ServeStep" true) (mem "Provenance" true) (mem "NumBoundaryDisposition" true) (mem "GoalPayload" true) (mem "DeclaringBinder" true) (mem "Accumulate" true) (mem "ModulePlace" true) (mem "FoldPlan" true) (mem "siteFor" false) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "ImplRow" true) (mem "ImplEnv" true) (mem "ClassEnv" true) (mem "GraphCtx" true) (mem "DriveInputs" true) (mem "DriveArgs" true) (mem "DriveOutputs" true) (mem "withPublishedManifests" false) (mem "manifestDriverFor" false) (mem "drivePrelude" false) (mem "PreludeAnswer" false) (mem "Predicate" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "InvocationView" true) (mem "ModuleBindings" true) (mem "ExportBinding" true) (mem "ModuleSeed" false) (mem "PreludePreamble" true) (mem "GraphOut" true) (mem "ModuleServe" true) (mem "GraphDrive" true) (mem "GraphPreamble" true) (mem "ElabResult" true) (mem "elabFactsOf" false) (mem "DrainFinding" true) (mem "MarkSets" true) (mem "PreludeMarkFacts" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
@@ -3220,26 +3168,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "serve_policy") ((mem "DiagsPayload" true) (mem "ServeOps" true) (mem "StepKeys" false) (mem "diagsPayload" false) (mem "serveStateOf" false) (mem "diagsServe" false) (mem "treeServe" false) (mem "isSubject" false))))
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "PreludeInterface" false) (mem "freezeInterface" false) (mem "thawInterface" false) (mem "seedPreludeInterface" false) (mem "preludeCacheHit" false))))
 (DUse false (UseGroup ("types" "prelude_elab") ((mem "PreludeElab" true) (mem "heldPreludeEvCounter" false) (mem "preludeElabFor" false) (mem "withShippedRows" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "anyMember" false) (mem "dedupI" false) (mem "headTyconMono" false) (mem "instantiateFields" false) (mem "invocationHeadKey" false) (mem "monoUnboundIds" false) (mem "substMono" false) (mem "tconBuiltin" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "callUOblsWindow" false) (mem "checkRunResidue" false) (mem "currentScopeStore" false) (mem "emptyDataEnv" false) (mem "freshGraphRun" false) (mem "graphLineageRun" false) (mem "initialGraphCtx" false) (mem "initialModuleCtx" false) (mem "interners" false) (mem "internersOf" false) (mem "mctxAt" false) (mem "tcConfigOf" false) (mem "mintGraphCtx" false) (mem "noteHighWater" false) (mem "noteInterners" false) (mem "raiseToHighWater" false) (mem "wMark" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "recordObl" false) (mem "unify" false) (mem "closeScope" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "buildDeclEnvs" false) (mem "dataEnvFromDeclsGo" false) (mem "declEnvAccOf" false) (mem "declEnvModulesFrom" false) (mem "importerDefiners" false) (mem "noExportsSeen" false) (mem "privateModuleExports" false) (mem "publicModuleExports" false) (mem "siblingDepEnv" false) (mem "stampGraphDecls" false) (mem "tagModuleExports" false) (mem "withDeclParamKinds" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "externDecls" false) (mem "addExternNames" false) (mem "ffiExternTypeRowsWith" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "directSuperGoals" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "goalsMark" false) (mem "publicationFacts" false) (mem "returnPosMethodNames" false) (mem "routesOfMonosTopV" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "grantOrder" false))))
-(DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false) (mem "markDictNames" false) (mem "markSetsOf" false) (mem "scopeAnswersOf" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndices" false) (mem "argDispatchIndicesById" false) (mem "methodConstraintNames" false))))
-(DUse false (UseGroup ("types" "tc_groups") ((mem "allEVars" false))))
-(DUse false (UseGroup ("types" "tc_elab") ((mem "dictPassModulesIfEnabled" false) (mem "drivenEvidence" false))))
-(DUse false (UseGroup ("types" "tc_global") ((mem "graphCoherenceConflict" false))))
-(DUse false (UseGroup ("types" "tc_module") ((mem "publishCore" false) (mem "publishOwn" false) (mem "publishedCore" false) (mem "claimModuleSymbols" false) (mem "checkBodyImpl" false) (mem "checkGraphFinish" false) (mem "checkModuleFull" false) (mem "checkModuleFullDiags" false) (mem "externSchemesGo" false) (mem "captureEntryTables" false) (mem "settleClosedBody" false))))
-(DUse false (UseGroup ("types" "tc_stamp") ((mem "captureTypeErrors" false) (mem "drainStampQueue" false) (mem "prependInterfaces" false) (mem "verdictFinding" false))))
 (DTypeSig true "ioJoinAtoms" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "ioJoinAtoms" ((PVar "domains") (PVar "grants")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "l")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "granted")) (EApp (EApp (EVar "atomWith") (EApp (EVar "builtinLabel") (EVar "l"))) (EApp (EApp (EVar "writtenParam") (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EVar "builtinLabel") (EVar "l")))) (EVar "granted"))))) (EApp (EApp (EVar "lookupAssoc") (EVar "l")) (EVar "grants"))))) (EVar "hostLabels")))
 (DTypeSig false "seedAbstractRecordTypes" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "Unit")))))

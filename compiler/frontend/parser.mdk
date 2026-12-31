@@ -4,10 +4,11 @@
 -- `parse_types`, each importing the ones after it.  Precedence and associativity are
 -- specified in docs/spec/SYNTAX.md.
 
-import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
-import frontend.parse_hints.{
-  prescanDiagnostic, rawLiteralAfterDot, rawStringEndedEarly
+import frontend.parse_locate.{
+  LexedText(..), locateOffset, locateTokenDiagnostic
 }
+import frontend.parse_prescan.{prescanDiagnostic}
+import frontend.parse_raw_string.{rawLiteralAfterDot, rawStringEndedEarly}
 import frontend.parse_foreign.{foreignSyntax}
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMode(..),
@@ -213,7 +214,7 @@ parseSourcePairsWithIndex src tokList offPairs index =
   let offs = arrayFromList (map fst offPairs)
   let ends () = arrayFromList (map snd offPairs)
   let text = LexedText { src, index, toks, offs, ends }
-  match prescanErrorWithEnds src index toks offs ends
+  match prescanError text
     Some e => Err (parseErrorDiagnostic e)
     None =>
       let ctx = newParseContext src toks (arrayFromList offPairs)
@@ -277,17 +278,6 @@ parseLocated src = match tokenizeWithOffsetPairs src
 
 -- ── located parse errors ──────────────────────────────────────────────────
 
--- A source and its tokens, from which the place of a failure is read.  [offs] holds
--- each token's start offset; [index] and [ends], the end offsets, are built only for
--- an error.
-data LexedText = LexedText {
-  src : String,
-  index : Unit -> SourceIndex,
-  toks : Array Token,
-  offs : Array Int,
-  ends : Unit -> Array Int,
-}
-
 offsetOf : LexedText -> Int -> Int
 offsetOf text pos = locateOffset text.toks text.offs (stringLength text.src) pos
 
@@ -331,30 +321,19 @@ deepenLeftover ctx text pos =
     POk _ _ => leftover ()
 
 mkLocated : LexedText -> ParseDiagnosticKind -> Int -> ParseError
-mkLocated (text@(LexedText { src, index, toks, offs, ... })) kind pos =
-  let srcLen = stringLength src
-  let ends = text.ends ()
-  match (
-    rawStringEndedEarly src index toks offs (() => ends),
-    rawLiteralAfterDot src toks offs pos,
-  )
-    (Some early, _) => ParseError early
-    (None, Some lit) =>
-      ParseError
-        (locateTokenDiagnostic
-          index
-          toks
-          offs
-          ends
-          srcLen
-          RawStringAfterDot
-          lit)
-    (None, None) =>
-      let (at, said) =
-        optionOr
-          (pos, leadingColonKind text kind pos)
-          (foreignSyntax toks offs pos kind)
-      ParseError (locateTokenDiagnostic index toks offs ends srcLen said at)
+mkLocated text kind pos = match (
+  rawStringEndedEarly text,
+  rawLiteralAfterDot text pos,
+)
+  (Some early, _) => ParseError early
+  (None, Some lit) =>
+    ParseError (locateTokenDiagnostic text RawStringAfterDot lit)
+  (None, None) =>
+    let (at, said) =
+      optionOr
+        (pos, leadingColonKind text kind pos)
+        (foreignSyntax text.toks text.offs pos kind)
+    ParseError (locateTokenDiagnostic text said at)
 
 -- A signature whose `:` begins the next line, as Haskell writes `::`, fails
 -- wherever the layout ends the name's line; the fix is the line break's
@@ -475,16 +454,10 @@ export
 parseLocatedResult : String -> Result ParseError (List Decl)
 parseLocatedResult src = parseLexed LocatedChecked src (lexSource src)
 
--- End offsets are needed only when a diagnostic is located, not by the scan.
-prescanErrorWithEnds : String ->
-  (Unit -> SourceIndex) ->
-  Array Token ->
-  Array Int ->
-  (Unit -> Array Int) ->
-  Option ParseError
-prescanErrorWithEnds src index toks offs ends =
+prescanError : LexedText -> Option ParseError
+prescanError text =
   stageBump "parse.prescan"
-  map ParseError (prescanDiagnostic src index toks offs ends (stringLength src))
+  map ParseError (prescanDiagnostic text)
 
 -- The refusals found before parsing, over the `tokenizeWithOffsetPairs` shape that
 -- `fmt` holds.
@@ -499,12 +472,13 @@ prescanErrorPairsWithIndex : String ->
   List (Int, Int) ->
   (Unit -> SourceIndex) ->
   Option ParseError
-prescanErrorPairsWithIndex src tokList offPairs index = prescanErrorWithEnds
-  src
-  index
-  (arrayFromList tokList)
-  (arrayFromList (map fst offPairs))
-  (() => arrayFromList (map snd offPairs))
+prescanErrorPairsWithIndex src tokList offPairs index = prescanError LexedText {
+  src = src,
+  index = index,
+  toks = arrayFromList tokList,
+  offs = arrayFromList (map fst offPairs),
+  ends = () => arrayFromList (map snd offPairs),
+}
 
 -- Shared body of `parseResult` / `parseLocatedResult`: the pre-scans, then the
 -- grammar, over an ALREADY-tokenized stream.  Split out so the located entry
@@ -549,11 +523,9 @@ parseResultOver mode src lineStarts toks offs spans =
   let ends () =
     arrayMakeWith (arrayLength spans) (i => snd (arrayGetUnsafe i spans))
   let index () = indexSource src
-  match prescanErrorWithEnds src index toks offs ends
+  let text = LexedText { src, index, toks, offs, ends }
+  match prescanError text
     Some e => Err e
     None =>
       let ctx = newParseContextLines mode src lineStarts toks spans
-      resultDeclsResult
-        ctx
-        LexedText { src, index, toks, offs, ends }
-        (runPWith ctx parseProgram 0)
+      resultDeclsResult ctx text (runPWith ctx parseProgram 0)

@@ -1,10 +1,12 @@
 # META
-source_lines=379
+source_lines=380
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/check_json.mdk — `check` as a JSON report, from a file or from a text, for
 -- `medaka check --json` and the MCP server.
 
+import types.tc_types.{TraceSink}
+import types.tc_drive.{DriveInputs(..)}
 import driver.interface_files.{PreludeInputs(..)}
 import driver.stage_diags.{overrideDiag}
 import driver.diagnostics.{
@@ -30,7 +32,6 @@ import frontend.parser.{
 }
 import list.{last}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..), TraceSink}
 import types.target_profile.{selectedProfile}
 import driver.load_error.{LoadError(..)}
 import driver.load_records.{LoadedDecls(..), idAndDecls}
@@ -382,6 +383,8 @@ withModulesHelp stdlibDir (LoadUnknownModule mid importer site) (Diag sev (Coded
   Diag sev (Coded RModuleLoad) msg loc help fix others
 withModulesHelp _ _ d = d
 # DESUGAR
+(DUse false (UseGroup ("types" "tc_types") ((mem "TraceSink" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true))))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "overrideDiag" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "ChainSteps" true) (mem "keyedLoad" false) (mem "checkDriveReport" false) (mem "noStoredModules" false) (mem "FrontPolicy" true) (mem "ServedFront" true) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "frontEnd" false) (mem "loadErrorDiag" false) (mem "judgeInProject" false) (mem "ProjectQuery" true) (mem "freshLoad" false) (mem "checkQuery" false) (mem "analyzeProjectResolved" false) (mem "chainKeyOf" false) (mem "TextJudge" false) (mem "frontProgramOf" false))))
@@ -398,7 +401,6 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseResult" false) (mem "ParseError" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "TraceSink" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true))))
 (DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
@@ -454,6 +456,8 @@ withModulesHelp _ _ d = d
 (DFunDef false "withModulesHelp" ((PVar "stdlibDir") (PCon "LoadUnknownModule" (PVar "mid") (PVar "importer") (PVar "site")) (PCon "Diag" (PVar "sev") (PCon "Coded" (PCon "RModuleLoad")) (PVar "msg") (PVar "loc") (PCon "None") (PVar "fix") (PVar "others"))) (EBlock (DoLet false false (PVar "projectRoot") (EApp (EApp (EVar "map") (EVar "findProjectRootOrSelf")) (EApp (EVar "entryDirectory") (EVar "importer")))) (DoLet false false (PVar "written") (EApp (EApp (EApp (EVar "option") (EVar "mid")) (ELam ((PTuple (PVar "src") PWild)) (EApp (EApp (EVar "importWritten") (EVar "mid")) (EApp (EVar "parseLocated") (EVar "src"))))) (EVar "site"))) (DoLet false false (PVar "help") (EMatch (EApp (EApp (EApp (EVar "missingModuleHelp") (EVar "projectRoot")) (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "written")) (arm (PCon "Some" (PVar "help")) () (EApp (EVar "Some") (EVar "help"))) (arm (PCon "None") () (EMatch (EApp (EVar "availableModulesText") (EVar "stdlibDir")) (arm (PLit (LString "")) () (EVar "None")) (arm (PVar "txt") () (EApp (EVar "Some") (EVar "txt"))))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EApp (EVar "Coded") (EVar "RModuleLoad"))) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "others")))))
 (DFunDef false "withModulesHelp" (PWild PWild (PVar "d")) (EVar "d"))
 # MARK
+(DUse false (UseGroup ("types" "tc_types") ((mem "TraceSink" false))))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true))))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "overrideDiag" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "ChainSteps" true) (mem "keyedLoad" false) (mem "checkDriveReport" false) (mem "noStoredModules" false) (mem "FrontPolicy" true) (mem "ServedFront" true) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "frontEnd" false) (mem "loadErrorDiag" false) (mem "judgeInProject" false) (mem "ProjectQuery" true) (mem "freshLoad" false) (mem "checkQuery" false) (mem "analyzeProjectResolved" false) (mem "chainKeyOf" false) (mem "TextJudge" false) (mem "frontProgramOf" false))))
@@ -470,7 +474,6 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocated" false) (mem "parseLocatedResult" false) (mem "parseResult" false) (mem "ParseError" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "TraceSink" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true))))
 (DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))

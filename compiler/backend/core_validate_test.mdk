@@ -1,3 +1,4 @@
+import types.tc_elab.{grantWholeDomain}
 import frontend.ast.{Loc(..)}
 import frontend.route.{instanceRoute}
 import backend.package_identity.{IdentityPlan(..)}
@@ -130,13 +131,13 @@ import backend.llvm_emit_units.{emitUnit as llvmUnitChecked}
 import backend.llvm_emit_gaps.{emitProgramGaps as llvmCensusChecked}
 import backend.llvm_symbols as LlvmSymbols
 import backend.emit_plan.{EmitPlan(..), buildEmitPlan}
-import backend.wasm_demand as WasmDemand
+import backend.wasm_demand_plan.{WasmDemandPlan(..)}
+import backend.wasm_host_imports.{PlannedImport(..)}
 import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
 
 import types.target_profile.{lookupProfile}
 import test_process.{underRoot, boundedVerbSeconds, withScratchDir}
 import string.{contains, split, startsWith}
-import types.tc_elab.{grantWholeDomain}
 
 -- The Wasm emitters as these tests read them.  None of the programs here has a
 -- physical-symbol defect, so a defect stands in the text as its codes.

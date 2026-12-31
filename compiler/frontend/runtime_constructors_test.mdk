@@ -1,5 +1,5 @@
 import types.private_mangle as M
-import backend.wasm_demand as W
+import backend.wasm_program_modes as W
 import frontend.runtime_constructors.{
   RuntimeOwner(..), RuntimeCtorId(..), RuntimeCtorFact(..), namedRuntimeCtor,
   runtimeCtorFact, runtimeRoster, runtimeCtorName, runtimeOwnerWord

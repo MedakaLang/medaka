@@ -19,6 +19,7 @@ stages=DESUGAR,MARK
 -- allows.  A dependent left out is listed, never passed over.  So is one whose types were not checked, because a name in
 -- it, or in a file it imports, does not resolve.
 
+import types.tc_drive.{DriveInputs(..)}
 import driver.diagnostic_value.{Diag(..), diagIdKind, diagIdText, eachPlace}
 import driver.interface_files.{PreludeInputs(..)}
 import driver.diagnostics.{
@@ -58,7 +59,6 @@ import types.publish.{PartialAnalysis(..), PubScheme(..), TcReport(..)}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{profileName, selectedProfile}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
 
 -- [ccEntries] are the programs and tests the checks loaded, [ccJoint] of them in one
 -- load, and [ccChecked] the project's files those checks read.  [ccUnchecked] are the
@@ -1122,6 +1122,7 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
   _ => False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "diagIdKind" false) (mem "diagIdText" false) (mem "eachPlace" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "ProjectAnalysis" true) (mem "ProjectLoad" true) (mem "analyzeProjectResolved" false) (mem "checkQuery" false) (mem "diagIsError" false) (mem "freshLoad" false))))
@@ -1151,7 +1152,6 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DData Public "ChangeCheck" () ((variant "ChangeCheck" (ConNamed (field "ccDelta" (TyCon "Delta")) (field "ccUnknown" (TyApp (TyCon "List") (TyCon "Finding"))) (field "ccEntries" (TyApp (TyCon "List") (TyCon "String"))) (field "ccJoint" (TyCon "Int")) (field "ccAsModules" (TyApp (TyCon "List") (TyCon "String"))) (field "ccChecked" (TyApp (TyCon "List") (TyCon "String"))) (field "ccUnchecked" (TyApp (TyCon "List") (TyCon "String"))) (field "ccUntypedBefore" (TyApp (TyCon "List") (TyCon "String"))) (field "ccUntypedAfter" (TyApp (TyCon "List") (TyCon "String"))) (field "ccProfile" (TyApp (TyCon "Option") (TyCon "String"))) (field "ccCompared" (TyCon "Bool"))))) ())
 (DData Private "Graph" () ((variant "Graph" (ConNamed (field "grImporters" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "grReads" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "grIsHome" (TyFun (TyCon "String") (TyCon "Bool"))) (field "grWeight" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))))) ())
 (DTypeSig false "graphOf" (TyFun (TyCon "String") (TyFun (TyCon "Snapshot") (TyEffect ("IO") None (TyCon "Graph")))))
@@ -1257,6 +1257,7 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DFunDef false "givesUnit" ((PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "diagIdKind" false) (mem "diagIdText" false) (mem "eachPlace" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "ProjectAnalysis" true) (mem "ProjectLoad" true) (mem "analyzeProjectResolved" false) (mem "checkQuery" false) (mem "diagIsError" false) (mem "freshLoad" false))))
@@ -1286,7 +1287,6 @@ givesUnit (Forall _ _ _ _ _ t) = match normalize t
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DData Public "ChangeCheck" () ((variant "ChangeCheck" (ConNamed (field "ccDelta" (TyCon "Delta")) (field "ccUnknown" (TyApp (TyCon "List") (TyCon "Finding"))) (field "ccEntries" (TyApp (TyCon "List") (TyCon "String"))) (field "ccJoint" (TyCon "Int")) (field "ccAsModules" (TyApp (TyCon "List") (TyCon "String"))) (field "ccChecked" (TyApp (TyCon "List") (TyCon "String"))) (field "ccUnchecked" (TyApp (TyCon "List") (TyCon "String"))) (field "ccUntypedBefore" (TyApp (TyCon "List") (TyCon "String"))) (field "ccUntypedAfter" (TyApp (TyCon "List") (TyCon "String"))) (field "ccProfile" (TyApp (TyCon "Option") (TyCon "String"))) (field "ccCompared" (TyCon "Bool"))))) ())
 (DData Private "Graph" () ((variant "Graph" (ConNamed (field "grImporters" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "grReads" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "grIsHome" (TyFun (TyCon "String") (TyCon "Bool"))) (field "grWeight" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))))) ())
 (DTypeSig false "graphOf" (TyFun (TyCon "String") (TyFun (TyCon "Snapshot") (TyEffect ("IO") None (TyCon "Graph")))))

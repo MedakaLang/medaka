@@ -3,6 +3,8 @@
 -- `interface_cmd_test`): a keyed drive over named sources, the fixture chain leaf,
 -- mid, entry, the rendering of a report, and the scratch stdlib and spawned
 -- binary the file-writing tests run against.
+import types.tc_types.{GraphCtx}
+import types.tc_drive.{DriveOutputs(..), StepKeys(..)}
 import test_process.{underRoot, medakaBin}
 import support.diag_codes.{codeText}
 import frontend.ast.{Decl}
@@ -10,7 +12,6 @@ import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl}
 import types.publish.{ModDiags(..), TcDiag(..), TcReport(..), ppPubScheme}
-import types.tc_types.{DriveOutputs(..), GraphCtx, StepKeys(..)}
 import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, checkModulesChainReportForGraph}
 

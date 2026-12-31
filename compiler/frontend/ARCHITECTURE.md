@@ -15,9 +15,12 @@ desugared and resolved AST that `types/` infers over. Syntactic only: no type in
 | `ast_codec.mdk` | The compact s-expression codec for elaborated declarations and evidence rows: an `SExp` writer and a cursor reader that fails closed; imports `ast` and `support/` only | `declsSExp`, `readDecls`, `evEntriesSExp`, `readEvEntries`, `decodeEvEntries` |
 | `parse_diagnostic.mdk` | Structured parse problems, locations, edits and rendering | `ParseDiagnostic`, `ParseDiagnosticKind`, `locateParseProblem`, `renderParseDiagnostic` |
 | `lex_token.mdk` | Token and raw-token types, token descriptions, predicates and EOF-clamped token access | `Token`, `RawTok`, `describeToken`, `peekTok` |
-| `parse_locate.mdk` | Token offsets and typed diagnostic locations; imports only `lex_token`, `parse_diagnostic` and `support/source_index` | `locateOffset`, `locateTokenDiagnostic` |
-| `parse_hints.mdk` | Syntax-only removed-form and contextual recognition, using a lazy invocation-scoped source index | `prescanDiagnostic`, token-shape helpers |
+| `parse_locate.mdk` | Token offsets and typed diagnostic locations; imports only `lex_token`, `parse_diagnostic` and `support/source_index` | `LexedText`, `locateOffset`, `locateTokenDiagnostic` |
+| `parse_prescan.mdk` | The forms Medaka does not have (removed constructs, habits of other languages), found in the token stream before the grammar reads it, with their order of precedence | `prescanDiagnostic` |
+| `parse_raw_string.mdk` | Raw string literals that end, or begin, where their writer did not mean them to | `rawStringEndedEarly`, `rawLiteralAfterDot` |
+| `parse_hints.mdk` | Advice on a `match` arm that a layout mistake put out of place | `matchContinuationHint` |
 | `lex_literal.mdk` | Literal and character decoding, escapes, and triple dedent | `readLiteral`, `readCharacter`, `dedentSegments`, `dedentTripleInterp` |
+| `lex_number.mdk` | Number literals of every base, their range, and the errors of the spellings that are nearly one | `readNumber`, `missingWhole` |
 | `lex_scan.mdk` | Raw scanning and invocation-owned cursor | `scanRaw`, `scanRawChars`, `scanRawUndedentedChars` |
 | `lex_layout.mdk` | Indentation decisions and token/start/range projections | `applyLayoutTokens`, `applyLayoutStarts`, `applyLayoutRanges` |
 | `lexer.mdk` | Tokenization facade and position adapters | `tokenize`, `tokenizeWithOffsetPairs` |
@@ -73,7 +76,7 @@ The advice is conditional and cannot decide acceptance.
 
 The lexer facade delegates raw scanning and literals to `lex_scan` and
 `lex_literal`, and layout to `lex_layout`. Their dependency graph is acyclic: lexer calls lex_scan and
-lex_layout; lex_scan calls lex_literal; both lex_literal and lex_layout use
+lex_layout; lex_scan calls lex_number and lex_literal, and lex_number calls lex_literal; both lex_literal and lex_layout use
 lex_token, which depends on parse_diagnostic and ast. The owners may use
 support char, util and stage_count and selected stdlib functions; they must not
 import parser, driver, tools, types, IR or backend. The facade alone retains its
@@ -94,7 +97,10 @@ and diagnostic/recovery callers retain their lazy index provider.
   `dedentSegments : List String -> List String`, and
   `dedentTripleInterp : List RawTok -> List RawTok`. Segment builders batch
   owned fragments and join once; they do not append per character or retain the source.
-- **lex_scan** owns raw scanning, numbers, identifiers, operators, comments and
+- **lex_number** owns numbers: `readNumber : Array Char -> Int -> Result LexError
+  (Token, Int)` answers the token and the offset after it. A value is accumulated as
+  two 32-bit halves, which decides between `TInt`, `TWideInt` and the overflow error.
+- **lex_scan** owns raw scanning, identifiers, operators, comments and
   newlines. Its exports are `scanRaw : String -> List RawTok`,
   `scanRawChars : Array Char -> List RawTok`, and
   `scanRawUndedentedChars : Array Char -> List RawTok`; the last serves comment
@@ -105,8 +111,8 @@ and diagnostic/recovery callers retain their lazy index provider.
   one, and closing its last hole returns there. Triple interpolation opener
   metadata survives dedent, and the dedent pass (`dedentTripleInterp`) skips a
   literal nested in a hole when it groups the outer literal's segments.
-  Each scan owns a cursor with the source length and three refs for position,
-  delimiter depth and frame. The `scan` loop takes one raw token from `scanOne`
+  Each scan owns a cursor with the source and two refs, for position and frame. The
+  `scanAll` loop takes one raw token from `scanOne`
   per iteration. Tail-modulo-cons bounds its stack use in native and Wasm.
   The terminal `REnd` carries the source length in characters, including trailing
   whitespace and comments.
@@ -157,11 +163,11 @@ UTF-16 projection stays with SourceIndex.
 
 ## Boundaries and checks
 - `parse_locate` is the single owner of token offset and EOF location rules. The
-  parser and syntax hints both call it; parser adapters wrap typed diagnostics as
-  `ParseError`. `parse_hints` depends only on token, diagnostic, location and
-  support modules, never grammar or tools. Its index provider is invocation-owned
-  and does not escape. Prescan bodies migrate out of `parser`; existing parser
-  prescan APIs remain compatibility adapters.
+  parser, the pre-scan and the raw-string scan all call it; parser adapters wrap typed diagnostics as
+  `ParseError`. `parse_prescan`, `parse_raw_string` and `parse_hints` depend only on
+  token, lexer, diagnostic, location and support modules, never grammar or tools. The index
+  provider of a `LexedText` is invocation-owned and does not escape. The parser's
+  own prescan functions are adapters over `prescanDiagnostic`.
 - Recovery owns current-source partial syntax in `parse_recovery` and
   immutable `recovery_result` values. It drives the strict declaration grammar
   at trustworthy root fences, stops at ambiguous delimiters or terminal lexical

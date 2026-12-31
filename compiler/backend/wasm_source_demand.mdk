@@ -1,0 +1,374 @@
+-- What a program's source names of the runtime, found in one walk of every body.
+
+import support.symbol_encoding.{encodePair}
+import frontend.ast.{Lit(..), Pat(..)}
+import ir.core_ir.{
+  CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..), CImplEntry(..),
+  CImplBody(..), CStmt(..), CArm(..), CHead(..), CTree(..), CTBranch(..),
+  isRuntimeBoundHead
+}
+import ir.extern_types.{ExternDeclFact(..)}
+import ir.extern_lower.{externRuntimeKey}
+import backend.extern_catalog.{
+  WasmUse(..), WasmFamily(..), wasmUses, wasmHostKeys, wasmTupleArities,
+  wasmFamily, fileBoundHostKeys
+}
+import backend.trmc_analysis.{bindName, flattenApp}
+import ir.core_walk as CW
+import support.ordmap.{
+  OrdMap, omEmpty, omInsert, omLookup, omHasKey, omKeys, omFromNames
+}
+import support.util.{reverseL, filterList, listLen}
+import backend.wasm_core_shapes.{isValBind}
+import backend.wasm_host_imports.{JsImport(..)}
+
+-- One walk of every binding and impl body (`wasmDemandOf`).  `uses` holds, once
+-- each, the catalog demands (`wasmUses`) of every runtime extern the program
+-- names and the demands its literals, collection forms and `++`/`::` make.
+-- `refBox` is a `Ref` cell, `divGuard` a `/` or `%`, and `tupleArities` the
+-- distinct tuple arities, first seen first.  A name demands what its extern
+-- does only where the emitter would lower it as that extern (`DemandScope`), so a
+-- binder that shares an extern's name demands nothing.
+public export data WasmDemand = WasmDemand {
+  uses : List WasmUse,
+  refBox : Bool,
+  divGuard : Bool,
+  tupleArities : List Int,
+} deriving (Eq, Debug)
+
+-- ── the wasm demand walk ────────────────────────────────────────────────────
+
+-- the walk's state: the demand so far, newest first, and the host keys and `js`
+-- imports seen
+data DemandAcc = DemandAcc {
+  seenUses : List WasmUse,
+  seenKeys : OrdMap Unit,
+  seenJs : OrdMap JsImport,
+  seenRefBox : Bool,
+  seenDivGuard : Bool,
+  seenArities : List Int,
+}
+
+-- What a bare name denotes where the walk meets it, resolved in the order the
+-- wasm emitter resolves it (`emitAppRef`, `emitTailCallW`, `emitVarRefPlain`).
+-- A binder in scope is a local, whatever else shares its name.  Otherwise a
+-- value reference is a top-level binding of that name, or the `core__`
+-- function a bare prelude name stands for, before it is an extern; an applied
+-- name is an extern before it is a top-level function, unless only its
+-- `core__` function exists.  `topFns` and `topVals` partition the top-level
+-- bindings other than `main` as the emitter's own indexes do.  An extern is a
+-- user extern with a `js` binding (`jsBinds`: name -> (JS name, heads)) before
+-- it is a catalog extern, as in the emitter.
+data DemandScope = DemandScope {
+  locals : OrdMap Unit,
+  topFns : OrdMap Unit,
+  topVals : OrdMap Unit,
+  jsBinds : OrdMap (String, (List String, String)),
+  externFacts : OrdMap ExternDeclFact,
+}
+
+export
+wasmDemandOf : OrdMap ExternDeclFact ->
+  OrdMap (String, (List String, String)) ->
+  List CBind ->
+  List CImplEntry ->
+  (WasmDemand, List String, List JsImport)
+wasmDemandOf externFacts jsBinds groups impls =
+  let start = DemandAcc {
+    seenUses = [],
+    seenKeys = omEmpty,
+    seenJs = omEmpty,
+    seenRefBox = False,
+    seenDivGuard = False,
+    seenArities = [],
+  }
+  let tops = filterList (b => bindName b /= "main") groups
+  let sc = DemandScope {
+    locals = omEmpty,
+    topFns =
+      omFromNames
+        (map bindName (filterList (b => not (isValBind b)) tops))
+        omEmpty,
+    topVals = omFromNames (map bindName (filterList isValBind tops)) omEmpty,
+    jsBinds = jsBinds,
+    externFacts = externFacts,
+  }
+  let acc = fold (dImpl sc) (fold (dBind sc) start groups) impls
+  (
+    WasmDemand {
+      uses = reverseL acc.seenUses,
+      refBox = acc.seenRefBox,
+      divGuard = acc.seenDivGuard,
+      tupleArities = reverseL acc.seenArities,
+    },
+    omKeys acc.seenKeys,
+    filterMap (k => omLookup k acc.seenJs) (omKeys acc.seenJs),
+  )
+
+-- `seenUses` holds at most one entry per `WasmUse` constructor, so the scan is
+-- bounded.
+noteUse : DemandAcc -> WasmUse -> DemandAcc
+noteUse acc u =
+  if any (== u) acc.seenUses then
+    acc
+  else
+    { acc | seenUses = u :: acc.seenUses }
+
+noteKey : DemandAcc -> String -> DemandAcc
+noteKey acc k =
+  if omHasKey k acc.seenKeys then
+    acc
+  else
+    { acc | seenKeys = omInsert k () acc.seenKeys }
+
+noteArity : DemandAcc -> Int -> DemandAcc
+noteArity acc n =
+  if any (== n) acc.seenArities then
+    acc
+  else
+    { acc | seenArities = n :: acc.seenArities }
+
+noteRefBox : DemandAcc -> DemandAcc
+noteRefBox acc = if acc.seenRefBox then acc else { acc | seenRefBox = True }
+
+-- a declared bound this target's host holds calls to: it starts no program, so an
+-- `Exec` bound is its body alone
+isHostBoundHead : String -> Bool
+isHostBoundHead name = isRuntimeBoundHead name && name /= "$withExecBound"
+
+-- an occurrence of a name: every demand and host key the catalog lists for it
+noteName : DemandAcc -> String -> DemandAcc
+noteName acc name
+  | isHostBoundHead name = noteFileBound acc
+  | otherwise =
+    let acc = match wasmFamily name
+      Some WasmRefCell => noteRefBox acc
+      _ => acc
+    fold
+      noteArity
+      (fold noteKey (fold noteUse acc (wasmUses name)) (wasmHostKeys name))
+      (wasmTupleArities name)
+
+-- a name the emitter lowers as an extern: a user `js` binding, else a catalog
+-- extern
+noteExtern : DemandScope -> DemandAcc -> String -> DemandAcc
+noteExtern sc acc name = match omLookup name sc.jsBinds
+  None => match externRuntimeKey sc.externFacts name
+    Some key => noteName acc key
+    None => if isHostBoundHead name then noteFileBound acc else acc
+  Some (js, (params, result)) =>
+    if omHasKey name acc.seenJs then
+      acc
+    else
+      let imp = JsImport {
+        medakaName = name,
+        jsName = js,
+        params = params,
+        result = result,
+      }
+      noteJsResult
+        (fold
+          noteJsParam
+          { acc | seenJs = omInsert name imp acc.seenJs }
+          params)
+        result
+
+-- What one parameter head of a `js` import needs (WASM-SEMANTICS section 3.1): a
+-- `String` or `Array` crosses on the path channel, an `Array` comes back on the
+-- result channel, and a boxed head needs its type.
+noteJsParam : DemandAcc -> String -> DemandAcc
+noteJsParam acc "String" = fold noteKey (noteUse acc UseStr) jsPathKeys
+noteJsParam acc "Array" =
+  fold noteKey (noteUse acc UseArray) (jsPathKeys ++ jsResultKeys)
+noteJsParam acc head = noteJsBoxed acc head
+
+-- What a `js` import's result head needs: a `String` comes back on the result
+-- channel.
+noteJsResult : DemandAcc -> String -> DemandAcc
+noteJsResult acc "String" = fold noteKey (noteUse acc UseStr) jsResultKeys
+noteJsResult acc head = noteJsBoxed acc head
+
+noteJsBoxed : DemandAcc -> String -> DemandAcc
+noteJsBoxed acc "Float" = noteUse acc UseFloat
+noteJsBoxed acc "U64" = noteUse acc UseU64
+noteJsBoxed acc "I64" = noteUse acc UseI64
+noteJsBoxed acc _ = acc
+
+jsPathKeys : List String
+jsPathKeys = ["mdk_path_reset", "mdk_path_push"]
+
+jsResultKeys : List String
+jsResultKeys = ["mdk_result_len", "mdk_result_word"]
+
+-- a declared bound pushes its grant, a cons list of $str elements
+noteFileBound : DemandAcc -> DemandAcc
+noteFileBound acc =
+  fold noteKey (noteUse (noteUse acc UseStr) UseList) fileBoundHostKeys
+
+noteTag : DemandAcc -> String -> DemandAcc
+noteTag acc "U64" = noteUse acc UseU64
+noteTag acc "I64" = noteUse acc UseI64
+noteTag acc _ = acc
+
+-- `++` is runtime-dispatched ($mdk_append): the $str leaf concat and the cons list.
+noteBinop : DemandAcc -> String -> DemandAcc
+noteBinop acc "++" = noteUse (noteUse (noteUse acc UseStrLeaf) UseStr) UseList
+noteBinop acc "::" = noteUse acc UseList
+noteBinop acc "/" = { acc | seenDivGuard = True }
+noteBinop acc "%" = { acc | seenDivGuard = True }
+noteBinop acc _ = acc
+
+-- [sc] with every variable [pats] bind in scope
+bindIn : DemandScope -> List Pat -> DemandScope
+bindIn sc pats = match flatMap CW.patBinders pats
+  [] => sc
+  names => { sc | locals = omFromNames names sc.locals }
+
+isLocal : DemandScope -> String -> Bool
+isLocal sc x = omHasKey x sc.locals
+
+isCoreFn : DemandScope -> String -> Bool
+isCoreFn sc x = omHasKey (encodePair "core" x) sc.topFns
+
+-- a name read as a value
+dVar : DemandScope -> DemandAcc -> String -> DemandAcc
+dVar sc acc x =
+  if isLocal sc x
+    || omHasKey x sc.topVals
+    || omHasKey x sc.topFns
+    || isCoreFn sc x then
+    acc
+  else
+    noteExtern sc acc x
+
+dBind : DemandScope -> DemandAcc -> CBind -> DemandAcc
+dBind sc acc (CBind _ clauses _ _) = fold (dClause sc) acc clauses
+
+-- a clause's parameter patterns, then its body with them in scope
+dClause : DemandScope -> DemandAcc -> CClause -> DemandAcc
+dClause sc acc (CClause pats body) =
+  dExpr (bindIn sc pats) (fold dPat acc pats) body
+
+dImpl : DemandScope -> DemandAcc -> CImplEntry -> DemandAcc
+dImpl sc acc (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats b)) =
+  dExpr (bindIn sc pats) (fold dPat acc pats) b
+dImpl sc acc (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats b)) =
+  dExpr (bindIn sc pats) (fold dPat acc pats) b
+
+dExpr : DemandScope -> DemandAcc -> CExpr -> DemandAcc
+dExpr sc acc (CList es) = fold (dExpr sc) (noteUse acc UseList) es
+dExpr sc acc (CRangeList lo hi _) =
+  dExpr sc (dExpr sc (noteUse acc UseList) lo) hi
+dExpr sc acc (CTuple es) = fold (dExpr sc) (noteArity acc (listLen es)) es
+dExpr sc acc (CArray es) = fold (dExpr sc) (noteUse acc UseArray) es
+dExpr sc acc (CRangeArray lo hi _) =
+  dExpr sc (dExpr sc (noteUse acc UseArray) lo) hi
+dExpr sc acc (CRecord _ fields) = fold (dField sc) acc fields
+dExpr sc acc (CFieldAccess ex _ _ _) = dExpr sc acc ex
+dExpr sc acc (CRecordUpdate _ base fields) =
+  fold (dField sc) (dExpr sc acc base) fields
+dExpr sc acc (CVariantUpdate _ base fields) =
+  fold (dField sc) (dExpr sc acc base) fields
+dExpr sc acc (app@(CApp _ _ _)) =
+  let (hd, args) = flattenApp app []
+  fold (dExpr sc) (dAppHead sc acc hd) args
+dExpr sc acc (CVar x _) = dVar sc acc x
+dExpr _ acc (CLit (LFloat _)) = noteUse acc UseFloat
+dExpr _ acc (CLit (LU64 _ _)) = noteUse acc UseU64
+dExpr _ acc (CLit (LI64 _ _)) = noteUse acc UseI64
+dExpr _ acc (CLit (LString _)) = noteUse acc UseStr
+dExpr _ acc (CLit (LChar _)) = noteUse acc UseStr
+dExpr sc acc (CLam pats b) = dExpr (bindIn sc pats) acc b
+dExpr sc acc (CBinPrim op l r tag _) =
+  dExpr sc (dExpr sc (noteBinop (noteTag acc tag) op) l) r
+dExpr sc acc (CUnOp _ x _ _) = dExpr sc acc x
+dExpr sc acc (CIf c t f) = dExpr sc (dExpr sc (dExpr sc acc c) t) f
+dExpr sc acc (CLet r pat a b) =
+  let inner = bindIn sc [pat]
+  dExpr inner (dExpr (if r then inner else sc) (dPat acc pat) a) b
+dExpr sc acc (CBlock stmts) = dStmts sc acc stmts
+dExpr sc acc (CDecision scrut arms tree) =
+  dTree (fold (dArm sc) (dExpr sc acc scrut) arms) tree
+dExpr sc acc (CMatch scrut arms) = fold (dArm sc) (dExpr sc acc scrut) arms
+dExpr sc acc (CLetGroup binds b) =
+  let inner = { sc | locals = omFromNames (map bindName binds) sc.locals }
+  dExpr inner (fold (dBind inner) acc binds) b
+dExpr _ acc (CLit _ | CMethod _ _ | CDict _ _) = acc
+dExpr sc acc (CStatic e) = dExpr sc acc e
+
+-- an applied name: a local is a closure call, a `core__` function a call to it
+dAppHead : DemandScope -> DemandAcc -> CExpr -> DemandAcc
+dAppHead sc acc (CVar f _) =
+  if isLocal sc f || not (omHasKey f sc.topFns) && isCoreFn sc f then
+    acc
+  else
+    noteExtern sc acc f
+dAppHead sc acc h = dExpr sc acc h
+
+dField : DemandScope -> DemandAcc -> CField -> DemandAcc
+dField sc acc (CField _ _ e) = dExpr sc acc e
+
+-- an arm's pattern binds its guards and body; a `Pat <- e` guard binds the
+-- guards after it and the body
+dArm : DemandScope -> DemandAcc -> CArm -> DemandAcc
+dArm sc acc (CArm pat guards body) =
+  dGuarded (bindIn sc [pat]) (dPat acc pat) guards body
+dArm sc acc (CArmAlt pat guards _) =
+  dGuards (bindIn sc [pat]) (dPat acc pat) guards
+
+dGuards : DemandScope -> DemandAcc -> List CGuard -> DemandAcc
+dGuards _ acc [] = acc
+dGuards sc acc ((CGBool g) :: rest) = dGuards sc (dExpr sc acc g) rest
+dGuards sc acc ((CGBind p e) :: rest) =
+  dGuards (bindIn sc [p]) (dExpr sc (dPat acc p) e) rest
+
+dGuarded : DemandScope -> DemandAcc -> List CGuard -> CExpr -> DemandAcc
+dGuarded sc acc [] body = dExpr sc acc body
+dGuarded sc acc ((CGBool g) :: rest) body =
+  dGuarded sc (dExpr sc acc g) rest body
+dGuarded sc acc ((CGBind p e) :: rest) body =
+  dGuarded (bindIn sc [p]) (dExpr sc (dPat acc p) e) rest body
+
+-- a block's `let` binds the statements after it, and its own right side when
+-- it is `rec`
+dStmts : DemandScope -> DemandAcc -> List CStmt -> DemandAcc
+dStmts _ acc [] = acc
+dStmts sc acc ((CSExpr e) :: rest) = dStmts sc (dExpr sc acc e) rest
+dStmts sc acc ((CSLet r pat e) :: rest) =
+  let inner = bindIn sc [pat]
+  dStmts inner (dExpr (if r then inner else sc) (dPat acc pat) e) rest
+dStmts sc acc ((CSAssign _ e) :: rest) = dStmts sc (dExpr sc acc e) rest
+
+-- a pattern's collection heads: a cons or list pattern is a list, a tuple
+-- pattern its arity
+dPat : DemandAcc -> Pat -> DemandAcc
+dPat acc (PCons h t) = dPat (dPat (noteUse acc UseList) h) t
+dPat acc (PList ps) = fold dPat (noteUse acc UseList) ps
+dPat acc (PTuple ps) = fold dPat (noteArity acc (listLen ps)) ps
+dPat acc (PCon _ _ args) = fold dPat acc args
+dPat acc (PAs _ _ _ p) = dPat acc p
+-- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
+-- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
+-- out, so none of them reaches a backend.
+dPat acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _ | PLoc _ _) =
+  acc
+
+-- a decision tree's switch heads, the lowered shape of list and tuple patterns
+dTree : DemandAcc -> CTree -> DemandAcc
+dTree acc (CTGuard _ fail) = dTree acc fail
+dTree acc (CTDrop sub) = dTree acc sub
+dTree acc (CTSwitch branches dft) = dTree (fold dBranch acc branches) dft
+dTree acc _ = acc
+
+dBranch : DemandAcc -> CTBranch -> DemandAcc
+dBranch acc (CTBranch h sub) = dTree (dSwitchHead acc h) sub
+
+dSwitchHead : DemandAcc -> CHead -> DemandAcc
+dSwitchHead acc HCons = noteUse acc UseList
+dSwitchHead acc HNil = noteUse acc UseList
+dSwitchHead acc (HTuple n) = noteArity acc n
+dSwitchHead acc _ = acc
+
+export
+hasUse : WasmDemand -> WasmUse -> Bool
+hasUse demand u = any (== u) demand.uses

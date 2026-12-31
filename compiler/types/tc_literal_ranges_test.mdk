@@ -1,0 +1,237 @@
+-- Tests of `types.tc_literal_ranges`: a literal wider than `Int`, and one at a fixed-width
+-- type.
+
+import types.tc_diag_text.{locKey}
+import types.tc_literal_ranges.{checkFixedWidthLiterals, checkWideLiterals}
+import types.tc_state.{wAll}
+import types.tc_mono.{tconBuiltin}
+import types.tc_test_support_test.{
+  codesOf, envWithData, intM, messagesOf, scoped, scopedWith, varM
+}
+import types.tc_infer_test.{shapes, typeOfMain, tcHelp}
+import test.{expectEach, expectEqual}
+import frontend.ast.{Loc(..)}
+import list.{reverse}
+import types.publish.{tcLoc, tcMsg}
+import types.repr.{Mono(..)}
+
+-- ── wide literals ─────────────────────────────────────────────────────────
+
+-- Whether a wide literal is written with a minus sign in front.
+data Sign = Positive | Negated deriving (Eq)
+
+-- The messages checkWideLiterals pushes for one literal of type [t] with halves [hi] and [lo].
+wideMessages : Mono -> String -> Int -> Int -> Sign -> List String
+wideMessages t lx hi lo sign =
+  let m = scoped ()
+  checkWideLiterals m [(t, lx, hi, lo, sign == Negated, None)]
+  messagesOf m
+
+test "a literal of 2^62 does not fit Int and says so" =
+  expectEqual
+    ["integer literal too large for Int (max 4611686018427387903)"]
+    (wideMessages intM "4611686018427387904" 1073741824 0 Positive)
+
+test "a literal of 2^63 fits U64, and I64 only when negated" =
+  expectEqual
+    [
+      [],
+      [
+        "integer literal -9223372036854775808 does not fit U64 (0..18446744073709551615)",
+      ],
+      [
+        "integer literal 9223372036854775808 does not fit I64 (-9223372036854775808..9223372036854775807)",
+      ],
+      [],
+    ]
+    [
+      wideMessages
+        (tconBuiltin "U64")
+        "9223372036854775808"
+        2147483648
+        0
+        Positive,
+      wideMessages
+        (tconBuiltin "U64")
+        "9223372036854775808"
+        2147483648
+        0
+        Negated,
+      wideMessages
+        (tconBuiltin "I64")
+        "9223372036854775808"
+        2147483648
+        0
+        Positive,
+      wideMessages
+        (tconBuiltin "I64")
+        "9223372036854775808"
+        2147483648
+        0
+        Negated,
+    ]
+
+test "a wide literal at any other type or an undetermined one is rejected" =
+  expectEqual
+    [
+      ["integer literal 9223372036854775808 does not fit Float"],
+      [
+        "integer literal 9223372036854775808 fits only `U64` or `I64`, and its type here is undetermined",
+      ],
+    ]
+    [
+      wideMessages
+        (tconBuiltin "Float")
+        "9223372036854775808"
+        2147483648
+        0
+        Positive,
+      wideMessages (varM 7) "9223372036854775808" 2147483648 0 Positive,
+    ]
+
+test "an expression holding a wide literal parks it for the range check" =
+  let m = scopedWith shapes
+  let env = envWithData m shapes
+  let ty = typeOfMain m env "main = 9223372036854775808"
+  expectEqual
+    (Some "a", ["9223372036854775808"])
+    (ty, map (w => lexemeOf w) m.mcCells.wideLitRanges.value)
+
+-- The lexeme of a parked wide literal.
+lexemeOf : (Mono, String, Int, Int, Bool, Option Loc) -> String
+lexemeOf (_, lx, _, _, _, _) = lx
+
+-- The diagnostics checkWideLiterals pushes for one literal, as (message, help).
+wideDiags : Mono -> String -> Int -> Int -> Sign -> List (String, Option String)
+wideDiags t lx hi lo sign =
+  let m = scoped ()
+  checkWideLiterals m [(t, lx, hi, lo, sign == Negated, None)]
+  map (d => (tcMsg d, tcHelp d)) (reverse (wAll m.mcCells.typeErrors))
+
+test "a literal just above 2^62 and one just above the I64 negative bound are named with their type" =
+  expectEqual
+    [
+      [
+        (
+          "integer literal 4611686018427387905 does not fit Int",
+          Some "only a `U64` or an `I64` holds a literal above 2^62",
+        ),
+      ],
+      [
+        (
+          "integer literal -9223372036854775809 does not fit I64 (-9223372036854775808..9223372036854775807)",
+          None,
+        ),
+      ],
+    ]
+    [
+      wideDiags intM "4611686018427387905" 1073741824 1 Positive,
+      wideDiags (tconBuiltin "I64") "9223372036854775809" 2147483648 1 Negated,
+    ]
+
+test "a parenthesised negated 2^62 at Int names the adjacent-sign form to write" =
+  expectEqual
+    [
+      [
+        (
+          "integer literal `-(4611686018427387904)` is not accepted at `Int`; write `-4611686018427387904` instead",
+          None,
+        ),
+      ],
+    ]
+    [wideDiags intM "4611686018427387904" 1073741824 0 Negated]
+
+test "a wide literal at an undetermined type is told how to annotate it" =
+  expectEqual
+    [
+      (
+        "integer literal 9223372036854775808 fits only `U64` or `I64`, and its type here is undetermined",
+        Some
+          "only a `U64` or an `I64` holds a literal above 2^62; annotate it as `(9223372036854775808 : U64)`",
+      ),
+    ]
+    (wideDiags (varM 7) "9223372036854775808" 2147483648 0 Positive)
+
+-- ── literals at a fixed-width type, and the matches deferred to a module's end ──
+
+-- The codes and messages `checkFixedWidthLiterals` pushes for the literals [lits].
+fixedWidthReport : List (Mono, Int, Option Loc) -> (List String, List String)
+fixedWidthReport lits =
+  let m = scoped ()
+  checkFixedWidthLiterals m lits
+  (codesOf m, messagesOf m)
+
+test "a literal outside the range of its fixed-width type is an overflow naming the type and the range" = expectEach
+  [
+    (
+      "above U8",
+      expectEqual
+        (["L-INT-OVERFLOW"], ["integer literal 256 does not fit U8 (0..255)"])
+        (fixedWidthReport [(tconBuiltin "U8", 256, None)]),
+    ),
+    (
+      "below U8",
+      expectEqual
+        (["L-INT-OVERFLOW"], ["integer literal -1 does not fit U8 (0..255)"])
+        (fixedWidthReport [(tconBuiltin "U8", 0 - 1, None)]),
+    ),
+    (
+      "below I32",
+      expectEqual
+        (
+          ["L-INT-OVERFLOW"],
+          [
+            "integer literal -2147483649 does not fit I32 (-2147483648..2147483647)",
+          ],
+        )
+        (fixedWidthReport [(tconBuiltin "I32", 0 - 2147483649, None)]),
+    ),
+  ]
+
+test "a literal at the edge of its fixed-width range, or at a type with no fixed width, raises nothing" = expectEach
+  [
+    (
+      "U8 top",
+      expectEqual ([], []) (fixedWidthReport [(tconBuiltin "U8", 255, None)]),
+    ),
+    (
+      "U8 bottom",
+      expectEqual ([], []) (fixedWidthReport [(tconBuiltin "U8", 0, None)]),
+    ),
+    (
+      "I32 bottom",
+      expectEqual
+        ([], [])
+        (fixedWidthReport [(tconBuiltin "I32", 0 - 2147483648, None)]),
+    ),
+    ("Int", expectEqual ([], []) (fixedWidthReport [(intM, 1000000, None)])),
+  ]
+
+test "a negative literal at U64 is an overflow" =
+  expectEqual
+    (
+      ["L-INT-OVERFLOW"],
+      ["integer literal -1 does not fit U64 (0..18446744073709551615)"],
+    )
+    (fixedWidthReport [(tconBuiltin "U64", 0 - 1, None)])
+
+test "each out-of-range literal is its own error, in source order, and one in range among them is skipped" =
+  expectEqual
+    [
+      "integer literal 300 does not fit U8 (0..255)",
+      "integer literal 301 does not fit U8 (0..255)",
+    ]
+    (snd
+      (fixedWidthReport [
+        (tconBuiltin "U8", 300, None),
+        (tconBuiltin "U8", 7, None),
+        (tconBuiltin "U8", 301, None),
+      ]))
+
+test "an overflow is reported at the literal's own location" =
+  let m = scoped ()
+  let loc = Some (Loc "lit.mdk" 4 2 4 5)
+  checkFixedWidthLiterals m [(tconBuiltin "U8", 300, loc)]
+  expectEqual
+    ["lit.mdk:4:2"]
+    (map (d => locKey (tcLoc d)) (reverse (wAll m.mcCells.typeErrors)))

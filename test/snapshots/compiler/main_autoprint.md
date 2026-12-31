@@ -2,6 +2,7 @@
 source_lines=496
 stages=DESUGAR,MARK
 # SOURCE
+import types.tc_drive.{DriveInputs(..)}
 import list.{last}
 import string.{split}
 -- compiler/driver/main_autoprint.mdk — shared composite-`main` auto-print wrap.
@@ -53,7 +54,6 @@ import types.publish.{TcReport(..), CheckedProgram(..), EntryOutcome(..)}
 import types.entry_outcome.{asyncPayloadMsg}
 import types.effect_rows.{runtimeBoundLabels}
 import types.program_facts.{ProgramFacts(..)}
-import types.tc_types.{DriveInputs(..)}
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector(..), ManifestRequirement(..),
   InvocationProtocol(..)
@@ -500,6 +500,7 @@ asyncPinImport driver =
     synthLoc
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "noBinderId" false) (mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false))))
@@ -508,7 +509,6 @@ asyncPinImport driver =
 (DUse false (UseGroup ("types" "entry_outcome") ((mem "asyncPayloadMsg" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "runtimeBoundLabels" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestSelector" true) (mem "ManifestRequirement" true) (mem "InvocationProtocol" true))))
 (DTypeSig true "mainEntryKey" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "EntryKey")))
 (DFunDef false "mainEntryKey" ((PVar "modules")) (ERecordCreate "EntryKey" ((fa "moduleId" (EMatch (EApp (EVar "last") (EVar "modules")) (arm (PCon "Some" (PTuple (PVar "mid") PWild)) () (EVar "mid")) (arm (PCon "None") () (ELit (LString ""))))) (fa "binding" (ELit (LString "main"))))))
@@ -625,6 +625,7 @@ asyncPinImport driver =
 (DFunDef false "asyncPinImport" ((PVar "driver")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EApp (EApp (EVar "split") (ELit (LString "."))) (EFieldAccess (EVar "driver") "moduleId"))) (EListLit (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "asyncMainPinName")) (EVar "False")) (EVar "synthLoc")) (EVar "None"))))) (EVar "synthLoc")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "noBinderId" false) (mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "Lit" true) (mem "Loc" true) (mem "NameRef" true) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false))))
@@ -633,7 +634,6 @@ asyncPinImport driver =
 (DUse false (UseGroup ("types" "entry_outcome") ((mem "asyncPayloadMsg" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "runtimeBoundLabels" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestSelector" true) (mem "ManifestRequirement" true) (mem "InvocationProtocol" true))))
 (DTypeSig true "mainEntryKey" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyCon "EntryKey")))
 (DFunDef false "mainEntryKey" ((PVar "modules")) (ERecordCreate "EntryKey" ((fa "moduleId" (EMatch (EApp (EVar "last") (EVar "modules")) (arm (PCon "Some" (PTuple (PVar "mid") PWild)) () (EVar "mid")) (arm (PCon "None") () (ELit (LString ""))))) (fa "binding" (ELit (LString "main"))))))

@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 import fs.{findProgram}
 import support.util.{envOr}
 import string.{contains, startsWith, trimAscii}
-import driver.cc_version.{ccVersion, installedDir}
+import driver.cc_version.{ccVersionText, installedDir}
 import support.path.{joinPath}
 
 -- The C compiler a native build and its library probes run: `CC`, or clang.
@@ -58,8 +58,8 @@ detectLto : String -> <IO> Option (List String)
 detectLto cc =
   if envOr "MEDAKA_NO_LTO" "" /= "" then
     None
-  else match ccVersion cc
-    Ok (0, out, _) => if contains "clang" out then ltoLinker cc out else None
+  else match ccVersionText cc
+    Ok out => if contains "clang" out then ltoLinker cc out else None
     -- fail-open-by-design: a compiler that cannot report its version gets the
     -- plain link, which is what it got before ThinLTO existed.
     _ => None
@@ -100,8 +100,8 @@ lldFlags cc = match runCommand cc ["-print-prog-name=ld.lld"]
 export
 plainLinker : Option (List String) -> String -> <IO> List String
 plainLinker (Some _) _ = []
-plainLinker None cc = match ccVersion cc
-  Ok (0, out, _) =>
+plainLinker None cc = match ccVersionText cc
+  Ok out =>
     plainLinkFlags
       (if envOr "MEDAKA_NO_LLD" "" /= "" then SystemLinker else LldWhereBeside)
       (contains "clang" out && lldBeside out)
@@ -158,9 +158,9 @@ ltoCacheFlags _ _ = []
 -- library asks before the library probes (`linkInputsOf`), which run the same compiler.
 export
 probeClang : String -> <IO> Option Unit
-probeClang cc = match ccVersion cc
+probeClang cc = match ccVersionText cc
   -- fail-open-by-design: any other answer is a missing compiler.
-  Ok (0, _, _) => Some ()
+  Ok _ => Some ()
   _ => None
 
 -- The error for a compiler that `probeClang` did not find, with the platform's own install
@@ -216,7 +216,7 @@ resolveProfile profile =
 (DUse false (UseGroup ("fs") ((mem "findProgram" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "startsWith" false) (mem "trimAscii" false))))
-(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "installedDir" false))))
+(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersionText" false) (mem "installedDir" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DTypeSig true "buildCc" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "buildCc" ((PLit LUnit)) (EApp (EApp (EVar "envOr") (ELit (LString "CC"))) (ELit (LString "clang"))))
@@ -227,7 +227,7 @@ resolveProfile profile =
 (DTypeSig true "gcSectionsLinkFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "gcSectionsLinkFlag" (PWild) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (ELit (LString "-Wl,-dead_strip")) (ELit (LString "-Wl,--gc-sections"))))
 (DTypeSig true "detectLto" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "out")) (EVar "None"))) (arm PWild () (EVar "None")))))
+(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersionText") (EVar "cc")) (arm (PCon "Ok" (PVar "out")) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "out")) (EVar "None"))) (arm PWild () (EVar "None")))))
 (DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "ltoLinker" ((PVar "cc") (PVar "version")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EIf (EApp (EVar "lldBeside") (EVar "version")) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EApp (EVar "lldFlags") (EVar "cc")))))
 (DTypeSig false "lldLinkFlags" (TyApp (TyCon "List") (TyCon "String")))
@@ -238,7 +238,7 @@ resolveProfile profile =
 (DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "plainLinker" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "plainLinker" ((PCon "Some" PWild) PWild) (EListLit))
-(DFunDef false "plainLinker" ((PCon "None") (PVar "cc")) (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EApp (EApp (EVar "plainLinkFlags") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LLD"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "SystemLinker") (EVar "LldWhereBeside"))) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "lldBeside") (EVar "out")))) (EVar "onDarwin"))) (arm PWild () (EListLit))))
+(DFunDef false "plainLinker" ((PCon "None") (PVar "cc")) (EMatch (EApp (EVar "ccVersionText") (EVar "cc")) (arm (PCon "Ok" (PVar "out")) () (EApp (EApp (EApp (EVar "plainLinkFlags") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LLD"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "SystemLinker") (EVar "LldWhereBeside"))) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "lldBeside") (EVar "out")))) (EVar "onDarwin"))) (arm PWild () (EListLit))))
 (DData Public "LinkerChoice" () ((variant "SystemLinker" (ConPos)) (variant "LldWhereBeside" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "LinkerChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SystemLinker") (PCon "SystemLinker")) () (EVar "True")) (arm (PTuple (PCon "LldWhereBeside") (PCon "LldWhereBeside")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "plainLinkFlags" (TyFun (TyCon "LinkerChoice") (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Bool"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -253,7 +253,7 @@ resolveProfile profile =
 (DFunDef false "ltoCacheFlags" ((PCon "Some" (PCons PWild PWild)) (PVar "cacheDir")) (EIf (EBinOp "||" (EBinOp "==" (EVar "cacheDir") (ELit (LString ""))) (EApp (EApp (EVar "contains") (ELit (LString ","))) (EVar "cacheDir"))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "-Wl,--thinlto-cache-dir=")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinPath") (EVar "cacheDir")) (ELit (LString "thinlto"))))) (ELit (LString ""))) (ELit (LString "-Wl,--thinlto-cache-policy=prune_after=48h:cache_size_bytes=1g")))))
 (DFunDef false "ltoCacheFlags" (PWild PWild) (EListLit))
 (DTypeSig true "probeClang" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Unit")))))
-(DFunDef false "probeClang" ((PVar "cc")) (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Some") (ELit LUnit))) (arm PWild () (EVar "None"))))
+(DFunDef false "probeClang" ((PVar "cc")) (EMatch (EApp (EVar "ccVersionText") (EVar "cc")) (arm (PCon "Ok" PWild) () (EApp (EVar "Some") (ELit LUnit))) (arm PWild () (EVar "None"))))
 (DTypeSig true "clangMissingError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "clangMissingError" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install the Xcode Command Line Tools with `xcode-select --install`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`")))))
 (DTypeSig true "clangOptFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
@@ -269,7 +269,7 @@ resolveProfile profile =
 (DUse false (UseGroup ("fs") ((mem "findProgram" false))))
 (DUse false (UseGroup ("support" "util") ((mem "envOr" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "startsWith" false) (mem "trimAscii" false))))
-(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersion" false) (mem "installedDir" false))))
+(DUse false (UseGroup ("driver" "cc_version") ((mem "ccVersionText" false) (mem "installedDir" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false))))
 (DTypeSig true "buildCc" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "buildCc" ((PLit LUnit)) (EApp (EApp (EVar "envOr") (ELit (LString "CC"))) (ELit (LString "clang"))))
@@ -280,7 +280,7 @@ resolveProfile profile =
 (DTypeSig true "gcSectionsLinkFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "gcSectionsLinkFlag" (PWild) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (ELit (LString "-Wl,-dead_strip")) (ELit (LString "-Wl,--gc-sections"))))
 (DTypeSig true "detectLto" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "out")) (EVar "None"))) (arm PWild () (EVar "None")))))
+(DFunDef false "detectLto" ((PVar "cc")) (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LTO"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "None") (EMatch (EApp (EVar "ccVersionText") (EVar "cc")) (arm (PCon "Ok" (PVar "out")) () (EIf (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EApp (EVar "ltoLinker") (EVar "cc")) (EVar "out")) (EVar "None"))) (arm PWild () (EVar "None")))))
 (DTypeSig false "ltoLinker" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "ltoLinker" ((PVar "cc") (PVar "version")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EApp (EVar "Some") (EListLit)) (EIf (EApp (EVar "lldBeside") (EVar "version")) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EApp (EVar "lldFlags") (EVar "cc")))))
 (DTypeSig false "lldLinkFlags" (TyApp (TyCon "List") (TyCon "String")))
@@ -291,7 +291,7 @@ resolveProfile profile =
 (DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "plainLinker" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "plainLinker" ((PCon "Some" PWild) PWild) (EListLit))
-(DFunDef false "plainLinker" ((PCon "None") (PVar "cc")) (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EApp (EApp (EVar "plainLinkFlags") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LLD"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "SystemLinker") (EVar "LldWhereBeside"))) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "lldBeside") (EVar "out")))) (EVar "onDarwin"))) (arm PWild () (EListLit))))
+(DFunDef false "plainLinker" ((PCon "None") (PVar "cc")) (EMatch (EApp (EVar "ccVersionText") (EVar "cc")) (arm (PCon "Ok" (PVar "out")) () (EApp (EApp (EApp (EVar "plainLinkFlags") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LLD"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "SystemLinker") (EVar "LldWhereBeside"))) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "lldBeside") (EVar "out")))) (EVar "onDarwin"))) (arm PWild () (EListLit))))
 (DData Public "LinkerChoice" () ((variant "SystemLinker" (ConPos)) (variant "LldWhereBeside" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "LinkerChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SystemLinker") (PCon "SystemLinker")) () (EVar "True")) (arm (PTuple (PCon "LldWhereBeside") (PCon "LldWhereBeside")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "plainLinkFlags" (TyFun (TyCon "LinkerChoice") (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Bool"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -306,7 +306,7 @@ resolveProfile profile =
 (DFunDef false "ltoCacheFlags" ((PCon "Some" (PCons PWild PWild)) (PVar "cacheDir")) (EIf (EBinOp "||" (EBinOp "==" (EVar "cacheDir") (ELit (LString ""))) (EApp (EApp (EVar "contains") (ELit (LString ","))) (EVar "cacheDir"))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "-Wl,--thinlto-cache-dir=")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinPath") (EVar "cacheDir")) (ELit (LString "thinlto"))))) (ELit (LString ""))) (ELit (LString "-Wl,--thinlto-cache-policy=prune_after=48h:cache_size_bytes=1g")))))
 (DFunDef false "ltoCacheFlags" (PWild PWild) (EListLit))
 (DTypeSig true "probeClang" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Unit")))))
-(DFunDef false "probeClang" ((PVar "cc")) (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "Some") (ELit LUnit))) (arm PWild () (EVar "None"))))
+(DFunDef false "probeClang" ((PVar "cc")) (EMatch (EApp (EVar "ccVersionText") (EVar "cc")) (arm (PCon "Ok" PWild) () (EApp (EVar "Some") (ELit LUnit))) (arm PWild () (EVar "None"))))
 (DTypeSig true "clangMissingError" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "clangMissingError" ((PVar "cc")) (EIf (EApp (EVar "onDarwin") (ELit LUnit)) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install the Xcode Command Line Tools with `xcode-select --install`"))) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EVar "cc"))) (ELit (LString " not found; install it with `apt install clang`")))))
 (DTypeSig true "clangOptFlag" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))

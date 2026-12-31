@@ -1,5 +1,5 @@
 # META
-source_lines=283
+source_lines=284
 stages=DESUGAR,MARK
 # SOURCE
 -- Constructors and their types on Wasm: arity, ordinal, owner and struct name, for
@@ -13,7 +13,8 @@ import frontend.runtime_constructors.{
   runtimeCtorName, runtimeOwnerWord, runtimeRoster
 }
 import backend.wasm_symbol_names as WN
-import backend.wasm_demand as WD
+import backend.wasm_demand.{reservedTypeRootName}
+import backend.wasm_program_modes.{isReservedCtor}
 import ir.core_ir.{CHead(..), CTBranch(..)}
 import support.ordmap.{omLookup}
 import support.util.{listLen, minI, startsWith}
@@ -45,7 +46,7 @@ export
 isCtor : Prog -> String -> Bool
 isCtor prog name =
   isSome (omLookup name (progIndex prog).ctor.arities)
-    || WD.isReservedCtor name
+    || isReservedCtor name
     || isSyntheticCtor name
 
 -- The list's and Bool's constructors and the tuples, which no user table declares.  A
@@ -108,7 +109,7 @@ ctorArity prog name = match declaredCtorArity (progIndex prog).ctor name
 ctorTypeName : Prog -> String -> String
 ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
   Some ty =>
-    if WD.isReservedCtor name then
+    if isReservedCtor name then
       optionOr ty (declaredRuntimeType (progIndex prog).ctor ty)
     else
       ty
@@ -123,7 +124,7 @@ ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
 export
 ctorOrdinal : Prog -> String -> Int
 ctorOrdinal prog name =
-  if WD.isReservedCtor name then
+  if isReservedCtor name then
     syntheticCtorOrdinal name
   else match declaredCtorOrdinal (progIndex prog).ctor name
     Some ordinal => ordinal
@@ -216,7 +217,7 @@ export
 typeRootName : String -> String
 typeRootName ty =
   if ty == "List" || isReservedType ty || startsWith "$Tuple" ty then
-    WD.reservedTypeRootName ty
+    reservedTypeRootName ty
   else
     WN.wasmName (WN.WUserType ty)
 
@@ -228,7 +229,7 @@ typeRootName ty =
 export
 ctorStructName : String -> String
 ctorStructName ctor
-  | WD.isReservedCtor ctor || isTupleCtorName ctor = "C_" ++ ctor
+  | isReservedCtor ctor || isTupleCtorName ctor = "C_" ++ ctor
   | otherwise = WN.wasmName (WN.WConstructorType ctor)
 
 -- the struct type a switch on this head casts to: `HCons` is the list's own cell,
@@ -289,7 +290,8 @@ allDigitsGo cs i =
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "declaredCtorArity" false) (mem "declaredCtorOrdinal" false) (mem "declaredCtorOwner" false) (mem "declaredRuntimeType" false))))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeCtorId" true) (mem "RuntimeOwner" true) (mem "namedRuntimeCtor" false) (mem "runtimeCtorFact" false) (mem "runtimeCtorName" false) (mem "runtimeOwnerWord" false) (mem "runtimeRoster" false))))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_demand") ((mem "reservedTypeRootName" false))))
+(DUse false (UseGroup ("backend" "wasm_program_modes") ((mem "isReservedCtor" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CHead" true) (mem "CTBranch" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "minI" false) (mem "startsWith" false))))
@@ -301,7 +303,7 @@ allDigitsGo cs i =
 (DTypeSig true "fieldReadStruct" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "fieldReadStruct" ((PVar "prog") (PVar "ctor") (PVar "ord")) (EBlock (DoLet false false (PVar "ty") (EApp (EApp (EVar "ctorTypeName") (EVar "prog")) (EVar "ctor"))) (DoExpr (EIf (EBinOp "<" (EVar "ord") (EApp (EApp (EVar "rootFieldCount") (EVar "prog")) (EApp (EApp (EVar "ctorsOfType") (EVar "prog")) (EVar "ty")))) (EApp (EVar "typeRootName") (EVar "ty")) (EApp (EVar "ctorStructName") (EVar "ctor"))))))
 (DTypeSig true "isCtor" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isCtor" ((PVar "prog") (PVar "name")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor") "arities"))) (EApp (EVar "WD.isReservedCtor") (EVar "name"))) (EApp (EVar "isSyntheticCtor") (EVar "name"))))
+(DFunDef false "isCtor" ((PVar "prog") (PVar "name")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor") "arities"))) (EApp (EVar "isReservedCtor") (EVar "name"))) (EApp (EVar "isSyntheticCtor") (EVar "name"))))
 (DTypeSig false "isSyntheticCtor" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isSyntheticCtor" ((PVar "name")) (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PVar "id")) () (EMatch (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner") (arm (PCon "RuntimeList") () (EVar "True")) (arm (PCon "RuntimeBool") () (EVar "True")) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EApp (EVar "isTupleCtorName") (EVar "name")))))
 (DTypeSig true "tupleCtorName" (TyFun (TyCon "Int") (TyCon "String")))
@@ -319,9 +321,9 @@ allDigitsGo cs i =
 (DTypeSig true "ctorArity" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "ctorArity" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "arity")) () (EVar "arity")) (arm (PCon "None") () (EIf (EApp (EVar "isSyntheticCtor") (EVar "name")) (EApp (EVar "syntheticCtorArity") (EVar "name")) (EApp (EVar "reservedCtorArity") (EVar "name"))))))
 (DTypeSig false "ctorTypeName" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "ctorTypeName" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOwner") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EVar "WD.isReservedCtor") (EVar "name")) (EApp (EApp (EVar "optionOr") (EVar "ty")) (EApp (EApp (EVar "declaredRuntimeType") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "ty"))) (EVar "ty"))) (arm (PCon "None") () (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PVar "id")) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "runtimeOwnerWord") (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner")))) (arm (PCon "None") () (EIf (EApp (EVar "isTupleCtorName") (EVar "name")) (EApp (EVar "syntheticCtorType") (EVar "name")) (EApp (EApp (EApp (EVar "missOr") (EVar "prog")) (EBinOp "++" (EBinOp "++" (ELit (LString "ref-mode: unknown constructor '")) (EVar "name")) (ELit (LString "'")))) (ELit (LString "0")))))))))
+(DFunDef false "ctorTypeName" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOwner") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EVar "isReservedCtor") (EVar "name")) (EApp (EApp (EVar "optionOr") (EVar "ty")) (EApp (EApp (EVar "declaredRuntimeType") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "ty"))) (EVar "ty"))) (arm (PCon "None") () (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PVar "id")) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "runtimeOwnerWord") (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner")))) (arm (PCon "None") () (EIf (EApp (EVar "isTupleCtorName") (EVar "name")) (EApp (EVar "syntheticCtorType") (EVar "name")) (EApp (EApp (EApp (EVar "missOr") (EVar "prog")) (EBinOp "++" (EBinOp "++" (ELit (LString "ref-mode: unknown constructor '")) (EVar "name")) (ELit (LString "'")))) (ELit (LString "0")))))))))
 (DTypeSig true "ctorOrdinal" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "ctorOrdinal" ((PVar "prog") (PVar "name")) (EIf (EApp (EVar "WD.isReservedCtor") (EVar "name")) (EApp (EVar "syntheticCtorOrdinal") (EVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOrdinal") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ordinal")) () (EVar "ordinal")) (arm (PCon "None") () (EApp (EVar "syntheticCtorOrdinal") (EVar "name"))))))
+(DFunDef false "ctorOrdinal" ((PVar "prog") (PVar "name")) (EIf (EApp (EVar "isReservedCtor") (EVar "name")) (EApp (EVar "syntheticCtorOrdinal") (EVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOrdinal") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ordinal")) () (EVar "ordinal")) (arm (PCon "None") () (EApp (EVar "syntheticCtorOrdinal") (EVar "name"))))))
 (DTypeSig true "ordinalOfHead" (TyFun (TyCon "Prog") (TyFun (TyCon "CHead") (TyCon "Int"))))
 (DFunDef false "ordinalOfHead" (PWild (PCon "HCons")) (EApp (EVar "syntheticCtorOrdinal") (ELit (LString "Cons"))))
 (DFunDef false "ordinalOfHead" (PWild (PCon "HNil")) (EApp (EVar "syntheticCtorOrdinal") (ELit (LString "Nil"))))
@@ -352,9 +354,9 @@ allDigitsGo cs i =
 (DTypeSig true "reservedCtorArity" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "reservedCtorArity" ((PVar "name")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "map") (ELam ((PVar "id")) (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "arity"))) (EApp (EVar "namedRuntimeCtor") (EVar "name")))))
 (DTypeSig true "typeRootName" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "typeRootName" ((PVar "ty")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "ty") (ELit (LString "List"))) (EApp (EVar "isReservedType") (EVar "ty"))) (EApp (EApp (EVar "startsWith") (ELit (LString "$Tuple"))) (EVar "ty"))) (EApp (EVar "WD.reservedTypeRootName") (EVar "ty")) (EApp (EVar "WN.wasmName") (EApp (EVar "WN.WUserType") (EVar "ty")))))
+(DFunDef false "typeRootName" ((PVar "ty")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "ty") (ELit (LString "List"))) (EApp (EVar "isReservedType") (EVar "ty"))) (EApp (EApp (EVar "startsWith") (ELit (LString "$Tuple"))) (EVar "ty"))) (EApp (EVar "reservedTypeRootName") (EVar "ty")) (EApp (EVar "WN.wasmName") (EApp (EVar "WN.WUserType") (EVar "ty")))))
 (DTypeSig true "ctorStructName" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ctorStructName" ((PVar "ctor")) (EIf (EBinOp "||" (EApp (EVar "WD.isReservedCtor") (EVar "ctor")) (EApp (EVar "isTupleCtorName") (EVar "ctor"))) (EBinOp "++" (ELit (LString "C_")) (EVar "ctor")) (EIf (EVar "otherwise") (EApp (EVar "WN.wasmName") (EApp (EVar "WN.WConstructorType") (EVar "ctor"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "ctorStructName" ((PVar "ctor")) (EIf (EBinOp "||" (EApp (EVar "isReservedCtor") (EVar "ctor")) (EApp (EVar "isTupleCtorName") (EVar "ctor"))) (EBinOp "++" (ELit (LString "C_")) (EVar "ctor")) (EIf (EVar "otherwise") (EApp (EVar "WN.wasmName") (EApp (EVar "WN.WConstructorType") (EVar "ctor"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "headCtorStructName" (TyFun (TyCon "Prog") (TyFun (TyCon "CHead") (TyCon "String"))))
 (DFunDef false "headCtorStructName" (PWild (PCon "HCons")) (ELit (LString "C_Cons")))
 (DFunDef false "headCtorStructName" (PWild (PCon "HNil")) (ELit (LString "C_Nil")))
@@ -377,7 +379,8 @@ allDigitsGo cs i =
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "declaredCtorArity" false) (mem "declaredCtorOrdinal" false) (mem "declaredCtorOwner" false) (mem "declaredRuntimeType" false))))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeCtorId" true) (mem "RuntimeOwner" true) (mem "namedRuntimeCtor" false) (mem "runtimeCtorFact" false) (mem "runtimeCtorName" false) (mem "runtimeOwnerWord" false) (mem "runtimeRoster" false))))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_demand") ((mem "reservedTypeRootName" false))))
+(DUse false (UseGroup ("backend" "wasm_program_modes") ((mem "isReservedCtor" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CHead" true) (mem "CTBranch" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "minI" false) (mem "startsWith" false))))
@@ -389,7 +392,7 @@ allDigitsGo cs i =
 (DTypeSig true "fieldReadStruct" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "fieldReadStruct" ((PVar "prog") (PVar "ctor") (PVar "ord")) (EBlock (DoLet false false (PVar "ty") (EApp (EApp (EVar "ctorTypeName") (EVar "prog")) (EVar "ctor"))) (DoExpr (EIf (EBinOp "<" (EVar "ord") (EApp (EApp (EVar "rootFieldCount") (EVar "prog")) (EApp (EApp (EVar "ctorsOfType") (EVar "prog")) (EVar "ty")))) (EApp (EVar "typeRootName") (EVar "ty")) (EApp (EVar "ctorStructName") (EVar "ctor"))))))
 (DTypeSig true "isCtor" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isCtor" ((PVar "prog") (PVar "name")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor") "arities"))) (EApp (EVar "WD.isReservedCtor") (EVar "name"))) (EApp (EVar "isSyntheticCtor") (EVar "name"))))
+(DFunDef false "isCtor" ((PVar "prog") (PVar "name")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor") "arities"))) (EApp (EVar "isReservedCtor") (EVar "name"))) (EApp (EVar "isSyntheticCtor") (EVar "name"))))
 (DTypeSig false "isSyntheticCtor" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isSyntheticCtor" ((PVar "name")) (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PVar "id")) () (EMatch (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner") (arm (PCon "RuntimeList") () (EVar "True")) (arm (PCon "RuntimeBool") () (EVar "True")) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EApp (EVar "isTupleCtorName") (EVar "name")))))
 (DTypeSig true "tupleCtorName" (TyFun (TyCon "Int") (TyCon "String")))
@@ -407,9 +410,9 @@ allDigitsGo cs i =
 (DTypeSig true "ctorArity" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "ctorArity" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "arity")) () (EVar "arity")) (arm (PCon "None") () (EIf (EApp (EVar "isSyntheticCtor") (EVar "name")) (EApp (EVar "syntheticCtorArity") (EVar "name")) (EApp (EVar "reservedCtorArity") (EVar "name"))))))
 (DTypeSig false "ctorTypeName" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "ctorTypeName" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOwner") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EVar "WD.isReservedCtor") (EVar "name")) (EApp (EApp (EVar "optionOr") (EVar "ty")) (EApp (EApp (EVar "declaredRuntimeType") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "ty"))) (EVar "ty"))) (arm (PCon "None") () (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PVar "id")) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "runtimeOwnerWord") (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner")))) (arm (PCon "None") () (EIf (EApp (EVar "isTupleCtorName") (EVar "name")) (EApp (EVar "syntheticCtorType") (EVar "name")) (EApp (EApp (EApp (EVar "missOr") (EVar "prog")) (EBinOp "++" (EBinOp "++" (ELit (LString "ref-mode: unknown constructor '")) (EVar "name")) (ELit (LString "'")))) (ELit (LString "0")))))))))
+(DFunDef false "ctorTypeName" ((PVar "prog") (PVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOwner") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ty")) () (EIf (EApp (EVar "isReservedCtor") (EVar "name")) (EApp (EApp (EVar "optionOr") (EVar "ty")) (EApp (EApp (EVar "declaredRuntimeType") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "ty"))) (EVar "ty"))) (arm (PCon "None") () (EMatch (EApp (EVar "namedRuntimeCtor") (EVar "name")) (arm (PCon "Some" (PVar "id")) () (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "runtimeOwnerWord") (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner")))) (arm (PCon "None") () (EIf (EApp (EVar "isTupleCtorName") (EVar "name")) (EApp (EVar "syntheticCtorType") (EVar "name")) (EApp (EApp (EApp (EVar "missOr") (EVar "prog")) (EBinOp "++" (EBinOp "++" (ELit (LString "ref-mode: unknown constructor '")) (EVar "name")) (ELit (LString "'")))) (ELit (LString "0")))))))))
 (DTypeSig true "ctorOrdinal" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "ctorOrdinal" ((PVar "prog") (PVar "name")) (EIf (EApp (EVar "WD.isReservedCtor") (EVar "name")) (EApp (EVar "syntheticCtorOrdinal") (EVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOrdinal") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ordinal")) () (EVar "ordinal")) (arm (PCon "None") () (EApp (EVar "syntheticCtorOrdinal") (EVar "name"))))))
+(DFunDef false "ctorOrdinal" ((PVar "prog") (PVar "name")) (EIf (EApp (EVar "isReservedCtor") (EVar "name")) (EApp (EVar "syntheticCtorOrdinal") (EVar "name")) (EMatch (EApp (EApp (EVar "declaredCtorOrdinal") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "ctor")) (EVar "name")) (arm (PCon "Some" (PVar "ordinal")) () (EVar "ordinal")) (arm (PCon "None") () (EApp (EVar "syntheticCtorOrdinal") (EVar "name"))))))
 (DTypeSig true "ordinalOfHead" (TyFun (TyCon "Prog") (TyFun (TyCon "CHead") (TyCon "Int"))))
 (DFunDef false "ordinalOfHead" (PWild (PCon "HCons")) (EApp (EVar "syntheticCtorOrdinal") (ELit (LString "Cons"))))
 (DFunDef false "ordinalOfHead" (PWild (PCon "HNil")) (EApp (EVar "syntheticCtorOrdinal") (ELit (LString "Nil"))))
@@ -440,9 +443,9 @@ allDigitsGo cs i =
 (DTypeSig true "reservedCtorArity" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "reservedCtorArity" ((PVar "name")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "arity"))) (EApp (EVar "namedRuntimeCtor") (EVar "name")))))
 (DTypeSig true "typeRootName" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "typeRootName" ((PVar "ty")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "ty") (ELit (LString "List"))) (EApp (EVar "isReservedType") (EVar "ty"))) (EApp (EApp (EVar "startsWith") (ELit (LString "$Tuple"))) (EVar "ty"))) (EApp (EVar "WD.reservedTypeRootName") (EVar "ty")) (EApp (EVar "WN.wasmName") (EApp (EVar "WN.WUserType") (EVar "ty")))))
+(DFunDef false "typeRootName" ((PVar "ty")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "ty") (ELit (LString "List"))) (EApp (EVar "isReservedType") (EVar "ty"))) (EApp (EApp (EVar "startsWith") (ELit (LString "$Tuple"))) (EVar "ty"))) (EApp (EVar "reservedTypeRootName") (EVar "ty")) (EApp (EVar "WN.wasmName") (EApp (EVar "WN.WUserType") (EVar "ty")))))
 (DTypeSig true "ctorStructName" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "ctorStructName" ((PVar "ctor")) (EIf (EBinOp "||" (EApp (EVar "WD.isReservedCtor") (EVar "ctor")) (EApp (EVar "isTupleCtorName") (EVar "ctor"))) (EBinOp "++" (ELit (LString "C_")) (EVar "ctor")) (EIf (EVar "otherwise") (EApp (EVar "WN.wasmName") (EApp (EVar "WN.WConstructorType") (EVar "ctor"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "ctorStructName" ((PVar "ctor")) (EIf (EBinOp "||" (EApp (EVar "isReservedCtor") (EVar "ctor")) (EApp (EVar "isTupleCtorName") (EVar "ctor"))) (EBinOp "++" (ELit (LString "C_")) (EVar "ctor")) (EIf (EVar "otherwise") (EApp (EVar "WN.wasmName") (EApp (EVar "WN.WConstructorType") (EVar "ctor"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "headCtorStructName" (TyFun (TyCon "Prog") (TyFun (TyCon "CHead") (TyCon "String"))))
 (DFunDef false "headCtorStructName" (PWild (PCon "HCons")) (ELit (LString "C_Cons")))
 (DFunDef false "headCtorStructName" (PWild (PCon "HNil")) (ELit (LString "C_Nil")))

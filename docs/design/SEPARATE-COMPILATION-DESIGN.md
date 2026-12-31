@@ -322,7 +322,7 @@ What makes these reads sound, kind by kind:
    becomes are read by every unit that sees the module. Three kinds of
    type stay whole. A type with a parameter does, since the kind of a parameter that
    declares none is worked out from the constructors
-   (`types.tc_env.kindsFixpoint`), and a module reads that kind wherever it writes
+   (`types.tc_param_kinds.kindsFixpoint`), and a module reads that kind wherever it writes
    the type's name, in its own types too. A type does when a body the interface
    digest keeps (an unsigned function, a definition with no parameter and a context)
    writes one of its names, since the type of that body is read with the body. And

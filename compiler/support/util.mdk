@@ -549,7 +549,6 @@ decMagNorm s =
      Eq
      > compareDecMag "123" "1230"
      Lt -}
-export
 compareDecMag : String -> String -> Ordering
 compareDecMag a b =
   let na = decMagNorm a

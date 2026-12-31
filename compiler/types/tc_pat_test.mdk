@@ -8,6 +8,20 @@
 -- binder records a pattern leaves (`recordLocalBind`, `recordBinderType`).  Each test builds
 -- the module record and constructor table it reads; none reaches the inference recursion.
 
+import types.tc_unify.{unifyIn}
+import types.tc_types.{ModuleCtx(..), TcEnv(..)}
+import types.tc_decl_envs.{RecordInfo(..)}
+import types.tc_mono.{schemeMono, tconBuiltin, tconFrom, tupleMono}
+import types.tc_pat.{
+  closeExistentialScope, inferPat, inferPats, openExistentialScope,
+  patOpensExistentials, recordBinderType, recordLocalBind,
+  settleDeferredPatLits, settlePatLits, takeOpenedExistentials, takePatLits
+}
+import types.tc_held.{PendingBinder(..)}
+import types.tc_test_support_test.{
+  at, boolM, codesOf, fresh, intM, messagesOf, noCtorOrigin, pvar, snd3, varM,
+  envFor
+}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import frontend.ast.{
   BinderId(..),
@@ -19,31 +33,6 @@ import frontend.ast.{
 import types.effect_rows.{pureRow}
 import types.repr.{Mono(..), Scheme(..), ppMono}
 import types.effect_authority.{authvarId}
-import types.tc_mono.{schemeMono, tconBuiltin, tconFrom, tupleMono}
-import types.tc_pat.{
-  closeExistentialScope,
-  inferPat,
-  inferPats,
-  openExistentialScope,
-  patOpensExistentials,
-  recordBinderType,
-  recordLocalBind,
-  settleDeferredPatLits,
-  settlePatLits,
-  takeOpenedExistentials,
-  takePatLits,
-}
-import types.tc_test_support_test.{
-  at, boolM, codesOf, fresh, intM, messagesOf, noCtorOrigin, pvar, snd3, varM,
-  envFor
-}
-import types.tc_types.{
-  ModuleCtx(..),
-  PendingBinder(..),
-  RecordInfo(..),
-  TcEnv(..),
-}
-import types.tc_unify.{unifyIn}
 import support.ordmap.{omEmpty}
 import types.registry.{spEmpty, spInsert}
 import support.util.{joinWith, listLen}

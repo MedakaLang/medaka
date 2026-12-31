@@ -1,0 +1,496 @@
+-- tc_vars: the inference variables of types, rows and authorities: minting one at a level,
+-- lowering it to the level of what it meets (the occurs check among them), closing it when its
+-- level ends, reading the variables a type still leaves open, and marking those an error has
+-- explained (`refusedVar`, `poisonVars`) so that no second report names them.
+--
+-- Spec: HM-CORE section 3, section 4 (owed, #2555).
+--
+-- Closure rule: this module may not import `tc_unify` or a module above it.
+
+import types.tc_diag_text.{closedVariableMsg, existentialEscapeMsg}
+import types.tc_types.{GraphCtx, ModuleCtx}
+import types.tc_diag.{pushTypeError, pushTypeErrorOnce}
+import types.tc_mono.{
+  authCellsIn, effectCells, effvarLevel, monoUnboundIds, newEffvarId, tyvarId
+}
+import types.tc_held.{LiveMembers(..)}
+import support.diag_codes.{DiagCode(..)}
+import types.effect_authority.{
+  AuthBinder(..), Authority(..), Authvar(..), closedLevel, isClosedLevel,
+  scopeLevel, authNorm, authvarLevel, authvarName, plainBinder, authVars
+}
+import types.effect_rows.{
+  EffRow(..), Effvar(..), atomAuth, effvarId, pureRow, rowFlat
+}
+import types.repr.{Mono(..), Tyvar(..), normalize, ppMono}
+import frontend.ast.{EffAtomTy(..), binderDomainSurface}
+import map.{Map}
+import types.effect_domain.{Param(..)}
+import support.util.{filterList, lookupAssoc}
+import support.ordmap.{omDelete, omSize}
+import types.effect_solver as EffectSolver
+import map as IdMap
+
+newTyvarId : GraphCtx -> Unit -> Int
+newTyvarId gctx _ =
+  let n = gctx.graphRun.tyvarCounter.value
+  gctx.graphRun.tyvarCounter := n + 1
+  n
+
+export
+freshVar : ModuleCtx -> Unit -> Mono
+freshVar mctx _ =
+  TVar
+    (Ref (Unbound (newTyvarId mctx.mcGraph ()) mctx.mcCells.currentLevel.value))
+
+export
+freshEffvar : ModuleCtx -> Unit -> Ref Effvar
+freshEffvar mctx _ =
+  Ref (EUnbound (newEffvarId mctx.mcGraph ()) mctx.mcCells.currentLevel.value)
+
+export
+freshEffvarAt : GraphCtx -> Int -> Ref Effvar
+freshEffvarAt gctx lvl = Ref (EUnbound (newEffvarId gctx ()) lvl)
+
+-- An inference-created row is a local existential choice. Publication retains
+-- it if it is still reachable from the inferred value; otherwise scope solving
+-- may close it. Declaration variables use freshEffvar directly, not this path.
+export
+freshInferenceEffvar : ModuleCtx -> Unit -> Ref Effvar
+freshInferenceEffvar mctx _ =
+  let cell = freshEffvar mctx ()
+  EffectSolver.registerExistential mctx.mcCells.effectSummaries cell
+  cell
+
+export
+openRow : ModuleCtx -> Unit -> EffRow
+openRow mctx _ = EffRow [] (Some (freshInferenceEffvar mctx ()))
+
+export
+enterLevel : ModuleCtx -> Unit -> Unit
+enterLevel mctx _ =
+  mctx.mcCells.currentLevel := mctx.mcCells.currentLevel.value + 1
+
+-- Whether the row variable is one the caller of the method being checked chooses.  Two such
+-- tails are never made one; where they meet in the ambient row they join instead.
+export
+isRigidCell : ModuleCtx -> Ref Effvar -> Bool
+isRigidCell mctx cell =
+  IdMap.has (effvarId cell) mctx.mcCells.rigidEffvarsRef.value
+
+-- Lower the level of a row to at most [level], with the variable being bound.
+-- A row's level is its tail's and every authority its atoms name: a row that
+-- reaches an older binding carries its atoms' authorities with it, so they
+-- are lowered with the tail (an authority left at an arm's level would read
+-- as local to the arm after it escaped through the row).
+export
+lowerRowLevels : ModuleCtx -> Int -> EffRow -> Unit
+lowerRowLevels _ _ (EffRow [] None) = ()
+lowerRowLevels mctx level r =
+  let (atoms, members) = rowFlat r
+  lowerMembers mctx level members
+  fold (_ a => lowerAuthLevels mctx level (atomAuth a)) () atoms
+
+lowerMembers : ModuleCtx -> Int -> List (Ref Effvar) -> Unit
+lowerMembers mctx level members =
+  each
+    (m => match !m
+      EUnbound id lvl =>
+        if lvl > level then
+          m := EUnbound id (loweredLevel mctx id None lvl level)
+      _ => ())
+    members
+
+-- free generalizable effect variables: a row tail effvar deeper than the current
+-- scope (deduped by the caller, mirroring freeGenVars)
+export
+freeEffvars : ModuleCtx -> Mono -> List Int
+freeEffvars mctx t = match normalize t
+  TVar cell => match !cell
+    Link t2 => freeEffvars mctx t2
+    Unbound _ _ => []
+  TCon _ _ => []
+  TRigid _ => []
+  TApp a b => freeEffvars mctx a ++ freeEffvars mctx b
+  TFun a r b =>
+    freeEffvars mctx a ++ rowFreeEffvars mctx r ++ freeEffvars mctx b
+  TEff r => rowFreeEffvars mctx r
+  TQual a _ => freeEffvars mctx a
+  TAuth _ => []
+
+export
+rowFreeEffvars : ModuleCtx -> EffRow -> List Int
+rowFreeEffvars mctx r = flatMap (generalizableEffvar mctx) (snd (rowFlat r))
+
+generalizableEffvar : ModuleCtx -> Ref Effvar -> List Int
+generalizableEffvar mctx v = match !v
+  EUnbound id lvl => if lvl > mctx.mcCells.currentLevel.value then [id] else []
+  ELink _ _ => []
+  EJoin _ _ _ => []
+  ESummary _ _ _ => []
+
+-- The level the variable [id], at [old], takes in a term bound at the older [level].
+loweredLevel : ModuleCtx -> Int -> Option String -> Int -> Int -> Int
+loweredLevel mctx id name old level
+  | not (isClosedLevel old) = level
+  | level >= scopeLevel old = old
+  | otherwise =
+    reportClosedVariable mctx id name
+    level
+
+export
+reportClosedVariable : ModuleCtx -> Int -> Option String -> Unit
+reportClosedVariable mctx id name =
+  if IdMap.has id mctx.mcCells.openedAuthvarsRef.value then
+    mctx.mcCells.escapedExistentialsRef :=
+      IdMap.insert id () mctx.mcCells.escapedExistentialsRef.value
+    pushTypeErrorOnce mctx TAuthorityEscape (existentialEscapeMsg name)
+  else
+    pushTypeErrorOnce mctx TTypeTooGeneral (closedVariableMsg name)
+
+-- Ends the scope of every variable of [t] and [force] deeper than the current level.
+export
+closeVariables : ModuleCtx -> EffRow -> Mono -> Unit
+closeVariables mctx force t0 =
+  closeRow force
+  go t0
+  where
+    outer = mctx.mcCells.currentLevel.value
+    closes level = level > outer && not (isClosedLevel level)
+    closeAuth cell = match !cell
+      AUnbound id level top pat name if closes level =>
+        cell := AUnbound id (closedLevel level) top pat name
+      _ => ()
+    closeRow row =
+      let (atoms, members) = rowFlat row
+      each
+        (m => match !m
+          EUnbound id level if closes level =>
+            m := EUnbound id (closedLevel level)
+          _ => ())
+        members
+      each (a => each closeAuth (authVars (atomAuth a))) atoms
+    go t = match normalize t
+      TVar cell => match !cell
+        Unbound id level if closes level =>
+          cell := Unbound id (closedLevel level)
+        _ => ()
+      TCon _ _ | TRigid _ => ()
+      TApp a b =>
+        go a
+        go b
+      TFun a r b =>
+        go a
+        closeRow r
+        go b
+      TEff r => closeRow r
+      TQual a q =>
+        each closeAuth (authVars q)
+        go a
+      TAuth q => each closeAuth (authVars q)
+
+-- Ends the scope of the variables [declared] once the body they were declared for is
+-- checked.
+export
+closeDeclared : ModuleCtx -> List (String, Mono) -> Unit
+closeDeclared mctx declared = each (closeVariables mctx pureRow << snd) declared
+
+export
+tyvarLevel : Ref Tyvar -> Int
+tyvarLevel cell = match !cell
+  Unbound _ lvl => lvl
+  Link _ => 0
+
+-- [run] at the level of the deepest variable of [types], a closed one counted at the
+-- level its scope had, and no older than the current one.
+export
+atDepthOf : ModuleCtx -> List Mono -> (Unit -> a) -> a
+atDepthOf mctx types run =
+  let level = mctx.mcCells.currentLevel.value
+  let rows = fold (acc t => effectCells t acc) Map.empty types
+  let auths = fold (acc t => authCellsIn t acc) Map.empty types
+  let levels =
+    map snd (flatMap monoUnboundVarLevels types)
+      ++ map effvarLevel (IdMap.values rows)
+      ++ map authvarLevel (IdMap.values auths)
+  mctx.mcCells.currentLevel :=
+    fold (deepest l => max deepest (scopeLevel l)) level levels
+  let result = run ()
+  mctx.mcCells.currentLevel := level
+  result
+
+-- The occurs check of the variable [id] in [t], which also lowers the variables of [t] to
+-- at most [level].
+-- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level.
+export
+occursAdjust : ModuleCtx -> Int -> Int -> Mono -> Unit
+-- lint-disable-next-line rule-threaded-invariant
+occursAdjust mctx id level t = match normalize t
+  TVar cell => occursAdjustVar mctx id level cell
+  TCon _ _ => ()
+  TRigid _ => ()
+  TApp a b =>
+    occursAdjust mctx id level a
+    occursAdjust mctx id level b
+  TFun a r b =>
+    occursAdjust mctx id level a
+    lowerRowLevels mctx level r
+    occursAdjust mctx id level b
+  TEff r => lowerRowLevels mctx level r
+  TQual a q =>
+    lowerAuthLevels mctx level q
+    occursAdjust mctx id level a
+  TAuth q => lowerAuthLevels mctx level q
+
+occursAdjustVar : ModuleCtx -> Int -> Int -> Ref Tyvar -> Unit
+occursAdjustVar mctx id level cell = match !cell
+  Unbound id2 lvl2 => occursAdjustUnbound mctx id level cell id2 lvl2
+  Link t => occursAdjust mctx id level t
+
+occursAdjustUnbound : ModuleCtx -> Int -> Int -> Ref Tyvar -> Int -> Int -> Unit
+occursAdjustUnbound mctx id level cell id2 lvl2
+  | id2 == id =
+    mctx.mcCells.occursCheckFailed := True
+    pushTypeError
+      mctx
+      TInfiniteType
+      ("cannot construct an infinite type involving `"
+        ++ ppMono (TVar cell)
+        ++ "`")
+  | lvl2 > level = cell := Unbound id2 (loweredLevel mctx id2 None lvl2 level)
+  | otherwise = ()
+
+-- Whether an error already explains the variable [id]: one this module poisoned, or one
+-- that stands for a refused type (`refusedVar`), whichever module refused it.
+export
+isPoisoned : ModuleCtx -> Int -> Bool
+isPoisoned mctx id = id < 0 || IdMap.has id mctx.mcCells.poisonedVars.value
+
+export
+poisonVars : ModuleCtx -> List Int -> Unit
+poisonVars mctx ids =
+  mctx.mcCells.poisonedVars :=
+    fold (acc id => IdMap.insert id () acc) mctx.mcCells.poisonedVars.value ids
+  dropLiveVars mctx ids
+
+-- Takes [ids], variables an error now explains or a scheme now quantifies, out of the
+-- module's live ones (`LiveMembers`).
+export
+dropLiveVars : ModuleCtx -> List Int -> Unit
+dropLiveVars mctx ids =
+  let live = mctx.mcCells.liveMembersRef.value
+  if omSize live.lmIds > 0 then
+    mctx.mcCells.liveMembersRef := { live |
+      lmIds = fold (acc id => omDelete (intToString id) acc) live.lmIds ids,
+    }
+
+-- Poison every free variable on either side of a unification failure, so that no later
+-- check reports an ambiguity on a variable the mismatch already explains.
+export
+poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
+poisonMismatchVars mctx a b =
+  poisonVars mctx (monoUnboundIds a ++ monoUnboundIds b)
+
+-- Lower every variable of [t] deeper than the current level to it, so that no enclosing
+-- `let` quantifies a variable of a binding that the value restriction kept from being
+-- generalized.  `occursAdjust` does the same where a variable is bound.
+export
+lowerToCurrent : ModuleCtx -> Mono -> Unit
+lowerToCurrent mctx t = match normalize t
+  TVar cell => match !cell
+    Unbound id lvl =>
+      let current = mctx.mcCells.currentLevel.value
+      if lvl > current then
+        cell := Unbound id (loweredLevel mctx id None lvl current)
+    Link t2 => lowerToCurrent mctx t2
+  TCon _ _ => ()
+  TRigid _ => ()
+  TApp a b =>
+    lowerToCurrent mctx a
+    lowerToCurrent mctx b
+  TFun a r b =>
+    lowerToCurrent mctx a
+    lowerRowLevels mctx mctx.mcCells.currentLevel.value r
+    lowerToCurrent mctx b
+  TAuth q => lowerAuthLevels mctx mctx.mcCells.currentLevel.value q
+  TEff r => lowerRowLevels mctx mctx.mcCells.currentLevel.value r
+  TQual a q =>
+    lowerAuthLevels mctx mctx.mcCells.currentLevel.value q
+    lowerToCurrent mctx a
+
+-- The declared variables among [vars], a type variable, a row or an authority
+-- each, that a binding older than the just-closed scope now holds.  That
+-- binding has one type, so such a variable is no longer the caller's to choose
+-- (EFFECTS-SEMANTICS §5.1).  One solved to anything but a variable is not
+-- listed: the checks of what a body requires report it.
+export
+escapedVariables : ModuleCtx -> List (String, Mono) -> List String
+escapedVariables mctx vars =
+  let outer = mctx.mcCells.currentLevel.value
+  map fst (filterList (p => variableEscaped outer (snd p)) vars)
+
+variableEscaped : Int -> Mono -> Bool
+variableEscaped outer m = match normalize m
+  TVar cell => tyvarLevel cell <= outer
+  TEff row => match rowFlat row
+    ([], [cell]) => effvarLevel cell <= outer
+    _ => False
+  TAuth q => match authNorm q
+    AVar cell => authvarLevel cell <= outer
+    _ => False
+  _ => False
+
+export
+freeGenVars : Int -> Mono -> List Int
+freeGenVars lvl t0 = before t0 []
+  where
+    -- The variables of [t], in order, before [later]: a spine nests to the left.
+    before t later = match normalize t
+      TVar cell =>
+        if tyvarLevel cell > lvl then tyvarId cell :: later else later
+      TApp a b => before a (before b later)
+      TFun a _ b => before a (before b later)
+      TQual a _ => before a later
+      TCon _ _ | TRigid _ | TEff _ | TAuth _ => later
+
+-- The quantified id of an error-recovery scheme for an ambiguous import.
+-- `newTyvarId` counts up from zero, so a negative id stands for what a reported
+-- error left unknown: each occurrence instantiates to a variable that is poisoned
+-- on arrival, and no secondary obligation diagnostic is raised on it, in the
+-- module of the error or in one that imports the scheme.
+export
+ambiguousImportTyvarId : Int
+ambiguousImportTyvarId = 0 - 1
+
+-- [names], each with a variable for a written type the program's error refuses:
+-- poisoned here, and through its negative id (`ambiguousImportTyvarId`) in every
+-- instance of a scheme that quantifies it.
+export
+refusedTvMap : ModuleCtx -> List String -> List (String, Mono)
+refusedTvMap mctx names = map (n => (n, refusedVar mctx)) names
+
+export
+refusedVar : ModuleCtx -> Mono
+refusedVar mctx =
+  let id = ambiguousImportTyvarId - 1 - newTyvarId mctx.mcGraph ()
+  let v = TVar (Ref (Unbound id mctx.mcCells.currentLevel.value))
+  poisonMismatchVars mctx v v
+  v
+
+export
+lowerAuthLevels : ModuleCtx -> Int -> Authority -> Unit
+lowerAuthLevels _ _ (AConst _) = ()
+lowerAuthLevels mctx level q =
+  fold
+    (_ cell => match !cell
+      AUnbound id lvl top pat name =>
+        if lvl > level then
+          let lowered = loweredLevel mctx id (authvarName cell) lvl level
+          cell := AUnbound id lowered top pat name
+      ALink _ _ _ _ => ())
+    ()
+    (authVars q)
+
+export
+freshTvMap : ModuleCtx -> List String -> List (String, Mono)
+freshTvMap mctx names = map (n => (n, freshVar mctx ())) names
+
+export
+freshEffMap : ModuleCtx -> List String -> List (String, Ref Effvar)
+freshEffMap mctx names = map (n => (n, freshEffvar mctx ())) names
+
+export
+freshAuthBinderRanged : ModuleCtx ->
+  Bool ->
+  (String, Param) ->
+  (String, Ref Authvar)
+freshAuthBinderRanged mctx pat (n, top) =
+  (n, freshAuthvarRanged mctx top pat (Some (plainBinder n)))
+
+-- [binder] with the domain a named argument of [written] writes for it.
+export
+withWrittenDomain : List (String, Option EffAtomTy) ->
+  (String, Ref Authvar) ->
+  (String, Ref Authvar)
+withWrittenDomain written (n, cell) =
+  let domain = binderDomainSurface (optionOr None (lookupAssoc n written))
+  match !cell
+    AUnbound id level top pat _ =>
+      cell :=
+        AUnbound
+          id
+          level
+          top
+          pat
+          (Some AuthBinder { abName = n, abDomain = domain, abBound = None })
+    ALink _ _ _ _ => ()
+  (n, cell)
+
+export
+freshAuthvar : ModuleCtx -> Param -> Option String -> Ref Authvar
+freshAuthvar mctx top name =
+  freshAuthvarRanged mctx top False (map plainBinder name)
+
+-- [pat]: the variable ranges over the domain's patterns only (a binder
+-- written `@L*` or `Authority L*`); its id is recorded so an instantiation
+-- that cannot find its cell fails loudly (`freshInferenceAuthvar`).
+export
+freshAuthvarRanged : ModuleCtx ->
+  Param ->
+  Bool ->
+  Option AuthBinder ->
+  Ref Authvar
+freshAuthvarRanged mctx top pat binder =
+  let id = newEffvarId mctx.mcGraph ()
+  if pat then
+    mctx.mcGraph.graphRun.patternAuthIdsRef :=
+      IdMap.insert id () mctx.mcGraph.graphRun.patternAuthIdsRef.value
+  Ref (AUnbound id mctx.mcCells.currentLevel.value top pat binder)
+
+export
+lowerTyvarLevel : ModuleCtx -> Int -> Mono -> Unit
+lowerTyvarLevel mctx level t = match normalize t
+  TVar cell => match !cell
+    Unbound id old =>
+      if old > level then
+        cell := Unbound id (loweredLevel mctx id None old level)
+    Link _ => ()
+  _ => ()
+
+export
+optionOrFresh : ModuleCtx -> Option Mono -> Mono
+optionOrFresh mctx None = freshVar mctx ()
+optionOrFresh _mctx (Some value) = value
+
+export
+raiseAuthvarLevel : Int -> Ref Authvar -> Unit
+raiseAuthvarLevel level cell = match !cell
+  AUnbound id _ top pat name => cell := AUnbound id level top pat name
+  ALink _ _ _ _ => ()
+
+export
+freshVars : ModuleCtx -> Int -> List Mono
+freshVars mctx n
+  | n <= 0 = []
+  | otherwise = freshVar mctx () :: freshVars mctx (n - 1)
+
+export
+lowerOwnedRoot : ModuleCtx -> Int -> Mono -> Unit
+lowerOwnedRoot mctx owner m = match normalize m
+  TVar cell => if tyvarLevel cell == owner then lowerToCurrent mctx m
+  _ => ()
+
+-- the (id, level) of every UNBOUND tyvar in [t] (sibling of monoUnboundIds, but
+-- carrying the level so registerOneAmbiguous can tell a this-group constraint var
+-- from a deeper inner-generalized one that merely leaked into the obligation list).
+export
+monoUnboundVarLevels : Mono -> List (Int, Int)
+monoUnboundVarLevels t = match normalize t
+  TVar cell => [(tyvarId cell, tyvarLevel cell)]
+  TCon _ _ => []
+  TRigid _ => []
+  TApp a b => monoUnboundVarLevels a ++ monoUnboundVarLevels b
+  TFun a _ b => monoUnboundVarLevels a ++ monoUnboundVarLevels b
+  TEff _ => []
+  TAuth _ => []
+  TQual a _ => monoUnboundVarLevels a

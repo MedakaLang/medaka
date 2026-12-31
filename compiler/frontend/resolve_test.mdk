@@ -20,6 +20,9 @@
 -- `readFile` call in a `test "…"` body fails to build under the eval
 -- engine and succeeds under `medaka test --native`.
 
+import types.tc_mark_sets.{ScopeAnswers(..)}
+import types.tc_mark.{scopeAnswersOf}
+import types.tc_test_support_test.{stampedUnder}
 import support.diag_codes.{codeText}
 import support.foreign_names.{
   foreignValueAliases, haskellValueAliases, interfaceAliases, libraryRenames
@@ -37,9 +40,6 @@ import frontend.name_scope_test.{
   refsOf,
   varsNamed,
 }
-import types.tc_mark.{scopeAnswersOf}
-import types.tc_test_support_test.{stampedUnder}
-import types.tc_types.{ScopeAnswers(..)}
 import frontend.desugar.{desugar, desugarPrelude, desugarStamped}
 import frontend.parser.{parse, parseLocated}
 import frontend.name_scope.{

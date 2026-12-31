@@ -1,5 +1,5 @@
 # META
-source_lines=777
+source_lines=782
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_dispatch_evidence: the recorder a traced drive is given (`TraceSink.tsDispatch`): it
@@ -13,6 +13,38 @@ stages=DESUGAR,MARK
 -- Closure rule: no module of the typechecker imports this one; a drive reaches it only
 -- through the sink its caller built.
 
+import types.tc_solve.{admittedDeclGoal, localSourceName, reqToObligation}
+import types.tc_goals.{
+  EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
+  MethodReturnRequest(..), MethodReturnResolution(..), Obligation(..),
+  PendingDictApp(..), PendingMethodDict(..), RecDictApp(..), SiteCell(..),
+  SiteKind(..)
+}
+import types.tc_types.{
+  DeclarationNote(..), DispatchRecorder, DispatchTrace(..), TraceSink(..),
+  GraphCtx(..), GraphRun(..), ModuleCells(..), ModuleCtx(..), SelectionNote(..)
+}
+import types.tc_slots.{
+  GivenEntry(..), GivenProvenance(..), PredicateSlot(..), PredicateSlotArgs(..)
+}
+import types.tc_shadow.{methodCellOf}
+import types.tc_solve_entail.{
+  builtinOperandHead, directSuperGoals, occurrenceVector, rowRouteKey,
+  selectedRowReqMatch
+}
+import types.tc_decl_envs.{ImplRow(..), InstRef(..)}
+import types.tc_method_env.{originMethodName}
+import types.tc_state.{
+  currentScopeStore, defaultReceiverOrdinal, renderEvidenceBinder
+}
+import types.tc_mono.{
+  monoUnboundIds, monoVecSameGiven, selectionArgKey, tyvarId
+}
+import types.tc_scope.{methodAdmittedHere, methodIfaceHere, methodVisibleHere}
+import types.tc_impl_env.{ieRowsAll}
+import types.tc_occurrence.{siteCellOf}
+import types.tc_env.{builtinClassOfMethod, builtinIfaceRef}
+import types.tc_solve_givens.{lookupPredicateSlots}
 import frontend.route.{
   instanceRoute, noteRoute, RouteMemo, routeAnswer, routeMemo
 }
@@ -46,33 +78,6 @@ import types.runtime_ops.{arithmeticTag}
 import types.scopes as Scopes
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import types.solver_contract.{ClassPredicate(..)}
-import types.tc_env.{
-  builtinClassOfMethod, builtinIfaceRef, ieRowsAll, originMethodName
-}
-import types.tc_mono.{
-  monoUnboundIds, monoVecSameGiven, selectionArgKey, tyvarId
-}
-import types.tc_occurrence.{siteCellOf}
-import types.tc_scope.{methodAdmittedHere, methodIfaceHere, methodVisibleHere}
-import types.tc_shadow.{methodCellOf}
-import types.tc_solve.{admittedDeclGoal, localSourceName, reqToObligation}
-import types.tc_solve_entail.{
-  builtinOperandHead, directSuperGoals, occurrenceVector, rowRouteKey,
-  selectedRowReqMatch
-}
-import types.tc_solve_givens.{lookupPredicateSlots}
-import types.tc_state.{
-  currentScopeStore, defaultReceiverOrdinal, renderEvidenceBinder
-}
-import types.tc_types.{
-  DeclarationNote(..), DispatchRecorder, DispatchTrace(..), TraceSink(..),
-  EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..), GivenEntry(..),
-  GivenProvenance(..), GraphCtx(..), GraphRun(..), ImplRow(..), InstRef(..),
-  MethodReturnRequest(..), MethodReturnResolution(..), ModuleCells(..),
-  ModuleCtx(..), Obligation(..), PendingDictApp(..), PendingMethodDict(..),
-  PredicateSlot(..), PredicateSlotArgs(..), RecDictApp(..), SelectionNote(..),
-  SiteCell(..), SiteKind(..)
-}
 
 -- What a module's records are built from: its record, its visible impls by route word, its
 -- givens by the dictionary parameter that holds them, its bindings whose constraints were
@@ -781,6 +786,21 @@ implHeadAt rc scope iface =
   }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedDeclGoal" false) (mem "localSourceName" false) (mem "reqToObligation" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "MethodReturnRequest" true) (mem "MethodReturnResolution" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "RecDictApp" true) (mem "SiteCell" true) (mem "SiteKind" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "DispatchRecorder" false) (mem "DispatchTrace" true) (mem "TraceSink" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "SelectionNote" true))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "directSuperGoals" false) (mem "occurrenceVector" false) (mem "rowRouteKey" false) (mem "selectedRowReqMatch" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "ImplRow" true) (mem "InstRef" true))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "originMethodName" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "defaultReceiverOrdinal" false) (mem "renderEvidenceBinder" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "selectionArgKey" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmittedHere" false) (mem "methodIfaceHere" false) (mem "methodVisibleHere" false))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowsAll" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "siteCellOf" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
 (DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "noteRoute" false) (mem "RouteMemo" false) (mem "routeAnswer" false) (mem "routeMemo" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" true) (mem "ImplSource" true) (mem "Loc" false) (mem "Require" true) (mem "Route" true) (mem "Ty" false) (mem "TyConOrigin" true) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "sortBy" false) (mem "unique" false) (mem "uniqueBy" false) (mem "zip" false))))
@@ -798,16 +818,6 @@ implHeadAt rc scope iface =
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeOwner" true))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "ieRowsAll" false) (mem "originMethodName" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "selectionArgKey" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "siteCellOf" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmittedHere" false) (mem "methodIfaceHere" false) (mem "methodVisibleHere" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedDeclGoal" false) (mem "localSourceName" false) (mem "reqToObligation" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "directSuperGoals" false) (mem "occurrenceVector" false) (mem "rowRouteKey" false) (mem "selectedRowReqMatch" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "defaultReceiverOrdinal" false) (mem "renderEvidenceBinder" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "DispatchRecorder" false) (mem "DispatchTrace" true) (mem "TraceSink" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplRow" true) (mem "InstRef" true) (mem "MethodReturnRequest" true) (mem "MethodReturnResolution" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "RecDictApp" true) (mem "SelectionNote" true) (mem "SiteCell" true) (mem "SiteKind" true))))
 (DData Private "Recorder" () ((variant "Recorder" (ConNamed (field "rcModule" (TyCon "ModuleCtx")) (field "rcRows" (TyApp (TyCon "OrdMap") (TyCon "ImplRow"))) (field "rcGivens" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "GivenEntry")))) (field "rcInferred" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "rcSelections" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SelectionNote")))) (field "rcDeclarations" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "DeclarationNote"))) (field "rcScopeGivens" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "GivenEntry"))))))) ())
 (DData Private "VarNames" () ((variant "VarNames" (ConPos (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DData Private "Reader" () ((variant "Reader" (ConNamed (field "rdRecorder" (TyCon "Recorder")) (field "rdScope" (TyCon "ScopeId")) (field "rdNames" (TyCon "VarNames")) (field "rdShown" (TyApp (TyCon "RouteMemo") (TyApp (TyCon "List") (TyCon "Goal"))))))) ())
@@ -944,6 +954,21 @@ implHeadAt rc scope iface =
 (DFunDef false "implHeadAt" ((PVar "rc") (PVar "scope") (PVar "iface")) (EBlock (DoLet false false (PVar "written") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "IntMap.get") (EApp (EVar "Scopes.scopeOrdinal") (EVar "scope"))) (EFieldAccess (EVar "rc") "rcDeclarations"))) (ELam ((PVar "note")) (EFieldAccess (EVar "note") "dnImpl")))) (DoLet false false (PTuple (PVar "text") (PVar "source")) (EMatch (EVar "written") (arm (PCon "Some" (PTuple (PVar "heads") (PVar "source"))) () (ETuple (EApp (EApp (EVar "headOf") (EVar "iface")) (EVar "heads")) (EVar "source"))) (arm (PCon "None") () (ETuple (EFieldAccess (EVar "iface") "irName") (EApp (EVar "WrittenImpl") (EVar "None")))))) (DoExpr (ERecordCreate "ImplHead" ((fa "headInterface" (EApp (EVar "interfaceId") (EVar "iface"))) (fa "headText" (EVar "text")) (fa "headSource" (EVar "source")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedDeclGoal" false) (mem "localSourceName" false) (mem "reqToObligation" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "MethodReturnRequest" true) (mem "MethodReturnResolution" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "RecDictApp" true) (mem "SiteCell" true) (mem "SiteKind" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "DispatchRecorder" false) (mem "DispatchTrace" true) (mem "TraceSink" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "SelectionNote" true))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true))))
+(DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
+(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "directSuperGoals" false) (mem "occurrenceVector" false) (mem "rowRouteKey" false) (mem "selectedRowReqMatch" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "ImplRow" true) (mem "InstRef" true))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "originMethodName" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "defaultReceiverOrdinal" false) (mem "renderEvidenceBinder" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "selectionArgKey" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmittedHere" false) (mem "methodIfaceHere" false) (mem "methodVisibleHere" false))))
+(DUse false (UseGroup ("types" "tc_impl_env") ((mem "ieRowsAll" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "siteCellOf" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
 (DUse false (UseGroup ("frontend" "route") ((mem "instanceRoute" false) (mem "noteRoute" false) (mem "RouteMemo" false) (mem "routeAnswer" false) (mem "routeMemo" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" true) (mem "ImplSource" true) (mem "Loc" false) (mem "Require" true) (mem "Route" true) (mem "Ty" false) (mem "TyConOrigin" true) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "get" false) (mem "indexed" false) (mem "reverse" false) (mem "sortBy" false) (mem "unique" false) (mem "uniqueBy" false) (mem "zip" false))))
@@ -961,16 +986,6 @@ implHeadAt rc scope iface =
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeOwner" true))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinClassOfMethod" false) (mem "builtinIfaceRef" false) (mem "ieRowsAll" false) (mem "originMethodName" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "selectionArgKey" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "siteCellOf" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmittedHere" false) (mem "methodIfaceHere" false) (mem "methodVisibleHere" false))))
-(DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedDeclGoal" false) (mem "localSourceName" false) (mem "reqToObligation" false))))
-(DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "directSuperGoals" false) (mem "occurrenceVector" false) (mem "rowRouteKey" false) (mem "selectedRowReqMatch" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "defaultReceiverOrdinal" false) (mem "renderEvidenceBinder" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "DispatchRecorder" false) (mem "DispatchTrace" true) (mem "TraceSink" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplRow" true) (mem "InstRef" true) (mem "MethodReturnRequest" true) (mem "MethodReturnResolution" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "RecDictApp" true) (mem "SelectionNote" true) (mem "SiteCell" true) (mem "SiteKind" true))))
 (DData Private "Recorder" () ((variant "Recorder" (ConNamed (field "rcModule" (TyCon "ModuleCtx")) (field "rcRows" (TyApp (TyCon "OrdMap") (TyCon "ImplRow"))) (field "rcGivens" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "GivenEntry")))) (field "rcInferred" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "rcSelections" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SelectionNote")))) (field "rcDeclarations" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "DeclarationNote"))) (field "rcScopeGivens" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "GivenEntry"))))))) ())
 (DData Private "VarNames" () ((variant "VarNames" (ConPos (TyApp (TyCon "Ref") (TyCon "TypeNames")) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DData Private "Reader" () ((variant "Reader" (ConNamed (field "rdRecorder" (TyCon "Recorder")) (field "rdScope" (TyCon "ScopeId")) (field "rdNames" (TyCon "VarNames")) (field "rdShown" (TyApp (TyCon "RouteMemo") (TyApp (TyCon "List") (TyCon "Goal"))))))) ())

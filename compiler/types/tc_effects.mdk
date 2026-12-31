@@ -11,124 +11,68 @@
 -- `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
-import types.tc_decls_alias.{expandAliasHeadTy}
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  PredicateSlot(..),
-  WholeLabelRead(..),
-  BindingRole(..),
-  AbsorptionEvent(..),
-  GrantBinder(..),
-  GrantCallee(..),
-  GrantOcc(..),
-  MethodGrant(..),
-  DeclaredIndices(..),
-  DynCtx,
-  GraphCtx,
-  GroupCtx,
-  PendingEscape(..),
-  Kind,
-  ModuleCtx,
-  NumBoundaryDisposition,
-  ObligationSite,
-  OpenEffectScope(..),
-  ScopedMember,
-  StatedContext(..),
-  TcEnv,
-  MethodEntry(..),
+import types.tc_term_env.{
+  lookupVar, envVarType, envAlphaLets, lookupLocalFlag, lookupStandaloneValue
 }
-import types.tc_mono.{
-  oncePerVars,
-  authIdsIn,
-  qualifierAuthIds,
-  allArrowEffs,
-  authRoots,
-  authRowRoots,
-  containsI,
-  effectCells,
-  effectRoots,
-  effectRowRoots,
-  joinCellOf,
-  monoIndexEffvarIds,
-  newEffvarId,
-  peelQual,
-  rowTailId,
-  schemeIds,
-  tyAppSpine,
-  liveTailId,
-  anyContainsI,
-  atomAtTop,
-  unquantifiedRowIds,
-  effVarTailIds,
-  hasDupI,
-  isPreludeOrigin,
-  tconBuiltin,
-}
+import types.tc_num_default.{settleLocalBoundary}
 import types.tc_diag_text.{
-  aliasesHeadRowMsg,
-  authorityUnheldHelp,
-  authorityUnheldMsg,
-  authorityWholeLabelHelp,
-  authorityWholeLabelMsg,
-  argAtomsMsgFor,
-  argOnlyEffVarMsg,
-  collapsesEffvarsMsg,
-  effectEscapeMsg,
-  effectInclusionMsg,
-  storedFunctionHelp,
-  signatureRowHelp,
-  unknownValueClause,
-  effectUndeterminedMsg,
-  effVarLaunderMsg,
-  indexEagerMsg,
-  locWithin,
+  aliasesHeadRowMsg, authorityUnheldHelp, authorityUnheldMsg,
+  authorityWholeLabelHelp, authorityWholeLabelMsg, argAtomsMsgFor,
+  argOnlyEffVarMsg, collapsesEffvarsMsg, effectEscapeMsg, effectInclusionMsg,
+  storedFunctionHelp, signatureRowHelp, unknownValueClause,
+  effectUndeterminedMsg, effVarLaunderMsg, indexEagerMsg, locWithin
 }
-import types.tc_carried.{goalRoles, goalsReachingOut}
-import types.tc_solve_givens.{predicateSlotKnownArgs, stateContext}
-import types.tc_state.{mctxAt, wMark, wSnapshot}
-import types.tc_env.{
-  appliedKinds,
-  declGradedScope,
-  effTailNames,
-  funClausePair,
-  lookupVar,
-  methodArgs,
-  removeAllS,
-  tyTabKey,
-  envVarType,
-  envAlphaLets,
-  lookupLocalFlag,
-  lookupStandaloneValue,
+import types.tc_solve_check.{
+  localAbsSlots, registerLocalAbs, settleScopeQualifiers
 }
+import types.tc_goals.{ObligationSite}
+import types.tc_authority_report.{authorityFailureMsg, reportIndexFailure}
+import types.tc_types.{DynCtx, GraphCtx, GroupCtx, ModuleCtx, TcEnv}
 import types.tc_diag.{
   pushTypeError, pushTypeErrorAt, pushTypeErrorHelp, pushTypeErrorOnceAt
 }
-import types.tc_unify.{
-  postponePendingJoins,
-  settlePendingJoins,
-  atomsEscape,
-  authorityFailureMsg,
-  effectLeakIn,
-  keepUnheldRead,
-  keepWholeLabelRead,
-  readConfirmed,
-  wholeLabelCause,
-  effectLeakMsg,
-  effectSiteKey,
-  enterLevel,
-  exitLevel,
-  freshEffvarAt,
-  freshVar,
-  producedSlotCovariants,
-  reportIndexFailure,
-  resolvePendingJoins,
-  widenOpenedFor,
+import types.tc_unify_rows.{atomsEscape, effectLeakIn, effectLeakMsg}
+import types.tc_slots.{PredicateSlot(..)}
+import types.tc_param_kinds.{appliedKinds, declGradedScope}
+import types.tc_grants.{finishFileValueScope, registerLocalGrants}
+import types.tc_recording.{effectSiteKey}
+import types.tc_whole_labels.{
+  keepUnheldRead, keepWholeLabelRead, readConfirmed, wholeLabelCause
 }
+import types.tc_decl_envs.{Kind, MethodEntry(..)}
+import types.tc_slot_variance.{producedSlotCovariants}
+import types.tc_method_env.{methodArgs}
+import types.tc_boundary_goals.{NumBoundaryDisposition, StatedContext(..)}
 import types.tc_decls_types.{atomsOfWritten, rowArgNames, rowArgNamesIn}
-import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
-import types.tc_solve_check.{
-  localAbsSlots, registerLocalAbs, settleLocalBoundary, settleScopeQualifiers
+import types.tc_decls_alias.{expandAliasHeadTy}
+import types.tc_state.{mctxAt, wMark, wSnapshot}
+import types.tc_mono.{
+  oncePerVars, authIdsIn, qualifierAuthIds, allArrowEffs, authRoots,
+  authRowRoots, containsI, effectCells, effectRoots, effectRowRoots, joinCellOf,
+  monoIndexEffvarIds, newEffvarId, peelQual, rowTailId, schemeIds, tyAppSpine,
+  liveTailId, anyContainsI, atomAtTop, unquantifiedRowIds, effVarTailIds,
+  hasDupI, isPreludeOrigin, tconBuiltin
 }
+import types.tc_bodies.{BindingRole(..), DeclaredIndices(..), ScopedMember}
+import types.tc_scope.{methodEntryHere}
+import types.tc_carried.{goalRoles, goalsReachingOut}
+import types.tc_joins.{
+  postponePendingJoins, settlePendingJoins, resolvePendingJoins
+}
+import types.tc_unify_authority.{widenOpenedFor}
+import types.tc_grant_state.{
+  GrantBinder(..), GrantCallee(..), GrantOcc(..), MethodGrant(..)
+}
+import types.tc_env.{effTailNames, funClausePair, removeAllS, tyTabKey}
+import types.tc_held.{
+  WholeLabelRead(..), AbsorptionEvent(..), PendingEscape(..),
+  OpenEffectScope(..)
+}
+import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
+import types.tc_vars.{enterLevel, freshEffvarAt, freshVar}
+import types.tc_deferred.{exitLevel}
+import types.tc_solve_givens.{predicateSlotKnownArgs, stateContext}
+import support.diag_codes.{DiagCode(..)}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
@@ -198,8 +142,6 @@ import types.scopes.{ScopeOwner(..)}
 import types.effect_infer.{AlphaEnv(..), alphaOf, noOuterLets, typeAuthority}
 import types.effect_domain.{Param(..)}
 import types.publish.{TcDiag(..), Behind(..)}
-import types.tc_scope.{methodEntryHere}
-import types.tc_grants.{finishFileValueScope, registerLocalGrants}
 
 -- The site that performed the label [site]'s obligation fails over: the first,
 -- in source order, whose authority does not lie within the bound the label was

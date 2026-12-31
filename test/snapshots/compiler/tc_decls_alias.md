@@ -1,5 +1,5 @@
 # META
-source_lines=391
+source_lines=392
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_alias: the expansion of a type alias in a written type, `Ty` to `Ty`: at the head of
@@ -13,6 +13,14 @@ stages=DESUGAR,MARK
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
+import types.tc_diag_text.{
+  nameNotAuthorityMsg, unplacedParam, unplacedParamProblem
+}
+import types.tc_types.{ModuleCtx}
+import types.tc_diag.{pushTypeErrorOncePerSite}
+import types.tc_decl_envs.{AliasTable(..), Kind(..)}
+import types.tc_mono.{tyAppSpine}
+import types.tc_env.{aliasRow, tabNameLookup, tyTabKey}
 import frontend.ast.{
   Constraint(..), EffAtomTy(..), EffParamTy(..), Loc, TabKey, Ty(..),
   TyConOrigin, firstTyLoc, mapTyFull, orElseLoc
@@ -21,13 +29,6 @@ import list.{filterMap}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{allList, isEmptyL, isNonEmptyL, listLen, lookupAssoc, zipL}
 import types.effect_rows.{EffLabel(..)}
-import types.tc_diag.{pushTypeErrorOncePerSite}
-import types.tc_diag_text.{
-  nameNotAuthorityMsg, unplacedParam, unplacedParamProblem
-}
-import types.tc_env.{aliasRow, tabNameLookup, tyTabKey}
-import types.tc_mono.{tyAppSpine}
-import types.tc_types.{AliasTable(..), Kind(..), ModuleCtx}
 
 -- Make an alias-NAMED arrow structurally visible, at the `Ty` (pre-`Mono`) level.
 --
@@ -394,16 +395,17 @@ unplacedTerm _ (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = []
 unplacedName : Option Loc -> String -> List (String, Option Loc)
 unplacedName at n = if isSome (unplacedParamProblem n) then [(n, at)] else []
 # DESUGAR
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "nameNotAuthorityMsg" false) (mem "unplacedParam" false) (mem "unplacedParamProblem" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "AliasTable" true) (mem "Kind" true))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "tyAppSpine" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "tabNameLookup" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Loc" false) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" false) (mem "firstTyLoc" false) (mem "mapTyFull" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "nameNotAuthorityMsg" false) (mem "unplacedParam" false) (mem "unplacedParamProblem" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "tabNameLookup" false) (mem "tyTabKey" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "tyAppSpine" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "Kind" true) (mem "ModuleCtx" false))))
 (DTypeSig true "expandAliasHeadTy" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Ty"))))
 (DFunDef false "expandAliasHeadTy" ((PVar "mctx") (PVar "ty")) (EApp (EApp (EApp (EVar "expandAliasHeadTyAt") (EApp (EVar "aliasParamLabels") (EVar "mctx"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EVar "ty")))
 (DTypeSig true "aliasParamLabels" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))))
@@ -493,16 +495,17 @@ unplacedName at n = if isSome (unplacedParamProblem n) then [(n, at)] else []
 (DTypeSig false "unplacedName" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "unplacedName" ((PVar "at") (PVar "n")) (EIf (EApp (EVar "isSome") (EApp (EVar "unplacedParamProblem") (EVar "n"))) (EListLit (ETuple (EVar "n") (EVar "at"))) (EListLit)))
 # MARK
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "nameNotAuthorityMsg" false) (mem "unplacedParam" false) (mem "unplacedParamProblem" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "AliasTable" true) (mem "Kind" true))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "tyAppSpine" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "tabNameLookup" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Loc" false) (mem "TabKey" false) (mem "Ty" true) (mem "TyConOrigin" false) (mem "firstTyLoc" false) (mem "mapTyFull" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorOncePerSite" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "nameNotAuthorityMsg" false) (mem "unplacedParam" false) (mem "unplacedParamProblem" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "tabNameLookup" false) (mem "tyTabKey" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "tyAppSpine" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "Kind" true) (mem "ModuleCtx" false))))
 (DTypeSig true "expandAliasHeadTy" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Ty"))))
 (DFunDef false "expandAliasHeadTy" ((PVar "mctx") (PVar "ty")) (EApp (EApp (EApp (EVar "expandAliasHeadTyAt") (EApp (EVar "aliasParamLabels") (EVar "mctx"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EVar "ty")))
 (DTypeSig true "aliasParamLabels" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))))

@@ -1,12 +1,13 @@
 # META
-source_lines=219
+source_lines=220
 stages=DESUGAR,MARK
 # SOURCE
 -- The instructions of the primitive operators over raw operands, and the seams
 -- between a boxed value and the raw one it holds.
 
 import backend.wasm_repr.{WasmRepr(..)}
-import backend.wasm_demand.{Env, selectWasmBin}
+import backend.wasm_scope.{Env}
+import backend.wasm_static_types.{WasmBin, selectWasmBin}
 import frontend.ast.{Lit(..), fixedWidthMask}
 import ir.core_ir.{CExpr(..)}
 import support.util.{contains, reverseL}
@@ -112,7 +113,7 @@ fixedWidthWrapW tag op = match fixedWidthMask tag
       []
 
 export
-binBranchW : Prog -> Env -> String -> CExpr -> CExpr -> String -> String
+binBranchW : Prog -> Env -> String -> CExpr -> CExpr -> String -> WasmBin
 binBranchW prog env op l r tag =
   selectWasmBin
     (progIndex prog).typeContext
@@ -223,7 +224,8 @@ binOpReprW op =
   if contains op ["==", "/=", "<", ">", "<=", ">="] then WBool64 else WInt63
 # DESUGAR
 (DUse false (UseGroup ("backend" "wasm_repr") ((mem "WasmRepr" true))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "selectWasmBin" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false))))
+(DUse false (UseGroup ("backend" "wasm_static_types") ((mem "WasmBin" false) (mem "selectWasmBin" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "fixedWidthMask" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false))))
@@ -258,7 +260,7 @@ binOpReprW op =
 (DFunDef false "intChkName" ((PVar "op")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "wasm: no checked Int operator '")) (EVar "op")) (ELit (LString "'")))))
 (DTypeSig true "fixedWidthWrapW" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "fixedWidthWrapW" ((PVar "tag") (PVar "op")) (EMatch (EApp (EVar "fixedWidthMask") (EVar "tag")) (arm (PCon "Some" (PVar "mask")) () (EIf (EApp (EApp (EVar "contains") (EVar "op")) (EListLit (ELit (LString "+")) (ELit (LString "-")) (ELit (LString "*")))) (EListLit (EBinOp "++" (ELit (LString "i64.const ")) (EApp (EVar "intToString") (EVar "mask"))) (ELit (LString "i64.and"))) (EListLit))) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "I32"))) (EApp (EApp (EVar "contains") (EVar "op")) (EListLit (ELit (LString "+")) (ELit (LString "-")) (ELit (LString "*")) (ELit (LString "/"))))) (EListLit (ELit (LString "i64.extend32_s"))) (EListLit)))))
-(DTypeSig true "binBranchW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyCon "String"))))))))
+(DTypeSig true "binBranchW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyCon "WasmBin"))))))))
 (DFunDef false "binBranchW" ((PVar "prog") (PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "tag")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "selectWasmBin") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")) (EFieldAccess (EApp (EVar "emitDemandW") (EApp (EVar "progEmit") (EVar "prog"))) "stringOps")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EVar "tag")))
 (DTypeSig true "wasmBinOp32" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "wasmBinOp32" ((PLit (LString "<"))) (ELit (LString "i32.lt_s")))
@@ -330,7 +332,8 @@ binOpReprW op =
 (DFunDef false "binOpReprW" ((PVar "op")) (EIf (EApp (EApp (EVar "contains") (EVar "op")) (EListLit (ELit (LString "==")) (ELit (LString "/=")) (ELit (LString "<")) (ELit (LString ">")) (ELit (LString "<=")) (ELit (LString ">=")))) (EVar "WBool64") (EVar "WInt63")))
 # MARK
 (DUse false (UseGroup ("backend" "wasm_repr") ((mem "WasmRepr" true))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "selectWasmBin" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false))))
+(DUse false (UseGroup ("backend" "wasm_static_types") ((mem "WasmBin" false) (mem "selectWasmBin" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "fixedWidthMask" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "reverseL" false))))
@@ -365,7 +368,7 @@ binOpReprW op =
 (DFunDef false "intChkName" ((PVar "op")) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "wasm: no checked Int operator '")) (EVar "op")) (ELit (LString "'")))))
 (DTypeSig true "fixedWidthWrapW" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "fixedWidthWrapW" ((PVar "tag") (PVar "op")) (EMatch (EApp (EVar "fixedWidthMask") (EVar "tag")) (arm (PCon "Some" (PVar "mask")) () (EIf (EApp (EApp (EVar "contains") (EVar "op")) (EListLit (ELit (LString "+")) (ELit (LString "-")) (ELit (LString "*")))) (EListLit (EBinOp "++" (ELit (LString "i64.const ")) (EApp (EVar "intToString") (EVar "mask"))) (ELit (LString "i64.and"))) (EListLit))) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp "==" (EVar "tag") (ELit (LString "I32"))) (EApp (EApp (EVar "contains") (EVar "op")) (EListLit (ELit (LString "+")) (ELit (LString "-")) (ELit (LString "*")) (ELit (LString "/"))))) (EListLit (ELit (LString "i64.extend32_s"))) (EListLit)))))
-(DTypeSig true "binBranchW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyCon "String"))))))))
+(DTypeSig true "binBranchW" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyFun (TyCon "String") (TyCon "WasmBin"))))))))
 (DFunDef false "binBranchW" ((PVar "prog") (PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "tag")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "selectWasmBin") (EFieldAccess (EApp (EVar "progIndex") (EVar "prog")) "typeContext")) (EFieldAccess (EApp (EVar "emitDemandW") (EApp (EVar "progEmit") (EVar "prog"))) "stringOps")) (EVar "env")) (EVar "op")) (EVar "l")) (EVar "r")) (EVar "tag")))
 (DTypeSig true "wasmBinOp32" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "wasmBinOp32" ((PLit (LString "<"))) (ELit (LString "i32.lt_s")))

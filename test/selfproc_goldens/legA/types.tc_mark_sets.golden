@@ -1,0 +1,2 @@
+driveScopeAnswers : Option ScopeAnswers -> ScopeAnswers
+scopeAnswersIn : Option ScopeAnswers -> Result String ScopeAnswers

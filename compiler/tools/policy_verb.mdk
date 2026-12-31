@@ -2,6 +2,7 @@
 -- effect row, over the one load and analysis both answer from.  The verdict and the
 -- manifest text are `tools/check_policy.mdk`.
 
+import types.tc_drive.{DriveInputs(..)}
 import support.diag_codes.{DiagCode(..)}
 import driver.cli_args.{requireArgs}
 import tools.run_cmd.{readPolicyFile, remarkJudged}
@@ -47,7 +48,6 @@ import driver.diag_report.{
 import driver.main_shape.{mainEntryError, ppMainEntryError}
 import types.publish.{tcCode}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
 import driver.main_autoprint.{executedMainInputs, valueMainCandidate}
 import eval.eval.{modulePathMap}
 import eval.abort.{currentEvalFile}

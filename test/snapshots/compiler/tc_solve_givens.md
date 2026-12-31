@@ -1,5 +1,5 @@
 # META
-source_lines=610
+source_lines=597
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_givens: the given and assumption store of the solver: registering, scoping and answering
@@ -14,37 +14,24 @@ stages=DESUGAR,MARK
 -- `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
-import types.tc_types.{
-  PredicateSlotIndex,
-  predicateSlotIndexLookup,
-  AssumptionTraceEntry(..),
-  AssumptionTraceKind(..),
-  GivenEntry(..),
-  GivenProvenance(..),
-  ScopeGivens(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  GraphCtx,
-  MethodBodyInstance,
-  ModuleCtx,
-  SigVars,
-  StatedContext(..),
+import types.tc_types.{GraphCtx, ModuleCtx}
+import types.tc_slots.{
+  GivenEntry(..), GivenProvenance(..), ScopeGivens(..), PredicateSlot(..),
+  PredicateSlotArgs(..)
 }
-import types.tc_mono.{
-  dedupI,
-  authIdsIn,
-  effectCells,
-  evidenceHolds,
-  monoTyvarIds,
-  monoUnboundIds,
-  monoVecSameGiven,
-  monoVecSameTypes,
-  oblArgKey,
-  typeArgKey,
-}
-import types.tc_state.{currentScopeStore, renderEvidenceBinder}
-import types.tc_env.{oblIfaceKey, sameIfaceDecl, superLookup}
+import types.tc_class_env.{superLookup}
+import types.tc_trace.{AssumptionTraceEntry(..), AssumptionTraceKind(..)}
+import types.tc_decl_envs.{SigVars}
+import types.tc_boundary_goals.{StatedContext(..)}
 import types.tc_decls_types.{fromAstTypeE}
+import types.tc_state.{currentScopeStore, renderEvidenceBinder}
+import types.tc_mono.{
+  dedupI, authIdsIn, effectCells, evidenceHolds, monoTyvarIds, monoUnboundIds,
+  monoVecSameGiven, monoVecSameTypes, oblArgKey, typeArgKey
+}
+import types.tc_bodies.{MethodBodyInstance}
+import types.tc_env.{oblIfaceKey, sameIfaceDecl}
+import types.tc_slot_tables.{PredicateSlotIndex, predicateSlotIndexLookup}
 import types.tc_decls.{constraintIface}
 import frontend.ast.{
   methodLevelConstraints,
@@ -614,11 +601,18 @@ knownPredicateSlot iface args = PredicateSlot {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "ScopeGivens" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false) (mem "SigVars" false) (mem "StatedContext" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "authIdsIn" false) (mem "effectCells" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "monoVecSameTypes" false) (mem "oblArgKey" false) (mem "typeArgKey" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "ScopeGivens" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "superLookup" false))))
+(DUse false (UseGroup ("types" "tc_trace") ((mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "SigVars" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "StatedContext" true))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "authIdsIn" false) (mem "effectCells" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "monoVecSameTypes" false) (mem "oblArgKey" false) (mem "typeArgKey" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "MethodBodyInstance" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "oblIfaceKey" false) (mem "sameIfaceDecl" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "constraintIface" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "Constraint" true) (mem "Route" true) (mem "Super" true) (mem "Ty" true))))
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true) (mem "SolverEvidence" true))))
@@ -731,11 +725,18 @@ knownPredicateSlot iface args = PredicateSlot {
 (DFunDef false "knownPredicateSlot" ((PVar "iface") (PVar "args")) (ERecordCreate "PredicateSlot" ((fa "psIface" (EVar "iface")) (fa "psArgs" (EApp (EVar "PSArgsKnown") (EVar "args"))) (fa "psBoundIds" (EApp (EVar "dedupI") (EApp (EApp (EVar "flatMap") (EVar "monoTyvarIds")) (EVar "args")))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "ScopeGivens" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false) (mem "SigVars" false) (mem "StatedContext" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "authIdsIn" false) (mem "effectCells" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "monoVecSameTypes" false) (mem "oblArgKey" false) (mem "typeArgKey" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "ScopeGivens" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true))))
+(DUse false (UseGroup ("types" "tc_class_env") ((mem "superLookup" false))))
+(DUse false (UseGroup ("types" "tc_trace") ((mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "SigVars" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "StatedContext" true))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "dedupI" false) (mem "authIdsIn" false) (mem "effectCells" false) (mem "evidenceHolds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "monoVecSameTypes" false) (mem "oblArgKey" false) (mem "typeArgKey" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "MethodBodyInstance" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "oblIfaceKey" false) (mem "sameIfaceDecl" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "constraintIface" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "Constraint" true) (mem "Route" true) (mem "Super" true) (mem "Ty" true))))
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true) (mem "SolverEvidence" true))))
