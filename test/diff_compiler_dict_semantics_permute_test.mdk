@@ -293,9 +293,12 @@ runReasons oc oo pc po =
       "run exit code diverges under permutation: orig=\{intToString oc} perm=\{intToString pc} (order changed whether the program runs at all)",
     ]
 
--- oOk / pOk: build exited 0 AND produced an executable.
-buildReasons : Int -> Int -> Bool -> Bool -> String -> String -> List String
-buildReasons ob pb oOk pOk oo po =
+-- One ordering's build: its exit code, whether it exited 0 and produced an
+-- executable, and what that executable printed.
+data Built = Built { builtExit : Int, builtOk : Bool, builtOut : String }
+
+buildReasons : Built -> Built -> List String
+buildReasons (Built ob oOk oo) (Built pb pOk po) =
   if launchFail ob || launchFail pb then
     ["build could not launch (exit \{intToString ob}/\{intToString pb})"]
   else if oOk && pOk then
@@ -524,7 +527,9 @@ finishBins t (Ok oo) (Ok po) =
   let oOk = b.buildOb == 0 && t.testOxc == 0
   let pOk = b.buildPb == 0 && t.testPxc == 0
   let runRs = runReasons rs.runOrc rs.runOro rs.runPrc rs.runPro
-  Ok (outcome (runRs ++ buildReasons b.buildOb b.buildPb oOk pOk oo po))
+  Ok
+    (outcome
+      (runRs ++ buildReasons (Built b.buildOb oOk oo) (Built b.buildPb pOk po)))
 
 -- The five stages of one batch of rows, each stage run over every row still
 -- standing. A stage's spawns run as one batch, so a group's `check`s all

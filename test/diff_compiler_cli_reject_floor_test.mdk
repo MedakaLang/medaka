@@ -341,16 +341,17 @@ rPrimeOne : List (String, ((String, String, Int, String), (String, String, Int, 
   String ->
   <Exec, IO, FileRead, FileWrite> List String
 rPrimeOne shapes dir verbs v = match shapesOf shapes dir v
-  (bare, withf) => rPrimeIn v (elem v verbs) (any isRejects [bare, withf])
-
-rPrimeIn : String -> Bool -> Bool -> List String
-rPrimeIn v False _ = [
-  "R' `\{v}` is exempt from R but is not a verb the binary lists — delete the stale exemption.",
-]
-rPrimeIn v True True = [
-  "R' `medaka \{v}` now REJECTS unknown flags — good news, and this gate's exemption is stale. Remove `\{v}` from EXEMPT so R floors it.",
-]
-rPrimeIn _ True False = []
+  (bare, withf) =>
+    if not (elem v verbs) then
+      [
+        "R' `\{v}` is exempt from R but is not a verb the binary lists — delete the stale exemption.",
+      ]
+    else if any isRejects [bare, withf] then
+      [
+        "R' `medaka \{v}` now REJECTS unknown flags — good news, and this gate's exemption is stale. Remove `\{v}` from EXEMPT so R floors it.",
+      ]
+    else
+      []
 
 rPrimeFails : String ->
   List String ->

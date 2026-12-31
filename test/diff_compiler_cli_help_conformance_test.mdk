@@ -340,12 +340,12 @@ noProbeWords ev = ev
 
 judge : String -> String -> (String, String) -> (String, String)
 judge flag msg next =
-  judgeAs (rejectsUnknown msg flag) (S.contains flag msg) msg next
-
-judgeAs : Bool -> Bool -> String -> (String, String) -> (String, String)
-judgeAs True _ _ next = next
-judgeAs False True msg _ = ("VALUE-REJECTED", firstLine msg)
-judgeAs False False msg _ = ("PARSED", firstLine msg)
+  if rejectsUnknown msg flag then
+    next
+  else if S.contains flag msg then
+    ("VALUE-REJECTED", firstLine msg)
+  else
+    ("PARSED", firstLine msg)
 
 -- ── the three properties ─────────────────────────────────────────────────────
 
@@ -417,21 +417,16 @@ bSkipOr False dir cv cf =
 
 bClassify : String -> String -> String -> List String
 bClassify cf cv msg =
-  bVerdict
-    (rejectsUnknown msg cf)
-    (S.contains "takes exactly one input file" msg)
-    cv
-    cf
-    msg
-
-bVerdict : Bool -> Bool -> String -> String -> String -> List String
-bVerdict True _ cv cf msg = [
-  "B a help text cites `medaka \{cv} \{cf}`, but \{cv} rejects it: \{firstLine msg}",
-]
-bVerdict False True cv cf msg = [
-  "B a help text cites `medaka \{cv} \{cf}`, but \{cv} takes it as a POSITIONAL: \{firstLine msg}",
-]
-bVerdict False False _ _ _ = []
+  if rejectsUnknown msg cf then
+    [
+      "B a help text cites `medaka \{cv} \{cf}`, but \{cv} rejects it: \{firstLine msg}",
+    ]
+  else if S.contains "takes exactly one input file" msg then
+    [
+      "B a help text cites `medaka \{cv} \{cf}`, but \{cv} takes it as a POSITIONAL: \{firstLine msg}",
+    ]
+  else
+    []
 
 checkC : String -> String -> <Exec, IO, FileRead, FileWrite> List String
 checkC dir verb = checkCVerb (verb == "help" || verb == "version") dir verb
