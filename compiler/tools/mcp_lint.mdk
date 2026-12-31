@@ -18,28 +18,16 @@ import tools.mcp_reply.{
 }
 import tools.mcp_schema.{pathsArg}
 
--- Optional comma-separated rule-name-list argument -> `List String`. Absent or
--- empty-string -> `[]` (no filtering); reuses `tools.lint.splitLintNames` (the
--- splitter of the CLI's `--deny`, `--only` and `--disable` flags) so the CLI and MCP surfaces can never parse "a,b,c"
--- differently.
+-- A comma-separated list of rule names, split as the flags of `medaka lint` are; empty
+-- when it was not given.
 lintNameListArg : String -> Json -> List String
 lintNameListArg key args = match fieldStr key args
   None => []
   Some "" => []
   Some s => splitLintNames s
 
--- Sequence `lintFileDiagTripleParsed` over every target path, in order (same
--- explicit-recursion idiom `medaka_cli.mdk`'s `lintFilesToDiagTriples` uses —
--- `map` over an effectful function is not how this codebase sequences an
--- `<IO>` list traversal).  Carries the parse (`Positions`, `List Decl`) along
--- so the cross-file tier can reuse it — the SAME no-second-parse discipline
--- `lint_cmd.mdk`'s `lintFilesToDiagQuads` uses.
---
--- `idx` is the stdlib reference index, built ONCE by the caller and threaded:
--- it is the same value for every path in the request, and rebuilding it per
--- path would re-parse the whole stdlib once per target file.  Exported so
--- `compiler/tools/lint_test.mdk`'s renderer-parity property can call the SAME
--- function `runLintTool` calls, rather than a reimplementation.
+-- The findings of each of [paths], with its parse for the project rules.  [idx], the
+-- index of the standard library, is built once for a request: it parses that library.
 export
 lintPathsToDiagQuads : StdlibIndex ->
   List String ->
@@ -61,19 +49,9 @@ projectMcpFindings : StdlibIndex ->
 projectMcpFindings idx disable only deny =
   projectJsonFindings (lintRunOf idx disable only deny)
 
--- The handler of `lint`: run the lint pipeline (all rules, inline
--- `-- lint-disable-*` suppression, then the `disable`/`only`/`deny` filters)
--- over every path in `paths` and return the SAME `{"files":[...]}` envelope
--- `medaka_check`/`medaka lint --json` emit (via `cjAllToJson`) — one schema
--- across all three surfaces. Each `Finding` becomes a `Diag` via
--- `findingToDiag` (inside `lintFileDiagTripleParsed`), which stamps the lint
--- RULE NAME into the diagnostic's `code`. Cross-file rules participate too
--- (#2701 leg 3, parity with `medaka lint --json`): `lintPathsToDiagQuads`
--- keeps each path's parse, `projectMcpFindings` runs `runProjectRules`
--- over their summaries, and `mergeProjectIntoTriples` folds each finding into its own
--- file's `diagnostics` array — its synthesized-entry fallback for a
--- duplicate's partner file lying outside `paths` is unreachable here, since
--- `paths` is exactly the set every cross-file rule runs over.
+-- The answer to `lint`: the document `medaka lint --json` prints, project rules
+-- included.  [paths] is what those rules run over, so each of their findings has its
+-- file there.
 export
 runLintTool : Json -> <IO> ToolReply
 runLintTool args = match pathsArg args

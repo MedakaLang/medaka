@@ -13,15 +13,13 @@ import json.{Json(..), jObject, jArray, render, parse, get, asArray, asObject}
 import list.{lookup}
 import string.{stripCR}
 import support.util.{joinWith}
-import tools.agent_symbols.{Session, flushStores, newSession}
+import tools.agent_symbols.{flushStores}
 import tools.lsp_message.{responseMsg, errorMsg, fieldOr, fieldStr, methodOf}
 import tools.mcp_check.{medakaCheckSchema, runCheckTool}
 import tools.mcp_dispatch.{explainDescription, explainSchema}
 import tools.mcp_edits.{renameDescription, renameReply, renameSchema}
 import tools.mcp_explain.{runExplainTool}
-import tools.mcp_find.{
-  findReply, runFindTool, McpSyntaxState(..), emptyMcpSyntaxState
-}
+import tools.mcp_find.{findReply, McpState(..), newMcpState}
 import tools.mcp_identity.{identityRequested}
 import tools.mcp_navigation.{findSchema}
 import tools.mcp_notices.{stalePreludeNotice, noticedResult, attachIdentity}
@@ -30,14 +28,13 @@ import tools.mcp_run_tests.{mcpTestDescription, medakaTestSchema, runTestTool}
 import tools.mcp_schema.{argumentFault}
 import tools.mcp_summary.{intField}
 import tools.mcp_telemetry.{
-  TraceContext(..), TraceSettings(..), beginCall, finishCall, recordProtocol
+  TraceToken, TraceContext(..), TraceSettings(..), beginCall, finishCall,
+  recordProtocol
 }
 import tools.mcp_wire.{writeMessage, logMcp, logMcpCall, responseWireSize}
 import tools.probe_transcript.{emptyInputRef}
 import tools.request_id.{requestIdIn}
 import types.target_profile.{selectedProfile}
-
--- ── protocol / server identity ──────────────────────────────────────────────
 
 -- Protocol revisions this server negotiates, oldest first.  The one thing here
 -- whose shape depends on the revision is a tool result (`tools.mcp_reply`).
@@ -53,24 +50,15 @@ mcpLatestVersion : String
 mcpLatestVersion = "2025-11-25"
 
 -- Negotiate the protocol version for an `initialize` request: echo the
--- client's `params.protocolVersion` back if the server supports it, else
+-- client's `protocolVersion` back if the server supports it, else
 -- fall back to `mcpLatestVersion` (also covers a missing/non-string field).
 negotiateVersion : Json -> String
-negotiateVersion msg =
-  let params = fieldOr "params" msg
-  match fieldStr "protocolVersion" params
-    Some v => if elem v mcpSupportedVersions then v else mcpLatestVersion
-    None => mcpLatestVersion
+negotiateVersion params = match fieldStr "protocolVersion" params
+  Some v if elem v mcpSupportedVersions => v
+  _ => mcpLatestVersion
 
--- ── handshake result values ──────────────────────────────────────────────────
-
--- `serverVersion` is medaka_cli.mdk's bare `medakaVersion` literal, threaded
--- down as a plain String (mcp.mdk cannot import medaka_cli — it is the top
--- of the dependency graph — so this is threaded the same way as
--- `stalenessCheck`, #846) rather than restating its own literal. Deliberately
--- NOT `medakaVersionString`'s per-build commit+date string — that value
--- changes on every commit and would make this protocol field permanently
--- unpinnable by a golden (issue #74).
+-- [serverVersion] is the bare version, without the commit and the date of the build: a
+-- protocol field that changes with every commit could be pinned by no golden.
 initializeResultFor : String -> String -> Json
 initializeResultFor protocolVersion serverVersion = jObject [
   ("protocolVersion", JString protocolVersion),
@@ -101,55 +89,56 @@ serverInstructions = joinWith "\n" [
   "An answer that may lack something says INCOMPLETE in its first lines, before what it found. Answers are text. A place in them is `path:line:col`, as `medaka check` prints it: the line from 1, the column from 0.",
 ]
 
--- tools/list response: { tools: [ {name,description,inputSchema}, ... ] } — the
--- descriptor array is DERIVED from `mcpTools`, never hand-maintained.
 toolsListResult : Json
 toolsListResult = jObject [("tools", jArray (map toolDescriptor mcpTools))]
 
--- ═══ TOOL REGISTRY ═══════════════════════════════════════════════════════════
--- ONE record per tool — no more two-lists-kept-in-sync-by-a-comment.  Each
--- `McpTool` carries name, description, inputSchema, AND handler, and BOTH the
--- `tools/list` descriptor array (via `toolDescriptor`) and the `tools/call`
--- dispatch (via `callTool`/`lookupTool`) are DERIVED from `mcpTools` — so a
--- descriptor and its handler can never drift.
---
--- To add a tool (#249/#250/#251/#252/#255): write its handler, then add ONE
--- `McpTool` record below.  A handler is
---   prelude -> args -> <IO> ToolReply
--- (the prelude's sources and stdlib directory come from the driver, so a handler can
--- run the compiler pipeline), and returns a `ToolReply`, which the session's
--- `ReplyStyle` turns into the tool result.
+-- A tool: what `tools/list` says of it and what answers a call.  Both read the one record
+-- in `mcpTools`, so a tool is added by writing its module and one record there.
+data McpTool = McpTool {
+  name : String,
+  description : String,
+  schema : Json,
+  answer : Ref McpState -> PreludeInputs -> Json -> <IO> ToolReply,
+}
 
-data McpTool =
-  McpTool String String Json (PreludeInputs -> Json -> <IO> ToolReply)
-
---        name   desc   schema  handler(prelude args)
-
--- Descriptions are DIRECTIVE (gopls/Serena convention), not just descriptive:
--- each says WHEN this tool beats grep/Bash, not only what it computes — the
--- model's default is to reach for Grep/Bash even with a working tool present
--- (anthropics/claude-code#32599; #847). An agent pays for them, and for the
--- argument texts, with every request: a rule of one argument stands at that
--- argument alone.
+-- A description says when its tool is better than grep or a shell, not only what it
+-- computes: a model reaches for those by default (#847). An agent pays for the
+-- descriptions, and for the argument texts, with every request, so a rule of one argument
+-- stands at that argument alone.
 mcpTools : List McpTool
 mcpTools = [
-  McpTool
-    "medaka_check"
-    "Type-check Medaka: diagnostics as `path:line:col`, with codes and help. With no argument it checks your change: the .mdk files that differ from the last commit and every file of their project that depends on them, in one process, and it names the tests that reach them. Call it after an edit, instead of `medaka check` in a shell loop. Or give `paths`, checked with the files that depend on them, or `source`."
-    medakaCheckSchema
-    (proposing runCheckTool),
-  McpTool
-    "medaka_find"
-    "Find by meaning, not by spelling. `name`: where it is declared and every use of it in the project, each with its source line: right under shadowing, aliases and equal names, where grep is not. The answer says when it lacks no use, and lists the comments and strings that write the name, so no grep need follow it. `what` narrows that to the definition or to `impl`s. `query`: declarations by a part of their name. `file` alone: its outline; `file` with `what: \"uses\"`: how much the other files use each of its exports, and which they use nowhere."
-    findSchema
-    runFindTool,
-  McpTool "medaka_explain" explainDescription explainSchema runExplainTool,
-  McpTool
-    "medaka_rename"
-    renameDescription
-    renameSchema
-    (proposing renameReply),
-  McpTool "medaka_test" mcpTestDescription medakaTestSchema runTestTool,
+  McpTool {
+    name = "medaka_check",
+    description =
+      "Type-check Medaka: diagnostics as `path:line:col`, with codes and help. With no argument it checks your change: the .mdk files that differ from the last commit and every file of their project that depends on them, in one process, and it names the tests that reach them. Call it after an edit, instead of `medaka check` in a shell loop. Or give `paths`, checked with the files that depend on them, or `source`.",
+    schema = medakaCheckSchema,
+    answer = state => runCheckTool (!state).msSymbols,
+  },
+  McpTool {
+    name = "medaka_find",
+    description =
+      "Find by meaning, not by spelling. `name`: where it is declared and every use of it in the project, each with its source line: right under shadowing, aliases and equal names, where grep is not. The answer says when it lacks no use, and lists the comments and strings that write the name, so no grep need follow it. `what` narrows that to the definition or to `impl`s. `query`: declarations by a part of their name. `file` alone: its outline; `file` with `what: \"uses\"`: how much the other files use each of its exports, and which they use nowhere.",
+    schema = findSchema,
+    answer = findReply,
+  },
+  McpTool {
+    name = "medaka_explain",
+    description = explainDescription,
+    schema = explainSchema,
+    answer = _ => runExplainTool,
+  },
+  McpTool {
+    name = "medaka_rename",
+    description = renameDescription,
+    schema = renameSchema,
+    answer = state => renameReply (!state).msSymbols,
+  },
+  McpTool {
+    name = "medaka_test",
+    description = mcpTestDescription,
+    schema = medakaTestSchema,
+    answer = _ => runTestTool,
+  },
 ]
 
 -- The tools this server had under another name, and the one that answers for each now.
@@ -168,11 +157,11 @@ renamedTools = [
 -- The `tools/list` descriptor for one tool: { name, description, inputSchema },
 -- and the mark of a tool a client is to load with the session.
 toolDescriptor : McpTool -> Json
-toolDescriptor (McpTool name desc schema _) =
+toolDescriptor (McpTool { name, description, schema, ... }) =
   jObject
     ([
         ("name", JString name),
-        ("description", JString desc),
+        ("description", JString description),
         ("inputSchema", schema),
       ]
       ++ (if elem name loadedUpFront then
@@ -188,39 +177,21 @@ toolDescriptor (McpTool name desc schema _) =
 loadedUpFront : List String
 loadedUpFront = ["medaka_check", "medaka_find"]
 
--- A proposing tool as a table handler, over a session of its own.
-proposing : (Session -> PreludeInputs -> Json -> <IO> ToolReply) ->
-  PreludeInputs ->
-  Json ->
-  <IO> ToolReply
-proposing reply prelude args = reply (newSession ()) prelude args
-
--- Dispatch a tools/call by tool name against `mcpTools`.  `None` ⇒ no such tool
--- (caller emits JSON-RPC -32601).
-callTool : Ref McpSyntaxState ->
+-- The answer of the tool [name] to the arguments [given]; `None` when there is no such
+-- tool, which is an error of the protocol and not of the call.
+callTool : Ref McpState ->
   PreludeInputs ->
   String ->
   Json ->
   <IO> Option ToolReply
-callTool state prelude name given =
-  let (McpSyntaxState _ _ _ session) = !state
-  let args = lineFromZero given
-  match lookupTool name mcpTools
-    Some (McpTool _ _ schema handler) => Some (match argumentFault schema given
-      Some fault => toolArgError "\{name}: \{fault}"
-      None =>
-        if name == "medaka_find" then
-          findReply state prelude args
-        else if name == "medaka_rename" then
-          renameReply session prelude args
-        else if name == "medaka_check" then
-          runCheckTool session prelude args
-        else
-          handler prelude args)
-    None =>
-      map
-        (now => toolArgError "\{name} is \{now} in this server")
-        (lookup name renamedTools)
+callTool state prelude name given = match lookupTool name
+  Some tool => Some (match argumentFault tool.schema given
+    Some fault => toolArgError "\{name}: \{fault}"
+    None => tool.answer state prelude (lineFromZero given))
+  None =>
+    map
+      (now => toolArgError "\{name} is \{now} in this server")
+      (lookup name renamedTools)
 
 -- A caller counts lines from 1, as a file reader and `medaka check` do; what answers
 -- counts them from 0, as the language server does.
@@ -234,65 +205,55 @@ lineFromZero args = match (asObject args, intField "line" args)
         (toList members))
   _ => args
 
-lookupTool : String -> List McpTool -> Option McpTool
-lookupTool _ [] = None
-lookupTool name (t :: ts) = match t
-  McpTool n _ _ _ => if n == name then Some t else lookupTool name ts
+lookupTool : String -> Option McpTool
+lookupTool name = find (tool => tool.name == name) mcpTools
 
--- What outlives one request: the parses kept for the next one, and the style
--- the last `initialize` chose for tool results.
-data McpSession = McpSession {
-  syntaxState : Ref McpSyntaxState,
+-- A server while it runs: what the driver gave it, and what outlives one request, which
+-- is the state of the tools and the style the last `initialize` chose for results.
+data Server = Server {
+  prelude : PreludeInputs,
+  -- asked again at each call: the sources may change while the server runs
+  buildSources : Unit -> <IO> BuildSources,
+  version : String,
+  trace : TraceContext,
+  state : Ref McpState,
   style : Ref ReplyStyle,
 }
 
--- ── tools/call handler ───────────────────────────────────────────────────────
+handleToolsCall : Server -> String -> Json -> Json -> <IO> Unit
+handleToolsCall server requestId idJson params = match fieldStr "name" params
+  None =>
+    let token = beginCall server.trace requestId "unknown"
+    refuse token (errorMsg idJson (-32602) "tools/call: missing 'name'")
+  Some name =>
+    let safeName = if isSome (lookupTool name) then name else "unknown"
+    let token = beginCall server.trace requestId safeName
+    let args = fieldOr "arguments" params
+    let stdlibDir = server.prelude.pnStdlibDir
+    logMcpCall "tools/call" name (render args)
+    selectToolProfile stdlibDir args
+    if identityRequested params then listenForEmitters ()
+    match callTool server.state server.prelude name args
+      None => refuse token (errorMsg idJson (-32601) "Unknown tool: \{name}")
+      Some reply =>
+        let sources = server.buildSources ()
+        let result =
+          noticedResult
+              !server.style
+              (identityRequested params)
+              sources
+              (stalePreludeNotice ())
+              reply
+            |> attachIdentity params server.version stdlibDir sources
+        let response = responseMsg idJson result
+        writeMessage response
+        finishCall token (traceOutcome reply) (responseWireSize response)
 
-handleToolsCall : TraceContext ->
-  String ->
-  McpSession ->
-  PreludeInputs ->
-  Json ->
-  Json ->
-  (Unit -> <IO> BuildSources) ->
-  String ->
-  <IO> Unit
-handleToolsCall trace requestId session prelude idJson params stalenessCheck serverVersion =
-  match fieldStr "name" params
-    None =>
-      let token = beginCall trace requestId "unknown"
-      let response = errorMsg idJson (0 - 32602) "tools/call: missing 'name'"
-      writeMessage response
-      finishCall token "protocol_error" (responseWireSize response)
-    Some name =>
-      let safeName = if isKnownTool name then name else "unknown"
-      let token = beginCall trace requestId safeName
-      let args = fieldOr "arguments" params
-      logMcpCall "tools/call" name (render args)
-      selectToolProfile prelude.pnStdlibDir args
-      if identityRequested params then listenForEmitters ()
-      match callTool session.syntaxState prelude name args
-        None =>
-          let response =
-            errorMsg idJson (0 - 32601) (stringConcat ["Unknown tool: ", name])
-          writeMessage response
-          finishCall token "protocol_error" (responseWireSize response)
-        Some reply =>
-          let sources = stalenessCheck ()
-          let augmented =
-            noticedResult
-                !session.style
-                (identityRequested params)
-                sources
-                (stalePreludeNotice ())
-                reply
-              |> attachIdentity params serverVersion prelude.pnStdlibDir sources
-          let response = responseMsg idJson augmented
-          writeMessage response
-          finishCall token (traceOutcome reply) (responseWireSize response)
-
-isKnownTool : String -> Bool
-isKnownTool name = isSome (lookupTool name mcpTools)
+-- Send [response], a protocol error, and end the call it answers.
+refuse : TraceToken -> Json -> <IO> Unit
+refuse token response =
+  writeMessage response
+  finishCall token "protocol_error" (responseWireSize response)
 
 traceOutcome : ToolReply -> String
 traceOutcome reply = if reply.isError then "tool_error" else "success"
@@ -308,180 +269,118 @@ selectToolProfile stdlibDir args = match fieldStr "file" args
       (carryManifestProfile stdlibDir path)
   None => selectedProfile := None
 
--- ── request dispatch ─────────────────────────────────────────────────────────
-
 -- One decoded JSON-RPC message.  One with an `id` key is a request and gets a
 -- response; one without is a notification and gets none, whatever its method.
--- The key is looked up (`lookup`), since an `id` of null is there.  An unknown
--- request is answered with method-not-found (-32601), and a batch array, which
--- this transport does not take, with one Invalid Request.
-dispatchMsg : TraceContext ->
-  String ->
-  McpSession ->
-  PreludeInputs ->
-  Json ->
-  (Unit -> <IO> BuildSources) ->
-  String ->
-  <IO> Unit
-dispatchMsg trace requestId session prelude msg stalenessCheck serverVersion =
-  match asArray msg
-    Some _ =>
-      let token = beginCall trace requestId "protocol"
-      let response =
-        errorMsg
-          JNull
-          (0 - 32600)
-          "Invalid Request: batch requests are not supported"
-      writeMessage response
-      finishCall token "protocol_error" (responseWireSize response)
-    None => match methodOf msg
-      None => logMcp "ignored: message has no string 'method' field"
-      Some meth =>
-        let params = fieldOr "params" msg
-        -- tools/call gets its own richer line (tool name + args) inside
-        -- handleToolsCall — don't double-log it here.
-        let _ = if meth == "tools/call" then () else logMcpCall meth "" ""
-        if meth == "notifications/cancelled" then
-          recordProtocol trace "cancel_requested" requestId
-        else if meth == "notifications/initialized" then
-          ()
-        else match get "id" msg
-          None => ()  -- notification: no response for ANY method
-          Some idJson =>
-            if meth == "initialize" then
-              session.style :=
-                replyStyle
-                  (optionOr "" (getEnv "MEDAKA_MCP_STRUCTURED") /= "")
-                  (fieldStr "protocolVersion" params)
-              let result =
-                initializeResultFor (negotiateVersion msg) serverVersion
-              writeMessage
-                (responseMsg idJson (if identityRequested params then
-                  attachIdentity
-                    params
-                    serverVersion
-                    prelude.pnStdlibDir
-                    (stalenessCheck ())
-                    result
-                else
-                  result))
-            else if meth == "ping" then
-              writeMessage (responseMsg idJson (jObject []))
-            else if meth == "shutdown" then
-              writeMessage (responseMsg idJson (jObject []))
-            else if meth == "tools/list" then
-              writeMessage (responseMsg idJson toolsListResult)
-            else if meth == "tools/call" then
-              handleToolsCall
-                trace
-                requestId
-                session
-                prelude
-                idJson
-                params
-                stalenessCheck
-                serverVersion
-            else
-              let token = beginCall trace requestId "protocol"
-              let response =
-                errorMsg
-                  idJson
-                  (0 - 32601)
-                  (stringConcat ["Method not found: ", meth])
-              writeMessage response
-              finishCall token "protocol_error" (responseWireSize response)
+-- The key is looked up, since an `id` of null is there.  A batch array, which this
+-- transport does not take, is answered with one Invalid Request.
+dispatchMsg : Server -> String -> Json -> <IO> Unit
+dispatchMsg server requestId msg = match (asArray msg, methodOf msg)
+  (Some _, _) =>
+    let token = beginCall server.trace requestId "protocol"
+    refuse
+      token
+      (errorMsg
+        JNull
+        (-32600)
+        "Invalid Request: batch requests are not supported")
+  (None, None) => logMcp "ignored: message has no string 'method' field"
+  (None, Some meth) =>
+    -- `handleToolsCall` logs a call with its tool and arguments
+    if meth /= "tools/call" then logMcpCall meth "" ""
+    match (meth, get "id" msg)
+      ("notifications/cancelled", _) =>
+        recordProtocol server.trace "cancel_requested" requestId
+      ("notifications/initialized", _) | (_, None) => ()
+      (_, Some idJson) =>
+        answerRequest server requestId idJson (fieldOr "params" msg) meth
 
--- ── read loop ────────────────────────────────────────────────────────────────
+answerRequest : Server -> String -> Json -> Json -> String -> <IO> Unit
+answerRequest server _ idJson params "initialize" =
+  server.style :=
+    replyStyle
+      (optionOr "" (getEnv "MEDAKA_MCP_STRUCTURED") /= "")
+      (fieldStr "protocolVersion" params)
+  let result = initializeResultFor (negotiateVersion params) server.version
+  let stdlibDir = server.prelude.pnStdlibDir
+  let identified =
+    if identityRequested params then
+      attachIdentity
+        params
+        server.version
+        stdlibDir
+        (server.buildSources ())
+        result
+    else
+      result
+  writeMessage (responseMsg idJson identified)
+answerRequest _ _ idJson _ ("ping" | "shutdown") =
+  writeMessage (responseMsg idJson (jObject []))
+answerRequest _ _ idJson _ "tools/list" =
+  writeMessage (responseMsg idJson toolsListResult)
+answerRequest server requestId idJson params "tools/call" =
+  handleToolsCall server requestId idJson params
+answerRequest server requestId idJson _ meth =
+  let token = beginCall server.trace requestId "protocol"
+  refuse token (errorMsg idJson (-32601) "Method not found: \{meth}")
 
 -- Parse and dispatch one input line.  A blank line is skipped.  A line that is
 -- not JSON is answered with the parse error, under the id it holds when that
 -- can be read: the client that wrote it waits for an answer to that id.
-handleLine : TraceContext ->
-  String ->
-  McpSession ->
-  PreludeInputs ->
-  String ->
-  (Unit -> <IO> BuildSources) ->
-  String ->
-  <IO> Unit
-handleLine trace requestId session prelude raw stalenessCheck serverVersion =
+handleLine : Server -> String -> String -> <IO> Unit
+handleLine server requestId raw =
   let line = stripCR raw
-  if line == "" then
-    ()
-  else match parse line
+  if line /= "" then match parse line
     Err why =>
       logMcp "parse error: \{why}"
-      let token = beginCall trace requestId "protocol"
-      let response = errorMsg (requestIdIn line) (-32700) why
-      writeMessage response
-      finishCall token "protocol_error" (responseWireSize response)
-    Ok msg =>
-      dispatchMsg
-        trace
-        requestId
-        session
-        prelude
-        msg
-        stalenessCheck
-        serverVersion
+      let token = beginCall server.trace requestId "protocol"
+      refuse token (errorMsg (requestIdIn line) (-32700) why)
+    Ok msg => dispatchMsg server requestId msg
 
--- The session loop: one JSON object per line until stdin EOF (clean shutdown).
-serveLoop : TraceContext ->
-  McpSession ->
-  PreludeInputs ->
-  (Unit -> <IO> BuildSources) ->
-  String ->
-  <IO> Unit
-serveLoop trace session prelude staleCheck serverVer = go ()
-  where
-    go () = match readLineOpt ()
-      None => ()
-      Some raw =>
-        let counter = trace.traceCounter
-        let requestId = intToString !counter
-        counter := !counter + 1
-        handleLine trace requestId session prelude raw staleCheck serverVer
-        -- after the answer, so that no caller waits for the store
-        let (McpSyntaxState _ _ _ symbols) = !session.syntaxState
-        flushStores symbols
-        go ()
+-- The session loop: one JSON object per line until the end of stdin.
+serveLoop : Server -> <IO> Unit
+serveLoop server = match readLineOpt ()
+  None => ()
+  Some raw =>
+    let counter = server.trace.traceCounter
+    let requestId = intToString !counter
+    counter := !counter + 1
+    handleLine server requestId raw
+    -- after the answer, so that no caller waits for the store
+    flushStores (!server.state).msSymbols
+    serveLoop server
 
--- Public entry point for the driver (`runMcpCmd` in medaka_cli.mdk).  The prelude
--- sources + stdlib dir are threaded in so tools can run the compiler pipeline
--- (e.g. medaka_check resolves a `file` target's imports against stdlibDir).
--- `stalenessCheck` is medaka_cli.mdk's `buildSources`, threaded down
--- as a closure (#846) — see the "staleness signal" section above.
--- `serverVersion` is medaka_cli.mdk's bare `medakaVersion` literal (issue
--- #74), threaded down the same way rather than restating a literal here.
+-- Serve a session.  [buildSources] compares the sources with what the binary was built
+-- from, and [version] is the bare version: this module sits below the driver, which
+-- knows both.
 export
 runMcpServer : PreludeInputs ->
   (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
-runMcpServer prelude stalenessCheck serverVersion =
+runMcpServer prelude buildSources version =
   logMcp "medaka mcp server start"
   emptyInputRef := True
-  let path = optionOr "" (getEnv "MEDAKA_MCP_TRACE")
-  let settings =
-    if path == "" then
-      None
-    else
-      Some TraceSettings {
-        tracePath = path,
-        traceSession = optionOr "session" (getEnv "MEDAKA_MCP_TRACE_SESSION"),
-        traceClassification =
-          if getEnv "MEDAKA_MCP_TRACE_CLASS" == Some "probe" then
-            "probe"
-          else
-            "organic",
-      }
-  let trace = TraceContext { traceSettings = settings, traceCounter = Ref 0 }
-  serveLoop
-    trace
-    McpSession {
-      syntaxState = Ref (emptyMcpSyntaxState ()),
-      style = Ref JsonText,
-    }
-    prelude
-    stalenessCheck
-    serverVersion
+  serveLoop Server {
+    prelude = prelude,
+    buildSources = buildSources,
+    version = version,
+    trace = TraceContext {
+      traceSettings = traceSettingsOfEnv (),
+      traceCounter = Ref 0,
+    },
+    state = Ref (newMcpState ()),
+    style = Ref JsonText,
+  }
+
+traceSettingsOfEnv : Unit -> <IO> Option TraceSettings
+traceSettingsOfEnv () = match getEnv "MEDAKA_MCP_TRACE"
+  None | Some "" => None
+  Some path => Some TraceSettings {
+    tracePath = path,
+    traceSession = optionOr "session" (getEnv "MEDAKA_MCP_TRACE_SESSION"),
+    traceClassification =
+      if getEnv "MEDAKA_MCP_TRACE_CLASS" == Some "probe" then
+        "probe"
+      else
+        "organic",
+  }

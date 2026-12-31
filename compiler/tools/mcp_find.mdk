@@ -48,10 +48,10 @@ navigated _ (Err message) = toolArgError message
 -- medaka_find: a name's declaration and uses, declarations by a part of their name,
 -- or a file's outline.
 export
-findReply : Ref McpSyntaxState -> PreludeInputs -> Json -> <IO> ToolReply
+findReply : Ref McpState -> PreludeInputs -> Json -> <IO> ToolReply
 findReply state toolchain args =
   let stdlibDir = toolchain.pnStdlibDir
-  let (McpSyntaxState _ _ _ session) = !state
+  let session = (!state).msSymbols
   let isGiven key = match get key args
     None | Some JNull | Some (JString "") => False
     Some _ => True
@@ -86,55 +86,55 @@ findReply state toolchain args =
       toolArgError
         "medaka_find: `what` is \"uses\", \"definition\" or \"impls\", not \"\{other}\""
 
+-- What outlives one call: the syntax of the last files outlined, with the number each
+-- one's text was given, and the session of the symbol index.
+public export data McpState = McpState {
+  msSyntax : SyntaxCache,
+  msGenerations : List (String, Int),
+  msNextGeneration : Int,
+  msSymbols : Session,
+}
+
 export
-runFindTool : PreludeInputs -> Json -> <IO> ToolReply
-runFindTool prelude args = findReply (Ref (emptyMcpSyntaxState ())) prelude args
+newMcpState : Unit -> McpState
+newMcpState () = McpState {
+  msSyntax = emptySyntaxCache defaultSyntaxCacheLimits,
+  msGenerations = [],
+  msNextGeneration = 0,
+  msSymbols = newSession (),
+}
 
-public export data McpSyntaxState =
-  McpSyntaxState SyntaxCache (List (String, Int)) Int Session
-
-export
-emptyMcpSyntaxState : Unit -> McpSyntaxState
-emptyMcpSyntaxState () =
-  McpSyntaxState
-    (emptySyntaxCache defaultSyntaxCacheLimits)
-    []
-    0
-    (newSession ())
-
-mcpPrepared : Ref McpSyntaxState ->
+-- The syntax of [src], the text of the file at [path], with its revision: the one kept
+-- of the file while its text is the same, else a new parse, which is then kept.
+mcpPrepared : Ref McpState ->
   String ->
   String ->
   <IO> (SourceRevision, PreparedSyntax)
 mcpPrepared state path src =
   let uri = uriOfPath path
-  let (McpSyntaxState cache entries next session) = !state
+  let held = !state
   let found = do
-    generation <- lookup uri entries
+    generation <- lookup uri held.msGenerations
     prepared <- lookupSyntax
       (SnapshotId uri generation)
       None
       defaultParseOptions
-      cache
+      held.msSyntax
     syntax <- snapshotSyntaxSource prepared
     if syntaxSourceText syntax == src then Some (generation, prepared) else None
   match found
     Some (generation, prepared) =>
       (SourceRevision uri None generation src, prepared)
     None =>
-      let revision = SourceRevision uri None next src
+      let revision = SourceRevision uri None held.msNextGeneration src
       let prepared = parseSnapshotSyntax revision
-      let entries2 =
-        take 4 ((uri, next) :: filter ((key, _) => key /= uri) entries)
-      state :=
-        McpSyntaxState
-          (insertSyntax defaultParseOptions prepared cache)
-          entries2
-          (next + 1)
-          session
+      let others = filter ((key, _) => key /= uri) held.msGenerations
+      state := { held |
+        msSyntax = insertSyntax defaultParseOptions prepared held.msSyntax,
+        msGenerations = take 4 ((uri, held.msNextGeneration) :: others),
+        msNextGeneration = held.msNextGeneration + 1,
+      }
       (revision, prepared)
-
--- ── medaka_find tool: outline ───────────────────────────────────────────────────────
 
 reasonName : InvalidReason -> String
 reasonName InvalidDeclaration = "invalidDeclaration"
@@ -210,15 +210,14 @@ symbolsResult path src revision syntax =
     Err _ => toolArgError "medaka_find: snapshot mismatch"
     Ok symbols => succeeded (Outline symbols parse)
 
-runSymbolsCached : Ref McpSyntaxState -> String -> Json -> <IO> ToolReply
+runSymbolsCached : Ref McpState -> String -> Json -> <IO> ToolReply
 runSymbolsCached state stdlibDir args =
   if asksForSearch args then
-    let (McpSyntaxState _ _ _ session) = !state
-    navigated SearchAnswer (searchReply session stdlibDir args)
+    navigated SearchAnswer (searchReply (!state).msSymbols stdlibDir args)
   else
     outlineFile state args
 
-outlineFile : Ref McpSyntaxState -> Json -> <IO> ToolReply
+outlineFile : Ref McpState -> Json -> <IO> ToolReply
 outlineFile state args = match fieldStr "file" args
   None =>
     toolArgError

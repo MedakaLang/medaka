@@ -68,8 +68,6 @@ kindText _ "integer" = "an integer"
 kindText _ "object" = "an object"
 kindText _ kind = "a \{kind}"
 
--- ── medaka_check tool: `lint` ──────────────────────────────────────────────────────────
-
 -- `paths` -> `List String`, or `None` if missing, not a JSON array, or
 -- containing any non-string element — a malformed `paths` is reported as an
 -- argument error, never silently dropped/skipped element-by-element.

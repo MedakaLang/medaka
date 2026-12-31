@@ -59,7 +59,7 @@ set of entries (#4141).
 | `lsp_analysis.mdk` | The check of an open document, and its diagnostics by the owner that states them | `analyzeDocument` |
 | `lsp_sync.mdk` | The open, change, close and watched-file notifications: which documents are analysed again, and what is published | `publishEdit`, `handleDidClose` |
 | `lsp_asked.mdk` | The name under a request's cursor, asked of the project its document is in | `askedOf`, `projectDocument` |
-| `lsp_hover.mdk` | Hover, and the type of the name at a position, which `mcp.mdk` asks for too | `handleHover`, `typeAtPoint` |
+| `lsp_hover.mdk` | Hover, and the type of the name at a position, which `mcp_explain.mdk` asks for too | `handleHover`, `typeAtPoint` |
 | `lsp_completion.mdk` | Completion | `handleCompletion` |
 | `lsp_inlay_hints.mdk` | The inferred types shown after unsigned top-level names | `handleInlayHint` |
 | `lsp_semantic_tokens.mdk` | The semantic tokens of a source | `handleSemanticTokens` |
@@ -82,11 +82,21 @@ set of entries (#4141).
 | `source_repair.mdk` | A source in the middle of an edit, with what does not parse left out in place | source repair |
 | `lsp_harness.mdk` | A native harness driving the `medaka lsp` binary over JSON-RPC | test harness |
 | `agent_explain.mdk` | What may be said of the interface dispatches at a source position, from the typechecker's record | `explainAt` |
+| `mcp_check.mdk` | The MCP tool `medaka_check`: which files its arguments ask for, and one answer of their check, formatting and style findings | `runCheckTool` |
+| `mcp_programs.mdk` | Files checked each as a program of its own, none twice, and their diagnostics as one document | `checkedPrograms` |
+| `mcp_format.mdk` | The formatting a `medaka_check` call asks for with `fix` | `fmtFiles` |
+| `mcp_lint.mdk` | The style findings a `medaka_check` call asks for with `lint` | `runLintTool` |
+| `mcp_find.mdk` | The MCP tool `medaka_find`: the choice among its answers, a file's outline, and what the server holds between calls (`McpState`) | `findReply` |
+| `mcp_explain.mdk` | The MCP tool `medaka_explain`: the type at a position or of a name on a line, beside the dispatch there | `runExplainTool` |
 | `mcp_dispatch.mdk` | The dispatch half of the MCP tool `medaka_explain`: the traced check, and its answer as JSON and as text | `explainReply` |
 | `mcp_changed.mdk` | The check of a change for `medaka_check` and `medaka check --changed`: the files git says changed, each checked with its project's dependents | `changedFiles`, `checkWithDependents` |
-| `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
+| `mcp_run_tests.mdk` | The MCP tool `medaka_test`: the run of a file's tests, and the report as JSON | `runTestTool` |
+| `mcp.mdk` | `medaka mcp`: the MCP server's handshake, its tool registry and the session loop | `runMcpServer`, tool registry |
+| `mcp_wire.mdk` | How the MCP server writes: messages to stdout, its own words to stderr, and the log of its calls | `writeMessage` |
+| `mcp_notices.mdk` | What a result says of the server that made it: a stale binary or prelude, and the worker's identity | `noticedResult` |
 | `request_id.mdk` | The id of a JSON-RPC message that does not parse, for the answer it still gets | `requestIdIn` |
-| `mcp_schema.mdk` | The JSON Schema of an MCP tool's arguments | — |
+| `mcp_reply.mdk` | A tool's answer, and the result it becomes in the style of the session | `ToolReply`, `toolResult` |
+| `mcp_schema.mdk` | The JSON Schema of an MCP tool's arguments, and the readers of `paths` | — |
 | `mcp_navigation.mdk` | The MCP navigation tools' schemas, argument decoding and JSON | — |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
 | `packed_index.mdk` | A reference index packed into flat arrays, one file at a time, and the packs of every file assembled into the index a server holds between calls | packed index |

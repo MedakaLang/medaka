@@ -44,14 +44,8 @@ import tools.test_report.{
   propLineField
 }
 
--- ── medaka_test tool ──────────────────────────────────────────────────────────
-
--- The engine `medaka_test` runs when the caller names none: native, the same
--- default `medaka test` has (`parseTestEngines`, tools/test_options.mdk), so an
--- agent and a human running the same file get the same verdict.  The optional
--- `engine` argument ("native" | "eval") opts into the interpreter.  The tool
--- description and the payload's `engine`/`note` fields are DERIVED from the
--- engine list that was asked for / actually ran, never a hand-written literal.
+-- The engine of a call that names none: the default of `medaka test`
+-- (`parseTestEngines`, tools/test_options.mdk), so that both give one verdict.
 mcpTestDefaultEngines : List Engine
 mcpTestDefaultEngines = [EngNative]
 
@@ -60,10 +54,8 @@ mcpTestEngineHasNative [] = False
 mcpTestEngineHasNative (EngNative :: _) = True
 mcpTestEngineHasNative (_ :: rest) = mcpTestEngineHasNative rest
 
--- The `engine` argument: a missing key selects the default; a present value
--- must be the string "native" or "eval".  Anything else, including a non-string
--- value and an explicit null, is an argument error, not a silent fallback to the
--- default.
+-- The `engine` argument.  A value that is neither engine's name, null included, is an
+-- error and not the default.
 mcpTestEnginesArg : Json -> Result String (List Engine)
 mcpTestEnginesArg args = match get "engine" args
   None => Ok mcpTestDefaultEngines
@@ -76,9 +68,7 @@ mcpTestEnginesArg args = match get "engine" args
     Err
       "medaka_test: 'engine' must be a string, \"native\" (default) or \"eval\""
 
--- The caveat sentence, derived from `engines`: an interpreter-only run keeps
--- the original #81 warning; a run that includes the native engine says which
--- engine produced both its doctest and property verdicts.
+-- What a reader has to know of results the engines [engines] gave (#81).
 mcpTestCaveat : List Engine -> String
 mcpTestCaveat engines
   | mcpTestEngineHasNative engines =
@@ -189,9 +179,7 @@ pinField : Option String -> List (String, Json)
 pinField None = []
 pinField (Some detail) = [("pin", JString detail)]
 
--- The first (a call runs exactly one engine) doctest run, keyed off whichever engine actually
--- ran it — `runTestGradedReport` tags each `RunResult` by the `Engine`
--- that produced it, so this never has to assume which one that was.
+-- The doctest run of the one engine a call has, or none for a refused file.
 primaryDoctestRun : List (Engine, RunResult) -> RunResult
 primaryDoctestRun [] = RunResult 0 0 0 0 []
 primaryDoctestRun ((_, run) :: _) = run
@@ -247,14 +235,10 @@ testRowJson row =
       ++ option [] (n => [("issue", JInt n)]) (gradedTestIssue row)
       ++ option [] (text => [("pin", JString text)]) (gradedTestPinDetail row))
 
--- The full structured result body.  `note` reaches only a session answered in
--- `JsonText` style; the summary of a `Structured` one names the engine instead.
--- `engine`/`note` carry the engine
--- caveat INTO the payload (not just the tool description) so a consumer that
--- never read the description is still told what these results cover — and,
--- like the description, both are DERIVED from the engines that actually ran
--- (the doctest runs), or for a file refused before any engine touched it
--- from the engines that would have run (`requested`).
+-- The report as JSON.  `engine` and `note` name the engine that ran, or for a refused file
+-- the one [requested], so that a reader who has not seen the tool's description is told.
+-- `note` reaches only a session answered in `JsonText` style; the summary of a `Structured`
+-- one names the engine instead.
 testReportJson : String ->
   List Engine ->
   Result TestReportError GradedReport ->
@@ -304,13 +288,9 @@ testReportJson path requested outcome =
         ),
       ])
 
--- medaka_test handler: read `file`, run its doctests + props through the
--- non-printing reporter (`runTestGradedReport`, tools.test_cmd), and return
--- the per-example/per-property JSON.  A module that fails the typecheck gate
--- `medaka test` gates on (#1443), or a failed example or property, is in the
--- report's `summary.ok`, not in `isError`.  A missing or unreadable file is an
--- argument error.  Which engines ran is in `engine` and `note`, derived from the
--- requested `engine` (default native).
+-- The answer to a run of `file`'s tests.  A file the typechecker refuses, or a failed
+-- example, property or test, is in the report's `summary.ok`, not in `isError`; a file
+-- that cannot be read is an argument error.
 --
 -- Neither engine evaluates anything here: a compiled probe is a process of its
 -- own, and so is the interpreter's child (`tools/test_worker.mdk`).

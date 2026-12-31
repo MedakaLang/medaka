@@ -32,8 +32,6 @@ import tools.mcp_schema.{pathsArg}
 import tools.mcp_summary.{diagnosticsSummary, intField, items}
 import types.target_profile.{selectedProfile}
 
--- ── medaka_check tool ─────────────────────────────────────────────────────────
-
 -- inputSchema: exactly one of `file` (path) or `source` (inline text).
 export
 medakaCheckSchema : Json
@@ -128,19 +126,9 @@ medakaCheckSchema = jObject [
   ),
 ]
 
--- medaka_check handler: run the check pipeline over `file` XOR `source` and return
--- the {"files":[...]} document.
--- Inline `source` is checked WITHOUT touching disk
--- (checkJsonText), its diagnostics carrying the stable synthetic filename
--- "<source>" and its imports resolving over the stdlib alone.  `file` is
--- readFile'd FIRST (#333, as medaka_find and
--- medaka_explain do) so a nonexistent/unreadable path returns a
--- clean "cannot read file" toolArgError instead of falling into checkJsonFileParts'
--- import loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
--- diagnostic (checkJsonFileParts reads the path itself via readFileSafe, which swallows
--- the error as "" — this guard only validates readability; the content it reads is
--- discarded and checkJsonFileParts re-reads `path` for the real run, full import
--- resolution).
+-- The answer to a check of `source`, of `file` or `paths`, or of what changed.  A file is
+-- read before it is checked, since the import loader reports one it cannot read as an
+-- unknown module.
 export
 runCheckTool : Session -> PreludeInputs -> Json -> <IO> ToolReply
 runCheckTool session toolchain args = match (

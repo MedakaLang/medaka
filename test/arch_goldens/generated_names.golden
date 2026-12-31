@@ -215,17 +215,17 @@ tools.lint_rule_option_eliminators EVar "isNone" spellable	1
 tools.lint_rule_option_eliminators EVar "isSome" spellable	1
 tools.lint_rule_when_unless EVar "unless" spellable	1
 tools.lint_rule_when_unless EVar "when" spellable	1
-tools.mcp reasonName "invalidDeclaration" spellable	1
-tools.mcp reasonName "mismatchedDelimiter" spellable	1
-tools.mcp reasonName "recoveryBudget" spellable	1
-tools.mcp reasonName "terminalLexError" spellable	1
-tools.mcp reasonName "unclosedDelimiter" spellable	1
-tools.mcp reasonName "untrustedBoundary" spellable	1
-tools.mcp stopName "exhaustedBudget" spellable	1
-tools.mcp stopName "reachedEnd" spellable	1
-tools.mcp stopName "stoppedBoundary" spellable	1
-tools.mcp stopName "stoppedDelimiter" spellable	1
-tools.mcp stopName "stoppedLexically" spellable	1
+tools.mcp_find reasonName "invalidDeclaration" spellable	1
+tools.mcp_find reasonName "mismatchedDelimiter" spellable	1
+tools.mcp_find reasonName "recoveryBudget" spellable	1
+tools.mcp_find reasonName "terminalLexError" spellable	1
+tools.mcp_find reasonName "unclosedDelimiter" spellable	1
+tools.mcp_find reasonName "untrustedBoundary" spellable	1
+tools.mcp_find stopName "exhaustedBudget" spellable	1
+tools.mcp_find stopName "reachedEnd" spellable	1
+tools.mcp_find stopName "stoppedBoundary" spellable	1
+tools.mcp_find stopName "stoppedDelimiter" spellable	1
+tools.mcp_find stopName "stoppedLexically" spellable	1
 tools.native_doctest probeBindingName "__ndt_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1
 tools.native_doctest resultName "\{probeBindingName nonce i}r" unspellable	1
 tools.native_doctest runnerName "__ndr_\{probeNameNonce nonce}_\{intToString i}__" unspellable	1

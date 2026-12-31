@@ -1128,7 +1128,7 @@ firstLine text = match split "\n" (trim text)
 -- projects, and [cdProjects] a member for each.  [cdAlone] are the files that are
 -- programs of their own, which no check here read, and [cdReaders] those with no
 -- manifest above them that read one of them.  The caller checks both
--- (`tools.mcp.checkedPrograms`), the readers while it has time.  [cdUnread] are
+-- (`tools.mcp_programs.checkedPrograms`), the readers while it has time.  [cdUnread] are
 -- those of [cdAlone] that have a project above them whose walk did not read
 -- them.
 public export data Changed = Changed {

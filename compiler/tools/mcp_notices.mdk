@@ -10,27 +10,11 @@ import support.path.{dirOf}
 import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
 import tools.mcp_reply.{ReplyStyle, ToolReply, toolResult}
 
--- ── staleness signal (#846) ──────────────────────────────────────────────────
---
--- A subagent never starts its own MCP server — it inherits the orchestrator's,
--- which `exec`'d the orchestrator's `./medaka` binary at session launch (see
--- docs/ops/MCP.md §4).  For an agent editing `compiler/*.mdk`/`stdlib/core.mdk`
--- in its OWN worktree, every tool answer here is silently the WRONG compiler's
--- semantics.  The full fix (a per-worktree server) is a harness feature outside
--- this repo; the repo-controllable minimum is a STALENESS SIGNAL so a caller
--- can detect (not just be told in a doc to assume) that this server's binary
--- has drifted from the compiler source at its own MEDAKA_ROOT — the same
--- fingerprint check `checkSourceStaleness` already uses for the CLI startup
--- warning (medaka_cli.mdk's `buildSources`), reused here rather than
--- reimplemented and threaded down as a closure (mcp.mdk cannot import
--- medaka_cli — it is the top of the graph and already imports tools.mcp).
---
--- Recomputed on every `tools/call` (~15ms: one `perl` pass + a hash tool over
--- `compiler/*.mdk`), not cached at server start, so it also catches the
--- documented "parent rebuilt mid-session, forgot to /mcp reconnect" trap, not
--- just launch-time staleness.  Cheap in TOKENS either way: adds nothing to a
--- fresh-binary response, and one short field on a stale one — never a verbose
--- per-response note.
+-- A client may keep a server that was started from a binary older than the sources it
+-- works on: a subagent gets its parent's, and a rebuild does not replace one that runs.
+-- Its answers are then another compiler's, so each result says so.  The driver's
+-- fingerprint check is asked again at every call and handed in as a value, since this
+-- module sits below the driver.
 
 -- What the caller has to know when the live compiler source has diverged from
 -- what this binary was built from. Fresh or unknown sources add nothing.

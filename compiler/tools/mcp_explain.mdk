@@ -17,18 +17,10 @@ import tools.mcp_reply.{
 }
 import tools.mcp_summary.{intField}
 
--- ── symbol-name addressing ──────────────────────────────────────────────────
--- `medaka_explain` accepts an alternative to a numeric `col`: a `symbol` name to
--- locate on `line`, so a caller that cannot reliably count characters names the
--- identifier instead of computing an offset.  A miss names the identifiers that are
--- on the line, so a wrong guess is self-correcting.
+-- A caller that cannot reliably count characters gives a `symbol` to find on `line` in
+-- place of a `col`.  A miss names the identifiers that are on the line.
 
--- The `symbol` argument, normalized: an empty string reads as "not
--- provided" (same as absent), never as "search for the empty string" — this
--- codebase has a documented trap where an empty-but-present JSON value
--- silently behaves as "set", so both states must collapse to the same
--- fallback (drop to 'col', or the "missing argument" error if neither was
--- given).
+-- The `symbol` argument.  An empty string is one that was not given.
 fieldSymbol : Json -> Option String
 fieldSymbol args = match fieldStr "symbol" args
   Some "" => None
@@ -74,18 +66,9 @@ identColDesc : (String, Int) -> String
 identColDesc pair =
   stringConcat [fst pair, " (col ", intToString (snd pair), ")"]
 
--- ── medaka_explain tool ───────────────────────────────────────────────────────
-
--- medaka_explain handler: read `file` from disk and infer the type at `line`
--- plus either `col` (UTF-16) or `symbol` (#849 — resolved to a column by
--- searching the line's own text, so a caller never has to count characters).
--- `symbol` matching MORE than one identifier on the line reports each match
--- rather than silently picking one.  Any miss — off-identifier `col`, or a
--- `symbol` absent from the line — is a CLEAN, ACTIONABLE result
--- (isError=false, never a crash) naming the identifiers actually on that
--- line, so a wrong guess is self-correcting.  A missing file or bad
--- arguments ⇒ an isError result (the arguments were malformed, not the
--- call).
+-- The type at `line` of `file` and either `col` or `symbol`; every match of a symbol the
+-- line has twice.  A place with no name on it is an answer that names the identifiers of
+-- the line; only a file that cannot be read or a wrong argument is an error.
 typeAt : PreludeInputs -> Json -> <IO> TypeAt
 typeAt prelude args = match (
   fieldStr "file" args,
@@ -144,7 +127,7 @@ typeAt prelude args = match (
         "medaka_explain: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)")
 
 -- Resolve one (line, col) via the existing stateless hover harness
--- (tools.lsp.typeAtPoint).  A miss is enriched with the identifiers actually
+-- (tools.lsp_hover.typeAtPoint).  A miss is enriched with the identifiers actually
 -- on that line (#849) — applies to BOTH addressing modes, since a col-mode
 -- miss is exactly the ambiguity #849 reports.
 typeAtOneCol : PreludeInputs -> String -> String -> Int -> Int -> <IO> TypeAt
@@ -207,8 +190,6 @@ typeAtManyCols index prelude path src line symbol cols =
 typeAtColLine : Int -> Option String -> String
 typeAtColLine col (Some ty) = stringConcat ["  col ", intToString col, ": ", ty]
 typeAtColLine col None = stringConcat ["  col ", intToString col, ": no symbol"]
-
--- ── medaka_explain tool: dispatch ──────────────────────────────────────────────
 
 -- medaka_explain: the type of the name at a place, and the dispatch there when the
 -- typechecker recorded one.

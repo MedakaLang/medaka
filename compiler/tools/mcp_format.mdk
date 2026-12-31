@@ -17,8 +17,6 @@ import tools.mcp_reply.{ReplyBody(..), ToolReply(..)}
 import tools.mcp_summary.{counted}
 import tools.text_edits.{lineEdits}
 
--- ── medaka_check tool: `fix` ───────────────────────────────────────────────────────────
-
 -- The formatted text, or why there is none: the source does not parse.
 fmtOutcome : String -> Result String String
 fmtOutcome src = match tokenizeWithOffsetPairs src
