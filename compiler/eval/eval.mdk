@@ -15,6 +15,14 @@ import eval.abort.{
   runtimePanic, pPanic, pIndexErrorAt, pIndexErrorAtSite, pPanicAt, pSliceError,
   pExit
 }
+import eval.array_externs.{
+  pRef, pSetRef, doSetRef, pArrayLength, pArrayFromList, pArrayGetUnsafe,
+  pArrayMake, pArrayMakeWith, pArrayCopy, pArraySetUnsafe, pArrayFill,
+  pArrayBlit, pByteBlockMake, pByteBlockLength, pByteBlockGetUnsafe,
+  pByteBlockSetUnsafe, pByteBlockCopyUnsafe, pByteBlockBlit,
+  pByteBlockFromIntArray, pByteBlockToIntArray, pByteBlockFromString,
+  pSha256Native, pByteBlockToString
+}
 import eval.clauses.{SitedClause}
 import eval.constructors.{
   ctorToTypeRef, installCtorFieldOrders, collectCtors, boolSeeds
@@ -35,7 +43,7 @@ import eval.hash_externs.{
 import eval.impls.{declImplEntries, coalesceImpls, implMethodNames}
 import eval.marshal.{
   prim1, prim2, prim3, prim2M, prim3M, prim5M, prim1M, tokenErr, unString,
-  unInt, resultToValue, unitResultToValue, mapResultOk, vStringList, vIntArray,
+  resultToValue, unitResultToValue, mapResultOk, vStringList, vIntArray,
   unIntArray, vOptionString
 }
 import eval.module_frames.{
@@ -645,18 +653,6 @@ modulePathMap = Ref []
 moduleFileOf : String -> String
 moduleFileOf mid = optionOr "" (lookupAssoc mid !modulePathMap)
 
-pRef : Value e -> <e> Value e
-pRef v = VRef (Ref v)
-
-pSetRef : Value e -> Value e -> <e> Value e
-pSetRef (VRef cell) v = doSetRef cell v
-pSetRef _ _ = panic "setRef: not a Ref"
-
-doSetRef : Ref (Value e) -> Value e -> <e> Value e
-doSetRef cell v =
-  cell := v
-  VUnit
-
 -- ORACLE-ONLY frozen constants for the clock/GC externs.  These are the
 -- DIFFERENTIAL-ORACLE bindings: the oracle drivers diff captured stdout, so a
 -- real clock would make every golden nondeterministic.  They live in the pure
@@ -883,152 +879,6 @@ externBindings _ = [
   ("hashBool", prim1 pHashBool),
   (fallthroughName, prim1 (_ => VFallthrough)),
 ]
-
-pArrayLength : Value e -> <e> Value e
-pArrayLength (VArray a) = VInt (arrayLength a)
-pArrayLength _ = panic "arrayLength: not an Array"
-
-pArrayFromList : Value e -> <e> Value e
-pArrayFromList (VList vs) = VArray (arrayFromList vs)
-pArrayFromList _ = panic "arrayFromList: not a List"
-
-pArrayGetUnsafe : Value e -> Value e -> <e> Value e
-pArrayGetUnsafe (VInt i) (VArray a) = arrayGetUnsafe i a
-pArrayGetUnsafe _ _ = panic "arrayGetUnsafe: bad operands"
-
-pArrayMake : Value e -> Value e -> <e> Value e
-pArrayMake (VInt n) v = VArray (arrayMake n v)
-pArrayMake _ _ = panic "arrayMake: bad operands"
-
--- Allocate before invoking callbacks, so the checked native allocator owns the
--- length domain even when a callback never returns.
-pArrayMakeWith : Value e -> Value e -> <e> Value e
-pArrayMakeWith (VInt n) f =
-  let array = arrayMake n VUnit
-  let go i =
-    if i < n then
-      arraySetUnsafe i (apply f (VInt i)) array
-      go (i + 1)
-  go 0
-  VArray array
-pArrayMakeWith _ _ = panic "arrayMakeWith: bad operands"
-
--- arrayCopy : Array a -> Array a — a fresh, mutation-independent copy.  Routes
--- to the host `arrayCopy` extern (this file is itself compiled by the native
--- compiler and links against the C runtime, so the runtime extern is in
--- scope).
-pArrayCopy : Value e -> <e> Value e
-pArrayCopy (VArray a) = VArray (arrayCopy a)
-pArrayCopy _ = panic "arrayCopy: not an Array"
-
--- arraySetUnsafe : Int -> a -> Array a -> Unit — mutate slot i in place.
--- Routes to the host arraySetUnsafe extern (the native Array is mutable).
-pArraySetUnsafe : Value e -> Value e -> Value e -> <e> Value e
-pArraySetUnsafe (VInt i) v (VArray a) =
-  arraySetUnsafe i v a
-  VUnit
-pArraySetUnsafe _ _ _ = panic "arraySetUnsafe: bad operands"
-
--- arrayFill : a -> Array a -> Unit — set every slot to v.  Takes no
--- callback, so it delegates straight to the host extern (unlike the sorts and
--- arrayMakeWith below, whose function argument is a Value closure).
-pArrayFill : Value e -> Value e -> <e> Value e
-pArrayFill v (VArray a) =
-  arrayFill v a
-  VUnit
-pArrayFill _ _ = panic "arrayFill: not an Array"
-
--- arrayBlit : Array a -> Int -> Array a -> Int -> Int -> Unit
--- Copies len elements from src[srcOff..] into dst[dstOff..] in place; the two
--- regions may overlap in one array.
-pArrayBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
-pArrayBlit (VArray src) (VInt srcOff) (VArray dst) (VInt dstOff) (VInt len) =
-  arrayBlit src srcOff dst dstOff len
-  VUnit
-pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
-
--- ── byte-block kernel (the `ByteBlock` builtin) ───────────────────────────
--- The native cell packs one byte per byte; the backing here is an `Array Int`,
--- so the one thing the engines must agree on is the 0..255 element domain.  The
--- native store truncates to the low eight bits, so every write here masks.
-
-lowByte : Int -> Int
-lowByte n = bitAnd n 255
-
--- [n] where it can be a block's length, else the panic the native allocator raises.
-blockLength : Int -> <e> Int
-blockLength n
-  | n < 0 = runtimePanic EPanic "byteBlockMake: invalid buffer length"
-  | otherwise = n
-
--- byteBlockMake : Int -> ByteBlock — a fresh block of n zero bytes.
-pByteBlockMake : Value e -> <e> Value e
-pByteBlockMake (VInt n) = VByteBlock (arrayMake (blockLength n) 0)
-pByteBlockMake _ = panic "byteBlockMake: bad operands"
-
-pByteBlockLength : Value e -> <e> Value e
-pByteBlockLength (VByteBlock b) = VInt (arrayLength b)
-pByteBlockLength _ = panic "byteBlockLength: not a ByteBlock"
-
-pByteBlockGetUnsafe : Value e -> Value e -> <e> Value e
-pByteBlockGetUnsafe (VInt i) (VByteBlock b) = VInt (arrayGetUnsafe i b)
-pByteBlockGetUnsafe _ _ = panic "byteBlockGetUnsafe: bad operands"
-
-pByteBlockSetUnsafe : Value e -> Value e -> Value e -> <e> Value e
-pByteBlockSetUnsafe (VInt i) (VInt v) (VByteBlock b) =
-  arraySetUnsafe i (lowByte v) b
-  VUnit
-pByteBlockSetUnsafe _ _ _ = panic "byteBlockSetUnsafe: bad operands"
-
--- byteBlockCopyUnsafe : Int -> ByteBlock -> ByteBlock — the first n bytes into a
--- fresh block, sharing nothing with the source (freeze's engine half).
-pByteBlockCopyUnsafe : Value e -> Value e -> <e> Value e
-pByteBlockCopyUnsafe (VInt n) (VByteBlock b) =
-  VByteBlock (arrayMakeWith (blockLength n) (i => arrayGetUnsafe i b))
-pByteBlockCopyUnsafe _ _ = panic "byteBlockCopyUnsafe: bad operands"
-
--- byteBlockBlit : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Unit — copies
--- len bytes from src[srcOff..] into dst[dstOff..] in place.  The backing here is
--- an Array Int, so this delegates to `arrayBlit`, whose memmove matches the
--- native half's; both blocks may be the same one with overlapping regions.
-pByteBlockBlit : Value e ->
-  Value e ->
-  Value e ->
-  Value e ->
-  Value e ->
-  <e> Value e
-pByteBlockBlit (VByteBlock src) (VInt srcOff) (VByteBlock dst) (VInt dstOff) (VInt len) =
-  arrayBlit src srcOff dst dstOff len
-  VUnit
-pByteBlockBlit _ _ _ _ _ = panic "byteBlockBlit: bad operands"
-
-pByteBlockFromIntArray : Value e -> <e> Value e
-pByteBlockFromIntArray (VArray vs) =
-  VByteBlock (arrayFromList (map (v => lowByte (unInt v)) (toList vs)))
-pByteBlockFromIntArray _ = panic "byteBlockFromIntArray: not an Array"
-
-pByteBlockToIntArray : Value e -> <e> Value e
-pByteBlockToIntArray (VByteBlock b) =
-  VArray (arrayFromList (map VInt (toList b)))
-pByteBlockToIntArray _ = panic "byteBlockToIntArray: not a ByteBlock"
-
-pByteBlockFromString : Value e -> <e> Value e
-pByteBlockFromString (VString s) = VByteBlock (stringToUtf8Bytes s)
-pByteBlockFromString _ = panic "byteBlockFromString: not a String"
-
--- sha256Native : ByteBlock -> ByteBlock — the host's own digest, so the
--- interpreter and the compiled engines share one implementation.
-pSha256Native : Value e -> <e> Value e
-pSha256Native (VByteBlock b) =
-  VByteBlock (byteBlockToIntArray (sha256Native (byteBlockFromIntArray b)))
-pSha256Native _ = panic "sha256Native: not a ByteBlock"
-
--- byteBlockToString : ByteBlock -> String — the block's bytes read as UTF-8,
--- through the host's `stringFromUtf8Bytes`: valid UTF-8 is copied verbatim and
--- each ill-formed subpart becomes U+FFFD.
-pByteBlockToString : Value e -> <e> Value e
-pByteBlockToString (VByteBlock b) = VString (stringFromUtf8Bytes b)
-pByteBlockToString _ = panic "byteBlockToString: not a ByteBlock"
 
 -- The message of the "no `main`" abort, which each site raises through
 -- runtimePanic (E-NO-MAIN).  A plain String constant, not a nullary
