@@ -1,0 +1,250 @@
+{- | The diagnostic spans `diff_compiler_dict_semantics_test.mdk` pins. A change
+   nowhere near a diagnostic can move its span, and neither the verdict nor the code
+   of the program shows it. -}
+
+{- | One pinned span: the entry under `test/dict_fixtures`, why it lands there, and
+   the `line:col` of the first located diagnostic `medaka check` prints. The message
+   is not pinned: its wording is free to change. -}
+public export data SpanRow = SpanRow {
+  entry : String,
+  label : String,
+  want : String,
+}
+
+export
+spanTable : List SpanRow
+spanTable = [
+  SpanRow {
+    entry = "undetermined-nested-class-prelude.mdk",
+    label =
+      "§6.2 T4: the first nested-prerequisite goal is reported at the `[] == []` that poses it",
+    want = "8:4",
+  },
+  SpanRow {
+    entry = "undetermined-nested-class-user.mdk",
+    label = "§6.2 T4: the user instance's nested goal is reported at `N == N`",
+    want = "28:4",
+  },
+  SpanRow {
+    entry = "undetermined-nested-class-xmod/main.mdk",
+    label =
+      "§6.2 T4: the imported instance's nested goal is reported at the `def` occurrence",
+    want = "8:13",
+  },
+  SpanRow {
+    entry = "undetermined-nested-class-value-main.mdk",
+    label =
+      "§6.2 T4: a value `main` whose body is a constructor application is reported at the start of that body, not at line 1",
+    want = "5:7",
+  },
+  SpanRow {
+    entry = "undetermined-method-goal-default-body.mdk",
+    label =
+      "§6.2 T4: #3535's open goal is reported at the `conv` occurrence that poses it, inside the default body",
+    want = "16:20",
+  },
+  SpanRow {
+    entry = "undetermined-method-goal-top-level.mdk",
+    label =
+      "§6.2 T4: the `roundT` twin is reported at its `conv` occurrence, inside the signed body",
+    want = "21:19",
+  },
+  SpanRow {
+    entry = "undetermined-nested-requires-goal.mdk",
+    label =
+      "§6.2 T4: #3757's nested open goal is reported at the `def` occurrence whose instance poses it",
+    want = "13:22",
+  },
+  SpanRow {
+    entry = "undetermined-nested-requires-goal-deep.mdk",
+    label =
+      "§6.2 T4: the deeper nesting reports once, at the same `def` occurrence",
+    want = "11:22",
+  },
+  SpanRow {
+    entry = "determine-prerequisite-not-committed.mdk",
+    label =
+      "§3: the one diagnostic is the closed `Eq2 Int`'s, at the `eq2` call, not a mismatch at the second literal (22:39)",
+    want = "22:16",
+  },
+  SpanRow {
+    entry = "determine-prerequisite-refutes-every-candidate.mdk",
+    label = "§3: the one diagnostic is `S ?s`'s, at the `s` occurrence",
+    want = "25:23",
+  },
+  SpanRow {
+    entry = "s6-c1-rigid-goal-no-call-discriminator.mdk",
+    label =
+      "#1155 the rigid-goal ambiguity reject lands on the `index` call, not on its literal argument",
+    want = "37:15",
+  },
+  SpanRow {
+    entry = "s6-c1-rigid-goal-no-minimum.mdk",
+    label =
+      "the same span guarantee for the no-minimum sibling (moved to 46:25 in the same regression)",
+    want = "54:15",
+  },
+  SpanRow {
+    entry = "s4-gen-residual-unwitnessed-caller-rejected.mdk",
+    label =
+      "#1549 a residual that reached the scheme is discharged at the call site, so the reject lands there, not at the definition and not on `main`",
+    want = "36:16",
+  },
+  SpanRow {
+    entry = "s4-gen-sig-residual-uncovered-rejected.mdk",
+    label =
+      "#1549 gen-sig: the uncovered-residual reject lands at the definition, on the body expression that needs it",
+    want = "36:9",
+  },
+  SpanRow {
+    entry = "s4-gen-sig-num-result-rejected.mdk",
+    label =
+      "#830 numeric result: missing Num is reported at the body literal, without a caller",
+    want = "2:6",
+  },
+  SpanRow {
+    entry = "i7-qual4-gate-num.mdk",
+    label =
+      "§8 I7 qual. 4 (#1539): the synthesized `Num` obligation is reported at the operator's left operand, not at the definition or at `main`. The fixture's header is part of the span: an edit of its line count moves it",
+    want = "36:10",
+  },
+  SpanRow {
+    entry = "i7-qual4-gate-eq.mdk",
+    label = "§8 I7 qual. 4 (#1539): same span guarantee for the `==` seam",
+    want = "13:11",
+  },
+  SpanRow {
+    entry = "i7-qual4-gate-ord.mdk",
+    label =
+      "§8 I7 qual. 4 (#1539): the same span for the `<` seam. The first diagnostic is the `Ord` one; an `Eq` superclass demand reported first reds this row",
+    want = "13:11",
+  },
+  SpanRow {
+    entry = "i7-qual4-gate-semigroup.mdk",
+    label = "§8 I7 qual. 4 (#1539): same span guarantee for the `++` seam",
+    want = "11:10",
+  },
+  SpanRow {
+    entry = "requires-growing-context-depth-rejected.mdk",
+    label =
+      "§3 W2 (#2120): the depth reject is attributed to the method call that posed the goal (`tag (Wrap 1)` in `main`), not to the location the walk holds when it runs out",
+    want = "14:16",
+  },
+  SpanRow {
+    entry = "requires-cycle-self-naming-rejected.mdk",
+    label =
+      "§3 W2 (#1575): the cycle reject lands on the method call that posed the repeating goal (`cm` in `g`), not on the impl or on `main`",
+    want = "17:6",
+  },
+  SpanRow {
+    entry = "requires-cycle-impl-body-rejected.mdk",
+    label =
+      "§3 W2 (#3801): the cycle reached from an impl body lands on that bodys goal (`cc (Box x)`), not on the cyclic impl",
+    want = "16:13",
+  },
+  SpanRow {
+    entry = "s4-gen-residual-mixed-vector-rejected.mdk",
+    label =
+      "#1560 the mixed-vector residual is discharged at the call site (`f NoConv True`), not at `f`'s definition, which is legal on its own",
+    want = "45:16",
+  },
+  SpanRow {
+    entry = "determine-no-unifying-instance-rejected.mdk",
+    label =
+      "#3808: the undetermined-vector T-NO-IMPL lands on the `useIx` call that posed `Ix ?a Bool`, not on `main` or the definition",
+    want = "22:16",
+  },
+  SpanRow {
+    entry = "connect-outside-type-rejected.mdk",
+    label =
+      "§6.3 D3 clause 2 control: the defaulted `Get (Box Float) Int` is reported at the `f` call that posed it, not at `f`'s definition",
+    want = "16:16",
+  },
+  SpanRow {
+    entry = "determine-arrow-instance-counts.mdk",
+    label =
+      "§3 candidate count: with two `Conv` candidates nothing is committed, and the one report is the `conv` occurrence whose receiver `?a` both instances reach; `Display ?b` at the `println` call shares its `?b` and is not reported again",
+    want = "18:16",
+  },
+  SpanRow {
+    entry = "determine-vector-ambiguous-headless.mdk",
+    label =
+      "§3 the call window's vector verdict lands on the `useIx` call that posed `Ix ?a Bool`",
+    want = "18:16",
+  },
+  SpanRow {
+    entry = "determine-vector-ambiguous-two-instances.mdk",
+    label = "§3 the same span guarantee with two concrete instances",
+    want = "18:16",
+  },
+  SpanRow {
+    entry = "determine-vector-ambiguous-method-body.mdk",
+    label =
+      "§3 at an impl body the verdict lands on the `useIx` call inside `report`",
+    want = "22:20",
+  },
+  SpanRow {
+    entry = "determine-vector-ambiguous-signature-call.mdk",
+    label = "§3 the verdict lands on the `useMk` call that posed `Mk ?n ?b`",
+    want = "18:16",
+  },
+  SpanRow {
+    entry = "determine-variable-head-ambiguous.mdk",
+    label =
+      "§3 the undetermined method-occurrence goal `Conv ?n ?b` is reported first, at the `conv` occurrence that poses it (R-SC3); the `Display ?b` it leaves open follows at the `println` call (14:7)",
+    want = "14:16",
+  },
+  SpanRow {
+    entry = "default-guard-withheld-ambiguous-method-body.mdk",
+    label =
+      "§6.3 D3 clause 3's verdict lands on the `get` occurrence inside `report`",
+    want = "41:24",
+  },
+  SpanRow {
+    entry = "default-guard-withheld-ambiguous-group.mdk",
+    label =
+      "§6.3 D3 clause 3's verdict lands on the `get` occurrence inside `h`",
+    want = "36:17",
+  },
+  SpanRow {
+    entry = "default-guard-withheld-ambiguous-let.mdk",
+    label =
+      "§6.3 D3 clause 3's verdict lands on the `get` occurrence in the local `let`",
+    want = "37:10",
+  },
+  SpanRow {
+    entry = "default-guard-withheld-ambiguous-key.mdk",
+    label =
+      "§6.3 D3 clause 3's verdict lands on the `at` occurrence inside `report`",
+    want = "21:13",
+  },
+  SpanRow {
+    entry = "determine-vector-ambiguous-unused-dictionary.mdk",
+    label = "§3 the verdict lands on the `useMk 3` call",
+    want = "18:16",
+  },
+  SpanRow {
+    entry = "requires-super-head-nonlinear-rejected.mdk",
+    label =
+      "§3 W-super: the missing super impl is reported at the interface token of `impl Sub (Pair a b)`",
+    want = "8:5",
+  },
+  SpanRow {
+    entry = "requires-super-head-nonlinear-concrete-rejected.mdk",
+    label =
+      "§3 W-super at a concrete head: reported at the interface token of `impl Sub (Pair Int Bool)`, as at a parametric head",
+    want = "8:5",
+  },
+  SpanRow {
+    entry = "requires-super-head-nonlinear-context-rejected.mdk",
+    label =
+      "§3 W-super: reported at the interface token of `impl Sub (Pair a b)`, not at any use",
+    want = "8:5",
+  },
+  SpanRow {
+    entry = "requires-super-derived-ord-without-eq-rejected.mdk",
+    label =
+      "§3 W-super on a derived impl, which has no interface token: reported at the `data` declaration that derives it",
+    want = "1:5",
+  },
+]

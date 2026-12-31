@@ -1,0 +1,263 @@
+{- | The scheme lines `diff_compiler_dict_semantics_test.mdk` pins: a scheme that
+   lost a constraint prints the right value, so only its line can tell. -}
+
+{- | One pinned scheme: the entry under `test/dict_fixtures`, why the line reads as
+   it does, and the line `medaka check` must print, whole and verbatim. -}
+public export data SchemeRow = SchemeRow {
+  entry : String,
+  label : String,
+  want : String,
+}
+
+export
+schemeTable : List SchemeRow
+schemeTable = [
+  SchemeRow {
+    entry = "quiescence-argument-variable-defaults.mdk",
+    label =
+      "§6.3 D1 and §6.2 T4: the numeric variable of a binding that does not generalize defaults when its module closes",
+    want = "e : Int -> String",
+  },
+  SchemeRow {
+    entry = "impl-head-repeated-var-body-default-control.mdk",
+    label =
+      "#3810: a context names the variable of the type it constrains, not one the type does not mention",
+    want = "sumAt : Num a => Array a -> Int -> Int -> a",
+  },
+  SchemeRow {
+    entry = "g5-alike-goals-one-dictionary.mdk",
+    label = "§4.1 G5: a chain of calls carries its callee's constraint once",
+    want = "f2 : K a b => a -> String",
+  },
+  SchemeRow {
+    entry = "g5-intermediate-type-whole-goal.mdk",
+    label = "§4.1 G5: a context lists no projection of a goal it holds",
+    want = "via : (C a b, J b Bool c) => a -> String",
+  },
+  SchemeRow {
+    entry = "unsigned-blanket-goal-scheme.mdk",
+    label =
+      "#4137: the constraint an unsigned binder takes a dictionary for is displayed",
+    want = "g : Sub a Int => a -> String",
+  },
+  SchemeRow {
+    entry = "chained-constraints-dictionary-order.mdk",
+    label = "#3769: a chain of constraints is one context",
+    want = "three : (Rank a, Rank b, Sized a) => a -> b -> Int",
+  },
+  SchemeRow {
+    entry = "requires-super-selection-stable-variable-requires.mdk",
+    label =
+      "§6.1.3 the stable super `Sup b` is reduced through `impl Sup a requires Show2 a`, whose context is the `Show2 b` the `Sub` instance already leaves, so the scheme carries `Show2` alone (#4070)",
+    want = "g : Show2 a => a -> String",
+  },
+  SchemeRow {
+    entry = "s1-nary-predicate-scheme-kept.mdk",
+    label =
+      "§1 the 2-ary constraint stays in the scheme (#607), which the value cannot show",
+    want = "twoParam : Ix a b => a -> b -> Int",
+  },
+  SchemeRow {
+    entry = "s4-joint-residual-rdict-native.mdk",
+    label =
+      "§4 reducing the conditional impl leaves exactly one joint two-argument predicate in `f`'s principal context, the hand-derived `Conv a b` (#1560). A context variable must occur in the type",
+    want = "f : Conv a b => a -> b -> String",
+  },
+  SchemeRow {
+    entry = "s4-gen-sig-declared-context-kept.mdk",
+    label =
+      "§4 `gen-sig` the declared context is displayed even though the body never dispatches (#610)",
+    want = "sz2 : Sz a => a -> Int",
+  },
+  SchemeRow {
+    entry = "s4-gen-sig-superclass-redundant-dropped.mdk",
+    label =
+      "§4 `gen-sig` the superclass-entailed `B a` is dropped, not merged (#619)",
+    want = "viaC : C a => a -> Int",
+  },
+  SchemeRow {
+    entry = "s4-gen-sig-superclass-redundant-dropped.mdk",
+    label =
+      "§4 control: the binding that genuinely needs `B a` still shows it, so the row above is not \"constraints are never displayed\"",
+    want = "useB : B a => a -> Int",
+  },
+  SchemeRow {
+    entry = "s4-gen-residual-inferred-context.mdk",
+    label =
+      "§4 `gen` the residual of a `requires` discharge is the principal context (#1549)",
+    want = "nest : Tag a => a -> String",
+  },
+  SchemeRow {
+    entry = "s4-gen-residual-no-requires-control.mdk",
+    label =
+      "§4 `gen` control: without the `requires` there is no residual, so the context stays empty",
+    want = "nest : a -> String",
+  },
+  SchemeRow {
+    entry = "s4-gen-sig-residual-covered-control.mdk",
+    label =
+      "§4 `gen-sig` + §3 `super`: the residual `Eq a` entailed by the declared `Ord a` is dropped, not merged; the value is True either way, so only this row sees a displayed context that is too wide",
+    want = "sig2 : Ord a => a -> Bool",
+  },
+  SchemeRow {
+    entry = "s4-gen-residual-mixed-no-requires-control.mdk",
+    label =
+      "§4 `gen` control (#1560): without the `requires` the mixed vector leaves no residual, so the context stays empty; only this row sees a reducer that invents a context",
+    want = "f : a -> b -> String",
+  },
+  SchemeRow {
+    entry = "s4-gen-rec-inferred-context.mdk",
+    label =
+      "§4 `gen-rec` the context is the group's, so both bindings generalize over `Sz a`, not only the one whose body mentions `sz` first",
+    want = "evenSz : Sz a => a -> Int -> Bool",
+  },
+  SchemeRow {
+    entry = "s4-gen-rec-inferred-context.mdk",
+    label = "§4 `gen-rec` the other half of the group",
+    want = "oddSz : Sz a => a -> Int -> Bool",
+  },
+  SchemeRow {
+    entry = "s8-xmod-reexport-alias-perm-ab/main.mdk",
+    label =
+      "§8 order of the re-exports, 1 of 2 (#1337): `combine` calls two bindings reached through an alias import of a re-export hub over two definers. An alias that re-bound one definer's key and not the other's would leave `H.ga` or `H.gb` unbound, and this line would be absent",
+    want = "combine : Int -> Int",
+  },
+  SchemeRow {
+    entry = "s8-xmod-reexport-alias-perm-ba/main.mdk",
+    label =
+      "§8 order of the re-exports, 2 of 2: the same signature from the exchanged declaration order. Either row alone passes a compiler that lets the order decide",
+    want = "combine : Int -> Int",
+  },
+  SchemeRow {
+    entry = "s-structured-carry-declared-context-kept.mdk",
+    label =
+      "§1 the structured declared context stays in the scheme (#1937), the one place that shows it on an accepting program. The type is the declared `Wrap a -> b`: a signature variable is rigid in every matcher (DICT §3), so the one `Conv (Wrap Int) Bool` impl does not narrow it. The structured argument keeps its parentheses (#1952), so the context reads back through the parser",
+    want = "f : Conv (Wrap a) b => Wrap a -> b -> String",
+  },
+  SchemeRow {
+    entry = "s6-drain-quiescence-inferred-scheme.mdk",
+    label =
+      "§6.3 `top` generalizes over the very variable that the sweep at the end of the graph finds undetermined. Without `Sh a` in the scheme the receiver would have been determined, and the pair would measure nothing",
+    want = "top : Sh a => a -> Int",
+  },
+  SchemeRow {
+    entry = "s6-drain-quiescence-declared-scheme.mdk",
+    label =
+      "§6.3 the declared-scheme twin: the unannotated `relay` inherits the written context of `nonlead` verbatim, which is what carries the quantified receiver to graph end",
+    want = "relay : (Ixd b a, Shb a) => a -> b -> b",
+  },
+  SchemeRow {
+    entry = "s-nary-given-declared-vector-selects.mdk",
+    label =
+      "#1952 a polymorphic multi-argument context with two impls in scope, so the declared `a` and `b` select per call site. The structured argument has parentheses and the bare variable has none: `Conv (Wrap a) (b)` and `Conv Wrap a b` are both wrong",
+    want = "f : Conv (Wrap a) b => Wrap a -> b -> String",
+  },
+  SchemeRow {
+    entry = "determine-result-variable-unique-instance.mdk",
+    label =
+      "§3 determination binds an inferred binding's result variable through the one unifying instance `Conv (Wrap Int) Bool`",
+    want = "mk : Unit -> Bool",
+  },
+  SchemeRow {
+    entry = "determine-conditional-instance-scheme.mdk",
+    label =
+      "§3 determination holds argument-position variables rigid, so the residual of the conditional instance stays in `f`'s context over `f`'s own variables",
+    want = "f : Conv a b => a -> b -> String",
+  },
+  SchemeRow {
+    entry = "connect-result-top-level.mdk",
+    label =
+      "§6.3 D3 clause 2: the result variable connected to the argument through `Get` generalizes with its `Num`, so the caller's type fixes it",
+    want = "dbl : (Get a b, Num b) => a -> b",
+  },
+  SchemeRow {
+    entry = "connect-index-sum-unsigned.mdk",
+    label =
+      "§6.3 D3 clause 2: the result variable connected to the arguments through two `Index` goals generalizes with both goals and its `Num`",
+    want = "sumAt : (Index a b d, Index a c d, Num d) => a -> b -> c -> d",
+  },
+  SchemeRow {
+    entry = "determine-scheme-variable-exempt.mdk",
+    label =
+      "§4.2 OD3, scheme variables exempt: the goal with no unifying instance on `mk`'s result variable stays in `mk`'s context",
+    want = "mk : Conv (Wrap Int) a => Unit -> a",
+  },
+  SchemeRow {
+    entry = "default-guard-top-level-control.mdk",
+    label =
+      "§6.3 D3 clause 3 keeps the top-level control's scheme: the key grounds, the `Index` goal and the element's `Num` stay",
+    want = "sumTwo : (Index a Int b, Num b) => a -> b",
+  },
+  SchemeRow {
+    entry = "local-goal-on-enclosing-var-control.mdk",
+    label =
+      "§4 `gen` at a local binder: a local's goal over a variable it shares with its binder reaches that binder's scheme, the variable kept as itself",
+    want = "g2 : Index a Int b => a -> b",
+  },
+  SchemeRow {
+    entry = "default-guard-let-tied-to-enclosing-arg.mdk",
+    label =
+      "§6.3 D3 clause 2 at a local `let` (#3821): the same body through a `let` gets the top-level control's scheme, with no `Index` goal of the `let`'s own",
+    want = "g : (Index a Int b, Num b) => a -> b",
+  },
+  SchemeRow {
+    entry = "r-stable-overlap-goal-quantified.mdk",
+    label =
+      "§6.1.3 R-STABLE (#1579): `impl Tag (Wrap Bool)` unifies with `Tag (Wrap a)` and is not more general than the matching instance, so the goal is kept as written (was `nest : Show2 a => a -> String`)",
+    want = "nest : Tag (Wrap a) => a -> String",
+  },
+  SchemeRow {
+    entry = "i5-scope-unsigned-binder/lib.mdk",
+    label =
+      "§8 I5: no instance of the library's closure but `impl Pretty (List a)` unifies with `Pretty (List a)`, so R-STABLE reduces the unsigned binder's goal",
+    want = "prettyUnsigned : Pretty a => a -> String",
+  },
+  SchemeRow {
+    entry = "r-stable-blanket-more-general-reduces.mdk",
+    label =
+      "§6.1.3 R-STABLE control: a blanket `impl Tag a` is more general than the matching `impl Tag (Wrap a)`, so the goal is reduced to that instance's `requires`",
+    want = "nest : Show2 a => a -> String",
+  },
+  SchemeRow {
+    entry = "r-stable-overlap-both-satisfiable.mdk",
+    label =
+      "§6.1.3 R-STABLE: the goal is kept as written even though reducing it would also have compiled here",
+    want = "nest : Tag (Wrap a) => a -> String",
+  },
+  SchemeRow {
+    entry = "r-stable-overlap-outer-flexible.mdk",
+    label =
+      "§6.1.3 R-STABLE: an enclosing binder's open variable is not rigid at the local `nest`, so `outer` keeps the goal and gets `top`'s scheme",
+    want = "outer : Tag (Pair Bool a) => a -> String",
+  },
+  SchemeRow {
+    entry = "r-stable-overlap-outer-flexible-multiparam.mdk",
+    label =
+      "§6.1.3 R-STABLE, the two-parameter twin: `outer` keeps `Conv (Wrap Bool) a` (was `outer : a -> String`)",
+    want = "outer : Conv (Wrap Bool) a => a -> String",
+  },
+  SchemeRow {
+    entry = "requires-super-selection-generalized.mdk",
+    label =
+      "§6.1.3 R-STABLE over super selection (#4023): the super goal `Sup (Box a)` is unstable, so `g` keeps its goal as written (was `g : a -> String`)",
+    want = "g : Sub (Box a) => a -> String",
+  },
+  SchemeRow {
+    entry = "requires-super-selection-prelude-eq.mdk",
+    label =
+      "§6.1.3 R-STABLE over super selection (#4023): the super goal `Eq (List a)` is unstable, so `h` keeps `Ord (List a)` as written (was `h : Ord a => a -> Bool`)",
+    want = "h : Ord (List a) => a -> Bool",
+  },
+  SchemeRow {
+    entry = "requires-super-selection-stable-reduces.mdk",
+    label =
+      "§6.1.3 R-STABLE over super selection, control: a stable super leaves the reduction in place",
+    want = "g : a -> String",
+  },
+  SchemeRow {
+    entry = "requires-super-selection-context-answers.mdk",
+    label =
+      "§6.1.3 with §3 R-SUPER-CARRY: a super goal the instance's own context answers is not tested, so `g` reduces to that context",
+    want = "g : Sup (Box a) => a -> String",
+  },
+]

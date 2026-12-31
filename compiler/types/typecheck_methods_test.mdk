@@ -1,0 +1,976 @@
+-- Method bodies and methods that dispatch on their result: how a body's goals are determined,
+-- and the trace of a return-position goal from its production to its published route.
+
+import types.typecheck_test_support_test.{numericErrorCodes}
+import types.tc_types.{
+  StepKeys(..), ElabResult(..), DriveInputs(..), MethodReturnTraceEntry(..),
+  MethodReturnTraceStage(..)
+}
+import support.diag_codes.{codeText}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
+  expectSatisfies, fail, expectNotEqual, pass
+}
+import frontend.ast.{
+  Decl(..), EvId(..), Route(..), TyConOrigin(..), Expr(..), EvTable, EvVal(..)
+}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
+import eval.eval.{evalOneFacts}
+import eval.value.{Value(..), force}
+import types.program_facts.{ProgramFacts}
+import types.evidence.{
+  EvidenceBinderId(..), PrerequisiteEvidence(..), RequestInstanceId(..),
+  SolverEvidence(..)
+}
+import types.repr.{ppMono}
+import types.tc_solve_test_support_test.{
+  checkDiags, beginMethodReturnTrace, absentReturnSource, modErrorCount,
+  numericPreludeSource, traced, expectChecks, expectRejectedWith, routeWordsOf
+}
+import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
+import types.typecheck.{
+  TcDiag(..), checkModulesChainReportFor, checkOneDiags, defaultDriveInputs,
+  elaborateModules, elaborateOneFacts, tcCode
+}
+import support.util.{joinNl, listLen, lookupAssoc}
+import list.{drop, sort, take}
+import types.solver_contract.{SolverOutcome(..), Wanted(..)}
+import types.publish.{TcReport(..)}
+import types.tc_solve_test.{finishMethodReturnTrace}
+
+absentReturnCodes : Bool -> List String
+absentReturnCodes reverseImpls =
+  numericErrorCodes (absentReturnSource reverseImpls False)
+
+test "absent return formal never fabricates a fresh instance parameter" = expectAll
+  [
+    expectSatisfies
+      "T-AMBIGUOUS-INSTANCE to be reported"
+      (elem "T-AMBIGUOUS-INSTANCE")
+      (absentReturnCodes False),
+    expectSatisfies
+      "T-AMBIGUOUS-INSTANCE to be reported, the impls reversed"
+      (elem "T-AMBIGUOUS-INSTANCE")
+      (absentReturnCodes True),
+  ]
+
+methodBodyThingDecls : Bool -> List String
+methodBodyThingDecls twoImpls =
+  [
+      "data One = One",
+      "data Two = Two",
+      "interface Thing a where",
+      "  make : Unit -> a",
+      "  reveal : a -> Unit",
+      "impl Thing One where",
+      "  make _ = One",
+      "  reveal _ = ()",
+    ]
+    ++ (if twoImpls then
+      [
+        "impl Thing Two where",
+        "  make _ = Two",
+        "  reveal _ = ()",
+      ]
+    else
+      [])
+
+methodBodyAmbiguitySource : Bool -> String
+methodBodyAmbiguitySource genericDefault =
+  joinNl
+    (methodBodyThingDecls True
+      ++ [
+        "interface Host a where",
+        "  host : a -> Unit",
+      ]
+      ++ (if genericDefault then
+        [
+          "  host _ = reveal (make ())",
+          "impl Host Unit where",
+        ]
+      else
+        [
+          "impl Host Unit where",
+          "  host _ = reveal (make ())",
+        ]))
+
+methodBodyCheck : String -> String -> List (String, Bool)
+methodBodyCheck name source =
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] []) name (desugar (parseLocated source)))
+  map (diag => (codeText (tcCode diag), methodBodyDiagLocated diag)) errors
+
+methodBodyDiagLocated : TcDiag -> Bool
+methodBodyDiagLocated (TcDiag _ _ loc _ _ _ _) = isSome loc
+
+test "explicit and generic method bodies locate unanchored goals" = expectAll [
+  expectEqual
+    [("T-AMBIGUOUS-INSTANCE", True)]
+    (methodBodyCheck
+      "explicit_method_body_ambiguity"
+      (methodBodyAmbiguitySource False)),
+  expectEqual
+    [("T-AMBIGUOUS-INSTANCE", True)]
+    (methodBodyCheck
+      "generic_default_body_ambiguity"
+      (methodBodyAmbiguitySource True)),
+]
+
+methodBodySoleImplSource : String
+methodBodySoleImplSource =
+  joinNl
+    (methodBodyThingDecls False
+      ++ [
+        "interface Host a where",
+        "  host : a -> Unit",
+        "impl Host Unit where",
+        "  host _ = reveal (make ())",
+      ])
+
+methodBodyActiveDictSource : String
+methodBodyActiveDictSource =
+  joinNl
+    (methodBodyThingDecls True
+      ++ [
+        "interface Host a where",
+        "  host : Thing b => a -> b -> Unit",
+        "impl Host Unit where",
+        "  host _ x = reveal x",
+      ])
+
+methodBodyImplHeadSource : String
+methodBodyImplHeadSource =
+  joinNl
+    (methodBodyThingDecls True
+      ++ [
+        "interface Host a where",
+        "  host : a -> Unit",
+        "impl Host One where",
+        "  host x = reveal x",
+      ])
+
+methodBodyInnerGeneralizedSource : String
+methodBodyInnerGeneralizedSource =
+  joinNl
+    (methodBodyThingDecls True
+      ++ [
+        "interface Host a where",
+        "  host : a -> Unit",
+        "impl Host Unit where",
+        "  host _ =",
+        "    let inner x = reveal x",
+        "    inner One",
+      ])
+
+test "method-body ownership preserves every surviving determination channel" = expectAll
+  [
+    expectEqual
+      []
+      (methodBodyCheck "method_body_sole_impl" methodBodySoleImplSource),
+    expectEqual
+      []
+      (methodBodyCheck "method_body_active_dict" methodBodyActiveDictSource),
+    expectEqual
+      []
+      (methodBodyCheck "method_body_impl_head" methodBodyImplHeadSource),
+    expectEqual
+      []
+      (methodBodyCheck
+        "method_body_inner_generalized"
+        methodBodyInnerGeneralizedSource),
+  ]
+
+test "method-body levels reset across failure then success" =
+  let p1 = methodBodyCheck "method_body_level_p1" methodBodySoleImplSource
+  let q =
+    methodBodyCheck "method_body_level_q" (methodBodyAmbiguitySource False)
+  let p2 = methodBodyCheck "method_body_level_p2" methodBodySoleImplSource
+  expectEqual ([], [("T-AMBIGUOUS-INSTANCE", True)], []) (p1, q, p2)
+
+-- The same method body, written as a supplied impl method or inherited as the
+-- interface default, is checked by the one method-body driver and must be judged
+-- alike: `inherited` places [body] under the interface, otherwise under the impl.
+placedBodySource : Bool ->
+  List String ->
+  List String ->
+  String ->
+  List String ->
+  String
+placedBodySource inherited prelude ifaceLines implHead body =
+  joinNl
+    (prelude
+      ++ ifaceLines
+      ++ (if inherited then body ++ [implHead] else implHead :: body))
+
+placedEffectSource : Bool -> List String -> String
+placedEffectSource inherited body =
+  placedBodySource
+    inherited
+    ["put : Unit -> <Stdout> Unit", "put _ = ()"]
+    [
+      "interface Speak a where",
+      "  speak : a -> (Unit -> <e> Unit) -> <e> Unit",
+    ]
+    "impl Speak Unit where"
+    body
+
+placedEffectCodes : Bool -> List String -> List String
+placedEffectCodes inherited body =
+  map fst (methodBodyCheck "placed_effect" (placedEffectSource inherited body))
+
+-- The body performs <Stdout> inside the row <e> its caller chooses: a launder on
+-- either placement.  Performing only the callback's row is the accepted control.
+test "a supplied and an inherited body are judged alike on a method effect variable" =
+  let launders = ["  speak _ k =", "    let _ = put ()", "    k ()"]
+  let threads = ["  speak _ k = k ()"]
+  expectEqual
+    (["T-EFFECT-LAUNDER"], ["T-EFFECT-LAUNDER"], [], [])
+    (
+      placedEffectCodes False launders,
+      placedEffectCodes True launders,
+      placedEffectCodes False threads,
+      placedEffectCodes True threads,
+    )
+
+placedNumSource : Bool -> String
+placedNumSource inherited =
+  placedBodySource
+      inherited
+      [
+        "interface S a where",
+        "  s : a -> Int",
+        "impl S (List a) where",
+        "  s _ = 0",
+        "impl S (List Int) where",
+        "  s _ = 1",
+        "data Foo = Foo",
+      ]
+      ["interface T a where", "  t : a -> Int"]
+      "impl T Foo where"
+      ["  t _ = s [1, 2]"]
+    ++ "\nmain : Int\nmain = t Foo\n"
+
+placedNumCodes : Bool -> List String
+placedNumCodes inherited =
+  let core = desugar (parse numericPreludeSource)
+  let program = desugar (parseLocated (placedNumSource inherited))
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "placed_num" program)
+  map (d => codeText (tcCode d)) errors
+
+placedNumElaborated : Bool -> (List Decl, ProgramFacts)
+placedNumElaborated inherited =
+  let core = desugar (parse numericPreludeSource)
+  let program = desugar (parseLocated (placedNumSource inherited))
+  elaborateOneFacts
+    defaultDriveInputs
+    (resolveFile (openWalk [] core) "placed_num" program)
+
+placedNumSuppliedValue : Int
+placedNumSuppliedValue = placedNumValue False
+
+placedNumInheritedValue : Int
+placedNumInheritedValue = placedNumValue True
+
+placedNumValue : Bool -> Int
+placedNumValue inherited =
+  let (elaborated, facts) = placedNumElaborated inherited
+  let bindings = evalOneFacts facts [] ("placed_num", elaborated)
+  match lookupAssoc "main" bindings
+    Some v => match force v
+      VInt n => n
+      _ => 0 - 1
+    _ => 0 - 1
+
+-- The body-local literal `[1, 2]` appears nowhere in `t`'s declared type, so the
+-- body's own numeric boundary grounds it to Int on either placement, and the call
+-- selects the more specific `impl S (List Int)`.
+test "a supplied and an inherited body ground a body-local literal alike" =
+  expectEqual
+    ([], [], 1, 1)
+    (
+      placedNumCodes False,
+      placedNumCodes True,
+      placedNumSuppliedValue,
+      placedNumInheritedValue,
+    )
+
+-- `elaborateOneFacts`'s decls beside the evidence table of the drive that built them.
+elaborateOneEvidence : DriveInputs ->
+  List Decl ->
+  List Decl ->
+  (String, List Decl) ->
+  (List Decl, EvTable)
+elaborateOneEvidence inputs runtimeDecls coreDecls prog =
+  let ElabResult { erCore = coreE, erModules = modulesE, erEvidence = evidence, ... } =
+    elaborateModules
+      inputs
+      (resolveGraph (openWalk runtimeDecls coreDecls) [prog])
+  (coreE ++ flatMap snd modulesE, evidence)
+
+-- The evidence table a check drive's report carries; an ill-typed drive's report
+-- carries none.
+reportEvidence : TcReport -> EvTable
+reportEvidence report = match report.trChecked
+  Some checked => checked.cpEvidence
+  None => []
+
+returnIdentitySource : String
+returnIdentitySource = joinNl [
+  "data Pair a b = Pair a b",
+  "interface Choose a b where",
+  "  choose : Unit -> Pair b a",
+  "impl Choose Int Bool where",
+  "  choose _ = Pair True 41",
+  "value : Pair Bool Int",
+  "value = choose ()",
+]
+
+evIdText : EvId -> String
+evIdText (EvId moduleId ordinal) = "\{moduleId}:\{ordinal}"
+
+methodTraceGoalText : MethodReturnTraceEntry -> String
+methodTraceGoalText entry = match entry.mrtGoal
+  Some ev => evIdText ev
+  None => "none"
+
+methodTraceArgs : MethodReturnTraceEntry -> Option (List String)
+methodTraceArgs entry = map (map ppMono) entry.mrtArguments
+
+methodTracePublishedOne : MethodReturnTraceEntry -> Bool
+methodTracePublishedOne entry = match entry.mrtPublished
+  Some (EvOne _) => True
+  _ => False
+
+data MethodWantedView = MethodWantedView {
+  mwvBody : String,
+  mwvInterface : String,
+  mwvArguments : List String,
+  mwvDestinationShared : Bool,
+  mwvScopeShared : Bool,
+} deriving (Eq, Debug)
+
+data MethodOutcomeView =
+  | MOVGiven EvidenceBinderId
+  | MOVInstance Int (List String) (List (String, List String))
+  | MOVDeferred
+  | MOVInsoluble
+  deriving (Eq, Debug)
+
+methodPrerequisiteView : PrerequisiteEvidence -> (String, List String)
+methodPrerequisiteView prerequisite = (
+  prerequisite.prerequisiteInterface.irName,
+  map ppMono prerequisite.prerequisiteArguments,
+)
+
+methodOutcomeView : MethodReturnTraceEntry -> Option MethodOutcomeView
+methodOutcomeView entry = match entry.mrtOutcome
+  Some (Solved (GivenEvidence binder)) => Some (MOVGiven binder)
+  Some (Solved (InstanceEvidence (RequestInstanceId identity) args prerequisites _)) =>
+    Some
+      (MOVInstance
+        identity
+        (map ppMono args)
+        (map methodPrerequisiteView prerequisites))
+  Some (Solved (SuperclassEvidence _ _)) => None
+  Some (Deferred _ _) => Some MOVDeferred
+  Some (Insoluble _ _) => Some MOVInsoluble
+  None => None
+
+methodTraceUsesOneOutcome : List MethodReturnTraceEntry -> Expectation
+methodTraceUsesOneOutcome trace = match map methodOutcomeView trace
+  [None, Some checked, Some stamped] =>
+    if checked == stamped then
+      pass
+    else
+      fail "the checked and stamped outcomes differ"
+  _ => fail "the trace is not None, a checked outcome, then a stamped one"
+
+methodWantedView : MethodReturnTraceEntry -> Option MethodWantedView
+methodWantedView entry = match (entry.mrtQualifiedBody, entry.mrtWanted)
+  (Some body, Some wanted) => Some MethodWantedView {
+    mwvBody = ppMono body,
+    mwvInterface = wanted.predicate.predicateInterface.irName,
+    mwvArguments = map ppMono wanted.predicate.predicateArguments,
+    mwvDestinationShared =
+      methodTraceGoalText entry == evIdText wanted.destination,
+    mwvScopeShared = wanted.scope == entry.mrtScope,
+  }
+  _ => None
+
+wantedArgumentStrings : Wanted -> List String
+wantedArgumentStrings wanted = map ppMono wanted.predicate.predicateArguments
+
+methodEvInExpr : String -> Expr -> Option EvId
+methodEvInExpr target (EMethodAt name _ ev)
+  | target == name = Some ev
+  | otherwise = None
+methodEvInExpr target (ELoc _ expr) = methodEvInExpr target expr
+methodEvInExpr target (EApp fn arg) = match methodEvInExpr target fn
+  Some ev => Some ev
+  None => methodEvInExpr target arg
+methodEvInExpr _ (ELit _ | EVar _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EDictAt _ _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+  None
+
+methodEvInDecls : String -> List Decl -> Option EvId
+methodEvInDecls _ [] = None
+methodEvInDecls target ((DFunDef _ _ _ body _ _) :: rest) =
+  match methodEvInExpr target body
+    Some ev => Some ev
+    None => methodEvInDecls target rest
+methodEvInDecls target (_ :: rest) = methodEvInDecls target rest
+
+-- The declarations of [source], a module named [moduleId], elaborated, and the trace of
+-- the return-position goals [method] posed.
+returnTrace : String ->
+  String ->
+  String ->
+  (List Decl, List MethodReturnTraceEntry)
+returnTrace moduleId method source =
+  let sink = beginMethodReturnTrace ()
+  let (typed, evidence) = elaborateOneEvidence
+    (traced sink)
+    []
+    (desugar (parse numericPreludeSource))
+    (moduleId, desugar (parseLocated source))
+  let entries = finishMethodReturnTrace sink evidence
+  (typed, filter (entry => entry.mrtMethod == method) entries)
+
+test "ordinary return shares declaration identity vector and goal destination" =
+  let (typed, trace) =
+    returnTrace "identity_return" "choose" returnIdentitySource
+  let goals = map methodTraceGoalText trace
+  let aggregate = map evIdText (methodEvInDecls "choose" typed)
+  let wanted = map methodWantedView trace
+  let goalDiffers = match (goals, aggregate)
+    (goal :: _, Some methodGoal) => expectNotEqual methodGoal goal
+    _ => fail "expected at least one goal and an aggregate method-level goal"
+  let goalsAgree = match goals
+    first :: second :: third :: [] => expectEach [
+      ("the first and second goals agree", expectEqual first second),
+      ("the second and third goals agree", expectEqual second third),
+    ]
+    _ => fail "expected exactly three return goals in the trace"
+  expectEach [
+    (
+      "trace stages are Produced, Checked, Stamped",
+      expectEqual
+        [MRTProduced, MRTChecked, MRTStamped]
+        (map (entry => entry.mrtStage) trace),
+    ),
+    (
+      "every clause's interface origin is this module",
+      expectEqual
+        ["identity_return", "identity_return", "identity_return"]
+        (map
+          (entry => match entry.mrtInterface.irOrigin
+            OriginModule moduleId => moduleId
+            _ => "<unresolved>")
+          trace),
+    ),
+    (
+      "every clause's method args are Int, Bool",
+      expectEqual
+        [Some ["Int", "Bool"], Some ["Int", "Bool"], Some ["Int", "Bool"]]
+        (map methodTraceArgs trace),
+    ),
+    ("all three goals agree", goalsAgree),
+    ("the goal differs from the aggregate method-level goal", goalDiffers),
+    (
+      "every clause published exactly one outcome",
+      expectEqual [True, True, True] (map methodTracePublishedOne trace),
+    ),
+    (
+      "the trace uses one outcome",
+      methodTraceUsesOneOutcome trace,
+    ),
+    (
+      "the outcome is pending, then the instance at Int and Bool",
+      expectEqual
+        [
+          ("pending", [], []),
+          ("instance", ["Int", "Bool"], []),
+          ("instance", ["Int", "Bool"], []),
+        ]
+        (map methodOutcomeSemanticView trace),
+    ),
+    (
+      "every clause wants the same Choose view",
+      expectEqual
+        [
+          Some MethodWantedView {
+            mwvBody = "Unit -> Pair Bool Int",
+            mwvInterface = "Choose",
+            mwvArguments = ["Int", "Bool"],
+            mwvDestinationShared = True,
+            mwvScopeShared = True,
+          },
+          Some MethodWantedView {
+            mwvBody = "Unit -> Pair Bool Int",
+            mwvInterface = "Choose",
+            mwvArguments = ["Int", "Bool"],
+            mwvDestinationShared = True,
+            mwvScopeShared = True,
+          },
+          Some MethodWantedView {
+            mwvBody = "Unit -> Pair Bool Int",
+            mwvInterface = "Choose",
+            mwvArguments = ["Int", "Bool"],
+            mwvDestinationShared = True,
+            mwvScopeShared = True,
+          },
+        ]
+        wanted,
+    ),
+  ]
+
+methodCarrierStages : String -> String -> List MethodReturnTraceEntry
+methodCarrierStages method source =
+  snd (returnTrace "method_carrier" method source)
+
+-- What the third stage of [trace], the stamping, published: the kind of its route, and
+-- how many prerequisites came with it.
+stampedRoutes : List MethodReturnTraceEntry -> List (String, Int)
+stampedRoutes trace =
+  map
+    (entry => (methodRouteKind entry, listLen entry.mrtPrerequisites))
+    (drop 2 trace)
+
+test "ordinary return given evidence feeds checking and route publication" =
+  let trace =
+    methodCarrierStages
+      "choose"
+      (joinNl [
+        "interface GivenChoice a where",
+        "  choose : Unit -> a",
+        "use : GivenChoice a => Unit -> a",
+        "use _ = choose ()",
+      ])
+  expectAll [
+    methodTraceUsesOneOutcome trace,
+    expectEqual
+      [("pending", [], []), ("given", [], []), ("given", [], [])]
+      (map methodOutcomeSemanticView trace),
+    expectEqual [("given-forwarded", 0)] (stampedRoutes trace),
+  ]
+
+test "return-position standalone shadow bypasses the method-return trace" =
+  let trace =
+    methodCarrierStages
+      "zed"
+      (joinNl [
+        "interface Zed a where",
+        "  zed : a",
+        "impl Zed Int where",
+        "  zed = 777",
+        "zed : Bool",
+        "zed = True",
+        "value : Bool",
+        "value = zed",
+      ])
+  expectEqual 0 (listLen trace)
+
+test "ordinary return instance evidence retains selected prerequisites" =
+  let trace =
+    methodCarrierStages
+      "make"
+      (joinNl [
+        "data Box a = Box a",
+        "interface Need a where",
+        "  need : a -> Int",
+        "impl Need Int where",
+        "  need n = n",
+        "interface Build a where",
+        "  make : Unit -> a",
+        "impl Build (Box a) requires Need a where",
+        "  make _ = Box (need 1)",
+        "value : Box Int",
+        "value = make ()",
+      ])
+  expectAll [
+    methodTraceUsesOneOutcome trace,
+    expectEqual
+      [
+        ("pending", [], []),
+        ("instance", ["Box Int"], [("Need", ["Int"])]),
+        ("instance", ["Box Int"], [("Need", ["Int"])]),
+      ]
+      (map methodOutcomeSemanticView trace),
+    expectEqual [("instance", 1)] (stampedRoutes trace),
+  ]
+
+test "ordinary return carrier distinguishes empty and absent-formal boundaries" =
+  let empty =
+    methodCarrierStages
+      "token"
+      (joinNl [
+        "interface Token where",
+        "  token : b -> Int",
+        "impl Token where",
+        "  token _ = 7",
+        "value : Int",
+        "value = token ()",
+      ])
+  let absent =
+    methodCarrierStages
+      "choose"
+      (joinNl [
+        "data Pair a b = Pair a b",
+        "interface Partial a b where",
+        "  choose : Unit -> a",
+        "impl Partial Int Bool where",
+        "  choose _ = 7",
+        "value : Int",
+        "value = choose ()",
+      ])
+  expectAll [
+    expectEqual
+      [Some [], Some [], Some []]
+      (map (entry => map (map ppMono) entry.mrtArguments) empty),
+    expectEqual
+      [Some [], Some [], Some []]
+      (map (entry => map wantedArgumentStrings entry.mrtWanted) empty),
+    expectEqual
+      [MRTProduced, MRTChecked, MRTStamped]
+      (map (entry => entry.mrtStage) absent),
+    expectEqual
+      [Some ["Int", "Bool"], Some ["Int", "Bool"], Some ["Int", "Bool"]]
+      (map methodTraceArgs absent),
+  ]
+
+test "absent return formal completes from the exact enclosing given" =
+  let trace = methodCarrierStages "hidden" (absentReturnSource False True)
+  expectEach [
+    (
+      "arg trace is complete at every stage",
+      expectEqual
+        [Some ["a", "a"], Some ["a", "a"], Some ["a", "a"]]
+        (map methodTraceArgs trace),
+    ),
+    (
+      "the trace uses one outcome",
+      methodTraceUsesOneOutcome trace,
+    ),
+    (
+      "the outcome is pending, then the given",
+      expectEqual
+        [("pending", [], []), ("given", [], []), ("given", [], [])]
+        (map methodOutcomeSemanticView trace),
+    ),
+    (
+      "the stamped clause routes through a dict-forward",
+      expectEqual ["given-forwarded"] (map fst (stampedRoutes trace)),
+    ),
+  ]
+
+test "absent return completion cannot leak from a sibling scope" =
+  let source = joinNl [
+    "interface Hidden a b where",
+    "  hidden : Unit -> a",
+    "useBool : Hidden a Bool => Bool -> a",
+    "useBool witness = hidden ()",
+    "useChar : Hidden a Char => Char -> a",
+    "useChar witness = hidden ()",
+  ]
+  let checkedArgs =
+    map
+      methodTraceSecondArg
+      (filter
+        (entry => entry.mrtStage == MRTChecked)
+        (methodCarrierStages "hidden" source))
+  expectEqual ["Bool", "Char"] (sort checkedArgs)
+
+methodTraceSecondArg : MethodReturnTraceEntry -> String
+methodTraceSecondArg entry = match methodTraceArgs entry
+  Some [_, argument] => argument
+  _ => ""
+
+methodTraceOrigin : MethodReturnTraceEntry -> String
+methodTraceOrigin entry = match entry.mrtInterface.irOrigin
+  OriginModule moduleId => moduleId
+  _ => "<unresolved>"
+
+methodOutcomeSemanticView : MethodReturnTraceEntry ->
+  (String, List String, List (String, List String))
+methodOutcomeSemanticView entry = match methodOutcomeView entry
+  None => ("pending", [], [])
+  Some (MOVGiven _) => ("given", [], [])
+  Some (MOVInstance _ args prerequisites) => ("instance", args, prerequisites)
+  Some MOVDeferred => ("deferred", [], [])
+  Some MOVInsoluble => ("insoluble", [], [])
+
+methodRouteKind : MethodReturnTraceEntry -> String
+methodRouteKind entry = match entry.mrtRoute
+  Some (RKey _ _ _ _) => "instance"
+  Some (RDict _) => "given"
+  Some (RDictFwd _) => "given-forwarded"
+  Some (RProj _ _) => "given-projected"
+  Some (RScalar _) => "scalar"
+  Some RNone => "none"
+  None => "pending"
+
+methodTraceIdentityView : MethodReturnTraceEntry ->
+  (MethodReturnTraceStage, String, Option (List String), (String, List String, List (String, List String)), String)
+methodTraceIdentityView entry = (
+  entry.mrtStage,
+  methodTraceOrigin entry,
+  methodTraceArgs entry,
+  methodOutcomeSemanticView entry,
+  methodRouteKind entry,
+)
+
+importedReturnObserved : Bool ->
+  (Int, List (MethodReturnTraceStage, String, Option (List String), (String, List String, List (String, List String)), String))
+importedReturnObserved reverseOrder =
+  let owner = (
+    "return_owner",
+    joinNl [
+      "export interface OwnerChoice a where",
+      "  choose : Unit -> a",
+      "impl OwnerChoice Int where",
+      "  choose _ = 41",
+    ],
+  )
+  let foreign = (
+    "return_foreign",
+    joinNl [
+      "export interface ForeignChoice a where",
+      "  choose : Unit -> a",
+      "impl ForeignChoice Bool where",
+      "  choose _ = True",
+    ],
+  )
+  let imports =
+    if reverseOrder then
+      ["import return_foreign.{choose}", "import return_owner as O"]
+    else
+      ["import return_owner as O", "import return_foreign.{choose}"]
+  let entry = (
+    "return_importer",
+    joinNl (imports ++ ["value : Int", "value = O.choose ()"]),
+  )
+  let sources =
+    if reverseOrder then [foreign, owner, entry] else [owner, foreign, entry]
+  let sink = beginMethodReturnTrace ()
+  let (report, _) =
+    checkModulesChainReportFor
+      (traced sink)
+      False
+      ""
+      (Recording [])
+      (resolveGraph
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        (map (item => (fst item, desugar (parseLocated (snd item)))) sources))
+  let results = report.trDiagnostics
+  let trace =
+    map
+      methodTraceIdentityView
+      (filter
+        (item => item.mrtMethod == "choose")
+        (finishMethodReturnTrace sink (reportEvidence report)))
+  (modErrorCount results, trace)
+
+test "alias-qualified ordinary returns keep owner identity across import orders" =
+  let forward = importedReturnObserved False
+  let backward = importedReturnObserved True
+  expectAll [
+    expectEqual 0 (fst forward),
+    expectEqual forward backward,
+    expectEqual
+      [
+        (
+          MRTProduced,
+          "return_owner",
+          Some ["Int"],
+          ("pending", [], []),
+          "pending",
+        ),
+        (
+          MRTChecked,
+          "return_owner",
+          Some ["Int"],
+          ("instance", ["Int"], []),
+          "pending",
+        ),
+        (
+          MRTStamped,
+          "return_owner",
+          Some ["Int"],
+          ("instance", ["Int"], []),
+          "instance",
+        ),
+      ]
+      (snd forward),
+  ]
+
+freshMethodReturnStages : String -> List MethodReturnTraceStage
+freshMethodReturnStages moduleId =
+  map
+    (entry => entry.mrtStage)
+    (snd (returnTrace moduleId "choose" returnIdentitySource))
+
+cachedMethodReturnObserved : String -> (Int, List MethodReturnTraceStage)
+cachedMethodReturnObserved entrySource =
+  let prefix = joinNl [
+    "export interface CachedChoice a where",
+    "  cachedChoose : Unit -> a",
+    "impl CachedChoice Int where",
+    "  cachedChoose _ = 41",
+    "export cached : Int",
+    "cached = cachedChoose ()",
+  ]
+  let sink = beginMethodReturnTrace ()
+  let (report, _) =
+    checkModulesChainReportFor
+      (traced sink)
+      False
+      "method-return-identity-cache"
+      (Recording [Some "stable-method-return-prefix-v1", None])
+      (resolveGraph
+        (keyedWalk [] (desugar (parse numericPreludeSource)) (
+          991,
+          997,
+        ))
+        [
+          ("return_cache_prefix", desugar (parseLocated prefix)),
+          ("return_cache_entry", desugar (parseLocated entrySource)),
+        ])
+  let stages =
+    map
+      (entry => entry.mrtStage)
+      (filter
+        (entry => entry.mrtMethod == "cachedChoose")
+        (finishMethodReturnTrace sink (reportEvidence report)))
+  (modErrorCount report.trDiagnostics, stages)
+
+test "ordinary return traces are fresh while cache hits replay no events" =
+  let first = freshMethodReturnStages "return_fresh"
+  let (failedErrors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] [])
+        "return_failed"
+        (desugar (parseLocated """
+          value : Int
+          value = "wrong"
+          """)))
+  let afterFailure = freshMethodReturnStages "return_fresh"
+  let success = """
+    import return_cache_prefix.{cached}
+    entry = cached
+    """
+  let cold = cachedMethodReturnObserved success
+  let hit = cachedMethodReturnObserved success
+  let failedHit = cachedMethodReturnObserved """
+    entry : Int
+    entry = "wrong"
+    """
+  let afterFailedHit = cachedMethodReturnObserved success
+  expectEach [
+    (
+      "first's stages are Produced, Checked, Stamped",
+      expectEqual [MRTProduced, MRTChecked, MRTStamped] first,
+    ),
+    ("first == afterFailure", expectEqual first afterFailure),
+    (
+      "a failing declaration produces at least one error",
+      expectGreaterThan 0 (listLen failedErrors),
+    ),
+    (
+      "cold is a fresh 0-error trace",
+      expectEqual (0, [MRTProduced, MRTChecked, MRTStamped]) cold,
+    ),
+    ("hit is a fresh 0-error trace with no stages", expectEqual (0, []) hit),
+    (
+      "the failed hit records its own error and no stages",
+      expectEach [
+        ("fst failedHit > 0", expectGreaterThan 0 (fst failedHit)),
+        ("snd failedHit == []", expectEqual [] (snd failedHit)),
+      ],
+    ),
+    (
+      "afterFailedHit is a fresh 0-error trace",
+      expectEqual (0, []) afterFailedHit,
+    ),
+  ]
+
+makeable : String
+makeable = joinNl [
+  "interface Make a where",
+  "  make : Unit -> a",
+  "impl Make Int where",
+  "  make _ = 1",
+  "impl Make Bool where",
+  "  make _ = True",
+  "interface Sz a where",
+  "  sz : a -> Int",
+  "impl Sz Int where",
+  "  sz _ = 1",
+  "impl Sz Bool where",
+  "  sz _ = 2",
+]
+
+test "a return-position method is routed to the instance its annotation selects" = expectAll
+  [
+    expectChecks (joinNl [makeable, "f : Int", "f = make ()"]),
+    expectEqual
+      (routeWordsOf (joinNl [makeable, "f : Int", "f = make ()"]))
+      (routeWordsOf (joinNl [makeable, "g : Int", "g = make ()"])),
+    expectNotEqual
+      (routeWordsOf (joinNl [makeable, "f : Int", "f = make ()"]))
+      (routeWordsOf (joinNl [makeable, "f : Bool", "f = make ()"])),
+  ]
+
+test "a return-position goal that two instances answer is an ambiguous instance" =
+  expectRejectedWith
+    ["T-AMBIGUOUS-INSTANCE"]
+    (joinNl [makeable, "f : Int", "f = sz (make ())"])
+
+test "an ambiguous goal inside a larger type names that type and its open variable" =
+  let src = joinNl [
+    "data Box b = Box b",
+    "interface Thing a where",
+    "  make : Int -> a",
+    "  reveal : a -> Int",
+    "impl Thing (Box Int) where",
+    "  make n = Box n",
+    "  reveal _ = 1",
+    "impl Thing (Box Bool) where",
+    "  make _ = Box True",
+    "  reveal _ = 2",
+    "boxed : Box b -> Box b",
+    "boxed x = x",
+    "h : Int -> Int",
+    "h k = reveal (boxed (make k))",
+  ]
+  expectEqual
+    [
+      (
+        "T-AMBIGUOUS-INSTANCE",
+        "ambiguous instance for `Thing (Box a)`: nothing here fixes `a`, so the type does not determine whether `impl Thing (Box Int)` or `impl Thing (Box Bool)` applies; add a type annotation",
+      ),
+    ]
+    (take 1 (checkDiags src))
+
+test "a return-position goal is settled by the one instance a consumer allows" =
+  expectChecks
+    (joinNl [
+      "interface Make a where",
+      "  make : Unit -> a",
+      "impl Make Int where",
+      "  make _ = 1",
+      "impl Make Bool where",
+      "  make _ = True",
+      "interface Sz a where",
+      "  sz : a -> Int",
+      "impl Sz Int where",
+      "  sz _ = 1",
+      "f : Int",
+      "f = sz (make ())",
+    ])

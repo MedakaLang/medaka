@@ -1,0 +1,169 @@
+-- The preludes and readers that several `typecheck_*_test` files share.  Test files import it
+-- and no production module does.
+
+import types.tc_types.{
+  StepKeys(..), DriveInputs(..), DriveOutputs(..), GraphCtx(..)
+}
+import support.diag_codes.{codeText}
+import frontend.ast.{Decl(..), Loc(..), Route(..)}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
+import types.module_interface_test_support_test.{noValueMain}
+import types.tc_diag_text.{stickyDiagsInPushOrder}
+import types.tc_solve_test_support_test.{
+  checkDiags, numericPreludeSource, checkDiagsOver
+}
+import frontend.resolve.{openWalk, resolveFile, resolveGraph}
+import types.typecheck.{
+  TcDiag(..), checkModulesChainReportForGraph, checkOneDiags,
+  checkOneSchemeFullK, defaultDriveInputs, ModDiags(..), tcCode, tcMsg
+}
+import support.util.{joinNl, joinWith}
+import types.publish.{ppPubScheme}
+
+-- A route as text, its prerequisites in brackets.
+export
+numericRouteView : Route -> String
+numericRouteView RNone = "none"
+numericRouteView (RKey _ key prerequisites _) =
+  "\{key}[\{joinNl (map numericRouteView prerequisites)}]"
+numericRouteView (RDict name) = "dict:" ++ name
+numericRouteView (RDictFwd name) = "given:" ++ name
+numericRouteView (RScalar name) = "scalar:" ++ name
+numericRouteView (RProj route path) =
+  "projected:\{numericRouteView route}.\{joinWith "." (map intToString path)}"
+
+-- A `Num` with every operator, at `Int` and `Float`.
+export
+arithmeticPreludeSource : String
+arithmeticPreludeSource = joinNl [
+  "export interface Num a where",
+  "  add : a -> a -> a",
+  "  sub : a -> a -> a",
+  "  mul : a -> a -> a",
+  "  div : a -> a -> a",
+  "  negate : a -> a",
+  "  abs : a -> a",
+  "  signum : a -> a",
+  "  fromInt : Int -> a",
+  "  rem : a -> a -> a",
+  "impl Num Int where",
+  "  add x _ = x",
+  "  sub x _ = x",
+  "  mul x _ = x",
+  "  div x _ = x",
+  "  negate x = x",
+  "  abs x = x",
+  "  signum x = x",
+  "  fromInt n = n",
+  "  rem x _ = x",
+  "impl Num Float where",
+  "  add x _ = x",
+  "  sub x _ = x",
+  "  mul x _ = x",
+  "  div x _ = x",
+  "  negate x = x",
+  "  abs x = x",
+  "  signum x = x",
+  "  fromInt _ = 0.0",
+  "  rem x _ = x",
+]
+
+-- The codes of one check of [source] over the numeric prelude.
+export
+numericErrorCodes : String -> List String
+numericErrorCodes source = map fst (checkDiagsOver numericPreludeSource source)
+
+-- A recursive block binding that adds to the numeric parameter around it.
+export
+blockRecSource : String
+blockRecSource = joinNl [
+  "value : Num a => a -> a",
+  "value x =",
+  "  let local _ = x + 0",
+  "  local ()",
+]
+
+-- `checkModulesChainReportForGraph`'s per-module rows beside the graph record its
+-- drive ends in.
+export
+chainDiagsGraph : DriveInputs ->
+  Option (Int, Int) ->
+  String ->
+  List (Option String) ->
+  List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  (List ModDiags, GraphCtx)
+chainDiagsGraph inputs preludeKey chainKey stepKeys runtimeDecls coreDecls modules =
+  let ((report, _), gctx) =
+    checkModulesChainReportForGraph
+      inputs
+      noValueMain
+      chainKey
+      (Recording stepKeys)
+      (resolveGraph
+        { openWalk runtimeDecls coreDecls | rwPreludeKey = preludeKey }
+        modules)
+  (report.trDiagnostics, gctx)
+
+-- The messages of one check of [source] with no prelude.
+export
+flatMessages : String -> List String
+flatMessages source = map snd (checkDiags source)
+
+-- Each error as (module, line, code, message).
+export
+diagRows : List ModDiags -> List (String, Int, String, String)
+diagRows = diagRowsAs tcMsg
+
+-- `diagRows` with each error's text read by [text].
+export
+diagRowsAs : (TcDiag -> String) ->
+  List ModDiags ->
+  List (String, Int, String, String)
+diagRowsAs text results =
+  flatMap
+    (row =>
+      map
+        (d => (row.modId, diagLine d, codeText (tcCode d), text d))
+        row.errors)
+    results
+
+diagLine : TcDiag -> Int
+diagLine (TcDiag _ _ (Some (Loc _ line _ _ _)) _ _ _ _) = line
+diagLine _ = 0
+
+-- A `Num` with two instances, at `Int` and at the declared type `N`.
+export
+twoNumsPreludeSource : String
+twoNumsPreludeSource = joinNl [
+  "export interface Num a where",
+  "  fromInt : Int -> a",
+  "impl Num Int where",
+  "  fromInt n = n",
+  "public export data N = N Int",
+  "impl Num N where",
+  "  fromInt n = N n",
+]
+
+-- Every diagnostic that armed the sticky gate in the drive, each tagged with the module it
+-- was recorded in, in push order.  Two goals at two sites with one rendering are two
+-- findings, so none is dropped for its text alone.
+export
+stickyTypeErrorDiags : DriveOutputs -> List (String, TcDiag)
+stickyTypeErrorDiags o = stickyDiagsInPushOrder o.doStickyDiags
+
+-- The messages and the `name : scheme` lines of one check of [src] over the core
+-- declarations of [core].
+export
+schemesOver : String -> String -> (List String, List String)
+schemesOver core src =
+  let resolved =
+    resolveFile
+      (openWalk [] (desugar (parse core)))
+      "literals"
+      (desugar (parseLocated src))
+  let (errors, _) = checkOneDiags defaultDriveInputs resolved
+  let (_, schemes) = checkOneSchemeFullK defaultDriveInputs resolved
+  (map tcMsg errors, map ((n, p) => "\{n} : \{ppPubScheme p}") schemes)

@@ -1,0 +1,446 @@
+-- Goals still open when a binder or the graph ends: what the final drain decides, what a goal
+-- that nothing answers leaves behind, and that judging a chain of prerequisites is linear.
+
+import types.typecheck_test_support_test.{
+  arithmeticPreludeSource, stickyTypeErrorDiags
+}
+import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
+import support.diag_codes.{codeText}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
+  expectLessThan
+}
+import frontend.ast.{Loc(..)}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
+import ir.core_ir_lower.{lowerProgramWithFacts}
+import types.program_facts.{factsOfElab}
+import ir.core_ir_sexp.{cprogramToSexp}
+import types.dispatch_evidence.{
+  DispatchSite(..), Evidence(..), Owner(..), SiteUse(..)
+}
+import types.tc_solve_test_support_test.{
+  dispatchSites, numericPreludeSource, traced
+}
+import frontend.resolve.{openWalk, resolveFile, resolveGraph}
+import types.typecheck.{
+  TcDiag(..), checkModulesEntryFullReportK, checkOneDiags, defaultDriveInputs,
+  elaborateModules, tcMsg
+}
+import support.util.{endsWith, joinNl, listLen, splitOnChar}
+import types.tc_dispatch_evidence.{dispatchTrace}
+
+-- The `test/dict_fixtures/s6-drain-quiescence-*.mdk` programs over a minimal
+-- prelude.  `check` renders the per-module diagnostics collected before the
+-- graph-end drain, so what the drain decides about a scheme-quantified goal is
+-- visible only in the sticky accumulator and in the evidence it records.
+drainPreludeSource : String
+drainPreludeSource = joinNl [
+  "export interface Eq a where",
+  "  eq : a -> a -> Bool",
+  "impl Eq Int where",
+  "  eq _ _ = True",
+  "export interface Display a where",
+  "  display : a -> String",
+  "impl Display String where",
+  "  display s = s",
+  "impl Display Int where",
+  "  display _ = \"int\"",
+  "impl Display Float where",
+  "  display _ = \"float\"",
+  "export println : Display a => a -> Unit",
+  "println x = let _ = display x in ()",
+]
+
+drainCheck : DriveInputs -> List String -> DriveOutputs
+drainCheck inputs body =
+  let core = desugar (parse "\{arithmeticPreludeSource}\n\{drainPreludeSource}")
+  snd
+    (checkModulesEntryFullReportK
+      inputs
+      False
+      (resolveGraph (openWalk [] core) [
+        ("drain_quiescence", desugar (parseLocated (joinNl body))),
+      ]))
+
+drainStickyObserved : List String -> List String
+drainStickyObserved body =
+  let outputs = drainCheck defaultDriveInputs body
+  map (entry => tcMsg (snd entry)) (stickyTypeErrorDiags outputs)
+
+drainInferredSchemeSource : List String
+drainInferredSchemeSource = [
+  "interface Sh a where",
+  "  shv : a -> Int",
+  "impl Sh Int where",
+  "  shv _ = 11",
+  "impl Sh Bool where",
+  "  shv _ = 22",
+  "needsSh : Sh a => a -> Int",
+  "needsSh x = shv x",
+  "top a = h a",
+  "  where",
+  "    h x = needsSh x",
+  "main = println (top True)",
+]
+
+drainDeclaredSchemeSource : List String
+drainDeclaredSchemeSource = [
+  "interface Ixd a b where",
+  "  ixd : a -> b -> a",
+  "impl Ixd Int Bool where",
+  "  ixd x _ = x",
+  "interface Shb a where",
+  "  shb : a -> a",
+  "impl Shb Bool where",
+  "  shb x = x",
+  "impl Shb Int where",
+  "  shb x = x",
+  "nonlead : (Ixd a b, Shb b) => b -> a -> a",
+  "nonlead n x = ixd x (shb n)",
+  "relay n x = nonlead n x",
+  "main = println (relay True 7)",
+]
+
+drainLetAliasSource : List String
+drainLetAliasSource = [
+  "greet name =",
+  "  let msg = name",
+  "  println msg",
+  "  println name",
+  "main = greet \"hi\"",
+]
+
+drainProjectedGoalSource : List String
+drainProjectedGoalSource = [
+  "interface Tweak a b where",
+  "  tweak : b -> a -> a",
+  "impl Tweak Float Int where",
+  "  tweak _ x = x",
+  "impl Tweak Float Bool where",
+  "  tweak _ x = x",
+  "value : (Tweak a Int, Tweak a Bool) => Int -> a -> a",
+  "value n x = if n == 0 then x else tweak True (tweak 1 (relay (n - 1) x))",
+  "relay n x = value n x",
+  "main = println (relay 1 (2.5 : Float))",
+]
+
+-- A goal that reaches two or more instances and is on a scheme-quantified
+-- variable is the caller's; reporting it ambiguous at the drain would be wrong.
+test "the graph-end drain reports no scheme-quantified goal ambiguous" =
+  expectEqual
+    [
+      ("inferred-scheme", []),
+      ("declared-scheme", []),
+      ("let-alias", []),
+      ("projected-goal", []),
+    ]
+    [
+      ("inferred-scheme", drainStickyObserved drainInferredSchemeSource),
+      ("declared-scheme", drainStickyObserved drainDeclaredSchemeSource),
+      ("let-alias", drainStickyObserved drainLetAliasSource),
+      ("projected-goal", drainStickyObserved drainProjectedGoalSource),
+    ]
+
+-- `relay`'s two `Tweak` goals sit on its scheme-quantified `a` and each reaches
+-- exactly one instance (`Tweak Float Int`, `Tweak Float Bool`).  The one instance
+-- a goal reaches is not chosen for a goal its caller owns, so both slots forward
+-- `relay`'s own dictionaries rather than being keyed on `Float`.
+test "the graph-end drain mints no instance route for a scheme-quantified goal" =
+  let record = Ref []
+  let _ = drainCheck (traced (dispatchTrace record)) drainProjectedGoalSource
+  let relaySites =
+    filter (site => site.dsOwner == InBinding "relay") (dispatchSites record)
+  expectAll [
+    expectEqual
+      [CallConstraint "value" 0, CallConstraint "value" 1]
+      (map (site => site.dsUse) relaySites),
+    expectEqual
+      [CallConstraint "value" 0, CallConstraint "value" 1]
+      (filterMap forwardedUse relaySites),
+  ]
+
+-- What [site] is, when the evidence it passes on is a dictionary its caller supplied.
+forwardedUse : DispatchSite -> Option SiteUse
+forwardedUse site = match site.dsEvidence
+  FromGiven _ _ => Some site.dsUse
+  _ => None
+
+nestedWrap : Int -> String -> String
+nestedWrap depth leaf =
+  if depth <= 0 then leaf else "Wrap (\{nestedWrap (depth - 1) leaf})"
+
+-- `deep : Wrap^n Int` routes `Mk` at return position through n prerequisites.
+returnChainSource : Int -> List String
+returnChainSource depth = [
+  "data Wrap a = Wrap a",
+  "interface Mk a where",
+  "  mk : Int -> a",
+  "impl Mk Int where",
+  "  mk n = n",
+  "impl Mk (Wrap a) requires Mk a where",
+  "  mk n = Wrap (mk n)",
+  "deep : \{nestedWrap depth "Int"}",
+  "deep = mk 7",
+]
+
+-- Each `Wrap` impl requires both interfaces at the payload, so the goals at
+-- depth k are reached along 2^k paths while only two distinct goals exist there.
+branchingRequiresSource : Int -> List String
+branchingRequiresSource depth =
+  branchingRequiresImpls ++ ["deepv = tagOf (\{nestedWrap depth "5"})"]
+
+branchingRequiresImpls : List String
+branchingRequiresImpls = [
+  "data Wrap a = Wrap a",
+  "interface Tag t where",
+  "  tagOf : t -> String",
+  "interface Tag2 t where",
+  "  tag2Of : t -> String",
+  "impl Tag Int where",
+  "  tagOf _ = \"int\"",
+  "impl Tag2 Int where",
+  "  tag2Of _ = \"int2\"",
+  "impl Tag2 (Wrap a) requires Tag2 a, Tag a where",
+  "  tag2Of (Wrap x) = \"v\"",
+  "impl Tag (Wrap a) requires Tag a, Tag2 a where",
+  "  tagOf (Wrap x) = \"w\"",
+]
+
+-- The same goal on a variable, reduced to its residual `(Tag a, Tag2 a)` at a
+-- generalizing binder.
+branchingGeneralizedSource : Int -> List String
+branchingGeneralizedSource depth =
+  branchingRequiresImpls ++ ["deep x = tagOf (\{nestedWrap depth "x"})"]
+
+-- The same goal at a signed binder, whose declared context answers the residual.
+branchingSignedSource : Int -> List String
+branchingSignedSource depth =
+  branchingRequiresImpls
+    ++ [
+      "deep : (Tag a, Tag2 a) => a -> String",
+      "deep x = tagOf (\{nestedWrap depth "x"})",
+    ]
+
+-- The same goal in an impl body, on the impl's head variable, whose `requires`
+-- answers the residual.
+branchingImplBodySource : Int -> List String
+branchingImplBodySource depth =
+  branchingRequiresImpls
+    ++ [
+      "interface Desc t where",
+      "  desc : t -> String",
+      "data Q a = Q a",
+      "impl Desc (Q a) requires Tag a, Tag2 a where",
+      "  desc (Q x) = tagOf (\{nestedWrap depth "x"})",
+    ]
+
+-- The same goal on a variable no type determines: the boundary judges the goal and
+-- every prerequisite it selects, and reports `Mk` ambiguous once.
+branchingUndeterminedSource : Int -> List String
+branchingUndeterminedSource depth =
+  branchingRequiresImpls
+    ++ [
+      "interface Mk a where",
+      "  mk : Int -> a",
+      "impl Mk Int where",
+      "  mk n = n",
+      "impl Mk Bool where",
+      "  mk _ = True",
+      "impl Tag Bool where",
+      "  tagOf _ = \"b\"",
+      "impl Tag2 Bool where",
+      "  tag2Of _ = \"b\"",
+      "undetermined = tagOf (\{nestedWrap depth "mk 5"})",
+    ]
+
+ambiguousMkMessage : String
+ambiguousMkMessage =
+  "ambiguous instance for `Mk`: the type here does not determine whether `impl Mk Int` or `impl Mk Bool` applies; add a type annotation"
+
+scalingCheckAlloc : List String -> <IO> (Float, List String)
+scalingCheckAlloc body =
+  let core = desugar (parse arithmeticPreludeSource)
+  let decls = desugar (parseLocated (joinNl body))
+  let before = allocBytes ()
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "requires_scaling" decls)
+  (allocBytes () - before, map tcMsg errors)
+
+-- Checks one family at three evenly spaced sizes and returns the two allocation
+-- increments.  Work linear in the size gives equal increments; a walk that
+-- revisits shared structure once per path multiplies the second by 2^step.
+scalingIncrements : (Int -> List String) ->
+  Int ->
+  Int ->
+  <IO> (Float, Float, List String)
+scalingIncrements family start step =
+  let _ = scalingCheckAlloc (family start)
+  let (small, smallErrors) = scalingCheckAlloc (family start)
+  let (middle, middleErrors) = scalingCheckAlloc (family (start + step))
+  let (large, largeErrors) = scalingCheckAlloc (family (start + 2 * step))
+  (middle - small, large - middle, smallErrors ++ middleErrors ++ largeErrors)
+
+-- Checking [family] at [start], and at one and two more [step]s, reports [errors] in all
+-- and allocates about as much for the second step as for the first.
+expectLinear : List String ->
+  (Int -> List String) ->
+  Int ->
+  Int ->
+  <IO> Expectation
+expectLinear errors family start step =
+  let (first, second, reported) = scalingIncrements family start step
+  expectAll [
+    expectEqual errors reported,
+    expectGreaterThan 0.0 first,
+    expectLessThan (first * 3.0 + 65536.0) second,
+  ]
+
+test "a return-position requires chain checks in work linear in its depth" =
+  expectLinear [] returnChainSource 8 4
+
+test "branching requires check in work linear in the distinct goals" =
+  expectLinear [] branchingRequiresSource 6 3
+
+test "branching requires reduce at a generalizing binder in work linear in depth" =
+  expectLinear [] branchingGeneralizedSource 8 4
+
+test "branching requires reduce at a signed binder in work linear in depth" =
+  expectLinear [] branchingSignedSource 8 4
+
+test "branching requires reduce in an impl body in work linear in depth" =
+  expectLinear [] branchingImplBodySource 8 4
+
+test "an undetermined goal's prerequisites are judged in work linear in depth" =
+  expectLinear
+    [ambiguousMkMessage, ambiguousMkMessage, ambiguousMkMessage]
+    branchingUndeterminedSource
+    4
+    2
+
+-- A closed goal that no instance row answers keeps no route.  What the program
+-- gets instead is the boundary's own located diagnostic: the first residual of
+-- the drive, as (code, line, column), and whether the lowered tree still holds a
+-- bare head-tag `RKey` (a key without the canonical `|`, which names no
+-- instance).
+closedGoalOutcome : String -> List String -> ((String, Int, Int), Bool)
+closedGoalOutcome prelude lines =
+  let elab =
+    elaborateModules
+      defaultDriveInputs
+      (resolveGraph (openWalk [] (desugar (parse prelude))) [
+        ("closed_goal", desugar (parseLocated (joinNl lines))),
+      ])
+  let coreD = elab.erCore
+  let modules = elab.erModules
+  let residual = elab.erResidual
+  let first = match residual
+    (_, TcDiag code _ (Some (Loc _ line col _ _)) _ _ _ _) :: _ =>
+      (codeText code, line, col)
+    (_, TcDiag code _ None _ _ _ _) :: _ => (codeText code, 0, 0)
+    [] => ("", 0, 0)
+  let sexp =
+    cprogramToSexp
+      (lowerProgramWithFacts (factsOfElab elab) (coreD ++ flatMap snd modules))
+  (first, hasBareRKey (splitOnChar '"' sexp))
+
+-- [segments] is the sexp split at every quote, so a route key is the segment
+-- that follows one ending in `RKey `.
+hasBareRKey : List String -> Bool
+hasBareRKey (before :: rest@(key :: _)) =
+  endsWith "RKey " before && listLen (splitOnChar '|' key) == 1
+    || hasBareRKey rest
+hasBareRKey _ = False
+
+closedGoalEqPrelude : String
+closedGoalEqPrelude = joinNl [
+  "export interface Eq a where",
+  "  eq : a -> a -> Bool",
+  "impl Eq Int where",
+  "  eq a b = True",
+]
+
+test "a closed return goal with no instance keeps no route" = expectEach [
+  (
+    "deferred: a rigid result the one instance does not cover",
+    expectEqual
+      (("T-MISSING-CONSTRAINT", 7, 6), False)
+      (closedGoalOutcome numericPreludeSource [
+        "interface Mk a where",
+        "  mk : Int -> a",
+        "data Box a = Box a",
+        "impl Mk (Box Int) where",
+        "  mk n = Box n",
+        "g : Int -> Box a",
+        "g n = mk n",
+      ]),
+  ),
+  (
+    "insoluble: a ground result with no instance",
+    expectEqual
+      (("T-NO-IMPL", 8, 14), False)
+      (closedGoalOutcome numericPreludeSource [
+        "interface Mk a where",
+        "  mk : Int -> a",
+        "data Box a = Box a",
+        "impl Mk Int where",
+        "  mk n = n",
+        "unbox : Box Int -> Int",
+        "unbox (Box n) = n",
+        "main = unbox (mk 1)",
+      ]),
+  ),
+  (
+    "vector: a phantom method selected on its interface vector",
+    expectEqual
+      (("T-PHANTOM-METHOD", 3, 12), False)
+      (closedGoalOutcome numericPreludeSource [
+        "interface Mk a where",
+        "  mk : Int -> a",
+        "  phantom : Int",
+        "data Red = Red Int",
+        "impl Mk Red where",
+        "  mk n = Red n",
+        "  phantom = 7",
+        "useBoth : Mk a => a -> Int",
+        "useBoth _ = phantom",
+        "main = useBoth (Red 1)",
+      ]),
+  ),
+]
+
+test "a closed numeric, nested or operator goal with no instance keeps no route" = expectEach
+  [
+    (
+      "a literal at a type with no Num instance",
+      expectEqual
+        (("T-TYPE-MISMATCH", 3, 4), False)
+        (closedGoalOutcome numericPreludeSource [
+          "data Nat = Z | S Nat", "n : Nat", "n = 3"
+        ]),
+    ),
+    (
+      "a constrained call at a type with no instance",
+      expectEqual
+        (("T-NO-IMPL", 7, 7), False)
+        (closedGoalOutcome numericPreludeSource [
+          "interface Sz a where",
+          "  sz : a -> Int",
+          "impl Sz Int where",
+          "  sz n = n",
+          "useSz : Sz a => a -> Int",
+          "useSz x = sz x",
+          "main = useSz True",
+        ]),
+    ),
+    (
+      "an operator over a type with no instance",
+      expectEqual
+        (("T-NO-IMPL", 2, 7), False)
+        (closedGoalOutcome closedGoalEqPrelude [
+          "data Color = Red | Green | Blue", "main = Red == Green"
+        ]),
+    ),
+  ]

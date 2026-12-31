@@ -10,7 +10,7 @@
 -- grant rewrite of a method occurrence and of a recorded use (it needs the grant tables a drive
 -- fills), `resolveExactReturnSite` (it needs a method-return request a drive builds), and the
 -- committed arm of `resolveAdmittedSite` (it needs two admitted declarations of one spelling).
--- What a whole check elaborates is observed through `types.typecheck` in `typecheck_test`.
+-- What a whole check elaborates is observed through `types.typecheck` in `typecheck_core_test`.
 
 import frontend.route.{instanceRoute}
 import test.{

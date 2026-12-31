@@ -994,7 +994,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    it. `routeUndeterminedTop` now routes by `goalCandidates`, with no census. `check` still
    renders only the per-module diagnostics collected before the drain, so the drain's own
    verdict on the `s6-drain-quiescence-*` programs is pinned in-process by
-   `compiler/types/typecheck_test.mdk`.
+   `compiler/types/typecheck_residual_test.mdk`.
 
 18. **`run --json` envelopes a static error, 2026-09-09** (#2798). `runRunCmd`'s error arms
    — SIX of them; derive rather than trust this number, `grep -n 'runAbortJson'

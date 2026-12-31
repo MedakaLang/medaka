@@ -4,7 +4,7 @@
 -- file never makes `./medaka` warn stale and never owes a golden.
 --
 -- The producer (`buildDispositions`, `types/typecheck.mdk`) is exercised end
--- to end in `typecheck_test.mdk` against real compiled programs; what lives
+-- to end in `typecheck_core_test.mdk` against real compiled programs; what lives
 -- here is the carrier's own logic in isolation — the map index, the
 -- duplicate-detection fold, and the validator — none of which needs a
 -- typechecked program to exercise.

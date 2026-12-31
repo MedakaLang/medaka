@@ -4,7 +4,7 @@
 -- by (`positionBindings`, `repeatedBindings`, `paramMonoOf`, `goalHeadCon`,
 -- `goalIsProjection`), and the identity word of an instance row (`rowRouteKey`).  The
 -- judgment `P |- pi ~> e` through one whole check, and the property that a goal's route
--- does not depend on the order its instances are declared in, are in `typecheck_test`.
+-- does not depend on the order its instances are declared in, are in `typecheck_instances_test`.
 
 import types.tc_mono.{tconFrom, tconBuiltin}
 import list.{head, reverse}
