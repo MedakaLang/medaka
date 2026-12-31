@@ -28,12 +28,17 @@ import list.{last}
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..), TraceSink}
 import types.target_profile.{selectedProfile}
-import driver.loader.{
-  LoadError(..), LoadedDecls(..), ModuleParser, OverrideNote(..), textEntry,
-  loadProgramFilesUsing, idAndDecls, projectTrust, stdlibOwnership,
-  targetSearchRoots, availableModulesText, entryDirectory, importWritten,
-  missingModuleHelp, findProjectRootOrSelf, siblingPairsOf
+import driver.load_error.{LoadError(..)}
+import driver.load_records.{LoadedDecls(..), idAndDecls}
+import driver.loader.{ModuleParser, loadProgramFilesUsing}
+import driver.override_notes.{OverrideNote(..)}
+import driver.entry_file.{textEntry, entryDirectory}
+import driver.module_trust.{projectTrust, stdlibOwnership}
+import driver.search_roots.{targetSearchRoots, findProjectRootOrSelf}
+import driver.missing_module.{
+  availableModulesText, importWritten, missingModuleHelp
 }
+import driver.test_siblings.{siblingPairsOf}
 import support.path.{dirOf}
 import support.util.{lookupAssoc, anyList}
 import backend.llvm_symbols as LlvmSymbols

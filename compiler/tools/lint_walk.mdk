@@ -42,18 +42,15 @@ import frontend.parser.{
   prescanErrorPairs,
   ParseError,
 }
-import driver.loader.{
-  targetEntryRoots,
-  canonicalPathId,
-  loadErrorMessage,
-  loadErrorSite,
-  moduleFileOf,
-  packageFaultsOf,
-  projectRootOfPath,
-  readDeps,
-  readSourceE,
-  targetSearchRoots,
+import driver.search_roots.{
+  targetEntryRoots, projectRootOfPath, targetSearchRoots
 }
+import driver.module_mint.{canonicalPathId}
+import driver.load_error.{loadErrorMessage, loadErrorSite}
+import driver.import_spelling.{moduleFileOf}
+import driver.load_graph.{packageFaultsOf}
+import driver.project_manifest.{readDeps}
+import driver.source_read.{readSourceE}
 import support.cli_targets.{collectMdkFiles}
 import tools.lint_cache.{ruleSetStamp}
 import tools.lint_index.{

@@ -18,9 +18,10 @@ import frontend.ast.{
 }
 import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import frontend.parser.{parse, parseLocated}
-import driver.loader.{
-  loadProgramFilesLocatedE, idAndDecls, stdlibOwnership, loadErrorMessage
-}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.load_records.{idAndDecls}
+import driver.module_trust.{stdlibOwnership}
+import driver.load_error.{loadErrorMessage}
 import support.ordmap.{omKeys, omEmpty, omInsert}
 import support.sexp_value.{
   SExp(..), SexpError(..), renderSExp, parseSExp, expectAtom, atomInt, atomBool

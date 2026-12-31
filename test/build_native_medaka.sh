@@ -2377,7 +2377,7 @@ note_line() {
 # ---- THE RECORD THAT GOES WITH A BINARY ----
 #
 # An emission plans against the record of the last one in its tree
-# (compiler/tools/emit_units.mdk, "the program record"), and a tree the cache gave its
+# (compiler/tools/program_record.mdk), and a tree the cache gave its
 # binary has emitted nothing: its first build after an edit would emit the whole
 # program. So an emission also leaves its record in $UNIT_DIR under a name that holds
 # no path (base-<id>.rec, base-<id>.ll); record_store keeps the pair with the binary

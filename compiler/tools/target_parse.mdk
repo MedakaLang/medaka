@@ -19,9 +19,9 @@ import frontend.ast.{Decl(..), Loc(..), bareDecl}
 import frontend.parser.{parse, parseLocatedResult, ParseError}
 import frontend.desugar.{desugarStamped}
 import frontend.lexer.{collectComments}
-import driver.loader.{
-  targetSearchRoots, canonicalPathId, findProjectRootOrSelf, readDeps
-}
+import driver.search_roots.{targetSearchRoots, findProjectRootOrSelf}
+import driver.module_mint.{canonicalPathId}
+import driver.project_manifest.{readDeps}
 import driver.package_graph.{entryDirOfRoots}
 import tools.doctest.{Example, NotRun, extractExamples, notRunExamples}
 

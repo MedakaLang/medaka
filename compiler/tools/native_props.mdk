@@ -20,10 +20,11 @@ import driver.build_request.{
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
-import driver.loader.{
-  findProjectRootOrSelf, importSpellingOf, readDeps, targetEntryRoots,
-  targetSearchRoots
+import driver.search_roots.{
+  findProjectRootOrSelf, targetEntryRoots, targetSearchRoots
 }
+import driver.import_spelling.{importSpellingOf}
+import driver.project_manifest.{readDeps}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{
   initList, joinNl, joinWith, setRefName, splitNl, listLen, preludeModuleId,

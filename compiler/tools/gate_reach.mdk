@@ -10,9 +10,7 @@ import json.{
   render,
 }
 import driver.install_root.{installedRoot}
-import driver.loader.{
-  readDeps,
-}
+import driver.project_manifest.{readDeps}
 import args.{
   ArgSpec,
   Trailing(..),

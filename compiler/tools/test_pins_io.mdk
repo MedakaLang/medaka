@@ -3,7 +3,7 @@
 -- of every path comparison, and refuses rows whose file no longer exists.
 
 import support.path.{hostTextAt, dirOf, joinPath, canonicalOrSelf}
-import driver.loader.{findProjectRoot}
+import driver.search_roots.{findProjectRoot}
 import fs.{isFile}
 import support.util.{contains, filterList}
 import tools.test_pins.{TestPin, parsePins}

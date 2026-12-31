@@ -12,7 +12,7 @@ import frontend.ast.{Decl(..), Loc(..)}
 import list.{last, partition}
 import support.ordmap.{OrdMap, omHasKey}
 import types.typecheck.{TcDiag(..)}
-import driver.loader.{LoadedDecls(..), loadedSourceOf}
+import driver.load_records.{LoadedDecls(..), loadedSourceOf}
 import support.util.{joinNl, startsWith}
 import backend.llvm_symbols as LlvmSymbols
 

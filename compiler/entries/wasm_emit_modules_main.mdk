@@ -45,7 +45,7 @@ import backend.wasm_emit.{
   makeWasmEmitInput,
 }
 import backend.wasm_reach.{buildEmitPlanReachedWith}
-import driver.loader.{LoadedDecls(..)}
+import driver.load_records.{LoadedDecls(..)}
 import entries.entry_support.{
   driveEmitLocated,
   wasmConfigOfEnv,

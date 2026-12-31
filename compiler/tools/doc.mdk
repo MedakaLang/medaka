@@ -69,9 +69,10 @@ import support.path.{baseOf, chopExt, canonicalOrSelf}
 import support.stage_count.{stageExit}
 import driver.judge_text.{judgeText}
 import driver.diagnostics.{projectEntrySchemes, freshLoad, loadErrorText}
-import driver.loader.{
-  canonicalPathId, loadProgramFilesLocatedE, readSource, stdlibHolds
-}
+import driver.module_mint.{canonicalPathId}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.source_read.{readSource}
+import driver.module_trust.{stdlibHolds}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}

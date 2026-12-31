@@ -12,7 +12,7 @@ import driver.diag_report.{
   readDiagSrc, joinedOrNone, projectWarnings, renderFileErrors
 }
 import support.ordmap.{OrdMap}
-import driver.loader.{sourceNotUtf8Message}
+import driver.source_read.{sourceNotUtf8Message}
 
 reportTrees : Option (String -> Unit) ->
   (String -> <IO> Unit) ->

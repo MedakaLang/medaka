@@ -980,7 +980,7 @@ test "manifest_emit: a module's key for a built-in label is refused, not ignored
       ])
 
 -- A project's module may take a stdlib module's name in front of a label
--- (`driver.loader.projectName`), so no stdlib module may declare one.
+-- (`driver.module_mint.projectName`), so no stdlib module may declare one.
 test "manifest_emit: the stdlib declares no effect label" =
   match (boundedInTree 90 "grep" [
     "-rnE", "^(export )?effect ", "--include=*.mdk", "stdlib"

@@ -45,10 +45,9 @@ import driver.diagnostics.{
 }
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.diag_text.{ppDiagCliSrc}
-import driver.loader.{
-  isPreludeFile, loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust,
-  idAndDecls
-}
+import driver.module_trust.{isPreludeFile, stdlibOwnership, projectTrust}
+import driver.loader.{loadProgramFilesLocatedNotesE}
+import driver.load_records.{idAndDecls}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parser.{parseLocated}
 import support.ordmap.{

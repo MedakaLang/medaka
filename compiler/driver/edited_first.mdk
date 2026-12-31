@@ -18,7 +18,7 @@
 -- entry's text replaced by imports of the edited modules.  It says nothing of
 -- the entry, so it prints no report and never exits 0 (`endEditedFirst`): a
 -- variable left set in a shell cannot pass for a check.
-import driver.loader.{LoadedDecls(..)}
+import driver.load_records.{LoadedDecls(..)}
 import driver.interface_files.{PartLoad, partialPaths}
 import frontend.visibility.{useModuleIds}
 import list.{zipWith}

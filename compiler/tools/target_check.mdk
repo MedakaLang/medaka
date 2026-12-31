@@ -91,7 +91,7 @@ import support.util.{
 }
 import string.{endsWith, startsWith, trim}
 import list.{unique}
-import driver.loader.{stdinEntry}
+import driver.entry_file.{stdinEntry}
 import list.{lookup, last, partition}
 
 targetCapabilityCode : DiagCode

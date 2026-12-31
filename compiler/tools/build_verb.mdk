@@ -35,7 +35,8 @@ import args.{
   ArgSpec, Args(..), spec, switch, value, flag, flagValue, lastValue,
   withStrictDash
 }
-import driver.loader.{readOnceFault, readTargetE, typedFile}
+import driver.source_read.{readOnceFault, readTargetE}
+import driver.entry_file.{typedFile}
 import driver.front_gate.{GateAsk(..), envelopeWithNotes}
 import driver.diagnostic_value.{
   FileDiags(..), Diag(..), Places(..), DiagId(..), Severity(..)

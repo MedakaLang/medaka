@@ -1,0 +1,287 @@
+-- The key the store holds a unit under, and the units it holds.
+--
+-- A key is made in two steps.  A unit's weak key holds everything its IR and what it
+-- hands on are a function of, except what other units tell by name
+-- (`tools.unit_told`).  Its key adds the digest of each thing its lowering read by
+-- name (`tools.unit_reads.readsOf`), found or not.  A lowering reads the same names
+-- while each answer is the one it got before, so a unit stored under a key made of
+-- the answers a lowering got is the unit a lowering that gets those answers makes.
+--
+-- Which names a unit reads is known once it has been lowered: the store keeps the
+-- reads of each stored unit beside it, and under a unit's weak key the keys it was
+-- last stored under.
+
+import map as BM
+import frontend.ast.{Decl(..)}
+import ir.unit_rows.{decodeUnitRows}
+import backend.llvm_emit_unit_facts.{
+  decodeUnitFacts,
+}
+import string.{join}
+import support.ordmap.{
+  omEmpty,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+}
+import support.util.{joinNl}
+import types.interface_frame.{sha256Hex}
+
+import tools.unit_out.{UnitOut(..), freshened, keptOf}
+import tools.unit_read_keys.{isShared}
+import tools.unit_run.{UnitRun(..), UnitState(..), visibleTo, withOut}
+import tools.unit_store.{
+  UnitStore(..), candidatesPath, readSealed, irDigestPath, readsPath, fileLines,
+  storedFiles, keptPath
+}
+import tools.unit_told.{Handed(..), handedOf, identityRows}
+
+-- The weak key of the unit [mid], when the store may hold it.  It holds the
+-- compiler, the run's configuration, the module's source, the ids
+-- the program gives its types and its file, and the interface digest
+-- (`restDigest`) of every other unit it sees, in the order it sees them.  The
+-- entry has none: it sees every unit and holds the program's requirement.  A
+-- module with no source digest, or one that sees a unit with no interface
+-- digest, has none.
+export
+weakKey : UnitRun -> UnitState -> String -> List Decl -> Option String
+weakKey run state mid decls = match run.runStore
+  Some store if mid /= run.runEntry =>
+    let others = filter (/= mid) (map fst (visibleTo run mid))
+    let seen =
+      filterMap
+        (other =>
+          map (digest => "\{other}=\{digest}") (omLookup other state.stIfaces))
+        others
+    match omLookup mid store.storeSources
+      Some source if length seen == length others =>
+        Some
+          (sha256Hex
+            (joinNl
+              ([
+                  "mdk-unit-12",
+                  store.storeCompiler,
+                  run.runKeyConfig.kcUnit,
+                  mid,
+                  source,
+                ]
+                ++ identityRows run.runIdentity run.runFiles mid decls
+                ++ seen)))
+      _ => None
+  _ => None
+
+-- The key of a unit whose weak key is [weak] and whose lowering asked for
+-- [reads]: each read with its [answer].
+export
+strongKey : String -> List String -> (String -> String) -> String
+strongKey weak reads answer =
+  sha256Hex (joinNl (weak :: map (name => "\{name}=\{answer name}") reads))
+
+-- The answer the unit [mid] gets to the read [name]: the digest of what the
+-- units it sees tell under that name, and `-` when none of them tells
+-- anything.  A unit reads names of its own, which no unit answers, and the run
+-- knows what units it does not see tell.  Several units may answer a shared
+-- read (`isShared`), and the answer names each with its digest.
+export
+answerTo : UnitRun -> UnitState -> String -> String -> String
+answerTo run state mid =
+  let seen = optionOr omEmpty (omLookup mid run.runClosures)
+  name =>
+    if isShared name then match omLookup name state.stShared
+      Some owners =>
+        let found =
+          filter
+            ((owner, _) => owner /= mid && omHasKey owner seen)
+            (BM.entries owners)
+        if isEmpty found then
+          "-"
+        else
+          join "," (map ((owner, digest) => "\{owner}=\{digest}") found)
+      None => "-"
+    else match omLookup name state.stBodies
+      Some (owner, digest) if owner /= mid && omHasKey owner seen => digest
+      _ => "-"
+
+-- Whether [state] holds what every unit [mid] sees tells by name: a key made
+-- without one of them would say that what it tells is told by none.
+export
+knowsBodies : UnitRun -> UnitState -> String -> Bool
+knowsBodies run state mid =
+  all
+    (other => other == mid || omHasKey other state.stBodyUnits)
+    (omKeys (optionOr omEmpty (omLookup mid run.runClosures)))
+
+-- The key of the unit [mid] whose weak key is [weak], when the store holds a
+-- lowering under it whose every read has the answer it had: the first such
+-- among the keys the unit was last stored under.
+export
+heldKey : UnitRun -> UnitState -> String -> Option String -> <IO> Option String
+heldKey run state mid weak = match (
+  run.runStore,
+  weak,
+  knowsBodies run state mid,
+)
+  (Some store, Some w, True) => match readFile (candidatesPath store w)
+    Ok text => find (isHeld store w (answerTo run state mid)) (fileLines text)
+    Err _ => None
+  _ => None
+
+-- Whether the store holds under [candidate] a lowering of the unit whose weak
+-- key is [weak], each of whose reads has the answer [answer] gives it.
+isHeld : UnitStore -> String -> (String -> String) -> String -> <IO> Bool
+isHeld store weak answer candidate =
+  match readSealed (readsPath store candidate)
+    Some reads => strongKey weak (fileLines reads) answer == candidate
+    None => False
+
+-- The key `heldKey` finds for the unit [mid], or else the one the process of
+-- this run that claimed it left beside its claim (`attempt`).  The keys under a
+-- weak key are one file, which a build of another tree writes too; a key lost
+-- from it must not leave the processes that wait on the claim with nothing to
+-- find.
+export
+claimedKey : UnitRun ->
+  String ->
+  UnitState ->
+  String ->
+  Option String ->
+  <IO> Option String
+claimedKey run claims state mid weak = match heldKey run state mid weak
+  Some key => Some key
+  None => match (run.runStore, weak, knowsBodies run state mid)
+    (Some store, Some w, True) => match readFile (claimKeyPath claims w)
+      Ok key if isHeld store w (answerTo run state mid) key => Some key
+      _ => None
+    _ => None
+
+export
+claimKeyPath : String -> String -> String
+claimKeyPath claims weak = "\{claims}/\{weak}.key"
+
+-- The IR file of the unit keyed [key] and what it tells the units that see
+-- it, when the store holds all of the unit undamaged but for its IR.
+export
+storedUnit : UnitRun -> Option String -> <IO> Option (String, Handed)
+storedUnit run key = match (run.runStore, key)
+  (Some store, Some k) =>
+    let (ll, rows, facts, iface) = storedFiles store k
+    if fileExists ll
+      && fileExists (irDigestPath store k)
+      && fileExists (keptPath store k)
+      && isSome (readSealed rows)
+      && isSome (readSealed facts) then
+      map (text => (ll, handedOf text)) (readSealed iface)
+    else
+      None
+  _ => None
+
+-- What the stored unit keyed [key] hands on.
+readStored : UnitStore -> String -> <IO> Result String UnitOut
+readStored store key =
+  let (_, rowsPath, factsPath, _) = storedFiles store key
+  match (readSealed rowsPath, readSealed factsPath)
+    (Some rowsText, Some factsText) => match (
+      decodeUnitRows rowsText,
+      decodeUnitFacts factsText,
+    )
+      (Ok rows, Ok facts) => Ok UnitOut {
+        outRows = freshened rows,
+        outFacts = facts,
+      }
+      (Err why, _) => Err "\{rowsPath}: \{why}"
+      (_, Err why) => Err "\{factsPath}: \{why}"
+    _ => Err "\{rowsPath}: unreadable"
+
+-- [state] with the stored unit [mid] under [key] telling [handed].
+export
+withStored : String -> String -> Handed -> UnitState -> UnitState
+withStored mid key handed state = withHanded mid handed { state |
+  stStored = omInsert mid key state.stStored,
+}
+
+withHanded : String -> Handed -> UnitState -> UnitState
+withHanded mid handed state = { state |
+  stIfaces = omInsert mid handed.handedDigest state.stIfaces,
+  stBodies =
+    fold
+      (acc (name, digest) =>
+        if isShared name then acc else omInsert name (mid, digest) acc)
+      state.stBodies
+      handed.handedBodies,
+  stShared =
+    fold
+      (acc (name, digest) =>
+        if isShared name then
+          omInsert
+            name
+            (omInsert mid digest (optionOr omEmpty (omLookup name acc)))
+            acc
+        else
+          acc)
+      state.stShared
+      handed.handedBodies,
+  stBodyUnits = omInsert mid () state.stBodyUnits,
+}
+
+-- [state] with what each of the stored units [mids] tells by name, where it
+-- has not read that yet.  A unit whose file does not read stays unknown, and no key is
+-- made over it (`knowsBodies`).
+export
+withBodiesOf : UnitRun -> List String -> UnitState -> <IO> UnitState
+withBodiesOf _ [] state = state
+withBodiesOf run (mid :: rest) state = match (
+  run.runStore,
+  omLookup mid state.stStored,
+)
+  (Some store, Some key) if not (omHasKey mid state.stBodyUnits) =>
+    let (_, _, _, iface) = storedFiles store key
+    match readSealed iface
+      Some text =>
+        let known = withHanded mid (handedOf text) state
+        -- the record gave this unit's interface digest
+        withBodiesOf run rest { known | stIfaces = state.stIfaces }
+      None => withBodiesOf run rest state
+  _ => withBodiesOf run rest state
+
+-- [state] with what each of the units [mids] hands on, read from the store
+-- where the run has not lowered or read it yet.
+readBack : UnitRun -> List String -> UnitState -> <IO> Result String UnitState
+readBack _ [] state = Ok state
+readBack run (mid :: rest) state = match (
+  run.runStore,
+  omLookup mid state.stStored,
+)
+  (Some store, Some key) if not
+    (omHasKey mid state.stOuts) => match readStored store key
+    Err why => Err why
+    Ok out => readBack run rest (withOut mid out state)
+  _ => readBack run rest state
+
+-- [state] with what the unit [mid] is lowered against of the units of
+-- [visible]: what each hands on (`readBack`), and what each module of
+-- `UnitRun.runPrivy` keeps.
+export
+readFor : UnitRun ->
+  String ->
+  List (String, List Decl) ->
+  UnitState ->
+  <IO> Result String UnitState
+readFor run mid visible state = do
+  ready <- readBack run (filter (/= mid) (map fst visible)) state
+  readKept run (optionOr [] (omLookup mid run.runPrivy)) ready
+
+readKept : UnitRun -> List String -> UnitState -> <IO> Result String UnitState
+readKept _ [] state = Ok state
+readKept run (subject :: rest) state =
+  if omHasKey subject state.stKept then
+    readKept run rest state
+  else match (run.runStore, omLookup subject state.stStored)
+    (Some store, Some key) => match readSealed (keptPath store key)
+      None => Err "\{keptPath store key}: unreadable"
+      Some text => match keptOf text
+        Err why => Err "\{keptPath store key}: \{why}"
+        Ok kept => readKept run rest { state |
+          stKept = omInsert subject kept state.stKept,
+        }
+    _ => Err "nothing holds what the unit of \{subject} keeps"

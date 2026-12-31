@@ -687,12 +687,14 @@ inlang-frontend-name-scope-test:
 inlang-frontend-name-scope-alloc-test:
 	./medaka test compiler/frontend/name_scope_alloc_test.mdk
 
-## compiler/driver/loader_test.mdk, cli_diagnostics_test.mdk, errors_beside_test.mdk and
+## compiler/driver/loader_test.mdk, the tests of the modules it is built from,
+## cli_diagnostics_test.mdk, errors_beside_test.mdk and
 ## parse_failures_test.mdk are `*_test.mdk` siblings, outside every entry's import
 ## closure ([W-MODULE-BLIND]): they pin the test-sibling relation, what the verbs report
 ## about a program of several modules, which parse errors a source has, and which other
 ## errors stand beside them.
 inlang-driver-loader-test:
+	./medaka test compiler/driver/import_edges_test.mdk compiler/driver/import_faults_test.mdk compiler/driver/import_fault_text_test.mdk compiler/driver/load_records_test.mdk compiler/driver/module_mint_test.mdk compiler/driver/package_faults_test.mdk compiler/driver/test_siblings_test.mdk
 	./medaka test compiler/driver/loader_test.mdk compiler/driver/cli_diagnostics_test.mdk compiler/driver/parse_failures_test.mdk compiler/driver/errors_beside_test.mdk
 
 ## compiler/driver/package_graph_test.mdk is a `*_test.mdk` sibling, outside

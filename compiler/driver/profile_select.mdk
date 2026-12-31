@@ -7,13 +7,11 @@ import support.path.{hostTextAt, canonicalOrSelf}
 import support.manifest.{readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.manifest_keys.{KeyFault(..), targetOf}
-import driver.loader.{
-  DerivedProject(..),
-  LoadError(..),
-  PackageNotes(..),
-  findProjectRoot,
-  projectRootFrom,
+import driver.search_roots.{
+  DerivedProject(..), findProjectRoot, projectRootFrom
 }
+import driver.load_error.{LoadError(..)}
+import driver.package_fault_text.{PackageNotes(..)}
 import driver.package_graph.{PackageError(..), entryDirOf, manifestPath}
 
 -- The `medaka.toml` of the project holding `entry`, whose package is found from

@@ -29,9 +29,8 @@ import support.ordmap.{
 }
 import support.util.{joinNl, joinWith}
 import support.stage_count.{stageBump}
-import driver.loader.{
-  LoadedDecls(..), ModuleParser, loadedSourceDigest, loadedSourceOf
-}
+import driver.load_records.{LoadedDecls(..), loadedSourceDigest, loadedSourceOf}
+import driver.loader.{ModuleParser}
 import frontend.visibility.{useModuleIds}
 import driver.prelude_write.{elaborateCore}
 import support.replace_file.{writeAllAtomically}

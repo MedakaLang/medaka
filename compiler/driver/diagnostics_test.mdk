@@ -56,10 +56,12 @@ import frontend.decl_heads.{declHeads}
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..), Decl, injectIntoLast, SiblingPair(..)}
+import driver.load_records.{LoadedDecls(..)}
 import driver.loader.{
-  LoadedDecls(..), JudgedLoad(..), LoadError, heldSourceOverride,
-  loadProgramFilesLocatedCachedSourcesJudgedE
+  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
 }
+import driver.load_error.{LoadError}
+import driver.entry_file.{heldSourceOverride}
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
 import types.module_interface.{currentModuleInterfaces}

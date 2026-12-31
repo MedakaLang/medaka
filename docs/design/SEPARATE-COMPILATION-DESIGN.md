@@ -89,7 +89,7 @@ Two things had to be true for that to hold in practice, and neither was at first
 - **No binder id of the module's own.** `observedDecls` writes each location and each
   of the module's own binder ids as one atom. The prelude's ids name no module, so the
   interface digest is taken over declarations whose every id is one constant
-  (`toldDecls` in `compiler/tools/emit_units.mdk`).
+  (`toldDecls` in `compiler/tools/unit_told.mdk`).
 
 The link has the same property only while a unit's object reads no other unit's. lld
 keys the object it caches for a module on the whole of every module it took a definition
@@ -493,7 +493,7 @@ end: to compute the keys the emitter parsed, resolved and checked every module, 
 edits: a change to bodies in a module or two, and a new function or a changed signature
 that no other module names yet.
 
-A finished emission leaves a record in the unit store (`tools.emit_units`, "the program
+A finished emission leaves a record in the unit store (`tools.program_record`, "the program
 record"): for every unit its source digest, its key, its interface digest, a digest of
 its imports, a digest of the modules it sees, a digest of the ids the program gives its
 types and file, and a digest of
@@ -698,7 +698,7 @@ more, because an emission whose units are all held still runs the front end over
 module (`archive/perf/2026-12-26-test-probe-builder-default.o7njSb/REPORT.md`).
 
 A probe's scratch program has no record of its own, so its emission is forecast from the
-record the build handed the tree (`emit_units.handedRecord`): most of its modules are
+record the build handed the tree (`program_record.handedRecord`): most of its modules are
 modules of the program the build emitted, and the record says which of their units the
 store holds. Those modules are read as their heads
 (`docs/design/IMPORT-COST-DESIGN.md` §10.1). A test run prints nothing of its probe's
@@ -729,7 +729,7 @@ edits the code generator or the runtime, or in CI.
   `--no-confine` is given, and an oracle is built without that flag in CI. The profile
   is in the entry's unit alone, and the store keeps no entry, so the request is no part
   of a unit's key: it is in the key of the program's record, which holds the entry's IR
-  (`emit_units.KeyConfig`). A program built to hold itself therefore reads the units
+  (`unit_run.KeyConfig`). A program built to hold itself therefore reads the units
   the tree's build left, and an oracle is the same program by either path.
 - **Who checks the oracle's source.** The builder's front end, as it checks the
   compiler's own source in a one-stage build. The tree's own verdict on that source is

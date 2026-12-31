@@ -25,11 +25,12 @@ import frontend.resolve.{
   resolveLastAgain, resolvedCore, resolvedErrorsByModule, resolvedModules
 }
 import frontend.resolve_trust.{ownClasses}
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
 import driver.loader.{
-  LoadedDecls(..), JudgedLoad(..), entryFileOf,
-  loadProgramFilesLocatedCachedSourcesJudgedE, stdlibOwnership, fileOwnership,
-  idAndDecls, idAndPath
+  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
 }
+import driver.entry_file.{entryFileOf}
+import driver.module_trust.{stdlibOwnership, fileOwnership}
 import driver.interface_files.{
   loadPreludeInterface, loadPreludeElab, treesLoaded, seedStdlibTreeFiles,
   shippedModuleParser, withHeldPrelude, FileVerdict, SideFile(..),

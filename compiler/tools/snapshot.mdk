@@ -165,7 +165,8 @@ import support.util.{
   filterList,
 }
 import driver.profile_select.{carryManifestProfile}
-import driver.loader.{isPreludeFile, loadErrorMessage}
+import driver.module_trust.{isPreludeFile}
+import driver.load_error.{loadErrorMessage}
 import regex.{Regex, compileOrPanic, isFullMatch}
 import string.{
   split,

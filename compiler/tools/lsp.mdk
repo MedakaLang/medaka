@@ -1,8 +1,6 @@
 import support.diag_codes.{DiagCode(..), codeText}
 import tools.request_id.{requestIdIn}
-import tools.syntax_queries.{
-  symbolsFromRecovered, innerDecl, jPosition, jRange
-}
+import tools.syntax_queries.{symbolsFromRecovered, innerDecl, jPosition, jRange}
 import tools.snapshot_syntax.{
   PreparedSyntax, parseSnapshotSyntax, prepareSnapshotSyntaxWithCheckedDecls,
   defaultParseOptions, snapshotSyntaxSource
@@ -68,13 +66,20 @@ import driver.diagnostics.{
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.pass_cache.{clearProjectPassEntries}
 import driver.check_json.{judgeQuery}
-import driver.loader.{
-  LoadError(..), isPreludeFile, stdlibHolds, entryFileFrom, parseCachedLocated,
-  retainParsed, clearLoadedSourceRecords, GraphJudged, judgeGraphFrom,
-  overrideNotesOf, targetSearchRootsOf, loadErrorMessage, EntryTrust(..),
-  entryTrustFrom, DerivedProject(..), deriveProject, projectDirOf,
-  projectRootFrom, textEntry, namesPrelude
+import driver.load_error.{LoadError(..), loadErrorMessage}
+import driver.module_trust.{
+  isPreludeFile, stdlibHolds, EntryTrust(..), entryTrustFrom
 }
+import driver.entry_file.{entryFileFrom, textEntry}
+import driver.parse_memo.{parseCachedLocated, retainParsed}
+import driver.load_records.{clearLoadedSourceRecords}
+import driver.load_graph.{GraphJudged, judgeGraphFrom}
+import driver.override_notes.{overrideNotesOf}
+import driver.search_roots.{
+  targetSearchRootsOf, DerivedProject(..), deriveProject, projectDirOf,
+  projectRootFrom
+}
+import driver.import_edges.{namesPrelude}
 import driver.package_graph.{
   PackageError, faultSites, faultManifests, rootDependent, graphPackages,
   rootPackageDir

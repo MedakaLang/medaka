@@ -6,7 +6,8 @@ import support.util.{envOr, splitOnChar}
 import string.{chars, splitOnce, startsWith}
 import support.ordmap.{omKeys, omLookup}
 import driver.interface_files.{preludeCompilerEnv}
-import driver.loader.{findProjectRoot, manifestSiteRoot}
+import driver.search_roots.{findProjectRoot}
+import driver.project_manifest.{manifestSiteRoot}
 import driver.package_graph.{entryDirOf}
 import support.path.{joinPath, canonicalOrSelf}
 import types.target_profile.{targetProfileEnv}

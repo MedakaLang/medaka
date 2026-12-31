@@ -1,0 +1,84 @@
+-- The words of an import that reaches another package's file or names a package.
+
+import test.{expectEach, expectEqual}
+import list.{take}
+import driver.load_error.{loadErrorMessage, LoadError(..)}
+import driver.import_fault_text.{modulesText, OtherRemedy(..), noImportNotes}
+import driver.package_graph.{ImportTarget(..)}
+import support.util.{joinWith}
+
+-- ── the modules of a package, as an error lists them ─────────────────────────
+
+test "a package's modules are listed in full up to twenty" =
+  expectEqual "Its modules: `a`, `b`." (modulesText ["a", "b"])
+
+test "a package without modules says so" =
+  expectEqual "It has no modules." (modulesText [])
+
+test "more than twenty modules are cut and counted" =
+  let names = map (n => "m\{intToString n}") [1..=23]
+  let shown = joinWith ", " (map (n => "`\{n}`") (take 20 names))
+  expectEqual "Its modules: \{shown} and 3 more." (modulesText names)
+
+-- ── the step a fault of a file of another package names ─────────────────────
+
+-- The message of an import of `inner.y` from the package `app` that reaches a
+-- file of the package `inner`, whose step is [remedy] and whose name is no key
+-- for [rename] to say so.
+otherPackageText : OtherRemedy -> Option String -> String
+otherPackageText remedy rename =
+  let notes = { noImportNotes |
+    inImporter = Some "app",
+    inOwner = Some "inner",
+    inManifest = Some "./medaka.toml",
+    inPath = Some "../c/pkg/j5/abc/inner",
+    inRemedy = remedy,
+    inRename = rename,
+  }
+  let target = OtherPackage "/c/pkg/j5/abc/inner/y.mdk" "/c/pkg/j5/abc/inner"
+  loadErrorMessage (LoadImport "j5.inner.y" "app/viaj5.mdk" target None notes)
+
+test "a package inside a fetched copy that no manifest names is not offered as a path" =
+  expectEqual
+    "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `inner` is inside a fetched copy of a package; a path into the cache is not a line to commit. Depend on `inner` from its own source."
+    (otherPackageText (FetchedBoundary None) None)
+
+test "a package whose name is a key is added under that key, and any other is renamed" = expectEach
+  [
+    (
+      "a key",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. Add `inner = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml."
+        (otherPackageText AddLine None),
+    ),
+    (
+      "no key",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `inner` cannot be the key of that line: a dependency name is one import segment. Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml, then declare it under its new name."
+        (otherPackageText
+          RenamePackage
+          (Some
+            "`inner` cannot be the key of that line: a dependency name is one import segment. Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml, then declare it under its new name.")),
+    ),
+  ]
+
+-- A line the root manifest replaces says the same as no declaration: the
+-- package's own name as the key when a manifest takes it, else a rename.
+test "a replaced line offers the package's own name as the key, or a rename" = expectEach
+  [
+    (
+      "a key",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `app` declares it as `k`, but `root` overrides `k` to `../other`. Add `inner = \"../c/pkg/j5/abc/inner\"` under `[dependencies]` in ./medaka.toml, then write `import inner.y`."
+        (otherPackageText (Overridden "k" "root" "../other") None),
+    ),
+    (
+      "a rename",
+      expectEqual
+        "import `j5.inner.y` in app/viaj5.mdk: /c/pkg/j5/abc/inner/y.mdk belongs to package `inner` (/c/pkg/j5/abc/inner), not to `app`. `app` declares it as `k`, but `root` overrides `k` to `../other`. Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml."
+        (otherPackageText
+          (Overridden "k" "root" "../other")
+          (Some
+            "Rename the package `inner` in /c/pkg/j5/abc/inner/medaka.toml.")),
+    ),
+  ]

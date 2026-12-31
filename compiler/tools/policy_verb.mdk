@@ -29,10 +29,12 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{parseTargetResult, targetExamples}
 import tools.test_manifest.{testsRefusal, testsSource}
-import driver.loader.{
-  LoadedDecls(..), loadProgramFilesLocatedE, heldSourceOverride, readKeptTarget,
-  targetSearchRoots, idAndDecls, idAndPath, heldTrust, stdlibOwnership
-}
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.entry_file.{heldSourceOverride}
+import driver.source_read.{readKeptTarget}
+import driver.search_roots.{targetSearchRoots}
+import driver.module_trust.{heldTrust, stdlibOwnership}
 import driver.front_gate.{loadFailureText}
 import driver.diagnostics.{
   frontEnd, FrontProgram(..), FrontInput(..), FrontPolicy(..), siblingPairsOf

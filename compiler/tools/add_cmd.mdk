@@ -22,9 +22,9 @@
    Every networked `git` is `tools/fetch_cmd.mdk`'s; nothing a package contains
    runs. -}
 
-import driver.loader.{
-  LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
-}
+import driver.load_error.{LoadError(..), loadErrorMessage}
+import driver.load_graph.{packageFaultsOf}
+import driver.search_roots.{targetSearchRoots}
 import driver.package_graph.{
   DepChange(..),
   DepEdit(..),

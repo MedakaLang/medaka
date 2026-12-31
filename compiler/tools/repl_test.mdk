@@ -11,7 +11,7 @@ import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve_trust.{TrustClass(..)}
 import frontend.resolve.{openWalk, resolveFile, resolvedErrors}
 import frontend.resolve_error_text.{ppResError}
-import driver.loader.{EntryTrust(..)}
+import driver.module_trust.{EntryTrust(..)}
 import types.typecheck.{checkOneScheme, defaultDriveInputs}
 import types.publish.{PubScheme(..), ppPubScheme}
 import tools.repl.{

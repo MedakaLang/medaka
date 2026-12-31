@@ -45,11 +45,17 @@ import driver.diagnostics.{desugaredModPairs, loadErrorText}
 import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
 import driver.stage_diags.{resDiagText}
 import driver.diag_text.{tcDiagText}
-import driver.loader.{
-  EntryTrust(..), LoadedDecls(..), idAndDecls, entryTrust, loadErrorMessage,
-  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE, packageFaultsOf,
-  projectTrust, stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
+import driver.module_trust.{
+  EntryTrust(..), entryTrust, projectTrust, stdlibOwnership
 }
+import driver.load_records.{LoadedDecls(..), idAndDecls}
+import driver.load_error.{loadErrorMessage}
+import driver.loader.{
+  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
+}
+import driver.load_graph.{packageFaultsOf}
+import driver.entry_file.{stdinEntry}
+import driver.search_roots.{targetEntryRoots, targetSearchRoots}
 import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}

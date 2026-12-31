@@ -6,7 +6,7 @@ import tools.vm_run.{
 import tools.vm_report.{VmReportSpec(..)}
 import eval.eval.{evalModulesOutputRunFacts}
 import eval.abort.{currentEvalFile, runJsonMode, pendingRunDiags}
-import driver.loader.{clearLoadedSourceRecords}
+import driver.load_records.{clearLoadedSourceRecords}
 import types.module_interface.{retainModuleInterfaces}
 import driver.main_autoprint.{executedFromReport, heldEntryMain}
 import types.effect_domain.{Param}

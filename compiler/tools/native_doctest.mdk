@@ -34,7 +34,8 @@ import driver.build_request.{
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
-import driver.loader.{isPreludeFile, targetEntryRoots}
+import driver.module_trust.{isPreludeFile}
+import driver.search_roots.{targetEntryRoots}
 import support.util.{joinNl, splitNl}
 import tools.probe_backend.{
   ProbeBackend,

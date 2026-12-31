@@ -1,0 +1,94 @@
+-- The test-sibling relation: which module a `*_test.mdk` file tests, and the pairs of
+-- a loaded graph.
+
+import support.path.{dirOf, canonicalOrSelf}
+import frontend.ast.{SiblingPair(..)}
+import driver.package_graph.{entryDirOfRoots}
+import string as Str
+import support.util.{
+  anyList,
+  endsWith,
+  testFileSuffix,
+}
+
+import driver.load_records.{LoadedDecls(..), idAndPath}
+import driver.module_mint.{canonicalPathId}
+import driver.project_manifest.{readDeps}
+import driver.search_roots.{findProjectRootOrSelf}
+
+-- The test-sibling relation: `path` is the sibling of the file `<dir>/<m>.mdk` exactly
+-- when it is `<dir>/<m>_test.mdk`, `m` does not itself end in `_test` (one level only),
+-- the subject exists, and both lie in one directory after `canonicalizePath` (so in
+-- one project).  Answers the subject's key (`canonicalPathId`).  The relation is
+-- physical, never a module-id comparison: stdlib ids are bare names, so a user root's
+-- `net_test.mdk` is not the sibling of stdlib `net`.
+export
+siblingSubjectId : List (String, String) ->
+  List String ->
+  String ->
+  <IO> Option String
+siblingSubjectId deps roots path =
+  let cPath = canonicalOrSelf path
+  let cDir = dirOf cPath
+  flatMap
+    (subject =>
+      let subjectPath = stringConcat [cDir, "/", subject]
+      if not (fileExists subjectPath) then
+        None
+      else
+        let cSubject = canonicalOrSelf subjectPath
+        if dirOf cSubject == cDir then
+          Some (canonicalPathId deps roots cSubject)
+        else
+          None)
+    (siblingSubjectName (Str.drop (stringLength cDir + 1) cPath))
+
+-- The graph's test sibling pairs: every module, wherever it
+-- sits in the graph, whose file is the test sibling of a module the graph loaded
+-- (`siblingSubjectId`, with the dependency roots the loader read for it).  They are
+-- read here, apart from the drivers that check a graph, so that a tool which only
+-- reads a graph's names (`tools/refindex.mdk`) imports no checker.
+export
+siblingPairsOf : List String -> List LoadedDecls -> <IO> List SiblingPair
+siblingPairsOf roots mods = siblingPairsAmong roots (map idAndPath mods)
+
+-- `siblingPairsOf` for the modules [files] names, each with its path.
+export
+siblingPairsAmong : List String ->
+  List (String, String) ->
+  <IO> List SiblingPair
+siblingPairsAmong roots files =
+  flatMap ((mid, path) => siblingPairFor roots files mid path) files
+
+-- Module [mid]'s pair when the file at [path] is a test sibling whose subject is
+-- among [files].  Only a `_test.mdk` file reads its project's dependency roots.
+export
+siblingPairFor : List String ->
+  List (String, String) ->
+  String ->
+  String ->
+  <IO> List SiblingPair
+siblingPairFor roots files mid path =
+  if endsWith "_test.mdk" (canonicalOrSelf path) then
+    let home = entryDirOfRoots roots path
+    let deps = readDeps (findProjectRootOrSelf home)
+    match siblingSubjectId deps roots path
+      Some subject =>
+        if anyList ((other, _) => other == subject) files then
+          [SiblingPair { spSibling = mid, spSubject = subject }]
+        else
+          []
+      None => []
+  else
+    []
+
+-- `foo_test.mdk` → `foo.mdk`; a name without the `_test.mdk` suffix, or whose
+-- subject would itself be a test file, has no subject.
+siblingSubjectName : String -> Option String
+siblingSubjectName file =
+  Str.stripSuffix testFileSuffix file
+    |> flatMap (stem =>
+      if endsWith "_test" stem || stringLength stem == 0 then
+        None
+      else
+        Some "\{stem}.mdk")

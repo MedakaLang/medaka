@@ -101,16 +101,10 @@ import frontend.resolve.{
 import frontend.resolve_trust.{TrustClass(..)}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.visibility.{corePrivateNames}
-import driver.loader.{
-  LoadError(..),
-  LoadedDecls(..),
-  idAndDecls,
-  idAndPath,
-  stdlibOwnership,
-  loadProgramFilesLocatedCachedE,
-  loadErrorSite,
-  loadErrorMessage,
-}
+import driver.load_error.{LoadError(..), loadErrorSite, loadErrorMessage}
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
+import driver.module_trust.{stdlibOwnership}
+import driver.loader.{loadProgramFilesLocatedCachedE}
 import driver.diagnostics.{
   FileDiags(..), hasDiags, analyzeProjectResolved, ProjectAnalysis(..),
   ProjectLoad(..), ProjectQuery(..), QueryTrust(..), freshLoad, fileFront,

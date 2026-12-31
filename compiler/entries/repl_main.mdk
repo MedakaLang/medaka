@@ -11,7 +11,7 @@
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve_trust.{TrustClass(..)}
-import driver.loader.{EntryTrust(..)}
+import driver.module_trust.{EntryTrust(..)}
 import support.path.{dirOf}
 import tools.repl.{initSession, replLoop}
 
