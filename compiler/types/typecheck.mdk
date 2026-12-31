@@ -7,9 +7,9 @@
 -- Everything else the typechecker does is a `tc_*` module's: the per-module check is
 -- `types/tc_module.mdk`'s, interfaces, impls and coherence are `types/tc_global.mdk`'s, the
 -- dict-passing elaboration the backends consume is `types/tc_elab.mdk`'s, the expression
--- recursion and exhaustiveness are `types/tc_infer.mdk`'s and `types/tc_infer_records.mdk`'s,
+-- recursion is `types/tc_infer.mdk`'s, exhaustiveness is `types/tc_match_checks.mdk`'s,
 -- and the solver lives in the `tc_solve*` modules. `checkMatchExhaustive`
--- (`compiler/frontend/exhaust.mdk`) is called once per `EMatch` from `tc_infer`
+-- (`compiler/frontend/exhaust.mdk`) is called once per `EMatch` from `tc_match_checks`
 -- ([P-EXHAUST-IN-TYPECHECK]). Architecture doc: `compiler/types/ARCHITECTURE.md`.
 --
 -- Spec: TYPECHECK-CONTRACTS section 4, section 5; DICT section 7.1, section 8.
@@ -42,9 +42,91 @@
 -- is no second stamper order; `checkOne*` and `elaborateOneFacts`
 -- supply the one-module entry surface.
 
+import types.tc_mark_sets.{PreludeAnswer, MarkSets(..), PreludeMarkFacts(..)}
 import types.tc_scheme.{
   instantiateTracked, recordSchemeCallObligations, lookupSchemeObls
 }
+import types.tc_solve.{
+  goalsMark, publicationFacts, returnPosMethodNames, routesOfMonosTopV
+}
+import types.tc_diag_text.{
+  prependConflict, prependIncomparable, dropAmbiguity, stickyDiagsInPushOrder
+}
+import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
+import types.tc_solve_check.{checkCallObligationsU}
+import types.tc_unify.{unify}
+import types.tc_goals.{
+  SiteKind(..), Provenance(..), GoalPayload(..), Predicate(..)
+}
+import types.tc_types.{
+  siteFor, GraphCtx(..), GraphRun(..), ModuleCtx(..), DrainFinding(..)
+}
+import types.tc_class_env.{ceLookupAt, ceRowMethodNames, ceRowRequired}
+import types.tc_grants.{grantOrder}
+import types.tc_global.{graphCoherenceConflict}
+import types.tc_recording.{openScope, recordObl, closeScope}
+import types.tc_solve_entail.{directSuperGoals}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), DeclEnvs(..), ImplRow(..), ImplEnv(..), ClassEnv(..),
+  InvocationView(..)
+}
+import types.tc_groups.{allEVars}
+import types.tc_method_env.{ifaceNamedMethodRows, importerMethodRows}
+import types.tc_boundary_goals.{NumBoundaryDisposition(..), DeclaringBinder(..)}
+import types.tc_decls_types.{populateEffectDomainsGraph}
+import types.tc_mark.{
+  constrainedSigNames, markDictNames, markSetsOf, scopeAnswersOf
+}
+import types.tc_state.{
+  builtinCtors, callUOblsWindow, checkRunResidue, currentScopeStore,
+  emptyDataEnv, freshGraphRun, graphLineageRun, initialGraphCtx,
+  initialModuleCtx, interners, internersOf, mctxAt, tcConfigOf, mintGraphCtx,
+  noteHighWater, noteInterners, raiseToHighWater, wMark, emptyDeclEnvAcc
+}
+import types.tc_elab.{dictPassModulesIfEnabled, drivenEvidence}
+import types.tc_mono.{
+  anyMember, dedupI, headTyconMono, instantiateFields, invocationHeadKey,
+  monoUnboundIds, substMono, tconBuiltin
+}
+import types.tc_scope.{
+  importFormRows, memberAliasSpellings, qualifiedAliasSpellings,
+  renameAliasedMethods, seedExplicitOverWild, seedFromBindings
+}
+import types.tc_impl_env.{
+  ieRowInst, ieRowMethodNames, ieRowOrd, ieRowsAll, ieRowTriple, instRefMid,
+  instRefSeq
+}
+import types.tc_module.{
+  publishCore, publishOwn, publishedCore, claimModuleSymbols, checkBodyImpl,
+  checkGraphFinish, checkModuleFull, checkModuleFullDiags, externSchemesGo,
+  captureEntryTables, settleClosedBody
+}
+import types.tc_occurrence.{
+  argDispatchIndices, argDispatchIndicesById, methodConstraintNames
+}
+import types.tc_drive.{
+  CheckedModule(..), Driven(..), ServeStep(..), Accumulate(..), ModulePlace(..),
+  FoldPlan(..), DriveInputs(..), DriveArgs(..), DriveOutputs(..),
+  withPublishedManifests, manifestDriverFor, drivePrelude, PreludePreamble(..),
+  GraphOut(..), ModuleServe(..), GraphDrive(..), GraphPreamble(..),
+  ElabResult(..), elabFactsOf
+}
+import types.tc_env.{
+  aliasOwnAt, aliasUniverseAt, funDefs, ifaceTabKey, namesToSet, ordOfIndex,
+  publicDataDecls
+}
+import types.tc_decls.{
+  buildDeclEnvs, dataEnvFromDeclsGo, declEnvAccOf, declEnvModulesFrom,
+  importerDefiners, noExportsSeen, privateModuleExports, publicModuleExports,
+  siblingDepEnv, stampGraphDecls, tagModuleExports, withDeclParamKinds,
+  declEnvModule
+}
+import types.tc_bindings.{ModuleBindings(..), ExportBinding(..), ModuleSeed}
+import types.tc_vars.{ambiguousImportTyvarId, enterLevel, freshVar}
+import types.tc_stamp.{
+  captureTypeErrors, drainStampQueue, prependInterfaces, verdictFinding
+}
+import types.tc_deferred.{exitLevel}
 import types.invocation_basis.{
   invocationViewOf,
   seatInvocationView,
@@ -104,48 +186,6 @@ import types.effect_rows.{
 }
 import types.effect_solver as EffectSolver
 import types.effect_invocation.{InvocationOps(..)}
-import types.tc_types.{
-  SiteKind(..),
-  ServeStep(..),
-  Provenance(..),
-  NumBoundaryDisposition(..),
-  GoalPayload(..),
-  DeclaringBinder(..),
-  Accumulate(..),
-  ModulePlace(..),
-  FoldPlan(..),
-  siteFor,
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  ImplRow(..),
-  ImplEnv(..),
-  ClassEnv(..),
-  GraphCtx(..),
-  DriveInputs(..),
-  DriveArgs(..),
-  DriveOutputs(..),
-  withPublishedManifests,
-  manifestDriverFor,
-  drivePrelude,
-  PreludeAnswer,
-  Predicate(..),
-  GraphRun(..),
-  ModuleCtx(..),
-  InvocationView(..),
-  ModuleBindings(..),
-  ExportBinding(..),
-  ModuleSeed,
-  PreludePreamble(..),
-  GraphOut(..),
-  ModuleServe(..),
-  GraphDrive(..),
-  GraphPreamble(..),
-  ElabResult(..),
-  elabFactsOf,
-  DrainFinding(..),
-  MarkSets(..),
-  PreludeMarkFacts(..),
-}
 import map as IdMap
 
 import types.evidence.{ScopeId(..)}
@@ -157,7 +197,7 @@ export import types.publish.{
   TcDiag(..),
   tcCode,
   tcMsg,
-  ModDiags,
+  ModDiags(..),
   pubSchemes,
 }
 import types.publish.{
@@ -257,6 +297,7 @@ import types.disposition.{
   DispositionTable,
   InstanceShape(..),
   buildDispositionTableWithShapes,
+  DispositionRow(..),
   validateDispositionTable,
 }
 import types.target_profile.{
@@ -285,140 +326,6 @@ import types.prelude_elab.{
   heldPreludeEvCounter,
   preludeElabFor,
   withShippedRows,
-}
-import types.tc_mono.{
-  anyMember,
-  dedupI,
-  headTyconMono,
-  instantiateFields,
-  invocationHeadKey,
-  monoUnboundIds,
-  substMono,
-  tconBuiltin,
-}
-import types.tc_state.{
-  builtinCtors,
-  callUOblsWindow,
-  checkRunResidue,
-  currentScopeStore,
-  emptyDataEnv,
-  freshGraphRun,
-  graphLineageRun,
-  initialGraphCtx,
-  initialModuleCtx,
-  interners,
-  internersOf,
-  mctxAt,
-  tcConfigOf,
-  mintGraphCtx,
-  noteHighWater,
-  noteInterners,
-  raiseToHighWater,
-  wMark,
-}
-import types.tc_env.{
-  aliasOwnAt,
-  aliasUniverseAt,
-  ceLookupAt,
-  ceRowMethodNames,
-  ceRowRequired,
-  declEnvModule,
-  emptyDeclEnvAcc,
-  funDefs,
-  ieRowInst,
-  ieRowMethodNames,
-  ieRowOrd,
-  ieRowsAll,
-  ieRowTriple,
-  ifaceNamedMethodRows,
-  ifaceTabKey,
-  instRefMid,
-  instRefSeq,
-  importerMethodRows,
-  namesToSet,
-  ordOfIndex,
-  publicDataDecls,
-}
-import types.tc_diag_text.{
-  prependConflict,
-  prependIncomparable,
-  dropAmbiguity,
-  stickyDiagsInPushOrder,
-}
-import types.tc_scope.{
-  importFormRows,
-  memberAliasSpellings,
-  qualifiedAliasSpellings,
-  renameAliasedMethods,
-  seedExplicitOverWild,
-  seedFromBindings,
-}
-import types.tc_unify.{
-  openScope, ambiguousImportTyvarId, enterLevel, exitLevel, freshVar, recordObl,
-  unify, closeScope
-}
-import types.tc_decls_types.{
-  populateEffectDomainsGraph,
-}
-import types.tc_decls.{
-  buildDeclEnvs,
-  dataEnvFromDeclsGo,
-  declEnvAccOf,
-  declEnvModulesFrom,
-  importerDefiners,
-  noExportsSeen,
-  privateModuleExports,
-  publicModuleExports,
-  siblingDepEnv,
-  stampGraphDecls,
-  tagModuleExports,
-  withDeclParamKinds,
-}
-import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
-import types.tc_solve_entail.{
-  directSuperGoals,
-}
-import types.tc_solve.{
-  goalsMark, publicationFacts, returnPosMethodNames, routesOfMonosTopV
-}
-import types.tc_solve_check.{
-  checkCallObligationsU,
-}
-import types.tc_grants.{grantOrder}
-import types.tc_mark.{
-  constrainedSigNames,
-  markDictNames,
-  markSetsOf,
-  scopeAnswersOf,
-}
-import types.tc_occurrence.{
-  argDispatchIndices, argDispatchIndicesById, methodConstraintNames
-}
-import types.tc_groups.{
-  allEVars,
-}
-import types.tc_elab.{
-  dictPassModulesIfEnabled,
-  drivenEvidence,
-}
-import types.tc_global.{
-  graphCoherenceConflict,
-}
-import types.tc_module.{
-  publishCore,
-  publishOwn,
-  publishedCore,
-  claimModuleSymbols,
-  checkBodyImpl,
-  checkGraphFinish,
-  checkModuleFull,
-  checkModuleFullDiags,
-  externSchemesGo,
-  captureEntryTables,
-  settleClosedBody,
-}
-import types.tc_stamp.{
-  captureTypeErrors, drainStampQueue, prependInterfaces, verdictFinding
 }
 
 -- What `IO` joins in this drive: the selected profile's grants of the alias
@@ -1053,8 +960,8 @@ workModules _ serve _ _ _ done prev [] = (done, serve, prev)
 workModules plan serve envs oracleAcc priorIfaces done prev [(mid, prog)] =
   let seen = siblingDepEnv prev mid envs
   let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
-  let (_, extra, next) = plan.fpWorker prev mid seed oracleAcc priorIfaces prog
-  ((mid, extra) :: done, serve, next)
+  let made = plan.fpWorker prev mid seed oracleAcc priorIfaces prog
+  ((mid, made.checked) :: done, serve, made.ctx)
 workModules plan serve (depEnv, fullEnv) oracleAcc priorIfaces done prev ((mid, prog) :: rest) =
   let step = map (policy => policy.msStep mid prog prev) serve
   let seen = siblingDepEnv prev mid (depEnv, fullEnv)
@@ -1063,7 +970,7 @@ workModules plan serve (depEnv, fullEnv) oracleAcc priorIfaces done prev ((mid, 
       (own, priv, (mid, extra) :: done, Some policy, prev)
     _ =>
       let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
-      let (schemes, extra, next) =
+      let (CheckedModule schemes extra next) =
         plan.fpWorker prev mid seed oracleAcc priorIfaces prog
       let dictionaries =
         omFromNames
@@ -1154,7 +1061,7 @@ checkCoreMemoized : ModuleCtx ->
   List Decl ->
   List Decl ->
   List (String, Scheme) ->
-  (ModuleBindings, List (String, PubScheme), ModuleCtx)
+  CheckedModule (List (String, PubScheme))
 checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
   let gctx = prev.mcGraph
   let join = gctx.config.value.tcIoJoin
@@ -1166,7 +1073,8 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
     None =>
       -- #2705: core is marked inside the pass, with the unsplit set
       -- (`moduleMarkCtx`'s core arm), in the run the continuation below leaves.
-      let (coreSchemes, _, coreCtx) = checkModuleFull prev runtimeSeed coreDecls
+      let (CheckedModule coreSchemes _ coreCtx) =
+        checkModuleFull prev runtimeSeed coreDecls
       -- #2705: drain core's stamping context before the freeze, so core is solved
       -- once per process rather than once per analyze.  This treats core as closed
       -- at its own end.  The prelude has no diagnostics list for a hole to land in.
@@ -1199,7 +1107,7 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
 continueFromInterface : GraphCtx ->
   GraphRun ->
   PreludeInterface ->
-  (ModuleBindings, List (String, PubScheme), ModuleCtx)
+  CheckedModule (List (String, PubScheme))
 continueFromInterface gctx run pi =
   let (bindings, corePub, cross, seed) = thawInterface gctx pi
   run.tyvarCounter := seed.grsTyvarNext
@@ -1214,7 +1122,7 @@ continueFromInterface gctx run pi =
   }
   let mctx = initialModuleCtx restored
   seatInvocationView mctx pi.piInvocationView
-  (bindings, corePub, mctx)
+  CheckedModule bindings corePub mctx
 
 preludePreambleMemoRef : Ref (Option (((Int, Int), String), PreludePreamble))
 preludePreambleMemoRef = Ref None
@@ -1370,7 +1278,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
   -- `CrossRun.coreSchemeObligationsRef`, which inference reads.
   let (coreSchemes, corePub, coreContexts, coreTree, coreCtx) = match sel
     GOutDiags =>
-      let (bindings, published, coreCtx) =
+      let (CheckedModule bindings published coreCtx) =
         checkCoreMemoized initial preludeKey runtimeDecls coreDecls runtimeSeed
       -- The graph record the drive continues from, with the interface thawed into
       -- it.  Nothing holds `initial` past this point.
@@ -1384,7 +1292,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
       )
     GOutTrees => match treeArmHit inputs coreDecls gctx
       Some (pe, pi) =>
-        let (bindings, published, coreCtx) =
+        let (CheckedModule bindings published coreCtx) =
           continueFromInterface gctx gctx.graphRun pi
         noteInterners coreCtx.mcGraph
         (
@@ -1395,7 +1303,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
           coreCtx,
         )
       None =>
-        let (bindings, tree, coreCtx) =
+        let (CheckedModule bindings tree coreCtx) =
           checkModuleFull initial runtimeSeed coreDecls
         (bindings, None, coreOwnContexts coreCtx, tree, coreCtx)
   GraphPreamble {
@@ -1442,16 +1350,16 @@ cmCheckWorker : ModuleCtx ->
   OracleAcc ->
   List Decl ->
   List Decl ->
-  (ModuleBindings, List (String, PubScheme), ModuleCtx)
+  CheckedModule (List (String, PubScheme))
 cmCheckWorker prev mid seed _oracleAcc _accAll prog =
   -- #2705: this is the SCHEMES-ONLY query driver — LSP hover/completion
   -- (`projectEntrySchemes`) and the linear-time perf gate — and it does NOT solve:
   -- it types the marked tree (`checkBodyImpl` directly, so no stamping context is
   -- queued) and reads schemes off inference. A solve here would require the
   -- interface prefix and would re-solve the whole graph per hover.
-  let (schemes, _, mctx) =
+  let (CheckedModule schemes _ mctx) =
     checkBodyImpl prev.mcGraph (checkRunResidue prev) seed mid None prog
-  (schemes, publishOwn mctx schemes, mctx)
+  CheckedModule schemes (publishOwn mctx schemes) mctx
 
 -- check every module in dependency order against a shared prelude + runtime.
 -- The `ResolvedProgram`'s modules are (moduleId, desugared program) in
@@ -1483,7 +1391,7 @@ checkModulesPartialK inputs resolved =
   fst (checkModulesPartialLast inputs resolved)
 
 -- `checkModulesPartialK` beside the record its drive ends in, for the callers that
--- read what the drive left (`matchWarningsNow`).
+-- read what the drive left in its cells.
 export
 checkModulesPartialLast : DriveInputs ->
   ResolvedProgram ->
@@ -1582,7 +1490,7 @@ graphModuleWorker : OrdMap Unit ->
   OracleAcc ->
   List Decl ->
   List Decl ->
-  (ModuleBindings, DiagsPayload, ModuleCtx)
+  CheckedModule DiagsPayload
 graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
   let (schemes, marked, errs, warns, mctx) =
     checkModuleFullDiags prev.mcGraph mid seed oracleAcc priorIfaces prog
@@ -1600,7 +1508,7 @@ graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
       marked
     GOutDiags => []
   let view = if omHasKey mid capture then Some (invocationViewOf mctx) else None
-  (schemes, diagsPayload tree published errs warns view, mctx)
+  CheckedModule schemes (diagsPayload tree published errs warns view) mctx
 
 -- collect: keeps the worker's marked tree and its `(schemes, errs, warns)` payload
 -- per module in load order, and on the DIAGS selection's TERMINAL module records
@@ -1651,7 +1559,7 @@ graphCollect gctx sel place mid payload (markedRest, diagsRest, views) =
     GOutTrees => (mid, payload.dpMarked) :: markedRest
   (
     markedOut,
-    (mid, (payload.dpSchemes, payload.dpErrs, payload.dpWarns)) :: diagsRest,
+    ModDiags mid payload.dpSchemes payload.dpErrs payload.dpWarns :: diagsRest,
     option views (v => (mid, v) :: views) payload.dpView,
   )
 
@@ -1659,10 +1567,10 @@ graphCollect gctx sel place mid payload (markedRest, diagsRest, views) =
 -- drivers whose contract is the narrower pair.
 export
 dropModSchemes : ModDiags -> (String, (List TcDiag, List TcDiag))
-dropModSchemes (mid, (_, errs, warns)) = (mid, (errs, warns))
+dropModSchemes row = (row.modId, (row.errors, row.warnings))
 
 -- The ENTRY REPORT as a projection over the full per-module list: the TERMINAL
--- module's own schemes and warnings, and every module's errors accumulated
+-- module's row, its own schemes and warnings, with every module's errors accumulated
 -- dependency-first — a type error in an IMPORTED module is still a hard error of
 -- `check`ing the entry graph and must surface (else it silently reaches codegen, the
 -- G1-class soundness hole).  This is what makes the entry report and the diagnostics
@@ -1675,22 +1583,21 @@ dropModSchemes (mid, (_, errs, warns)) = (mid, (errs, warns))
 -- front of the accumulated list, which differs only on a graph that has both a
 -- conflict and an imported-module type error — a graph whose caller has already
 -- reported errors and exited.
-checkModulesEntryFromDiags : List ModDiags ->
-  (List (String, PubScheme), List TcDiag, List TcDiag)
-checkModulesEntryFromDiags [] = ([], [], [])
-checkModulesEntryFromDiags [(_, (s, e, w))] = (s, e, w)
-checkModulesEntryFromDiags ((_, (_, e, _)) :: rest) =
-  let (eS, eE, eW) = checkModulesEntryFromDiags rest
-  (eS, e ++ eE, eW)
+checkModulesEntryFromDiags : List ModDiags -> ModDiags
+checkModulesEntryFromDiags [] = ModDiags "" [] [] []
+checkModulesEntryFromDiags [entry] = entry
+checkModulesEntryFromDiags (row :: rest) =
+  let entry = checkModulesEntryFromDiags rest
+  { entry | errors = row.errors ++ entry.errors }
 
 -- The one renderer of an entry report: the entry's schemes and warnings, or the type
 -- errors of every module.
 export
 entryReportFromDiags : TcReport -> String
 entryReportFromDiags r = match checkModulesEntryFromDiags r.trDiagnostics
-  (schemes, [], warns) =>
+  ModDiags _ schemes [] warns =>
     joinNl (schemeLines r.trPartial.paTypeScope schemes ++ map tcMsg warns)
-  (_, errs, _) => joinNl (typeErrorLines (map tcMsg errs))
+  entry => joinNl (typeErrorLines (map tcMsg entry.errors))
 
 -- The SET-OR-CLEAR write itself, on the terminal (entry) module only.  Split out of
 -- `graphCollect` so the "never a partial write" property is one two-clause
@@ -1724,27 +1631,16 @@ checkModulesDiagsChain : DriveInputs ->
   ResolvedProgram ->
   List ModDiags
 checkModulesDiagsChain inputs chainKey stepKeys resolved =
-  checkModulesDiagsChainFor inputs False chainKey stepKeys resolved
-
--- `checkModulesDiagsChain` for a caller that passes its value-main candidate
--- (`autoPrintWanted`).
-checkModulesDiagsChainFor : DriveInputs ->
-  Bool ->
-  String ->
-  StepKeys ->
-  ResolvedProgram ->
-  List ModDiags
-checkModulesDiagsChainFor inputs valueMain chainKey stepKeys resolved =
   (fst
     (checkModulesChainReportFor
       inputs
-      valueMain
+      False
       chainKey
       stepKeys
       resolved)).trDiagnostics
 
--- `checkModulesDiagsChainFor` returning the drive's whole report beside its
--- outputs.
+-- `checkModulesDiagsChain` returning the drive's whole report beside its outputs,
+-- for a caller that passes its value-main candidate (`autoPrintWanted`).
 export
 checkModulesChainReportFor : DriveInputs ->
   Bool ->
@@ -1925,7 +1821,7 @@ dispositionSlotsOfImpls (r :: rest) ce =
 dispositionRowsOfImpls : ImplEnv ->
   List ImplRow ->
   ClassEnv ->
-  List (InstanceShape, String, MethodDisposition)
+  List DispositionRow
 dispositionRowsOfImpls ie xs0 ce = go xs0
   where
     go [] = []
@@ -1936,10 +1832,7 @@ dispositionRowsOfImpls ie xs0 ce = go xs0
 -- on the impl's declaration (`implRouteKeyWord` over the impl's own origin and type
 -- arguments), so an inherited slot's entry is named and reached exactly as the
 -- instance's supplied methods are.
-dispositionRowsOfImpl : ImplEnv ->
-  ImplRow ->
-  ClassEnv ->
-  List (InstanceShape, String, MethodDisposition)
+dispositionRowsOfImpl : ImplEnv -> ImplRow -> ClassEnv -> List DispositionRow
 dispositionRowsOfImpl _ r ce =
   let (iface, tys, _) = ieRowTriple r
   let inst = InstId (instRefMid (ieRowInst r)) (instRefSeq (ieRowInst r))
@@ -1957,7 +1850,7 @@ dispositionRowsOfImpl _ r ce =
     None => []
     Some ceRow =>
       map
-        (d => (shape, ifaceWord, d))
+        (DispositionRow shape ifaceWord)
         (dispositionRowsOfMethods
           inst
           iface
@@ -2232,18 +2125,17 @@ attachCoherenceConflict mctx perMod = match graphCoherenceConflict mctx
   (None, None) => perMod
   (hard, soft) => attachEntryPayload (cohOntoFull hard soft) perMod
 
-cohOntoFull : Option String ->
-  Option String ->
-  (List (String, PubScheme), List TcDiag, List TcDiag) ->
-  (List (String, PubScheme), List TcDiag, List TcDiag)
-cohOntoFull hard soft (schemes, errs, warns) =
-  (schemes, prependConflict hard errs, prependIncomparable soft warns)
+cohOntoFull : Option String -> Option String -> ModDiags -> ModDiags
+cohOntoFull hard soft row = { row |
+  errors = prependConflict hard row.errors,
+  warnings = prependIncomparable soft row.warnings,
+}
 
--- rewrite the LAST module's payload in a per-module diag list (the entry module is
+-- rewrite the LAST module's row in a per-module diag list (the entry module is
 -- last in dependency-first order).
-attachEntryPayload : (p -> p) -> List (String, p) -> List (String, p)
+attachEntryPayload : (ModDiags -> ModDiags) -> List ModDiags -> List ModDiags
 attachEntryPayload _ [] = []
-attachEntryPayload f [(mid, p)] = [(mid, f p)]
+attachEntryPayload f [entry] = [f entry]
 attachEntryPayload f (m :: rest) = m :: attachEntryPayload f rest
 
 -- The auto-print obligation of a value `main` (driver/main_autoprint.mdk), posed
@@ -2316,7 +2208,7 @@ autoPrintWanted mctx True executes findings perMod coreDecls modules =
 -- Every error a drive has reported so far, the drain's included.
 driveErrs : List DrainFinding -> List ModDiags -> List TcDiag
 driveErrs findings perMod =
-  map (f => f.dfDiag) findings ++ flatMap modDiagErrs perMod
+  map (f => f.dfDiag) findings ++ flatMap (row => row.errors) perMod
 
 -- The printing use of `main` is a closed boundary, as a test body is (see
 -- `settleClosedBody`): it instantiates `main`'s scheme with its context, poses
@@ -2344,7 +2236,8 @@ asyncDriverFindings : ModuleCtx ->
   List ModDiags ->
   List DrainFinding
 asyncDriverFindings mctx executes mid entry scheme perMod =
-  let published = option [] ((rows, _, _) => rows) (lookupAssoc "async" perMod)
+  let published =
+    option [] (row => row.schemes) (find (row => row.modId == "async") perMod)
   let shape = asyncPayloadDiags mctx entry
   match option None (d => lookupAssoc d published) executes
     Some driver if isEmpty shape =>
@@ -2409,7 +2302,7 @@ judgeMainUse mctx pose scheme =
 -- goals the drive solved so the driver's printing wrap can name it.
 autoPrintEvidence : ModuleCtx -> String -> ScopeId -> IfaceRef -> Mono -> EvId
 autoPrintEvidence mctx mid scope iface tau =
-  let routes = routesOfMonosTopV (siteFor mctx) "" scope [tau] [iface] [[tau]]
+  let routes = routesOfMonosTopV (siteFor mctx) scope [tau] [iface] [[tau]]
   let g = mctx.mcGraph.graphRun
   let n = g.evCounter.value
   g.evCounter := n + 1
@@ -2426,26 +2319,20 @@ autoPrintEvidence mctx mid scope iface tau =
 -- module reference resolves rather than falling through to `UnknownModule`.  The
 -- entry is last in dependency-first order.
 --
--- A no-import (1-module) file reaches here too, via the 1-module wrappers
--- `checkOneScheme` / `checkOneDiags` / `checkOneToLinesWithRuntime` /
--- `checkOneErrorsWithRuntime`, each of which calls this function with a SINGLETON
+-- A no-import (1-module) file reaches here too, via `checkOneScheme`, with a SINGLETON
 -- module list.  So every clause below must be correct on a 1-module graph, not
 -- merely defensible on one. A single-file check exercises the singleton clause
 -- of `foldModules` and the whole-graph coherence prepend.
-checkModulesEntryFull : DriveInputs ->
-  ResolvedProgram ->
-  (List (String, PubScheme), List TcDiag, List TcDiag)
+checkModulesEntryFull : DriveInputs -> ResolvedProgram -> ModDiags
 checkModulesEntryFull inputs resolved =
   checkModulesEntryFullK inputs None resolved
 
 checkModulesEntryFullK : DriveInputs ->
   Option (Int, Int) ->
   ResolvedProgram ->
-  (List (String, PubScheme), List TcDiag, List TcDiag)
+  ModDiags
 checkModulesEntryFullK inputs preludeKey resolved =
-  let (_, schemes, errs, warns) =
-    checkModulesEntryFullSplitK inputs False preludeKey resolved
-  (schemes, errs, warns)
+  snd (checkModulesEntryFullSplitK inputs False preludeKey resolved)
 
 -- `checkModulesEntryFullK` with the prelude's own schemes in front, which the drive
 -- computes anyway.
@@ -2459,17 +2346,14 @@ checkModulesEntryFullSplitK : DriveInputs ->
   Bool ->
   Option (Int, Int) ->
   ResolvedProgram ->
-  (List (String, PubScheme), List (String, PubScheme), List TcDiag, List TcDiag)
+  (List (String, PubScheme), ModDiags)
 checkModulesEntryFullSplitK inputs valueMain preludeKey resolved =
   entrySplit (entryReport inputs valueMain preludeKey resolved)
 
--- `checkModulesEntryFullSplitK`'s four parts, read off its drive's report.
+-- `checkModulesEntryFullSplitK`'s two parts, read off its drive's report.
 export
-entrySplit : TcReport ->
-  (List (String, PubScheme), List (String, PubScheme), List TcDiag, List TcDiag)
-entrySplit r =
-  let (schemes, errs, warns) = checkModulesEntryFromDiags r.trDiagnostics
-  (r.trPartial.paCore, schemes, errs, warns)
+entrySplit : TcReport -> (List (String, PubScheme), ModDiags)
+entrySplit r = (r.trPartial.paCore, checkModulesEntryFromDiags r.trDiagnostics)
 
 -- `checkModulesEntryFullSplitK` returning its drive's whole report beside its
 -- outputs.
@@ -2525,20 +2409,14 @@ checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain executes preludeKe
         modules0)
   ((g.gdReport, g.gdOutputs), g.gdGraph)
 
--- `checkModulesEntryReport` beside the outputs of its drive.
+-- The entry module's report as text, beside the outputs of its drive: the type errors
+-- when there are any, else its `name : scheme` lines and its warnings.
 checkModulesEntryReportOut : DriveInputs ->
   ResolvedProgram ->
   (String, DriveOutputs)
 checkModulesEntryReportOut inputs resolved =
   let (report, outputs) = entryReportOut inputs False None resolved
   (entryReportFromDiags report, outputs)
-
--- exit-code predicate analog of checkHasErrors: any type error in ANY module of
--- the resolved graph (entry or imported — see checkModulesEntryFromDiags).
-checkModulesEntryHasErrors : DriveInputs -> ResolvedProgram -> Bool
-checkModulesEntryHasErrors inputs resolved =
-  let (_, errs, _) = checkModulesEntryFull inputs resolved
-  isNonEmptyL errs
 
 -- ── ONE-MODULE Module-arm wrapper ─────────
 -- The scheme/diagnostic-tree analogue of `elaborateOneFacts` (above): runs a SINGLE
@@ -2556,15 +2434,10 @@ checkModulesEntryHasErrors inputs resolved =
 -- singleton-list clause (`[(mid, prog)]`) already IS the degenerate one-entry case,
 -- run through the identical preamble every N-module call gets.  The
 -- `ResolvedProgram`'s one module is the program's own module id.
--- `checkModulesEntryFull` has previously only been reached with 2+-module
--- graphs (`checkModulesEntryReport`/`checkModulesEntryHasErrors`, both
--- import-bearing-only per its own header comment) — this is its first
--- 1-module caller.
 export
 checkOneScheme : DriveInputs -> ResolvedProgram -> List (String, Scheme)
 checkOneScheme inputs resolved =
-  let (schemes, _, _) = checkModulesEntryFull inputs resolved
-  pubSchemes schemes
+  pubSchemes (checkModulesEntryFull inputs resolved).schemes
 
 -- FULL-ENVIRONMENT sibling of `checkOneScheme`,
 -- `checkOneSchemeFullK`:
@@ -2601,8 +2474,8 @@ checkOneSchemeFullKGraph : DriveArgs ->
   ((List (String, PubScheme), List (String, PubScheme)), GraphCtx)
 checkOneSchemeFullKGraph args =
   let (report, gctx) = checkOneReportKGraph args
-  let (coreSchemes, schemes, _, _) = entrySplit report
-  ((coreSchemes, schemes), gctx)
+  let (coreSchemes, entry) = entrySplit report
+  ((coreSchemes, entry.schemes), gctx)
 
 -- diagnostics-returning sibling of `checkOneScheme`, matching the former wrapper's
 -- return shape (`(errs, warns)`) exactly, so a call site can swap targets with no
@@ -2610,8 +2483,8 @@ checkOneSchemeFullKGraph args =
 export
 checkOneDiags : DriveInputs -> ResolvedProgram -> (List TcDiag, List TcDiag)
 checkOneDiags inputs resolved =
-  let (_, _, errs, warns) = entrySplit (entryReport inputs False None resolved)
-  (errs, warns)
+  let (_, entry) = entrySplit (entryReport inputs False None resolved)
+  (entry.errors, entry.warnings)
 
 -- The report-returning sibling of `checkOneSchemeFullK`: the one-module drive's whole
 -- report, which it projects.
@@ -2636,7 +2509,7 @@ checkOneReportKGraph args =
 
 -- Thin ONE-MODULE String/Bool wrappers over a single-file value, called by
 -- `compiler/tools/snapshot.mdk` and `compiler/tools/check.mdk`.  They delegate to the
--- entry-report/-hasErrors functions above rather than duplicating the rendering
+-- entry-report functions above rather than duplicating the rendering
 -- (`joinNl (schemeLines ++ warns)` on success, `typeErrorLines` on error).  The file
 -- is named `"__user__"` by the caller, as `elaborateOneFacts`'s own rootId convention for
 -- a bare/no-import file does (`entry_support.mdk`).
@@ -2649,7 +2522,7 @@ checkOneToLinesWithRuntime inputs resolved =
 
 -- `checkOneToLinesWithRuntime` under the `ResolvedProgram`'s prelude key for the prelude interface
 -- (see `checkCoreMemoized`): same contract as `checkOneSchemeFullK`.  Same render as
--- `checkModulesEntryReport`, over the keyed driver.
+-- `checkModulesEntryReportOut`, over the keyed driver.
 export
 checkOneToLinesWithRuntimeK : DriveInputs -> ResolvedProgram -> String
 checkOneToLinesWithRuntimeK inputs resolved =
@@ -2660,11 +2533,6 @@ export
 checkOneToLines : DriveInputs -> ResolvedProgram -> String
 checkOneToLines inputs resolved =
   fst (checkOneToLinesWithRuntime inputs resolved)
-
-export
-checkOneErrorsWithRuntime : DriveInputs -> ResolvedProgram -> Bool
-checkOneErrorsWithRuntime inputs resolved =
-  checkModulesEntryHasErrors inputs resolved
 
 -- One-module match-report wrapper: the type-aware
 -- non-exhaustive-match report for ONE module, runtime externs seeded and NO
@@ -2719,9 +2587,7 @@ allModuleLines ((mid, ss) :: rest) =
 -- like checkModules), and STAMPS each module's route refs from its now-resolved
 -- result types.  Returns the SAME trees (refs filled) so evalModulesWith can route
 -- return-position dispatch (`pure`/`andThen` — the Parser monad) by RKey instead
--- of the untyped arg-tag fallback.  RKey-only (dictNames = []): the bootstrap
--- source uses no `=>`-constrained user polymorphism, so no EDictAt / dict params
--- and no pendingDictApps / pendingRecDictApps to resolve.  Return shape: `ElabResult`.
+-- of the untyped arg-tag fallback.
 export
 elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
 -- E4: D3b's ARG-position dict-passing per module runs inside the drive
@@ -2739,8 +2605,7 @@ elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
 -- the evidence table and dict-passes the marked trees, and that it returns the
 -- diagnostics the drive raised as its residual.
 elaborateModules inputs resolved =
-  match elaborateModulesWithSchemes inputs False resolved
-    (result, _, _) => result
+  (elaborateModulesWithReport inputs False None resolved).made
 
 -- `elaborateModules` together with the prelude's schemes and the entry module's own
 -- schemes, from the SAME drive: a verb that both reads types and evaluates the
@@ -2752,9 +2617,10 @@ elaborateModulesWithSchemes : DriveInputs ->
   ResolvedProgram ->
   (ElabResult, List (String, PubScheme), List (String, PubScheme))
 elaborateModulesWithSchemes inputs valueMain resolved =
-  let (result, r, _) = elaborateModulesWithReport inputs valueMain None resolved
-  let (core, entrySchemes, _, _) = entrySplit r
-  (result, core, entrySchemes)
+  let Driven { made, report, ... } =
+    elaborateModulesWithReport inputs valueMain None resolved
+  let (core, entry) = entrySplit report
+  (made, core, entry.schemes)
 
 -- `elaborateModulesWithSchemes` returning its drive's whole report and outputs
 -- beside the elaboration.  `executes` names the `async` driver of a caller that runs or
@@ -2764,7 +2630,7 @@ elaborateModulesWithReport : DriveInputs ->
   Bool ->
   Option String ->
   ResolvedProgram ->
-  (ElabResult, TcReport, DriveOutputs)
+  Driven ElabResult
 elaborateModulesWithReport inputs valueMain executes resolved =
   fst (elabTreesDrive (driveArgs inputs valueMain executes None None resolved))
 
@@ -2777,7 +2643,7 @@ elaborateModulesChainReport : DriveInputs ->
   String ->
   StepKeys ->
   ResolvedProgram ->
-  (ElabResult, TcReport, DriveOutputs)
+  Driven ElabResult
 elaborateModulesChainReport inputs valueMain chainKey stepKeys resolved =
   fst (elaborateModulesKeyed inputs valueMain None chainKey stepKeys resolved)
 
@@ -2788,7 +2654,7 @@ elaborateModulesKeyed : DriveInputs ->
   String ->
   StepKeys ->
   ResolvedProgram ->
-  ((ElabResult, TcReport, DriveOutputs), List DeclEnvModule)
+  (Driven ElabResult, List DeclEnvModule)
 elaborateModulesKeyed inputs valueMain executes chainKey stepKeys resolved =
   let keyed = chainKeyed chainKey stepKeys (resolvedPreludeKey resolved)
   let (result, ctx) =
@@ -2796,12 +2662,12 @@ elaborateModulesKeyed inputs valueMain executes chainKey stepKeys resolved =
   (result, ctx.declEnvsRef.value.deModules)
 
 -- The tree-producing drive of [args], as `elaborateModules` projects it.
-elabTreesDrive : DriveArgs -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
+elabTreesDrive : DriveArgs -> (Driven ElabResult, GraphCtx)
 elabTreesDrive args = elabDriveResult (driveGraphK GOutTrees args)
 
-elabDriveResult : GraphDrive -> ((ElabResult, TcReport, DriveOutputs), GraphCtx)
+elabDriveResult : GraphDrive -> (Driven ElabResult, GraphCtx)
 elabDriveResult g = (
-  (
+  Driven
     ElabResult {
       erCore = g.gdCore,
       erModules = g.gdModules,
@@ -2810,10 +2676,9 @@ elabDriveResult g = (
       erEvidence = g.gdEvTable,
       erDispositions = g.gdDispositions,
       erFacts = elabFactsOf g.gdOutputs g.gdBinders,
-    },
-    g.gdReport,
+    }
+    g.gdReport
     g.gdOutputs,
-  ),
   g.gdGraph,
 )
 
@@ -2835,26 +2700,25 @@ attachDrainFindings : List DrainFinding -> List ModDiags -> List ModDiags
 attachDrainFindings [] perMod = perMod
 attachDrainFindings findings perMod =
   let orphans =
-    filterList (f => not (anyList (pm => fst pm == f.dfModule) perMod)) findings
+    filterList
+      (f => not (anyList (pm => pm.modId == f.dfModule) perMod))
+      findings
   match orphans
     [] => ()
     f :: _ =>
       panic
         "evidence hole in module `\{f.dfModule}`, which has no diagnostics list: \{tcMsg f.dfDiag}"
-  let erred = anyList (pm => isNonEmptyL (modDiagErrs pm)) perMod
+  let erred = anyList (pm => isNonEmptyL pm.errors) perMod
   let kept = if erred then filterList (f => not f.dfLive) findings else findings
   map (pm => findingsOnto kept pm) perMod
 
-modDiagErrs : ModDiags -> List TcDiag
-modDiagErrs (_, (_, errs, _)) = errs
-
 findingsOnto : List DrainFinding -> ModDiags -> ModDiags
-findingsOnto findings (mid, (schemes, errs, warns)) =
-  let mine = filterList (f => f.dfModule == mid) findings
+findingsOnto findings row =
+  let mine = filterList (f => f.dfModule == row.modId) findings
   let verdicts = map (f => f.dfDiag) (filterList (f => f.dfVerdict) mine)
-  match errs ++ verdicts
-    [] => (mid, (schemes, map (f => f.dfDiag) mine, warns))
-    all => (mid, (schemes, all, warns))
+  match row.errors ++ verdicts
+    [] => { row | errors = map (f => f.dfDiag) mine }
+    all => { row | errors = all }
 
 -- Writes `argDispatchIdxByIdRef` and `markSetsRef` as a side effect: the first is read by
 -- the inference of a marked tree (`argDispatchOf`), the second by `checkBodyImpl`, which

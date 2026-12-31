@@ -117,7 +117,10 @@ test "a removed construct is read off its diagnostic, or off a failed parse's so
     ),
     (
       "an as-pattern, an attribute and a comment",
-      holds None general "@inline\nf xs@(x :: _) = x -- see @Name\n",
+      holds None general """
+        @inline
+        f xs@(x :: _) = x -- see @Name
+        """,
     ),
     (
       "a file no text can be read from",

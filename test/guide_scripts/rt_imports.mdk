@@ -1,5 +1,5 @@
 import fs as F
-import fs.{walkDir}
+import fs.{listDir}
 import list.{sortOn, tally}
 import path.{basename}
 import string as S
@@ -21,4 +21,4 @@ main =
   println (debug (fold (+) 0 [1, 2, 3]))
   println (debug (any (> 2) [1, 2, 3]))
   println (debug (F.isFile "no-such-file"))
-  println (debug (walkDir "no-such-dir"))
+  println (debug (listDir "no-such-dir"))

@@ -159,13 +159,19 @@ test "what a placement file may not hold" =
     ),
     (
       "a site written as a key",
-      refused "`site` is no key of a placement" "version = 1\nsite = \"m.f\"\n",
+      refused "`site` is no key of a placement" """
+        version = 1
+        site = "m.f"
+        """,
     ),
     (
       "sites written as a list",
       refused
         "`sites` is no key of a placement"
-        "version = 1\nsites = [\"m.f\"]\n",
+        """
+        version = 1
+        sites = ["m.f"]
+        """,
     ),
     (
       "a site written as one table of keys",
@@ -183,7 +189,10 @@ test "what a placement file may not hold" =
       "a key of the file that is none of a placement's",
       refused
         "`progam` is no key of a placement"
-        "version = 1\nprogam = \"app/main.mdk\"\n",
+        """
+        version = 1
+        progam = "app/main.mdk"
+        """,
     ),
   ]
 
@@ -210,7 +219,10 @@ walk n = n
 data Node = Leaf
 """),
   ),
-  ("main", desugar (parse "main = 1\nhelper x = x\n")),
+  ("main", desugar (parse """
+    main = 1
+    helper x = x
+    """)),
   -- an entry whose file's name is no module's is named by its path
   ("/work/a.b.mdk", desugar (parse "work n = n\n")),
   ("my prog", desugar (parse "work n = n\n")),

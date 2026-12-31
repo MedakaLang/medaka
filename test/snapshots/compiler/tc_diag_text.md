@@ -1,11 +1,11 @@
 # META
-source_lines=2750
+source_lines=2737
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
 -- builder, diagnostic key (`locKey`, `msgAtKey`, `locGoalKey`) and rewrite of diagnostic text
 -- (`writtenDiag`, `prependDiagOpt`) whose operands are values (`Mono`, `Ty`, atoms, kinds,
--- `IfaceRef`, `Loc`, AST nodes, names) and whose closure is `tc_types`, `tc_mono`, `repr`, the
+-- `IfaceRef`, `Loc`, AST nodes, names) and whose closure is the data modules, `tc_mono`, `repr`, the
 -- AST and the effect leaves; no row takes a context record, an environment or a cell.
 --
 -- Spec: ERROR-QUALITY.md; A5. Precedent: GHC.Tc.Errors.Ppr (unsourced here: a leaf that
@@ -20,22 +20,15 @@ stages=DESUGAR,MARK
 -- `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.type_spelling.{TypeScope, qualifyTypes}
+import types.tc_decl_envs.{Kind(..), RecordInfo}
+import types.tc_boundary_goals.{DeclaringBinder(..)}
 import types.tc_mono.{
-  cohPpPair,
-  dedupI,
-  findTvName,
-  monoUnboundIds,
-  firstIdConflict,
-  headIdConflict,
-  headMonoNode,
-  headTyconMono,
-  headTyconNameMono,
-  isPreludeOrigin,
-  recordOwnerModule,
-  recordResultMono,
-  isUnboundTvar,
+  cohPpPair, dedupI, findTvName, monoUnboundIds, firstIdConflict,
+  headIdConflict, HeadClash(..), headMonoNode, headTyconMono, headTyconNameMono,
+  isPreludeOrigin, recordOwnerModule, recordResultMono, isUnboundTvar
 }
+import types.tc_bodies.{MethodBodyKind(..)}
+import types.type_spelling.{TypeScope, qualifyTypes}
 import frontend.ast.{
   authTermsSurface,
   EffAtomTy(..),
@@ -78,12 +71,6 @@ import types.repr.{
   tupleHeadTagTc,
 }
 import types.registry.{HeadKey, headKeyOfCon}
-import types.tc_types.{
-  DeclaringBinder(..),
-  Kind(..),
-  MethodBodyKind(..),
-  RecordInfo,
-}
 import list.{filterMap, findMap, last, take}
 import char.{isLowerAscii}
 import string as S
@@ -773,7 +760,7 @@ export
 sameSpellingHint : String -> Mono -> Mono -> Option String
 sameSpellingHint here a b = map (idConflictHelp here) (sameSpelledTypes a b)
 
-sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+sameSpelledTypes : Mono -> Mono -> Option HeadClash
 sameSpelledTypes a b
   | ppMono a /= ppMono b = headIdConflict a b
   | otherwise = firstIdConflict a b
@@ -1018,17 +1005,17 @@ isPreludeOrUnstamped (OriginModule m) = m == "core"
 isPreludeOrUnstamped _ = True
 
 -- [here] is the module being checked.
-idConflictHelp : String -> (String, TyConOrigin, TyConOrigin) -> String
-idConflictHelp here (name, o1, o2) =
+idConflictHelp : String -> HeadClash -> String
+idConflictHelp here (HeadClash { name, left, right }) =
   let phrase origin = match origin
     OriginModule m if m == here => "this module"
     _ => originPhrase origin
   let remedy =
-    if isPreludeOrigin o1 || isPreludeOrigin o2 then
+    if isPreludeOrigin left || isPreludeOrigin right then
       "build this value with a constructor or function of the type this position expects"
     else
       "import the one you mean instead of declaring a second type with that name"
-  "two different types share the name `\{name}`: one comes from \{phrase o1}, the other from \{phrase o2}; \{remedy}"
+  "two different types share the name `\{name}`: one comes from \{phrase left}, the other from \{phrase right}; \{remedy}"
 
 -- What tells apart two effect labels of one spelling in a message that prints both
 -- rows: where each is declared.  [one] and [other] say which row is which, and [here] is
@@ -2754,13 +2741,15 @@ helpedKey msg None = msg
 helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "Kind" true) (mem "RecordInfo" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "HeadClash" true) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "MethodBodyKind" true))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false))))
 (DUse false (UseAlias ("string") "S"))
@@ -2956,7 +2945,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "app"))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EVar "plain"))) (ELit (LString "` is not"))))))
 (DTypeSig true "sameSpellingHint" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "sameSpellingHint" ((PVar "here") (PVar "a") (PVar "b")) (EApp (EApp (EVar "map") (EApp (EVar "idConflictHelp") (EVar "here"))) (EApp (EApp (EVar "sameSpelledTypes") (EVar "a")) (EVar "b"))))
-(DTypeSig false "sameSpelledTypes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin"))))))
+(DTypeSig false "sameSpelledTypes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "HeadClash")))))
 (DFunDef false "sameSpelledTypes" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b")) (EIf (EVar "otherwise") (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "typeMismatchMsg" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))
 (DFunDef false "typeMismatchMsg" ((PVar "scope") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EApp (EVar "mismatchSides") (EVar "scope")) (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: ")) (EApp (EVar "$core.display") (EVar "left"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "right"))) (ELit (LString ""))))))
@@ -3013,8 +3002,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
 (DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
-(DTypeSig false "idConflictHelp" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin")) (TyCon "String"))))
-(DFunDef false "idConflictHelp" ((PVar "here") (PTuple (PVar "name") (PVar "o1") (PVar "o2"))) (EBlock (DoLet false true (PVar "phrase") (ELam ((PVar "origin")) (EMatch (EVar "origin") (arm (PCon "OriginModule" (PVar "m")) ((GBool (EBinOp "==" (EVar "m") (EVar "here")))) (ELit (LString "this module"))) (arm PWild () (EApp (EVar "originPhrase") (EVar "origin")))))) (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "o1")) (EApp (EVar "isPreludeOrigin") (EVar "o2"))) (ELit (LString "build this value with a constructor or function of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "o1")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "o2")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
+(DTypeSig false "idConflictHelp" (TyFun (TyCon "String") (TyFun (TyCon "HeadClash") (TyCon "String"))))
+(DFunDef false "idConflictHelp" ((PVar "here") (PRec "HeadClash" ((rf "name" None) (rf "left" None) (rf "right" None)) false)) (EBlock (DoLet false true (PVar "phrase") (ELam ((PVar "origin")) (EMatch (EVar "origin") (arm (PCon "OriginModule" (PVar "m")) ((GBool (EBinOp "==" (EVar "m") (EVar "here")))) (ELit (LString "this module"))) (arm PWild () (EApp (EVar "originPhrase") (EVar "origin")))))) (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "left")) (EApp (EVar "isPreludeOrigin") (EVar "right"))) (ELit (LString "build this value with a constructor or function of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "left")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "right")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DTypeSig true "sharedLabelClause" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))))
 (DFunDef false "sharedLabelClause" ((PVar "here") (PVar "one") (PVar "xs") (PVar "other") (PVar "ys")) (EMatch (EApp (EApp (EVar "sharedLabel") (EVar "xs")) (EVar "ys")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PTuple (PVar "x") (PVar "y"))) () (EBlock (DoLet false false (PVar "lead") (EIf (EBinOp "==" (EVar "one") (ELit (LString "one"))) (EVar "one") (EBinOp "++" (EBinOp "++" (ELit (LString "the ")) (EApp (EVar "$core.display") (EVar "one"))) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; two different effects share the name `")) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "x")))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "lead"))) (ELit (LString " comes from "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "labelOriginPhrase") (EVar "here")) (EVar "x")))) (ELit (LString ", the "))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString " from "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "labelOriginPhrase") (EVar "here")) (EVar "y")))) (ELit (LString ""))))))))
 (DTypeSig false "sharedLabel" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyTuple (TyCon "Atom") (TyCon "Atom"))))))
@@ -3528,13 +3517,15 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "helpedKey" ((PVar "msg") (PCon "Some" (PVar "help"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString "\t+help\t"))) (EApp (EVar "$core.display") (EVar "help"))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "Kind" true) (mem "RecordInfo" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "DeclaringBinder" true))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "HeadClash" true) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "MethodBodyKind" true))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" false) (mem "headKeyOfCon" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclaringBinder" true) (mem "Kind" true) (mem "MethodBodyKind" true) (mem "RecordInfo" false))))
 (DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false))))
 (DUse false (UseAlias ("string") "S"))
@@ -3730,7 +3721,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DFunDef false "constrainedApplicationText" ((PVar "app") (PVar "plain") (PVar "ifaces")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "i"))) (ELit (LString "`"))))) (EVar "ifaces")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "app"))) (ELit (LString "` is a value whose type implements "))) (EApp (EVar "$core.display") (EVar "names"))) (ELit (LString ", and `"))) (EApp (EVar "$core.display") (EVar "plain"))) (ELit (LString "` is not"))))))
 (DTypeSig true "sameSpellingHint" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "sameSpellingHint" ((PVar "here") (PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "map") (EApp (EVar "idConflictHelp") (EVar "here"))) (EApp (EApp (EVar "sameSpelledTypes") (EVar "a")) (EVar "b"))))
-(DTypeSig false "sameSpelledTypes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin"))))))
+(DTypeSig false "sameSpelledTypes" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "HeadClash")))))
 (DFunDef false "sameSpelledTypes" ((PVar "a") (PVar "b")) (EIf (EBinOp "/=" (EApp (EVar "ppMono") (EVar "a")) (EApp (EVar "ppMono") (EVar "b"))) (EApp (EApp (EVar "headIdConflict") (EVar "a")) (EVar "b")) (EIf (EVar "otherwise") (EApp (EApp (EVar "firstIdConflict") (EVar "a")) (EVar "b")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "typeMismatchMsg" (TyFun (TyCon "TypeScope") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "String")))))
 (DFunDef false "typeMismatchMsg" ((PVar "scope") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "left") (PVar "right")) (EApp (EApp (EApp (EVar "mismatchSides") (EVar "scope")) (EVar "a")) (EVar "b"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type mismatch: ")) (EApp (EVar "$core.display") (EVar "left"))) (ELit (LString " vs "))) (EApp (EVar "$core.display") (EVar "right"))) (ELit (LString ""))))))
@@ -3787,8 +3778,8 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig false "isPreludeOrUnstamped" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isPreludeOrUnstamped" ((PCon "OriginModule" (PVar "m"))) (EBinOp "==" (EVar "m") (ELit (LString "core"))))
 (DFunDef false "isPreludeOrUnstamped" (PWild) (EVar "True"))
-(DTypeSig false "idConflictHelp" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "TyConOrigin") (TyCon "TyConOrigin")) (TyCon "String"))))
-(DFunDef false "idConflictHelp" ((PVar "here") (PTuple (PVar "name") (PVar "o1") (PVar "o2"))) (EBlock (DoLet false true (PVar "phrase") (ELam ((PVar "origin")) (EMatch (EVar "origin") (arm (PCon "OriginModule" (PVar "m")) ((GBool (EBinOp "==" (EVar "m") (EVar "here")))) (ELit (LString "this module"))) (arm PWild () (EApp (EVar "originPhrase") (EVar "origin")))))) (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "o1")) (EApp (EVar "isPreludeOrigin") (EVar "o2"))) (ELit (LString "build this value with a constructor or function of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "o1")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "o2")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
+(DTypeSig false "idConflictHelp" (TyFun (TyCon "String") (TyFun (TyCon "HeadClash") (TyCon "String"))))
+(DFunDef false "idConflictHelp" ((PVar "here") (PRec "HeadClash" ((rf "name" None) (rf "left" None) (rf "right" None)) false)) (EBlock (DoLet false true (PVar "phrase") (ELam ((PVar "origin")) (EMatch (EVar "origin") (arm (PCon "OriginModule" (PVar "m")) ((GBool (EBinOp "==" (EVar "m") (EVar "here")))) (ELit (LString "this module"))) (arm PWild () (EApp (EVar "originPhrase") (EVar "origin")))))) (DoLet false false (PVar "remedy") (EIf (EBinOp "||" (EApp (EVar "isPreludeOrigin") (EVar "left")) (EApp (EVar "isPreludeOrigin") (EVar "right"))) (ELit (LString "build this value with a constructor or function of the type this position expects")) (ELit (LString "import the one you mean instead of declaring a second type with that name")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "two different types share the name `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: one comes from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "left")))) (ELit (LString ", the other from "))) (EApp (EVar "$core.display") (EApp (EVar "phrase") (EVar "right")))) (ELit (LString "; "))) (EApp (EVar "$core.display") (EVar "remedy"))) (ELit (LString ""))))))
 (DTypeSig true "sharedLabelClause" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))))
 (DFunDef false "sharedLabelClause" ((PVar "here") (PVar "one") (PVar "xs") (PVar "other") (PVar "ys")) (EMatch (EApp (EApp (EVar "sharedLabel") (EVar "xs")) (EVar "ys")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" (PTuple (PVar "x") (PVar "y"))) () (EBlock (DoLet false false (PVar "lead") (EIf (EBinOp "==" (EVar "one") (ELit (LString "one"))) (EVar "one") (EBinOp "++" (EBinOp "++" (ELit (LString "the ")) (EApp (EVar "$core.display") (EVar "one"))) (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; two different effects share the name `")) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "x")))) (ELit (LString "`: "))) (EApp (EVar "$core.display") (EVar "lead"))) (ELit (LString " comes from "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "labelOriginPhrase") (EVar "here")) (EVar "x")))) (ELit (LString ", the "))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString " from "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "labelOriginPhrase") (EVar "here")) (EVar "y")))) (ELit (LString ""))))))))
 (DTypeSig false "sharedLabel" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyTuple (TyCon "Atom") (TyCon "Atom"))))))

@@ -1,0 +1,5 @@
+buildStampExterns : Unit -> List (String, Value e)
+externBindings : Unit -> List (String, Value e)
+ioExternBindings : Unit -> List (String, Value <IO>)
+ioHostExterns : Unit -> List (String, Value <IO>)
+testCapableExterns : Unit -> List (String, Value <IO>)

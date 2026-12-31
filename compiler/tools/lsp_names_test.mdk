@@ -14,7 +14,7 @@ import string.{join, split, splitOnce, stripPrefix}
 import string as S
 import frontend.ast.{Loc(..)}
 import support.path.{canonicalOrSelf}
-import test.{Expectation, expectEach, expectEqual, fail}
+import test.{Expectation, expectEach, expectEqual, expectNone, fail}
 import tools.agent_symbols.{Site(..), newSession}
 import tools.lsp_names.{
   Asked, ProjectDocument(..), RecordType(..), askedAt, definitionSites,
@@ -264,7 +264,15 @@ bareKey key = optionOr key (orElse (stripPrefix "=" key) (stripPrefix "~" key))
 test "a name is described by its own declaration and the documentation above it" =
   inProject
     [
-      ("lib.mdk", "-- | One.\nexport\nf x = x\n\n-- | Two.\nexport\ng x = x\n"),
+      ("lib.mdk", """
+        -- | One.
+        export
+        f x = x
+
+        -- | Two.
+        export
+        g x = x
+        """),
       ("main.mdk", ""),
     ]
     (root =>
@@ -285,7 +293,7 @@ test "a name is described by its own declaration and the documentation above it"
           "the second",
           expectEqual (Some "Two.") (map snd (saying 2 4 "a = g 1\n")),
         ),
-        ("a local of the name", expectEqual None (saying 2 6 "a f = f\n")),
+        ("a local of the name", expectNone (saying 2 6 "a f = f\n")),
       ])
 
 test "a module's members and a record's fields are those of the module the name says" =
@@ -293,12 +301,23 @@ test "a module's members and a record's fields are those of the module the name 
     [
       (
         "lib.mdk",
-        "public export data P = P { theirs : Int }\n\nexport\nf x = x\n\nhidden = 1\n",
+        """
+        public export data P = P { theirs : Int }
+
+        export
+        f x = x
+
+        hidden = 1
+        """,
       ),
     ]
     (root =>
       let session = newSession ()
-      let text = "import lib as L\n\ndata P = P { mine : Int }\n"
+      let text = """
+        import lib as L
+
+        data P = P { mine : Int }
+        """
       let document = documentOf root [("main.mdk", text)] "main.mdk"
       [
         (

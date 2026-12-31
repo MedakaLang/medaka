@@ -207,7 +207,7 @@ cost of the names it uses; on the compiler's own check the bound is the 3% of §
 Every occurrence of a global leaves resolve as `ERef x (Global ident)`
 (`docs/design/NAME-IDENTITY-DESIGN.md` §3.2, landed). Inference drops the identity and
 looks the spelling up in `teVars` (`inferRef` and `lookupVar`,
-`compiler/types/tc_infer.mdk`), so `teVars` has to hold every spelling the module could
+`compiler/types/tc_infer_names.mdk` and `compiler/types/tc_term_env.mdk`), so `teVars` has to hold every spelling the module could
 write. `moduleSeedFor` therefore builds, for each module, a row for each export of each
 alias and wildcard import under the importer's spelling, six tables keyed by it
 (`ModuleSeed`), and a copy of the runtime's and prelude's rows in front
@@ -356,7 +356,7 @@ that see one of those, and of no other.
 
 **Which modules those are** is known only when each unit's key has been compared with
 the store, which is after the front end ran. So the front end is given a forecast
-(`tools.emit_units.bodiesWanted`), read from the record of the last emission of the same
+(`tools.unit_bodies.bodiesWanted`), read from the record of the last emission of the same
 entry: a module keeps its bodies unless its source is the recorded one, its trap sites
 name the file the record names, its recorded unit is in the store, and it sees no module
 of which one of those is false. The record is this tree's last, or else the last any
@@ -419,7 +419,7 @@ its types, its interfaces and its names, which the heads hold as they were parse
 **When the store does not serve one** (its facts file is gone, or an import is no longer
 what the file was checked against) the drive would have to check a module it holds no
 body of. The emission ends before the drive starts and runs again with every body
-(`emit_units.againUnserved`), as it does for a unit that is missing. Nothing but time
+(`emit_again.againUnserved`), as it does for a unit that is missing. Nothing but time
 depends on the choice. `MEDAKA_HEADS_FIRST=0` reads every module whole.
 
 **What a module's file says of its own body.** The guard and clause warnings are computed
@@ -442,7 +442,7 @@ costs 7% to 17% fewer instructions
 
 **A part does the same.** An emission of the changed units alone lowers those and
 nothing else, so its drive reads every other module of their import closures as its
-heads, by the same rules (`emit_units.partWithout`; a module that declares an interface
+heads, by the same rules (`part_plan.partWithout`; a module that declares an interface
 keeps its bodies, as in the forecast). An attempt whose module the store does not serve
 ends before its drive, and the run starts again with every body. A one-module emission
 of the compiler costs 7% to 20% fewer instructions by where the module sits (13.11 G to

@@ -1,5 +1,5 @@
 # META
-source_lines=881
+source_lines=888
 stages=DESUGAR,MARK
 # SOURCE
 -- One module's checked diagnostics-arm contribution as a value, the key it is
@@ -29,7 +29,7 @@ stages=DESUGAR,MARK
 -- scopes and evidence cells are read only inside it.  No id is relocated: binder
 -- and evidence ordinals are process-global.  The variable ids an interface holds
 -- that a drive could meet are its existential and pattern-authority ids, which come
--- from the effect-variable counter (`tc_unify.mdk:freshAuthvarRanged` calls
+-- from the effect-variable counter (`tc_vars.mdk:freshAuthvarRanged` calls
 -- `tc_mono.mdk:newEffvarId`); a drive that serves starts both counters above the
 -- largest of them (`Lineage`, `tc_state.mdk:raiseToHighWater`).  A quantified id
 -- needs no such start: `tc_scheme.mdk:instantiate` replaces each by a fresh
@@ -54,6 +54,21 @@ stages=DESUGAR,MARK
 -- cap.  Each recorded interface carries a process serial, and an importer's key
 -- carries the serial of each import (`moduleInterfaceIdentity`), so an importer
 -- whose import was re-recorded misses without any digest.
+import types.tc_goals.{EvCell(..), SiteCell(..)}
+import types.tc_types.{
+  GraphCtx(..), CrossRun(..), GraphRun(..), ModuleCtx(..), ModuleCells(..),
+  LocalAbs(..), LocalAbsState(..)
+}
+import types.tc_slots.{PredicateSlot, MethodPredicateSlot, CDeclaredPrefix}
+import types.tc_decl_envs.{RecordInfo, PublishedInvocationView(..)}
+import types.tc_grant_state.{
+  GrantState(..), MethodGrant, GrantBinder, GrantOcc, grantTopKey,
+  methodGrantKey, setGrantIds
+}
+import types.tc_slot_tables.{
+  qualRows, qualPrepend, funSlotRows, funSlotTablePrepend
+}
+import types.tc_bindings.{ExportBinding(..)}
 import frontend.ast.{
   TabKey, DataVis, Variant, EvTable, Ident, Decl(..), EvEntry(..), EvVal(..),
   EvId(..), IfaceMethod(..), declBinderNames
@@ -79,14 +94,6 @@ import types.repr.{IfaceRef, Mono, VecObl}
 import types.route_key.{EvIndex, evidenceLookup, ifaceWordOf, replaceEntryIn}
 import types.runtime_types.{BinderRow, BinderTypeTable, addBinderRow}
 import types.stored_reads.{StoredRow, addStored, storedRowsOf}
-import types.tc_types.{
-  qualRows, qualPrepend, GraphCtx(..), CrossRun(..), GraphRun(..),
-  GrantState(..), ModuleCtx(..), ModuleCells(..), ExportBinding(..),
-  PredicateSlot, MethodPredicateSlot, CDeclaredPrefix, RecordInfo, MethodGrant,
-  PublishedInvocationView(..), EvCell(..), SiteCell(..), LocalAbs(..),
-  LocalAbsState(..), GrantBinder, GrantOcc, grantTopKey, methodGrantKey,
-  setGrantIds, funSlotRows, funSlotTablePrepend
-}
 
 -- ── the key ─────────────────────────────────────────────────────────────────
 
@@ -885,6 +892,13 @@ currentModuleInterfaces : Unit -> List ModuleInterface
 currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "EvCell" true) (mem "SiteCell" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "CrossRun" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "ModuleCells" true) (mem "LocalAbs" true) (mem "LocalAbsState" true))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlot" false) (mem "MethodPredicateSlot" false) (mem "CDeclaredPrefix" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "RecordInfo" false) (mem "PublishedInvocationView" true))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "GrantState" true) (mem "MethodGrant" false) (mem "GrantBinder" false) (mem "GrantOcc" false) (mem "grantTopKey" false) (mem "methodGrantKey" false) (mem "setGrantIds" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "qualRows" false) (mem "qualPrepend" false) (mem "funSlotRows" false) (mem "funSlotTablePrepend" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ExportBinding" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "DataVis" false) (mem "Variant" false) (mem "EvTable" false) (mem "Ident" false) (mem "Decl" true) (mem "EvEntry" true) (mem "EvVal" true) (mem "EvId" true) (mem "IfaceMethod" true) (mem "declBinderNames" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "mapAccum" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -900,7 +914,6 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DUse false (UseGroup ("types" "route_key") ((mem "EvIndex" false) (mem "evidenceLookup" false) (mem "ifaceWordOf" false) (mem "replaceEntryIn" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "BinderTypeTable" false) (mem "addBinderRow" false))))
 (DUse false (UseGroup ("types" "stored_reads") ((mem "StoredRow" false) (mem "addStored" false) (mem "storedRowsOf" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "qualRows" false) (mem "qualPrepend" false) (mem "GraphCtx" true) (mem "CrossRun" true) (mem "GraphRun" true) (mem "GrantState" true) (mem "ModuleCtx" true) (mem "ModuleCells" true) (mem "ExportBinding" true) (mem "PredicateSlot" false) (mem "MethodPredicateSlot" false) (mem "CDeclaredPrefix" false) (mem "RecordInfo" false) (mem "MethodGrant" false) (mem "PublishedInvocationView" true) (mem "EvCell" true) (mem "SiteCell" true) (mem "LocalAbs" true) (mem "LocalAbsState" true) (mem "GrantBinder" false) (mem "GrantOcc" false) (mem "grantTopKey" false) (mem "methodGrantKey" false) (mem "setGrantIds" false) (mem "funSlotRows" false) (mem "funSlotTablePrepend" false))))
 (DData Public "ModuleKey" () ((variant "ModuleKey" (ConNamed (field "mkModule" (TyCon "String")) (field "mkSource" (TyCon "String")) (field "mkImports" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "mkGraph" (TyCon "String"))))) ())
 (DTypeSig true "moduleSourceKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "moduleSourceKey" ((PVar "mid") (PVar "path") (PVar "src")) (EApp (EVar "joinNl") (EListLit (EVar "mid") (EVar "path") (EVar "src"))))
@@ -1012,6 +1025,13 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DFunDef false "currentModuleInterfaces" (PWild) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "M.entries") (EFieldAccess (EFieldAccess (EVar "moduleCacheRef") "value") "mcEntries"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "EvCell" true) (mem "SiteCell" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "CrossRun" true) (mem "GraphRun" true) (mem "ModuleCtx" true) (mem "ModuleCells" true) (mem "LocalAbs" true) (mem "LocalAbsState" true))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlot" false) (mem "MethodPredicateSlot" false) (mem "CDeclaredPrefix" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "RecordInfo" false) (mem "PublishedInvocationView" true))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "GrantState" true) (mem "MethodGrant" false) (mem "GrantBinder" false) (mem "GrantOcc" false) (mem "grantTopKey" false) (mem "methodGrantKey" false) (mem "setGrantIds" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "qualRows" false) (mem "qualPrepend" false) (mem "funSlotRows" false) (mem "funSlotTablePrepend" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ExportBinding" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TabKey" false) (mem "DataVis" false) (mem "Variant" false) (mem "EvTable" false) (mem "Ident" false) (mem "Decl" true) (mem "EvEntry" true) (mem "EvVal" true) (mem "EvId" true) (mem "IfaceMethod" true) (mem "declBinderNames" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "mapAccum" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -1027,7 +1047,6 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DUse false (UseGroup ("types" "route_key") ((mem "EvIndex" false) (mem "evidenceLookup" false) (mem "ifaceWordOf" false) (mem "replaceEntryIn" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" false) (mem "BinderTypeTable" false) (mem "addBinderRow" false))))
 (DUse false (UseGroup ("types" "stored_reads") ((mem "StoredRow" false) (mem "addStored" false) (mem "storedRowsOf" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "qualRows" false) (mem "qualPrepend" false) (mem "GraphCtx" true) (mem "CrossRun" true) (mem "GraphRun" true) (mem "GrantState" true) (mem "ModuleCtx" true) (mem "ModuleCells" true) (mem "ExportBinding" true) (mem "PredicateSlot" false) (mem "MethodPredicateSlot" false) (mem "CDeclaredPrefix" false) (mem "RecordInfo" false) (mem "MethodGrant" false) (mem "PublishedInvocationView" true) (mem "EvCell" true) (mem "SiteCell" true) (mem "LocalAbs" true) (mem "LocalAbsState" true) (mem "GrantBinder" false) (mem "GrantOcc" false) (mem "grantTopKey" false) (mem "methodGrantKey" false) (mem "setGrantIds" false) (mem "funSlotRows" false) (mem "funSlotTablePrepend" false))))
 (DData Public "ModuleKey" () ((variant "ModuleKey" (ConNamed (field "mkModule" (TyCon "String")) (field "mkSource" (TyCon "String")) (field "mkImports" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "mkGraph" (TyCon "String"))))) ())
 (DTypeSig true "moduleSourceKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "moduleSourceKey" ((PVar "mid") (PVar "path") (PVar "src")) (EApp (EVar "joinNl") (EListLit (EVar "mid") (EVar "path") (EVar "src"))))

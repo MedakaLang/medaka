@@ -14,6 +14,15 @@
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_goals.{
+  GoalPayload(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
+  Obligation(..), Predicate(..), SiteKind(..)
+}
+import types.tc_types.{GraphCtx(..)}
+import types.tc_decl_envs.{RecordInfo(..)}
+import types.tc_held.{LitLocs(..), AbsorptionEvent(..), Windowed(..)}
+import types.tc_impl_match.{HeadVarRoot(..), MStep(..)}
+import types.tc_walks.{MintMarks(..), QualifierDebt(..)}
 import frontend.ast.{
   Decl(..),
   EffAtomTy(..),
@@ -75,12 +84,6 @@ import types.effect_rows.{
   pureRow,
   rowFlat,
   isJoinCell,
-}
-import types.tc_types.{
-  LitLocs(..), AbsorptionEvent(..), GoalPayload(..), GraphCtx(..),
-  HeadVarRoot(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
-  MStep(..), MintMarks(..), Obligation(..), Predicate(..), QualifierDebt(..),
-  RecordInfo(..), SiteKind(..), Windowed(..)
 }
 import map as IdMap
 import map.{Map}
@@ -198,10 +201,17 @@ isPreludeOrigin : TyConOrigin -> Bool
 isPreludeOrigin (OriginModule m) = m == "core"
 isPreludeOrigin _ = False
 
+-- Two type constructors of one spelling, [name], and different declarations.
+public export data HeadClash = HeadClash {
+  name : String,
+  left : TyConOrigin,
+  right : TyConOrigin,
+}
+
 -- The two sides' application heads, when they are same-spelled type
 -- constructors of different declarations.
 export
-headIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+headIdConflict : Mono -> Mono -> Option HeadClash
 headIdConflict a b = tconIdConflict (spineHead a) (spineHead b)
 
 export
@@ -216,7 +226,7 @@ spineHead t = match normalize t
 -- the same shape, and walking them together is what pairs the conflicting head
 -- with its counterpart rather than reporting some unrelated head.
 export
-firstIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+firstIdConflict : Mono -> Mono -> Option HeadClash
 firstIdConflict a b = match (normalize a, normalize b)
   (TApp f1 x1, TApp f2 x2) =>
     orElseOpt (firstIdConflict f1 f2) (firstIdConflict x1 x2)
@@ -226,11 +236,11 @@ firstIdConflict a b = match (normalize a, normalize b)
 
 -- Two same-spelled type constructors of different declarations: the one
 -- place a conflict of identities is read off a pair of heads.
-tconIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+tconIdConflict : Mono -> Mono -> Option HeadClash
 tconIdConflict a b = match (normalize a, normalize b)
   (TCon n1 o1, TCon n2 o2) =>
     if n1 == n2 && not (sameTyConHead n1 o1 n2 o2) then
-      Some (n1, o1, o2)
+      Some HeadClash { name = n1, left = o1, right = o2 }
     else
       None
   _ => None
@@ -595,10 +605,9 @@ isUnboundTvar m = match normalize m
 -- a genuine interface-method occurrence — every real method quantifies at least
 -- its interface parameter — so a mono scheme reaching a `recordImplObligation`
 -- guard denotes a value-restricted local (a lambda/pattern var, or a
--- value-restricted simple `let`) and must NOT record a method obligation.  This
--- arm is retained verbatim; the old `(name, schemeIds) ∈ bodyLocalSchemesRef`
--- membership arm (generalized locals) is now the ENV is-local flag
--- (`lookupLocalFlag`, §TcEnv), which is lexically scoped and cannot go stale.
+-- value-restricted simple `let`) and must NOT record a method obligation.  A
+-- generalized local is told by the ENV is-local flag instead (`lookupLocalFlag`),
+-- which is lexically scoped.
 export
 isMonoScheme : Scheme -> Bool
 isMonoScheme (Forall [] [] [] _ _ _) = True
@@ -1114,7 +1123,7 @@ export
 schemeAuthIds : Scheme -> List Int
 schemeAuthIds (Forall _ _ avars _ _ _) = avars
 
--- The arrows a written type spells, as `core_ir_lower.methodArgTys` counts them.
+-- The arrows a written type spells, as `method_facts.methodArgTys` counts them.
 export
 tyArrowCount : Ty -> Int
 tyArrowCount (TyConstrained _ t) = tyArrowCount t
@@ -1759,12 +1768,7 @@ cohPpEach ctx cnt ms = map (ppGo ctx cnt 0) ms
 -- [generals]?  Only the GENERAL side's TyVars act as wildcards; the SPECIFIC side's
 -- are rigid and match only the same name.
 --
--- n=1 reduction is ALGEBRAIC, not a fixture claim: a single-param impl's head vector
--- has one type, and `zipL [g] [s] == [(g, s)]`, so
---     tySubsumesV [g] [s] == matchOneSided tyStep eqStr tyStructEq [(g, s)] []
--- which is the REMOVED `tySubsumes g s` body term for term.  Every single-param
--- decision is therefore unchanged by construction, not by fixture census.  A length
--- mismatch is not a match (no σ can equate vectors of different arity); it is
+-- A length mismatch is not a match (no σ can equate vectors of different arity); it is
 -- unreachable between two impls of ONE interface, which share that interface's arity.
 export
 tySubsumesV : List Ty -> List Ty -> Bool
@@ -1788,8 +1792,8 @@ tyStrictlyMoreSpecificV a b = tySubsumesV b a && not (tySubsumesV a b)
 
 -- AST-space step: rigid structural, NO normalize (raw AST patterns).  A TyEffect/
 -- TyConstrained wrapper on the general side is transparent — recurse into its body
--- with the specific side's own wrappers stripped (stripTyWrap), preserving the old
--- tySubsumeGo behaviour.  Exhaustive over every `Ty` constructor (ast.mdk), so
+-- with the specific side's own wrappers stripped (stripTyWrap).  Exhaustive
+-- over every `Ty` constructor (ast.mdk), so
 -- no catch-all — a new constructor must add an arm here, not rely on a
 -- wildcard (a hand-maintained count here would rot; see `TyRow`'s own arm
 -- below for why: a bare row atom has no wrapped type to recurse into, so it
@@ -2517,14 +2521,3 @@ rowKeyNaming nameOf row =
   let written = map atomText (atomsNorm atoms)
   let open = map nameOf (sort (map effvarId tails))
   lenKey "\{joinWith "," written}|\{joinWith "," open}"
-
--- Impl decls paired with their `requires` (implHeadsOf drops reqs; this keeps them).
-export
-implDeclsWithReqs : List Decl -> List (IfaceRef, List Ty, List Require)
-implDeclsWithReqs prog = flatMap implDeclWithReqs prog
-
-implDeclWithReqs : Decl -> List (IfaceRef, List Ty, List Require)
-implDeclWithReqs (DAttrib _ d) = implDeclWithReqs d
-implDeclWithReqs (DImpl { iface, tys, reqs, implOrigin, ... }) =
-  [(IfaceRef { irName = iface, irOrigin = implOrigin }, tys, reqs)]
-implDeclWithReqs _ = []

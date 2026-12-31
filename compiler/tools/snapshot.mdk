@@ -1,10 +1,20 @@
+import types.tc_drive.{Driven(..)}
 import support.path.{hostTextAt, chopExt, baseOf, canonicalOrSelf}
-import types.program_facts.{withSymbolOrigins}
+import types.program_facts.{
+  withSymbolOrigins, emptyFacts, factsOfElab, factsOfElabSources,
+  factsWithEvidence
+}
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
-import backend.emit_plan.{prepareWasmPlan}
-import backend.wasm_emit.{inputCtorFloatFieldsW}
-import types.typecheck.{checkedFfiExternTypeNamesModules}
+import backend.emit_plan.{prepareWasmPlan, buildEmitPlan}
+import backend.wasm_emit.{
+  inputCtorFloatFieldsW, emitProgramRecord as wasmRecord, makeWasmEmitInput
+}
+import types.typecheck.{
+  checkedFfiExternTypeNamesModules, driveInputsFor, checkOneDiags,
+  checkOneToLinesWithRuntime, elaborateModules, elaborateModulesWithReport,
+  hadTypeErrors, hadMatchWarnings
+}
 -- compiler/tools/snapshot.mdk — `medaka snapshot`: renders every stage of the
 -- pipeline for a fixture in one process, and compares or writes its snapshot
 -- (docs/ops/TESTING-DESIGN.md §4.3).
@@ -90,27 +100,13 @@ import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{externDecls, Decl(..), ExternDecl(..)}
 import frontend.lexer.{
-  tokenize,
-  tokenToString,
-  collectComments,
-  Comment,
-  commentLine,
-  commentCol,
-  commentText,
+  tokenize, tokenToString, collectComments, Comment, commentLine, commentCol,
+  commentText
 }
 import frontend.parser.{
-  parseResult,
-  parseErrorLine,
-  parseErrorCol,
-  parseErrorMessage,
-  parseWithPositions,
-  Positions,
-  DeclPos,
-  positionsDecls,
-  positionsVariantLines,
-  positionsLastContentLine,
-  declPosLine,
-  declPosEndLine,
+  parseResult, parseErrorLine, parseErrorCol, parseErrorMessage,
+  parseWithPositions, Positions, DeclPos, positionsDecls, positionsVariantLines,
+  positionsLastContentLine, declPosLine, declPosEndLine
 }
 import support.replace_file.{writeWhole}
 import tools.printer.{programToString}
@@ -124,56 +120,27 @@ import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.core_ir_sexp.{cprogramToSexp}
 import types.annotate.{annotateProgram}
 import types.publish.{tcMsg}
-import types.typecheck.{
-  driveInputsFor,
-  checkOneDiags,
-  checkOneToLinesWithRuntime,
-  elaborateModules,
-  elaborateModulesWithReport,
-  hadTypeErrors,
-  hadMatchWarnings,
-}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
-import types.program_facts.{
-  emptyFacts, factsOfElab, factsOfElabSources, factsWithEvidence
-}
-import eval.eval.{evalOneOutputFacts, funNamesOf, noMainMsg}
-import backend.emit_plan.{buildEmitPlan}
+import eval.eval.{evalOneOutputFacts, noMainMsg}
+import eval.top_groups.{funNamesOf}
 
 import ir.extern_lower.{externHeadRows}
 import backend.llvm_emit.{emitProgramRecord, makeEmitInput}
 -- A member alias gives the Wasm emitter a distinct local name, so BOTH backends are driven from ONE process
 -- over ONE lowered CProgram.  (This is what retired `tools/snap_wasm.mdk`, a re-export
 -- shim that existed solely because Medaka had no import aliasing.)
-import backend.wasm_emit.{
-  emitProgramRecord as wasmRecord,
-  makeWasmEmitInput,
-}
 import backend.wasm_symbols.{defectCode, defectMessage}
 import backend.llvm_symbols as LlvmSymbols
 import support.util.{
-  joinNl,
-  preludeModuleId,
-  joinWith,
-  splitNl,
-  startsWith,
-  anyList,
-  reverseL,
-  filterList,
+  joinNl, preludeModuleId, joinWith, splitNl, startsWith, anyList, reverseL,
+  filterList
 }
 import driver.profile_select.{carryManifestProfile}
-import driver.loader.{isPreludeFile, loadErrorMessage}
+import driver.module_trust.{isPreludeFile}
+import driver.load_error.{loadErrorMessage}
 import regex.{Regex, compileOrPanic, isFullMatch}
-import string.{
-  split,
-  replaceAll,
-  trim,
-  trimRight,
-  take,
-  drop,
-  toUpperAscii,
-}
+import string.{split, replaceAll, trim, trimRight, take, drop, toUpperAscii}
 import int as Int
 import list.{sortOn}
 
@@ -181,7 +148,6 @@ import list.{sortOn}
 
 -- Canonical FILE order.  (The worker renders in a different order — OFF-mode stages
 -- before ON-mode ones — and the supervisor reorders into this.)
-export
 snapSections : List String
 snapSections = [
   "META",
@@ -203,7 +169,6 @@ snapSections = [
 ]
 
 -- The ONE enforcement point for the header grammar: `^# <NAME>$`, anchored, exact.
-export
 isHeaderLine : String -> Bool
 isHeaderLine l = anyList (n => l == "# \{n}") snapSections
 
@@ -554,20 +519,20 @@ evalOf runtimeDecls coreDecls d =
 -- A program that does not typecheck without the prelude (it calls `println`, or
 -- compares a `deriving (Eq)` type with `==`) has no prelude-free elaboration, so its
 -- sections hold the errors in place of the text.
-emitBoth : String -> List String -> List Decl -> List Decl -> <IO> Unit
-emitBoth root sel runtimeDecls userDecls =
+emitBoth : SnapshotRun -> List Decl -> <IO> Unit
+emitBoth run userDecls =
   let (errors, _) =
     checkOneDiags
       (driveInputsFor !selectedProfile False [])
-      (resolveFile (openWalk runtimeDecls []) userModuleId userDecls)
+      (resolveFile (openWalk run.runtimeDecls []) userModuleId userDecls)
   if isEmpty errors then
-    emitElaborated root sel runtimeDecls userDecls
+    emitElaborated run userDecls
   else
     let messages = map tcMsg errors
-    if wants sel "LLVM" then
-      emitDiagSection root "LLVM" (refusedText ";" messages)
-    if wants sel "WASM" then
-      emitDiagSection root "WASM" (refusedText ";;" messages)
+    if wants run.sel "LLVM" then
+      emitDiagSection run.root "LLVM" (refusedText ";" messages)
+    if wants run.sel "WASM" then
+      emitDiagSection run.root "WASM" (refusedText ";;" messages)
 
 -- The comments of a refused section: a heading, then every line of [messages].
 refusedText : String -> List String -> String
@@ -576,18 +541,18 @@ refusedText cmt messages =
     ("\{cmt} REFUSED: the program does not typecheck without the prelude"
       :: map (l => "\{cmt} \{l}") (flatMap contentLines messages))
 
-emitElaborated : String -> List String -> List Decl -> List Decl -> <IO> Unit
-emitElaborated root sel runtimeDecls userDecls =
+emitElaborated : SnapshotRun -> List Decl -> <IO> Unit
+emitElaborated run userDecls =
   -- Elaborate then mangle, keyed off the MANGLED decls -- the order
   -- `entry_support.runEmitWith` runs (mirrors `llvm_emit_typed_main.mdk`'s
   -- `runEmit`), so a name-keyed table below sees the same stamped names a real
   -- build's tables do.
-  let (elab, _, outputs) =
+  let Driven { made = elab, outputs, ... } =
     elaborateModulesWithReport
       (driveInputsFor !selectedProfile False [])
       False
       None
-      (resolveFile (openWalk runtimeDecls []) userModuleId userDecls)
+      (resolveFile (openWalk run.runtimeDecls []) userModuleId userDecls)
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence
@@ -601,10 +566,10 @@ emitElaborated root sel runtimeDecls userDecls =
       (withSymbolOrigins origins (factsWithEvidence evTable externFacts))
       allDecls
   let _ =
-    if wants sel "LLVM" then
-      emitSection root "LLVM" (llvmOf runtimeDecls allDecls cp)
-  if wants sel "WASM" then
-    emitSection root "WASM" (wasmOf runtimeDecls allDecls cp)
+    if wants run.sel "LLVM" then
+      emitSection run.root "LLVM" (llvmOf run.runtimeDecls allDecls cp)
+  if wants run.sel "WASM" then
+    emitSection run.root "WASM" (wasmOf run.runtimeDecls allDecls cp)
 
 llvmOf : List Decl -> List Decl -> CProgram -> String
 llvmOf runtimeDecls allDecls cp =
@@ -713,7 +678,7 @@ runSnapshotWorker root sel files = match loadPrelude root
     ePutStrLn msg
     exit 1
   Ok (runtimeDecls, coreDecls) =>
-    workerLoop root sel runtimeDecls coreDecls files
+    workerLoop SnapshotRun { root, sel, runtimeDecls, coreDecls } files
 
 loadPrelude : String -> <IO> Result String (List Decl, List Decl)
 loadPrelude root = match readFile "\{root}/stdlib/runtime.mdk"
@@ -730,51 +695,51 @@ loadPrelude root = match readFile "\{root}/stdlib/runtime.mdk"
         Err _ => Err "snapshot: stdlib/core.mdk does not parse"
         Ok cd => Ok (desugarPrelude rd, desugarPrelude cd)
 
-workerLoop : String ->
-  List String ->
-  List Decl ->
-  List Decl ->
-  List String ->
-  <IO> Unit
-workerLoop root sel runtimeDecls coreDecls xs0 = go xs0
+-- What a worker renders every fixture with: the repository's [root], the selected
+-- sections and the desugared prelude.
+data SnapshotRun = SnapshotRun {
+  root : String,
+  sel : List String,
+  runtimeDecls : List Decl,
+  coreDecls : List Decl,
+}
+
+workerLoop : SnapshotRun -> List String -> <IO> Unit
+workerLoop run xs0 = go xs0
   where
     go [] = ()
     go (f :: rest) =
-      workerOne root sel runtimeDecls coreDecls f
+      workerOne run f
       go rest
 
-workerOne : String ->
-  List String ->
-  List Decl ->
-  List Decl ->
-  String ->
-  <IO> Unit
-workerOne root sel runtimeDecls coreDecls path =
+workerOne : SnapshotRun -> String -> <IO> Unit
+workerOne run path =
   putLineFlush "BEGIN \{path}"
-  let _ = match carryManifestProfile "\{root}/stdlib" path
-    Err le => emitDiagSection root "CRASH" "\{loadErrorMessage le}\n"
+  let _ = match carryManifestProfile "\{run.root}/stdlib" path
+    Err le => emitDiagSection run.root "CRASH" "\{loadErrorMessage le}\n"
     Ok _ => ()
-  workerRender root sel runtimeDecls coreDecls path
+  workerRender run path
   putLineFlush "END \{path}"
 
-workerRender : String ->
-  List String ->
-  List Decl ->
-  List Decl ->
-  String ->
-  <IO> Unit
-workerRender root sel runtimeDecls coreDecls path = match readFile path
+workerRender : SnapshotRun -> String -> <IO> Unit
+workerRender run path = match readFile path
   Err msg =>
-    emitDiagSection root "CRASH" "cannot read fixture: \{hostTextAt path msg}\n"
+    emitDiagSection
+      run.root
+      "CRASH"
+      "cannot read fixture: \{hostTextAt path msg}\n"
   Ok src =>
     -- SOURCE is emitted RAW — never normalized, never reflowed.
     emitRaw "SOURCE" src
-    let _ = if wants sel "TOKENS" then emitSection root "TOKENS" (tokensOf src)
     let _ =
-      if wants sel "COMMENTS" then emitSection root "COMMENTS" (commentsOf src)
+      if wants run.sel "TOKENS" then
+        emitSection run.root "TOKENS" (tokensOf src)
     let _ =
-      if wants sel "POSITIONS" then
-        emitSection root "POSITIONS" (positionsOf src)
+      if wants run.sel "COMMENTS" then
+        emitSection run.root "COMMENTS" (commentsOf src)
+    let _ =
+      if wants run.sel "POSITIONS" then
+        emitSection run.root "POSITIONS" (positionsOf src)
     match parseResult src
       -- parseResult, not parse: a parse failure is a rendered section, not a panic.
       --
@@ -787,7 +752,7 @@ workerRender root sel runtimeDecls coreDecls path = match readFile path
       -- allowlist.  Tagged here, at the only site that can know.
       Err e =>
         emitDiagSection
-          root
+          run.root
           "PARSE"
           (parseErrText
             (parseErrorLine e)
@@ -795,36 +760,39 @@ workerRender root sel runtimeDecls coreDecls path = match readFile path
             (parseErrorMessage e))
       Ok decls =>
         let mid =
-          if isPreludeFile "\{root}/stdlib" path then preludeModuleId else ""
-        workerStages root sel runtimeDecls coreDecls mid decls
+          if isPreludeFile "\{run.root}/stdlib" path then
+            preludeModuleId
+          else
+            ""
+        workerStages run mid decls
 
-workerStages : String ->
-  List String ->
-  List Decl ->
-  List Decl ->
-  String ->
-  List Decl ->
-  <IO> Unit
-workerStages root sel runtimeDecls coreDecls mid decls =
+workerStages : SnapshotRun -> String -> List Decl -> <IO> Unit
+workerStages run mid decls =
   let _ =
-    if wants sel "PARSE" then emitSection root "PARSE" (programToSexp decls)
+    if wants run.sel "PARSE" then
+      emitSection run.root "PARSE" (programToSexp decls)
   -- # PRINTER: reprinted source (AST -> source via tools.printer.programToString).
   -- Renders the comment-preserving reprint the retired diff_compiler_printer gate
   -- checked, in-process; decls here is the parseResult Ok list, identical to `parse`
   -- for a parseable fixture.
   let _ =
-    if wants sel "PRINTER" then
-      emitSection root "PRINTER" (programToString decls)
+    if wants run.sel "PRINTER" then
+      emitSection run.root "PRINTER" (programToString decls)
   let d = desugarStamped mid "" decls
   let _ =
-    if wants sel "DESUGAR" then emitSection root "DESUGAR" (programToSexp d)
-  let _ = if wants sel "MARK" then emitSection root "MARK" (markOf coreDecls d)
-  -- OFF-mode (eval-path) stages first...
-  let _ = if wants sel "TYPES" then emitTypes root runtimeDecls mid d
+    if wants run.sel "DESUGAR" then
+      emitSection run.root "DESUGAR" (programToSexp d)
   let _ =
-    if wants sel "TYPES_USER" then
-      emitTypesUser root runtimeDecls coreDecls mid d
-  let _ = if wants sel "CORE_IR" then emitSection root "CORE_IR" (coreIrOf d)
+    if wants run.sel "MARK" then
+      emitSection run.root "MARK" (markOf run.coreDecls d)
+  -- OFF-mode (eval-path) stages first...
+  let _ =
+    if wants run.sel "TYPES" then emitTypes run.root run.runtimeDecls mid d
+  let _ =
+    if wants run.sel "TYPES_USER" then
+      emitTypesUser run.root run.runtimeDecls run.coreDecls mid d
+  let _ =
+    if wants run.sel "CORE_IR" then emitSection run.root "CORE_IR" (coreIrOf d)
   -- ...then the RUNNABLE stages, but ONLY for a fixture that has a `main`.
   --
   -- Most front-end fixtures (the whole parse/desugar corpus) are decl soup with no
@@ -851,14 +819,12 @@ workerStages root sel runtimeDecls coreDecls mid decls =
     -- cost us the LLVM/WASM sections.  (Concretely: llvm_fixtures/abort_exit_after_output
     -- calls `exit`, which ends the interpreter's process as soon as EVAL runs it,
     -- while both backends emit it perfectly well.)
-    let _ =
-      if wants sel "LLVM" || wants sel "WASM" then
-        emitBoth root sel runtimeDecls d
-    if wants sel "EVAL" then
-      emitSection root "EVAL" (evalOf runtimeDecls coreDecls d)
-  else if wants sel "EVAL" then
+    let _ = if wants run.sel "LLVM" || wants run.sel "WASM" then emitBoth run d
+    if wants run.sel "EVAL" then
+      emitSection run.root "EVAL" (evalOf run.runtimeDecls run.coreDecls d)
+  else if wants run.sel "EVAL" then
     emitDiagSection
-      root
+      run.root
       "CRASH"
       ":0:0: runtime error [\{ENoMain}]: \{noMainMsg}\n"
 
@@ -1269,7 +1235,6 @@ metaDiagsIn (l :: rest) =
 
 -- Read a snapshot back.  SOURCE is taken by exact line count from META; every other
 -- section is delimited by the header grammar.
-export
 parseSnapshot : String -> List (String, String)
 parseSnapshot text =
   let ls = splitNl text

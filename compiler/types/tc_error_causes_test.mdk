@@ -44,7 +44,11 @@ errorRow (d@(Diag _ _ _ loc help _ _)) = match loc
   None => (0, messageText d, help)
 
 prices : String
-prices = "export rate = 3\n\nexport half = 0.5\n"
+prices = """
+  export rate = 3
+
+  export half = 0.5
+  """
 
 -- [wanted] is the line and the message of each error of the program [ls].
 reports : List String -> List (Int, String) -> <IO> Expectation
@@ -239,10 +243,10 @@ ambiguousNamed =
 test "an ambiguous superinterface instance is reported at the impl that requires it" = expectAll
   [
     reports ambiguousSuper [(15, ambiguousNamed)],
-    reports (ambiguousSuper
-      ++ ["", "main = println (name (Pair 1 2 : Pair Int Int))"]) [
-      (15, "\{ambiguousNamed}, and again on line 18"),
-    ],
+    reports
+      (ambiguousSuper
+        ++ ["", "main = println (name (Pair 1 2 : Pair Int Int))"])
+      [(15, "\{ambiguousNamed}, and again on line 18")],
   ]
 
 test "calls that take one argument and are each of the wrong module are two reports" =

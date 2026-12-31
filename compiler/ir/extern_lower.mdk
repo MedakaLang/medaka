@@ -26,7 +26,6 @@ export
 externVar : ExternDeclFact -> CExpr
 externVar fact = CVar fact.symbol AGlobal
 
-export
 externFact : ExternSource -> ExternDeclFact
 externFact s = ExternDeclFact {
   symbol = s.sourceSymbol,

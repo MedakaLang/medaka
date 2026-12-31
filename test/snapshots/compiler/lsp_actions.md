@@ -10,7 +10,7 @@ stages=DESUGAR,MARK
 -- rule in its title and refers to no diagnostic.
 
 import driver.diagnostic_value.{Diag(..), Fix(..), eachPlace}
-import driver.loader.{findProjectRoot}
+import driver.search_roots.{findProjectRoot}
 import driver.package_graph.{entryDirOf}
 import frontend.ast.{Loc(..)}
 import frontend.syntax_source.{SourceSpan(..)}
@@ -144,12 +144,12 @@ findingAction (snapshot@(SourceSnapshot _ _ _ _ index)) span finding =
       let places = toList finding.loc ++ map (e => e.feSpan) fix.fixEdits
       if any (touches index span) places then
         toList
-          (editAction snapshot (fixTitle
-            finding.rule
-            fix.fixMessage
-            fix.fixApplicability) quickFixKind edits [
-            ("isPreferred", JBool (fix.fixApplicability == Safe)),
-          ])
+          (editAction
+            snapshot
+            (fixTitle finding.rule fix.fixMessage fix.fixApplicability)
+            quickFixKind
+            edits
+            [("isPreferred", JBool (fix.fixApplicability == Safe))])
       else
         []
     None => []
@@ -242,7 +242,7 @@ fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Fix" true) (mem "eachPlace" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "syntax_source") ((mem "SourceSpan" true))))
@@ -296,7 +296,7 @@ fixAllAction (snapshot@(SourceSnapshot _ _ _ text index)) path fixedText =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Fix" true) (mem "eachPlace" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "syntax_source") ((mem "SourceSpan" true))))

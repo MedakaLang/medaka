@@ -246,24 +246,23 @@ storedGroup dir inflateBin = expectAll [
 -- the two empty-fixture guards (checks 19-20).
 fixedGroup : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 fixedGroup dir inflateBin = expectAll [
-  withFixture (textFixture
-    dir
-    "hw"
-    "hello world hello world hello world") (src =>
-    expectEach
-      (map
-        (lvl => (
-          "gzip -\{intToString lvl} small compressible text",
-          roundTrip
-            dir
-            inflateBin
-            "hw_\{intToString lvl}"
-            "gzip -\{intToString lvl} small compressible text"
-            src
-            lvl
-            "1",
-        ))
-        [1..=9])),
+  withFixture
+    (textFixture dir "hw" "hello world hello world hello world")
+    (src =>
+      expectEach
+        (map
+          (lvl => (
+            "gzip -\{intToString lvl} small compressible text",
+            roundTrip
+              dir
+              inflateBin
+              "hw_\{intToString lvl}"
+              "gzip -\{intToString lvl} small compressible text"
+              src
+              lvl
+              "1",
+          ))
+          [1..=9])),
   withFixture (textFixture dir "hello" "hello") (src =>
     roundTrip
       dir
@@ -282,29 +281,29 @@ fixedGroup dir inflateBin = expectAll [
       src
       1
       "1"),
-  withFixture (textFixture
-    dir
-    "phrase"
-    (take
-      2000
-      (join "" (replicate 200 "the quick brown fox ")))) (src => expectAll [
-    roundTrip
+  withFixture
+    (textFixture
       dir
-      inflateBin
-      "phrase_l1"
-      "gzip 2000 bytes of a repeated phrase (long back-references), level 1"
-      src
-      1
-      "1",
-    roundTrip
-      dir
-      inflateBin
-      "phrase_l9"
-      "gzip 2000 bytes of a repeated phrase (long back-references), level 9"
-      src
-      9
-      "1",
-  ]),
+      "phrase"
+      (take 2000 (join "" (replicate 200 "the quick brown fox "))))
+    (src => expectAll [
+      roundTrip
+        dir
+        inflateBin
+        "phrase_l1"
+        "gzip 2000 bytes of a repeated phrase (long back-references), level 1"
+        src
+        1
+        "1",
+      roundTrip
+        dir
+        inflateBin
+        "phrase_l9"
+        "gzip 2000 bytes of a repeated phrase (long back-references), level 9"
+        src
+        9
+        "1",
+    ]),
   withFixture (textFixture dir "empty" "") (src => expectAll [
     fixtureSize src 0 "empty file",
     roundTrip
@@ -505,20 +504,22 @@ zeroDistGroup dir inflateBin =
 -- The dynamic-Huffman round trips (checks 21-26), each asserting BTYPE=2.
 dynamicGroup : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 dynamicGroup dir inflateBin = expectAll [
-  withFixture (textFixture
-    dir
-    "big_repeat"
-    (join
-      ""
-      (replicate 2260 "the quick brown fox jumps over the lazy dog. "))) (src =>
-    roundTrip
+  withFixture
+    (textFixture
       dir
-      inflateBin
       "big_repeat"
-      "100 KB repeated string, multiple dynamic blocks"
-      src
-      6
-      "2"),
+      (join
+        ""
+        (replicate 2260 "the quick brown fox jumps over the lazy dog. ")))
+    (src =>
+      roundTrip
+        dir
+        inflateBin
+        "big_repeat"
+        "100 KB repeated string, multiple dynamic blocks"
+        src
+        6
+        "2"),
   roundTrip
     dir
     inflateBin
@@ -537,18 +538,20 @@ dynamicGroup dir inflateBin = expectAll [
       6
       "2"),
   zeroDistGroup dir inflateBin,
-  withFixture (textFixture
-    dir
-    "window_boundary"
-    (take 32800 (join "" (replicate 2000 "window boundary probe, ")))) (src =>
-    roundTrip
+  withFixture
+    (textFixture
       dir
-      inflateBin
       "window_boundary"
-      "just over the 32768-byte window boundary"
-      src
-      6
-      "2"),
+      (take 32800 (join "" (replicate 2000 "window boundary probe, "))))
+    (src =>
+      roundTrip
+        dir
+        inflateBin
+        "window_boundary"
+        "just over the 32768-byte window boundary"
+        src
+        6
+        "2"),
   seedGroup dir inflateBin "\{medakaRoot ()}/compiler/seed/emitter.ll.gz",
 ]
 
@@ -556,63 +559,67 @@ dynamicGroup dir inflateBin = expectAll [
 -- corruption on stored and dynamic streams.
 errorGroup : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 errorGroup dir inflateBin = expectAll [
-  withFixture (bytesFixture
-    dir
-    "big"
-    200000
-    scramble) (src => withFixture (gzipOf dir 1 src "big") (bigGz => expectAll [
-    withFixture (truncFixture dir "trunc" bigGz (_ => 5000)) (p =>
-      expectFail dir inflateBin "truncated stream" p "end of input"),
-    withFixture (truncFixture dir "trunc2" bigGz (_ => 100)) (p =>
-      expectFail dir inflateBin "severely truncated stream" p "end of input"),
-  ])),
-  withFixture (textFixture
-    dir
-    "notgz"
-    "not a gzip file at all, just text") (p =>
-    expectFail dir inflateBin "not a gzip stream" p "magic"),
-  withFixture (bytesFixture dir "crc" 200 scramble) (src => withFixture (gzipOf
-    dir
-    1
-    src
-    "crc") (crcGz => expectAll [
-    withFixture (patchFixture dir "crcbad" crcGz (n => n - 8)) (p =>
-      expectFail dir inflateBin "corrupted trailer CRC-32 is rejected" p "CRC"),
-    withFixture (patchFixture dir "isizebad" crcGz (n => n - 4)) (p =>
-      expectFail dir inflateBin "corrupted trailer ISIZE is rejected" p "ISIZE"),
-  ])),
-  withFixture (gzipOf
-    dir
-    6
-    "\{medakaRoot ()}/compiler/frontend/parser.mdk"
-    "dyn") (dynGz =>
-    btypeThen
-      "dynamic Huffman error-path setup"
-      dynGz
-      "2"
-      (expectAll [
-        withFixture (truncFixture dir "dyn_trunc_mid" dynGz (/ 2)) (p =>
-          expectFail
-            dir
-            inflateBin
-            "dynamic Huffman: truncated mid-stream (half the file)"
-            p
-            "end of input"),
-        withFixture (truncFixture dir "dyn_trunc_header" dynGz (_ => 15)) (p =>
-          expectFail
-            dir
-            inflateBin
-            "dynamic Huffman: truncated inside the HLIT/HDIST/HCLEN header"
-            p
-            "end of input"),
-        withFixture (patchFixture dir "dyn_crcbad" dynGz (n => n - 8)) (p =>
-          expectFail
-            dir
-            inflateBin
-            "dynamic Huffman: corrupted trailer CRC-32 is rejected"
-            p
-            "CRC"),
-      ])),
+  withFixture
+    (bytesFixture dir "big" 200000 scramble)
+    (src => withFixture (gzipOf dir 1 src "big") (bigGz => expectAll [
+      withFixture (truncFixture dir "trunc" bigGz (_ => 5000)) (p =>
+        expectFail dir inflateBin "truncated stream" p "end of input"),
+      withFixture (truncFixture dir "trunc2" bigGz (_ => 100)) (p =>
+        expectFail dir inflateBin "severely truncated stream" p "end of input"),
+    ])),
+  withFixture
+    (textFixture dir "notgz" "not a gzip file at all, just text")
+    (p => expectFail dir inflateBin "not a gzip stream" p "magic"),
+  withFixture
+    (bytesFixture dir "crc" 200 scramble)
+    (src => withFixture (gzipOf dir 1 src "crc") (crcGz => expectAll [
+      withFixture (patchFixture dir "crcbad" crcGz (n => n - 8)) (p =>
+        expectFail
+          dir
+          inflateBin
+          "corrupted trailer CRC-32 is rejected"
+          p
+          "CRC"),
+      withFixture (patchFixture dir "isizebad" crcGz (n => n - 4)) (p =>
+        expectFail
+          dir
+          inflateBin
+          "corrupted trailer ISIZE is rejected"
+          p
+          "ISIZE"),
+    ])),
+  withFixture
+    (gzipOf dir 6 "\{medakaRoot ()}/compiler/frontend/parser.mdk" "dyn")
+    (dynGz =>
+      btypeThen
+        "dynamic Huffman error-path setup"
+        dynGz
+        "2"
+        (expectAll [
+          withFixture (truncFixture dir "dyn_trunc_mid" dynGz (/ 2)) (p =>
+            expectFail
+              dir
+              inflateBin
+              "dynamic Huffman: truncated mid-stream (half the file)"
+              p
+              "end of input"),
+          withFixture
+            (truncFixture dir "dyn_trunc_header" dynGz (_ => 15))
+            (p =>
+              expectFail
+                dir
+                inflateBin
+                "dynamic Huffman: truncated inside the HLIT/HDIST/HCLEN header"
+                p
+                "end of input"),
+          withFixture (patchFixture dir "dyn_crcbad" dynGz (n => n - 8)) (p =>
+            expectFail
+              dir
+              inflateBin
+              "dynamic Huffman: corrupted trailer CRC-32 is rejected"
+              p
+              "CRC"),
+        ])),
 ]
 
 test "inflate_oracle: stored, fixed, dynamic round trips and error paths (checks 1-34)" = withScratchDir

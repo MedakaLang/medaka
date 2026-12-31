@@ -11,7 +11,9 @@ import support.content_digest.{sha256Hex}
 import support.source_index.{
   SourceIndex, indexSource, offsetToSourcePosition, sourcePositionToOffset
 }
-import tools.source_edits.{EditError(..), SourceEdit(..), applySourceEdits}
+import tools.source_edits.{
+  EditError(..), Replacement(..), SourceEdit(..), applySourceEdits
+}
 import tools.source_snapshot.{makeSnapshot, snapshotId}
 
 -- One replacement.  [teFrom] and [teTo] count codepoints of the text before the edit,
@@ -37,16 +39,16 @@ public export data FileEdit = FileEdit {
 textDigest : String -> String
 textDigest = sha256Hex
 
--- The edits `(from, to, replacement)` of the file [path] holding [text].
+-- The edits [parts] of the file [path] holding [text].
 export
-editFile : String ->
-  String ->
-  List (Int, Int, String) ->
-  Result EditError FileEdit
+editFile : String -> String -> List Replacement -> Result EditError FileEdit
 editFile path text parts =
   let snapshot = makeSnapshot path None 0 text
   let index = indexSource text
-  let edits = map (textEdit index text) (sortOn ((a, b, _) => (a, b)) parts)
+  let edits =
+    map
+      (textEdit index text)
+      (sortOn ((p : Replacement) => (p.from, p.to)) parts)
   let sources =
     map
       (e =>
@@ -66,8 +68,8 @@ editFile path text parts =
       feEdits = edits,
     }
 
-textEdit : SourceIndex -> String -> (Int, Int, String) -> TextEdit
-textEdit index text (from, to, replacement) =
+textEdit : SourceIndex -> String -> Replacement -> TextEdit
+textEdit index text (Replacement from to replacement) =
   let (sl, sc) = optionOr (0, 0) (offsetToSourcePosition index from)
   let (el, ec) = optionOr (0, 0) (offsetToSourcePosition index to)
   let inside = 0 <= from && from <= to && to <= stringLength text
@@ -114,7 +116,7 @@ shiftOf counts edits =
 
 -- The line replacements that turn [before] into [after], as `editFile` takes them.
 export
-lineEdits : String -> String -> List (Int, Int, String)
+lineEdits : String -> String -> List Replacement
 lineEdits before after =
   editScript (linesWithEnds before) (linesWithEnds after)
     |> groupBy (a b => isKept a == isKept b)
@@ -124,14 +126,15 @@ isKept : Edit a -> Bool
 isKept (Keep _) = True
 isKept _ = False
 
-hunksFrom : Int -> List (List (Edit String)) -> List (Int, Int, String)
+hunksFrom : Int -> List (List (Edit String)) -> List Replacement
 hunksFrom _ [] = []
 hunksFrom at (group :: rest) =
   let end = at + sum (map lengthBefore group)
   if all isKept group then
     hunksFrom end rest
   else
-    (at, end, stringConcat (filterMap insertedLine group)) :: hunksFrom end rest
+    Replacement at end (stringConcat (filterMap insertedLine group))
+      :: hunksFrom end rest
 
 lengthBefore : Edit String -> Int
 lengthBefore (Keep line) = stringLength line

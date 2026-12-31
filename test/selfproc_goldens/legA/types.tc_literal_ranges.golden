@@ -1,0 +1,5 @@
+checkFixedWidthLiterals : ModuleCtx -> List (Mono, Int, Option Loc) -> Unit
+checkWideLiteral : ModuleCtx -> (Mono, String, Int, Int, Bool, Option Loc) -> Unit
+checkWideLiterals : ModuleCtx -> List (Mono, String, Int, Int, Bool, Option Loc) -> Unit
+refuseLiteral : ModuleCtx -> Option Loc -> String -> Option String -> Unit
+wideFitsI64 : Int -> Int -> Bool -> Bool

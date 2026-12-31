@@ -6,8 +6,8 @@ stages=DESUGAR,MARK
 -- code: its opening line, its operands, and where it finds its parameters and captures.
 
 import backend.wasm_symbol_names as WN
-import backend.wasm_demand.{Env, isPlainParam}
-import backend.wasm_demand as WD
+import backend.wasm_core_shapes.{isPlainParam}
+import backend.wasm_scope.{Env, EnvRef(..)}
 import backend.wasm_closures as WC
 import frontend.ast.{Pat(..)}
 import list.{range}
@@ -150,7 +150,7 @@ export
 syntheticEnv : List String -> Int -> Env -> Env
 syntheticEnv [] _ env = env
 syntheticEnv (name :: rest) i env =
-  syntheticEnv rest (i + 1) (omInsert name (WD.LocalSynthetic i) env)
+  syntheticEnv rest (i + 1) (omInsert name (LocalSynthetic i) env)
 
 argLoadPosition : Int -> List String
 argLoadPosition i = [
@@ -163,8 +163,8 @@ argLoadPosition i = [
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "isPlainParam" false))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_core_shapes") ((mem "isPlainParam" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "EnvRef" true))))
 (DUse false (UseAlias ("backend" "wasm_closures") "WC"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true))))
 (DUse false (UseGroup ("list") ((mem "range" false))))
@@ -215,14 +215,14 @@ argLoadPosition i = [
 (DFunDef false "capLoadAt" ((PVar "arity") (PTuple (PVar "i") (PVar "c"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EApp (EVar "WC.closTypeName") (EVar "arity")))) (ELit (LString " $env"))) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "array.get $argarr")) (ELit (LString "ref.as_non_null")) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "c")))))
 (DTypeSig true "syntheticEnv" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Env") (TyCon "Env")))))
 (DFunDef false "syntheticEnv" ((PList) PWild (PVar "env")) (EVar "env"))
-(DFunDef false "syntheticEnv" ((PCons (PVar "name") (PVar "rest")) (PVar "i") (PVar "env")) (EApp (EApp (EApp (EVar "syntheticEnv") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "WD.LocalSynthetic") (EVar "i"))) (EVar "env"))))
+(DFunDef false "syntheticEnv" ((PCons (PVar "name") (PVar "rest")) (PVar "i") (PVar "env")) (EApp (EApp (EApp (EVar "syntheticEnv") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "LocalSynthetic") (EVar "i"))) (EVar "env"))))
 (DTypeSig false "argLoadPosition" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "argLoadPosition" ((PVar "i")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiArgs")) (ELit (LInt 0))))) (ELit (LString ""))) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "array.get $argarr")) (ELit (LString "ref.as_non_null")) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "Env" false) (mem "isPlainParam" false))))
-(DUse false (UseAlias ("backend" "wasm_demand") "WD"))
+(DUse false (UseGroup ("backend" "wasm_core_shapes") ((mem "isPlainParam" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "Env" false) (mem "EnvRef" true))))
 (DUse false (UseAlias ("backend" "wasm_closures") "WC"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true))))
 (DUse false (UseGroup ("list") ((mem "range" false))))
@@ -273,6 +273,6 @@ argLoadPosition i = [
 (DFunDef false "capLoadAt" ((PVar "arity") (PTuple (PVar "i") (PVar "c"))) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WSelfClosure")) (ELit (LInt 0))))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (ELit (LString "struct.get $")) (EApp (EVar "$core.display") (EApp (EVar "WC.closTypeName") (EVar "arity")))) (ELit (LString " $env"))) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "array.get $argarr")) (ELit (LString "ref.as_non_null")) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "gname") (EVar "c")))))
 (DTypeSig true "syntheticEnv" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Env") (TyCon "Env")))))
 (DFunDef false "syntheticEnv" ((PList) PWild (PVar "env")) (EVar "env"))
-(DFunDef false "syntheticEnv" ((PCons (PVar "name") (PVar "rest")) (PVar "i") (PVar "env")) (EApp (EApp (EApp (EVar "syntheticEnv") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "WD.LocalSynthetic") (EVar "i"))) (EVar "env"))))
+(DFunDef false "syntheticEnv" ((PCons (PVar "name") (PVar "rest")) (PVar "i") (PVar "env")) (EApp (EApp (EApp (EVar "syntheticEnv") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "LocalSynthetic") (EVar "i"))) (EVar "env"))))
 (DTypeSig false "argLoadPosition" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "argLoadPosition" ((PVar "i")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "local.get ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "syntheticLocalName") (EVar "WN.WAbiArgs")) (ELit (LInt 0))))) (ELit (LString ""))) (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "i"))) (ELit (LString "array.get $argarr")) (ELit (LString "ref.as_non_null")) (EBinOp "++" (ELit (LString "local.set $")) (EApp (EVar "wParamId") (EApp (EVar "ParamPosition") (EVar "i"))))))

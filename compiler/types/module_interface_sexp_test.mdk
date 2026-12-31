@@ -3,6 +3,8 @@
 -- `keyedDrive` with source keys, as the keyed callers do;
 -- each test uses module ids of its own, because the module cache is keyed by
 -- module id and lives for the process.
+import types.tc_decl_envs.{PublishedInvocationView(..)}
+import types.tc_grant_state.{MethodGrant(..)}
 import support.diag_codes.{DiagCode(..)}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
@@ -45,7 +47,6 @@ import types.module_tree_sexp.{decodeTreePayload}
 import types.interface_sexp_test.{withBadTyvarId}
 import types.publish.{PubScheme, TcDiag(..), Behind(..), ppPubScheme}
 import types.runtime_types.{BinderRow(..), RuntimeType}
-import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
 
 -- The key a file's header claims, read off that line alone: the version and the
 -- header's shape are checked, the digest and the sections are not.
@@ -523,7 +524,7 @@ holding join joins = any (j => joinKey j == joinKey join) joins
 -- What a one-section read gave: the module whose row the chosen interface
 -- holds, `none` for no section, else the refusal.
 picked : Result InterfaceFault (Int, Option ModuleInterface) -> String
-picked (Ok (_, Some mi)) = fst mi.miRow
+picked (Ok (_, Some mi)) = mi.miRow.modId
 picked (Ok (_, None)) = "none"
 picked (Err e) = verdict (Err e)
 
@@ -937,7 +938,7 @@ test "an empty compiler identity is stale on either side" =
     ),
     (
       "both are stamped alike",
-      expectEqual None (keyDifference expected expected),
+      expectNone (keyDifference expected expected),
     ),
   ]
 
@@ -1345,10 +1346,12 @@ rowTexts = map (d => renderSExp (diagNode d))
 
 -- The file of [mi] holding the carried rows [rows].
 carryingFile : ModuleInterface -> List TcDiag -> String
-carryingFile mi rows = encodeModuleFileCarrying factsFileCodec (fileKeyOf
-  mi.miKey.mkModule) writerHigh rows [
-  ModuleSection { msJoins = [], msInterface = mi },
-]
+carryingFile mi rows = encodeModuleFileCarrying
+  factsFileCodec
+  (fileKeyOf mi.miKey.mkModule)
+  writerHigh
+  rows
+  [ModuleSection { msJoins = [], msInterface = mi }]
 
 -- The carried rows the served reader hands back with the interface of [text].
 carriedOfFile : ModuleInterface -> String -> Result InterfaceFault (List TcDiag)
@@ -1524,9 +1527,8 @@ test "a torn tree payload is refused at its path" =
 
 -- [mi] with the two fields `factsSectionReader` steps over read back empty.
 withSkippedEmptied : ModuleInterface -> ModuleInterface
-withSkippedEmptied mi = match mi.miRow
-  (mid, (_, errs, warns)) =>
-    { mi | miRow = (mid, ([], errs, warns)), miBinders = [] }
+withSkippedEmptied mi =
+  { mi | miRow = { mi.miRow | schemes = [] }, miBinders = [] }
 
 -- The sections of the file [text], read by [reader] under the key the file
 -- claims, each interface passed through [f].

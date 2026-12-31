@@ -12,8 +12,10 @@ dynJudging : DynCtx -> DynCtx
 emptyBuiltinClasses : BuiltinClasses
 emptyClassEnv : ClassEnv
 emptyDataEnv : DataEnv
+emptyDeclEnvAcc : DeclEnvAcc
 emptyDeclEnvSeedAcc : DeclEnvSeedAcc
 emptyDeclEnvs : DeclEnvs
+emptyImplAcc : ImplAcc
 emptyImplEnv : ImplEnv
 emptyImplUniverse : ImplUniverse
 emptyMethodEnv : MethodEnv

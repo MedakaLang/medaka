@@ -56,11 +56,12 @@
 -- the facts doors' reader (`factsSectionReader`) is the exception inside the two
 -- fields it steps over: there a malformed node is not seen, and it returns `Ok`
 -- with both fields empty.
--- What a section reader (`decodeModuleSectionGated`, over the full reader; the
--- facts doors serve through `factsSectionReader`) guarantees: the header, the
--- index, the file's length and the chosen section are intact.  It never hashes
+-- What reading one section (`decodeModuleSectionGatedWith`; the facts doors serve
+-- through `factsSectionReader`) guarantees: the header, the index, the file's length and the chosen section are intact.  It never hashes
 -- the other sections, so one whose bytes lie is not noticed there;
 -- `decodeModuleFileGated` verifies every section and refuses such a file.
+import types.tc_decl_envs.{PublishedInvocationView(..)}
+import types.tc_grant_state.{MethodGrant(..)}
 import frontend.ast.{BinderId(..), Loc(..)}
 import frontend.ast_codec.{sexpBinderId}
 import list.{mapAccum}
@@ -94,11 +95,10 @@ import types.module_interface.{
   freshModuleSerial, moduleKeyText
 }
 import types.prelude_interface.{joinKey}
-import types.publish.{ModDiags, PubScheme, TcDiag(..), Behind(..)}
+import types.publish.{ModDiags(..), PubScheme, TcDiag(..), Behind(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
-import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
 
 -- ── the value ───────────────────────────────────────────────────────────────
 
@@ -197,11 +197,11 @@ carriedText diags =
   renderSExp (tagged "carried" [listSExp diagNode diags]) ++ "\n"
 
 modDiagsNode : ModDiags -> SExp
-modDiagsNode (mid, (schemes, errs, warns)) = tagged "moddiags" [
-  SAtom mid,
-  listSExp (b => bindingSExp (fst b) (snd b)) schemes,
-  listSExp diagNode errs,
-  listSExp diagNode warns,
+modDiagsNode row = tagged "moddiags" [
+  SAtom row.modId,
+  listSExp (b => bindingSExp (fst b) (snd b)) row.schemes,
+  listSExp diagNode row.errors,
+  listSExp diagNode row.warnings,
 ]
 
 exportNode : FrozenExport -> SExp
@@ -292,13 +292,12 @@ interfaceNode (ModuleInterface _key _keyText _serial _content row exports _priva
 export
 observedInterfaceText : ModuleInterface -> String
 observedInterfaceText mi =
-  let (mid, _) = mi.miRow
   let effIds = ids => tagged effIdsTag [listSExp intNode ids]
   renderSExp
     (canonicalIds
       (tagged "observed" [
         interfaceNode { mi |
-          miRow = (mid, ([], [], [])),
+          miRow = { mi.miRow | schemes = [], errors = [], warnings = [] },
           miBinders = [],
           miExistentials = [],
           miPatternAuth = [],
@@ -453,11 +452,11 @@ decDiag path node = misfit path [("tcdiag", 6)] node
 
 decModDiags : Reader ModDiags
 decModDiags path (SList [SAtom "moddiags", m, ss, es, ws]) = do
-  mid <- expectAtom (at path "moddiags" 1) m
+  modId <- expectAtom (at path "moddiags" 1) m
   schemes <- listOfSExp bindingUnder (at path "moddiags" 2) ss
-  errs <- listOfSExp decDiag (at path "moddiags" 3) es
-  warns <- listOfSExp decDiag (at path "moddiags" 4) ws
-  Ok (mid, (schemes, errs, warns))
+  errors <- listOfSExp decDiag (at path "moddiags" 3) es
+  warnings <- listOfSExp decDiag (at path "moddiags" 4) ws
+  Ok ModDiags { modId, schemes, errors, warnings }
 decModDiags path node = misfit path [("moddiags", 4)] node
 
 -- A standalone alternative: `none`, `(some <pub>)`, or `same` for [scheme] itself.
@@ -609,7 +608,7 @@ fullSectionReader key path text = mapErr Malformed (do
 -- `decInterface` gives a field no file holds:
 --   the diagnostics row's scheme list, read back as `[]`: its only readers are
 --   keyed by the entry module (`typecheck.setMainSchemeIfEntry`,
---   `diagnostics.publishedEntrySchemes`), which is never served from a file,
+--   `publish.publishedEntrySchemes`), which is never served from a file,
 --   and `publish.graphCells` finds no live cell in a scheme decoded from one;
 --   the binder rows (`miBinders`), read back as `[]`: their only reader is
 --   `cpBinders` (the tree drives and `interface write`), and the VM's policy

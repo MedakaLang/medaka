@@ -1,5 +1,5 @@
 # META
-source_lines=608
+source_lines=609
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_variance: polarity and variance of declared types: occurrence polarity, polarity joins
@@ -19,13 +19,14 @@ stages=DESUGAR,MARK
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.tc_types.{
-  Polarity(..), Predicate(..), Windowed(..), DeclEnvModule, ModuleCtx,
-  PolarityTable
-}
+import types.tc_goals.{Predicate(..)}
+import types.tc_types.{ModuleCtx}
+import types.tc_param_kinds.{padAnns}
+import types.tc_decl_envs.{Polarity(..), DeclEnvModule, PolarityTable}
+import types.tc_slot_variance.{builtinPolarities, polarityAt}
 import types.tc_mono.{tyAppSpine}
-import types.tc_env.{declEnvVisibleTo, padAnns, tyTabKey}
-import types.tc_unify.{builtinPolarities, polarityAt}
+import types.tc_env.{declEnvVisibleTo, tyTabKey}
+import types.tc_held.{Windowed(..)}
 import frontend.visibility.{declExportsIn, nsTypes}
 import frontend.ast.{
   ConPayload(..),
@@ -312,8 +313,8 @@ polarityEq PInv PInv = True
 polarityEq PPhantom PPhantom = True
 polarityEq _ _ = False
 
--- The population half, mirroring `declEnvKindEntries` arm for arm — including
--- its `DAttrib` unwrap.  It is a FOLD, not a `map`: each decl's entry is
+-- The population half, with the `DAttrib` unwrap of the kinds
+-- (`tc_param_kinds.kindHeadOf`).  It is a FOLD, not a `map`: each decl's entry is
 -- prepended to the table the NEXT decl composes against, so a wrapper declared
 -- after the type it wraps sees it.  A wrapper declared BEFORE finds no
 -- row in one pass, so `declEnvPolarityEntriesFix` above, its only caller, iterates it to
@@ -611,10 +612,14 @@ declPolarityKeys ((DTypeAlias { tyAliasName = n, tyAliasOrigin = o }) :: rest) =
   tyTabKey o n :: declPolarityKeys rest
 declPolarityKeys (_ :: rest) = declPolarityKeys rest
 # DESUGAR
-(DUse false (UseGroup ("types" "tc_types") ((mem "Polarity" true) (mem "Predicate" true) (mem "Windowed" true) (mem "DeclEnvModule" false) (mem "ModuleCtx" false) (mem "PolarityTable" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "Predicate" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_param_kinds") ((mem "padAnns" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "Polarity" true) (mem "DeclEnvModule" false) (mem "PolarityTable" false))))
+(DUse false (UseGroup ("types" "tc_slot_variance") ((mem "builtinPolarities" false) (mem "polarityAt" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tyAppSpine" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "declEnvVisibleTo" false) (mem "padAnns" false) (mem "tyTabKey" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "builtinPolarities" false) (mem "polarityAt" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "declEnvVisibleTo" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "Windowed" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "declExportsIn" false) (mem "nsTypes" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "KindAnn" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "tabKeyEq" false) (mem "tabKeyName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
@@ -744,10 +749,14 @@ declPolarityKeys (_ :: rest) = declPolarityKeys rest
 (DFunDef false "declPolarityKeys" ((PCons (PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasOrigin" (PVar "o"))) false) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")) (EApp (EVar "declPolarityKeys") (EVar "rest"))))
 (DFunDef false "declPolarityKeys" ((PCons PWild (PVar "rest"))) (EApp (EVar "declPolarityKeys") (EVar "rest")))
 # MARK
-(DUse false (UseGroup ("types" "tc_types") ((mem "Polarity" true) (mem "Predicate" true) (mem "Windowed" true) (mem "DeclEnvModule" false) (mem "ModuleCtx" false) (mem "PolarityTable" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "Predicate" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_param_kinds") ((mem "padAnns" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "Polarity" true) (mem "DeclEnvModule" false) (mem "PolarityTable" false))))
+(DUse false (UseGroup ("types" "tc_slot_variance") ((mem "builtinPolarities" false) (mem "polarityAt" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "tyAppSpine" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "declEnvVisibleTo" false) (mem "padAnns" false) (mem "tyTabKey" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "builtinPolarities" false) (mem "polarityAt" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "declEnvVisibleTo" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "Windowed" true))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "declExportsIn" false) (mem "nsTypes" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "Field" true) (mem "KindAnn" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "tabKeyEq" false) (mem "tabKeyName" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))

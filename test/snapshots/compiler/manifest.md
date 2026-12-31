@@ -1,5 +1,5 @@
 # META
-source_lines=624
+source_lines=621
 stages=DESUGAR,MARK
 # SOURCE
 {- manifest.mdk — the one reader of a `medaka.toml` text, and typed accessors
@@ -580,7 +580,6 @@ holdsNames section =
 
 -- The value of the first line of [key] under the header [section] among [ls]
 -- (`linesOfKey`).
-export
 firstKey : String -> String -> List ManifestLine -> Option TomlValue
 firstKey section key = firstKeyWhere (== section) key
 
@@ -591,7 +590,6 @@ firstKey section key = firstKeyWhere (== section) key
 
    > firstKeyWhere (/= "dependencies") "k" (readManifestText "[dependencies]\nk = 1\n[p]\nk = 2")
    Some (TInt 2) -}
-export
 firstKeyWhere : (String -> Bool) ->
   String ->
   List ManifestLine ->
@@ -601,7 +599,6 @@ firstKeyWhere inSection key ls = valueOfFirst (linesOfKey inSection key ls)
 {- | The value of the first of [ls]: `None` when there is none, or when the
    first is a line the reader refused, which has no value.  The first
    occurrence of a key decides, even when the reader refuses it. -}
-export
 valueOfFirst : List ManifestLine -> Option TomlValue
 valueOfFirst ((KeyLine _ _ _ v _) :: _) = Some v
 valueOfFirst _ = None
@@ -728,11 +725,11 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "isDependenciesSection" ((PVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "dependencies"))))
 (DTypeSig true "holdsNames" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "holdsNames" ((PVar "section")) (EBinOp "||" (EApp (EVar "isDependenciesSection") (EVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "foreign-libraries")))))
-(DTypeSig true "firstKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
+(DTypeSig false "firstKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
 (DFunDef false "firstKey" ((PVar "section") (PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "section")))) (EVar "key")))
-(DTypeSig true "firstKeyWhere" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
+(DTypeSig false "firstKeyWhere" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
 (DFunDef false "firstKeyWhere" ((PVar "inSection") (PVar "key") (PVar "ls")) (EApp (EVar "valueOfFirst") (EApp (EApp (EApp (EVar "linesOfKey") (EVar "inSection")) (EVar "key")) (EVar "ls"))))
-(DTypeSig true "valueOfFirst" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))
+(DTypeSig false "valueOfFirst" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))
 (DFunDef false "valueOfFirst" ((PCons (PCon "KeyLine" PWild PWild PWild (PVar "v") PWild) PWild)) (EApp (EVar "Some") (EVar "v")))
 (DFunDef false "valueOfFirst" (PWild) (EVar "None"))
 (DTypeSig true "linesOfKey" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "List") (TyCon "ManifestLine"))))))
@@ -839,11 +836,11 @@ linesOfKey inSection key ls = go "" ls
 (DFunDef false "isDependenciesSection" ((PVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "dependencies"))))
 (DTypeSig true "holdsNames" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "holdsNames" ((PVar "section")) (EBinOp "||" (EApp (EVar "isDependenciesSection") (EVar "section")) (EBinOp "==" (EVar "section") (ELit (LString "foreign-libraries")))))
-(DTypeSig true "firstKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
+(DTypeSig false "firstKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
 (DFunDef false "firstKey" ((PVar "section") (PVar "key")) (EApp (EApp (EVar "firstKeyWhere") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "section")))) (EVar "key")))
-(DTypeSig true "firstKeyWhere" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
+(DTypeSig false "firstKeyWhere" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))))
 (DFunDef false "firstKeyWhere" ((PVar "inSection") (PVar "key") (PVar "ls")) (EApp (EVar "valueOfFirst") (EApp (EApp (EApp (EVar "linesOfKey") (EVar "inSection")) (EVar "key")) (EVar "ls"))))
-(DTypeSig true "valueOfFirst" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))
+(DTypeSig false "valueOfFirst" (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "Option") (TyCon "TomlValue"))))
 (DFunDef false "valueOfFirst" ((PCons (PCon "KeyLine" PWild PWild PWild (PVar "v") PWild) PWild)) (EApp (EVar "Some") (EVar "v")))
 (DFunDef false "valueOfFirst" (PWild) (EVar "None"))
 (DTypeSig true "linesOfKey" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ManifestLine")) (TyApp (TyCon "List") (TyCon "ManifestLine"))))))

@@ -132,7 +132,7 @@ helpText : String -> Option String
 helpedKey : String -> Option String -> String
 hostLabelHiddenHelp : String -> String
 i64RangeText : String
-idConflictHelp : String -> (String, TyConOrigin, TyConOrigin) -> String
+idConflictHelp : String -> HeadClash -> String
 ifaceParamAuthorityKindMsg : String -> String -> String
 ifaceParamEffectKindMsg : String -> String -> String
 ifaceSlotDeclaredTypeMsg : String -> String -> KindAnn -> String
@@ -253,7 +253,7 @@ rowKindMismatchMsg : List EffAtomTy -> List String -> String
 rowText : String -> String
 rowUnderRowMsg : ShownRow -> ShownRow -> String
 sameBinderName : Authority -> Authority -> Bool
-sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+sameSpelledTypes : Mono -> Mono -> Option HeadClash
 sameSpellingHint : String -> Mono -> Mono -> Option String
 sequencingIfaceOf : String -> Option String
 shadowIfaceLabel : IfaceRef -> String

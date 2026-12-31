@@ -24,7 +24,6 @@ import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import compiler_cli_test_support.{expectNoSymbols, fixtureStems, boundedInTree}
 import test.{
   Expectation,
-  expectTrue,
   expectFalse,
   expectAll,
   expectEach,
@@ -413,13 +412,17 @@ wholeInits label modules ll =
       :: map
         (m => (
           "\{label} defines the initialiser of \{m}",
-          expectTrue (definesInit m ll),
+          expectDefinesInit m ll,
         ))
         modules)
 
+expectDefinesInit : String -> String -> Expectation
+expectDefinesInit m ll =
+  if definesInit m ll then pass else fail "no initialiser of \{m} is defined"
+
 -- Whether [ll] defines [m]'s initialiser. Only `@mdk_program_main` calls it,
 -- directly, so the emitter may give it fastcc in place of tailcc
--- (`fastDefines`, compiler/backend/llvm_text_coverage.mdk).
+-- (fastDefines, compiler/backend/llvm_text_coverage.mdk).
 definesInit : String -> String -> Bool
 definesInit m ll =
   contains "\ndefine internal tailcc void \{initSym m}() {\n" ll
@@ -429,7 +432,10 @@ wholeInitRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
 wholeInitRow w =
   let hello = "\{w}/hello_init.mdk"
   let source =
-    "greeting = stringConcat [\"hel\", \"lo\"]\nmain = if otherwise then println greeting else ()\n"
+    """
+    greeting = stringConcat ["hel", "lo"]
+    main = if otherwise then println greeting else ()
+    """
   match writeFile hello source
     Err e => fail "could not write the hello probe: \{e}"
     Ok _ =>
@@ -441,22 +447,21 @@ wholeInitRow w =
       wholeInitsOf built
 
 wholeInitsOf : (Result String String, Result String String) -> Expectation
-wholeInitsOf built = match built
-  (Ok helloLl, Ok xmodLl) => expectAll
-    [
-      noLazySymbol "hello" helloLl,
-      noLabelRow helloLl,
-      noLazySymbol "init_order_xmod" xmodLl,
-      wholeInits "hello" ["core", "hello_init"] helloLl,
-      onlyReached helloLl,
-      -- no value of the prelude is read here, so it has no initialiser
-      wholeInits
-        "init_order_xmod"
-        ["init_order_xmod.lib", "init_order_xmod"]
-        xmodLl,
-    ]
-  (Err e, _) => fail e
-  (_, Err e) => fail e
+wholeInitsOf (Ok helloLl, Ok xmodLl) = expectAll
+  [
+    noLazySymbol "hello" helloLl,
+    noLabelRow helloLl,
+    noLazySymbol "init_order_xmod" xmodLl,
+    wholeInits "hello" ["core", "hello_init"] helloLl,
+    onlyReached helloLl,
+    -- no value of the prelude is read here, so it has no initialiser
+    wholeInits
+      "init_order_xmod"
+      ["init_order_xmod.lib", "init_order_xmod"]
+      xmodLl,
+  ]
+wholeInitsOf (Err e, _) = fail e
+wholeInitsOf (_, Err e) = fail e
 
 -- The program half declares the prelude's initialiser and calls it first; its
 -- link against prelude.o resolving that declaration is what shows prelude.o
@@ -487,19 +492,18 @@ noLabelRow : String -> Expectation
 noLabelRow ll = expectFalse (contains "; the program half only" ll)
 
 halfInits : Result String String -> Expectation
-halfInits half = match half
-  Err e => fail e
-  Ok ll => expectAll [
-    noLazySymbol "init_order_xmod, program half" ll,
-    expectEqual
-      [
-        initSym "core",
-        initSym "init_order_xmod.lib",
-        initSym "init_order_xmod",
-      ]
-      (programMainInits ll),
-    expectTextContainsAll ["\ndeclare tailcc void \{initSym "core"}()\n"] ll,
-  ]
+halfInits (Err e) = fail e
+halfInits (Ok ll) = expectAll [
+  noLazySymbol "init_order_xmod, program half" ll,
+  expectEqual
+    [
+      initSym "core",
+      initSym "init_order_xmod.lib",
+      initSym "init_order_xmod",
+    ]
+    (programMainInits ll),
+  expectTextContainsAll ["\ndeclare tailcc void \{initSym "core"}()\n"] ll,
+]
 
 test "strict init: one initialiser per module, called in module order, no lazy symbol" =
   withScratchDir wholeInitRow

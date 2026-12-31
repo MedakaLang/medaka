@@ -11,6 +11,27 @@
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
+import types.tc_goals.{
+  MethodInstantiationSubst(..), MethodTrackedInstantiation(..), Predicate(..),
+  Provenance(..)
+}
+import types.tc_types.{DynCtx, GraphCtx, ModuleCtx}
+import types.tc_slots.{
+  CDeclared(..), CDeclaredPrefix(..), CSlot(..), PredicateSlot,
+  PredicateSlotArgs(..)
+}
+import types.tc_recording.{performEffect, recordObl}
+import types.tc_mono.{
+  authCellsIn, authRowCells, dedupI, effectRoots, qualifierAuthIds, substAuth,
+  substMono, substMonos, substOblArgs, substRow, xmodOblArgId
+}
+import types.tc_unify_authority.{wantAuthorityFrom}
+import types.tc_slot_tables.{QualTable, qualRowsAt}
+import types.tc_vars.{
+  closeVariables, freeEffvars, freeGenVars, freshAuthvar, freshAuthvarRanged,
+  freshInferenceEffvar, freshVar, isPoisoned, refusedVar, rowFreeEffvars
+}
+import types.tc_deferred.{defaultDeferredPatLitsIn}
 import list.{head, findMap}
 import map as IdMap
 import map.{Map}
@@ -23,21 +44,6 @@ import types.effect_authority.{
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffRow, Effvar, pureRow}
 import types.repr.{AuthResidual(..), Mono(..), Scheme(..), VecObl(..)}
-import types.tc_mono.{
-  authCellsIn, authRowCells, dedupI, effectRoots, qualifierAuthIds, substAuth,
-  substMono, substMonos, substOblArgs, substRow, xmodOblArgId
-}
-import types.tc_types.{
-  CDeclared(..), CDeclaredPrefix(..), CSlot(..), DynCtx, GraphCtx,
-  MethodInstantiationSubst(..), MethodTrackedInstantiation(..), ModuleCtx,
-  Predicate(..), PredicateSlot, PredicateSlotArgs(..), Provenance(..),
-  QualTable, qualRowsAt
-}
-import types.tc_unify.{
-  closeVariables, defaultDeferredPatLitsIn, freeEffvars, freeGenVars,
-  freshAuthvar, freshAuthvarRanged, freshInferenceEffvar, freshVar, isPoisoned,
-  performEffect, recordObl, refusedVar, rowFreeEffvars, wantAuthorityFrom
-}
 
 -- Quantify a mono for DISPLAY (the LSP hover fallback, `mapLocalSchemes`):
 -- no defaulting, since the cells are shared with schemes already published
@@ -467,7 +473,7 @@ instantiateLegacyVarTracked mctx x id s =
 --       prelude function the module's scope binds, and to none where a graph has no mark sets.
 --   (3) #1114/#845 — crossModuleSchemeOblsQualRef, the (module, name)-attributed
 --       snapshot of every USER module's own schemeObligationsRef.  Lookups (1) and (2)
---       between them cover only DECLARED contexts (funConstraintsRef, whose inferred
+--       between them cover only DECLARED contexts (funPredicateSlotsRef, whose inferred
 --       half is `dictEligibleSetRef`-gated and empty on the check path) and CORE.  An
 --       UNSIGNATURED constrained export of a user module — `export f x = go x where go
 --       n = n + 1`, whose `Num a =>` is inferred, not written — is in NEITHER, so its
@@ -486,7 +492,6 @@ instantiateLegacyVarTracked mctx x id s =
 -- prelude, so no arm of `importedSchemeOblEntries` ever emits one.  The populations are therefore
 -- disjoint by construction, and the one case where both could answer — a user module exporting a
 -- name core also defines — is exactly the case where the import-scoped answer is the right one.
-export
 declaredCrossModuleObls : ModuleCtx -> String -> Option (List VecObl)
 declaredCrossModuleObls mctx x = match qualConstraintDecl mctx x
   -- (1) needs the entry's vectors and not its slots alone: a slot without its vector is an

@@ -6,7 +6,7 @@ stages=DESUGAR,MARK
 
 import time.offset.{fromMinutes, toMinutes, utc}
 import int.{floorMod}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 
 -- A generated Int reduced to the minutes an offset can hold.
 someMinutes : Int -> Int
@@ -17,9 +17,9 @@ test "fromMinutes accepts up to 23 hours and 59 minutes on each side" = expectAl
     expectEqual (Some 1439) (map toMinutes (fromMinutes 1439)),
     expectEqual (Some (-1439)) (map toMinutes (fromMinutes (-1439))),
     expectEqual (Some 0) (map toMinutes (fromMinutes 0)),
-    expectEqual None (fromMinutes 1440),
-    expectEqual None (fromMinutes (-1440)),
-    expectEqual None (fromMinutes 4000000000000000000),
+    expectNone (fromMinutes 1440),
+    expectNone (fromMinutes (-1440)),
+    expectNone (fromMinutes 4000000000000000000),
   ]
 
 test "utc is the offset of 0 minutes" =
@@ -50,10 +50,10 @@ prop "Ord Offset runs from west to east" (a : Int) (b : Int) =
 # DESUGAR
 (DUse false (UseGroup ("time" "offset") ((mem "fromMinutes" false) (mem "toMinutes" false) (mem "utc" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false))))
 (DTypeSig false "someMinutes" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "someMinutes" ((PVar "n")) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "n")) (ELit (LInt 2879))) (ELit (LInt 1439))))
-(DTest false "fromMinutes accepts up to 23 hours and 59 minutes on each side" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1439)))) (EApp (EApp (EVar "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (ELit (LInt 1439))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 1439))))) (EApp (EApp (EVar "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (EUnOp "-" (ELit (LInt 1439)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromMinutes") (ELit (LInt 1440)))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromMinutes") (EUnOp "-" (ELit (LInt 1440))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromMinutes") (ELit (LInt 4000000000000000000)))))))
+(DTest false "fromMinutes accepts up to 23 hours and 59 minutes on each side" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1439)))) (EApp (EApp (EVar "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (ELit (LInt 1439))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 1439))))) (EApp (EApp (EVar "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (EUnOp "-" (ELit (LInt 1439)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EVar "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (ELit (LInt 0))))) (EApp (EVar "expectNone") (EApp (EVar "fromMinutes") (ELit (LInt 1440)))) (EApp (EVar "expectNone") (EApp (EVar "fromMinutes") (EUnOp "-" (ELit (LInt 1440))))) (EApp (EVar "expectNone") (EApp (EVar "fromMinutes") (ELit (LInt 4000000000000000000)))))))
 (DTest false "utc is the offset of 0 minutes" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 0)) (EApp (EVar "Some") (EVar "utc")))) (ETuple (EApp (EVar "toMinutes") (EVar "utc")) (EApp (EVar "fromMinutes") (ELit (LInt 0))))))
 (DProp false "toMinutes inverts fromMinutes" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EVar "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (EApp (EVar "someMinutes") (EVar "n")))) (EApp (EVar "Some") (EApp (EVar "someMinutes") (EVar "n")))))
 (DProp false "fromMinutes answers exactly within 23:59" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EBinOp "%" (EVar "n") (ELit (LInt 3000)))) (DoExpr (EBinOp "==" (EApp (EApp (EVar "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (EVar "m"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "m") (EUnOp "-" (ELit (LInt 1439)))) (EBinOp "<=" (EVar "m") (ELit (LInt 1439)))) (EApp (EVar "Some") (EVar "m")) (EVar "None"))))))
@@ -62,10 +62,10 @@ prop "Ord Offset runs from west to east" (a : Int) (b : Int) =
 # MARK
 (DUse false (UseGroup ("time" "offset") ((mem "fromMinutes" false) (mem "toMinutes" false) (mem "utc" false))))
 (DUse false (UseGroup ("int") ((mem "floorMod" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false))))
 (DTypeSig false "someMinutes" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "someMinutes" ((PVar "n")) (EBinOp "-" (EApp (EApp (EVar "floorMod") (EVar "n")) (ELit (LInt 2879))) (ELit (LInt 1439))))
-(DTest false "fromMinutes accepts up to 23 hours and 59 minutes on each side" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1439)))) (EApp (EApp (EMethodRef "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (ELit (LInt 1439))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 1439))))) (EApp (EApp (EMethodRef "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (EUnOp "-" (ELit (LInt 1439)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EMethodRef "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromMinutes") (ELit (LInt 1440)))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromMinutes") (EUnOp "-" (ELit (LInt 1440))))) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "fromMinutes") (ELit (LInt 4000000000000000000)))))))
+(DTest false "fromMinutes accepts up to 23 hours and 59 minutes on each side" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 1439)))) (EApp (EApp (EMethodRef "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (ELit (LInt 1439))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (EUnOp "-" (ELit (LInt 1439))))) (EApp (EApp (EMethodRef "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (EUnOp "-" (ELit (LInt 1439)))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 0)))) (EApp (EApp (EMethodRef "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (ELit (LInt 0))))) (EApp (EVar "expectNone") (EApp (EVar "fromMinutes") (ELit (LInt 1440)))) (EApp (EVar "expectNone") (EApp (EVar "fromMinutes") (EUnOp "-" (ELit (LInt 1440))))) (EApp (EVar "expectNone") (EApp (EVar "fromMinutes") (ELit (LInt 4000000000000000000)))))))
 (DTest false "utc is the offset of 0 minutes" (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 0)) (EApp (EVar "Some") (EVar "utc")))) (ETuple (EApp (EVar "toMinutes") (EVar "utc")) (EApp (EVar "fromMinutes") (ELit (LInt 0))))))
 (DProp false "toMinutes inverts fromMinutes" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (EApp (EVar "someMinutes") (EVar "n")))) (EApp (EVar "Some") (EApp (EVar "someMinutes") (EVar "n")))))
 (DProp false "fromMinutes answers exactly within 23:59" ((pp "n" (TyCon "Int"))) (EBlock (DoLet false false (PVar "m") (EBinOp "%" (EVar "n") (ELit (LInt 3000)))) (DoExpr (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "toMinutes")) (EApp (EVar "fromMinutes") (EVar "m"))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "m") (EUnOp "-" (ELit (LInt 1439)))) (EBinOp "<=" (EVar "m") (ELit (LInt 1439)))) (EApp (EVar "Some") (EVar "m")) (EVar "None"))))))

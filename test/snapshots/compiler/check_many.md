@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 -- its own, run as a child, so a file's check is the one `medaka check <file>`
 -- gives and the files are checked side by side.
 import driver.cli_diagnostics.{dieMsg}
-import driver.loader.{findProjectRoot}
+import driver.search_roots.{findProjectRoot}
 import list.{last, zipWith}
 import support.cli_targets.{expandLintTarget}
 import support.path.{canonicalOrSelf}
@@ -83,7 +83,7 @@ checkChildReport _ file (Err e) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "dieMsg" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "expandLintTarget" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
@@ -101,7 +101,7 @@ checkChildReport _ file (Err e) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "dieMsg" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "expandLintTarget" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))

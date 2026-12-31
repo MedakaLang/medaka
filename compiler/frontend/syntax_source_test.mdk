@@ -21,7 +21,8 @@ import test_process.{underRoot}
 import frontend.lex_scan.{scanRawChars}
 import frontend.lex_token.{RawTok(..)}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectOkThen, expectTrue
+  Expectation, expectAll, expectEach, expectEqual, expectNone, expectOkThen,
+  expectTrue
 }
 import list.{filterMap}
 
@@ -74,7 +75,10 @@ test "source partitions and scanner comments preserve text" = expectEach [
   caseSource "malformed" "main = \"unterminated\n-- tail",
   caseSource "unicode" "-- 😀\r\nmain = \"é\"\rnext = 2\r",
   caseSource "interpolation" "main = \"hello \\{1}\"\n",
-  caseSource "triple" "main = \"\"\"hello\nworld\"\"\"\n",
+  caseSource "triple" """
+    main = \"\"\"hello
+    world\"\"\"
+    """,
 ]
 
 test "removed and malformed syntax cannot pass strict parse" =
@@ -112,9 +116,9 @@ test "locations preserve unicode and line ending boundaries" =
       expectEqual
         (Some (6, 7))
         (map spanView (spanFromLoc syntax (Loc "" 3 0 3 1))),
-      expectEqual None (map spanView (spanFromLoc syntax (Loc "" 0 0 1 0))),
-      expectEqual None (map spanView (spanFromLoc syntax (Loc "" 1 3 1 3))),
-      expectEqual None (map spanView (spanFromLoc syntax (Loc "" 2 1 1 0))),
+      expectNone (map spanView (spanFromLoc syntax (Loc "" 0 0 1 0))),
+      expectNone (map spanView (spanFromLoc syntax (Loc "" 1 3 1 3))),
+      expectNone (map spanView (spanFromLoc syntax (Loc "" 2 1 1 0))),
     ])
     (publishSyntax defaultRecoveryLimits "é😀\r\nx\ry")
 

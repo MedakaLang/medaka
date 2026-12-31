@@ -1,5 +1,5 @@
 # META
-source_lines=109
+source_lines=108
 stages=DESUGAR,MARK
 # SOURCE
 -- Source-keyed memoization of `desugarPrelude (parsePrelude src)`.
@@ -89,7 +89,6 @@ desugaredPrelude src = snd (desugaredPreludeEntry src)
 -- to the resolve walk that produces the program (`ResolveWalk.rwPreludeKey`) as
 -- the identity of that exact tree; the key rides in the `ResolvedProgram`, so a
 -- re-minted tree gets a new generation and a stale memo can never hit on it.
-export
 desugaredPreludeKey : String -> Int
 desugaredPreludeKey src = fst (desugaredPreludeEntry src)
 
@@ -130,7 +129,7 @@ mintFresh src = noteDesugaredPrelude src (desugarPrelude (parsePrelude src))
 (DFunDef false "registerPreludeDecls" ((PVar "src") (PVar "decode")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "desugarCacheRef")) (EApp (EApp (EVar "take") (EVar "desugarCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EApp (EVar "Pending") (EVar "decode"))) (EUnOp "!" (EVar "desugarCacheRef"))))))))
 (DTypeSig true "desugaredPrelude" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugaredPrelude" ((PVar "src")) (EApp (EVar "snd") (EApp (EVar "desugaredPreludeEntry") (EVar "src"))))
-(DTypeSig true "desugaredPreludeKey" (TyFun (TyCon "String") (TyCon "Int")))
+(DTypeSig false "desugaredPreludeKey" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "desugaredPreludeKey" ((PVar "src")) (EApp (EVar "fst") (EApp (EVar "desugaredPreludeEntry") (EVar "src"))))
 (DTypeSig true "preludeGeneration" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "preludeGeneration" ((PVar "rsrc") (PVar "csrc")) (ETuple (EApp (EVar "desugaredPreludeKey") (EVar "rsrc")) (EApp (EVar "desugaredPreludeKey") (EVar "csrc"))))
@@ -157,7 +156,7 @@ mintFresh src = noteDesugaredPrelude src (desugarPrelude (parsePrelude src))
 (DFunDef false "registerPreludeDecls" ((PVar "src") (PVar "decode")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "desugarCacheRef"))) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "desugarCacheRef")) (EApp (EApp (EVar "take") (EVar "desugarCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EApp (EVar "Pending") (EVar "decode"))) (EUnOp "!" (EVar "desugarCacheRef"))))))))
 (DTypeSig true "desugaredPrelude" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugaredPrelude" ((PVar "src")) (EApp (EVar "snd") (EApp (EVar "desugaredPreludeEntry") (EVar "src"))))
-(DTypeSig true "desugaredPreludeKey" (TyFun (TyCon "String") (TyCon "Int")))
+(DTypeSig false "desugaredPreludeKey" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "desugaredPreludeKey" ((PVar "src")) (EApp (EVar "fst") (EApp (EVar "desugaredPreludeEntry") (EVar "src"))))
 (DTypeSig true "preludeGeneration" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "preludeGeneration" ((PVar "rsrc") (PVar "csrc")) (ETuple (EApp (EVar "desugaredPreludeKey") (EVar "rsrc")) (EApp (EVar "desugaredPreludeKey") (EVar "csrc"))))

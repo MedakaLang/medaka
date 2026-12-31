@@ -1,5 +1,5 @@
 # META
-source_lines=1385
+source_lines=1309
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted property-test runner.
@@ -12,7 +12,7 @@ stages=DESUGAR,MARK
 --
 -- Generation draws from the shared structural RNG policy, seeded by
 -- `--seed`/`seedPropRng` and isolated from the program under test — it does
--- NOT go through eval.mdk's `randomInt`/`randomBool` externs, which use a
+-- NOT go through the evaluator's `randomInt`/`randomBool` externs, which use a
 -- separate SplitMix64 generator for the program's own `random*` calls.  A
 -- Structural draws and structural shrink candidates use the same policy as the
 -- native property probe. Custom Arbitrary methods remain program code and may
@@ -25,11 +25,12 @@ import frontend.ast.{
   PropParam(..),
   Ty(..),
 }
-import eval.eval.{
-  Value(..), EvalEnv(..), EnvFrame(..), apply, eval, extendEnv, envFrameCells,
-  force, lookupEnv, lookupRuntimeBinding, ppValue, readOutput,
-  recordCreateValue, resetOutput
-}
+import eval.value.{Value(..), EvalEnv(..), EnvFrame(..), force}
+import eval.render.{ppValue}
+import eval.env.{extendEnv, envFrameCells, lookupEnv, lookupRuntimeBinding}
+import eval.records.{recordCreateValue}
+import eval.expr.{apply, eval}
+import eval.output.{readOutput, resetOutput}
 import tools.doctest.{printedUnder}
 import support.util.{joinWith, listLen, lookupAssoc, isEmptyL, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
@@ -51,7 +52,6 @@ import tools.prop_plan.{
   planErrorText,
   planDef,
   instantiateCtor,
-  buildPlanEnv,
   buildPlanEnvModules,
   listLengthBound,
   ctorWeights,
@@ -83,18 +83,9 @@ substringMatch needle haystack = isSome (stringIndexOf needle haystack)
 -- ── RNG wrappers (call the eval externs through tiny Medaka shims) ───────────
 -- The externs are bound by name in the eval frame, but prop_runner runs OUTSIDE
 -- the evaluated program — so we re-implement the same LCG draws here over a
--- PRIVATE ref (`propRngStateRef`), NOT `eval.mdk`'s `rngStateRef`.
---
--- `rngStateRef` is the SAME ref the evaluated program's own
--- `randomInt`/`randomBool` externs draw from — sharing it here would mean
--- `medaka test --seed <n>` perturbs the interpreter's supposedly-independent
--- random draws for a program under test, which contradicts the settled "the
--- interpreter is a pure deterministic oracle" decision (a --seed run of one
--- prop must not change what a DIFFERENT prop or the program itself draws).
--- Same initial value (123456789) as `rngStateRef`, so an UNSEEDED run is
--- byte-identical to before this split whenever the program under test makes no
--- random draws of its own (the overwhelming majority of props) — this is a
--- behavior-preserving refactor except for the exact perturbation case it closes.
+-- PRIVATE ref (`propRngStateRef`).  The program's own `randomInt`/`randomBool`
+-- externs draw from the streams of eval/random_externs.mdk, so a `--seed` run of
+-- one prop changes neither what another prop draws nor what the program draws.
 propRngStateRef : Ref Int
 propRngStateRef = Ref 123456789
 
@@ -114,7 +105,7 @@ customSeedRef : Ref Int
 customSeedRef = Ref 123456789
 
 -- `--seed <n>`: reseed the prop runner's own RNG before running. Never touches
--- `rngStateRef`. The shared policy reduces the draw state into its safe
+-- the program's streams. The shared policy reduces the draw state into its safe
 -- 31-bit range; replay metadata retains the original integer seed.
 export
 seedPropRng : Int -> Unit
@@ -150,18 +141,26 @@ randBoolL : Unit -> Bool
 randBoolL _ = structuralRngChoose (rngNextLocal ()) 2 == 1
 
 -- ── what a draw may consult ─────────────────────────────────────────────────
--- The shared PlanEnv makes every structural and capability decision. GenEnv
--- maps a selected custom carrier to compiler-typed helper bindings.
+-- What a draw or a shrink reads: the shared plans, which make every structural and
+-- capability decision, the compiler-typed helper bindings of each custom carrier, and
+-- the program's own binding environment, which holds those helpers.
 public export data PropHelper = PropHelper String String String
-export data GenEnv = GenEnv PlanEnv (OrdMap PropHelper)
-export
-buildGenEnv : List Decl -> List Decl -> GenEnv
-buildGenEnv _ allDecls = GenEnv (buildPlanEnv allDecls) omEmpty
+export data GenEnv (e : Effect) = GenEnv {
+  gePlans : PlanEnv,
+  geHelpers : OrdMap PropHelper,
+  geProgram : EvalEnv (Value e),
+}
 
-export
-buildGenEnvWithHelpers : List Decl -> PlanEnv -> List PropHelper -> GenEnv
-buildGenEnvWithHelpers _ planEnv helpers =
-  GenEnv planEnv (helperMap helpers omEmpty)
+buildGenEnvWithHelpers : List Decl ->
+  PlanEnv ->
+  List PropHelper ->
+  EvalEnv (Value e) ->
+  GenEnv e
+buildGenEnvWithHelpers _ planEnv helpers program = GenEnv {
+  gePlans = planEnv,
+  geHelpers = helperMap helpers omEmpty,
+  geProgram = program,
+}
 
 helperMap : List PropHelper -> OrdMap PropHelper -> OrdMap PropHelper
 helperMap [] acc = acc
@@ -197,8 +196,8 @@ intShrinkCandidate n IntHalf = n / 2
 intShrinkCandidate n IntTowardZero = n + (if n > 0 then -1 else 1)
 
 -- ── prop evaluation ──────────────────────────────────────────────────────────
--- evalEnv is the program's binding environment (List (String, Value)); each
--- prop body is evaluated in a frame extending it with the generated inputs.
+-- Each prop body is evaluated in a frame extending the program's binding
+-- environment with the generated inputs.
 
 checkProp : EvalEnv (Value e) -> Expr -> List (String, Value e) -> <e> Bool
 checkProp rootEnv body inputs =
@@ -220,92 +219,82 @@ public export data PropOutcome v =
   | PropPassed
   | PropFailed (List (String, v)) Bool
 
-findFailurePlanned : GenEnv ->
-  EvalEnv (Value e) ->
+findFailurePlanned : GenEnv e ->
   List PropParam ->
   List GenPlan ->
   Expr ->
   Int ->
   Int ->
   <e> PropOutcome (Value e)
-findFailurePlanned genEnv evalEnv params plans body maxTests run0 = go run0
+findFailurePlanned genEnv params plans body maxTests run0 = go run0
   where
     go run
       | run > maxTests = PropPassed
       | otherwise =
-        let inputs = genInputsPlanned genEnv evalEnv params plans
-        if checkProp evalEnv body inputs then
+        let inputs = genInputsPlanned genEnv params plans
+        if checkProp genEnv.geProgram body inputs then
           go (run + 1)
         else
-          let (shrunk, fuelExhausted) =
-            shrinkLoop genEnv evalEnv params body inputs
+          let (shrunk, fuelExhausted) = shrinkLoop genEnv params body inputs
           PropFailed shrunk fuelExhausted
 
-genInputsPlanned : GenEnv ->
-  EvalEnv (Value e) ->
+genInputsPlanned : GenEnv e ->
   List PropParam ->
   List GenPlan ->
   <e> List (String, Value e)
-genInputsPlanned genEnv evalEnv params0 plans0 = go params0 plans0
+genInputsPlanned genEnv params0 plans0 = go params0 plans0
   where
     go [] [] = []
     go ((PropParam x _ _ _) :: rest) (plan :: plans) =
-      (x, genFromPlan genEnv evalEnv 0 plan) :: go rest plans
+      (x, genFromPlan genEnv 0 plan) :: go rest plans
     go _ _ = panic "property runner: prepared parameter plan mismatch"
 
 -- Interpret the same finite plan the native runner renders. Imported nominals
 -- resolve through PlanEnv by TypeKey, never through a spelling-only registry.
-genFromPlan : GenEnv -> EvalEnv (Value e) -> Int -> GenPlan -> <e> Value e
-genFromPlan _ _ _ GInt = VInt (randIntRange intMin intMax)
-genFromPlan _ _ _ GBool = VBool (randBoolL ())
-genFromPlan _ _ _ GFloat = genFloat ()
-genFromPlan _ _ _ GChar = VChar (genCharStr ())
-genFromPlan _ _ _ GString = VString (genString ())
-genFromPlan _ _ _ GUnit = VUnit
-genFromPlan ge env depth (GList plan) =
+genFromPlan : GenEnv e -> Int -> GenPlan -> <e> Value e
+genFromPlan _ _ GInt = VInt (randIntRange intMin intMax)
+genFromPlan _ _ GBool = VBool (randBoolL ())
+genFromPlan _ _ GFloat = genFloat ()
+genFromPlan _ _ GChar = VChar (genCharStr ())
+genFromPlan _ _ GString = VString (genString ())
+genFromPlan _ _ GUnit = VUnit
+genFromPlan ge depth (GList plan) =
   VList
     (genPlanList
       ge
-      env
       depth
       plan
-      (randIntRange 0 (listLengthBound (genEnvPlan ge) depth plan)))
-genFromPlan ge env depth (GArray plan) =
+      (randIntRange 0 (listLengthBound ge.gePlans depth plan)))
+genFromPlan ge depth (GArray plan) =
   VArray
     (arrayFromList
       (genPlanList
         ge
-        env
         depth
         plan
-        (randIntRange 0 (listLengthBound (genEnvPlan ge) depth plan))))
-genFromPlan ge env depth (GOption plan) =
-  chooseOption ge env depth plan (optionWeights (genEnvPlan ge) depth plan)
-genFromPlan ge env depth (GResult err ok) =
-  chooseResult ge env depth err ok (resultWeights (genEnvPlan ge) depth err ok)
-genFromPlan ge env depth (GTuple plans) =
-  VTuple (map (genFromPlan ge env depth) plans)
-genFromPlan ge env depth (nominal@(GNominal key _)) =
-  match planDef (genEnvPlan ge) key
-    Ok (PlanDef _ _ _ _ ctors) =>
-      genPlannedCtor
-        ge
-        env
-        depth
-        nominal
-        (choosePlanCtor ctors (ctorWeights (genEnvPlan ge) nominal depth))
-    Err e => panic (planErrorText e)
-genFromPlan ge env _ (custom@(GCustom _)) = drawCustomArbitrary ge env custom
-
-genEnvPlan : GenEnv -> PlanEnv
-genEnvPlan (GenEnv planEnv _) = planEnv
+        (randIntRange 0 (listLengthBound ge.gePlans depth plan))))
+genFromPlan ge depth (GOption plan) =
+  chooseOption ge depth plan (optionWeights ge.gePlans depth plan)
+genFromPlan ge depth (GResult err ok) =
+  chooseResult ge depth err ok (resultWeights ge.gePlans depth err ok)
+genFromPlan ge depth (GTuple plans) = VTuple (map (genFromPlan ge depth) plans)
+genFromPlan ge depth (nominal@(GNominal key _)) = match planDef ge.gePlans key
+  Ok (PlanDef _ _ _ _ ctors) =>
+    genPlannedCtor
+      ge
+      depth
+      nominal
+      (choosePlanCtor ctors (ctorWeights ge.gePlans nominal depth))
+  Err e => panic (planErrorText e)
+genFromPlan ge _ (custom@(GCustom _)) = drawCustomArbitrary ge custom
 
 -- Swap the evaluated program's complete U64 RNG state around one custom draw.
 -- `randomState`/`restoreRandomState` are invoked through the same evaluator
 -- environment as the property, so this keeps all three engines' public RNG
 -- contract rather than reaching into an interpreter-global ref.
-drawCustomArbitrary : GenEnv -> EvalEnv (Value e) -> GenPlan -> <e> Value e
-drawCustomArbitrary ge env custom =
+drawCustomArbitrary : GenEnv e -> GenPlan -> <e> Value e
+drawCustomArbitrary ge custom =
+  let env = ge.geProgram
   let programState = readRandomState env
   ensureCustomRandomState env
   let (hi, lo) = !customRngStateRef
@@ -319,22 +308,24 @@ drawCustomArbitrary ge env custom =
   restoreRandomStateValue env programState
   value
 
-customHelper : GenEnv -> GenPlan -> Option PropHelper
-customHelper (GenEnv _ helpers) (GCustom (CustomPlan _ _ word)) =
-  omLookup word helpers
+customHelper : GenEnv e -> GenPlan -> Option PropHelper
+customHelper ge (GCustom (CustomPlan _ _ word)) = omLookup word ge.geHelpers
 customHelper _ _ = None
 
 -- Before a property starts, validate every helper the selected plans can call.
 -- A caller may therefore return a normal protocol/runtime result rather than
 -- entering generation and tripping an evaluator panic for an absent helper.
-helperFailure : GenEnv -> EvalEnv (Value e) -> List GenPlan -> Option String
-helperFailure ge env plans =
+helperFailure : GenEnv e -> List GenPlan -> Option String
+helperFailure ge plans =
   helperFailureCustoms
     ge
-    (envBindingNames env)
-    (customPlansReachable (genEnvPlan ge) plans)
+    (envBindingNames ge.geProgram)
+    (customPlansReachable ge.gePlans plans)
 
-helperFailureCustoms : GenEnv -> OrdMap Unit -> List CustomPlan -> Option String
+helperFailureCustoms : GenEnv e ->
+  OrdMap Unit ->
+  List CustomPlan ->
+  Option String
 helperFailureCustoms ge names xs0 = go xs0
   where
     go [] = None
@@ -393,41 +384,25 @@ u64Pair : Value e -> (Int, Int)
 u64Pair (VU64 hi lo) = (hi, lo)
 u64Pair _ = panic "property runner: randomState returned a non-U64 value"
 
-genPlanList : GenEnv ->
-  EvalEnv (Value e) ->
-  Int ->
-  GenPlan ->
-  Int ->
-  <e> List (Value e)
-genPlanList ge env depth plan n0 = go n0
+genPlanList : GenEnv e -> Int -> GenPlan -> Int -> <e> List (Value e)
+genPlanList ge depth plan n0 = go n0
   where
     go 0 = []
-    go n = genFromPlan ge env depth plan :: go (n - 1)
+    go n = genFromPlan ge depth plan :: go (n - 1)
 
-chooseOption : GenEnv ->
-  EvalEnv (Value e) ->
-  Int ->
-  GenPlan ->
-  List Int ->
-  <e> Value e
-chooseOption ge env depth plan weights =
+chooseOption : GenEnv e -> Int -> GenPlan -> List Int -> <e> Value e
+chooseOption ge depth plan weights =
   if chooseWeight weights then
     VCon "None" []
   else
-    VCon "Some" [genFromPlan ge env depth plan]
+    VCon "Some" [genFromPlan ge depth plan]
 
-chooseResult : GenEnv ->
-  EvalEnv (Value e) ->
-  Int ->
-  GenPlan ->
-  GenPlan ->
-  List Int ->
-  <e> Value e
-chooseResult ge env depth err ok weights =
+chooseResult : GenEnv e -> Int -> GenPlan -> GenPlan -> List Int -> <e> Value e
+chooseResult ge depth err ok weights =
   if chooseWeight weights then
-    VCon "Err" [genFromPlan ge env depth err]
+    VCon "Err" [genFromPlan ge depth err]
   else
-    VCon "Ok" [genFromPlan ge env depth ok]
+    VCon "Ok" [genFromPlan ge depth ok]
 
 -- All branch and constructor weights originate in prop_plan. A zero total is
 -- an internal invariant breach: planFor has already established a finite path.
@@ -464,27 +439,21 @@ nthList (x :: _) 0 = x
 nthList (_ :: rest) n = nthList rest (n - 1)
 nthList [] _ = panic "property runner: index out of range"
 
-genPlannedCtor : GenEnv ->
-  EvalEnv (Value e) ->
-  Int ->
-  GenPlan ->
-  PlanCtor ->
-  <e> Value e
-genPlannedCtor ge env depth nominal (ctor@(PlanCtor _ runtime _)) =
-  match instantiateCtor (genEnvPlan ge) nominal ctor
+genPlannedCtor : GenEnv e -> Int -> GenPlan -> PlanCtor -> <e> Value e
+genPlannedCtor ge depth nominal (ctor@(PlanCtor _ runtime _)) =
+  match instantiateCtor ge.gePlans nominal ctor
     Ok fields =>
-      plannedCtorValue runtime (genPlannedFields ge env (depth + 1) fields)
+      plannedCtorValue runtime (genPlannedFields ge (depth + 1) fields)
     Err e => panic (planErrorText e)
 
-genPlannedFields : GenEnv ->
-  EvalEnv (Value e) ->
+genPlannedFields : GenEnv e ->
   Int ->
   List (Option String, GenPlan) ->
   <e> List (Option String, Value e)
-genPlannedFields ge env depth fields = go fields
+genPlannedFields ge depth fields = go fields
   where
     go [] = []
-    go ((name, plan) :: rest) = (name, genFromPlan ge env depth plan) :: go rest
+    go ((name, plan) :: rest) = (name, genFromPlan ge depth plan) :: go rest
 
 plannedCtorValue : String -> List (Option String, Value e) -> Value e
 plannedCtorValue runtime [] = VCon runtime []
@@ -507,32 +476,22 @@ positionalPlanFields ((None, value) :: rest) =
 positionalPlanFields ((Some _, _) :: _) =
   panic "property runner: mixed positional and named constructor fields"
 
-shrinkForParam : GenEnv ->
-  EvalEnv (Value e) ->
-  Ty ->
-  Value e ->
-  <e> List (Value e)
-shrinkForParam ge env ty value =
-  match planFor (genEnvPlan ge) "" "property parameter" ty
-    Ok (custom@(GCustom _)) => match customHelper ge custom
-      Some (PropHelper _ _ shrinkName) =>
-        match force (apply (force (lookupEnv env shrinkName)) value)
-          VList smaller => smaller
-          _ =>
-            panic
-              "property runner: typed custom shrink returned a non-List value"
-      None => panic "property runner: missing selected typed custom helper"
-    Ok plan => structuralShrink ge env plan value
-    Err e => panic (planErrorText e)
+shrinkForParam : GenEnv e -> Ty -> Value e -> <e> List (Value e)
+shrinkForParam ge ty value = match planFor ge.gePlans "" "property parameter" ty
+  Ok (custom@(GCustom _)) => match customHelper ge custom
+    Some (PropHelper _ _ shrinkName) =>
+      match force (apply (force (lookupEnv ge.geProgram shrinkName)) value)
+        VList smaller => smaller
+        _ =>
+          panic "property runner: typed custom shrink returned a non-List value"
+    None => panic "property runner: missing selected typed custom helper"
+  Ok plan => structuralShrink ge plan value
+  Err e => panic (planErrorText e)
 
-shrinkCustom : GenEnv ->
-  EvalEnv (Value e) ->
-  GenPlan ->
-  Value e ->
-  <e> List (Value e)
-shrinkCustom ge env custom value = match customHelper ge custom
+shrinkCustom : GenEnv e -> GenPlan -> Value e -> <e> List (Value e)
+shrinkCustom ge custom value = match customHelper ge custom
   Some (PropHelper _ _ shrinkName) =>
-    match force (apply (force (lookupEnv env shrinkName)) value)
+    match force (apply (force (lookupEnv ge.geProgram shrinkName)) value)
       VList smaller => smaller
       _ =>
         panic "property runner: typed custom shrink returned a non-List value"
@@ -541,162 +500,143 @@ shrinkCustom ge env custom value = match customHelper ge custom
 -- Interpret the planner's structural order for evaluator values.  The action
 -- algebra supplies deletion/child ordering; constructor replacement is kept
 -- ahead of fields, so native and eval take the same greedy path.
-structuralShrink : GenEnv ->
-  EvalEnv (Value e) ->
-  GenPlan ->
-  Value e ->
-  <e> List (Value e)
-structuralShrink _ _ GInt (VInt n) = shrinkInt n
-structuralShrink _ _ GBool (VBool True) = [VBool False]
-structuralShrink _ _ GBool _ = []
-structuralShrink _ _ GFloat (VFloat x) =
+structuralShrink : GenEnv e -> GenPlan -> Value e -> <e> List (Value e)
+structuralShrink _ GInt (VInt n) = shrinkInt n
+structuralShrink _ GBool (VBool True) = [VBool False]
+structuralShrink _ GBool _ = []
+structuralShrink _ GFloat (VFloat x) =
   if x == 0.0 then [] else [VFloat 0.0, VFloat (x / 2.0)]
-structuralShrink _ _ GString (VString s) =
+structuralShrink _ GString (VString s) =
   if s == "" then [] else [VString (stringSlice 0 (stringLength s / 2) s)]
-structuralShrink _ _ GChar (VChar _) = []
-structuralShrink _ _ GUnit _ = []
-structuralShrink ge env (GList plan) (VList values) =
-  shrinkListByActions ge env plan values (shrinkActions (GList plan))
-structuralShrink ge env (GArray plan) (VArray values) =
-  shrinkArrayByActions ge env plan (toList values) (shrinkActions (GArray plan))
-structuralShrink ge env (GOption plan) (VCon "Some" [value]) =
-  shrinkOptionByActions ge env plan value (shrinkActions (GOption plan))
-structuralShrink _ _ (GOption _) _ = []
-structuralShrink ge env (result@(GResult err _)) (VCon "Err" [value]) =
-  shrinkResultByActions ge env err "Err" value (shrinkActions result)
-structuralShrink ge env (result@(GResult _ ok)) (VCon "Ok" [value]) =
-  shrinkResultByActions ge env ok "Ok" value (shrinkActions result)
-structuralShrink _ _ (GResult _ _) _ = []
-structuralShrink ge env (GTuple plans) (VTuple values) =
-  shrinkTupleByActions ge env plans values (shrinkActions (GTuple plans))
-structuralShrink ge env (nominal@(GNominal key _)) value =
-  shrinkNominal ge env nominal key value
-structuralShrink ge env (custom@(GCustom _)) value =
-  shrinkCustom ge env custom value
-structuralShrink _ _ _ _ = []
+structuralShrink _ GChar (VChar _) = []
+structuralShrink _ GUnit _ = []
+structuralShrink ge (GList plan) (VList values) =
+  shrinkListByActions ge plan values (shrinkActions (GList plan))
+structuralShrink ge (GArray plan) (VArray values) =
+  shrinkArrayByActions ge plan (toList values) (shrinkActions (GArray plan))
+structuralShrink ge (GOption plan) (VCon "Some" [value]) =
+  shrinkOptionByActions ge plan value (shrinkActions (GOption plan))
+structuralShrink _ (GOption _) _ = []
+structuralShrink ge (result@(GResult err _)) (VCon "Err" [value]) =
+  shrinkResultByActions ge err "Err" value (shrinkActions result)
+structuralShrink ge (result@(GResult _ ok)) (VCon "Ok" [value]) =
+  shrinkResultByActions ge ok "Ok" value (shrinkActions result)
+structuralShrink _ (GResult _ _) _ = []
+structuralShrink ge (GTuple plans) (VTuple values) =
+  shrinkTupleByActions ge plans values (shrinkActions (GTuple plans))
+structuralShrink ge (nominal@(GNominal key _)) value =
+  shrinkNominal ge nominal key value
+structuralShrink ge (custom@(GCustom _)) value = shrinkCustom ge custom value
+structuralShrink _ _ _ = []
 
-shrinkListByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkListByActions : GenEnv e ->
   GenPlan ->
   List (Value e) ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkListByActions ge env plan values actions0 = go actions0
+shrinkListByActions ge plan values actions0 = go actions0
   where
     go [] = []
     go (DeleteElements :: actions) = map VList (deleteEach values) ++ go actions
     go (ShrinkChildren :: actions) =
-      map VList (shrinkElements ge env plan values) ++ go actions
+      map VList (shrinkElements ge plan values) ++ go actions
     go (_ :: actions) = go actions
 
-shrinkArrayByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkArrayByActions : GenEnv e ->
   GenPlan ->
   List (Value e) ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkArrayByActions ge env plan values actions0 = go actions0
+shrinkArrayByActions ge plan values actions0 = go actions0
   where
     go [] = []
     go (DeleteElements :: actions) =
       map (xs => VArray (arrayFromList xs)) (deleteEach values) ++ go actions
     go (ShrinkChildren :: actions) =
-      map (xs => VArray (arrayFromList xs)) (shrinkElements ge env plan values)
+      map (xs => VArray (arrayFromList xs)) (shrinkElements ge plan values)
         ++ go actions
     go (_ :: actions) = go actions
 
-shrinkOptionByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkOptionByActions : GenEnv e ->
   GenPlan ->
   Value e ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkOptionByActions ge env plan value actions0 = go actions0
+shrinkOptionByActions ge plan value actions0 = go actions0
   where
     go [] = []
     go (ReplaceEarlierNullary :: actions) = VCon "None" [] :: go actions
     go (ShrinkChildren :: actions) =
-      map (v => VCon "Some" [v]) (structuralShrink ge env plan value)
-        ++ go actions
+      map (v => VCon "Some" [v]) (structuralShrink ge plan value) ++ go actions
     go (_ :: actions) = go actions
 
-shrinkResultByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkResultByActions : GenEnv e ->
   GenPlan ->
   String ->
   Value e ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkResultByActions ge env plan tag value actions0 = go actions0
+shrinkResultByActions ge plan tag value actions0 = go actions0
   where
     go [] = []
     go (ShrinkChildren :: actions) =
-      map (v => VCon tag [v]) (structuralShrink ge env plan value) ++ go actions
+      map (v => VCon tag [v]) (structuralShrink ge plan value) ++ go actions
     go (_ :: actions) = go actions
 
-shrinkTupleByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkTupleByActions : GenEnv e ->
   List GenPlan ->
   List (Value e) ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkTupleByActions ge env plans values actions0 = go actions0
+shrinkTupleByActions ge plans values actions0 = go actions0
   where
     go [] = []
     go (ShrinkChildren :: actions) =
-      map VTuple (shrinkPlanValues ge env plans values) ++ go actions
+      map VTuple (shrinkPlanValues ge plans values) ++ go actions
     go (_ :: actions) = go actions
 
-shrinkElements : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkElements : GenEnv e ->
   GenPlan ->
   List (Value e) ->
   <e> List (List (Value e))
-shrinkElements ge env plan values0 = go values0
+shrinkElements ge plan values0 = go values0
   where
     go [] = []
     go (value :: values) =
-      let here = map (prependBefore values) (structuralShrink ge env plan value)
+      let here = map (prependBefore values) (structuralShrink ge plan value)
       here ++ map (prepend value) (go values)
 
-shrinkPlanValues : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkPlanValues : GenEnv e ->
   List GenPlan ->
   List (Value e) ->
   <e> List (List (Value e))
-shrinkPlanValues ge env plans0 values0 = go plans0 values0
+shrinkPlanValues ge plans0 values0 = go plans0 values0
   where
     go [] _ = []
     go _ [] = []
     go (plan :: plans) (value :: values) =
-      map (prependBefore values) (structuralShrink ge env plan value)
+      map (prependBefore values) (structuralShrink ge plan value)
         ++ map (prepend value) (go plans values)
 
-shrinkNominal : GenEnv ->
-  EvalEnv (Value e) ->
-  GenPlan ->
-  TypeKey ->
-  Value e ->
-  <e> List (Value e)
-shrinkNominal ge env nominal key value = match planDef (genEnvPlan ge) key
+shrinkNominal : GenEnv e -> GenPlan -> TypeKey -> Value e -> <e> List (Value e)
+shrinkNominal ge nominal key value = match planDef ge.gePlans key
   Ok (PlanDef _ _ _ _ ctors) =>
-    shrinkNominalByActions ge env nominal ctors value (shrinkActions nominal)
+    shrinkNominalByActions ge nominal ctors value (shrinkActions nominal)
   Err _ => []
 
-shrinkNominalByActions : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkNominalByActions : GenEnv e ->
   GenPlan ->
   List PlanCtor ->
   Value e ->
   List ShrinkAction ->
   <e> List (Value e)
-shrinkNominalByActions ge env nominal ctors value actions0 = go actions0
+shrinkNominalByActions ge nominal ctors value actions0 = go actions0
   where
     go [] = []
     go (ReplaceEarlierNullary :: actions) =
       earlierNullaryCtorValue ctors value ++ go actions
     go (ShrinkChildren :: actions) =
-      shrinkNominalFields ge env nominal ctors value ++ go actions
+      shrinkNominalFields ge nominal ctors value ++ go actions
     go (_ :: actions) = go actions
 
 earlierNullaryCtorValue : List PlanCtor -> Value e -> List (Value e)
@@ -731,31 +671,30 @@ earlierNullaryCtor ((PlanCtor _ runtime _) :: rest) current earlier =
   else
     earlierNullaryCtor rest current earlier
 
-shrinkNominalFields : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkNominalFields : GenEnv e ->
   GenPlan ->
   List PlanCtor ->
   Value e ->
   <e> List (Value e)
-shrinkNominalFields ge env nominal ctors (VCon runtime values) =
+shrinkNominalFields ge nominal ctors (VCon runtime values) =
   match planCtorRuntime runtime ctors
-    Some ctor => match instantiateCtor (genEnvPlan ge) nominal ctor
+    Some ctor => match instantiateCtor ge.gePlans nominal ctor
       Ok fields =>
         map
           (vs => VCon runtime vs)
-          (shrinkPlanValues ge env (map snd fields) values)
+          (shrinkPlanValues ge (map snd fields) values)
       Err _ => []
     None => []
-shrinkNominalFields ge env nominal ctors (VRecord runtime fields) =
+shrinkNominalFields ge nominal ctors (VRecord runtime fields) =
   match planCtorRuntime runtime ctors
-    Some ctor => match instantiateCtor (genEnvPlan ge) nominal ctor
+    Some ctor => match instantiateCtor ge.gePlans nominal ctor
       Ok plans =>
         map
           (vs => VRecord runtime (zip (map fst fields) vs))
-          (shrinkPlanValues ge env (map snd plans) (map snd fields))
+          (shrinkPlanValues ge (map snd plans) (map snd fields))
       Err _ => []
     None => []
-shrinkNominalFields _ _ _ _ _ = []
+shrinkNominalFields _ _ _ _ = []
 
 planCtorRuntime : String -> List PlanCtor -> Option PlanCtor
 planCtorRuntime _ [] = None
@@ -772,48 +711,44 @@ planCtorRuntime runtime ((ctor@(PlanCtor _ actual _)) :: rest) =
 -- <IO> here to print inline broke that polymorphism (a concrete effect
 -- can't be woven into an otherwise-generalized recursive effect variable).
 -- The exhaustion flag travels in `PropFailed` and the row's detail reports it.
-shrinkLoop : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkLoop : GenEnv e ->
   List PropParam ->
   Expr ->
   List (String, Value e) ->
   <e> (List (String, Value e), Bool)
-shrinkLoop genEnv evalEnv params body candidate =
-  shrinkLoopFuel genEnv evalEnv params body candidate shrinkFuel
+shrinkLoop genEnv params body candidate =
+  shrinkLoopFuel genEnv params body candidate shrinkFuel
 
-shrinkLoopFuel : GenEnv ->
-  EvalEnv (Value e) ->
+shrinkLoopFuel : GenEnv e ->
   List PropParam ->
   Expr ->
   List (String, Value e) ->
   Int ->
   <e> (List (String, Value e), Bool)
-shrinkLoopFuel genEnv evalEnv params body candidate0 fuel0 = go candidate0 fuel0
+shrinkLoopFuel genEnv params body candidate0 fuel0 = go candidate0 fuel0
   where
     go candidate 0 = (candidate, True)
-    go candidate fuel =
-      match tryShrinkOne genEnv evalEnv params body candidate 0
-        Some better => go better (fuel - 1)
-        None => (candidate, False)
+    go candidate fuel = match tryShrinkOne genEnv params body candidate 0
+      Some better => go better (fuel - 1)
+      None => (candidate, False)
 
 -- Try each param in order; return the first candidate where some smaller value
 -- still fails the prop.
-tryShrinkOne : GenEnv ->
-  EvalEnv (Value e) ->
+tryShrinkOne : GenEnv e ->
   List PropParam ->
   Expr ->
   List (String, Value e) ->
   Int ->
   <e> Option (List (String, Value e))
-tryShrinkOne genEnv evalEnv params body candidate i0 = go i0
+tryShrinkOne genEnv params body candidate i0 = go i0
   where
     go i
       | i >= listLen params = None
       | otherwise =
         let (PropParam x _ _ ty) = nthList params i
         let currentV = assocVal x candidate
-        let smaller = shrinkForParam genEnv evalEnv ty currentV
-        match findSmaller evalEnv body candidate x smaller
+        let smaller = shrinkForParam genEnv ty currentV
+        match findSmaller genEnv.geProgram body candidate x smaller
           Some better => Some better
           None => go (i + 1)
 
@@ -1002,10 +937,9 @@ runPreparedPropRequestsResults : PlanEnv ->
   List Decl ->
   <e> List PropResult
 runPreparedPropRequestsResults planEnv helpers rows evalEnv runtimeDecls = runPreparedRows
-  (buildGenEnvWithHelpers runtimeDecls planEnv helpers)
+  (buildGenEnvWithHelpers runtimeDecls planEnv helpers evalEnv)
   0
   rows
-  evalEnv
   (_ _ => ())
 
 -- [onRow i row] runs the moment request [i]'s row is known and before the next
@@ -1022,20 +956,18 @@ streamPreparedPropRequests : PlanEnv ->
 streamPreparedPropRequests planEnv helpers rows evalEnv runtimeDecls onRow =
   let _ =
     runPreparedRows
-      (buildGenEnvWithHelpers runtimeDecls planEnv helpers)
+      (buildGenEnvWithHelpers runtimeDecls planEnv helpers evalEnv)
       0
       rows
-      evalEnv
       onRow
   ()
 
-runPreparedRows : GenEnv ->
+runPreparedRows : GenEnv e ->
   Int ->
   List PreparedPropRequest ->
-  EvalEnv (Value e) ->
   (Int -> PropResult -> <e> Unit) ->
   <e> List PropResult
-runPreparedRows genEnv i0 rows evalEnv onRow = go i0 rows
+runPreparedRows genEnv i0 rows onRow = go i0 rows
   where
     go _ [] = []
     go i ((PreparedResult result) :: rest) =
@@ -1043,15 +975,8 @@ runPreparedRows genEnv i0 rows evalEnv onRow = go i0 rows
       result :: go (i + 1) rest
     go i ((PreparedRun (PropRequest name seed cases) (DProp _ _ params _ body) plans) :: rest) =
       seedPropRng seed
-      let result = runPlannedProp
-        genEnv
-        evalEnv
-        body
-        plans
-        name
-        seed
-        cases
-        (_ => findFailurePlanned genEnv evalEnv params plans body cases 1)
+      let result = runPlannedProp genEnv body plans name seed cases (_ =>
+        findFailurePlanned genEnv params plans body cases 1)
       onRow i result
       result :: go (i + 1) rest
     go i (_ :: rest) = go i rest
@@ -1135,8 +1060,7 @@ runtimeResult name seed cases detail =
 -- from [seed].  A law that fails is run once more on the counterexample it
 -- shrank to, and what that run printed goes under the row's detail: the cases
 -- before it, the shrinking steps included, printed for inputs no one reads.
-runPlannedProp : GenEnv ->
-  EvalEnv (Value e) ->
+runPlannedProp : GenEnv e ->
   Expr ->
   List GenPlan ->
   String ->
@@ -1144,17 +1068,17 @@ runPlannedProp : GenEnv ->
   Int ->
   (Unit -> <e> PropOutcome (Value e)) ->
   <e> PropResult
-runPlannedProp genEnv env body plans name seed cases finder =
-  match helperFailure genEnv env plans
+runPlannedProp genEnv body plans name seed cases finder =
+  match helperFailure genEnv plans
     Some detail => runtimeResult name seed cases detail
     None =>
       beginCustomPropStream seed
       let outcome = finder ()
-      let row = propResultOf (genEnvPlan genEnv) plans cases seed name outcome
+      let row = propResultOf genEnv.gePlans plans cases seed name outcome
       match outcome
         PropFailed shrunk _ =>
           resetOutput ()
-          let _ = checkProp env body shrunk
+          let _ = checkProp genEnv.geProgram body shrunk
           withReplayPrinted (readOutput ()) row
         PropPassed => row
 
@@ -1391,11 +1315,16 @@ hasProps decls = any isProp decls
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "PropParam" true) (mem "Ty" true))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "apply" false) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false) (mem "ppValue" false) (mem "readOutput" false) (mem "recordCreateValue" false) (mem "resetOutput" false))))
+(DUse false (UseGroup ("eval" "value") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "force" false))))
+(DUse false (UseGroup ("eval" "render") ((mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "env") ((mem "extendEnv" false) (mem "envFrameCells" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false))))
+(DUse false (UseGroup ("eval" "records") ((mem "recordCreateValue" false))))
+(DUse false (UseGroup ("eval" "expr") ((mem "apply" false) (mem "eval" false))))
+(DUse false (UseGroup ("eval" "output") ((mem "readOutput" false) (mem "resetOutput" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "printedUnder" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "isEmptyL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("tools" "prop_plan") ((mem "planArgs" false) (mem "deleteEach" false) (mem "prepend" false) (mem "prependBefore" false) (mem "PlanEnv" true) (mem "PlanError" false) (mem "PlanModule" true) (mem "TypeKey" true) (mem "GenPlan" true) (mem "CustomPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanVisibility" true) (mem "planFor" false) (mem "planErrorText" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "buildPlanEnv" false) (mem "buildPlanEnvModules" false) (mem "listLengthBound" false) (mem "ctorWeights" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngSeed" false) (mem "structuralRngAdvance" false) (mem "structuralRngMix" false) (mem "structuralRngRange" false) (mem "structuralRngChoose" false) (mem "customPlansReachable" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false) (mem "noInputsDetail" false) (mem "shrinkFuel" false))))
+(DUse false (UseGroup ("tools" "prop_plan") ((mem "planArgs" false) (mem "deleteEach" false) (mem "prepend" false) (mem "prependBefore" false) (mem "PlanEnv" true) (mem "PlanError" false) (mem "PlanModule" true) (mem "TypeKey" true) (mem "GenPlan" true) (mem "CustomPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanVisibility" true) (mem "planFor" false) (mem "planErrorText" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "buildPlanEnvModules" false) (mem "listLengthBound" false) (mem "ctorWeights" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngSeed" false) (mem "structuralRngAdvance" false) (mem "structuralRngMix" false) (mem "structuralRngRange" false) (mem "structuralRngChoose" false) (mem "customPlansReachable" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false) (mem "noInputsDetail" false) (mem "shrinkFuel" false))))
 (DTypeSig false "substringMatch" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "substringMatch" ((PVar "needle") (PVar "haystack")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EVar "haystack"))))
 (DTypeSig false "propRngStateRef" (TyApp (TyCon "Ref") (TyCon "Int")))
@@ -1421,11 +1350,9 @@ hasProps decls = any isProp decls
 (DTypeSig false "randBoolL" (TyFun (TyCon "Unit") (TyCon "Bool")))
 (DFunDef false "randBoolL" (PWild) (EBinOp "==" (EApp (EApp (EVar "structuralRngChoose") (EApp (EVar "rngNextLocal") (ELit LUnit))) (ELit (LInt 2))) (ELit (LInt 1))))
 (DData Public "PropHelper" () ((variant "PropHelper" (ConPos (TyCon "String") (TyCon "String") (TyCon "String")))) ())
-(DData Abstract "GenEnv" () ((variant "GenEnv" (ConPos (TyCon "PlanEnv") (TyApp (TyCon "OrdMap") (TyCon "PropHelper"))))) ())
-(DTypeSig true "buildGenEnv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "GenEnv"))))
-(DFunDef false "buildGenEnv" (PWild (PVar "allDecls")) (EApp (EApp (EVar "GenEnv") (EApp (EVar "buildPlanEnv") (EVar "allDecls"))) (EVar "omEmpty")))
-(DTypeSig true "buildGenEnvWithHelpers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyCon "GenEnv")))))
-(DFunDef false "buildGenEnvWithHelpers" (PWild (PVar "planEnv") (PVar "helpers")) (EApp (EApp (EVar "GenEnv") (EVar "planEnv")) (EApp (EApp (EVar "helperMap") (EVar "helpers")) (EVar "omEmpty"))))
+(DData Abstract "GenEnv" ("e") ((variant "GenEnv" (ConNamed (field "gePlans" (TyCon "PlanEnv")) (field "geHelpers" (TyApp (TyCon "OrdMap") (TyCon "PropHelper"))) (field "geProgram" (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))))))) ())
+(DTypeSig false "buildGenEnvWithHelpers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "GenEnv") (TyVar "e")))))))
+(DFunDef false "buildGenEnvWithHelpers" (PWild (PVar "planEnv") (PVar "helpers") (PVar "program")) (ERecordCreate "GenEnv" ((fa "gePlans" (EVar "planEnv")) (fa "geHelpers" (EApp (EApp (EVar "helperMap") (EVar "helpers")) (EVar "omEmpty"))) (fa "geProgram" (EVar "program")))))
 (DTypeSig false "helperMap" (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropHelper")) (TyApp (TyCon "OrdMap") (TyCon "PropHelper")))))
 (DFunDef false "helperMap" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "helperMap" ((PCons (PAs "helper" (PCon "PropHelper" (PVar "word") PWild PWild)) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "helperMap") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "helper")) (EVar "acc"))))
@@ -1448,34 +1375,32 @@ hasProps decls = any isProp decls
 (DTypeSig false "checkProp" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Bool"))))))
 (DFunDef false "checkProp" ((PVar "rootEnv") (PVar "body") (PVar "inputs")) (EBlock (DoLet false false (PVar "env") (EApp (EApp (EVar "extendEnv") (EVar "rootEnv")) (EVar "inputs"))) (DoExpr (EMatch (EApp (EVar "force") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "body"))) (arm (PCon "VBool" (PVar "b")) () (EVar "b")) (arm PWild () (EVar "False"))))))
 (DData Public "PropOutcome" ("v") ((variant "PropPassed" (ConPos)) (variant "PropFailed" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "v"))) (TyCon "Bool")))) ())
-(DTypeSig false "findFailurePlanned" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e"))))))))))))
-(DFunDef false "findFailurePlanned" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "plans") (PVar "body") (PVar "maxTests") (PVar "run0")) (ELetGroup ((lgb "go" (clause ((PVar "run")) (EIf (EBinOp ">" (EVar "run") (EVar "maxTests")) (EVar "PropPassed") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EVar "genInputsPlanned") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "plans"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "checkProp") (EVar "evalEnv")) (EVar "body")) (EVar "inputs")) (EApp (EVar "go") (EBinOp "+" (EVar "run") (ELit (LInt 1)))) (EBlock (DoLet false false (PTuple (PVar "shrunk") (PVar "fuelExhausted")) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkLoop") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "body")) (EVar "inputs"))) (DoExpr (EApp (EApp (EVar "PropFailed") (EVar "shrunk")) (EVar "fuelExhausted"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "run0"))))
-(DTypeSig false "genInputsPlanned" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genInputsPlanned" ((PVar "genEnv") (PVar "evalEnv") (PVar "params0") (PVar "plans0")) (ELetGroup ((lgb "go" (clause ((PList) (PList)) (EListLit)) (clause ((PCons (PCon "PropParam" (PVar "x") PWild PWild PWild) (PVar "rest")) (PCons (PVar "plan") (PVar "plans"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "genEnv")) (EVar "evalEnv")) (ELit (LInt 0))) (EVar "plan"))) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "plans")))) (clause (PWild PWild) (EApp (EVar "panic") (ELit (LString "property runner: prepared parameter plan mismatch")))))) (EApp (EApp (EVar "go") (EVar "params0")) (EVar "plans0"))))
-(DTypeSig false "genFromPlan" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GInt")) (EApp (EVar "VInt") (EApp (EApp (EVar "randIntRange") (EVar "intMin")) (EVar "intMax"))))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GBool")) (EApp (EVar "VBool") (EApp (EVar "randBoolL") (ELit LUnit))))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GFloat")) (EApp (EVar "genFloat") (ELit LUnit)))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GChar")) (EApp (EVar "VChar") (EApp (EVar "genCharStr") (ELit LUnit))))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GString")) (EApp (EVar "VString") (EApp (EVar "genString") (ELit LUnit))))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GUnit")) (EVar "VUnit"))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PCon "GList" (PVar "plan"))) (EApp (EVar "VList") (EApp (EApp (EApp (EApp (EApp (EVar "genPlanList") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EVar "randIntRange") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "listLengthBound") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "depth")) (EVar "plan"))))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PCon "GArray" (PVar "plan"))) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EApp (EApp (EVar "genPlanList") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EVar "randIntRange") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "listLengthBound") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "depth")) (EVar "plan")))))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PCon "GOption" (PVar "plan"))) (EApp (EApp (EApp (EApp (EApp (EVar "chooseOption") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EApp (EVar "optionWeights") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "depth")) (EVar "plan"))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PCon "GResult" (PVar "err") (PVar "ok"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "chooseResult") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "err")) (EVar "ok")) (EApp (EApp (EApp (EApp (EVar "resultWeights") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "depth")) (EVar "err")) (EVar "ok"))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PCon "GTuple" (PVar "plans"))) (EApp (EVar "VTuple") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth"))) (EVar "plans"))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild))) (EMatch (EApp (EApp (EVar "planDef") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild PWild PWild PWild (PVar "ctors"))) () (EApp (EApp (EApp (EApp (EApp (EVar "genPlannedCtor") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "nominal")) (EApp (EApp (EVar "choosePlanCtor") (EVar "ctors")) (EApp (EApp (EApp (EVar "ctorWeights") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "nominal")) (EVar "depth"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") PWild (PAs "custom" (PCon "GCustom" PWild))) (EApp (EApp (EApp (EVar "drawCustomArbitrary") (EVar "ge")) (EVar "env")) (EVar "custom")))
-(DTypeSig false "genEnvPlan" (TyFun (TyCon "GenEnv") (TyCon "PlanEnv")))
-(DFunDef false "genEnvPlan" ((PCon "GenEnv" (PVar "planEnv") PWild)) (EVar "planEnv"))
-(DTypeSig false "drawCustomArbitrary" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "drawCustomArbitrary" ((PVar "ge") (PVar "env") (PVar "custom")) (EBlock (DoLet false false (PVar "programState") (EApp (EVar "readRandomState") (EVar "env"))) (DoExpr (EApp (EVar "ensureCustomRandomState") (EVar "env"))) (DoLet false false (PTuple (PVar "hi") (PVar "lo")) (EUnOp "!" (EVar "customRngStateRef"))) (DoExpr (EApp (EApp (EVar "restoreRandomStateValue") (EVar "env")) (EApp (EApp (EVar "VU64") (EVar "hi")) (EVar "lo")))) (DoLet false false (PVar "value") (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild (PVar "genName") PWild)) () (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "genName")))) (EVar "VUnit")))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper")))))) (DoLet false false (PVar "customState") (EApp (EVar "readRandomState") (EVar "env"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "customRngStateRef")) (EApp (EVar "u64Pair") (EVar "customState")))) (DoExpr (EApp (EApp (EVar "restoreRandomStateValue") (EVar "env")) (EVar "programState"))) (DoExpr (EVar "value"))))
-(DTypeSig false "customHelper" (TyFun (TyCon "GenEnv") (TyFun (TyCon "GenPlan") (TyApp (TyCon "Option") (TyCon "PropHelper")))))
-(DFunDef false "customHelper" ((PCon "GenEnv" PWild (PVar "helpers")) (PCon "GCustom" (PCon "CustomPlan" PWild PWild (PVar "word")))) (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "helpers")))
+(DTypeSig false "findFailurePlanned" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e")))))))))))
+(DFunDef false "findFailurePlanned" ((PVar "genEnv") (PVar "params") (PVar "plans") (PVar "body") (PVar "maxTests") (PVar "run0")) (ELetGroup ((lgb "go" (clause ((PVar "run")) (EIf (EBinOp ">" (EVar "run") (EVar "maxTests")) (EVar "PropPassed") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EVar "genInputsPlanned") (EVar "genEnv")) (EVar "params")) (EVar "plans"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "checkProp") (EFieldAccess (EVar "genEnv") "geProgram")) (EVar "body")) (EVar "inputs")) (EApp (EVar "go") (EBinOp "+" (EVar "run") (ELit (LInt 1)))) (EBlock (DoLet false false (PTuple (PVar "shrunk") (PVar "fuelExhausted")) (EApp (EApp (EApp (EApp (EVar "shrinkLoop") (EVar "genEnv")) (EVar "params")) (EVar "body")) (EVar "inputs"))) (DoExpr (EApp (EApp (EVar "PropFailed") (EVar "shrunk")) (EVar "fuelExhausted"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "run0"))))
+(DTypeSig false "genInputsPlanned" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "genInputsPlanned" ((PVar "genEnv") (PVar "params0") (PVar "plans0")) (ELetGroup ((lgb "go" (clause ((PList) (PList)) (EListLit)) (clause ((PCons (PCon "PropParam" (PVar "x") PWild PWild PWild) (PVar "rest")) (PCons (PVar "plan") (PVar "plans"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EVar "genFromPlan") (EVar "genEnv")) (ELit (LInt 0))) (EVar "plan"))) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "plans")))) (clause (PWild PWild) (EApp (EVar "panic") (ELit (LString "property runner: prepared parameter plan mismatch")))))) (EApp (EApp (EVar "go") (EVar "params0")) (EVar "plans0"))))
+(DTypeSig false "genFromPlan" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GInt")) (EApp (EVar "VInt") (EApp (EApp (EVar "randIntRange") (EVar "intMin")) (EVar "intMax"))))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GBool")) (EApp (EVar "VBool") (EApp (EVar "randBoolL") (ELit LUnit))))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GFloat")) (EApp (EVar "genFloat") (ELit LUnit)))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GChar")) (EApp (EVar "VChar") (EApp (EVar "genCharStr") (ELit LUnit))))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GString")) (EApp (EVar "VString") (EApp (EVar "genString") (ELit LUnit))))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GUnit")) (EVar "VUnit"))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PCon "GList" (PVar "plan"))) (EApp (EVar "VList") (EApp (EApp (EApp (EApp (EVar "genPlanList") (EVar "ge")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EVar "randIntRange") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "listLengthBound") (EFieldAccess (EVar "ge") "gePlans")) (EVar "depth")) (EVar "plan"))))))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PCon "GArray" (PVar "plan"))) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EApp (EVar "genPlanList") (EVar "ge")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EVar "randIntRange") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "listLengthBound") (EFieldAccess (EVar "ge") "gePlans")) (EVar "depth")) (EVar "plan")))))))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PCon "GOption" (PVar "plan"))) (EApp (EApp (EApp (EApp (EVar "chooseOption") (EVar "ge")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EApp (EVar "optionWeights") (EFieldAccess (EVar "ge") "gePlans")) (EVar "depth")) (EVar "plan"))))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PCon "GResult" (PVar "err") (PVar "ok"))) (EApp (EApp (EApp (EApp (EApp (EVar "chooseResult") (EVar "ge")) (EVar "depth")) (EVar "err")) (EVar "ok")) (EApp (EApp (EApp (EApp (EVar "resultWeights") (EFieldAccess (EVar "ge") "gePlans")) (EVar "depth")) (EVar "err")) (EVar "ok"))))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PCon "GTuple" (PVar "plans"))) (EApp (EVar "VTuple") (EApp (EApp (EVar "map") (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth"))) (EVar "plans"))))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild))) (EMatch (EApp (EApp (EVar "planDef") (EFieldAccess (EVar "ge") "gePlans")) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild PWild PWild PWild (PVar "ctors"))) () (EApp (EApp (EApp (EApp (EVar "genPlannedCtor") (EVar "ge")) (EVar "depth")) (EVar "nominal")) (EApp (EApp (EVar "choosePlanCtor") (EVar "ctors")) (EApp (EApp (EApp (EVar "ctorWeights") (EFieldAccess (EVar "ge") "gePlans")) (EVar "nominal")) (EVar "depth"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
+(DFunDef false "genFromPlan" ((PVar "ge") PWild (PAs "custom" (PCon "GCustom" PWild))) (EApp (EApp (EVar "drawCustomArbitrary") (EVar "ge")) (EVar "custom")))
+(DTypeSig false "drawCustomArbitrary" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
+(DFunDef false "drawCustomArbitrary" ((PVar "ge") (PVar "custom")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EVar "ge") "geProgram")) (DoLet false false (PVar "programState") (EApp (EVar "readRandomState") (EVar "env"))) (DoExpr (EApp (EVar "ensureCustomRandomState") (EVar "env"))) (DoLet false false (PTuple (PVar "hi") (PVar "lo")) (EUnOp "!" (EVar "customRngStateRef"))) (DoExpr (EApp (EApp (EVar "restoreRandomStateValue") (EVar "env")) (EApp (EApp (EVar "VU64") (EVar "hi")) (EVar "lo")))) (DoLet false false (PVar "value") (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild (PVar "genName") PWild)) () (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "genName")))) (EVar "VUnit")))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper")))))) (DoLet false false (PVar "customState") (EApp (EVar "readRandomState") (EVar "env"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "customRngStateRef")) (EApp (EVar "u64Pair") (EVar "customState")))) (DoExpr (EApp (EApp (EVar "restoreRandomStateValue") (EVar "env")) (EVar "programState"))) (DoExpr (EVar "value"))))
+(DTypeSig false "customHelper" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyApp (TyCon "Option") (TyCon "PropHelper")))))
+(DFunDef false "customHelper" ((PVar "ge") (PCon "GCustom" (PCon "CustomPlan" PWild PWild (PVar "word")))) (EApp (EApp (EVar "omLookup") (EVar "word")) (EFieldAccess (EVar "ge") "geHelpers")))
 (DFunDef false "customHelper" (PWild PWild) (EVar "None"))
-(DTypeSig false "helperFailure" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "helperFailure" ((PVar "ge") (PVar "env") (PVar "plans")) (EApp (EApp (EApp (EVar "helperFailureCustoms") (EVar "ge")) (EApp (EVar "envBindingNames") (EVar "env"))) (EApp (EApp (EVar "customPlansReachable") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "plans"))))
-(DTypeSig false "helperFailureCustoms" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CustomPlan")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig false "helperFailure" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "helperFailure" ((PVar "ge") (PVar "plans")) (EApp (EApp (EApp (EVar "helperFailureCustoms") (EVar "ge")) (EApp (EVar "envBindingNames") (EFieldAccess (EVar "ge") "geProgram"))) (EApp (EApp (EVar "customPlansReachable") (EFieldAccess (EVar "ge") "gePlans")) (EVar "plans"))))
+(DTypeSig false "helperFailureCustoms" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CustomPlan")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "helperFailureCustoms" ((PVar "ge") (PVar "names") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "custom") (PVar "rest"))) (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EApp (EVar "GCustom") (EVar "custom"))) (arm (PCon "Some" (PCon "PropHelper" PWild (PVar "genName") (PVar "shrinkName"))) () (EMatch (ETuple (EApp (EApp (EVar "omHasKey") (EVar "genName")) (EVar "names")) (EApp (EApp (EVar "omHasKey") (EVar "shrinkName")) (EVar "names"))) (arm (PTuple (PCon "True") (PCon "True")) () (EApp (EVar "go") (EVar "rest"))) (arm PWild () (EApp (EVar "Some") (ELit (LString "selected typed custom helper binding is unavailable")))))) (arm (PCon "None") () (EApp (EVar "Some") (ELit (LString "selected typed custom helper is unavailable")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "envBindingNames" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "envBindingNames" ((PVar "env")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "names") (PVar "frame")) (EApp (EApp (EVar "bindingNamesFrame") (EVar "frame")) (EVar "names")))) (EVar "omEmpty")) (EApp (EVar "envFrameCells") (EVar "env"))))
@@ -1492,12 +1417,12 @@ hasProps decls = any isProp decls
 (DTypeSig false "u64Pair" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "u64Pair" ((PCon "VU64" (PVar "hi") (PVar "lo"))) (ETuple (EVar "hi") (EVar "lo")))
 (DFunDef false "u64Pair" (PWild) (EApp (EVar "panic") (ELit (LString "property runner: randomState returned a non-U64 value"))))
-(DTypeSig false "genPlanList" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genPlanList" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "plan") (PVar "n0")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0))) (EListLit)) (clause ((PVar "n")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))) (EApp (EVar "go") (EVar "n0"))))
-(DTypeSig false "chooseOption" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "chooseOption" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "plan") (PVar "weights")) (EIf (EApp (EVar "chooseWeight") (EVar "weights")) (EApp (EApp (EVar "VCon") (ELit (LString "None"))) (EListLit)) (EApp (EApp (EVar "VCon") (ELit (LString "Some"))) (EListLit (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))))))
-(DTypeSig false "chooseResult" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "chooseResult" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "err") (PVar "ok") (PVar "weights")) (EIf (EApp (EVar "chooseWeight") (EVar "weights")) (EApp (EApp (EVar "VCon") (ELit (LString "Err"))) (EListLit (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "err")))) (EApp (EApp (EVar "VCon") (ELit (LString "Ok"))) (EListLit (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "ok"))))))
+(DTypeSig false "genPlanList" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "genPlanList" ((PVar "ge") (PVar "depth") (PVar "plan") (PVar "n0")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0))) (EListLit)) (clause ((PVar "n")) (EBinOp "::" (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth")) (EVar "plan")) (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))) (EApp (EVar "go") (EVar "n0"))))
+(DTypeSig false "chooseOption" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "chooseOption" ((PVar "ge") (PVar "depth") (PVar "plan") (PVar "weights")) (EIf (EApp (EVar "chooseWeight") (EVar "weights")) (EApp (EApp (EVar "VCon") (ELit (LString "None"))) (EListLit)) (EApp (EApp (EVar "VCon") (ELit (LString "Some"))) (EListLit (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth")) (EVar "plan"))))))
+(DTypeSig false "chooseResult" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "chooseResult" ((PVar "ge") (PVar "depth") (PVar "err") (PVar "ok") (PVar "weights")) (EIf (EApp (EVar "chooseWeight") (EVar "weights")) (EApp (EApp (EVar "VCon") (ELit (LString "Err"))) (EListLit (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth")) (EVar "err")))) (EApp (EApp (EVar "VCon") (ELit (LString "Ok"))) (EListLit (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth")) (EVar "ok"))))))
 (DTypeSig false "chooseWeight" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))
 (DFunDef false "chooseWeight" ((PCons (PVar "first") (PCons (PVar "second") PWild))) (EBlock (DoLet false false (PVar "total") (EBinOp "+" (EVar "first") (EVar "second"))) (DoExpr (EIf (EBinOp "<=" (EVar "total") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "property runner: planner produced no finite branch"))) (EBinOp "<" (EApp (EApp (EVar "randIntRange") (ELit (LInt 0))) (EBinOp "-" (EVar "total") (ELit (LInt 1)))) (EVar "first"))))))
 (DFunDef false "chooseWeight" (PWild) (EApp (EVar "panic") (ELit (LString "property runner: planner returned malformed branch weights"))))
@@ -1513,10 +1438,10 @@ hasProps decls = any isProp decls
 (DFunDef false "nthList" ((PCons (PVar "x") PWild) (PLit (LInt 0))) (EVar "x"))
 (DFunDef false "nthList" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "nthList") (EVar "rest")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))
 (DFunDef false "nthList" ((PList) PWild) (EApp (EVar "panic") (ELit (LString "property runner: index out of range"))))
-(DTypeSig false "genPlannedCtor" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "PlanCtor") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "genPlannedCtor" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "nominal") (PAs "ctor" (PCon "PlanCtor" PWild (PVar "runtime") PWild))) (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EVar "plannedCtorValue") (EVar "runtime")) (EApp (EApp (EApp (EApp (EVar "genPlannedFields") (EVar "ge")) (EVar "env")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "fields")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
-(DTypeSig false "genPlannedFields" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genPlannedFields" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "fields")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "plan")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "fields"))))
+(DTypeSig false "genPlannedCtor" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "PlanCtor") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "genPlannedCtor" ((PVar "ge") (PVar "depth") (PVar "nominal") (PAs "ctor" (PCon "PlanCtor" PWild (PVar "runtime") PWild))) (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EFieldAccess (EVar "ge") "gePlans")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EVar "plannedCtorValue") (EVar "runtime")) (EApp (EApp (EApp (EVar "genPlannedFields") (EVar "ge")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "fields")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
+(DTypeSig false "genPlannedFields" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "genPlannedFields" ((PVar "ge") (PVar "depth") (PVar "fields")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "plan")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth")) (EVar "plan"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "fields"))))
 (DTypeSig false "plannedCtorValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PList)) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EListLit)))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PCons (PTuple (PCon "Some" (PVar "name")) (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "recordCreateValue") (EVar "runtime")) (EBinOp "::" (ETuple (EVar "name") (EVar "value")) (EApp (EVar "namedPlanFields") (EVar "rest")))))
@@ -1529,47 +1454,47 @@ hasProps decls = any isProp decls
 (DFunDef false "positionalPlanFields" ((PList)) (EListLit))
 (DFunDef false "positionalPlanFields" ((PCons (PTuple (PCon "None") (PVar "value")) (PVar "rest"))) (EBinOp "::" (EVar "value") (EApp (EVar "positionalPlanFields") (EVar "rest"))))
 (DFunDef false "positionalPlanFields" ((PCons (PTuple (PCon "Some" PWild) PWild) PWild)) (EApp (EVar "panic") (ELit (LString "property runner: mixed positional and named constructor fields"))))
-(DTypeSig false "shrinkForParam" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "shrinkForParam" ((PVar "ge") (PVar "env") (PVar "ty") (PVar "value")) (EMatch (EApp (EApp (EApp (EApp (EVar "planFor") (EApp (EVar "genEnvPlan") (EVar "ge"))) (ELit (LString ""))) (ELit (LString "property parameter"))) (EVar "ty")) (arm (PCon "Ok" (PAs "custom" (PCon "GCustom" PWild))) () (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild PWild (PVar "shrinkName"))) () (EMatch (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "shrinkName")))) (EVar "value"))) (arm (PCon "VList" (PVar "smaller")) () (EVar "smaller")) (arm PWild () (EApp (EVar "panic") (ELit (LString "property runner: typed custom shrink returned a non-List value")))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper")))))) (arm (PCon "Ok" (PVar "plan")) () (EApp (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
-(DTypeSig false "shrinkCustom" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "shrinkCustom" ((PVar "ge") (PVar "env") (PVar "custom") (PVar "value")) (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild PWild (PVar "shrinkName"))) () (EMatch (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "shrinkName")))) (EVar "value"))) (arm (PCon "VList" (PVar "smaller")) () (EVar "smaller")) (arm PWild () (EApp (EVar "panic") (ELit (LString "property runner: typed custom shrink returned a non-List value")))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper"))))))
-(DTypeSig false "structuralShrink" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GInt") (PCon "VInt" (PVar "n"))) (EApp (EVar "shrinkInt") (EVar "n")))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GBool") (PCon "VBool" (PCon "True"))) (EListLit (EApp (EVar "VBool") (EVar "False"))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GBool") PWild) (EListLit))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GFloat") (PCon "VFloat" (PVar "x"))) (EIf (EBinOp "==" (EVar "x") (ELit (LFloat 0.0))) (EListLit) (EListLit (EApp (EVar "VFloat") (ELit (LFloat 0.0))) (EApp (EVar "VFloat") (EBinOp "/" (EVar "x") (ELit (LFloat 2.0)))))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GString") (PCon "VString" (PVar "s"))) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (EListLit) (EListLit (EApp (EVar "VString") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 2)))) (EVar "s"))))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GChar") (PCon "VChar" PWild)) (EListLit))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GUnit") PWild) (EListLit))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PCon "GList" (PVar "plan")) (PCon "VList" (PVar "values"))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkListByActions") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "values")) (EApp (EVar "shrinkActions") (EApp (EVar "GList") (EVar "plan")))))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PCon "GArray" (PVar "plan")) (PCon "VArray" (PVar "values"))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkArrayByActions") (EVar "ge")) (EVar "env")) (EVar "plan")) (EApp (EVar "toList") (EVar "values"))) (EApp (EVar "shrinkActions") (EApp (EVar "GArray") (EVar "plan")))))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PCon "GOption" (PVar "plan")) (PCon "VCon" (PLit (LString "Some")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkOptionByActions") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value")) (EApp (EVar "shrinkActions") (EApp (EVar "GOption") (EVar "plan")))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GOption" PWild) PWild) (EListLit))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PAs "result" (PCon "GResult" (PVar "err") PWild)) (PCon "VCon" (PLit (LString "Err")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "shrinkResultByActions") (EVar "ge")) (EVar "env")) (EVar "err")) (ELit (LString "Err"))) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "result"))))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PAs "result" (PCon "GResult" PWild (PVar "ok"))) (PCon "VCon" (PLit (LString "Ok")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "shrinkResultByActions") (EVar "ge")) (EVar "env")) (EVar "ok")) (ELit (LString "Ok"))) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "result"))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GResult" PWild PWild) PWild) (EListLit))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PCon "GTuple" (PVar "plans")) (PCon "VTuple" (PVar "values"))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkTupleByActions") (EVar "ge")) (EVar "env")) (EVar "plans")) (EVar "values")) (EApp (EVar "shrinkActions") (EApp (EVar "GTuple") (EVar "plans")))))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild)) (PVar "value")) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkNominal") (EVar "ge")) (EVar "env")) (EVar "nominal")) (EVar "key")) (EVar "value")))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PAs "custom" (PCon "GCustom" PWild)) (PVar "value")) (EApp (EApp (EApp (EApp (EVar "shrinkCustom") (EVar "ge")) (EVar "env")) (EVar "custom")) (EVar "value")))
-(DFunDef false "structuralShrink" (PWild PWild PWild PWild) (EListLit))
-(DTypeSig false "shrinkListByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkListByActions" ((PVar "ge") (PVar "env") (PVar "plan") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "VList")) (EApp (EVar "deleteEach") (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "VList")) (EApp (EApp (EApp (EApp (EVar "shrinkElements") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
-(DTypeSig false "shrinkArrayByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkArrayByActions" ((PVar "ge") (PVar "env") (PVar "plan") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "xs")) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EVar "deleteEach") (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "xs")) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EApp (EApp (EApp (EVar "shrinkElements") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
-(DTypeSig false "shrinkOptionByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkOptionByActions" ((PVar "ge") (PVar "env") (PVar "plan") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "::" (EApp (EApp (EVar "VCon") (ELit (LString "None"))) (EListLit)) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EApp (EApp (EVar "VCon") (ELit (LString "Some"))) (EListLit (EVar "v"))))) (EApp (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
-(DTypeSig false "shrinkResultByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))))
-(DFunDef false "shrinkResultByActions" ((PVar "ge") (PVar "env") (PVar "plan") (PVar "tag") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EApp (EApp (EVar "VCon") (EVar "tag")) (EListLit (EVar "v"))))) (EApp (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
-(DTypeSig false "shrinkTupleByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkTupleByActions" ((PVar "ge") (PVar "env") (PVar "plans") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "VTuple")) (EApp (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EVar "env")) (EVar "plans")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
-(DTypeSig false "shrinkElements" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkElements" ((PVar "ge") (PVar "env") (PVar "plan") (PVar "values0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "value") (PVar "values"))) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "map") (EApp (EVar "prependBefore") (EVar "values"))) (EApp (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value")))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "map") (EApp (EVar "prepend") (EVar "value"))) (EApp (EVar "go") (EVar "values"))))))))) (EApp (EVar "go") (EVar "values0"))))
-(DTypeSig false "shrinkPlanValues" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkPlanValues" ((PVar "ge") (PVar "env") (PVar "plans0") (PVar "values0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause (PWild (PList)) (EListLit)) (clause ((PCons (PVar "plan") (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "prependBefore") (EVar "values"))) (EApp (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value"))) (EApp (EApp (EVar "map") (EApp (EVar "prepend") (EVar "value"))) (EApp (EApp (EVar "go") (EVar "plans")) (EVar "values"))))))) (EApp (EApp (EVar "go") (EVar "plans0")) (EVar "values0"))))
-(DTypeSig false "shrinkNominal" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkNominal" ((PVar "ge") (PVar "env") (PVar "nominal") (PVar "key") (PVar "value")) (EMatch (EApp (EApp (EVar "planDef") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild PWild PWild PWild (PVar "ctors"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "shrinkNominalByActions") (EVar "ge")) (EVar "env")) (EVar "nominal")) (EVar "ctors")) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "nominal")))) (arm (PCon "Err" PWild) () (EListLit))))
-(DTypeSig false "shrinkNominalByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))))
-(DFunDef false "shrinkNominalByActions" ((PVar "ge") (PVar "env") (PVar "nominal") (PVar "ctors") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "earlierNullaryCtorValue") (EVar "ctors")) (EVar "value")) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "shrinkNominalFields") (EVar "ge")) (EVar "env")) (EVar "nominal")) (EVar "ctors")) (EVar "value")) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkForParam" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "shrinkForParam" ((PVar "ge") (PVar "ty") (PVar "value")) (EMatch (EApp (EApp (EApp (EApp (EVar "planFor") (EFieldAccess (EVar "ge") "gePlans")) (ELit (LString ""))) (ELit (LString "property parameter"))) (EVar "ty")) (arm (PCon "Ok" (PAs "custom" (PCon "GCustom" PWild))) () (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild PWild (PVar "shrinkName"))) () (EMatch (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EFieldAccess (EVar "ge") "geProgram")) (EVar "shrinkName")))) (EVar "value"))) (arm (PCon "VList" (PVar "smaller")) () (EVar "smaller")) (arm PWild () (EApp (EVar "panic") (ELit (LString "property runner: typed custom shrink returned a non-List value")))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper")))))) (arm (PCon "Ok" (PVar "plan")) () (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "plan")) (EVar "value"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
+(DTypeSig false "shrinkCustom" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "shrinkCustom" ((PVar "ge") (PVar "custom") (PVar "value")) (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild PWild (PVar "shrinkName"))) () (EMatch (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EFieldAccess (EVar "ge") "geProgram")) (EVar "shrinkName")))) (EVar "value"))) (arm (PCon "VList" (PVar "smaller")) () (EVar "smaller")) (arm PWild () (EApp (EVar "panic") (ELit (LString "property runner: typed custom shrink returned a non-List value")))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper"))))))
+(DTypeSig false "structuralShrink" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "structuralShrink" (PWild (PCon "GInt") (PCon "VInt" (PVar "n"))) (EApp (EVar "shrinkInt") (EVar "n")))
+(DFunDef false "structuralShrink" (PWild (PCon "GBool") (PCon "VBool" (PCon "True"))) (EListLit (EApp (EVar "VBool") (EVar "False"))))
+(DFunDef false "structuralShrink" (PWild (PCon "GBool") PWild) (EListLit))
+(DFunDef false "structuralShrink" (PWild (PCon "GFloat") (PCon "VFloat" (PVar "x"))) (EIf (EBinOp "==" (EVar "x") (ELit (LFloat 0.0))) (EListLit) (EListLit (EApp (EVar "VFloat") (ELit (LFloat 0.0))) (EApp (EVar "VFloat") (EBinOp "/" (EVar "x") (ELit (LFloat 2.0)))))))
+(DFunDef false "structuralShrink" (PWild (PCon "GString") (PCon "VString" (PVar "s"))) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (EListLit) (EListLit (EApp (EVar "VString") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 2)))) (EVar "s"))))))
+(DFunDef false "structuralShrink" (PWild (PCon "GChar") (PCon "VChar" PWild)) (EListLit))
+(DFunDef false "structuralShrink" (PWild (PCon "GUnit") PWild) (EListLit))
+(DFunDef false "structuralShrink" ((PVar "ge") (PCon "GList" (PVar "plan")) (PCon "VList" (PVar "values"))) (EApp (EApp (EApp (EApp (EVar "shrinkListByActions") (EVar "ge")) (EVar "plan")) (EVar "values")) (EApp (EVar "shrinkActions") (EApp (EVar "GList") (EVar "plan")))))
+(DFunDef false "structuralShrink" ((PVar "ge") (PCon "GArray" (PVar "plan")) (PCon "VArray" (PVar "values"))) (EApp (EApp (EApp (EApp (EVar "shrinkArrayByActions") (EVar "ge")) (EVar "plan")) (EApp (EVar "toList") (EVar "values"))) (EApp (EVar "shrinkActions") (EApp (EVar "GArray") (EVar "plan")))))
+(DFunDef false "structuralShrink" ((PVar "ge") (PCon "GOption" (PVar "plan")) (PCon "VCon" (PLit (LString "Some")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EVar "shrinkOptionByActions") (EVar "ge")) (EVar "plan")) (EVar "value")) (EApp (EVar "shrinkActions") (EApp (EVar "GOption") (EVar "plan")))))
+(DFunDef false "structuralShrink" (PWild (PCon "GOption" PWild) PWild) (EListLit))
+(DFunDef false "structuralShrink" ((PVar "ge") (PAs "result" (PCon "GResult" (PVar "err") PWild)) (PCon "VCon" (PLit (LString "Err")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkResultByActions") (EVar "ge")) (EVar "err")) (ELit (LString "Err"))) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "result"))))
+(DFunDef false "structuralShrink" ((PVar "ge") (PAs "result" (PCon "GResult" PWild (PVar "ok"))) (PCon "VCon" (PLit (LString "Ok")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkResultByActions") (EVar "ge")) (EVar "ok")) (ELit (LString "Ok"))) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "result"))))
+(DFunDef false "structuralShrink" (PWild (PCon "GResult" PWild PWild) PWild) (EListLit))
+(DFunDef false "structuralShrink" ((PVar "ge") (PCon "GTuple" (PVar "plans")) (PCon "VTuple" (PVar "values"))) (EApp (EApp (EApp (EApp (EVar "shrinkTupleByActions") (EVar "ge")) (EVar "plans")) (EVar "values")) (EApp (EVar "shrinkActions") (EApp (EVar "GTuple") (EVar "plans")))))
+(DFunDef false "structuralShrink" ((PVar "ge") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild)) (PVar "value")) (EApp (EApp (EApp (EApp (EVar "shrinkNominal") (EVar "ge")) (EVar "nominal")) (EVar "key")) (EVar "value")))
+(DFunDef false "structuralShrink" ((PVar "ge") (PAs "custom" (PCon "GCustom" PWild)) (PVar "value")) (EApp (EApp (EApp (EVar "shrinkCustom") (EVar "ge")) (EVar "custom")) (EVar "value")))
+(DFunDef false "structuralShrink" (PWild PWild PWild) (EListLit))
+(DTypeSig false "shrinkListByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkListByActions" ((PVar "ge") (PVar "plan") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "VList")) (EApp (EVar "deleteEach") (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "VList")) (EApp (EApp (EApp (EVar "shrinkElements") (EVar "ge")) (EVar "plan")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkArrayByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkArrayByActions" ((PVar "ge") (PVar "plan") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "xs")) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EVar "deleteEach") (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "xs")) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EApp (EApp (EVar "shrinkElements") (EVar "ge")) (EVar "plan")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkOptionByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkOptionByActions" ((PVar "ge") (PVar "plan") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "::" (EApp (EApp (EVar "VCon") (ELit (LString "None"))) (EListLit)) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EApp (EApp (EVar "VCon") (ELit (LString "Some"))) (EListLit (EVar "v"))))) (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "plan")) (EVar "value"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkResultByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
+(DFunDef false "shrinkResultByActions" ((PVar "ge") (PVar "plan") (PVar "tag") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EApp (EApp (EVar "VCon") (EVar "tag")) (EListLit (EVar "v"))))) (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "plan")) (EVar "value"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkTupleByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkTupleByActions" ((PVar "ge") (PVar "plans") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "VTuple")) (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EVar "plans")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkElements" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkElements" ((PVar "ge") (PVar "plan") (PVar "values0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "value") (PVar "values"))) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "map") (EApp (EVar "prependBefore") (EVar "values"))) (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "plan")) (EVar "value")))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "map") (EApp (EVar "prepend") (EVar "value"))) (EApp (EVar "go") (EVar "values"))))))))) (EApp (EVar "go") (EVar "values0"))))
+(DTypeSig false "shrinkPlanValues" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkPlanValues" ((PVar "ge") (PVar "plans0") (PVar "values0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause (PWild (PList)) (EListLit)) (clause ((PCons (PVar "plan") (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "prependBefore") (EVar "values"))) (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "plan")) (EVar "value"))) (EApp (EApp (EVar "map") (EApp (EVar "prepend") (EVar "value"))) (EApp (EApp (EVar "go") (EVar "plans")) (EVar "values"))))))) (EApp (EApp (EVar "go") (EVar "plans0")) (EVar "values0"))))
+(DTypeSig false "shrinkNominal" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkNominal" ((PVar "ge") (PVar "nominal") (PVar "key") (PVar "value")) (EMatch (EApp (EApp (EVar "planDef") (EFieldAccess (EVar "ge") "gePlans")) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild PWild PWild PWild (PVar "ctors"))) () (EApp (EApp (EApp (EApp (EApp (EVar "shrinkNominalByActions") (EVar "ge")) (EVar "nominal")) (EVar "ctors")) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "nominal")))) (arm (PCon "Err" PWild) () (EListLit))))
+(DTypeSig false "shrinkNominalByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
+(DFunDef false "shrinkNominalByActions" ((PVar "ge") (PVar "nominal") (PVar "ctors") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "earlierNullaryCtorValue") (EVar "ctors")) (EVar "value")) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "shrinkNominalFields") (EVar "ge")) (EVar "nominal")) (EVar "ctors")) (EVar "value")) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
 (DTypeSig false "earlierNullaryCtorValue" (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "earlierNullaryCtorValue" ((PVar "ctors") (PVar "value")) (EMatch (EApp (EVar "nominalRuntime") (EVar "value")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "runtime")) () (EMatch (EApp (EApp (EApp (EVar "earlierNullaryCtor") (EVar "ctors")) (EVar "runtime")) (EVar "None")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PCon "PlanCtor" PWild (PVar "earlierRuntime") (PList))) () (EListLit (EApp (EApp (EVar "VCon") (EVar "earlierRuntime")) (EListLit)))) (arm (PCon "Some" PWild) () (EListLit))))))
 (DTypeSig false "nominalRuntime" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "String"))))
@@ -1580,19 +1505,19 @@ hasProps decls = any isProp decls
 (DFunDef false "earlierNullaryCtor" ((PList) PWild (PVar "earlier")) (EVar "earlier"))
 (DFunDef false "earlierNullaryCtor" ((PCons (PAs "ctor" (PCon "PlanCtor" PWild (PVar "runtime") (PList))) (PVar "rest")) (PVar "current") (PCon "None")) (EIf (EBinOp "==" (EVar "runtime") (EVar "current")) (EVar "None") (EApp (EApp (EApp (EVar "earlierNullaryCtor") (EVar "rest")) (EVar "current")) (EApp (EVar "Some") (EVar "ctor")))))
 (DFunDef false "earlierNullaryCtor" ((PCons (PCon "PlanCtor" PWild (PVar "runtime") PWild) (PVar "rest")) (PVar "current") (PVar "earlier")) (EIf (EBinOp "==" (EVar "runtime") (EVar "current")) (EVar "earlier") (EApp (EApp (EApp (EVar "earlierNullaryCtor") (EVar "rest")) (EVar "current")) (EVar "earlier"))))
-(DTypeSig false "shrinkNominalFields" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkNominalFields" ((PVar "ge") (PVar "env") (PVar "nominal") (PVar "ctors") (PCon "VCon" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "planCtorRuntime") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EVar "map") (ELam ((PVar "vs")) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EVar "vs")))) (EApp (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EVar "env")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "fields"))) (EVar "values")))) (arm (PCon "Err" PWild) () (EListLit)))) (arm (PCon "None") () (EListLit))))
-(DFunDef false "shrinkNominalFields" ((PVar "ge") (PVar "env") (PVar "nominal") (PVar "ctors") (PCon "VRecord" (PVar "runtime") (PVar "fields"))) (EMatch (EApp (EApp (EVar "planCtorRuntime") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EVar "map") (ELam ((PVar "vs")) (EApp (EApp (EVar "VRecord") (EVar "runtime")) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "fields"))) (EVar "vs"))))) (EApp (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EVar "env")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "plans"))) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "fields"))))) (arm (PCon "Err" PWild) () (EListLit)))) (arm (PCon "None") () (EListLit))))
-(DFunDef false "shrinkNominalFields" (PWild PWild PWild PWild PWild) (EListLit))
+(DTypeSig false "shrinkNominalFields" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkNominalFields" ((PVar "ge") (PVar "nominal") (PVar "ctors") (PCon "VCon" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "planCtorRuntime") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EFieldAccess (EVar "ge") "gePlans")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EVar "map") (ELam ((PVar "vs")) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EVar "vs")))) (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "fields"))) (EVar "values")))) (arm (PCon "Err" PWild) () (EListLit)))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "shrinkNominalFields" ((PVar "ge") (PVar "nominal") (PVar "ctors") (PCon "VRecord" (PVar "runtime") (PVar "fields"))) (EMatch (EApp (EApp (EVar "planCtorRuntime") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EFieldAccess (EVar "ge") "gePlans")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EVar "map") (ELam ((PVar "vs")) (EApp (EApp (EVar "VRecord") (EVar "runtime")) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "fields"))) (EVar "vs"))))) (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "plans"))) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "fields"))))) (arm (PCon "Err" PWild) () (EListLit)))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "shrinkNominalFields" (PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "planCtorRuntime" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyApp (TyCon "Option") (TyCon "PlanCtor")))))
 (DFunDef false "planCtorRuntime" (PWild (PList)) (EVar "None"))
 (DFunDef false "planCtorRuntime" ((PVar "runtime") (PCons (PAs "ctor" (PCon "PlanCtor" PWild (PVar "actual") PWild)) (PVar "rest"))) (EIf (EBinOp "==" (EVar "runtime") (EVar "actual")) (EApp (EVar "Some") (EVar "ctor")) (EApp (EApp (EVar "planCtorRuntime") (EVar "runtime")) (EVar "rest"))))
-(DTypeSig false "shrinkLoop" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "Bool")))))))))
-(DFunDef false "shrinkLoop" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "body") (PVar "candidate")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "shrinkLoopFuel") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "body")) (EVar "candidate")) (EVar "shrinkFuel")))
-(DTypeSig false "shrinkLoopFuel" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "Bool"))))))))))
-(DFunDef false "shrinkLoopFuel" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "body") (PVar "candidate0") (PVar "fuel0")) (ELetGroup ((lgb "go" (clause ((PVar "candidate") (PLit (LInt 0))) (ETuple (EVar "candidate") (EVar "True"))) (clause ((PVar "candidate") (PVar "fuel")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "tryShrinkOne") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "body")) (EVar "candidate")) (ELit (LInt 0))) (arm (PCon "Some" (PVar "better")) () (EApp (EApp (EVar "go") (EVar "better")) (EBinOp "-" (EVar "fuel") (ELit (LInt 1))))) (arm (PCon "None") () (ETuple (EVar "candidate") (EVar "False"))))))) (EApp (EApp (EVar "go") (EVar "candidate0")) (EVar "fuel0"))))
-(DTypeSig false "tryShrinkOne" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))))))))
-(DFunDef false "tryShrinkOne" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "body") (PVar "candidate") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "listLen") (EVar "params"))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PCon "PropParam" (PVar "x") PWild PWild (PVar "ty")) (EApp (EApp (EVar "nthList") (EVar "params")) (EVar "i"))) (DoLet false false (PVar "currentV") (EApp (EApp (EVar "assocVal") (EVar "x")) (EVar "candidate"))) (DoLet false false (PVar "smaller") (EApp (EApp (EApp (EApp (EVar "shrinkForParam") (EVar "genEnv")) (EVar "evalEnv")) (EVar "ty")) (EVar "currentV"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "findSmaller") (EVar "evalEnv")) (EVar "body")) (EVar "candidate")) (EVar "x")) (EVar "smaller")) (arm (PCon "Some" (PVar "better")) () (EApp (EVar "Some") (EVar "better"))) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
+(DTypeSig false "shrinkLoop" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "Bool"))))))))
+(DFunDef false "shrinkLoop" ((PVar "genEnv") (PVar "params") (PVar "body") (PVar "candidate")) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkLoopFuel") (EVar "genEnv")) (EVar "params")) (EVar "body")) (EVar "candidate")) (EVar "shrinkFuel")))
+(DTypeSig false "shrinkLoopFuel" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "Bool")))))))))
+(DFunDef false "shrinkLoopFuel" ((PVar "genEnv") (PVar "params") (PVar "body") (PVar "candidate0") (PVar "fuel0")) (ELetGroup ((lgb "go" (clause ((PVar "candidate") (PLit (LInt 0))) (ETuple (EVar "candidate") (EVar "True"))) (clause ((PVar "candidate") (PVar "fuel")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "tryShrinkOne") (EVar "genEnv")) (EVar "params")) (EVar "body")) (EVar "candidate")) (ELit (LInt 0))) (arm (PCon "Some" (PVar "better")) () (EApp (EApp (EVar "go") (EVar "better")) (EBinOp "-" (EVar "fuel") (ELit (LInt 1))))) (arm (PCon "None") () (ETuple (EVar "candidate") (EVar "False"))))))) (EApp (EApp (EVar "go") (EVar "candidate0")) (EVar "fuel0"))))
+(DTypeSig false "tryShrinkOne" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))))
+(DFunDef false "tryShrinkOne" ((PVar "genEnv") (PVar "params") (PVar "body") (PVar "candidate") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "listLen") (EVar "params"))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PCon "PropParam" (PVar "x") PWild PWild (PVar "ty")) (EApp (EApp (EVar "nthList") (EVar "params")) (EVar "i"))) (DoLet false false (PVar "currentV") (EApp (EApp (EVar "assocVal") (EVar "x")) (EVar "candidate"))) (DoLet false false (PVar "smaller") (EApp (EApp (EApp (EVar "shrinkForParam") (EVar "genEnv")) (EVar "ty")) (EVar "currentV"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "findSmaller") (EFieldAccess (EVar "genEnv") "geProgram")) (EVar "body")) (EVar "candidate")) (EVar "x")) (EVar "smaller")) (arm (PCon "Some" (PVar "better")) () (EApp (EVar "Some") (EVar "better"))) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "findSmaller" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))))
 (DFunDef false "findSmaller" ((PVar "evalEnv") (PVar "body") (PVar "candidate") (PVar "x") (PVar "arg40")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "sv") (PVar "rest"))) (EBlock (DoLet false false (PVar "candidate2") (EApp (EApp (EApp (EVar "replaceVal") (EVar "x")) (EVar "sv")) (EVar "candidate"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "checkProp") (EVar "evalEnv")) (EVar "body")) (EVar "candidate2")) (EApp (EVar "go") (EVar "rest")) (EApp (EVar "Some") (EVar "candidate2")))))))) (EApp (EVar "go") (EVar "arg40"))))
 (DTypeSig false "assocVal" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e")))))
@@ -1644,11 +1569,11 @@ hasProps decls = any isProp decls
 (DTypeSig false "prepareRequests" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
 (DFunDef false "prepareRequests" ((PVar "env") (PVar "all") (PVar "requests0") (PVar "props")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "request" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "row") (EIf (EApp (EApp (EVar "requestNameRepeated") (EVar "name")) (EVar "all")) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EVar "duplicateRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (ELit (LString "property request has a non-positive case count"))) (EVar "seed")) (EVar "cases"))) (EMatch (EApp (EApp (EVar "propsNamed") (EVar "name")) (EVar "props")) (arm (PList (PAs "decl" (PCon "DProp" PWild PWild (PVar "params") PWild PWild))) () (EMatch (EApp (EApp (EApp (EVar "planPropParams") (EVar "env")) (EVar "name")) (EVar "params")) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EApp (EVar "PreparedRun") (EVar "request")) (EVar "decl")) (EVar "plans"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EVar "capabilityResult") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "e")))))) (arm (PList) () (EApp (EVar "PreparedResult") (EApp (EVar "missingRequest") (EVar "request")))) (arm PWild () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "property request is ambiguous: the root module declares '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' more than once")))) (EVar "seed")) (EVar "cases")))))))) (DoExpr (EBinOp "::" (EVar "row") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "requests0"))))
 (DTypeSig true "runPreparedPropRequestsResults" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult")))))))))
-(DFunDef false "runPreparedPropRequestsResults" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "evalEnv") (PVar "runtimeDecls")) (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers"))) (ELit (LInt 0))) (EVar "rows")) (EVar "evalEnv")) (ELam (PWild PWild) (ELit LUnit))))
+(DFunDef false "runPreparedPropRequestsResults" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "evalEnv") (PVar "runtimeDecls")) (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers")) (EVar "evalEnv"))) (ELit (LInt 0))) (EVar "rows")) (ELam (PWild PWild) (ELit LUnit))))
 (DTypeSig true "streamPreparedPropRequests" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect () (Some "e") (TyCon "Unit")))))))))
-(DFunDef false "streamPreparedPropRequests" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "evalEnv") (PVar "runtimeDecls") (PVar "onRow")) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers"))) (ELit (LInt 0))) (EVar "rows")) (EVar "evalEnv")) (EVar "onRow"))) (DoExpr (ELit LUnit))))
-(DTypeSig false "runPreparedRows" (TyFun (TyCon "GenEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult")))))))))
-(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i0") (PVar "rows") (PVar "evalEnv") (PVar "onRow")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PCon "PreparedResult" (PVar "result")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons (PCon "PreparedRun" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PCon "DProp" PWild PWild (PVar "params") PWild (PVar "body")) (PVar "plans")) (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "seedPropRng") (EVar "seed"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "evalEnv")) (EVar "body")) (EVar "plans")) (EVar "name")) (EVar "seed")) (EVar "cases")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailurePlanned") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "plans")) (EVar "body")) (EVar "cases")) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "i")) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "rows"))))
+(DFunDef false "streamPreparedPropRequests" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "evalEnv") (PVar "runtimeDecls") (PVar "onRow")) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers")) (EVar "evalEnv"))) (ELit (LInt 0))) (EVar "rows")) (EVar "onRow"))) (DoExpr (ELit LUnit))))
+(DTypeSig false "runPreparedRows" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))
+(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i0") (PVar "rows") (PVar "onRow")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PCon "PreparedResult" (PVar "result")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons (PCon "PreparedRun" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PCon "DProp" PWild PWild (PVar "params") PWild (PVar "body")) (PVar "plans")) (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "seedPropRng") (EVar "seed"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "body")) (EVar "plans")) (EVar "name")) (EVar "seed")) (EVar "cases")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailurePlanned") (EVar "genEnv")) (EVar "params")) (EVar "plans")) (EVar "body")) (EVar "cases")) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "i")) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "rows"))))
 (DTypeSig false "requestNameRepeated" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyCon "Bool"))))
 (DFunDef false "requestNameRepeated" ((PVar "name") (PVar "requests")) (EBinOp ">" (EApp (EApp (EVar "requestNameCount") (EVar "name")) (EVar "requests")) (ELit (LInt 1))))
 (DTypeSig false "requestNameCount" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyCon "Int"))))
@@ -1668,8 +1593,8 @@ hasProps decls = any isProp decls
 (DFunDef false "capabilityResult" ((PVar "name") (PVar "seed") (PVar "cases") (PVar "err")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EApp (EVar "planErrorText") (EVar "err"))) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "runtimeResult" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "PropResult"))))))
 (DFunDef false "runtimeResult" ((PVar "name") (PVar "seed") (PVar "cases") (PVar "detail")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EVar "detail")) (EVar "seed")) (EVar "cases")))
-(DTypeSig false "runPlannedProp" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e"))))) (TyEffect () (Some "e") (TyCon "PropResult")))))))))))
-(DFunDef false "runPlannedProp" ((PVar "genEnv") (PVar "env") (PVar "body") (PVar "plans") (PVar "name") (PVar "seed") (PVar "cases") (PVar "finder")) (EMatch (EApp (EApp (EApp (EVar "helperFailure") (EVar "genEnv")) (EVar "env")) (EVar "plans")) (arm (PCon "Some" (PVar "detail")) () (EApp (EApp (EApp (EApp (EVar "runtimeResult") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "detail"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "beginCustomPropStream") (EVar "seed"))) (DoLet false false (PVar "outcome") (EApp (EVar "finder") (ELit LUnit))) (DoLet false false (PVar "row") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propResultOf") (EApp (EVar "genEnvPlan") (EVar "genEnv"))) (EVar "plans")) (EVar "cases")) (EVar "seed")) (EVar "name")) (EVar "outcome"))) (DoExpr (EMatch (EVar "outcome") (arm (PCon "PropFailed" (PVar "shrunk") PWild) () (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "checkProp") (EVar "env")) (EVar "body")) (EVar "shrunk"))) (DoExpr (EApp (EApp (EVar "withReplayPrinted") (EApp (EVar "readOutput") (ELit LUnit))) (EVar "row"))))) (arm (PCon "PropPassed") () (EVar "row"))))))))
+(DTypeSig false "runPlannedProp" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e"))))) (TyEffect () (Some "e") (TyCon "PropResult"))))))))))
+(DFunDef false "runPlannedProp" ((PVar "genEnv") (PVar "body") (PVar "plans") (PVar "name") (PVar "seed") (PVar "cases") (PVar "finder")) (EMatch (EApp (EApp (EVar "helperFailure") (EVar "genEnv")) (EVar "plans")) (arm (PCon "Some" (PVar "detail")) () (EApp (EApp (EApp (EApp (EVar "runtimeResult") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "detail"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "beginCustomPropStream") (EVar "seed"))) (DoLet false false (PVar "outcome") (EApp (EVar "finder") (ELit LUnit))) (DoLet false false (PVar "row") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propResultOf") (EFieldAccess (EVar "genEnv") "gePlans")) (EVar "plans")) (EVar "cases")) (EVar "seed")) (EVar "name")) (EVar "outcome"))) (DoExpr (EMatch (EVar "outcome") (arm (PCon "PropFailed" (PVar "shrunk") PWild) () (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "checkProp") (EFieldAccess (EVar "genEnv") "geProgram")) (EVar "body")) (EVar "shrunk"))) (DoExpr (EApp (EApp (EVar "withReplayPrinted") (EApp (EVar "readOutput") (ELit LUnit))) (EVar "row"))))) (arm (PCon "PropPassed") () (EVar "row"))))))))
 (DTypeSig false "withReplayPrinted" (TyFun (TyCon "String") (TyFun (TyCon "PropResult") (TyCon "PropResult"))))
 (DFunDef false "withReplayPrinted" ((PVar "out") (PCon "PropResult" (PVar "engine") (PVar "name") (PVar "status") (PVar "kind") (PVar "detail") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "status")) (EVar "kind")) (EApp (EApp (EApp (EVar "printedUnder") (EVar "detail")) (EVar "out")) (ELit (LString "")))) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "propResultOf" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "PropResult"))))))))
@@ -1754,11 +1679,16 @@ hasProps decls = any isProp decls
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "PropParam" true) (mem "Ty" true))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "apply" false) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false) (mem "ppValue" false) (mem "readOutput" false) (mem "recordCreateValue" false) (mem "resetOutput" false))))
+(DUse false (UseGroup ("eval" "value") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "force" false))))
+(DUse false (UseGroup ("eval" "render") ((mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "env") ((mem "extendEnv" false) (mem "envFrameCells" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false))))
+(DUse false (UseGroup ("eval" "records") ((mem "recordCreateValue" false))))
+(DUse false (UseGroup ("eval" "expr") ((mem "apply" false) (mem "eval" false))))
+(DUse false (UseGroup ("eval" "output") ((mem "readOutput" false) (mem "resetOutput" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "printedUnder" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "isEmptyL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("tools" "prop_plan") ((mem "planArgs" false) (mem "deleteEach" false) (mem "prepend" false) (mem "prependBefore" false) (mem "PlanEnv" true) (mem "PlanError" false) (mem "PlanModule" true) (mem "TypeKey" true) (mem "GenPlan" true) (mem "CustomPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanVisibility" true) (mem "planFor" false) (mem "planErrorText" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "buildPlanEnv" false) (mem "buildPlanEnvModules" false) (mem "listLengthBound" false) (mem "ctorWeights" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngSeed" false) (mem "structuralRngAdvance" false) (mem "structuralRngMix" false) (mem "structuralRngRange" false) (mem "structuralRngChoose" false) (mem "customPlansReachable" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false) (mem "noInputsDetail" false) (mem "shrinkFuel" false))))
+(DUse false (UseGroup ("tools" "prop_plan") ((mem "planArgs" false) (mem "deleteEach" false) (mem "prepend" false) (mem "prependBefore" false) (mem "PlanEnv" true) (mem "PlanError" false) (mem "PlanModule" true) (mem "TypeKey" true) (mem "GenPlan" true) (mem "CustomPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanVisibility" true) (mem "planFor" false) (mem "planErrorText" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "buildPlanEnvModules" false) (mem "listLengthBound" false) (mem "ctorWeights" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngSeed" false) (mem "structuralRngAdvance" false) (mem "structuralRngMix" false) (mem "structuralRngRange" false) (mem "structuralRngChoose" false) (mem "customPlansReachable" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false) (mem "noInputsDetail" false) (mem "shrinkFuel" false))))
 (DTypeSig false "substringMatch" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "substringMatch" ((PVar "needle") (PVar "haystack")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EVar "haystack"))))
 (DTypeSig false "propRngStateRef" (TyApp (TyCon "Ref") (TyCon "Int")))
@@ -1784,11 +1714,9 @@ hasProps decls = any isProp decls
 (DTypeSig false "randBoolL" (TyFun (TyCon "Unit") (TyCon "Bool")))
 (DFunDef false "randBoolL" (PWild) (EBinOp "==" (EApp (EApp (EVar "structuralRngChoose") (EApp (EVar "rngNextLocal") (ELit LUnit))) (ELit (LInt 2))) (ELit (LInt 1))))
 (DData Public "PropHelper" () ((variant "PropHelper" (ConPos (TyCon "String") (TyCon "String") (TyCon "String")))) ())
-(DData Abstract "GenEnv" () ((variant "GenEnv" (ConPos (TyCon "PlanEnv") (TyApp (TyCon "OrdMap") (TyCon "PropHelper"))))) ())
-(DTypeSig true "buildGenEnv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "GenEnv"))))
-(DFunDef false "buildGenEnv" (PWild (PVar "allDecls")) (EApp (EApp (EVar "GenEnv") (EApp (EVar "buildPlanEnv") (EVar "allDecls"))) (EVar "omEmpty")))
-(DTypeSig true "buildGenEnvWithHelpers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyCon "GenEnv")))))
-(DFunDef false "buildGenEnvWithHelpers" (PWild (PVar "planEnv") (PVar "helpers")) (EApp (EApp (EVar "GenEnv") (EVar "planEnv")) (EApp (EApp (EVar "helperMap") (EVar "helpers")) (EVar "omEmpty"))))
+(DData Abstract "GenEnv" ("e") ((variant "GenEnv" (ConNamed (field "gePlans" (TyCon "PlanEnv")) (field "geHelpers" (TyApp (TyCon "OrdMap") (TyCon "PropHelper"))) (field "geProgram" (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))))))) ())
+(DTypeSig false "buildGenEnvWithHelpers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "GenEnv") (TyVar "e")))))))
+(DFunDef false "buildGenEnvWithHelpers" (PWild (PVar "planEnv") (PVar "helpers") (PVar "program")) (ERecordCreate "GenEnv" ((fa "gePlans" (EVar "planEnv")) (fa "geHelpers" (EApp (EApp (EVar "helperMap") (EVar "helpers")) (EVar "omEmpty"))) (fa "geProgram" (EVar "program")))))
 (DTypeSig false "helperMap" (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropHelper")) (TyApp (TyCon "OrdMap") (TyCon "PropHelper")))))
 (DFunDef false "helperMap" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "helperMap" ((PCons (PAs "helper" (PCon "PropHelper" (PVar "word") PWild PWild)) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "helperMap") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "word")) (EVar "helper")) (EVar "acc"))))
@@ -1811,34 +1739,32 @@ hasProps decls = any isProp decls
 (DTypeSig false "checkProp" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Bool"))))))
 (DFunDef false "checkProp" ((PVar "rootEnv") (PVar "body") (PVar "inputs")) (EBlock (DoLet false false (PVar "env") (EApp (EApp (EVar "extendEnv") (EVar "rootEnv")) (EVar "inputs"))) (DoExpr (EMatch (EApp (EVar "force") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "body"))) (arm (PCon "VBool" (PVar "b")) () (EVar "b")) (arm PWild () (EVar "False"))))))
 (DData Public "PropOutcome" ("v") ((variant "PropPassed" (ConPos)) (variant "PropFailed" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "v"))) (TyCon "Bool")))) ())
-(DTypeSig false "findFailurePlanned" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e"))))))))))))
-(DFunDef false "findFailurePlanned" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "plans") (PVar "body") (PVar "maxTests") (PVar "run0")) (ELetGroup ((lgb "go" (clause ((PVar "run")) (EIf (EBinOp ">" (EVar "run") (EVar "maxTests")) (EVar "PropPassed") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EApp (EVar "genInputsPlanned") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "plans"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "checkProp") (EVar "evalEnv")) (EVar "body")) (EVar "inputs")) (EApp (EVar "go") (EBinOp "+" (EVar "run") (ELit (LInt 1)))) (EBlock (DoLet false false (PTuple (PVar "shrunk") (PVar "fuelExhausted")) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkLoop") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "body")) (EVar "inputs"))) (DoExpr (EApp (EApp (EVar "PropFailed") (EVar "shrunk")) (EVar "fuelExhausted"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "run0"))))
-(DTypeSig false "genInputsPlanned" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genInputsPlanned" ((PVar "genEnv") (PVar "evalEnv") (PVar "params0") (PVar "plans0")) (ELetGroup ((lgb "go" (clause ((PList) (PList)) (EListLit)) (clause ((PCons (PCon "PropParam" (PVar "x") PWild PWild PWild) (PVar "rest")) (PCons (PVar "plan") (PVar "plans"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "genEnv")) (EVar "evalEnv")) (ELit (LInt 0))) (EVar "plan"))) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "plans")))) (clause (PWild PWild) (EApp (EVar "panic") (ELit (LString "property runner: prepared parameter plan mismatch")))))) (EApp (EApp (EVar "go") (EVar "params0")) (EVar "plans0"))))
-(DTypeSig false "genFromPlan" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GInt")) (EApp (EVar "VInt") (EApp (EApp (EVar "randIntRange") (EVar "intMin")) (EVar "intMax"))))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GBool")) (EApp (EVar "VBool") (EApp (EVar "randBoolL") (ELit LUnit))))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GFloat")) (EApp (EVar "genFloat") (ELit LUnit)))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GChar")) (EApp (EVar "VChar") (EApp (EVar "genCharStr") (ELit LUnit))))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GString")) (EApp (EVar "VString") (EApp (EVar "genString") (ELit LUnit))))
-(DFunDef false "genFromPlan" (PWild PWild PWild (PCon "GUnit")) (EVar "VUnit"))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PCon "GList" (PVar "plan"))) (EApp (EVar "VList") (EApp (EApp (EApp (EApp (EApp (EVar "genPlanList") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EVar "randIntRange") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "listLengthBound") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "depth")) (EVar "plan"))))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PCon "GArray" (PVar "plan"))) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EApp (EApp (EVar "genPlanList") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EVar "randIntRange") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "listLengthBound") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "depth")) (EVar "plan")))))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PCon "GOption" (PVar "plan"))) (EApp (EApp (EApp (EApp (EApp (EVar "chooseOption") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EApp (EVar "optionWeights") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "depth")) (EVar "plan"))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PCon "GResult" (PVar "err") (PVar "ok"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "chooseResult") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "err")) (EVar "ok")) (EApp (EApp (EApp (EApp (EVar "resultWeights") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "depth")) (EVar "err")) (EVar "ok"))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PCon "GTuple" (PVar "plans"))) (EApp (EVar "VTuple") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth"))) (EVar "plans"))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") (PVar "depth") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild))) (EMatch (EApp (EApp (EVar "planDef") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild PWild PWild PWild (PVar "ctors"))) () (EApp (EApp (EApp (EApp (EApp (EVar "genPlannedCtor") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "nominal")) (EApp (EApp (EVar "choosePlanCtor") (EVar "ctors")) (EApp (EApp (EApp (EVar "ctorWeights") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "nominal")) (EVar "depth"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
-(DFunDef false "genFromPlan" ((PVar "ge") (PVar "env") PWild (PAs "custom" (PCon "GCustom" PWild))) (EApp (EApp (EApp (EVar "drawCustomArbitrary") (EVar "ge")) (EVar "env")) (EVar "custom")))
-(DTypeSig false "genEnvPlan" (TyFun (TyCon "GenEnv") (TyCon "PlanEnv")))
-(DFunDef false "genEnvPlan" ((PCon "GenEnv" (PVar "planEnv") PWild)) (EVar "planEnv"))
-(DTypeSig false "drawCustomArbitrary" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "drawCustomArbitrary" ((PVar "ge") (PVar "env") (PVar "custom")) (EBlock (DoLet false false (PVar "programState") (EApp (EVar "readRandomState") (EVar "env"))) (DoExpr (EApp (EVar "ensureCustomRandomState") (EVar "env"))) (DoLet false false (PTuple (PVar "hi") (PVar "lo")) (EUnOp "!" (EVar "customRngStateRef"))) (DoExpr (EApp (EApp (EVar "restoreRandomStateValue") (EVar "env")) (EApp (EApp (EVar "VU64") (EVar "hi")) (EVar "lo")))) (DoLet false false (PVar "value") (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild (PVar "genName") PWild)) () (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "genName")))) (EVar "VUnit")))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper")))))) (DoLet false false (PVar "customState") (EApp (EVar "readRandomState") (EVar "env"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "customRngStateRef")) (EApp (EVar "u64Pair") (EVar "customState")))) (DoExpr (EApp (EApp (EVar "restoreRandomStateValue") (EVar "env")) (EVar "programState"))) (DoExpr (EVar "value"))))
-(DTypeSig false "customHelper" (TyFun (TyCon "GenEnv") (TyFun (TyCon "GenPlan") (TyApp (TyCon "Option") (TyCon "PropHelper")))))
-(DFunDef false "customHelper" ((PCon "GenEnv" PWild (PVar "helpers")) (PCon "GCustom" (PCon "CustomPlan" PWild PWild (PVar "word")))) (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "helpers")))
+(DTypeSig false "findFailurePlanned" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e")))))))))))
+(DFunDef false "findFailurePlanned" ((PVar "genEnv") (PVar "params") (PVar "plans") (PVar "body") (PVar "maxTests") (PVar "run0")) (ELetGroup ((lgb "go" (clause ((PVar "run")) (EIf (EBinOp ">" (EVar "run") (EVar "maxTests")) (EVar "PropPassed") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "inputs") (EApp (EApp (EApp (EVar "genInputsPlanned") (EVar "genEnv")) (EVar "params")) (EVar "plans"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "checkProp") (EFieldAccess (EVar "genEnv") "geProgram")) (EVar "body")) (EVar "inputs")) (EApp (EVar "go") (EBinOp "+" (EVar "run") (ELit (LInt 1)))) (EBlock (DoLet false false (PTuple (PVar "shrunk") (PVar "fuelExhausted")) (EApp (EApp (EApp (EApp (EVar "shrinkLoop") (EVar "genEnv")) (EVar "params")) (EVar "body")) (EVar "inputs"))) (DoExpr (EApp (EApp (EVar "PropFailed") (EVar "shrunk")) (EVar "fuelExhausted"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "run0"))))
+(DTypeSig false "genInputsPlanned" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "genInputsPlanned" ((PVar "genEnv") (PVar "params0") (PVar "plans0")) (ELetGroup ((lgb "go" (clause ((PList) (PList)) (EListLit)) (clause ((PCons (PCon "PropParam" (PVar "x") PWild PWild PWild) (PVar "rest")) (PCons (PVar "plan") (PVar "plans"))) (EBinOp "::" (ETuple (EVar "x") (EApp (EApp (EApp (EVar "genFromPlan") (EVar "genEnv")) (ELit (LInt 0))) (EVar "plan"))) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "plans")))) (clause (PWild PWild) (EApp (EVar "panic") (ELit (LString "property runner: prepared parameter plan mismatch")))))) (EApp (EApp (EVar "go") (EVar "params0")) (EVar "plans0"))))
+(DTypeSig false "genFromPlan" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GInt")) (EApp (EVar "VInt") (EApp (EApp (EVar "randIntRange") (EVar "intMin")) (EVar "intMax"))))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GBool")) (EApp (EVar "VBool") (EApp (EVar "randBoolL") (ELit LUnit))))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GFloat")) (EApp (EVar "genFloat") (ELit LUnit)))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GChar")) (EApp (EVar "VChar") (EApp (EVar "genCharStr") (ELit LUnit))))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GString")) (EApp (EVar "VString") (EApp (EVar "genString") (ELit LUnit))))
+(DFunDef false "genFromPlan" (PWild PWild (PCon "GUnit")) (EVar "VUnit"))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PCon "GList" (PVar "plan"))) (EApp (EVar "VList") (EApp (EApp (EApp (EApp (EVar "genPlanList") (EVar "ge")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EVar "randIntRange") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "listLengthBound") (EFieldAccess (EVar "ge") "gePlans")) (EVar "depth")) (EVar "plan"))))))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PCon "GArray" (PVar "plan"))) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EApp (EVar "genPlanList") (EVar "ge")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EVar "randIntRange") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "listLengthBound") (EFieldAccess (EVar "ge") "gePlans")) (EVar "depth")) (EVar "plan")))))))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PCon "GOption" (PVar "plan"))) (EApp (EApp (EApp (EApp (EVar "chooseOption") (EVar "ge")) (EVar "depth")) (EVar "plan")) (EApp (EApp (EApp (EVar "optionWeights") (EFieldAccess (EVar "ge") "gePlans")) (EVar "depth")) (EVar "plan"))))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PCon "GResult" (PVar "err") (PVar "ok"))) (EApp (EApp (EApp (EApp (EApp (EVar "chooseResult") (EVar "ge")) (EVar "depth")) (EVar "err")) (EVar "ok")) (EApp (EApp (EApp (EApp (EVar "resultWeights") (EFieldAccess (EVar "ge") "gePlans")) (EVar "depth")) (EVar "err")) (EVar "ok"))))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PCon "GTuple" (PVar "plans"))) (EApp (EVar "VTuple") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth"))) (EVar "plans"))))
+(DFunDef false "genFromPlan" ((PVar "ge") (PVar "depth") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild))) (EMatch (EApp (EApp (EVar "planDef") (EFieldAccess (EVar "ge") "gePlans")) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild PWild PWild PWild (PVar "ctors"))) () (EApp (EApp (EApp (EApp (EVar "genPlannedCtor") (EVar "ge")) (EVar "depth")) (EVar "nominal")) (EApp (EApp (EVar "choosePlanCtor") (EVar "ctors")) (EApp (EApp (EApp (EVar "ctorWeights") (EFieldAccess (EVar "ge") "gePlans")) (EVar "nominal")) (EVar "depth"))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
+(DFunDef false "genFromPlan" ((PVar "ge") PWild (PAs "custom" (PCon "GCustom" PWild))) (EApp (EApp (EVar "drawCustomArbitrary") (EVar "ge")) (EVar "custom")))
+(DTypeSig false "drawCustomArbitrary" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
+(DFunDef false "drawCustomArbitrary" ((PVar "ge") (PVar "custom")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EVar "ge") "geProgram")) (DoLet false false (PVar "programState") (EApp (EVar "readRandomState") (EVar "env"))) (DoExpr (EApp (EVar "ensureCustomRandomState") (EVar "env"))) (DoLet false false (PTuple (PVar "hi") (PVar "lo")) (EUnOp "!" (EVar "customRngStateRef"))) (DoExpr (EApp (EApp (EVar "restoreRandomStateValue") (EVar "env")) (EApp (EApp (EVar "VU64") (EVar "hi")) (EVar "lo")))) (DoLet false false (PVar "value") (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild (PVar "genName") PWild)) () (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "genName")))) (EVar "VUnit")))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper")))))) (DoLet false false (PVar "customState") (EApp (EVar "readRandomState") (EVar "env"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "customRngStateRef")) (EApp (EVar "u64Pair") (EVar "customState")))) (DoExpr (EApp (EApp (EVar "restoreRandomStateValue") (EVar "env")) (EVar "programState"))) (DoExpr (EVar "value"))))
+(DTypeSig false "customHelper" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyApp (TyCon "Option") (TyCon "PropHelper")))))
+(DFunDef false "customHelper" ((PVar "ge") (PCon "GCustom" (PCon "CustomPlan" PWild PWild (PVar "word")))) (EApp (EApp (EVar "omLookup") (EVar "word")) (EFieldAccess (EVar "ge") "geHelpers")))
 (DFunDef false "customHelper" (PWild PWild) (EVar "None"))
-(DTypeSig false "helperFailure" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "helperFailure" ((PVar "ge") (PVar "env") (PVar "plans")) (EApp (EApp (EApp (EVar "helperFailureCustoms") (EVar "ge")) (EApp (EVar "envBindingNames") (EVar "env"))) (EApp (EApp (EVar "customPlansReachable") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "plans"))))
-(DTypeSig false "helperFailureCustoms" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CustomPlan")) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig false "helperFailure" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "helperFailure" ((PVar "ge") (PVar "plans")) (EApp (EApp (EApp (EVar "helperFailureCustoms") (EVar "ge")) (EApp (EVar "envBindingNames") (EFieldAccess (EVar "ge") "geProgram"))) (EApp (EApp (EVar "customPlansReachable") (EFieldAccess (EVar "ge") "gePlans")) (EVar "plans"))))
+(DTypeSig false "helperFailureCustoms" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CustomPlan")) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "helperFailureCustoms" ((PVar "ge") (PVar "names") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "custom") (PVar "rest"))) (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EApp (EVar "GCustom") (EVar "custom"))) (arm (PCon "Some" (PCon "PropHelper" PWild (PVar "genName") (PVar "shrinkName"))) () (EMatch (ETuple (EApp (EApp (EVar "omHasKey") (EVar "genName")) (EVar "names")) (EApp (EApp (EVar "omHasKey") (EVar "shrinkName")) (EVar "names"))) (arm (PTuple (PCon "True") (PCon "True")) () (EApp (EVar "go") (EVar "rest"))) (arm PWild () (EApp (EVar "Some") (ELit (LString "selected typed custom helper binding is unavailable")))))) (arm (PCon "None") () (EApp (EVar "Some") (ELit (LString "selected typed custom helper is unavailable")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "envBindingNames" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "envBindingNames" ((PVar "env")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "names") (PVar "frame")) (EApp (EApp (EVar "bindingNamesFrame") (EVar "frame")) (EVar "names")))) (EVar "omEmpty")) (EApp (EVar "envFrameCells") (EVar "env"))))
@@ -1855,12 +1781,12 @@ hasProps decls = any isProp decls
 (DTypeSig false "u64Pair" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "u64Pair" ((PCon "VU64" (PVar "hi") (PVar "lo"))) (ETuple (EVar "hi") (EVar "lo")))
 (DFunDef false "u64Pair" (PWild) (EApp (EVar "panic") (ELit (LString "property runner: randomState returned a non-U64 value"))))
-(DTypeSig false "genPlanList" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genPlanList" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "plan") (PVar "n0")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0))) (EListLit)) (clause ((PVar "n")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan")) (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))) (EApp (EVar "go") (EVar "n0"))))
-(DTypeSig false "chooseOption" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "chooseOption" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "plan") (PVar "weights")) (EIf (EApp (EVar "chooseWeight") (EVar "weights")) (EApp (EApp (EVar "VCon") (ELit (LString "None"))) (EListLit)) (EApp (EApp (EVar "VCon") (ELit (LString "Some"))) (EListLit (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))))))
-(DTypeSig false "chooseResult" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "chooseResult" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "err") (PVar "ok") (PVar "weights")) (EIf (EApp (EVar "chooseWeight") (EVar "weights")) (EApp (EApp (EVar "VCon") (ELit (LString "Err"))) (EListLit (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "err")))) (EApp (EApp (EVar "VCon") (ELit (LString "Ok"))) (EListLit (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "ok"))))))
+(DTypeSig false "genPlanList" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "genPlanList" ((PVar "ge") (PVar "depth") (PVar "plan") (PVar "n0")) (ELetGroup ((lgb "go" (clause ((PLit (LInt 0))) (EListLit)) (clause ((PVar "n")) (EBinOp "::" (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth")) (EVar "plan")) (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))) (EApp (EVar "go") (EVar "n0"))))
+(DTypeSig false "chooseOption" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "chooseOption" ((PVar "ge") (PVar "depth") (PVar "plan") (PVar "weights")) (EIf (EApp (EVar "chooseWeight") (EVar "weights")) (EApp (EApp (EVar "VCon") (ELit (LString "None"))) (EListLit)) (EApp (EApp (EVar "VCon") (ELit (LString "Some"))) (EListLit (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth")) (EVar "plan"))))))
+(DTypeSig false "chooseResult" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "chooseResult" ((PVar "ge") (PVar "depth") (PVar "err") (PVar "ok") (PVar "weights")) (EIf (EApp (EVar "chooseWeight") (EVar "weights")) (EApp (EApp (EVar "VCon") (ELit (LString "Err"))) (EListLit (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth")) (EVar "err")))) (EApp (EApp (EVar "VCon") (ELit (LString "Ok"))) (EListLit (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth")) (EVar "ok"))))))
 (DTypeSig false "chooseWeight" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool")))
 (DFunDef false "chooseWeight" ((PCons (PVar "first") (PCons (PVar "second") PWild))) (EBlock (DoLet false false (PVar "total") (EBinOp "+" (EVar "first") (EVar "second"))) (DoExpr (EIf (EBinOp "<=" (EVar "total") (ELit (LInt 0))) (EApp (EVar "panic") (ELit (LString "property runner: planner produced no finite branch"))) (EBinOp "<" (EApp (EApp (EVar "randIntRange") (ELit (LInt 0))) (EBinOp "-" (EVar "total") (ELit (LInt 1)))) (EVar "first"))))))
 (DFunDef false "chooseWeight" (PWild) (EApp (EVar "panic") (ELit (LString "property runner: planner returned malformed branch weights"))))
@@ -1876,10 +1802,10 @@ hasProps decls = any isProp decls
 (DFunDef false "nthList" ((PCons (PVar "x") PWild) (PLit (LInt 0))) (EVar "x"))
 (DFunDef false "nthList" ((PCons PWild (PVar "rest")) (PVar "n")) (EApp (EApp (EVar "nthList") (EVar "rest")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))
 (DFunDef false "nthList" ((PList) PWild) (EApp (EVar "panic") (ELit (LString "property runner: index out of range"))))
-(DTypeSig false "genPlannedCtor" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "PlanCtor") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "genPlannedCtor" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "nominal") (PAs "ctor" (PCon "PlanCtor" PWild (PVar "runtime") PWild))) (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EVar "plannedCtorValue") (EVar "runtime")) (EApp (EApp (EApp (EApp (EVar "genPlannedFields") (EVar "ge")) (EVar "env")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "fields")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
-(DTypeSig false "genPlannedFields" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "genPlannedFields" ((PVar "ge") (PVar "env") (PVar "depth") (PVar "fields")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "plan")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "env")) (EVar "depth")) (EVar "plan"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "fields"))))
+(DTypeSig false "genPlannedCtor" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyCon "GenPlan") (TyFun (TyCon "PlanCtor") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "genPlannedCtor" ((PVar "ge") (PVar "depth") (PVar "nominal") (PAs "ctor" (PCon "PlanCtor" PWild (PVar "runtime") PWild))) (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EFieldAccess (EVar "ge") "gePlans")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EVar "plannedCtorValue") (EVar "runtime")) (EApp (EApp (EApp (EVar "genPlannedFields") (EVar "ge")) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "fields")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
+(DTypeSig false "genPlannedFields" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "genPlannedFields" ((PVar "ge") (PVar "depth") (PVar "fields")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "plan")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "name") (EApp (EApp (EApp (EVar "genFromPlan") (EVar "ge")) (EVar "depth")) (EVar "plan"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "fields"))))
 (DTypeSig false "plannedCtorValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e")))))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PList)) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EListLit)))
 (DFunDef false "plannedCtorValue" ((PVar "runtime") (PCons (PTuple (PCon "Some" (PVar "name")) (PVar "value")) (PVar "rest"))) (EApp (EApp (EVar "recordCreateValue") (EVar "runtime")) (EBinOp "::" (ETuple (EVar "name") (EVar "value")) (EApp (EVar "namedPlanFields") (EVar "rest")))))
@@ -1892,47 +1818,47 @@ hasProps decls = any isProp decls
 (DFunDef false "positionalPlanFields" ((PList)) (EListLit))
 (DFunDef false "positionalPlanFields" ((PCons (PTuple (PCon "None") (PVar "value")) (PVar "rest"))) (EBinOp "::" (EVar "value") (EApp (EVar "positionalPlanFields") (EVar "rest"))))
 (DFunDef false "positionalPlanFields" ((PCons (PTuple (PCon "Some" PWild) PWild) PWild)) (EApp (EVar "panic") (ELit (LString "property runner: mixed positional and named constructor fields"))))
-(DTypeSig false "shrinkForParam" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "shrinkForParam" ((PVar "ge") (PVar "env") (PVar "ty") (PVar "value")) (EMatch (EApp (EApp (EApp (EApp (EVar "planFor") (EApp (EVar "genEnvPlan") (EVar "ge"))) (ELit (LString ""))) (ELit (LString "property parameter"))) (EVar "ty")) (arm (PCon "Ok" (PAs "custom" (PCon "GCustom" PWild))) () (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild PWild (PVar "shrinkName"))) () (EMatch (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "shrinkName")))) (EVar "value"))) (arm (PCon "VList" (PVar "smaller")) () (EVar "smaller")) (arm PWild () (EApp (EVar "panic") (ELit (LString "property runner: typed custom shrink returned a non-List value")))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper")))))) (arm (PCon "Ok" (PVar "plan")) () (EApp (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
-(DTypeSig false "shrinkCustom" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "shrinkCustom" ((PVar "ge") (PVar "env") (PVar "custom") (PVar "value")) (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild PWild (PVar "shrinkName"))) () (EMatch (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "shrinkName")))) (EVar "value"))) (arm (PCon "VList" (PVar "smaller")) () (EVar "smaller")) (arm PWild () (EApp (EVar "panic") (ELit (LString "property runner: typed custom shrink returned a non-List value")))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper"))))))
-(DTypeSig false "structuralShrink" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GInt") (PCon "VInt" (PVar "n"))) (EApp (EVar "shrinkInt") (EVar "n")))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GBool") (PCon "VBool" (PCon "True"))) (EListLit (EApp (EVar "VBool") (EVar "False"))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GBool") PWild) (EListLit))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GFloat") (PCon "VFloat" (PVar "x"))) (EIf (EBinOp "==" (EVar "x") (ELit (LFloat 0.0))) (EListLit) (EListLit (EApp (EVar "VFloat") (ELit (LFloat 0.0))) (EApp (EVar "VFloat") (EBinOp "/" (EVar "x") (ELit (LFloat 2.0)))))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GString") (PCon "VString" (PVar "s"))) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (EListLit) (EListLit (EApp (EVar "VString") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 2)))) (EVar "s"))))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GChar") (PCon "VChar" PWild)) (EListLit))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GUnit") PWild) (EListLit))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PCon "GList" (PVar "plan")) (PCon "VList" (PVar "values"))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkListByActions") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "values")) (EApp (EVar "shrinkActions") (EApp (EVar "GList") (EVar "plan")))))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PCon "GArray" (PVar "plan")) (PCon "VArray" (PVar "values"))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkArrayByActions") (EVar "ge")) (EVar "env")) (EVar "plan")) (EApp (EMethodRef "toList") (EVar "values"))) (EApp (EVar "shrinkActions") (EApp (EVar "GArray") (EVar "plan")))))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PCon "GOption" (PVar "plan")) (PCon "VCon" (PLit (LString "Some")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkOptionByActions") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value")) (EApp (EVar "shrinkActions") (EApp (EVar "GOption") (EVar "plan")))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GOption" PWild) PWild) (EListLit))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PAs "result" (PCon "GResult" (PVar "err") PWild)) (PCon "VCon" (PLit (LString "Err")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "shrinkResultByActions") (EVar "ge")) (EVar "env")) (EVar "err")) (ELit (LString "Err"))) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "result"))))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PAs "result" (PCon "GResult" PWild (PVar "ok"))) (PCon "VCon" (PLit (LString "Ok")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "shrinkResultByActions") (EVar "ge")) (EVar "env")) (EVar "ok")) (ELit (LString "Ok"))) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "result"))))
-(DFunDef false "structuralShrink" (PWild PWild (PCon "GResult" PWild PWild) PWild) (EListLit))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PCon "GTuple" (PVar "plans")) (PCon "VTuple" (PVar "values"))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkTupleByActions") (EVar "ge")) (EVar "env")) (EVar "plans")) (EVar "values")) (EApp (EVar "shrinkActions") (EApp (EVar "GTuple") (EVar "plans")))))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild)) (PVar "value")) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkNominal") (EVar "ge")) (EVar "env")) (EVar "nominal")) (EVar "key")) (EVar "value")))
-(DFunDef false "structuralShrink" ((PVar "ge") (PVar "env") (PAs "custom" (PCon "GCustom" PWild)) (PVar "value")) (EApp (EApp (EApp (EApp (EVar "shrinkCustom") (EVar "ge")) (EVar "env")) (EVar "custom")) (EVar "value")))
-(DFunDef false "structuralShrink" (PWild PWild PWild PWild) (EListLit))
-(DTypeSig false "shrinkListByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkListByActions" ((PVar "ge") (PVar "env") (PVar "plan") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "VList")) (EApp (EVar "deleteEach") (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "VList")) (EApp (EApp (EApp (EApp (EVar "shrinkElements") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
-(DTypeSig false "shrinkArrayByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkArrayByActions" ((PVar "ge") (PVar "env") (PVar "plan") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "xs")) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EVar "deleteEach") (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "xs")) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EApp (EApp (EApp (EVar "shrinkElements") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
-(DTypeSig false "shrinkOptionByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkOptionByActions" ((PVar "ge") (PVar "env") (PVar "plan") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "::" (EApp (EApp (EVar "VCon") (ELit (LString "None"))) (EListLit)) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EApp (EApp (EVar "VCon") (ELit (LString "Some"))) (EListLit (EVar "v"))))) (EApp (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
-(DTypeSig false "shrinkResultByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))))
-(DFunDef false "shrinkResultByActions" ((PVar "ge") (PVar "env") (PVar "plan") (PVar "tag") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EApp (EApp (EVar "VCon") (EVar "tag")) (EListLit (EVar "v"))))) (EApp (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
-(DTypeSig false "shrinkTupleByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkTupleByActions" ((PVar "ge") (PVar "env") (PVar "plans") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "VTuple")) (EApp (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EVar "env")) (EVar "plans")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
-(DTypeSig false "shrinkElements" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkElements" ((PVar "ge") (PVar "env") (PVar "plan") (PVar "values0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "value") (PVar "values"))) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EMethodRef "map") (EApp (EVar "prependBefore") (EVar "values"))) (EApp (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value")))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EMethodRef "map") (EApp (EVar "prepend") (EVar "value"))) (EApp (EVar "go") (EVar "values"))))))))) (EApp (EVar "go") (EVar "values0"))))
-(DTypeSig false "shrinkPlanValues" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkPlanValues" ((PVar "ge") (PVar "env") (PVar "plans0") (PVar "values0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause (PWild (PList)) (EListLit)) (clause ((PCons (PVar "plan") (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "prependBefore") (EVar "values"))) (EApp (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "env")) (EVar "plan")) (EVar "value"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "prepend") (EVar "value"))) (EApp (EApp (EVar "go") (EVar "plans")) (EVar "values"))))))) (EApp (EApp (EVar "go") (EVar "plans0")) (EVar "values0"))))
-(DTypeSig false "shrinkNominal" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkNominal" ((PVar "ge") (PVar "env") (PVar "nominal") (PVar "key") (PVar "value")) (EMatch (EApp (EApp (EVar "planDef") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild PWild PWild PWild (PVar "ctors"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "shrinkNominalByActions") (EVar "ge")) (EVar "env")) (EVar "nominal")) (EVar "ctors")) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "nominal")))) (arm (PCon "Err" PWild) () (EListLit))))
-(DTypeSig false "shrinkNominalByActions" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))))
-(DFunDef false "shrinkNominalByActions" ((PVar "ge") (PVar "env") (PVar "nominal") (PVar "ctors") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "earlierNullaryCtorValue") (EVar "ctors")) (EVar "value")) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "shrinkNominalFields") (EVar "ge")) (EVar "env")) (EVar "nominal")) (EVar "ctors")) (EVar "value")) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkForParam" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "shrinkForParam" ((PVar "ge") (PVar "ty") (PVar "value")) (EMatch (EApp (EApp (EApp (EApp (EVar "planFor") (EFieldAccess (EVar "ge") "gePlans")) (ELit (LString ""))) (ELit (LString "property parameter"))) (EVar "ty")) (arm (PCon "Ok" (PAs "custom" (PCon "GCustom" PWild))) () (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild PWild (PVar "shrinkName"))) () (EMatch (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EFieldAccess (EVar "ge") "geProgram")) (EVar "shrinkName")))) (EVar "value"))) (arm (PCon "VList" (PVar "smaller")) () (EVar "smaller")) (arm PWild () (EApp (EVar "panic") (ELit (LString "property runner: typed custom shrink returned a non-List value")))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper")))))) (arm (PCon "Ok" (PVar "plan")) () (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "plan")) (EVar "value"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EApp (EVar "planErrorText") (EVar "e"))))))
+(DTypeSig false "shrinkCustom" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "shrinkCustom" ((PVar "ge") (PVar "custom") (PVar "value")) (EMatch (EApp (EApp (EVar "customHelper") (EVar "ge")) (EVar "custom")) (arm (PCon "Some" (PCon "PropHelper" PWild PWild (PVar "shrinkName"))) () (EMatch (EApp (EVar "force") (EApp (EApp (EVar "apply") (EApp (EVar "force") (EApp (EApp (EVar "lookupEnv") (EFieldAccess (EVar "ge") "geProgram")) (EVar "shrinkName")))) (EVar "value"))) (arm (PCon "VList" (PVar "smaller")) () (EVar "smaller")) (arm PWild () (EApp (EVar "panic") (ELit (LString "property runner: typed custom shrink returned a non-List value")))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "property runner: missing selected typed custom helper"))))))
+(DTypeSig false "structuralShrink" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))
+(DFunDef false "structuralShrink" (PWild (PCon "GInt") (PCon "VInt" (PVar "n"))) (EApp (EVar "shrinkInt") (EVar "n")))
+(DFunDef false "structuralShrink" (PWild (PCon "GBool") (PCon "VBool" (PCon "True"))) (EListLit (EApp (EVar "VBool") (EVar "False"))))
+(DFunDef false "structuralShrink" (PWild (PCon "GBool") PWild) (EListLit))
+(DFunDef false "structuralShrink" (PWild (PCon "GFloat") (PCon "VFloat" (PVar "x"))) (EIf (EBinOp "==" (EVar "x") (ELit (LFloat 0.0))) (EListLit) (EListLit (EApp (EVar "VFloat") (ELit (LFloat 0.0))) (EApp (EVar "VFloat") (EBinOp "/" (EVar "x") (ELit (LFloat 2.0)))))))
+(DFunDef false "structuralShrink" (PWild (PCon "GString") (PCon "VString" (PVar "s"))) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (EListLit) (EListLit (EApp (EVar "VString") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "/" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 2)))) (EVar "s"))))))
+(DFunDef false "structuralShrink" (PWild (PCon "GChar") (PCon "VChar" PWild)) (EListLit))
+(DFunDef false "structuralShrink" (PWild (PCon "GUnit") PWild) (EListLit))
+(DFunDef false "structuralShrink" ((PVar "ge") (PCon "GList" (PVar "plan")) (PCon "VList" (PVar "values"))) (EApp (EApp (EApp (EApp (EVar "shrinkListByActions") (EVar "ge")) (EVar "plan")) (EVar "values")) (EApp (EVar "shrinkActions") (EApp (EVar "GList") (EVar "plan")))))
+(DFunDef false "structuralShrink" ((PVar "ge") (PCon "GArray" (PVar "plan")) (PCon "VArray" (PVar "values"))) (EApp (EApp (EApp (EApp (EVar "shrinkArrayByActions") (EVar "ge")) (EVar "plan")) (EApp (EMethodRef "toList") (EVar "values"))) (EApp (EVar "shrinkActions") (EApp (EVar "GArray") (EVar "plan")))))
+(DFunDef false "structuralShrink" ((PVar "ge") (PCon "GOption" (PVar "plan")) (PCon "VCon" (PLit (LString "Some")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EVar "shrinkOptionByActions") (EVar "ge")) (EVar "plan")) (EVar "value")) (EApp (EVar "shrinkActions") (EApp (EVar "GOption") (EVar "plan")))))
+(DFunDef false "structuralShrink" (PWild (PCon "GOption" PWild) PWild) (EListLit))
+(DFunDef false "structuralShrink" ((PVar "ge") (PAs "result" (PCon "GResult" (PVar "err") PWild)) (PCon "VCon" (PLit (LString "Err")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkResultByActions") (EVar "ge")) (EVar "err")) (ELit (LString "Err"))) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "result"))))
+(DFunDef false "structuralShrink" ((PVar "ge") (PAs "result" (PCon "GResult" PWild (PVar "ok"))) (PCon "VCon" (PLit (LString "Ok")) (PList (PVar "value")))) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkResultByActions") (EVar "ge")) (EVar "ok")) (ELit (LString "Ok"))) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "result"))))
+(DFunDef false "structuralShrink" (PWild (PCon "GResult" PWild PWild) PWild) (EListLit))
+(DFunDef false "structuralShrink" ((PVar "ge") (PCon "GTuple" (PVar "plans")) (PCon "VTuple" (PVar "values"))) (EApp (EApp (EApp (EApp (EVar "shrinkTupleByActions") (EVar "ge")) (EVar "plans")) (EVar "values")) (EApp (EVar "shrinkActions") (EApp (EVar "GTuple") (EVar "plans")))))
+(DFunDef false "structuralShrink" ((PVar "ge") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild)) (PVar "value")) (EApp (EApp (EApp (EApp (EVar "shrinkNominal") (EVar "ge")) (EVar "nominal")) (EVar "key")) (EVar "value")))
+(DFunDef false "structuralShrink" ((PVar "ge") (PAs "custom" (PCon "GCustom" PWild)) (PVar "value")) (EApp (EApp (EApp (EVar "shrinkCustom") (EVar "ge")) (EVar "custom")) (EVar "value")))
+(DFunDef false "structuralShrink" (PWild PWild PWild) (EListLit))
+(DTypeSig false "shrinkListByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkListByActions" ((PVar "ge") (PVar "plan") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "VList")) (EApp (EVar "deleteEach") (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "VList")) (EApp (EApp (EApp (EVar "shrinkElements") (EVar "ge")) (EVar "plan")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkArrayByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkArrayByActions" ((PVar "ge") (PVar "plan") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "xs")) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EVar "deleteEach") (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "xs")) (EApp (EVar "VArray") (EApp (EVar "arrayFromList") (EVar "xs"))))) (EApp (EApp (EApp (EVar "shrinkElements") (EVar "ge")) (EVar "plan")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkOptionByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkOptionByActions" ((PVar "ge") (PVar "plan") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "::" (EApp (EApp (EVar "VCon") (ELit (LString "None"))) (EListLit)) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EApp (EApp (EVar "VCon") (ELit (LString "Some"))) (EListLit (EVar "v"))))) (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "plan")) (EVar "value"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkResultByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
+(DFunDef false "shrinkResultByActions" ((PVar "ge") (PVar "plan") (PVar "tag") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EApp (EApp (EVar "VCon") (EVar "tag")) (EListLit (EVar "v"))))) (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "plan")) (EVar "value"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkTupleByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkTupleByActions" ((PVar "ge") (PVar "plans") (PVar "values") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "VTuple")) (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EVar "plans")) (EVar "values"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
+(DTypeSig false "shrinkElements" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkElements" ((PVar "ge") (PVar "plan") (PVar "values0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "value") (PVar "values"))) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EMethodRef "map") (EApp (EVar "prependBefore") (EVar "values"))) (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "plan")) (EVar "value")))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EMethodRef "map") (EApp (EVar "prepend") (EVar "value"))) (EApp (EVar "go") (EVar "values"))))))))) (EApp (EVar "go") (EVar "values0"))))
+(DTypeSig false "shrinkPlanValues" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkPlanValues" ((PVar "ge") (PVar "plans0") (PVar "values0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause (PWild (PList)) (EListLit)) (clause ((PCons (PVar "plan") (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "prependBefore") (EVar "values"))) (EApp (EApp (EApp (EVar "structuralShrink") (EVar "ge")) (EVar "plan")) (EVar "value"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "prepend") (EVar "value"))) (EApp (EApp (EVar "go") (EVar "plans")) (EVar "values"))))))) (EApp (EApp (EVar "go") (EVar "plans0")) (EVar "values0"))))
+(DTypeSig false "shrinkNominal" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyCon "TypeKey") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkNominal" ((PVar "ge") (PVar "nominal") (PVar "key") (PVar "value")) (EMatch (EApp (EApp (EVar "planDef") (EFieldAccess (EVar "ge") "gePlans")) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild PWild PWild PWild (PVar "ctors"))) () (EApp (EApp (EApp (EApp (EApp (EVar "shrinkNominalByActions") (EVar "ge")) (EVar "nominal")) (EVar "ctors")) (EVar "value")) (EApp (EVar "shrinkActions") (EVar "nominal")))) (arm (PCon "Err" PWild) () (EListLit))))
+(DTypeSig false "shrinkNominalByActions" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
+(DFunDef false "shrinkNominalByActions" ((PVar "ge") (PVar "nominal") (PVar "ctors") (PVar "value") (PVar "actions0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EVar "earlierNullaryCtorValue") (EVar "ctors")) (EVar "value")) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "shrinkNominalFields") (EVar "ge")) (EVar "nominal")) (EVar "ctors")) (EVar "value")) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "actions0"))))
 (DTypeSig false "earlierNullaryCtorValue" (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "earlierNullaryCtorValue" ((PVar "ctors") (PVar "value")) (EMatch (EApp (EVar "nominalRuntime") (EVar "value")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "runtime")) () (EMatch (EApp (EApp (EApp (EVar "earlierNullaryCtor") (EVar "ctors")) (EVar "runtime")) (EVar "None")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PCon "PlanCtor" PWild (PVar "earlierRuntime") (PList))) () (EListLit (EApp (EApp (EVar "VCon") (EVar "earlierRuntime")) (EListLit)))) (arm (PCon "Some" PWild) () (EListLit))))))
 (DTypeSig false "nominalRuntime" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "String"))))
@@ -1943,19 +1869,19 @@ hasProps decls = any isProp decls
 (DFunDef false "earlierNullaryCtor" ((PList) PWild (PVar "earlier")) (EVar "earlier"))
 (DFunDef false "earlierNullaryCtor" ((PCons (PAs "ctor" (PCon "PlanCtor" PWild (PVar "runtime") (PList))) (PVar "rest")) (PVar "current") (PCon "None")) (EIf (EBinOp "==" (EVar "runtime") (EVar "current")) (EVar "None") (EApp (EApp (EApp (EVar "earlierNullaryCtor") (EVar "rest")) (EVar "current")) (EApp (EVar "Some") (EVar "ctor")))))
 (DFunDef false "earlierNullaryCtor" ((PCons (PCon "PlanCtor" PWild (PVar "runtime") PWild) (PVar "rest")) (PVar "current") (PVar "earlier")) (EIf (EBinOp "==" (EVar "runtime") (EVar "current")) (EVar "earlier") (EApp (EApp (EApp (EVar "earlierNullaryCtor") (EVar "rest")) (EVar "current")) (EVar "earlier"))))
-(DTypeSig false "shrinkNominalFields" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "shrinkNominalFields" ((PVar "ge") (PVar "env") (PVar "nominal") (PVar "ctors") (PCon "VCon" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "planCtorRuntime") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "vs")) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EVar "vs")))) (EApp (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EVar "env")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "fields"))) (EVar "values")))) (arm (PCon "Err" PWild) () (EListLit)))) (arm (PCon "None") () (EListLit))))
-(DFunDef false "shrinkNominalFields" ((PVar "ge") (PVar "env") (PVar "nominal") (PVar "ctors") (PCon "VRecord" (PVar "runtime") (PVar "fields"))) (EMatch (EApp (EApp (EVar "planCtorRuntime") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EApp (EVar "genEnvPlan") (EVar "ge"))) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "vs")) (EApp (EApp (EVar "VRecord") (EVar "runtime")) (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "fields"))) (EVar "vs"))))) (EApp (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EVar "env")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "plans"))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "fields"))))) (arm (PCon "Err" PWild) () (EListLit)))) (arm (PCon "None") () (EListLit))))
-(DFunDef false "shrinkNominalFields" (PWild PWild PWild PWild PWild) (EListLit))
+(DTypeSig false "shrinkNominalFields" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DFunDef false "shrinkNominalFields" ((PVar "ge") (PVar "nominal") (PVar "ctors") (PCon "VCon" (PVar "runtime") (PVar "values"))) (EMatch (EApp (EApp (EVar "planCtorRuntime") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EFieldAccess (EVar "ge") "gePlans")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "vs")) (EApp (EApp (EVar "VCon") (EVar "runtime")) (EVar "vs")))) (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "fields"))) (EVar "values")))) (arm (PCon "Err" PWild) () (EListLit)))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "shrinkNominalFields" ((PVar "ge") (PVar "nominal") (PVar "ctors") (PCon "VRecord" (PVar "runtime") (PVar "fields"))) (EMatch (EApp (EApp (EVar "planCtorRuntime") (EVar "runtime")) (EVar "ctors")) (arm (PCon "Some" (PVar "ctor")) () (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EFieldAccess (EVar "ge") "gePlans")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "vs")) (EApp (EApp (EVar "VRecord") (EVar "runtime")) (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "fields"))) (EVar "vs"))))) (EApp (EApp (EApp (EVar "shrinkPlanValues") (EVar "ge")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "plans"))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "fields"))))) (arm (PCon "Err" PWild) () (EListLit)))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "shrinkNominalFields" (PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "planCtorRuntime" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyApp (TyCon "Option") (TyCon "PlanCtor")))))
 (DFunDef false "planCtorRuntime" (PWild (PList)) (EVar "None"))
 (DFunDef false "planCtorRuntime" ((PVar "runtime") (PCons (PAs "ctor" (PCon "PlanCtor" PWild (PVar "actual") PWild)) (PVar "rest"))) (EIf (EBinOp "==" (EVar "runtime") (EVar "actual")) (EApp (EVar "Some") (EVar "ctor")) (EApp (EApp (EVar "planCtorRuntime") (EVar "runtime")) (EVar "rest"))))
-(DTypeSig false "shrinkLoop" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "Bool")))))))))
-(DFunDef false "shrinkLoop" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "body") (PVar "candidate")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "shrinkLoopFuel") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "body")) (EVar "candidate")) (EVar "shrinkFuel")))
-(DTypeSig false "shrinkLoopFuel" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "Bool"))))))))))
-(DFunDef false "shrinkLoopFuel" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "body") (PVar "candidate0") (PVar "fuel0")) (ELetGroup ((lgb "go" (clause ((PVar "candidate") (PLit (LInt 0))) (ETuple (EVar "candidate") (EVar "True"))) (clause ((PVar "candidate") (PVar "fuel")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "tryShrinkOne") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "body")) (EVar "candidate")) (ELit (LInt 0))) (arm (PCon "Some" (PVar "better")) () (EApp (EApp (EVar "go") (EVar "better")) (EBinOp "-" (EVar "fuel") (ELit (LInt 1))))) (arm (PCon "None") () (ETuple (EVar "candidate") (EVar "False"))))))) (EApp (EApp (EVar "go") (EVar "candidate0")) (EVar "fuel0"))))
-(DTypeSig false "tryShrinkOne" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))))))))
-(DFunDef false "tryShrinkOne" ((PVar "genEnv") (PVar "evalEnv") (PVar "params") (PVar "body") (PVar "candidate") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "listLen") (EVar "params"))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PCon "PropParam" (PVar "x") PWild PWild (PVar "ty")) (EApp (EApp (EVar "nthList") (EVar "params")) (EVar "i"))) (DoLet false false (PVar "currentV") (EApp (EApp (EVar "assocVal") (EVar "x")) (EVar "candidate"))) (DoLet false false (PVar "smaller") (EApp (EApp (EApp (EApp (EVar "shrinkForParam") (EVar "genEnv")) (EVar "evalEnv")) (EVar "ty")) (EVar "currentV"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "findSmaller") (EVar "evalEnv")) (EVar "body")) (EVar "candidate")) (EVar "x")) (EVar "smaller")) (arm (PCon "Some" (PVar "better")) () (EApp (EVar "Some") (EVar "better"))) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
+(DTypeSig false "shrinkLoop" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "Bool"))))))))
+(DFunDef false "shrinkLoop" ((PVar "genEnv") (PVar "params") (PVar "body") (PVar "candidate")) (EApp (EApp (EApp (EApp (EApp (EVar "shrinkLoopFuel") (EVar "genEnv")) (EVar "params")) (EVar "body")) (EVar "candidate")) (EVar "shrinkFuel")))
+(DTypeSig false "shrinkLoopFuel" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyCon "Bool")))))))))
+(DFunDef false "shrinkLoopFuel" ((PVar "genEnv") (PVar "params") (PVar "body") (PVar "candidate0") (PVar "fuel0")) (ELetGroup ((lgb "go" (clause ((PVar "candidate") (PLit (LInt 0))) (ETuple (EVar "candidate") (EVar "True"))) (clause ((PVar "candidate") (PVar "fuel")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "tryShrinkOne") (EVar "genEnv")) (EVar "params")) (EVar "body")) (EVar "candidate")) (ELit (LInt 0))) (arm (PCon "Some" (PVar "better")) () (EApp (EApp (EVar "go") (EVar "better")) (EBinOp "-" (EVar "fuel") (ELit (LInt 1))))) (arm (PCon "None") () (ETuple (EVar "candidate") (EVar "False"))))))) (EApp (EApp (EVar "go") (EVar "candidate0")) (EVar "fuel0"))))
+(DTypeSig false "tryShrinkOne" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))))
+(DFunDef false "tryShrinkOne" ((PVar "genEnv") (PVar "params") (PVar "body") (PVar "candidate") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "listLen") (EVar "params"))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PCon "PropParam" (PVar "x") PWild PWild (PVar "ty")) (EApp (EApp (EVar "nthList") (EVar "params")) (EVar "i"))) (DoLet false false (PVar "currentV") (EApp (EApp (EVar "assocVal") (EVar "x")) (EVar "candidate"))) (DoLet false false (PVar "smaller") (EApp (EApp (EApp (EVar "shrinkForParam") (EVar "genEnv")) (EVar "ty")) (EVar "currentV"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "findSmaller") (EFieldAccess (EVar "genEnv") "geProgram")) (EVar "body")) (EVar "candidate")) (EVar "x")) (EVar "smaller")) (arm (PCon "Some" (PVar "better")) () (EApp (EVar "Some") (EVar "better"))) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "findSmaller" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))))))))
 (DFunDef false "findSmaller" ((PVar "evalEnv") (PVar "body") (PVar "candidate") (PVar "x") (PVar "arg40")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "sv") (PVar "rest"))) (EBlock (DoLet false false (PVar "candidate2") (EApp (EApp (EApp (EVar "replaceVal") (EVar "x")) (EVar "sv")) (EVar "candidate"))) (DoExpr (EIf (EApp (EApp (EApp (EVar "checkProp") (EVar "evalEnv")) (EVar "body")) (EVar "candidate2")) (EApp (EVar "go") (EVar "rest")) (EApp (EVar "Some") (EVar "candidate2")))))))) (EApp (EVar "go") (EVar "arg40"))))
 (DTypeSig false "assocVal" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e")))))
@@ -2007,11 +1933,11 @@ hasProps decls = any isProp decls
 (DTypeSig false "prepareRequests" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
 (DFunDef false "prepareRequests" ((PVar "env") (PVar "all") (PVar "requests0") (PVar "props")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "request" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases"))) (PVar "rest"))) (EBlock (DoLet false false (PVar "row") (EIf (EApp (EApp (EVar "requestNameRepeated") (EVar "name")) (EDictApp "all")) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EVar "duplicateRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (ELit (LString "property request has a non-positive case count"))) (EVar "seed")) (EVar "cases"))) (EMatch (EApp (EApp (EVar "propsNamed") (EVar "name")) (EVar "props")) (arm (PList (PAs "decl" (PCon "DProp" PWild PWild (PVar "params") PWild PWild))) () (EMatch (EApp (EApp (EApp (EVar "planPropParams") (EVar "env")) (EVar "name")) (EVar "params")) (arm (PCon "Ok" (PVar "plans")) () (EApp (EApp (EApp (EVar "PreparedRun") (EVar "request")) (EVar "decl")) (EVar "plans"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EVar "capabilityResult") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "e")))))) (arm (PList) () (EApp (EVar "PreparedResult") (EApp (EVar "missingRequest") (EVar "request")))) (arm PWild () (EApp (EVar "PreparedResult") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "property request is ambiguous: the root module declares '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' more than once")))) (EVar "seed")) (EVar "cases")))))))) (DoExpr (EBinOp "::" (EVar "row") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "requests0"))))
 (DTypeSig true "runPreparedPropRequestsResults" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult")))))))))
-(DFunDef false "runPreparedPropRequestsResults" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "evalEnv") (PVar "runtimeDecls")) (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers"))) (ELit (LInt 0))) (EVar "rows")) (EVar "evalEnv")) (ELam (PWild PWild) (ELit LUnit))))
+(DFunDef false "runPreparedPropRequestsResults" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "evalEnv") (PVar "runtimeDecls")) (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers")) (EVar "evalEnv"))) (ELit (LInt 0))) (EVar "rows")) (ELam (PWild PWild) (ELit LUnit))))
 (DTypeSig true "streamPreparedPropRequests" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect () (Some "e") (TyCon "Unit")))))))))
-(DFunDef false "streamPreparedPropRequests" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "evalEnv") (PVar "runtimeDecls") (PVar "onRow")) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers"))) (ELit (LInt 0))) (EVar "rows")) (EVar "evalEnv")) (EVar "onRow"))) (DoExpr (ELit LUnit))))
-(DTypeSig false "runPreparedRows" (TyFun (TyCon "GenEnv") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult")))))))))
-(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i0") (PVar "rows") (PVar "evalEnv") (PVar "onRow")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PCon "PreparedResult" (PVar "result")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons (PCon "PreparedRun" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PCon "DProp" PWild PWild (PVar "params") PWild (PVar "body")) (PVar "plans")) (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "seedPropRng") (EVar "seed"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "evalEnv")) (EVar "body")) (EVar "plans")) (EVar "name")) (EVar "seed")) (EVar "cases")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailurePlanned") (EVar "genEnv")) (EVar "evalEnv")) (EVar "params")) (EVar "plans")) (EVar "body")) (EVar "cases")) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "i")) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "rows"))))
+(DFunDef false "streamPreparedPropRequests" ((PVar "planEnv") (PVar "helpers") (PVar "rows") (PVar "evalEnv") (PVar "runtimeDecls") (PVar "onRow")) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EApp (EVar "runPreparedRows") (EApp (EApp (EApp (EApp (EVar "buildGenEnvWithHelpers") (EVar "runtimeDecls")) (EVar "planEnv")) (EVar "helpers")) (EVar "evalEnv"))) (ELit (LInt 0))) (EVar "rows")) (EVar "onRow"))) (DoExpr (ELit LUnit))))
+(DTypeSig false "runPreparedRows" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "PropResult") (TyEffect () (Some "e") (TyCon "Unit")))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))
+(DFunDef false "runPreparedRows" ((PVar "genEnv") (PVar "i0") (PVar "rows") (PVar "onRow")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PCon "PreparedResult" (PVar "result")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons (PCon "PreparedRun" (PCon "PropRequest" (PVar "name") (PVar "seed") (PVar "cases")) (PCon "DProp" PWild PWild (PVar "params") PWild (PVar "body")) (PVar "plans")) (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "seedPropRng") (EVar "seed"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPlannedProp") (EVar "genEnv")) (EVar "body")) (EVar "plans")) (EVar "name")) (EVar "seed")) (EVar "cases")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findFailurePlanned") (EVar "genEnv")) (EVar "params")) (EVar "plans")) (EVar "body")) (EVar "cases")) (ELit (LInt 1)))))) (DoExpr (EApp (EApp (EVar "onRow") (EVar "i")) (EVar "result"))) (DoExpr (EBinOp "::" (EVar "result") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (clause ((PVar "i") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EVar "i")) (EVar "rest"))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "rows"))))
 (DTypeSig false "requestNameRepeated" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyCon "Bool"))))
 (DFunDef false "requestNameRepeated" ((PVar "name") (PVar "requests")) (EBinOp ">" (EApp (EApp (EVar "requestNameCount") (EVar "name")) (EVar "requests")) (ELit (LInt 1))))
 (DTypeSig false "requestNameCount" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyCon "Int"))))
@@ -2031,8 +1957,8 @@ hasProps decls = any isProp decls
 (DFunDef false "capabilityResult" ((PVar "name") (PVar "seed") (PVar "cases") (PVar "err")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EApp (EVar "planErrorText") (EVar "err"))) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "runtimeResult" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "PropResult"))))))
 (DFunDef false "runtimeResult" ((PVar "name") (PVar "seed") (PVar "cases") (PVar "detail")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (ELit (LString "eval"))) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EVar "detail")) (EVar "seed")) (EVar "cases")))
-(DTypeSig false "runPlannedProp" (TyFun (TyCon "GenEnv") (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e"))))) (TyEffect () (Some "e") (TyCon "PropResult")))))))))))
-(DFunDef false "runPlannedProp" ((PVar "genEnv") (PVar "env") (PVar "body") (PVar "plans") (PVar "name") (PVar "seed") (PVar "cases") (PVar "finder")) (EMatch (EApp (EApp (EApp (EVar "helperFailure") (EVar "genEnv")) (EVar "env")) (EVar "plans")) (arm (PCon "Some" (PVar "detail")) () (EApp (EApp (EApp (EApp (EVar "runtimeResult") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "detail"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "beginCustomPropStream") (EVar "seed"))) (DoLet false false (PVar "outcome") (EApp (EVar "finder") (ELit LUnit))) (DoLet false false (PVar "row") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propResultOf") (EApp (EVar "genEnvPlan") (EVar "genEnv"))) (EVar "plans")) (EVar "cases")) (EVar "seed")) (EVar "name")) (EVar "outcome"))) (DoExpr (EMatch (EVar "outcome") (arm (PCon "PropFailed" (PVar "shrunk") PWild) () (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "checkProp") (EVar "env")) (EVar "body")) (EVar "shrunk"))) (DoExpr (EApp (EApp (EVar "withReplayPrinted") (EApp (EVar "readOutput") (ELit LUnit))) (EVar "row"))))) (arm (PCon "PropPassed") () (EVar "row"))))))))
+(DTypeSig false "runPlannedProp" (TyFun (TyApp (TyCon "GenEnv") (TyVar "e")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e"))))) (TyEffect () (Some "e") (TyCon "PropResult"))))))))))
+(DFunDef false "runPlannedProp" ((PVar "genEnv") (PVar "body") (PVar "plans") (PVar "name") (PVar "seed") (PVar "cases") (PVar "finder")) (EMatch (EApp (EApp (EVar "helperFailure") (EVar "genEnv")) (EVar "plans")) (arm (PCon "Some" (PVar "detail")) () (EApp (EApp (EApp (EApp (EVar "runtimeResult") (EVar "name")) (EVar "seed")) (EVar "cases")) (EVar "detail"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "beginCustomPropStream") (EVar "seed"))) (DoLet false false (PVar "outcome") (EApp (EVar "finder") (ELit LUnit))) (DoLet false false (PVar "row") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propResultOf") (EFieldAccess (EVar "genEnv") "gePlans")) (EVar "plans")) (EVar "cases")) (EVar "seed")) (EVar "name")) (EVar "outcome"))) (DoExpr (EMatch (EVar "outcome") (arm (PCon "PropFailed" (PVar "shrunk") PWild) () (EBlock (DoExpr (EApp (EVar "resetOutput") (ELit LUnit))) (DoLet false false PWild (EApp (EApp (EApp (EVar "checkProp") (EFieldAccess (EVar "genEnv") "geProgram")) (EVar "body")) (EVar "shrunk"))) (DoExpr (EApp (EApp (EVar "withReplayPrinted") (EApp (EVar "readOutput") (ELit LUnit))) (EVar "row"))))) (arm (PCon "PropPassed") () (EVar "row"))))))))
 (DTypeSig false "withReplayPrinted" (TyFun (TyCon "String") (TyFun (TyCon "PropResult") (TyCon "PropResult"))))
 (DFunDef false "withReplayPrinted" ((PVar "out") (PCon "PropResult" (PVar "engine") (PVar "name") (PVar "status") (PVar "kind") (PVar "detail") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "status")) (EVar "kind")) (EApp (EApp (EApp (EVar "printedUnder") (EVar "detail")) (EVar "out")) (ELit (LString "")))) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "propResultOf" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "PropOutcome") (TyApp (TyCon "Value") (TyVar "e"))) (TyCon "PropResult"))))))))

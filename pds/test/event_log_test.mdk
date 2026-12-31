@@ -31,8 +31,8 @@ import fs.{makeDirAll}
 import hex.{decode, encode}
 import list.{lookup, take}
 import test.{
-  expectSatisfies, Expectation(..), expectEach, expectEqual, expectFalse,
-  expectTrue, fail, pass
+  expectSatisfies, Expectation(..), expectEach, expectEqual, expectNone,
+  expectFalse, expectTrue, fail, pass
 }
 import test_process.{scratchDir}
 import lib.cid.{cidToString}
@@ -134,7 +134,7 @@ test "an unanchored entry survives encode and decode as unanchored" =
       ("the sequence number survives", expectEqual 8 back.seq),
       (
         "the entry comes back unanchored",
-        expectEqual None back.anchorCommitCid,
+        expectNone back.anchorCommitCid,
       ),
       ("the frame bytes survive", expectEqual identityFrameHex back.frameHex),
     ]
@@ -555,7 +555,7 @@ test "an unanchored event keeps its absent anchor through the log" =
       Ok [stored] => expectEach [
         (
           "the stored entry is still unanchored",
-          expectEqual None stored.anchorCommitCid,
+          expectNone stored.anchorCommitCid,
         ),
         (
           "its frame bytes are unchanged",

@@ -1,5 +1,5 @@
 # META
-source_lines=280
+source_lines=264
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/diag_text.mdk — a diagnostic as the command line prints it: the header
@@ -13,9 +13,10 @@ import array.{sliceClamped}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Decl(..), Loc(..)}
 import support.display_text.{displaySource, displayText}
-import types.publish.{TcReport(..)}
+import types.publish.{ModDiags(..), TcReport(..)}
 import types.typecheck.{TcDiag(..)}
-import driver.loader.{loadedSourceOf, stdinEntry}
+import driver.load_records.{loadedSourceOf}
+import driver.entry_file.{stdinEntry}
 import support.util.{joinNl, lookupAssoc, startsWith}
 import backend.llvm_symbols as LlvmSymbols
 
@@ -29,23 +30,6 @@ export
 ppDiag : Diag -> String
 ppDiag (d@(Diag sev _ _ _ _ _ _)) =
   "\{ppSeverity sev}: \{displayText (messageText d)}"
-
--- Plain-text CLI renderer (Stage-A positioned output, Stage-C carat block).
--- line is 1-based; col is 0-based.
--- With a loc the source line and a caret follow:
---
---     file:line:col: message
---       |
---     N | <source line>
---       | <col spaces>^
---
--- None loc → loc-free "severity: message" (resolve errors with no node span,
--- whole-doc range).  `src` is the target file's source text (to echo the
--- offending line); when the source line can't be read the carat block is
--- omitted (mirrors the oracle's `None -> ()` arm), leaving just the header.
-export
-ppDiagCli : String -> Diag -> String
-ppDiagCli file diag = ppDiagCliSrc "" file diag
 
 -- One diagnostic of [file], whose source is [src], as the command line prints it.
 export
@@ -73,10 +57,8 @@ ppShownDiag srcLines file (d@(Diag sev _ _ (Some (Loc _ sl sc _ _)) help _ _)) =
 -- An unlocated diagnostic keeps `<unknown location>` in the POSITION
 -- a `file:L:C:` would occupy, but takes the severity prefix like every other
 -- human diagnostic — so `grep -E '^(error|warning):'` over stderr finds ALL of
--- them, not just the located ones.  This does NOT invent a location: a resolve
--- duplicate-definition error genuinely has none (`resolve.dupErr` hard-codes
--- `None` because `dataRecordNames`/`ctorNames` return bare `List String` and the
--- `Decl` carries no `Loc` at all), and `--json` still reports `"range":null`.
+-- them, not just the located ones.  This does NOT invent a location: `--json` reports
+-- `"range":null` for the same diagnostic.
 ppShownDiag _ _ (d@(Diag sev _ _ None help _ _)) =
   "\{ppSeverity sev}: <unknown location>: \{messageText d}\{helpLine help}"
 
@@ -201,7 +183,7 @@ spaces n
 -- Line/index contract, preserved EXACTLY from the retired `nthLine`: lines are
 -- 1-based, and the trailing fragment after the last `\n` always counts as a
 -- line (so `""` has one line, `"a\n"` has two: "a" and ""), which is what makes
--- `ppDiagCli`'s empty-`src` path render as it always did.
+-- `ppDiagCliSrc` of an empty source print the header alone.
 --
 -- The last line cut out is kept by its characters: a file's diagnostics come in the
 -- order of their lines, and one very long line can hold thousands.
@@ -281,7 +263,9 @@ tcDiagText d =
 export
 reportErrorMessages : TcReport -> List String
 reportErrorMessages report =
-  flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
+  flatMap
+    ((ModDiags { errors, ... }) => map tcDiagText errors)
+    report.trDiagnostics
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "diagOfTypeError" false))))
@@ -290,9 +274,10 @@ reportErrorMessages report =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displaySource" false) (mem "displayText" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcReport" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "TcReport" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceOf" false) (mem "stdinEntry" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "stdinEntry" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "lookupAssoc" false) (mem "startsWith" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DTypeSig true "ppSeverity" (TyFun (TyCon "Severity") (TyCon "String")))
@@ -300,8 +285,6 @@ reportErrorMessages report =
 (DFunDef false "ppSeverity" ((PCon "SevWarning")) (ELit (LString "warning")))
 (DTypeSig true "ppDiag" (TyFun (TyCon "Diag") (TyCon "String")))
 (DFunDef false "ppDiag" ((PAs "d" (PCon "Diag" (PVar "sev") PWild PWild PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayText") (EApp (EVar "messageText") (EVar "d"))))) (ELit (LString ""))))
-(DTypeSig true "ppDiagCli" (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String"))))
-(DFunDef false "ppDiagCli" ((PVar "file") (PVar "diag")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (ELit (LString ""))) (EVar "file")) (EVar "diag")))
 (DTypeSig true "ppDiagCliSrc" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
 (DFunDef false "ppDiagCliSrc" ((PVar "src") (PVar "file") (PVar "diag")) (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")) (EVar "diag")))
 (DTypeSig true "ppDiagCliLines" (TyFun (TyCon "SrcLines") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
@@ -358,7 +341,7 @@ reportErrorMessages report =
 (DTypeSig true "tcDiagText" (TyFun (TyCon "TcDiag") (TyCon "String")))
 (DFunDef false "tcDiagText" ((PVar "d")) (EBlock (DoLet false false (PCon "Diag" PWild PWild PWild PWild (PVar "help") PWild PWild) (EApp (EVar "diagOfTypeError") (EVar "d"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EApp (EVar "diagOfTypeError") (EVar "d"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
 (DTypeSig true "reportErrorMessages" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
+(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EVar "flatMap") (ELam ((PRec "ModDiags" ((rf "errors" None)) true)) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "diagOfTypeError" false))))
@@ -367,9 +350,10 @@ reportErrorMessages report =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displaySource" false) (mem "displayText" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcReport" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "TcReport" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceOf" false) (mem "stdinEntry" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "stdinEntry" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "lookupAssoc" false) (mem "startsWith" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DTypeSig true "ppSeverity" (TyFun (TyCon "Severity") (TyCon "String")))
@@ -377,8 +361,6 @@ reportErrorMessages report =
 (DFunDef false "ppSeverity" ((PCon "SevWarning")) (ELit (LString "warning")))
 (DTypeSig true "ppDiag" (TyFun (TyCon "Diag") (TyCon "String")))
 (DFunDef false "ppDiag" ((PAs "d" (PCon "Diag" (PVar "sev") PWild PWild PWild PWild PWild PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "ppSeverity") (EVar "sev")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "displayText") (EApp (EVar "messageText") (EVar "d"))))) (ELit (LString ""))))
-(DTypeSig true "ppDiagCli" (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String"))))
-(DFunDef false "ppDiagCli" ((PVar "file") (PVar "diag")) (EApp (EApp (EApp (EVar "ppDiagCliSrc") (ELit (LString ""))) (EVar "file")) (EVar "diag")))
 (DTypeSig true "ppDiagCliSrc" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
 (DFunDef false "ppDiagCliSrc" ((PVar "src") (PVar "file") (PVar "diag")) (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EVar "src"))) (EVar "file")) (EVar "diag")))
 (DTypeSig true "ppDiagCliLines" (TyFun (TyCon "SrcLines") (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyCon "String")))))
@@ -435,4 +417,4 @@ reportErrorMessages report =
 (DTypeSig true "tcDiagText" (TyFun (TyCon "TcDiag") (TyCon "String")))
 (DFunDef false "tcDiagText" ((PVar "d")) (EBlock (DoLet false false (PCon "Diag" PWild PWild PWild PWild (PVar "help") PWild PWild) (EApp (EVar "diagOfTypeError") (EVar "d"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EApp (EVar "diagOfTypeError") (EVar "d"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
 (DTypeSig true "reportErrorMessages" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
+(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EDictApp "flatMap") (ELam ((PRec "ModDiags" ((rf "errors" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))

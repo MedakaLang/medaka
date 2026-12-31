@@ -1,0 +1,299 @@
+-- compiler/tools/mcp_programs.mdk — files checked each as a program of its own, in an order
+-- in which no file is checked twice, and their diagnostics as one document.
+
+import driver.check_json.{checkJsonFileParts, CheckFiles(..), ppCheckJson}
+import driver.interface_files.{
+  seedCheckedNotice, servedHeadsUnlessProfile, PreludeInputs, stdlibModuleParser
+}
+import driver.profile_select.{carryManifestProfile}
+import hash_map as H
+import json.{
+  Json(..), jObject, jArray, render, parse, get, asString, asInt, asArray
+}
+import list.{head, partition, unique, reverse}
+import string as Str
+import string.{endsWith}
+import support.util.{joinWith, envOr}
+import tools.change_check.{declaresMain}
+import tools.mcp_changed.{homeOf, placeOf}
+import tools.mcp_reply.{ToolReply, toolArgError}
+import tools.mcp_summary.{fileLines}
+import tools.target_gate.{checkTargetJson, entryTargetRefusal}
+
+-- Each of [paths] checked as a program of its own.
+export
+checkedEach : PreludeInputs ->
+  List String ->
+  <IO> Result ToolReply ProgramChecks
+checkedEach toolchain paths =
+  checkedPrograms toolchain (_ => True) paths [] (_ => True)
+
+-- What the checks of files with no manifest above them made: [pcBody] is the
+-- `{"files": [...]}` document as text and [pcNotices] the notices of the
+-- checks.  [pcChecked] are the files checked as programs of their own,
+-- [pcInside] those a check started in their own directory read, which no check
+-- of their own was made for, and [pcLate] those no check reached.  [pcApart]
+-- are the files with an error only as programs of their own: each with the
+-- program that read it from another directory, and the first error of its own
+-- check that no counted check has, one in the file itself before one in a file
+-- it reads.  [pcBody] holds nothing of them.
+public export data ProgramChecks = ProgramChecks {
+  pcBody : String,
+  pcNotices : List (String, Json),
+  pcChecked : List String,
+  pcInside : List String,
+  pcApart : List (String, String, String),
+  pcLate : List String,
+}
+
+-- Each error of the `{"files": [...]}` document as text [document]: the place
+-- of its file (`placeOf`), the file's name there, and the diagnostic.
+placedErrors : String -> <IO> List (String, String, Json)
+placedErrors document = match parse document
+  Err _ => []
+  Ok doc =>
+    flatMap
+      (entry =>
+        let name = optionOr "" (andThen (get "file" entry) asString)
+        let place = placeOf name
+        map
+          (d => (place, name, d))
+          (filter
+            (d => andThen (get "severity" d) asInt == Some 1)
+            (option [] toList (andThen (get "diagnostics" entry) asArray))))
+      (option [] toList (andThen (get "files" doc) asArray))
+
+-- What marks one diagnostic at one place among others.
+errorMark : String -> Json -> String
+errorMark place d = "\{place}\t\{render d}"
+
+-- The first line of the diagnostic [d] of the file named [name].
+firstLine : String -> Json -> String
+firstLine name d =
+  let entry = jObject [("file", JString name), ("diagnostics", jArray [d])]
+  let line = optionOr "" (head (fileLines entry))
+  if Str.length line > longestLine then
+    "\{Str.take longestLine line}..."
+  else
+    line
+
+-- The most of a diagnostic's first line that is shown beside the errors.
+longestLine : Int
+longestLine = 200
+
+-- Whether the file at [path] is where a program starts: it declares `main`, or
+-- is a test file.  Any other file is a part of the programs that import it.
+export
+startsProgram : String -> <IO> Bool
+startsProgram path =
+  endsWith "_test.mdk" path
+    || option False declaresMain (toOption (readFile path))
+
+-- One check made: the file it started at, that file's directory as the system
+-- resolves it, whether the file starts a program, whether the check found no
+-- error, and the places it read.
+data Load = Load {
+  ldFile : String,
+  ldHome : String,
+  ldStarts : Bool,
+  ldClean : Bool,
+  ldRead : H.HashMap String Unit,
+}
+
+-- The files [needed], and the files [further] while [inTime] says so, checked
+-- each under its own project's profile.
+--
+-- A file with no manifest above it reads its imports from the directory of the
+-- program that reached it.  So the files [isProgram] admits are checked first,
+-- each as a program of its own.  A check started in a file's own directory
+-- reads every import as a check of that file alone does: a file such a check
+-- read at the place it is at (`placeOf`) was checked there.  Any other file is
+-- checked as a program of its own.  When that finds an error in a file that a
+-- program read from another directory with no error, the file has two answers.
+-- The program's is the one counted, and the other is told beside it
+-- ([pcApart]).
+export
+checkedPrograms : PreludeInputs ->
+  (String -> <IO> Bool) ->
+  List String ->
+  List String ->
+  (Unit -> <IO> Bool) ->
+  <IO> Result ToolReply ProgramChecks
+checkedPrograms toolchain isProgram needed further inTime =
+  let notices = Ref []
+  let note = msg => notices := msg :: !notices
+  let must = distinctPlaces needed
+  let more =
+    filter
+      (file => not (any (== file) must))
+      (distinctPlaces (needed ++ further))
+  let loads = Ref []
+  let late = Ref []
+  let inside = Ref []
+  let apart = Ref []
+  let checkOne starts file =
+    let (json, hasErr, paths) = checkPath toolchain note file
+    let read = H.new ()
+    each (path => H.insertInPlace (placeOf path) () read) paths
+    let load = Load {
+      ldFile = file,
+      ldHome = homeOf file,
+      ldStarts = starts,
+      ldClean = not hasErr,
+      ldRead = read,
+    }
+    loads := load :: !loads
+    Some (file, json, hasErr)
+  let whileInTime starts file =
+    if inTime () then
+      checkOne starts file
+    else
+      late := file :: !late
+      None
+  -- A file that starts no program, after the programs were checked.
+  let partOne check file =
+    let place = placeOf file
+    let home = homeOf file
+    let readIt load = isSome (H.get place load.ldRead)
+    let before = !loads
+    if any (load => load.ldHome == home && readIt load) before then
+      inside := file :: !inside
+      None
+    else
+      let made = check False file
+      let passes load = load.ldStarts && load.ldClean && readIt load
+      match (made, find passes before)
+        (Some (_, json, True), Some load) =>
+          apart := (file, load.ldFile, json) :: !apart
+          -- What this check found is not counted, so it vouches for no
+          -- file it read.
+          loads := before
+          None
+        _ => made
+  let (programs, parts) = partition isProgram must
+  let (morePrograms, moreParts) = partition isProgram more
+  let first = filterMap (checkOne True) programs
+  let second = filterMap (whileInTime True) morePrograms
+  let third = filterMap (partOne checkOne) parts
+  let fourth = filterMap (partOne whileInTime) moreParts
+  let checked =
+    map ((file, json, _) => (file, json)) (first ++ second ++ third ++ fourth)
+  let body = match checked
+    [] => "{\"files\":[]}"
+    [(_, json)] => json
+    _ => mergedFiles (map snd checked)
+  -- An error a counted check has as well is counted, so it is not told
+  -- apart: a file whose check alone failed on nothing else has nothing to tell.
+  let counted = H.new ()
+  each
+    ((_, json) =>
+      each
+        ((place, _, d) => H.insertInPlace (errorMark place d) () counted)
+        (placedErrors json))
+    checked
+  let told (file, program, json) =
+    let own = placeOf file
+    let left =
+      filter
+        ((place, _, d) => isNone (H.get (errorMark place d) counted))
+        (placedErrors json)
+    let (inFile, elsewhere) = partition ((place, _, _) => place == own) left
+    match inFile ++ elsewhere
+      [] => None
+      (_, name, d) :: _ => Some (file, program, firstLine name d)
+  let made stale = ProgramChecks {
+    pcBody = body,
+    pcNotices = stale,
+    pcChecked = map fst checked,
+    pcInside = reverse !inside,
+    pcApart = filterMap told (reverse !apart),
+    pcLate = reverse !late,
+  }
+  match reverse !notices |> unique
+    [] => Ok (made [])
+    messages =>
+      let reason = joinWith "\n" messages
+      if envOr "MEDAKA_STRICT" "" /= "" then
+        Err (toolArgError reason)
+      else
+        Ok (made [("staleStdlibInterfaces", JString reason)])
+
+-- [paths] without a second spelling of a place a file is read at (`placeOf`).
+distinctPlaces : List String -> <IO> List String
+distinctPlaces paths =
+  let seen = H.new ()
+  filter
+    (path =>
+      let key = placeOf path
+      let isFirst = isNone (H.get key seen)
+      H.insertInPlace key () seen
+      isFirst)
+    paths
+
+checkPath : PreludeInputs ->
+  (String -> Unit) ->
+  String ->
+  <IO> (String, Bool, List String)
+checkPath prelude note path =
+  bestEffort
+    "an unreadable [target] leaves no profile selected, and the load reports the manifest"
+    (carryManifestProfile prelude.pnStdlibDir path)
+  let files = CheckFiles {
+    cfParse = stdlibModuleParser True note prelude,
+    cfRead = _ => None,
+    cfSeed =
+      owned loaded =>
+        let (served, notice) = seedCheckedNotice prelude owned loaded
+        option () note notice
+        served,
+    cfHeads = servedHeadsUnlessProfile,
+    cfTrace = None,
+  }
+  let (json, hasErr, drive) = checkJsonFileParts files False prelude path
+  let refused =
+    if hasErr then
+      None
+    else
+      checkTargetJson entryTargetRefusal prelude path json drive
+  let paths = option [] (made => map snd made.cdPaths) drive
+  match refused
+    Some refusal => (ppCheckJson refusal, True, paths)
+    None => (ppCheckJson json, hasErr, paths)
+
+-- Several `{"files": [...]}` documents as one, with one entry for each file.  What a
+-- check says of a file can depend on the program that loaded it, since an import may read
+-- another file there and only a program's own check warns of the shape of its `main`: the
+-- entry holds every diagnostic that some document has.  A file is one entry at
+-- each place it is read (`placeOf`): a program a link starts in another
+-- directory is another program, and its diagnostics are under the link's path.
+mergedFiles : List String -> <IO> String
+mergedFiles documents =
+  let entries =
+    flatMap
+      (text => match parse text
+        Ok doc => option [] toList (andThen (get "files" doc) asArray)
+        Err _ => [])
+      documents
+  let held = H.new ()
+  let seen = H.new ()
+  let order = Ref []
+  each
+    (entry =>
+      let name = optionOr "" (andThen (get "file" entry) asString)
+      let key = placeOf name
+      if isNone (H.get key held) then
+        order := (key, name) :: !order
+        H.insertInPlace key [] held
+      each
+        (d =>
+          let mark = "\{key}\t\{render d}"
+          if isNone (H.get mark seen) then
+            H.insertInPlace mark () seen
+            H.insertInPlace key (d :: optionOr [] (H.get key held)) held)
+        (option [] toList (andThen (get "diagnostics" entry) asArray)))
+    entries
+  let entryOf (key, name) = jObject [
+    ("file", JString name),
+    ("diagnostics", jArray (reverse (optionOr [] (H.get key held)))),
+  ]
+  render (jObject [("files", jArray (map entryOf (reverse !order)))])

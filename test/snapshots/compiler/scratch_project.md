@@ -11,7 +11,8 @@ import driver.build_output.{firstWriteError}
 import driver.link_inputs.{targetGraph, PlanSite(..), judgedPlanOf}
 import fs.{makeDirAll}
 import support.util.{joinNl}
-import driver.loader.{findProjectRootOrSelf, readDeps}
+import driver.search_roots.{findProjectRootOrSelf}
+import driver.project_manifest.{readDeps}
 import driver.package_graph.{PackageGraph, entryDirOf}
 import driver.link_libraries.{ForeignLib(..)}
 import support.manifest.{keyValueLine}
@@ -149,7 +150,6 @@ public export data ScratchProbe = ScratchProbe {
 
 -- The scratch project's manifest: its [project] name, its `[dependencies]`
 -- as (name, path) and its `[foreign-libraries]` as (name, directory).
-export
 scratchManifestText : String ->
   List (String, String) ->
   List (String, String) ->
@@ -184,7 +184,8 @@ scratchLibRoot lib =
 (DUse false (UseGroup ("driver" "link_inputs") ((mem "targetGraph" false) (mem "PlanSite" true) (mem "judgedPlanOf" false))))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "entryDirOf" false))))
 (DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true))))
 (DUse false (UseGroup ("support" "manifest") ((mem "keyValueLine" false))))
@@ -205,7 +206,7 @@ scratchLibRoot lib =
 (DImpl true "Eq" ((TyCon "ScratchManifestError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TargetPackages" (PVar "$der$a0")) (PCon "TargetPackages" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "ScratchFailure" (PVar "$der$a0")) (PCon "ScratchFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ScratchManifestError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TargetPackages" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TargetPackages ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "ScratchFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "ScratchFailure ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Public "ScratchProbe" () ((variant "ScratchProbe" (ConNamed (field "spName" (TyCon "String")) (field "spTarget" (TyCon "String")) (field "spRuntimeDep" (TyCon "String")) (field "spTmpDir" (TyCon "String")) (field "spLinks" (TyCon "Bool"))))) ())
-(DTypeSig true "scratchManifestText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))))
+(DTypeSig false "scratchManifestText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))))
 (DFunDef false "scratchManifestText" ((PVar "projectName") (PVar "deps") (PVar "libs")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "[project]\nname = \"")) (EVar "projectName") (ELit (LString "\"\n")) (EApp (EApp (EVar "renderScratchSection") (ELit (LString "dependencies"))) (EApp (EApp (EVar "map") (EVar "scratchLine")) (EVar "deps"))) (EApp (EApp (EVar "renderScratchSection") (ELit (LString "foreign-libraries"))) (EApp (EApp (EVar "map") (EVar "scratchLine")) (EVar "libs"))))))
 (DTypeSig false "renderScratchSection" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "renderScratchSection" (PWild (PList)) (ELit (LString "")))
@@ -222,7 +223,8 @@ scratchLibRoot lib =
 (DUse false (UseGroup ("driver" "link_inputs") ((mem "targetGraph" false) (mem "PlanSite" true) (mem "judgedPlanOf" false))))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "PackageGraph" false) (mem "entryDirOf" false))))
 (DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true))))
 (DUse false (UseGroup ("support" "manifest") ((mem "keyValueLine" false))))
@@ -243,7 +245,7 @@ scratchLibRoot lib =
 (DImpl true "Eq" ((TyCon "ScratchManifestError")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TargetPackages" (PVar "$der$a0")) (PCon "TargetPackages" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "ScratchFailure" (PVar "$der$a0")) (PCon "ScratchFailure" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ScratchManifestError")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "TargetPackages" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "TargetPackages ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "ScratchFailure" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "ScratchFailure ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Public "ScratchProbe" () ((variant "ScratchProbe" (ConNamed (field "spName" (TyCon "String")) (field "spTarget" (TyCon "String")) (field "spRuntimeDep" (TyCon "String")) (field "spTmpDir" (TyCon "String")) (field "spLinks" (TyCon "Bool"))))) ())
-(DTypeSig true "scratchManifestText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))))
+(DTypeSig false "scratchManifestText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "String")))))
 (DFunDef false "scratchManifestText" ((PVar "projectName") (PVar "deps") (PVar "libs")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "[project]\nname = \"")) (EVar "projectName") (ELit (LString "\"\n")) (EApp (EApp (EVar "renderScratchSection") (ELit (LString "dependencies"))) (EApp (EApp (EMethodRef "map") (EVar "scratchLine")) (EVar "deps"))) (EApp (EApp (EVar "renderScratchSection") (ELit (LString "foreign-libraries"))) (EApp (EApp (EMethodRef "map") (EVar "scratchLine")) (EVar "libs"))))))
 (DTypeSig false "renderScratchSection" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "renderScratchSection" (PWild (PList)) (ELit (LString "")))

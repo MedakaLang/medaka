@@ -8,16 +8,34 @@ import env as Env
 import fs.{canonicalizePath, writeFile}
 import hex as Hex
 import json.{Json(..), asArray, asInt, get, parse}
-import test.{Expectation, expectAll, expectEqual, fail}
+import test.{Expectation, expectAll, expectEqual, expectNone, fail}
 import test_process.{boundedVerbSeconds, medakaBin, withScratchDir}
 
 helperText : String
-helperText = "export\nfour : Int\nfour = 4\n"
+helperText = """
+  export
+  four : Int
+  four = 4
+  """
 
 -- One doctest, one property and two tests, over an import.
 subjectText : String
 subjectText =
-  "import helper.{four}\nimport test.{expectEqual}\n\n-- > twice 2\n-- 4\ntwice : Int -> Int\ntwice n = n * 2\n\nprop \"twice is even\" (n : Int) = twice n % 2 == 0\n\ntest \"four\" = expectEqual 4 four\n\ntest \"five\" = expectEqual 5 (four + 1)\n"
+  """
+  import helper.{four}
+  import test.{expectEqual}
+
+  -- > twice 2
+  -- 4
+  twice : Int -> Int
+  twice n = n * 2
+
+  prop "twice is even" (n : Int) = twice n % 2 == 0
+
+  test "four" = expectEqual 4 four
+
+  test "five" = expectEqual 5 (four + 1)
+  """
 
 -- What a record says, as far as these cases go: whether the run came to its end,
 -- the doctests, properties and tests it selected, and its rows of sources.
@@ -109,12 +127,15 @@ test "a filter that matches nothing selects nothing, and so does an empty file" 
       subjectText
       ["--filter=absent"]
       (_ told => expectEqual (Some (0, 0, 0)) told.selected),
-    recording "one : Int\none = 1\n" [] (_ told =>
+    recording """
+      one : Int
+      one = 1
+      """ [] (_ told =>
       expectEqual (Some (0, 0, 0)) told.selected),
   ]
 
 test "a file that does not parse has no selection" =
-  recording "one = = 1\n" [] (_ told => expectEqual None told.selected)
+  recording "one = = 1\n" [] (_ told => expectNone told.selected)
 
 test "the sources are the test file and what it imports, as they were read" = recording
   subjectText
@@ -126,7 +147,7 @@ test "the sources are the test file and what it imports, as they were read" = re
     expectEqual
       (Some (JString (digestOf helperText)))
       (digestFor "\{dir}/helper.mdk" told),
-    expectEqual None (digestFor "\{dir}/unrelated.mdk" told),
+    expectNone (digestFor "\{dir}/unrelated.mdk" told),
   ])
 
 test "the prelude is among the sources" = recording subjectText [] (_ told =>
@@ -145,7 +166,12 @@ test "a compiled test does not see where the record goes" = withScratchDir
   (dir =>
     let subject = "\{dir}/subject.mdk"
     let text =
-      "import env as Env\nimport test.{expectEqual}\n\ntest \"none\" = expectEqual \"\" (Env.getOr \"MEDAKA_TEST_RECORD\" \"\")\n"
+      """
+      import env as Env
+      import test.{expectEqual}
+
+      test "none" = expectEqual "" (Env.getOr "MEDAKA_TEST_RECORD" "")
+      """
     match writeFile subject text
       Err why => fail (display why)
       Ok () =>
@@ -166,6 +192,11 @@ fst3 : (a, b, c) -> a
 fst3 (x, _, _) = x
 
 test "a run with an example that panics comes to its end" = recording
-  "-- > boom 1\n-- 1\nboom : Int -> Int\nboom n = panic \"scripted\"\n"
+  """
+  -- > boom 1
+  -- 1
+  boom : Int -> Int
+  boom n = panic "scripted"
+  """
   []
   (_ told => expectEqual (True, Some (1, 0, 0)) (told.finished, told.selected))

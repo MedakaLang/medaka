@@ -1,0 +1,10 @@
+builtinPolarities : TabKey -> Option (List Polarity)
+isCovariantPolarity : Polarity -> Bool
+monoHasNonCovariantSlot : ModuleCtx -> Mono -> Bool
+monoSlotNonCovariant : ModuleCtx -> Mono -> Bool
+nextSlot : Option (List Polarity) -> SlotVariance
+openSlotPolarities : ModuleCtx -> Mono -> Option (List Polarity)
+paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
+polarityAt : List Polarity -> Int -> Polarity
+producedSlotCovariants : ModuleCtx -> Mono -> List Bool
+slotVariance : ModuleCtx -> Mono -> SlotVariance

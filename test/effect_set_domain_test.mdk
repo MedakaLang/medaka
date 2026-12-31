@@ -6,7 +6,7 @@
    - a `<Foo {"a", "b"}>` annotation parses and typechecks,
    - a body row that is a subset of the declared bound is accepted,
    - a body row that is not a subset is rejected, naming the row it found,
-   - a union past `setCardCap` saturates to the top row `<Foo>`, which
+   - a union past setCardCap saturates to the top row `<Foo>`, which
      accepts a top-bounded body and rejects a `<Foo>`-performing one.
 
    There is no differential oracle: the frozen OCaml reference compiler

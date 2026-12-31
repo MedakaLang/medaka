@@ -633,29 +633,25 @@ export interface Own a where
   foo : a -> Int
 """
 
--- `h1` re-exports both declarations of `foo` by wildcard, each later hub the
--- one before, up to `h<hops>`.  Hub `h<at>` also declares `foo` itself (a
--- method when [asMethod]), before its carriage line when [ownFirst]; `at = 0`
--- declares it nowhere.
-settleSources : Int -> Int -> Bool -> Bool -> List (String, String)
-settleSources hops at asMethod ownFirst =
-  let own = if asMethod then ownIfaceSrc else valueSrc
-  let carriage i =
-    if i == 1 then
-      hopLine "pa" True ++ hopLine "pb" True
-    else
-      hopLine ("h" ++ intToString (i - 1)) True
-  let hub i =
-    let lines = carriage i
-    let src =
-      if i /= at then lines else if ownFirst then own ++ lines else lines ++ own
-    ("h" ++ intToString i, src)
-  [("pa", valueSrc), ("pb", ifaceSrc)] ++ map hub [1..=hops]
+-- `h1` re-exports `pa` and `pb` by wildcard, and each later hub the one before, up to
+-- `h<hops>`.  Hub `h<at>` also has [own], before its import lines when [ownFirst];
+-- `at = 0` puts it nowhere.
+hubSources : Int -> Int -> Bool -> String -> List (String, String)
+hubSources hops at ownFirst own = map hub [1..=hops]
+  where
+    hub i = ("h\{i}", if i == at then withOwn (carriage i) else carriage i)
+    withOwn lines = if ownFirst then own ++ lines else lines ++ own
+    carriage 1 = hopLine "pa" True ++ hopLine "pb" True
+    carriage i = hopLine "h\{i - 1}" True
 
 prop "a hub that declares a name carries its own row and no carried value of it, nor a carried method when its own row is a value, and so does every later hub; every other hub carries every declaration" (n : Int) (k : Int) (own : Bool) (asMethod : Bool) (ownFirst : Bool) =
   let hops = 1 + (n % 3 + 3) % 3
   let at = if own then 1 + (k % hops + hops) % hops else 0
-  let known = chainKnown (settleSources hops at asMethod ownFirst)
+  let declared = if asMethod then ownIfaceSrc else valueSrc
+  let known =
+    chainKnown
+      ([("pa", valueSrc), ("pb", ifaceSrc)]
+        ++ hubSources hops at ownFirst declared)
   let ownDecl = ValueDecl {
     vdModule = "h" ++ intToString at,
     vdName = "foo",
@@ -683,23 +679,6 @@ namespaceSrc mid shown =
   meth_\{mid} : a -> Int
 """
 
--- `h1` re-exports `pa` and `pb` by wildcard, and each later hub the one before, up to
--- `h<hops>`.  Hub `h<at>` declares the names itself; `at = 0` declares them nowhere.
-namespaceSources : Int -> Int -> Bool -> Bool -> List (String, String)
-namespaceSources hops at shown ownFirst =
-  let hub i =
-    let lines =
-      if i == 1 then
-        hopLine "pa" True ++ hopLine "pb" True
-      else
-        hopLine "h\{i - 1}" True
-    let own = namespaceSrc "h\{i}" shown
-    let src =
-      if i /= at then lines else if ownFirst then own ++ lines else lines ++ own
-    ("h\{i}", src)
-  [("pa", namespaceSrc "pa" True), ("pb", namespaceSrc "pb" True)]
-    ++ map hub [1..=hops]
-
 -- The modules that declare what [exp] exports as `T`, `C`, `R`, `I` and `E`.
 declarersAt : ModuleExports -> List (List String)
 declarersAt exp =
@@ -715,7 +694,10 @@ declarersAt exp =
 prop "a public type, constructor, record, interface or label a hub declares is the one it and every later hub exports, a private one settles nothing, and the other constructors stay" (n : Int) (k : Int) (own : Bool) (shown : Bool) (ownFirst : Bool) =
   let hops = 1 + (n % 3 + 3) % 3
   let at = if own then 1 + (k % hops + hops) % hops else 0
-  let known = chainKnown (namespaceSources hops at shown ownFirst)
+  let known =
+    chainKnown
+      ([("pa", namespaceSrc "pa" True), ("pb", namespaceSrc "pb" True)]
+        ++ hubSources hops at ownFirst (namespaceSrc "h\{at}" shown))
   let expected i =
     if shown && at > 0 && i >= at then ["h\{at}"] else ["pa", "pb"]
   let ownCtor i = if shown && at > 0 && i >= at then ["Only_h\{at}"] else []
@@ -730,7 +712,10 @@ test "a hub that names what its source exports from two modules carries both, in
   let known = chainKnown [
     ("pa", namespaceSrc "pa" True ++ valueSrc),
     ("pb", namespaceSrc "pb" True ++ ifaceSrc),
-    ("h", "export import pa.*\nexport import pb.*\n"),
+    ("h", """
+      export import pa.*
+      export import pb.*
+      """),
     ("h2", "export import h.{T(..), R(..), I, E, foo}\n"),
   ]
   expectAll [
@@ -778,7 +763,10 @@ test "`R(..)` on a hub brings the constructor of the type it names, with that on
     let known = chainKnown [
       ("pa", record "x"),
       ("pb", record "y"),
-      ("q", "export import pa.{R}\nexport import pb.*\n"),
+      ("q", """
+        export import pa.{R}
+        export import pb.*
+        """),
       ("h", hubLines),
     ]
     match omLookup "h" known
@@ -792,8 +780,14 @@ test "`R(..)` on a hub brings the constructor of the type it names, with that on
     [("x", ("R", "pa")), ("y", ("R", "pb"))],
   )
   expectAll [
-    expectEqual want (boundAt "export import pa.*\nexport import q.*\n"),
-    expectEqual want (boundAt "export import q.*\nexport import pa.*\n"),
+    expectEqual want (boundAt """
+      export import pa.*
+      export import q.*
+      """),
+    expectEqual want (boundAt """
+      export import q.*
+      export import pa.*
+      """),
   ]
 
 test "a plain re-export of a type keeps the constructors the wildcard of its own module carries, and loses another module's" =
@@ -805,7 +799,7 @@ test "a plain re-export of a type keeps the constructors the wildcard of its own
   let ctorsAt known = andThen (omLookup "h" known) (typeCtorsOf "T")
   expectAll [
     expectEqual (Some ["C", "Only_pa"]) (ctorsAt (hubOf "pa")),
-    expectEqual None (ctorsAt (hubOf "pb")),
+    expectNone (ctorsAt (hubOf "pb")),
   ]
 
 -- `h` declares the value `foo` and carries `pb`'s method; `h2` names the interface.

@@ -26,7 +26,7 @@ inside it reads as absent and the enclosing project's grant applies; only an `ls
 close that. The project root of a file is the nearest
 directory at or above the file's own directory that holds one (`findManifestDir`,
 `compiler/driver/package_graph.mdk:127`; exported to the other verbs as
-`findProjectRoot`, `compiler/driver/loader.mdk:214`). With no manifest above it, a
+`findProjectRoot`, `compiler/driver/search_roots.mdk`). With no manifest above it, a
 file's root is its own directory.
 
 The walk does not stop at the working directory. A file named relative to a
@@ -75,9 +75,9 @@ section named `[project]`: the keys that manifest holds (`allow-internal`,
 | `[dependencies]` | `<name>` | a path string, or a git source string `git+<url>#<commit>` | `scanDeps`, `compiler/driver/package_graph.mdk:267` | Declares a dependency; see the next section |
 | `[foreign-libraries]` | `<lib>` | search directory string, possibly `""` | `foreignLibrariesOf`, `compiler/driver/manifest_keys.mdk:217`; `readForeignLibs`, `compiler/driver/link_libraries.mdk:151` | Libraries `medaka build` links: the names of every package of the build, the directories of the root manifest alone; see below |
 | `[target]` | `profile` | string naming a target profile | `targetOf`, `compiler/driver/manifest_keys.mdk:169`, over `targetProfile`, `compiler/support/manifest.mdk:418` | The profile `check`, `run`, `build`, `manifest`, `check-policy` and the language server typecheck under, unless `--target` is given |
-| `[lint]` | `internal` | a boolean | `lintInternalOf`, `compiler/driver/manifest_keys.mdk:199`; `manifestLintInternal`, `compiler/driver/loader.mdk:1897` | `true` turns on the linter's internal-scope rules for every file of the project |
-| any section but `[dependencies]` and `[foreign-libraries]` | `allow-internal` | a boolean | `allowsInternalOf`, `compiler/driver/manifest_keys.mdk:191`; `manifestAllowsInternal`, `compiler/driver/loader.mdk:1874` | `true` lets the entry project's own modules use internal-only externs; `medaka test` and `medaka repl` judge it as `check` does and take no `--allow-internal` flag, so the manifest is where a project grants it (D1) |
-| any section but `[dependencies]` and `[foreign-libraries]` | `site-root` | string, a directory relative to the manifest's | `siteRootOf`, `compiler/driver/manifest_keys.mdk:155`; `manifestSiteRoot`, `compiler/driver/loader.mdk:1887` | The directory a native build names trap sites relative to |
+| `[lint]` | `internal` | a boolean | `lintInternalOf`, `compiler/driver/manifest_keys.mdk:199`; `manifestLintInternal`, `compiler/driver/project_manifest.mdk` | `true` turns on the linter's internal-scope rules for every file of the project |
+| any section but `[dependencies]` and `[foreign-libraries]` | `allow-internal` | a boolean | `allowsInternalOf`, `compiler/driver/manifest_keys.mdk:191`; `manifestAllowsInternal`, `compiler/driver/project_manifest.mdk` | `true` lets the entry project's own modules use internal-only externs; `medaka test` and `medaka repl` judge it as `check` does and take no `--allow-internal` flag, so the manifest is where a project grants it (D1) |
+| any section but `[dependencies]` and `[foreign-libraries]` | `site-root` | string, a directory relative to the manifest's | `siteRootOf`, `compiler/driver/manifest_keys.mdk:155`; `manifestSiteRoot`, `compiler/driver/project_manifest.mdk` | The directory a native build names trap sites relative to |
 
 The keys the compiler reads are judged in one module, `compiler/driver/manifest_keys.mdk`,
 which exports one reader per key (`packageNameOf`, `siteRootOf`, `targetOf`,
@@ -93,7 +93,7 @@ are names, `name = "path"` and `lib = "dir"`, and a package or a library may be 
 `allow-internal` or `site-root`. A line there is judged as a dependency or a library line
 only. Each is read from the project root of the entry, never from a
 dependency's manifest: a dependency is not trusted for internal externs whatever
-its manifest says (`projectTrust`, `compiler/driver/loader.mdk`). The same holds
+its manifest says (`projectTrust`, `compiler/driver/module_trust.mdk`). The same holds
 for `site-root`, `[lint] internal`, `[target]` and `[package] medaka`: in a dependency's
 manifest a value of any of the five is not read, so it is not judged either, where its `[package] name` and its
 `[foreign-libraries]` are judged. `internal` is honoured only inside `[lint]`.
@@ -1689,7 +1689,7 @@ spelling binds the primitive itself and stays guarded.
 
 A program read for the claim its rows make is not asked for its own grant. `medaka run --policy`,
 `medaka test --policy`, `medaka manifest` and `medaka check-policy` trust the stdlib's modules
-alone (`heldTrust`, `compiler/driver/loader.mdk`): the project's `allow-internal = true` is not
+alone (`heldTrust`, `compiler/driver/module_trust.mdk`): the project's `allow-internal = true` is not
 read, since an internal primitive performs what no row records. The refusal is `check`'s, with
 the remedy ``…; a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml` ``.
 `--allow-internal` on `medaka run` still lifts the guard under a policy: that is the host's word,
@@ -2184,11 +2184,11 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 | `compiler/driver/package_graph.mdk:429` `setDependencyLine` | `[dependencies]`, to change one line of it (`medaka add`); it reads the result back |
 | `compiler/driver/package_graph.mdk:257` `readPackageName`, `compiler/driver/manifest_keys.mdk:118` `packageNameOf` | `[package] name`: the first `name` key of `[package]`: its string, or the fault of a value that is not one |
 | `compiler/driver/link_libraries.mdk:89` `linkPlanOf`, `:151` `readForeignLibs`, `compiler/driver/manifest_keys.mdk:217` `foreignLibrariesOf` | `[foreign-libraries]` of every package of the build's graph (`graphPackages`, `compiler/driver/package_graph.mdk:1653`: the root, then the packages in reach order); only the root's values are directories |
-| `compiler/driver/loader.mdk:1874` `manifestAllowsInternal`, `compiler/driver/manifest_keys.mdk:191` `allowsInternalOf` | `allow-internal`, in no section whose keys are names (`holdsNames`, `compiler/support/manifest.mdk:479`) |
-| `compiler/driver/loader.mdk` `projectTrust`, `entryTrust`, `judgedModsGo`, `trustedNames` | the trust of a module and the class (`TrustClass`, `compiler/frontend/resolve.mdk`) its refusal names. `projectTrust` judges the modules of a load: the stdlib's are trusted, the entry project's own when `manifestAllowsInternal` says so, a dependency's never. `entryTrust` gives the same verdict for the one file no load read (`medaka test`, the language server, the repl), as an `EntryTrust { etTrusted, etClass }`; a file in no project is `TrustNoProject` and trusted only under the stdlib. `judgedModsGo` judges each module by the home root the load recorded, never by its name, and `trustedNames` keeps the names of the modules it trusts |
+| `compiler/driver/project_manifest.mdk` `manifestAllowsInternal`, `compiler/driver/manifest_keys.mdk:191` `allowsInternalOf` | `allow-internal`, in no section whose keys are names (`holdsNames`, `compiler/support/manifest.mdk:479`) |
+| `compiler/driver/module_trust.mdk` `projectTrust`, `entryTrust`, `judgedMods`, `trustedNames` | the trust of a module and the class (`TrustClass`, `compiler/frontend/resolve.mdk`) its refusal names. `projectTrust` judges the modules of a load: the stdlib's are trusted, the entry project's own when `manifestAllowsInternal` says so, a dependency's never. `entryTrust` gives the same verdict for the one file no load read (`medaka test`, the language server, the repl), as an `EntryTrust { etTrusted, etClass }`; a file in no project is `TrustNoProject` and trusted only under the stdlib. `judgedMods` judges each module by the home root the load recorded, never by its name, and `trustedNames` keeps the names of the modules it trusts |
 | `compiler/tools/repl.mdk` `judgeReplProject`, `compiler/driver/medaka_cli.mdk` `judgeReplCwd` | the repl's project, the working directory's, judged before the prompt as `check` judges an entry there that imports nothing (`replEntry`, `./repl`): the package graph's faults for it, as `check` spells them (`packageFaultsOf`), the `[target]` profile (`carryManifestProfile`), and the trust verdict (`entryTrust`: `etTrusted` and `etClass`). The session module (`__repl__`) is trusted only when that project grants `allow-internal = true` or the directory lies under the stdlib; with no project, only the stdlib is trusted. The repl's `:type` is judged as a line (a refused name is refused there too), unlike hover and `medaka_type_at`, which stay unguarded |
-| `compiler/driver/loader.mdk:1887` `manifestSiteRoot`, `compiler/driver/manifest_keys.mdk:155` `siteRootOf` | `site-root`, in no section whose keys are names |
-| `compiler/driver/loader.mdk:1897` `manifestLintInternal`, `compiler/driver/manifest_keys.mdk:199` `lintInternalOf` | `[lint] internal` |
+| `compiler/driver/project_manifest.mdk` `manifestSiteRoot`, `compiler/driver/manifest_keys.mdk:155` `siteRootOf` | `site-root`, in no section whose keys are names |
+| `compiler/driver/project_manifest.mdk` `manifestLintInternal`, `compiler/driver/manifest_keys.mdk:199` `lintInternalOf` | `[lint] internal` |
 | `compiler/driver/profile_select.mdk:33` `manifestProfileOf`, `compiler/driver/manifest_keys.mdk:169` `targetOf`, `compiler/support/manifest.mdk:418` `targetProfile`, `:449` `targetLine` | `[target] profile`, and its line; the fault it returns is the package graph's `ManifestUnread` (`compiler/driver/package_graph.mdk:991`) |
 | `compiler/driver/manifest_keys.mdk:64` `rootKeyFaults`, `:77` `packageKeyFaults` | the judges the package graph runs over each manifest it reads (`readPackage`, `compiler/driver/package_graph.mdk:1137`): the keys above, in line order, each a `ManifestUnread` at its line; `rootKeyFaults` for the entry project's manifest, `packageKeyFaults` for every other |
 
@@ -2196,10 +2196,10 @@ The sentence for a value that holds a control character is one function for ever
 of a path or a name, `controlCharText` (`compiler/support/manifest.mdk:350`, with
 `codePointText`, `:393`, and `controlNameText`, `:361`, for a library name);
 `manifest_keys.mdk` uses all three, for `site-root`, a `[foreign-libraries]` name and
-value, and a `[target]` `profile`, and the dependency reader (`compiler/driver/loader.mdk`)
+value, and a `[target]` `profile`, and the dependency reader (`compiler/driver/project_manifest.mdk`)
 uses `codePointText`. The text of a refused line prints a control byte as its escape
 (`controlsEscaped`, `compiler/support/manifest.mdk:292`), for every fault of the package graph
-and every import fault (`packageErrorText`, `loadErrorMessage`, `compiler/driver/loader.mdk`).
+and every import fault (`packageErrorText`, `compiler/driver/package_fault_text.mdk`; `loadErrorMessage`, `compiler/driver/load_error.mdk`).
 `build` asks the package graph and `linkPlanOf` before it runs an emitter (`judgedFirst`,
 `compiler/driver/link_inputs.mdk`; `linkInputsOf`), and probes each library
 with the C compiler (`foreignLibErr`, `:1730`; `missingLibMsg`, `:1767`).
@@ -2208,16 +2208,16 @@ with the C compiler (`foreignLibErr`, `:1730`; `missingLibMsg`, `:1767`).
 starts: the directory of the entry, or the directory of its real path when that lies in
 another package (see "The entry file and the other doors"). `findProjectRoot` and
 `findManifestDir` walk up from it, and the loader's walk starts from the file it reads as
-the entry (`entryFileOf`, `compiler/driver/loader.mdk:458`), which lies in that directory.
+the entry (`entryFileOf`, `compiler/driver/entry_file.mdk`), which lies in that directory.
 
-`readDeps` (`compiler/driver/loader.mdk:287`) is the loader's projection of the
+`readDeps` (`compiler/driver/project_manifest.mdk`) is the loader's projection of the
 `[dependencies]` lines as `(name, directory)` pairs; for a git line the directory is
 its cache entry. Its callers read the declared list and resolve nothing through the
 walk (`compiler/tools/lint_walk.mdk:984`, `compiler/tools/gate_cmd.mdk:2578` and
 `:3290`, `compiler/tools/test_trees.mdk:157`, `compiler/tools/native_props.mdk:293`,
 `compiler/driver/diagnostics.mdk:3666`, `compiler/driver/vm_probe.mdk:279`,
 `compiler/driver/scratch_project.mdk`, and the loader's own walk and
-`projectTrust` and `stdlibOwnedMods`, `compiler/driver/loader.mdk:1136`, `:1738`,
+`projectTrust` and `stdlibOwnedMods`, `compiler/driver/module_trust.mdk`,
 `:1827` and `:2465`).
 
 `medaka repl` judges the project of its working directory before the prompt, as `check`

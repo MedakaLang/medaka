@@ -199,7 +199,10 @@ test "diff_compiler_codemod: --write on a listed file with an identity rewrite i
 test "diff_compiler_codemod: a rewrite that would move a comment is an error that writes nothing" = withScratchDir
   (dir =>
     let file = "\{dir}/kept.mdk"
-    let source = "f : (Int {- kept -}) -> <Mut> Unit\nf _ = ()\n"
+    let source = """
+      f : (Int {- kept -}) -> <Mut> Unit
+      f _ = ()
+      """
     match writeFile file source
       Err e => fail "setup: \{e}"
       Ok _ => match runCodemod ["--strip", "Mut", "--write", file]

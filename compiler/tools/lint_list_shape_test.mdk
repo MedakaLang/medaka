@@ -22,63 +22,145 @@ judged expected src = (
 test "loops that keep or drop elements" = expectEach [
   is
     "filter"
-    "f p [] = []\nf p (x :: xs) = if p x then x :: f p xs else f p xs\n",
+    """
+    f p [] = []
+    f p (x :: xs) = if p x then x :: f p xs else f p xs
+    """,
   is
     "filter"
-    "f [] = []\nf (x :: xs)\n  | ok x = f xs\n  | otherwise = x :: f xs\n",
+    """
+    f [] = []
+    f (x :: xs)
+      | ok x = f xs
+      | otherwise = x :: f xs
+    """,
   is
     "filter"
-    "f _ [] = []\nf k ((a, b) :: xs) = if a == k then f k xs else (a, b) :: f k xs\n",
+    """
+    f _ [] = []
+    f k ((a, b) :: xs) = if a == k then f k xs else (a, b) :: f k xs
+    """,
   is
     "filterMap"
-    "f [] = []\nf (x :: xs) = match g x\n  Some y => y :: f xs\n  None => f xs\n",
-  is "flatMap" "f [] = []\nf (x :: xs) = g x ++ f xs\n",
+    """
+    f [] = []
+    f (x :: xs) = match g x
+      Some y => y :: f xs
+      None => f xs
+    """,
+  is "flatMap" """
+    f [] = []
+    f (x :: xs) = g x ++ f xs
+    """,
 ]
 
 test "loops that search" = expectEach [
-  is "find" "f _ [] = None\nf p (x :: xs) = if p x then Some x else f p xs\n",
+  is "find" """
+    f _ [] = None
+    f p (x :: xs) = if p x then Some x else f p xs
+    """,
   is
     "lookup"
-    "f _ [] = None\nf k ((a, b) :: xs) = if a == k then Some b else f k xs\n",
+    """
+    f _ [] = None
+    f k ((a, b) :: xs) = if a == k then Some b else f k xs
+    """,
   is
     "findMap"
-    "f _ [] = None\nf k ((a, b) :: xs) = if g a k then Some b else f k xs\n",
-  is "any" "f [] = False\nf (x :: xs) = ok x || f xs\n",
-  is "elem" "f _ [] = False\nf k (x :: xs) = x == k || f k xs\n",
-  is "all" "f [] = True\nf (x :: xs) = ok x && f xs\n",
+    """
+    f _ [] = None
+    f k ((a, b) :: xs) = if g a k then Some b else f k xs
+    """,
+  is "any" """
+    f [] = False
+    f (x :: xs) = ok x || f xs
+    """,
+  is "elem" """
+    f _ [] = False
+    f k (x :: xs) = x == k || f k xs
+    """,
+  is "all" """
+    f [] = True
+    f (x :: xs) = ok x && f xs
+    """,
 ]
 
 test "loops that sum up" = expectEach [
-  is "fold" "f acc [] = acc\nf acc (x :: xs) = f (g x acc) xs\n",
-  is "reverse" "f [] acc = acc\nf (x :: xs) acc = f xs (x :: acc)\n",
-  is "length" "f [] = 0\nf (_ :: xs) = 1 + f xs\n",
-  is "count" "f [] = 0\nf (x :: xs) = (if ok x then 1 else 0) + f xs\n",
-  is "sum" "f [] = 0\nf (x :: xs) = g x + f xs\n",
-  is "each" "f [] = ()\nf (x :: xs) =\n  g x\n  f xs\n",
+  is "fold" """
+    f acc [] = acc
+    f acc (x :: xs) = f (g x acc) xs
+    """,
+  is "reverse" """
+    f [] acc = acc
+    f (x :: xs) acc = f xs (x :: acc)
+    """,
+  is "length" """
+    f [] = 0
+    f (_ :: xs) = 1 + f xs
+    """,
+  is "count" """
+    f [] = 0
+    f (x :: xs) = (if ok x then 1 else 0) + f xs
+    """,
+  is "sum" """
+    f [] = 0
+    f (x :: xs) = g x + f xs
+    """,
+  is "each" """
+    f [] = ()
+    f (x :: xs) =
+      g x
+      f xs
+    """,
 ]
 
 test "two lists in step" = expectEach [
-  is "zip" "f (x :: xs) (y :: ys) = (x, y) :: f xs ys\nf _ _ = []\n",
+  is "zip" """
+    f (x :: xs) (y :: ys) = (x, y) :: f xs ys
+    f _ _ = []
+    """,
   is
     "zipWith"
-    "f [] _ = []\nf _ [] = []\nf (x :: xs) (y :: ys) = g x y :: f xs ys\n",
+    """
+    f [] _ = []
+    f _ [] = []
+    f (x :: xs) (y :: ys) = g x y :: f xs ys
+    """,
 ]
 
 test "loops the library has no function for" = expectEach
   [
     -- the tail is read
     isNothing
-      "f [] = []\nf (x :: xs) = if elem x xs then f xs else x :: f xs\n",
+      """
+      f [] = []
+      f (x :: xs) = if elem x xs then f xs else x :: f xs
+      """,
     -- an argument besides the list changes
     isNothing
-      "f _ [] = []\nf i (x :: xs) = if ok i x then x :: f (i + 1) xs else f (i + 1) xs\n",
+      """
+      f _ [] = []
+      f i (x :: xs) = if ok i x then x :: f (i + 1) xs else f (i + 1) xs
+      """,
     -- the search ends in the middle of the list
-    isNothing "f [] = []\nf (x :: xs) = if ok x then x :: f xs else []\n",
+    isNothing """
+      f [] = []
+      f (x :: xs) = if ok x then x :: f xs else []
+      """,
     -- the step takes only some elements
-    isNothing "f [] = False\nf (Some x :: xs) = ok x || f xs\n",
+    isNothing """
+      f [] = False
+      f (Some x :: xs) = ok x || f xs
+      """,
     -- the first clause takes every list
-    isNothing "f xs = []\nf (x :: xs) = g x ++ f xs\n",
+    isNothing """
+      f xs = []
+      f (x :: xs) = g x ++ f xs
+      """,
   ]
 
 test "a loop rule-clause-map reports is not reported twice" =
-  expectEach [isNothing "f [] = []\nf (x :: xs) = g x :: f xs\n"]
+  expectEach [isNothing """
+    f [] = []
+    f (x :: xs) = g x :: f xs
+    """]

@@ -1,0 +1,33 @@
+addCtor : TcEnv -> TyConOrigin -> String -> String -> Scheme -> TcEnv
+bindingDeclared : TcEnv -> String -> Option CDeclared
+bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
+builtBy : TcEnv -> (String, (BinderId, Ident)) -> TcEnv
+envAlphaLets : TcEnv -> List (String, AlphaBinder)
+envVarType : TcEnv -> String -> Option Mono
+extendBindings : TcEnv -> List (String, EnvBinding) -> TcEnv
+extendLocalAs : AlphaBinder -> TcEnv -> String -> Scheme -> TcEnv
+extendLocalLet : TcEnv -> String -> Scheme -> Expr -> TcEnv
+extendLocalVar : TcEnv -> String -> Scheme -> TcEnv
+extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
+extendMethodRow : TcEnv -> String -> MethodSchemeRow -> TcEnv
+extendMethodRows : TcEnv -> List MethodSchemeRow -> TcEnv
+extendTermBindings : TcEnv -> List (String, Scheme) -> TcEnv
+extendVar : TcEnv -> String -> Scheme -> TcEnv
+extendVars : TcEnv -> List (String, Scheme) -> TcEnv
+hasImportDefiner : ModuleCtx -> String -> Bool
+legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)
+lookupBinding : TcEnv -> String -> Option EnvBinding
+lookupBuiltBy : TcEnv -> String -> Option (BinderId, Ident)
+lookupCtor : TcEnv -> TyConOrigin -> String -> Option Scheme
+lookupCtorIdent : TcEnv -> Option Ident -> String -> Option Scheme
+lookupHeadRecord : ModuleCtx -> String -> TyConOrigin -> Option RecordInfo
+lookupLocalFlag : TcEnv -> String -> Bool
+lookupMethodRow : TcEnv -> String -> Option MethodSchemeRow
+lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
+lookupStandaloneValue : TcEnv -> String -> Option ValueScheme
+lookupVar : TcEnv -> String -> Option Scheme
+methodEnvBinding : MethodSchemeRow -> EnvBinding
+ordinaryEnvBinding : Scheme -> EnvBinding
+ordinaryValueScheme : Scheme -> ValueScheme
+seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
+withCtors : ModuleCtx -> SpellingPop Scheme -> TcEnv

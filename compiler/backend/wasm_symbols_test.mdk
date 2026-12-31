@@ -12,8 +12,8 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{EmitPlan, prepareWasmPlan}
 import ir.core_ir.{CProgram}
 import test.{
-  expectAll, expectAtLeast, expectEqual, expectTrue, expectSatisfies, labelFail,
-  fail
+  expectAll, expectAtLeast, expectEqual, expectNone, expectTrue,
+  expectSatisfies, labelFail, fail
 }
 import test_process.{
   withScratchDir, boundedVerbSeconds, expectSpawnOkLine, expectSpawnFailsAll,
@@ -441,8 +441,8 @@ main = id 42
   match (strict, record)
     (Ok text, Ok (recordText, _)) => expectAll [
       expectEqual text recordText,
-      expectEqual None (stringIndexOf "\u{1e}" text),
-      expectEqual None (stringIndexOf "\u{1f}" text),
+      expectNone (stringIndexOf "\u{1e}" text),
+      expectNone (stringIndexOf "\u{1f}" text),
     ]
     (Err ds, _) => expectEqual [] (map defectFacts ds)
     (_, Err ds) => expectEqual [] (map defectFacts ds)
@@ -598,12 +598,14 @@ main = publicationprobe 41
                 ]
                 match boundedVerbSeconds 240 "env" goodArgs
                   Ok (0, _, _) =>
-                    let rejection = expectSpawnFailsAll "perl" ([
-                        "-e", "alarm 240; exec @ARGV or die qq(exec: $!)", "env"
-                      ]
-                      ++ badArgs) [
-                      "E-PHYS-UNCHECKED",
-                    ]
+                    let rejection = expectSpawnFailsAll
+                      "perl"
+                      ([
+                          "-e", "alarm 240; exec @ARGV or die qq(exec: $!)",
+                          "env"
+                        ]
+                        ++ badArgs)
+                      ["E-PHYS-UNCHECKED"]
                     match boundedVerbSeconds 240 "env" badArgs
                       Err e => fail e
                       Ok (_, out, err) =>
@@ -617,12 +619,8 @@ main = publicationprobe 41
                               [underRoot "test/wasm/run.js", good]
                               "42",
                             rejection,
-                            expectEqual
-                              None
-                              (stringIndexOf "\u{1e}" (out ++ err)),
-                            expectEqual
-                              None
-                              (stringIndexOf "\u{1f}" (out ++ err)),
+                            expectNone (stringIndexOf "\u{1e}" (out ++ err)),
+                            expectNone (stringIndexOf "\u{1f}" (out ++ err)),
                           ]
                   Ok (code, out, err) =>
                     fail

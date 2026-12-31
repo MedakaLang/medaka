@@ -1,3 +1,5 @@
+import types.tc_mark.{constrainedSigNames}
+import types.tc_drive.{DriveOutputs}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.wasm_emit.{inputCtorFloatFieldsW}
 import types.extern_source.{externSourceHeadRows}
@@ -37,7 +39,6 @@ import types.typecheck.{
   preludeArgPosDictNames,
   preludeReturnPosDictNames,
 }
-import types.tc_types.{DriveOutputs}
 import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.dce.{dceFilter, valueRoots}
 import backend.wasm_emit.{
@@ -45,6 +46,7 @@ import backend.wasm_emit.{
   makeWasmEmitInput,
 }
 import backend.wasm_reach.{buildEmitPlanReachedWith}
+import driver.load_records.{LoadedDecls(..)}
 import entries.entry_support.{
   driveEmitLocated,
   wasmConfigOfEnv,
@@ -55,7 +57,6 @@ import entries.entry_support.{
 import support.timer.{statsEnabled, emitStats}
 import driver.emit_diagnostics.{refuseSymbolDefects}
 import types.program_facts.{ProgramFacts}
-import types.tc_mark.{constrainedSigNames}
 
 main : <IO> Unit
 -- WasmGC has no clock host-imports yet (`sleepMs`/`monotonicSec` are WASM-GAP
@@ -77,7 +78,7 @@ oracleMain () = driveEmitLocated emitTail
 -- compiler-graph main) is unchanged → emitter output byte-identical.
 
 -- Build the explicit WasmGC input and emit an already-elaborated program.
-emitTail : List (String, String, List Decl) ->
+emitTail : List LoadedDecls ->
   ManifestRequirement ->
   DriveOutputs ->
   ProgramFacts ->

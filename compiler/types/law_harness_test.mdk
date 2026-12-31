@@ -3,7 +3,7 @@
 -- the exported checker entry points only, and compares the verdict with its
 -- own model of the spec clause. Nothing here decides an expected verdict.
 
-import types.tc_types.{StepKeys(..)}
+import types.tc_drive.{StepKeys(..)}
 import support.char.{isIdentChar}
 import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}
@@ -20,7 +20,7 @@ import test.{
 }
 import types.typecheck.{
   defaultDriveInputs,
-  ModDiags,
+  ModDiags(..),
   checkModulesDiagsChain,
   checkOneDiags,
   tcCode,
@@ -103,7 +103,8 @@ export
 graphDiagnostics : List (String, String) -> List (String, String)
 graphDiagnostics modules =
   flatMap
-    ((_, (_, errors, _)) => map (e => (codeText (tcCode e), tcMsg e)) errors)
+    ((ModDiags { errors, ... }) =>
+      map (e => (codeText (tcCode e), tcMsg e)) errors)
     (graphResults modules)
 
 -- Verdict plus rendered diagnostics of a module graph whose modules are
@@ -123,10 +124,10 @@ graphCodesAndSchemes modules =
   let results = graphResults modules
   let codes =
     flatMap
-      ((_, (_, errors, _)) => map (d => codeText (tcCode d)) errors)
+      ((ModDiags { errors, ... }) => map (d => codeText (tcCode d)) errors)
       results
   let schemes = match reverse results
-    (_, (own, _, _)) :: _ =>
+    (ModDiags { schemes = own, ... }) :: _ =>
       map ((n, p) => (n, ppSchemeCon p.psContext p.psScheme)) own
     [] => []
   (codes, schemes)

@@ -1,13 +1,13 @@
 # META
-source_lines=45
+source_lines=48
 stages=DESUGAR,MARK
 # SOURCE
 import support.source_index.{
   SourceIndex, sourcePositionToOffset, offsetToUtf16Position,
-  utf16PositionToOffset, clampSourcePositionToOffset
+  utf16PositionToOffset, indexSource, offsetToSourcePosition
 }
 import frontend.ast.{Loc(..)}
-import json.{Json(..), jObject}
+import json.{Json(..), jObject, get}
 import json.decoder as Decode
 
 position : (Int, Int) -> Json
@@ -38,20 +38,23 @@ positionDecoder =
     (deferMap (line col => (line, col)) (Decode.field "line" Decode.int))
     (Decode.field "character" Decode.int)
 
+-- The place in [src] that the `position` of a request names: the line from 1, the column
+-- from 0 in characters.
 export
-clampedLocToLspRange : SourceIndex -> Loc -> Option Json
-clampedLocToLspRange index (Loc _ sl sc el ec) = match (
-  offsetToUtf16Position index (clampSourcePositionToOffset index sl sc),
-  offsetToUtf16Position index (clampSourcePositionToOffset index el ec),
-)
-  (Some a, Some b) =>
-    Some (jObject [("start", position a), ("end", position b)])
-  _ => None
+sourceCursor : String -> Json -> Option (Int, Int)
+sourceCursor src params = sourceCursorIndexed (indexSource src) params
+
+export
+sourceCursorIndexed : SourceIndex -> Json -> Option (Int, Int)
+sourceCursorIndexed index params = do
+  pos <- get "position" params
+  off <- lspPositionToOffset index pos
+  map ((line, col) => (line - 1, col)) (offsetToSourcePosition index off)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false) (mem "utf16PositionToOffset" false) (mem "clampSourcePositionToOffset" false))))
+(DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false) (mem "utf16PositionToOffset" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "get" false))))
 (DUse false (UseAlias ("json" "decoder") "Decode"))
 (DTypeSig false "position" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "Json")))
 (DFunDef false "position" ((PTuple (PVar "line") (PVar "col"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (EVar "col"))))))
@@ -63,13 +66,15 @@ clampedLocToLspRange index (Loc _ sl sc el ec) = match (
 (DFunDef false "lspPositionToOffset" ((PVar "index") (PVar "pos")) (EMatch (EApp (EApp (EVar "Decode.decode") (EVar "positionDecoder")) (EVar "pos")) (arm (PCon "Ok" (PTuple (PVar "line") (PVar "col"))) () (EApp (EApp (EApp (EVar "utf16PositionToOffset") (EVar "index")) (EVar "line")) (EVar "col"))) (arm (PCon "Err" PWild) () (EVar "None"))))
 (DTypeSig false "positionDecoder" (TyApp (TyCon "Decode.Decoder") (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "positionDecoder" () (EApp (EApp (EVar "deferAp") (EApp (EApp (EVar "deferMap") (ELam ((PVar "line") (PVar "col")) (ETuple (EVar "line") (EVar "col")))) (EApp (EApp (EVar "Decode.field") (ELit (LString "line"))) (EVar "Decode.int")))) (EApp (EApp (EVar "Decode.field") (ELit (LString "character"))) (EVar "Decode.int"))))
-(DTypeSig true "clampedLocToLspRange" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Json")))))
-(DFunDef false "clampedLocToLspRange" ((PVar "index") (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EMatch (ETuple (EApp (EApp (EVar "offsetToUtf16Position") (EVar "index")) (EApp (EApp (EApp (EVar "clampSourcePositionToOffset") (EVar "index")) (EVar "sl")) (EVar "sc"))) (EApp (EApp (EVar "offsetToUtf16Position") (EVar "index")) (EApp (EApp (EApp (EVar "clampSourcePositionToOffset") (EVar "index")) (EVar "el")) (EVar "ec")))) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b"))) () (EApp (EVar "Some") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EVar "position") (EVar "a"))) (ETuple (ELit (LString "end")) (EApp (EVar "position") (EVar "b"))))))) (arm PWild () (EVar "None"))))
+(DTypeSig true "sourceCursor" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "sourceCursor" ((PVar "src") (PVar "params")) (EApp (EApp (EVar "sourceCursorIndexed") (EApp (EVar "indexSource") (EVar "src"))) (EVar "params")))
+(DTypeSig true "sourceCursorIndexed" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "sourceCursorIndexed" ((PVar "index") (PVar "params")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "position"))) (EVar "params"))) (ELam ((PVar "pos")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lspPositionToOffset") (EVar "index")) (EVar "pos"))) (ELam ((PVar "off")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "line") (PVar "col"))) (ETuple (EBinOp "-" (EVar "line") (ELit (LInt 1))) (EVar "col")))) (EApp (EApp (EVar "offsetToSourcePosition") (EVar "index")) (EVar "off"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false) (mem "utf16PositionToOffset" false) (mem "clampSourcePositionToOffset" false))))
+(DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "sourcePositionToOffset" false) (mem "offsetToUtf16Position" false) (mem "utf16PositionToOffset" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "get" false))))
 (DUse false (UseAlias ("json" "decoder") "Decode"))
 (DTypeSig false "position" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyCon "Json")))
 (DFunDef false "position" ((PTuple (PVar "line") (PVar "col"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line"))) (ETuple (ELit (LString "character")) (EApp (EVar "JInt") (EVar "col"))))))
@@ -81,5 +86,7 @@ clampedLocToLspRange index (Loc _ sl sc el ec) = match (
 (DFunDef false "lspPositionToOffset" ((PVar "index") (PVar "pos")) (EMatch (EApp (EApp (EVar "Decode.decode") (EVar "positionDecoder")) (EVar "pos")) (arm (PCon "Ok" (PTuple (PVar "line") (PVar "col"))) () (EApp (EApp (EApp (EVar "utf16PositionToOffset") (EMethodRef "index")) (EVar "line")) (EVar "col"))) (arm (PCon "Err" PWild) () (EVar "None"))))
 (DTypeSig false "positionDecoder" (TyApp (TyCon "Decode.Decoder") (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "positionDecoder" () (EApp (EApp (EMethodRef "deferAp") (EApp (EApp (EMethodRef "deferMap") (ELam ((PVar "line") (PVar "col")) (ETuple (EVar "line") (EVar "col")))) (EApp (EApp (EVar "Decode.field") (ELit (LString "line"))) (EVar "Decode.int")))) (EApp (EApp (EVar "Decode.field") (ELit (LString "character"))) (EVar "Decode.int"))))
-(DTypeSig true "clampedLocToLspRange" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Json")))))
-(DFunDef false "clampedLocToLspRange" ((PVar "index") (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EMatch (ETuple (EApp (EApp (EVar "offsetToUtf16Position") (EMethodRef "index")) (EApp (EApp (EApp (EVar "clampSourcePositionToOffset") (EMethodRef "index")) (EVar "sl")) (EVar "sc"))) (EApp (EApp (EVar "offsetToUtf16Position") (EMethodRef "index")) (EApp (EApp (EApp (EVar "clampSourcePositionToOffset") (EMethodRef "index")) (EVar "el")) (EVar "ec")))) (arm (PTuple (PCon "Some" (PVar "a")) (PCon "Some" (PVar "b"))) () (EApp (EVar "Some") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EVar "position") (EVar "a"))) (ETuple (ELit (LString "end")) (EApp (EVar "position") (EVar "b"))))))) (arm PWild () (EVar "None"))))
+(DTypeSig true "sourceCursor" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "sourceCursor" ((PVar "src") (PVar "params")) (EApp (EApp (EVar "sourceCursorIndexed") (EApp (EVar "indexSource") (EVar "src"))) (EVar "params")))
+(DTypeSig true "sourceCursorIndexed" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "sourceCursorIndexed" ((PVar "index") (PVar "params")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "position"))) (EVar "params"))) (ELam ((PVar "pos")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lspPositionToOffset") (EMethodRef "index")) (EVar "pos"))) (ELam ((PVar "off")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "line") (PVar "col"))) (ETuple (EBinOp "-" (EVar "line") (ELit (LInt 1))) (EVar "col")))) (EApp (EApp (EVar "offsetToSourcePosition") (EMethodRef "index")) (EVar "off"))))))))

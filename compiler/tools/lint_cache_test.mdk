@@ -17,14 +17,8 @@
 -- `medaka test --native compiler/tools/lint_cache_test.mdk`.
 
 import test.{
-  Expectation(..),
-  expectEqual,
-  expectNotEqual,
-  expectTrue,
-  expectFalse,
-  expectEach,
-  fail,
-  pass,
+  Expectation(..), expectEqual, expectNotEqual, expectTrue, expectFalse,
+  expectEach, fail, pass
 }
 import test_process.{withScratchDir}
 import frontend.ast.{Decl}
@@ -33,7 +27,7 @@ import driver.diagnostics.{Severity(..)}
 import string.{replaceFirst}
 import path.{dirname}
 import support.util.{joinWith, listLen, filterList}
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import tools.lint_index.{
   IndexRow(..),
   RowKind(..),
@@ -44,45 +38,25 @@ import tools.lint_index.{
   projectRows,
   fileRootOf,
   rootKnowsWord,
+  rootModuleRowsNamed,
   rootRowsNamed,
 }
 import tools.lint.{
-  StdlibIndex,
-  Rule,
-  Finding(..),
-  Category(..),
-  Scope(..),
-  Ratchet(..),
-  Fixability(..),
-  Need(..),
-  RuleMeta(..),
-  lintParseSource,
-  lintProgram,
-  projectIndexOf,
+  StdlibIndex, Rule, Finding(..), Category(..), Scope(..), Ratchet(..),
+  Fixability(..), Need(..), RuleMeta(..), lintParseSource, lintProgram,
+  projectIndexOf
 }
 import tools.lint_core.{
-  mkRule,
-  FileFacts(..),
-  noFix,
-  stdlibSigTextIn,
-  recordingStdlibIndex,
+  mkRule, FileFacts(..), noFix, stdlibSigTextIn, recordingStdlibIndex
 }
 import tools.lint_walk.{
-  indexForRosterIn,
-  indexKeyFor,
-  indexKeyWith,
-  rosterNeeds,
-  mkFileFactsAt,
-  lintProgramFacts,
+  indexForRosterIn, indexKeyFor, indexKeyWith, rosterNeeds, mkFileFactsAt,
+  lintProgramFacts
 }
 import tools.lint_cmd.{cachedEntryOf, cachedEntryWith}
 import tools.lint_rule_internal_stale_backtick.{rule as staleRule}
 import tools.lint_cache.{
-  LintEntry(..),
-  entryFindings,
-  storeEntries,
-  cacheDirOf,
-  shardPathOf,
+  LintEntry(..), entryFindings, storeEntries, cacheDirOf, shardPathOf
 }
 
 -- ── the probe ───────────────────────────────────────────────────────────────
@@ -717,6 +691,16 @@ askWord word file idx =
   let ix = projectIndexOf idx
   "\{word}=\{if rootKnowsWord ix (fileRootOf ix file) word then "t" else "f"}"
 
+-- Where the project declares `name`: in the modules `modId` names, and elsewhere.
+-- The question is asked for a file in a directory below A's.
+askModule : String -> String -> String -> StdlibIndex -> String
+askModule modId name file idx =
+  let below = "\{dirname file}/sub/x.mdk"
+  match rootModuleRowsNamed (projectIndexOf idx) below modId name
+    Some (here, elsewhere) =>
+      "\{modId}.\{name}=\{rowsText here}|\{rowsText elsewhere}"
+    None => "\{modId}.\{name}=?"
+
 -- Every row of the project: an enumerating question.
 askAll : String -> StdlibIndex -> String
 askAll _ idx =
@@ -1146,6 +1130,51 @@ test "without recording, a renamed asked field is served stale" = withScratchDir
           cBase
           [Edit bPath (Some (bWithField "qx"))]
           dir)))
+
+-- ── the qualified-name key ──────────────────────────────────────────────────
+-- A rule that asks whether a module declares a name keys its finding on the
+-- module and on the name's rows.
+
+test "a name that leaves the module A asked about re-lints A" = withScratchDir
+  (dir =>
+    let outcome =
+      askCase
+        recorded
+        [askModule "b" "f"]
+        bBase
+        cBase
+        [Edit bPath (Some """
+          export
+          g : Int
+          g = 1
+          """)]
+        dir
+    expectEach [
+      ("re-linted and true", relintsA outcome),
+      (
+        "declared nowhere now",
+        expectEqual (Some ["b.f=<none>|<none>"]) (answersOf outcome),
+      ),
+    ])
+
+test "a module A asked about that goes away re-lints A" = withScratchDir (dir =>
+  let outcome =
+    askCase recorded [askModule "b" "f"] bBase cBase [Edit bPath None] dir
+  expectEach [
+    ("re-linted and true", relintsA outcome),
+    ("no answer now", expectEqual (Some ["b.f=?"]) (answersOf outcome)),
+  ])
+
+test "a declaration A did not ask about by name keeps A warm" = withScratchDir
+  (dir =>
+    keepsAWarm
+      (askCase
+        recorded
+        [askModule "b" "f"]
+        bBase
+        cBase
+        [Edit bPath (Some (bWithField "px"))]
+        dir))
 
 -- ── the file's own project ──────────────────────────────────────────────────
 -- A word is answered from the file's own project and the stdlib, so a record

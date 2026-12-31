@@ -9,16 +9,15 @@ import driver.interface_files.{
 import support.util.{joinNl}
 import support.stage_count.{stageExit}
 import support.timer.{emitAbortTotal, flushPerfSinkProse}
-import driver.diagnostics.{Diag(..), sourceReadDiag}
+import driver.diagnostics.{FileDiags(..), Diag(..), sourceReadDiag}
 import driver.diag_json.{cjAllToJson}
 import driver.run_envelope.{pendingStaleNotice, pendingPreludeNotices}
 import driver.diag_report.{
-  readDiagSrc, joinedOrNone, projectWarnings, renderTripleErrors
+  readDiagSrc, joinedOrNone, projectWarnings, renderFileErrors
 }
 import support.ordmap.{OrdMap}
-import driver.loader.{sourceNotUtf8Message}
+import driver.source_read.{sourceNotUtf8Message}
 
-export
 reportTrees : Option (String -> Unit) ->
   (String -> <IO> Unit) ->
   FileVerdict ->
@@ -114,13 +113,13 @@ emitWarningLines ls = ePutStrLn (joinNl ls)
 export
 locatedProjectDiags : (Unit -> <IO> OrdMap Unit) ->
   List (String, List Diag) ->
-  <IO> (Option String, List (String, String, List Diag), Int)
+  <IO> (Option String, List FileDiags, Int)
 locatedProjectDiags foreignOf results =
-  let triples = map readDiagSrc results
-  match joinedOrNone (flatMap renderTripleErrors triples)
+  let files = map readDiagSrc results
+  match joinedOrNone (flatMap renderFileErrors files)
     Some errText => (Some errText, [], 0)
     None =>
-      let (warns, hidden) = projectWarnings foreignOf triples
+      let (warns, hidden) = projectWarnings foreignOf files
       (None, warns, hidden)
 
 -- The check family's prelude: load `<stdlibDir>/core.mdki` into the prelude
@@ -175,8 +174,9 @@ testExit code =
 -- file that does not exist from a module that does not (`R-MODULE-LOAD`).
 export
 cjSourceReadJson : String -> Option String -> String
-cjSourceReadJson target why =
-  cjAllToJson [(target, "", [sourceReadDiag target why])]
+cjSourceReadJson target why = cjAllToJson [
+  FileDiags { path = target, source = "", diags = [sourceReadDiag target why] },
+]
 
 -- The line `fmt` and the codemods print for a file they could not read: the
 -- encoding refusal carries its own path, any other failure is prefixed with it.
@@ -190,13 +190,13 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "emitAbortTotal" false) (mem "flushPerfSinkProse" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "sourceReadDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "FileDiags" true) (mem "Diag" true) (mem "sourceReadDiag" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false))))
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingStaleNotice" false) (mem "pendingPreludeNotices" false))))
-(DUse false (UseGroup ("driver" "diag_report") ((mem "readDiagSrc" false) (mem "joinedOrNone" false) (mem "projectWarnings" false) (mem "renderTripleErrors" false))))
+(DUse false (UseGroup ("driver" "diag_report") ((mem "readDiagSrc" false) (mem "joinedOrNone" false) (mem "projectWarnings" false) (mem "renderFileErrors" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "sourceNotUtf8Message" false))))
-(DTypeSig true "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Message" false))))
+(DTypeSig false "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportTrees" ((PVar "staging") (PVar "stop") (PVar "verdict")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "TreesFile")) (EVar "verdict"))))
 (DTypeSig true "reportDecls" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportDecls" ((PVar "staging") (PVar "stop") (PVar "prelude")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "DeclsFile")) (EApp (EVar "preludeDeclsVerdict") (EVar "prelude")))))
@@ -219,8 +219,8 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DTypeSig true "emitWarningLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitWarningLines" ((PList)) (ELit LUnit))
 (DFunDef false "emitWarningLines" ((PVar "ls")) (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EVar "ls"))))
-(DTypeSig true "locatedProjectDiags" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Int"))))))
-(DFunDef false "locatedProjectDiags" ((PVar "foreignOf") (PVar "results")) (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EVar "results"))) (DoExpr (EMatch (EApp (EVar "joinedOrNone") (EApp (EApp (EVar "flatMap") (EVar "renderTripleErrors")) (EVar "triples"))) (arm (PCon "Some" (PVar "errText")) () (ETuple (EApp (EVar "Some") (EVar "errText")) (EListLit) (ELit (LInt 0)))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "warns") (PVar "hidden")) (EApp (EApp (EVar "projectWarnings") (EVar "foreignOf")) (EVar "triples"))) (DoExpr (ETuple (EVar "None") (EVar "warns") (EVar "hidden")))))))))
+(DTypeSig true "locatedProjectDiags" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "FileDiags")) (TyCon "Int"))))))
+(DFunDef false "locatedProjectDiags" ((PVar "foreignOf") (PVar "results")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EVar "results"))) (DoExpr (EMatch (EApp (EVar "joinedOrNone") (EApp (EApp (EVar "flatMap") (EVar "renderFileErrors")) (EVar "files"))) (arm (PCon "Some" (PVar "errText")) () (ETuple (EApp (EVar "Some") (EVar "errText")) (EListLit) (ELit (LInt 0)))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "warns") (PVar "hidden")) (EApp (EApp (EVar "projectWarnings") (EVar "foreignOf")) (EVar "files"))) (DoExpr (ETuple (EVar "None") (EVar "warns") (EVar "hidden")))))))))
 (DTypeSig true "loadCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "loadCheckPrelude" ((PVar "prelude")) (EBlock (DoLet false false (PVar "verdict") (EApp (EVar "loadPreludeInterface") (EVar "prelude"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "dieMsg")) (EVar "None")) (EApp (EApp (EVar "staleLine") (EVar "InterfaceFile")) (EVar "verdict")))) (DoExpr (EApp (EApp (EApp (EVar "reportDecls") (EVar "None")) (EVar "dieMsg")) (EVar "prelude")))))
 (DTypeSig true "seedCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -234,7 +234,7 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DTypeSig true "testExit" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "testExit" ((PVar "code")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (EVar "code")))))
 (DTypeSig true "cjSourceReadJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "cjSourceReadJson" ((PVar "target") (PVar "why")) (EApp (EVar "cjAllToJson") (EListLit (ETuple (EVar "target") (ELit (LString "")) (EListLit (EApp (EApp (EVar "sourceReadDiag") (EVar "target")) (EVar "why")))))))
+(DFunDef false "cjSourceReadJson" ((PVar "target") (PVar "why")) (EApp (EVar "cjAllToJson") (EListLit (ERecordCreate "FileDiags" ((fa "path" (EVar "target")) (fa "source" (ELit (LString ""))) (fa "diags" (EListLit (EApp (EApp (EVar "sourceReadDiag") (EVar "target")) (EVar "why")))))))))
 (DTypeSig true "sourceReadLine" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "sourceReadLine" ((PVar "file") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EApp (EVar "sourceNotUtf8Message") (EVar "file")))) (ELit (LString ""))))
 (DFunDef false "sourceReadLine" ((PVar "file") (PCon "Some" (PVar "msg"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))
@@ -244,13 +244,13 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "emitAbortTotal" false) (mem "flushPerfSinkProse" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "sourceReadDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "FileDiags" true) (mem "Diag" true) (mem "sourceReadDiag" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false))))
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingStaleNotice" false) (mem "pendingPreludeNotices" false))))
-(DUse false (UseGroup ("driver" "diag_report") ((mem "readDiagSrc" false) (mem "joinedOrNone" false) (mem "projectWarnings" false) (mem "renderTripleErrors" false))))
+(DUse false (UseGroup ("driver" "diag_report") ((mem "readDiagSrc" false) (mem "joinedOrNone" false) (mem "projectWarnings" false) (mem "renderFileErrors" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "sourceNotUtf8Message" false))))
-(DTypeSig true "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Message" false))))
+(DTypeSig false "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportTrees" ((PVar "staging") (PVar "stop") (PVar "verdict")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "TreesFile")) (EVar "verdict"))))
 (DTypeSig true "reportDecls" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportDecls" ((PVar "staging") (PVar "stop") (PVar "prelude")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "DeclsFile")) (EApp (EVar "preludeDeclsVerdict") (EVar "prelude")))))
@@ -273,8 +273,8 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DTypeSig true "emitWarningLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitWarningLines" ((PList)) (ELit LUnit))
 (DFunDef false "emitWarningLines" ((PVar "ls")) (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EVar "ls"))))
-(DTypeSig true "locatedProjectDiags" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyCon "Int"))))))
-(DFunDef false "locatedProjectDiags" ((PVar "foreignOf") (PVar "results")) (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EVar "results"))) (DoExpr (EMatch (EApp (EVar "joinedOrNone") (EApp (EApp (EDictApp "flatMap") (EVar "renderTripleErrors")) (EVar "triples"))) (arm (PCon "Some" (PVar "errText")) () (ETuple (EApp (EVar "Some") (EVar "errText")) (EListLit) (ELit (LInt 0)))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "warns") (PVar "hidden")) (EApp (EApp (EVar "projectWarnings") (EVar "foreignOf")) (EVar "triples"))) (DoExpr (ETuple (EVar "None") (EVar "warns") (EVar "hidden")))))))))
+(DTypeSig true "locatedProjectDiags" (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "FileDiags")) (TyCon "Int"))))))
+(DFunDef false "locatedProjectDiags" ((PVar "foreignOf") (PVar "results")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EVar "results"))) (DoExpr (EMatch (EApp (EVar "joinedOrNone") (EApp (EApp (EDictApp "flatMap") (EVar "renderFileErrors")) (EVar "files"))) (arm (PCon "Some" (PVar "errText")) () (ETuple (EApp (EVar "Some") (EVar "errText")) (EListLit) (ELit (LInt 0)))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "warns") (PVar "hidden")) (EApp (EApp (EVar "projectWarnings") (EVar "foreignOf")) (EVar "files"))) (DoExpr (ETuple (EVar "None") (EVar "warns") (EVar "hidden")))))))))
 (DTypeSig true "loadCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "loadCheckPrelude" ((PVar "prelude")) (EBlock (DoLet false false (PVar "verdict") (EApp (EVar "loadPreludeInterface") (EVar "prelude"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "dieMsg")) (EVar "None")) (EApp (EApp (EVar "staleLine") (EVar "InterfaceFile")) (EVar "verdict")))) (DoExpr (EApp (EApp (EApp (EVar "reportDecls") (EVar "None")) (EVar "dieMsg")) (EVar "prelude")))))
 (DTypeSig true "seedCheckPrelude" (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -288,7 +288,7 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DTypeSig true "testExit" (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "testExit" ((PVar "code")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (EVar "code")))))
 (DTypeSig true "cjSourceReadJson" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "cjSourceReadJson" ((PVar "target") (PVar "why")) (EApp (EVar "cjAllToJson") (EListLit (ETuple (EVar "target") (ELit (LString "")) (EListLit (EApp (EApp (EVar "sourceReadDiag") (EVar "target")) (EVar "why")))))))
+(DFunDef false "cjSourceReadJson" ((PVar "target") (PVar "why")) (EApp (EVar "cjAllToJson") (EListLit (ERecordCreate "FileDiags" ((fa "path" (EVar "target")) (fa "source" (ELit (LString ""))) (fa "diags" (EListLit (EApp (EApp (EVar "sourceReadDiag") (EVar "target")) (EVar "why")))))))))
 (DTypeSig true "sourceReadLine" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "sourceReadLine" ((PVar "file") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "error: ")) (EApp (EVar "$core.display") (EApp (EVar "sourceNotUtf8Message") (EVar "file")))) (ELit (LString ""))))
 (DFunDef false "sourceReadLine" ((PVar "file") (PCon "Some" (PVar "msg"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))

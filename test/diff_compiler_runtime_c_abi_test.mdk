@@ -26,27 +26,25 @@ paramType s = match head (words s)
 attributeGroup : String -> String -> List String -> Result CheckError Bool
 attributeGroup name group ls =
   match filter (l => startsWith ("attributes " ++ group ++ " = {") l) ls
-    [line] => Ok (any (t => t == "noreturn") (words line))
-    [] => Err (AttributeError (name ++ ": missing attribute group " ++ group))
-    _ => Err (AttributeError (name ++ ": duplicate attribute group " ++ group))
+    [line] => Ok (any (== "noreturn") (words line))
+    [] => Err (AttributeError "\{name}: missing attribute group \{group}")
+    _ => Err (AttributeError "\{name}: duplicate attribute group \{group}")
 
 returnAttribute : String -> String -> List String -> Result CheckError String
 returnAttribute name suffix ls =
   let tokens = words suffix
   let groups = filter (startsWith "#") tokens
   match groups
-    [] =>
-      Ok (if any (t => t == "noreturn") tokens then "noreturn" else "returns")
+    [] => Ok (if any (== "noreturn") tokens then "noreturn" else "returns")
     [group] => do
       noReturn <- attributeGroup name group ls
-      Ok (if noReturn || any (t => t == "noreturn") tokens then
+      Ok (if noReturn || any (== "noreturn") tokens then
         "noreturn"
       else
         "returns")
     _ =>
       Err
-        (AttributeError
-          (name ++ ": unsupported definition attributes: " ++ suffix))
+        (AttributeError "\{name}: unsupported definition attributes: \{suffix}")
 
 splitPair : String -> String -> String -> Result CheckError (String, String)
 splitPair delimiter line value = match split delimiter value
@@ -84,7 +82,7 @@ signature ls line = do
     Some ty => Ok ty
     None => Err (BadDefinition line)
   attr <- returnAttribute name attrs ls
-  Ok (name ++ "|" ++ result ++ "|" ++ join "," types ++ "|" ++ attr)
+  Ok "\{name}|\{result}|\{join "," types}|\{attr}"
 
 findDefinition : String -> List String -> Result CheckError String
 findDefinition name ls =
@@ -117,8 +115,8 @@ compile : String ->
 compile dir input =
   let label = input.label
   let source = input.source
-  let c = dir ++ "/" ++ label ++ ".c"
-  let ll = dir ++ "/" ++ label ++ ".ll"
+  let c = "\{dir}/\{label}.c"
+  let ll = "\{dir}/\{label}.ll"
   do
     _ <- writeFile c source
     (code, out, err) <- boundedVerb "sh" [
@@ -144,7 +142,7 @@ compile dir input =
       ll,
     ]
     if code /= 0 || out /= "" || err /= "" then
-      Err (label ++ ": clang failed: " ++ out ++ err)
+      Err "\{label}: clang failed: \{out}\{err}"
     else
       readFile ll
 
@@ -170,7 +168,7 @@ mutated : String ->
   <Exec, IO, FileRead, FileWrite> Expectation
 mutated dir change rows source =
   match replaceOnce change.original change.replacement source
-    Err e => fail (change.name ++ ": " ++ e)
+    Err e => fail "\{change.name}: \{e}"
     Ok changed =>
       match compile dir CompileInput { label = change.name, source = changed }
         Err e => fail e
@@ -184,7 +182,7 @@ prepare dir = do
     medakaRoot () ++ "/compiler/entries/runtime_c_abi_main.mdk",
   ]
   if code /= 0 || err /= "" then
-    Err ("descriptor probe failed: " ++ out ++ err)
+    Err "descriptor probe failed: \{out}\{err}"
   else do
     source <- readFile (medakaRoot () ++ "/runtime/medaka_rt.c")
     ir <- compile dir CompileInput { label = "runtime", source = source }
@@ -219,7 +217,7 @@ runUnits : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
 runUnits dir out source ir processIr stdioIr =
-  let allRows = filter (r => r /= "") (lines out)
+  let allRows = filter (/= "") (lines out)
   let processRows = filter (startsWith "mdk_process_") allRows
   let stdioRows = filter (startsWith "mdk_stdio_") allRows
   let vmRows = filter (startsWith "mdk_vm_") allRows
@@ -380,7 +378,7 @@ wideLimit dir =
     Err e => fail e
     Ok _ => match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
       Ok (0, _, _) => expectEqual (Ok (0, "18\n", "")) (boundedVerb binary [])
-      Ok (_, out, err) => fail ("wide closure build failed: " ++ out ++ err)
+      Ok (_, out, err) => fail "wide closure build failed: \{out}\{err}"
       Err e => fail e
 
 test "runtime vector entry applies a seventeen-argument closure" =
@@ -400,7 +398,7 @@ borrowedVectors dir =
           "",
         ))
         (boundedVerb binary [])
-    Ok (_, out, err) => fail ("tail-call build failed: " ++ out ++ err)
+    Ok (_, out, err) => fail "tail-call build failed: \{out}\{err}"
 
 test "borrowed runtime argument vectors preserve native tail recursion" =
   withScratchDir borrowedVectors
@@ -521,8 +519,7 @@ arrayAllocationAt dir runtime opt =
     opt)
     Err e => fail e
     Ok (0, _, _) => arrayAllocationCases "\{dir}/probe"
-    Ok (_, out, err) =>
-      fail ("array allocation probe did not link: " ++ out ++ err)
+    Ok (_, out, err) => fail "array allocation probe did not link: \{out}\{err}"
 
 arrayAllocation : String -> <Exec, IO> Expectation
 arrayAllocation dir =
@@ -539,7 +536,7 @@ arrayAllocation dir =
       arrayAllocationAt dir runtime "-O2",
     ]
     Ok (_, out, err) =>
-      fail ("array allocation runtime copy failed: " ++ out ++ err)
+      fail "array allocation runtime copy failed: \{out}\{err}"
 
 test "array allocation rejects invalid sizes and allocator failure before writing" =
   withScratchDir arrayAllocation
@@ -574,30 +571,72 @@ heldObjectCases = [
   ("bytes", "readFileBytes: Err ENOTCAPABLE\n"),
   ("hash", "hashFile: Err ENOTCAPABLE\n"),
   ("stream", "openReader: Err\n"),
-  ("write", "writeFile: Err ENOTCAPABLE\noutside: outside\n"),
-  ("write-bytes", "writeFileBytes: Err ENOTCAPABLE\noutside: outside\n"),
-  ("write-mode", "writeFileMode: Err ENOTCAPABLE\noutside: outside\n"),
-  ("append", "appendFile: Err ENOTCAPABLE\noutside: outside\n"),
+  ("write", """
+    writeFile: Err ENOTCAPABLE
+    outside: outside
+    """),
+  ("write-bytes", """
+    writeFileBytes: Err ENOTCAPABLE
+    outside: outside
+    """),
+  ("write-mode", """
+    writeFileMode: Err ENOTCAPABLE
+    outside: outside
+    """),
+  ("append", """
+    appendFile: Err ENOTCAPABLE
+    outside: outside
+    """),
   (
     "append-except",
-    "appendFileExceptStdout: Err ENOTCAPABLE\noutside: outside\n",
+    """
+    appendFileExceptStdout: Err ENOTCAPABLE
+    outside: outside
+    """,
   ),
   ("fsync", "fsync: Err ENOTCAPABLE\n"),
-  ("copy-from", "copyFile: Err ENOTCAPABLE\ncopy: unreadable\n"),
-  ("copy-to", "copyFile: Err ENOTCAPABLE\noutside: outside\n"),
+  ("copy-from", """
+    copyFile: Err ENOTCAPABLE
+    copy: unreadable
+    """),
+  ("copy-to", """
+    copyFile: Err ENOTCAPABLE
+    outside: outside
+    """),
   ("list", "listDir: Err ENOTCAPABLE\n"),
   ("bound-read", "readFile: Err ENOTCAPABLE\n"),
-  ("bound-write", "writeFile: Err ENOTCAPABLE\noutside: outside\n"),
+  ("bound-write", """
+    writeFile: Err ENOTCAPABLE
+    outside: outside
+    """),
   ("steady-read", "readFile: Ok inside\n"),
-  ("steady-write", "writeFile: Ok\noutside: outside\ninside: written\n"),
+  ("steady-write", """
+    writeFile: Ok
+    outside: outside
+    inside: written
+    """),
   (
     "steady-write-bytes",
-    "writeFileBytes: Ok\noutside: outside\ninside: hi\n",
+    """
+    writeFileBytes: Ok
+    outside: outside
+    inside: hi
+    """,
   ),
-  ("steady-write-mode", "writeFileMode: Ok\noutside: outside\ninside: moded\n"),
+  ("steady-write-mode", """
+    writeFileMode: Ok
+    outside: outside
+    inside: moded
+    """),
   ("steady-fsync", "fsync: Ok\n"),
-  ("steady-append", "appendFile: Ok\noutside: outside\n"),
-  ("steady-copy-to", "copyFile: Ok\noutside: outside\n"),
+  ("steady-append", """
+    appendFile: Ok
+    outside: outside
+    """),
+  ("steady-copy-to", """
+    copyFile: Ok
+    outside: outside
+    """),
   ("steady-list", "listDir: Ok inner\n"),
   ("steady-stream", "openReader: Ok\n"),
   ("open-read", "readFile: Ok outside\n"),
@@ -608,7 +647,11 @@ heldObjectCases = [
   ("filtered-steady-read", "readFile: Ok inside\n"),
   (
     "filtered-steady-write",
-    "writeFile: Ok\noutside: outside\ninside: written\n",
+    """
+    writeFile: Ok
+    outside: outside
+    inside: written
+    """,
   ),
   ("filtered-steady-list", "listDir: Ok inner\n"),
   ("filtered-steady-stream", "openReader: Ok\n"),
@@ -723,7 +766,11 @@ heldEntryCases = [
   ),
   (
     "early-mkdir",
-    "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    makeDir: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "late-mkdir",
@@ -731,20 +778,36 @@ heldEntryCases = [
   ),
   (
     "early-mkdir-slash",
-    "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    makeDir: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "between-mkdir-slash",
-    "makeDir: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    makeDir: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "late-mkdir-slash",
     "makeDir: Ok\ninside: a directory, mode 755\noutside: absent\n",
   ),
-  ("mid-mkdir", "makeDir: Err EAGAIN\ninside: absent\noutside: absent\n"),
+  ("mid-mkdir", """
+    makeDir: Err EAGAIN
+    inside: absent
+    outside: absent
+    """),
   (
     "early-private",
-    "createPrivateEntryRaw: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    createPrivateEntryRaw: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "late-private",
@@ -752,7 +815,11 @@ heldEntryCases = [
   ),
   (
     "early-private-dir",
-    "createPrivateEntryRaw: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    createPrivateEntryRaw: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "late-private-dir",
@@ -760,7 +827,11 @@ heldEntryCases = [
   ),
   (
     "early-symlink",
-    "createSymlink: Err ENOTCAPABLE\ninside: absent\noutside: absent\n",
+    """
+    createSymlink: Err ENOTCAPABLE
+    inside: absent
+    outside: absent
+    """,
   ),
   (
     "late-symlink",
@@ -894,13 +965,10 @@ heldEntryCase dir name = boundedVerb "sh" [
 expectStopsRefused : String ->
   Result String (Int, String, String) ->
   Expectation
-expectStopsRefused refusal ran = match ran
-  Err e => fail e
-  Ok (0, out, _) => fail "the call was made: \{out}"
-  Ok (_, out, err) => expectAll [
-    expectEqual "" out,
-    expectTextContainsAll ["E-PANIC", refusal] err,
-  ]
+expectStopsRefused _refusal (Err e) = fail e
+expectStopsRefused _refusal (Ok (0, out, _)) = fail "the call was made: \{out}"
+expectStopsRefused refusal (Ok (_, out, err)) =
+  expectAll [expectEqual "" out, expectTextContainsAll ["E-PANIC", refusal] err]
 
 heldEntry : String -> <Exec, IO> Expectation
 heldEntry dir =

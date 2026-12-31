@@ -6,21 +6,23 @@
 -- doctest example the interpreter evaluates runs in this child.  `tools/eval_props.mdk` owns the
 -- transcript between the two.
 
-import frontend.ast.{Decl, Expr}
+import frontend.ast.{Decl}
 import tools.target_parse.{
   TestTarget, parsedTarget, parseTargetResult, targetExamples
 }
-import driver.loader.{readSource}
+import driver.source_read.{readSource}
 import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
-import eval.eval.{
-  Value, EvalEnv, evalModulesRootEvalEnvFacts, currentEvalFile, readOutput,
-  resetOutput, testCapableExterns, seedRunRng
-}
+import eval.eval.{evalModulesRootEvalEnvFacts}
+import eval.value.{Value, EvalEnv}
+import eval.abort.{currentEvalFile}
+import eval.output.{readOutput, resetOutput}
+import eval.random_externs.{seedRunRng}
+import eval.externs.{testCapableExterns}
 import tools.doctest.{
-  ExResult(..), withPrinted, Engine(..), DoctestBatch, Example, RunResult,
-  exampleLabel, exampleLine, hasUseDecls, judgeExample, runResultOf
+  ExResult(..), TestRow(..), withPrinted, Engine(..), DoctestBatch, Example,
+  RunResult, exampleLabel, exampleLine, hasUseDecls, judgeExample, runResultOf
 }
 import tools.test_doctests.{
   DoctestTrees(..), ExampleEnv, exampleEnv, renderOneExample
@@ -38,7 +40,7 @@ import tools.eval_props.{
 }
 import tools.probe_transcript.{abortLine, testSeedRef, runUnderSeed}
 import tools.test_pins.{TargetPins}
-import tools.test_runner.{runOneTestEnv, uncapableExternsEnv}
+import tools.test_runner.{NamedTest(..), runOneTestEnv, uncapableExternsEnv}
 import support.util.{isNonEmptyL, joinNl, splitNl}
 import support.path.{dirOf, joinPath}
 import support.stage_count.{forwardStageLines, stageExit}
@@ -109,7 +111,7 @@ interpretedDoctests options prelude target batch =
       target.path
       options.filter
       requests
-  runResultOf (zipWith (ex (_, _, result) => (ex, result)) batch.examples rows)
+  runResultOf (zipWith (ex row => (ex, row.result)) batch.examples rows)
 
 -- The evaluator child runs every selected law and `test` of a file in one
 -- process, so refs and memoized globals stay shared between them. A panic
@@ -133,13 +135,13 @@ appendWorkerRows (EvalWorkerRows props tests) (EvalWorkerRows moreProps moreTest
 
 -- The properties first, then each test by its position among [tests].
 evalWorkerRequests : List PropRequest ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   List EvalWorkerRequest
 evalWorkerRequests props tests =
   map EvalPropRequest props
     ++ map
       (indexedTest => match indexedTest
-        (index, (name, line, _)) => EvalTestRequest index name line)
+        (index, t) => EvalTestRequest index t.name t.line)
       (indexed tests)
 
 -- [root] is the parent's install root: the worker reads its stdlib from there,
@@ -232,7 +234,6 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
 -- worker's stderr, and without one the first non-empty line (`abortLine`).  In a
 -- checked program the only name the interpreter finds no value for is an extern it
 -- does not implement, which a compiled engine may.
-export
 workerAbortDetail : String -> Int -> String -> String
 workerAbortDetail summary code stderr =
   let quoted = abortLine (splitNl stderr)
@@ -292,14 +293,13 @@ isExampleRequest (EvalExampleRequest _ _ _) = True
 isExampleRequest _ = False
 
 -- Each requested test or example as an errored row carrying [message].
-erroredTestRows : List EvalWorkerRequest ->
-  String ->
-  List (String, Int, ExResult)
+erroredTestRows : List EvalWorkerRequest -> String -> List TestRow
 erroredTestRows requests message =
   filterMap
     (request => match request
-      EvalTestRequest _ name line => Some (name, line, Errored message)
-      EvalExampleRequest _ label line => Some (label, line, Errored message)
+      EvalTestRequest _ name line => Some (TestRow name line (Errored message))
+      EvalExampleRequest _ label line =>
+        Some (TestRow label line (Errored message))
       EvalPropRequest _ => None)
     requests
 
@@ -413,7 +413,6 @@ parseWorkerField role text = match parseJson text
 -- The internal worker reuses the normal loading, elaboration, helper injection,
 -- and actual-root-environment paths. It runs the property requests, then the
 -- `test` requests, or a list of examples (`runExampleRequests`).
-export
 runEvalWorker : String -> Option String -> List EvalWorkerRequest -> <IO> Unit
 runEvalWorker target filterOpt requests =
   let nonce = startEvalPropWorker ()
@@ -682,7 +681,7 @@ seedTestDraws _ = match flatMap Int.parse (getEnv "MEDAKA_SEED")
 
 runRequestedTests : String ->
   EvalEnv (Value <IO>) ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   List EvalWorkerRequest ->
   <IO> Unit
 runRequestedTests nonce env tests requests0 = go 0 requests0
@@ -690,7 +689,7 @@ runRequestedTests nonce env tests requests0 = go 0 requests0
     go _ [] = ()
     go tag ((EvalTestRequest index name line) :: rest) =
       match drop index tests
-        (selectedName, selectedLine, body) :: _ if selectedName == name
+        (NamedTest selectedName selectedLine body) :: _ if selectedName == name
           && selectedLine == line =>
           resetOutput ()
           let result = runOneTestEnv env body

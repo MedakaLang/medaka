@@ -16,7 +16,7 @@ stages=DESUGAR,MARK
 
 import array as A
 import list as L
-import test.{expectEqual}
+import test.{expectEqual, expectNone}
 
 test "array length" = expectEqual 3 (arrayLength [|10, 20, 30|])
 
@@ -103,7 +103,7 @@ test "binarySearchOn finds by a key and misses an absent key" =
     )
 
 test "binarySearchOn of an empty array is None" =
-  expectEqual None (A.binarySearchOn (x => x) 1 (A.fromList ([] : List Int)))
+  expectNone (A.binarySearchOn (x => x) 1 (A.fromList ([] : List Int)))
 
 test "binarySearchOn calls the key a handful of times, not once per element" =
   let calls : Ref Int = Ref 0
@@ -369,7 +369,7 @@ prop "adjustInPlace agrees with list.adjustAt for an index in range" (i : Int) (
 # DESUGAR
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("list") "L"))
-(DUse false (UseGroup ("test") ((mem "expectEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectNone" false))))
 (DTest false "array length" (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EVar "arrayLength") (EArrayLit (ELit (LInt 10)) (ELit (LInt 20)) (ELit (LInt 30))))))
 (DTest false "array length empty" (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "arrayLength") (EAnnot (EArrayLit) (TyApp (TyCon "Array") (TyCon "Int"))))))
 (DTest false "array range half-open" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EVar "toList") (ERangeArray (ELit (LInt 0)) (ELit (LInt 3)) false))))
@@ -390,7 +390,7 @@ prop "adjustInPlace agrees with list.adjustAt for an index in range" (i : Int) (
 (DProp false "binarySearch finds the first index of x in a sorted array, or None" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "A.sort") (EApp (EVar "A.fromList") (EVar "xs")))) (DoExpr (EApp (EApp (EVar "eq") (EApp (EApp (EVar "A.binarySearch") (EVar "x")) (EVar "arr"))) (EApp (EApp (EVar "A.elemIndex") (EVar "x")) (EVar "arr"))))))
 (DProp false "binarySearchOn a key agrees with binarySearch on the keys" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "A.sort") (EApp (EVar "A.fromList") (EVar "xs")))) (DoExpr (EApp (EApp (EVar "eq") (EApp (EApp (EApp (EVar "A.binarySearchOn") (ELam ((PVar "$sec$s")) (EBinOp "/" (EVar "$sec$s") (ELit (LInt 2))))) (EBinOp "/" (EVar "k") (ELit (LInt 2)))) (EVar "arr"))) (EApp (EApp (EVar "A.findIndex") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "/" (EVar "x") (ELit (LInt 2))) (EBinOp "/" (EVar "k") (ELit (LInt 2)))))) (EVar "arr"))))))
 (DTest false "binarySearchOn finds by a key and misses an absent key" (EBlock (DoLet false false (PVar "words") (EApp (EVar "A.fromList") (EListLit (ELit (LString "a")) (ELit (LString "bb")) (ELit (LString "ccc")) (ELit (LString "dd"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 2))) (EVar "None") (EVar "None"))) (ETuple (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "stringLength")) (ELit (LInt 1))) (EVar "words")) (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "stringLength")) (ELit (LInt 2))) (EApp (EVar "A.fromList") (EListLit (ELit (LString "a")) (ELit (LString "bb")) (ELit (LString "ccc"))))) (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "stringLength")) (ELit (LInt 3))) (EApp (EVar "A.fromList") (EListLit (ELit (LString "a")) (ELit (LString "bb")) (ELit (LString "ccc"))))) (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "stringLength")) (ELit (LInt 4))) (EApp (EVar "A.fromList") (EListLit (ELit (LString "a")) (ELit (LString "bb")) (ELit (LString "ccc"))))) (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "stringLength")) (ELit (LInt 0))) (EApp (EVar "A.fromList") (EListLit (ELit (LString "a")) (ELit (LString "bb")) (ELit (LString "ccc"))))))))))
-(DTest false "binarySearchOn of an empty array is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "A.binarySearchOn") (ELam ((PVar "x")) (EVar "x"))) (ELit (LInt 1))) (EApp (EVar "A.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
+(DTest false "binarySearchOn of an empty array is None" (EApp (EVar "expectNone") (EApp (EApp (EApp (EVar "A.binarySearchOn") (ELam ((PVar "x")) (EVar "x"))) (ELit (LInt 1))) (EApp (EVar "A.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "binarySearchOn calls the key a handful of times, not once per element" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "key") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EVar "x"))))) (DoLet false false (PVar "found") (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "key")) (ELit (LInt 500))) (EApp (EApp (EVar "A.range") (ELit (LInt 0))) (ELit (LInt 1000))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 500))) (EVar "True"))) (ETuple (EVar "found") (EBinOp "<=" (EUnOp "!" (EVar "calls")) (ELit (LInt 12))))))))
 (DTypeSig false "descending" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Ordering"))))
 (DFunDef false "descending" ((PVar "a") (PVar "b")) (EApp (EApp (EVar "compare") (EVar "b")) (EVar "a")))
@@ -430,7 +430,7 @@ prop "adjustInPlace agrees with list.adjustAt for an index in range" (i : Int) (
 # MARK
 (DUse false (UseAlias ("array") "A"))
 (DUse false (UseAlias ("list") "L"))
-(DUse false (UseGroup ("test") ((mem "expectEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectNone" false))))
 (DTest false "array length" (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EVar "arrayLength") (EArrayLit (ELit (LInt 10)) (ELit (LInt 20)) (ELit (LInt 30))))))
 (DTest false "array length empty" (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "arrayLength") (EAnnot (EArrayLit) (TyApp (TyCon "Array") (TyCon "Int"))))))
 (DTest false "array range half-open" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)))) (EApp (EMethodRef "toList") (ERangeArray (ELit (LInt 0)) (ELit (LInt 3)) false))))
@@ -451,7 +451,7 @@ prop "adjustInPlace agrees with list.adjustAt for an index in range" (i : Int) (
 (DProp false "binarySearch finds the first index of x in a sorted array, or None" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "x" (TyCon "Int"))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "A.sort") (EApp (EVar "A.fromList") (EVar "xs")))) (DoExpr (EApp (EApp (EMethodRef "eq") (EApp (EApp (EVar "A.binarySearch") (EVar "x")) (EVar "arr"))) (EApp (EApp (EVar "A.elemIndex") (EVar "x")) (EVar "arr"))))))
 (DProp false "binarySearchOn a key agrees with binarySearch on the keys" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "arr") (EApp (EVar "A.sort") (EApp (EVar "A.fromList") (EVar "xs")))) (DoExpr (EApp (EApp (EMethodRef "eq") (EApp (EApp (EApp (EVar "A.binarySearchOn") (ELam ((PVar "$sec$s")) (EBinOp "/" (EVar "$sec$s") (ELit (LInt 2))))) (EBinOp "/" (EVar "k") (ELit (LInt 2)))) (EVar "arr"))) (EApp (EApp (EVar "A.findIndex") (ELam ((PVar "x")) (EBinOp "==" (EBinOp "/" (EVar "x") (ELit (LInt 2))) (EBinOp "/" (EVar "k") (ELit (LInt 2)))))) (EVar "arr"))))))
 (DTest false "binarySearchOn finds by a key and misses an absent key" (EBlock (DoLet false false (PVar "words") (EApp (EVar "A.fromList") (EListLit (ELit (LString "a")) (ELit (LString "bb")) (ELit (LString "ccc")) (ELit (LString "dd"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 0))) (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 2))) (EVar "None") (EVar "None"))) (ETuple (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "stringLength")) (ELit (LInt 1))) (EVar "words")) (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "stringLength")) (ELit (LInt 2))) (EApp (EVar "A.fromList") (EListLit (ELit (LString "a")) (ELit (LString "bb")) (ELit (LString "ccc"))))) (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "stringLength")) (ELit (LInt 3))) (EApp (EVar "A.fromList") (EListLit (ELit (LString "a")) (ELit (LString "bb")) (ELit (LString "ccc"))))) (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "stringLength")) (ELit (LInt 4))) (EApp (EVar "A.fromList") (EListLit (ELit (LString "a")) (ELit (LString "bb")) (ELit (LString "ccc"))))) (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "stringLength")) (ELit (LInt 0))) (EApp (EVar "A.fromList") (EListLit (ELit (LString "a")) (ELit (LString "bb")) (ELit (LString "ccc"))))))))))
-(DTest false "binarySearchOn of an empty array is None" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EApp (EVar "A.binarySearchOn") (ELam ((PVar "x")) (EVar "x"))) (ELit (LInt 1))) (EApp (EVar "A.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
+(DTest false "binarySearchOn of an empty array is None" (EApp (EVar "expectNone") (EApp (EApp (EApp (EVar "A.binarySearchOn") (ELam ((PVar "x")) (EVar "x"))) (ELit (LInt 1))) (EApp (EVar "A.fromList") (EAnnot (EListLit) (TyApp (TyCon "List") (TyCon "Int")))))))
 (DTest false "binarySearchOn calls the key a handful of times, not once per element" (EBlock (DoLet false false (PVar "calls") (EAnnot (EApp (EVar "Ref") (ELit (LInt 0))) (TyApp (TyCon "Ref") (TyCon "Int")))) (DoLet false true (PVar "key") (ELam ((PVar "x")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "calls")) (EBinOp "+" (EUnOp "!" (EVar "calls")) (ELit (LInt 1))))) (DoExpr (EVar "x"))))) (DoLet false false (PVar "found") (EApp (EApp (EApp (EVar "A.binarySearchOn") (EVar "key")) (ELit (LInt 500))) (EApp (EApp (EVar "A.range") (ELit (LInt 0))) (ELit (LInt 1000))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 500))) (EVar "True"))) (ETuple (EVar "found") (EBinOp "<=" (EUnOp "!" (EVar "calls")) (ELit (LInt 12))))))))
 (DTypeSig false "descending" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Ordering"))))
 (DFunDef false "descending" ((PVar "a") (PVar "b")) (EApp (EApp (EMethodRef "compare") (EVar "b")) (EVar "a")))

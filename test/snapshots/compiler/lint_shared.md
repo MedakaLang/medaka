@@ -1,5 +1,5 @@
 # META
-source_lines=1484
+source_lines=1487
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -218,6 +218,14 @@ ruleNameTestBoolLiteralEqual : String
 ruleNameTestBoolLiteralEqual = "rule-test-bool-literal-equal"
 
 export
+ruleNameTestEqualNone : String
+ruleNameTestEqualNone = "rule-test-equal-none"
+
+export
+ruleNameEscapedProgram : String
+ruleNameEscapedProgram = "rule-escaped-program"
+
+export
 ruleNameTestBoolHelper : String
 ruleNameTestBoolHelper = "rule-test-bool-helper"
 
@@ -253,7 +261,6 @@ ruleNamePreludeShadow = "rule-prelude-shadow"
 -- would wrongly exempt a stdlib file that only CONSUMES a name it doesn't own
 -- (`stdlib/toml.mdk` reimplementing `list.reverse` as listReverse) right
 -- alongside the file that legitimately defines it.
-export
 isStdlibPath : String -> Bool
 isStdlibPath path = contains "stdlib" (splitOnChar '/' path)
 
@@ -290,7 +297,6 @@ stdlibModuleOfFile facts path = match facts.ffStdlibRel
 -- the stdlib module a linted file defines, from the path text alone (the file
 -- need not exist and no load runs), and only `rule-stdlib-reimpl` reads it, to
 -- tell which stdlib module owns a name.
-export
 stdlibModuleOf : String -> Option String
 stdlibModuleOf path = stdlibModuleGo (splitOnChar '/' (stripMdk path)) None
 
@@ -792,7 +798,6 @@ isName e = match unwrapLoc e
 -- generic bottom-up rewrite: rebuild children first, THEN apply the node-local
 -- transform `f` at this (child-rewritten) node.  Bottom-up so a rewrite exposed by
 -- an inner one (`not (not (not x))`) is re-collapsed by the enclosing node.
-export
 rewriteExprBU : (Expr -> Expr) -> Expr -> Expr
 rewriteExprBU f e = f (mapChildExprs (rewriteExprBU f) e)
 
@@ -988,7 +993,6 @@ exprLoc ctx = orElseLoc ctx.ctxOwn (orElseLoc ctx.ctxSpan ctx.ctxDeclLoc)
 
 -- The span a replacement of the node being visited takes: the node's own
 -- wrapper, brackets included, else the extent of its operands.
-export
 nodeSpan : Ctx -> Expr -> Option Loc
 nodeSpan ctx e = match ctx.ctxOwn
   Some l => Some l
@@ -1199,7 +1203,6 @@ usesModuleName idx facts home hd = match varSite hd
             == [[home]])
 
 -- Whether the file binds `name` anywhere, or a wildcard import may.
-export
 bindsName : StdlibIndex -> FileFacts -> String -> Bool
 bindsName idx facts name =
   not (isEmpty (bindersNamed (factScopes facts) name))
@@ -1594,6 +1597,10 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameRegexLiteral" () (ELit (LString "rule-regex-literal")))
 (DTypeSig true "ruleNameTestBoolLiteralEqual" (TyCon "String"))
 (DFunDef false "ruleNameTestBoolLiteralEqual" () (ELit (LString "rule-test-bool-literal-equal")))
+(DTypeSig true "ruleNameTestEqualNone" (TyCon "String"))
+(DFunDef false "ruleNameTestEqualNone" () (ELit (LString "rule-test-equal-none")))
+(DTypeSig true "ruleNameEscapedProgram" (TyCon "String"))
+(DFunDef false "ruleNameEscapedProgram" () (ELit (LString "rule-escaped-program")))
 (DTypeSig true "ruleNameTestBoolHelper" (TyCon "String"))
 (DFunDef false "ruleNameTestBoolHelper" () (ELit (LString "rule-test-bool-helper")))
 (DTypeSig true "ruleNameTestEqualInTrue" (TyCon "String"))
@@ -1604,7 +1611,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameHashedRawBlock" () (ELit (LString "rule-hashed-raw-block")))
 (DTypeSig true "ruleNamePreludeShadow" (TyCon "String"))
 (DFunDef false "ruleNamePreludeShadow" () (ELit (LString "rule-prelude-shadow")))
-(DTypeSig true "isStdlibPath" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isStdlibPath" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isStdlibPath" ((PVar "path")) (EApp (EApp (EVar "contains") (ELit (LString "stdlib"))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "path"))))
 (DTypeSig true "factFilePath" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "factFilePath" ((PVar "facts") (PVar "path")) (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "ffCanonPath") (ELit (LString ""))) (EVar "path") (EFieldAccess (EVar "facts") "ffCanonPath")))
@@ -1612,7 +1619,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "isStdlibFile" ((PVar "facts") (PVar "path")) (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EVar "facts") "ffStdlibRel")) (EApp (EVar "isStdlibPath") (EVar "path"))))
 (DTypeSig true "stdlibModuleOfFile" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdlibModuleOfFile" ((PVar "facts") (PVar "path")) (EMatch (EFieldAccess (EVar "facts") "ffStdlibRel") (arm (PCon "Some" (PVar "rel")) () (EApp (EVar "stdlibModuleOf") (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ""))))) (arm (PCon "None") () (EApp (EVar "stdlibModuleOf") (EVar "path")))))
-(DTypeSig true "stdlibModuleOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DTypeSig false "stdlibModuleOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "stdlibModuleOf" ((PVar "path")) (EApp (EApp (EVar "stdlibModuleGo") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EApp (EVar "stripMdk") (EVar "path")))) (EVar "None")))
 (DTypeSig false "stdlibModuleGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdlibModuleGo" ((PList) (PVar "found")) (EVar "found"))
@@ -1777,7 +1784,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "etaNameFn" ((PVar "x") (PVar "arg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "andThenEtaFn") (EVar "x")) (EVar "arg"))) (ELam ((PVar "f")) (EIf (EApp (EVar "isName") (EVar "f")) (EApp (EVar "Some") (EVar "f")) (EVar "None")))))
 (DTypeSig true "isName" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isName" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
-(DTypeSig true "rewriteExprBU" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DTypeSig false "rewriteExprBU" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "rewriteExprBU" ((PVar "f") (PVar "e")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildExprs") (EApp (EVar "rewriteExprBU") (EVar "f"))) (EVar "e"))))
 (DTypeSig true "detApply" (TyFun (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "detApply" ((PVar "det") (PVar "e")) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EVar "det") (EVar "e"))))
@@ -1827,7 +1834,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "tightSpan" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "EDoOrigin" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
 (DTypeSig true "exprLoc" (TyFun (TyCon "Ctx") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "exprLoc" ((PVar "ctx")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "ctx") "ctxOwn")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "ctx") "ctxSpan")) (EFieldAccess (EVar "ctx") "ctxDeclLoc"))))
-(DTypeSig true "nodeSpan" (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
+(DTypeSig false "nodeSpan" (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "nodeSpan" ((PVar "ctx") (PVar "e")) (EMatch (EFieldAccess (EVar "ctx") "ctxOwn") (arm (PCon "Some" (PVar "l")) () (EApp (EVar "Some") (EVar "l"))) (arm (PCon "None") () (EApp (EVar "tightSpan") (EVar "e")))))
 (DTypeSig true "nodeLoc" (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "nodeLoc" ((PVar "ctx") (PVar "e")) (EApp (EApp (EVar "orElseLoc") (EApp (EApp (EVar "nodeSpan") (EVar "ctx")) (EVar "e"))) (EFieldAccess (EVar "ctx") "ctxSpan")))
@@ -1879,7 +1886,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "usesPreludeName" ((PVar "idx") (PVar "facts") (PVar "hd")) (EMatch (EApp (EVar "varSite") (EVar "hd")) (arm (PCon "Some" (PVar "l")) () (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "binderOf") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "l"))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "wildBinds") (EVar "idx")) (EVar "facts")) (EApp (EVar "varName") (EVar "hd")))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "usesModuleName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))))
 (DFunDef false "usesModuleName" ((PVar "idx") (PVar "facts") (PVar "home") (PVar "hd")) (EMatch (EApp (EVar "varSite") (EVar "hd")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "l")) () (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "home")) (EFieldAccess (EVar "facts") "ffLocalMods"))) (EMatch (EApp (EApp (EVar "binderOf") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "l")) (arm (PCon "Some" (PVar "b")) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "b") "binderKind") (EVar "BImport")) (EBinOp "==" (EFieldAccess (EVar "b") "binderFrom") (EListLit (EVar "home")))) (EBinOp "==" (EFieldAccess (EVar "b") "binderOrigin") (EApp (EVar "varName") (EVar "hd"))))) (arm (PCon "None") () (EBinOp "==" (EApp (EApp (EVar "filter") (EApp (EApp (EApp (EVar "wildMayBind") (EVar "idx")) (EFieldAccess (EVar "facts") "ffLocalMods")) (EApp (EVar "varName") (EVar "hd")))) (EApp (EVar "wildImports") (EApp (EVar "factScopes") (EVar "facts")))) (EListLit (EListLit (EVar "home"))))))))))
-(DTypeSig true "bindsName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DTypeSig false "bindsName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "bindsName" ((PVar "idx") (PVar "facts") (PVar "name")) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EApp (EVar "bindersNamed") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "name")))) (EApp (EApp (EApp (EVar "wildBinds") (EVar "idx")) (EVar "facts")) (EVar "name"))))
 (DTypeSig true "rebinds" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "rebinds" ((PVar "idx") (PVar "facts") (PVar "ctx") (PVar "name")) (EBinOp "||" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "ctx") "ctxInTest")) (EBinOp "==" (EFieldAccess (EVar "ctx") "ctxDeclName") (EVar "name"))) (EApp (EApp (EApp (EVar "bindsName") (EVar "idx")) (EVar "facts")) (EVar "name"))))
@@ -2074,6 +2081,10 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameRegexLiteral" () (ELit (LString "rule-regex-literal")))
 (DTypeSig true "ruleNameTestBoolLiteralEqual" (TyCon "String"))
 (DFunDef false "ruleNameTestBoolLiteralEqual" () (ELit (LString "rule-test-bool-literal-equal")))
+(DTypeSig true "ruleNameTestEqualNone" (TyCon "String"))
+(DFunDef false "ruleNameTestEqualNone" () (ELit (LString "rule-test-equal-none")))
+(DTypeSig true "ruleNameEscapedProgram" (TyCon "String"))
+(DFunDef false "ruleNameEscapedProgram" () (ELit (LString "rule-escaped-program")))
 (DTypeSig true "ruleNameTestBoolHelper" (TyCon "String"))
 (DFunDef false "ruleNameTestBoolHelper" () (ELit (LString "rule-test-bool-helper")))
 (DTypeSig true "ruleNameTestEqualInTrue" (TyCon "String"))
@@ -2084,7 +2095,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameHashedRawBlock" () (ELit (LString "rule-hashed-raw-block")))
 (DTypeSig true "ruleNamePreludeShadow" (TyCon "String"))
 (DFunDef false "ruleNamePreludeShadow" () (ELit (LString "rule-prelude-shadow")))
-(DTypeSig true "isStdlibPath" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isStdlibPath" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isStdlibPath" ((PVar "path")) (EApp (EApp (EVar "contains") (ELit (LString "stdlib"))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "path"))))
 (DTypeSig true "factFilePath" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "factFilePath" ((PVar "facts") (PVar "path")) (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "ffCanonPath") (ELit (LString ""))) (EVar "path") (EFieldAccess (EVar "facts") "ffCanonPath")))
@@ -2092,7 +2103,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "isStdlibFile" ((PVar "facts") (PVar "path")) (EBinOp "||" (EApp (EVar "isSome") (EFieldAccess (EVar "facts") "ffStdlibRel")) (EApp (EVar "isStdlibPath") (EVar "path"))))
 (DTypeSig true "stdlibModuleOfFile" (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdlibModuleOfFile" ((PVar "facts") (PVar "path")) (EMatch (EFieldAccess (EVar "facts") "ffStdlibRel") (arm (PCon "Some" (PVar "rel")) () (EApp (EVar "stdlibModuleOf") (EBinOp "++" (EBinOp "++" (ELit (LString "stdlib/")) (EApp (EVar "$core.display") (EVar "rel"))) (ELit (LString ""))))) (arm (PCon "None") () (EApp (EVar "stdlibModuleOf") (EVar "path")))))
-(DTypeSig true "stdlibModuleOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DTypeSig false "stdlibModuleOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "stdlibModuleOf" ((PVar "path")) (EApp (EApp (EVar "stdlibModuleGo") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EApp (EVar "stripMdk") (EVar "path")))) (EVar "None")))
 (DTypeSig false "stdlibModuleGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "stdlibModuleGo" ((PList) (PVar "found")) (EVar "found"))
@@ -2257,7 +2268,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "etaNameFn" ((PVar "x") (PVar "arg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "andThenEtaFn") (EVar "x")) (EVar "arg"))) (ELam ((PVar "f")) (EIf (EApp (EVar "isName") (EVar "f")) (EApp (EVar "Some") (EVar "f")) (EVar "None")))))
 (DTypeSig true "isName" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isName" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EVar" PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
-(DTypeSig true "rewriteExprBU" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DTypeSig false "rewriteExprBU" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "rewriteExprBU" ((PVar "f") (PVar "e")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildExprs") (EApp (EVar "rewriteExprBU") (EVar "f"))) (EVar "e"))))
 (DTypeSig true "detApply" (TyFun (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr"))) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "detApply" ((PVar "det") (PVar "e")) (EApp (EApp (EVar "optionOr") (EVar "e")) (EApp (EVar "det") (EVar "e"))))
@@ -2307,7 +2318,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "tightSpan" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "EDoOrigin" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "None"))
 (DTypeSig true "exprLoc" (TyFun (TyCon "Ctx") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "exprLoc" ((PVar "ctx")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "ctx") "ctxOwn")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "ctx") "ctxSpan")) (EFieldAccess (EVar "ctx") "ctxDeclLoc"))))
-(DTypeSig true "nodeSpan" (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
+(DTypeSig false "nodeSpan" (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "nodeSpan" ((PVar "ctx") (PVar "e")) (EMatch (EFieldAccess (EVar "ctx") "ctxOwn") (arm (PCon "Some" (PVar "l")) () (EApp (EVar "Some") (EVar "l"))) (arm (PCon "None") () (EApp (EVar "tightSpan") (EVar "e")))))
 (DTypeSig true "nodeLoc" (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
 (DFunDef false "nodeLoc" ((PVar "ctx") (PVar "e")) (EApp (EApp (EVar "orElseLoc") (EApp (EApp (EVar "nodeSpan") (EVar "ctx")) (EVar "e"))) (EFieldAccess (EVar "ctx") "ctxSpan")))
@@ -2359,7 +2370,7 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "usesPreludeName" ((PVar "idx") (PVar "facts") (PVar "hd")) (EMatch (EApp (EVar "varSite") (EVar "hd")) (arm (PCon "Some" (PVar "l")) () (EBinOp "&&" (EApp (EVar "isNone") (EApp (EApp (EVar "binderOf") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "l"))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "wildBinds") (EVar "idx")) (EVar "facts")) (EApp (EVar "varName") (EVar "hd")))))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "usesModuleName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))))
 (DFunDef false "usesModuleName" ((PVar "idx") (PVar "facts") (PVar "home") (PVar "hd")) (EMatch (EApp (EVar "varSite") (EVar "hd")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "l")) () (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "home")) (EFieldAccess (EVar "facts") "ffLocalMods"))) (EMatch (EApp (EApp (EVar "binderOf") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "l")) (arm (PCon "Some" (PVar "b")) () (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "b") "binderKind") (EVar "BImport")) (EBinOp "==" (EFieldAccess (EVar "b") "binderFrom") (EListLit (EVar "home")))) (EBinOp "==" (EFieldAccess (EVar "b") "binderOrigin") (EApp (EVar "varName") (EVar "hd"))))) (arm (PCon "None") () (EBinOp "==" (EApp (EApp (EMethodRef "filter") (EApp (EApp (EApp (EVar "wildMayBind") (EVar "idx")) (EFieldAccess (EVar "facts") "ffLocalMods")) (EApp (EVar "varName") (EVar "hd")))) (EApp (EVar "wildImports") (EApp (EVar "factScopes") (EVar "facts")))) (EListLit (EListLit (EVar "home"))))))))))
-(DTypeSig true "bindsName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DTypeSig false "bindsName" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "bindsName" ((PVar "idx") (PVar "facts") (PVar "name")) (EBinOp "||" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EApp (EVar "bindersNamed") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "name")))) (EApp (EApp (EApp (EVar "wildBinds") (EVar "idx")) (EVar "facts")) (EVar "name"))))
 (DTypeSig true "rebinds" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Ctx") (TyFun (TyCon "String") (TyCon "Bool"))))))
 (DFunDef false "rebinds" ((PVar "idx") (PVar "facts") (PVar "ctx") (PVar "name")) (EBinOp "||" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "ctx") "ctxInTest")) (EBinOp "==" (EFieldAccess (EVar "ctx") "ctxDeclName") (EVar "name"))) (EApp (EApp (EApp (EVar "bindsName") (EVar "idx")) (EVar "facts")) (EVar "name"))))

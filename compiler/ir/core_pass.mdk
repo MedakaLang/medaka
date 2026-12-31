@@ -114,7 +114,6 @@ wantsDump config which =
 
 -- The name a `LintLast` run gives the program it checks, as `input` names the
 -- program before the first pass.
-export
 outputLabel : String
 outputLabel = "output"
 

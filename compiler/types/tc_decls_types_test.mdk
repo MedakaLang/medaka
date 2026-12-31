@@ -7,11 +7,28 @@
 -- resolver diagnostic, not this layer's: the conversion keeps it as an opaque constructor
 -- and pushes nothing.  The closed model types of `tc_mono_test` give the property its inputs.
 
+import types.tc_decls_kinds.{kindScopeOf}
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_decl_envs.{Kind(..)}
+import types.tc_decls_types.{
+  authorityBinderBound, binderDomainsIn, checkDeclAuthorityUses,
+  checkDeclaredKinds, checkEffectParams, fromAstTypeE, reqTyToMono,
+  namedArgTypes, patternSlotNamesIn, populateEffectDomainsGraph, rowArgNames,
+  sigConstraintsOf
+}
+import types.tc_state.{blankModuleCtx, probeGraphCtx, emptySigVars}
+import types.tc_mono.{monoUnboundIds, tconBuiltin, tconFrom}
+import types.tc_env.{dtopFor}
+import types.tc_decls_kinds_test.{checkedDiags, checkedErrors}
+import types.tc_mono_test.{MTy(..), Closed(..), closedTy}
+import types.tc_test_support_test.{
+  aliasTableOf, codesOf, fresh, intTy, recordKindsOf, sigsOf, withFirstSig
+}
 import support.diag_codes.{DiagCode(..)}
 import types.effect_domain.{Param(..)}
-import types.tc_decls_kinds_test.{checkedDiags, checkedErrors}
-import types.tc_decls_kinds.{kindScopeOf}
-import test.{expectAll, expectEach, expectEqual, expectFalse, expectTrue}
+import test.{
+  expectAll, expectEach, expectEqual, expectNone, expectFalse, expectTrue
+}
 import frontend.parser.{parse}
 import types.typecheck.{
   tcCode,
@@ -21,26 +38,6 @@ import frontend.ast.{Decl(..), Loc(..), Ty(..), TyConOrigin(..)}
 import types.repr.{Mono(..), ppMono}
 import types.effect_authority.{Authority(..)}
 import types.effect_rows.{atomWith, builtinLabel, hostLabels, pureRow}
-import types.tc_env.{dtopFor}
-import types.tc_mono.{monoUnboundIds, tconBuiltin, tconFrom}
-import types.tc_mono_test.{MTy(..), Closed(..), closedTy}
-import types.tc_state.{blankModuleCtx, probeGraphCtx}
-import types.tc_test_support_test.{
-  aliasTableOf,
-  codesOf,
-  fresh,
-  intTy,
-  recordKindsOf,
-  sigsOf,
-  withFirstSig,
-}
-import types.tc_types.{Kind(..), ModuleCtx(..)}
-import types.tc_decls_types.{
-  authorityBinderBound, binderDomainsIn, checkDeclAuthorityUses,
-  checkDeclaredKinds, checkEffectParams, fromAstTypeE, emptySigVars,
-  reqTyToMono, kindsEq, namedArgTypes, patternSlotNamesIn,
-  populateEffectDomainsGraph, rowArgNames, sigConstraintsOf
-}
 
 fromAstType : ModuleCtx -> List (String, Mono) -> Ty -> Mono
 fromAstType mctx tvs ty = fromAstTypeE mctx emptySigVars tvs ty
@@ -125,15 +122,24 @@ test "a variable written both as an effect row and as a type is T-EFFECT-KIND-MI
       [
         (
           "a row alone",
-          "f : (Unit -> <e> Int) -> e -> <e> Int\nf g _ = g ()\n",
+          """
+          f : (Unit -> <e> Int) -> e -> <e> Int
+          f g _ = g ()
+          """,
         ),
         (
           "a row's tail",
-          "f : (Unit -> <Stdout | e> Int) -> List e -> <Stdout | e> Int\nf g _ = g ()\n",
+          """
+          f : (Unit -> <Stdout | e> Int) -> List e -> <Stdout | e> Int
+          f g _ = g ()
+          """,
         ),
         (
           "an interface method",
-          "interface I a where\n  m : a -> (Unit -> <e> Int) -> e -> <e> Int\n",
+          """
+          interface I a where
+            m : a -> (Unit -> <e> Int) -> e -> <e> Int
+          """,
         ),
         ("an annotation", "f = ((g x => 1) : (Unit -> <e> Int) -> e -> Int)\n"),
       ])
@@ -143,7 +149,10 @@ test "a variable of one kind, and one name of two kinds in two signatures, are a
     (map
       (kv => (fst kv, expectEqual [] (checkedErrors (snd kv))))
       [
-        ("a row", "f : (a -> <e> b) -> a -> <e> b\nf g x = g x\n"),
+        ("a row", """
+          f : (a -> <e> b) -> a -> <e> b
+          f g x = g x
+          """),
         (
           "a row that is an index",
           """
@@ -407,8 +416,7 @@ test "a variable bound by the caller reads as its mono, an unbound one as a rigi
     expectEqual
       (Some "b")
       (rigidName (fromAstType m [("a", tconBuiltin "Int")] (TyVar "b"))),
-    expectEqual
-      None
+    expectNone
       (rigidName (fromAstType m [("a", tconBuiltin "Int")] (TyVar "a"))),
   ]
 
@@ -421,7 +429,10 @@ test "a constrained type converts as its body" =
 
 test "an alias's joined qualifier is judged where the alias is declared" =
   let labels =
-    "effect Web1 Product (Host : Prefix, Method : Set)\neffect Dir Prefix\n"
+    """
+    effect Web1 Product (Host : Prefix, Method : Set)
+    effect Dir Prefix
+    """
   expectAll
     [
       expectEqual
@@ -531,13 +542,6 @@ test "patternSlotNamesIn and rowArgNames find nothing in a signature without suc
     expectEqual [] (patternSlotNamesIn m [] t),
     expectEqual [] (rowArgNames m t),
   ])
-
-test "kindsEq compares kind lists position by position" = expectAll [
-  expectTrue (kindsEq [KType, KRow] [KType, KRow]),
-  expectFalse (kindsEq [KType, KRow] [KRow, KType]),
-  expectFalse (kindsEq [KType] [KType, KType]),
-  expectTrue (kindsEq [] []),
-]
 
 -- ── the conversion of a closed written type ───────────────────────────────
 

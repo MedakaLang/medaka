@@ -1,5 +1,5 @@
 import json.{Json(..)}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import worker.{CallFailure(..), readAnswer}
 
 test "an answer is read only by the call it is for" = expectAll [
@@ -18,7 +18,7 @@ test "an answer is read only by the call it is for" = expectAll [
 ]
 
 test "a notification answers nothing" =
-  expectEqual None (readAnswer 7 "{\"jsonrpc\":\"2.0\",\"method\":\"note\"}")
+  expectNone (readAnswer 7 "{\"jsonrpc\":\"2.0\",\"method\":\"note\"}")
 
 test "a refusal keeps its code, and a malformed answer is no refusal" = expectAll
   [

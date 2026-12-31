@@ -1,0 +1,150 @@
+-- compiler/tools/lsp_asked.mdk — the name under a request's cursor, asked of the project
+-- its document is in, with the texts the editor has open.
+
+import driver.interface_files.{PreludeInputs}
+import driver.search_roots.{projectDirOf}
+import json.{Json, asInt}
+import list.{head, zip, uniqueOn}
+import tools.lint_scope.{bindersNamed}
+import tools.lsp_document_env.{hoverEnvFor}
+import tools.lsp_documents.{Docs, docsGet, readAs, docsRepaired}
+import tools.lsp_env.{
+  HoverHit(..), binderScheme, recordTypeOf, recordOf, scopesOfSource
+}
+import tools.lsp_message.{requestUri, fieldOr}
+import tools.lsp_names.{
+  Asked, ProjectDocument(..), askedAt, RecordType, undecidedReads, withReads
+}
+import tools.lsp_placement.{
+  Placement(..), placementOf, ledgerKey, openTable, ownFirst
+}
+import tools.receivers.{withReceivers}
+
+-- The document [params] names, for an answer about the name under its cursor: the
+-- project it is in with the texts the editor has open.  A document that names no file
+-- is in a project of its own, over the library.
+export
+askedOf : PreludeInputs ->
+  Json ->
+  Docs ->
+  <IO> Option (Asked, List (String, String))
+askedOf prelude params docs = do
+  uri <- requestUri params
+  src <- docsGet uri docs
+  let (document, names) = projectDocument prelude.pnStdlibDir uri src docs
+  asked <- askedIn prelude uri document params docs
+  Some (asked, names)
+
+export
+askedIn : PreludeInputs ->
+  String ->
+  ProjectDocument ->
+  Json ->
+  Docs ->
+  <IO> Option Asked
+askedIn prelude uri document params docs = do
+  (line, col) <- lspCursor params
+  asked <- askedAt docs.dcSymbols document line col
+  Some (withReadType prelude uri docs asked)
+
+-- [asked] with the types of the records that the field it is about is read from in the
+-- document, where the name may be several fields and the type is known.
+withReadType : PreludeInputs -> String -> Docs -> Asked -> <IO> Asked
+withReadType prelude uri docs asked = match (
+  undecidedReads asked,
+  docsRepaired uri docs,
+)
+  (reads@(_ :: _), Some text) =>
+    let env =
+      readAs uri text docs (held docs2 => hoverEnvFor prelude uri held docs2)
+    let scopes = scopesOfSource text
+    let typed (loc, value) = do
+      name <- value
+      known <- env
+      map (record => (loc, record)) (recordTypeOf scopes known name)
+    let expressions = filter ((_, value) => isNone value) reads |> map fst
+    let received = match expressions
+      [] => []
+      places =>
+        let (bound, names) = withReceivers text places
+        let records = boundRecords prelude uri docs bound (map snd names)
+        filterMap
+          (((loc, _), (_, record)) => map (r => (loc, r)) record)
+          (zip names records)
+    withReads (filterMap typed reads ++ received) asked
+  _ => asked
+
+-- The record type of the value each of [names] is bound to in [text], a text of the
+-- document [uri] that `withReceivers` made.
+export
+boundRecords : PreludeInputs ->
+  String ->
+  Docs ->
+  String ->
+  List String ->
+  <IO> List (String, Option RecordType)
+boundRecords prelude uri docs text names = readAs uri text docs (held docs2 =>
+  let env = hoverEnvFor prelude uri held docs2
+  let scopes = scopesOfSource text
+  let record name = do
+    known <- env
+    binder <- head (flatMap (seen => bindersNamed seen name) (toList scopes))
+    scheme <- binderScheme binder known.heLocals
+    recordOf (LocalHit scheme)
+  map (name => (name, record name)) names)
+
+-- The document [uri] with the text [src] in its project, and the uri of each file
+-- that is open.
+export
+projectDocument : String ->
+  String ->
+  String ->
+  Docs ->
+  <IO> (ProjectDocument, List (String, String))
+projectDocument = projectDocumentOf docsRepaired
+
+-- `projectDocument` with the text of each open file as [textIn] gives it.
+export
+projectDocumentOf : (String -> Docs -> <IO> Option String) ->
+  String ->
+  String ->
+  String ->
+  Docs ->
+  <IO> (ProjectDocument, List (String, String))
+projectDocumentOf textIn stdlibDir uri src docs =
+  let (root, file) = match placementOf stdlibDir uri
+    OnDisk path derived => (projectDirOf derived, ledgerKey path)
+    NoFile _ => (unplacedRoot, unplacedFile)
+  let names = ownFirst uri (openTable docs.dcTexts)
+  let buffers =
+    filterMap
+      ((key, name) =>
+        map
+          (text => (if name == uri then file else key, text))
+          (textIn name docs))
+      -- a file open under two names is read as [uri] names it
+      (uniqueOn fst names)
+  let document = ProjectDocument {
+    prStdlib = stdlibDir,
+    prRoot = root,
+    prFile = file,
+    prText = src,
+    prBuffers = buffers,
+  }
+  (document, (file, uri) :: names)
+
+-- The project a document that names no file is in, and its file there.
+unplacedRoot : String
+unplacedRoot = "untitled:"
+
+unplacedFile : String
+unplacedFile = "\{unplacedRoot}/buffer.mdk"
+
+-- The zero-based line and UTF-16 column of a request.
+lspCursor : Json -> Option (Int, Int)
+lspCursor params =
+  let position = fieldOr "position" params
+  do
+    line <- asInt (fieldOr "line" position)
+    col <- asInt (fieldOr "character" position)
+    Some (line, col)

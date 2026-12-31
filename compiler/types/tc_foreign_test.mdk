@@ -6,6 +6,13 @@
 -- names a module declares (`directExternSigs`, `declExternNames`).  Each test parses its own
 -- declarations and mints its own module record in a fresh graph record.
 
+import types.tc_foreign.{
+  declExternNames, directExternSigs, externDecls, addExternNames,
+  ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternSymbols
+}
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_state.{wAll}
+import types.tc_test_support_test.{aliasTableOf, codesOf, fresh}
 import test.{
   Expectation(..),
   expectAll,
@@ -20,18 +27,6 @@ import frontend.ast.{Decl(..), ExternDecl(..)}
 import support.util.{joinWith}
 import support.ordmap.{omEmpty, omHasKey}
 import types.publish.{tcMsg}
-import types.tc_state.{wAll}
-import types.tc_types.{ModuleCtx(..)}
-import types.tc_test_support_test.{aliasTableOf, codesOf, fresh}
-import types.tc_foreign.{
-  declExternNames,
-  directExternSigs,
-  externDecls,
-  addExternNames,
-  ffiCheckExternsCrossable,
-  ffiCheckExternsLabelled,
-  ffiCheckExternSymbols,
-}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -356,7 +351,10 @@ test "a row on an arrow before the last is T-FFI-EARLY-ROW" = expectEach [
         ffiCheckExternsLabelled
         (aliasCtx "type Early = Int -> <FFI \"c\"> Int -> <FFI \"c\"> Int\n")
         True
-        "type Early = Int -> <FFI \"c\"> Int -> <FFI \"c\"> Int\nextern probe : Early\n"),
+        """
+        type Early = Int -> <FFI "c"> Int -> <FFI "c"> Int
+        extern probe : Early
+        """),
   ),
   (
     "an empty row on the first arrow is no row",

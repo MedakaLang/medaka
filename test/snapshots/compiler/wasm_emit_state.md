@@ -1,12 +1,13 @@
 # META
-source_lines=267
+source_lines=268
 stages=DESUGAR,MARK
 # SOURCE
 -- The state of one emission: what its plan demands and what its bodies have made so
 -- far.  Every cell is a field of a `WasmEmit` made fresh for the emission.
 
 import backend.package_identity.{IdentityPlan(..)}
-import backend.wasm_demand.{WasmDemand(..), WasmDemandPlan, hasWasmHelper}
+import backend.wasm_demand_plan.{WasmDemandPlan, hasWasmHelper}
+import backend.wasm_source_demand.{WasmDemand(..)}
 import backend.wasm_closures as WC
 import backend.trmc_analysis.{DispGroup(..)}
 import ir.extern_types.{ExternDeclFact(..)}
@@ -271,7 +272,8 @@ noteWasmUse emit UseStrJoin = emit.useStrJoin := True
 noteWasmUse emit UseReadJob = emit.useRefBox := True
 # DESUGAR
 (DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "WasmDemand" true) (mem "WasmDemandPlan" false) (mem "hasWasmHelper" false))))
+(DUse false (UseGroup ("backend" "wasm_demand_plan") ((mem "WasmDemandPlan" false) (mem "hasWasmHelper" false))))
+(DUse false (UseGroup ("backend" "wasm_source_demand") ((mem "WasmDemand" true))))
 (DUse false (UseAlias ("backend" "wasm_closures") "WC"))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "DispGroup" true))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
@@ -328,7 +330,8 @@ noteWasmUse emit UseReadJob = emit.useRefBox := True
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseReadJob")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useRefBox")) (EVar "True")))
 # MARK
 (DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "WasmDemand" true) (mem "WasmDemandPlan" false) (mem "hasWasmHelper" false))))
+(DUse false (UseGroup ("backend" "wasm_demand_plan") ((mem "WasmDemandPlan" false) (mem "hasWasmHelper" false))))
+(DUse false (UseGroup ("backend" "wasm_source_demand") ((mem "WasmDemand" true))))
 (DUse false (UseAlias ("backend" "wasm_closures") "WC"))
 (DUse false (UseGroup ("backend" "trmc_analysis") ((mem "DispGroup" true))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))

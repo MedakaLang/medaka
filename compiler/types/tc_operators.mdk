@@ -1,0 +1,288 @@
+-- The typing rules of the operators, over operand types already inferred, and the spans their
+-- reports point at.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.tc_effects.{notePerformSite}
+import types.tc_diag_text.{bangOnBoolHelp, bangOnBoolMsg}
+import types.tc_unify.{calleeArrow, noteNumlitCtx, refStored, unifyIn}
+import types.tc_types.{DynCtx(..), TcEnv(..), ModuleCtx}
+import types.tc_diag.{noteExprPart, pushTypeErrorHelpFixAt, wholeExprOf}
+import types.tc_grants.{
+  recordCallFileBound, recordCompositionFileBound, rowMayBoundCall
+}
+import types.tc_recording.{performEffect}
+import types.tc_unify_into.{applicationRowTyped, operandSlot}
+import types.tc_decl_envs.{BuiltinClass(..)}
+import types.tc_groups.{exprLoc}
+import types.tc_state.{envAtIfSome}
+import types.tc_mono.{joinCellOf, monoIsBool, peelQual, tconBuiltin}
+import types.tc_application.{applicationRow}
+import types.tc_joins.{joinValueTypes}
+import types.tc_occurrence.{
+  OperatorSite(..), markNumlitOpTaint, recordBinopGoals, recordIfaceObligation
+}
+import types.tc_held.{JoinContext(..)}
+import types.tc_vars.{freshVar}
+import types.tc_value_slots.{resultStoredAt, storedAtHead}
+import support.diag_codes.{DiagCode(..)}
+import frontend.ast.{
+  OpPlace(..), noDeclLoc, EvId(..), Expr(..), Loc(..), Route(..)
+}
+import types.effect_rows.{joinRows}
+import types.repr.{Mono(..), normalize}
+import frontend.desugar.{exprSpanLoc, joinLocs}
+
+-- `l <op> r` with its operands' types [lt] and [rt] already inferred.
+export
+binopOf : TcEnv ->
+  EvId ->
+  String ->
+  Expr ->
+  Expr ->
+  Ref Route ->
+  Mono ->
+  Mono ->
+  Mono
+binopOf env ev op l r dref lt rt =
+  -- The binop node carries no `ELoc`, so its own checks name the whole
+  -- `l <op> r` span (l's start .. r's end): the Num-obligation errors and the
+  -- comparison/Eq/Ord `typeMismatch` binop errors squiggle the operator
+  -- expression rather than a lone operand.
+  let span = binopSpanLoc l r
+  noteChainedOp env.teDyn.dcModule span l
+  let at = envAtIfSome span env
+  recordBinopGoals at.teDyn.dcModule OperatorSite {
+    opNode = ev,
+    opSpelling = op,
+    opRoute = dref,
+    opOperand = lt,
+  }
+  if op == "|>" then
+    pipeOp at l r lt rt
+  else
+    let passed = composedSlot op l r lt rt
+    let result = inferBinop at.teDyn op lt rt
+    if op == "::" then storedAtHead at l lt result
+    match passed
+      Some (first, firstType, slot) => resultStoredAt at first firstType slot
+      None => ()
+    if op == ">>" || op == "<<" then
+      composedCallAt at l lt
+      composedCallAt at r rt
+      recordCompositionFileBound
+        at.teDyn.dcModule
+        (EBinOp op l r (OpPlace noDeclLoc ev))
+        [lt, rt]
+        result
+    result
+
+-- The composite calls each operand, at the row of that operand's own arrow, from
+-- inside the function it is.
+composedCallAt : TcEnv -> Expr -> Mono -> Unit
+composedCallAt env operand ty = match normalize ty
+  TFun _ row _ if rowMayBoundCall row =>
+    recordCallFileBound env.teDyn.dcModule False None operand row
+  _ => ()
+
+-- The operand of a composition that runs first, its type, and the parameter
+-- its result is passed to: `g` and `h`'s parameter in `g >> h` and `h << g`.
+-- Read before the operator is typed, as an argument's slot is: a second
+-- operand that is not yet an arrow has no parameter to bind by.
+composedSlot : String ->
+  Expr ->
+  Expr ->
+  Mono ->
+  Mono ->
+  Option (Expr, Mono, Mono)
+composedSlot ">>" g _ gt ht = map (slot => (g, gt, slot)) (parameterOf ht)
+composedSlot "<<" _ g ht gt = map (slot => (g, gt, slot)) (parameterOf ht)
+composedSlot _ _ _ _ _ = None
+
+parameterOf : Mono -> Option Mono
+parameterOf t = match normalize t
+  TFun dom _ _ => Some dom
+  _ => None
+
+-- The operators of a chain (`a + b + c`) pose one goal between them, and the span of one
+-- after the first leaves out the operands before it (`operandSpan`).  [span] is an
+-- operator's, and [left] its left operand.
+noteChainedOp : ModuleCtx -> Option Loc -> Expr -> Unit
+noteChainedOp mctx (Some at) (EBinOp _ l r _) =
+  each
+    (before => noteExprPart mctx at (wholeExprOf mctx before))
+    (binopSpanLoc l r)
+noteChainedOp _ _ _ = ()
+
+-- Synthesize the whole-binop span from its operand Exprs: file + start of the
+-- left operand, end of the right operand.  An operand the parser leaves
+-- unwrapped, such as an application, spans its located parts.  Falls back to
+-- whichever single operand span is available (None only when neither has one).
+binopSpanLoc : Expr -> Expr -> Option Loc
+binopSpanLoc l r = match (operandSpan l, operandSpan r)
+  (Some (Loc f sl sc _ _), Some (Loc _ _ _ el ec)) => Some (Loc f sl sc el ec)
+  (Some ll, None) => Some ll
+  (None, Some rr) => Some rr
+  (None, None) => None
+
+-- An operand's span: its own `ELoc`, or the span of an application's located
+-- parts.  An unwrapped operator operand is not walked: in `a + b + c + ...`
+-- the left operand is the whole chain so far, so walking it at every operator
+-- is quadratic in the chain's length.
+operandSpan : Expr -> Option Loc
+operandSpan (e@(EApp _ _)) = exprSpanLoc e
+operandSpan e = exprLoc e
+
+-- The span of the operator written at [at] with its operand [e], or [e]'s when the
+-- source writes no operator.
+export
+unopSpanLoc : Loc -> Expr -> Option Loc
+unopSpanLoc at e
+  | at == noDeclLoc = exprSpanLoc e
+  | otherwise = joinLocs (at :: toList (exprSpanLoc e))
+
+inferBinop : DynCtx -> String -> Mono -> Mono -> Mono
+inferBinop dyn "+" lt rt = numArithOp dyn lt rt
+inferBinop dyn "-" lt rt = numArithOp dyn lt rt
+inferBinop dyn "*" lt rt = numArithOp dyn lt rt
+inferBinop dyn "/" lt rt = numArithOp dyn lt rt
+inferBinop dyn "%" lt rt = numArithOp dyn lt rt
+inferBinop dyn "++" lt rt = appendOp dyn lt rt
+inferBinop dyn "==" lt rt = eqCompareOp dyn lt rt
+inferBinop dyn "/=" lt rt = eqCompareOp dyn lt rt
+inferBinop dyn "<" lt rt = ordCompareOp dyn lt rt
+inferBinop dyn ">" lt rt = ordCompareOp dyn lt rt
+inferBinop dyn "<=" lt rt = ordCompareOp dyn lt rt
+inferBinop dyn ">=" lt rt = ordCompareOp dyn lt rt
+inferBinop dyn "&&" lt rt = boolOp dyn lt rt
+inferBinop dyn "||" lt rt = boolOp dyn lt rt
+inferBinop dyn "::" lt rt = consOp dyn lt rt
+inferBinop dyn ">>" lt rt = composeOp dyn lt rt False
+inferBinop dyn "<<" lt rt = composeOp dyn lt rt True
+inferBinop _dyn op _ _ = panic ("typecheck: unsupported operator " ++ op)
+
+-- `++` carries a `Semigroup` obligation on the type of its operands, as the other operators
+-- carry `Num`, `Eq` and `Ord`: `recordIfaceObligation` records it where the prelude's
+-- interface is present, a concrete operand without the `impl` is rejected after inference,
+-- and a type variable leaves the obligation to the caller.  A declared `Monoid a =>`
+-- satisfies it, because `Monoid` requires `Semigroup`.
+--
+-- The result is a new value of the operands' value type; what it may reach
+-- is the abstraction's business (`alphaOf`), never inherited from an operand.
+appendOp : DynCtx -> Mono -> Mono -> Mono
+appendOp dyn lt rt =
+  noteNumlitCtx dyn.dcModule lt rt JoinAppend
+  let operands = { dyn | dcJoin = Some JoinAppend }
+  let slot = operandSlot operands (peelQual lt) rt
+  recordIfaceObligation dyn.dcModule BSemigroup slot
+  slot
+
+-- Arithmetic, `+ - * / %`, carries a `Num` obligation on the type of its operands.
+numArithOp : DynCtx -> Mono -> Mono -> Mono
+numArithOp dyn lt rt =
+  -- Taint any literal operand BEFORE the unify grounds it — so a literal
+  -- fed to an arithmetic op (`1 + "x"`, `x + 1`, `1 + x`) keeps `No impl of Num for
+  -- T` (the `+` is the culprit) rather than being reframed as a bare mismatch.
+  markNumlitOpTaint dyn.dcModule lt
+  markNumlitOpTaint dyn.dcModule rt
+  let slot = operandSlot dyn lt rt
+  recordIfaceObligation dyn.dcModule BNum slot
+  slot
+
+-- `==` and `/=` carry an `Eq` obligation.  `/=` lowers to a negated `eq` when dictionaries
+-- are passed (`binopMethodApp`), so it has none of its own.
+eqCompareOp : DynCtx -> Mono -> Mono -> Mono
+eqCompareOp dyn lt rt =
+  recordIfaceObligation dyn.dcModule BEq (operandSlot dyn lt rt)
+  tconBuiltin "Bool"
+
+-- `<`, `>`, `<=` and `>=` carry an `Ord` obligation.  `Ord` requires `Eq`, so a declared
+-- `Ord a =>` satisfies a sibling `==` too; `Eq a =>` does not satisfy `<`.
+ordCompareOp : DynCtx -> Mono -> Mono -> Mono
+ordCompareOp dyn lt rt =
+  recordIfaceObligation dyn.dcModule BOrd (operandSlot dyn lt rt)
+  tconBuiltin "Bool"
+
+boolOp : DynCtx -> Mono -> Mono -> Mono
+boolOp dyn lt rt =
+  unifyIn dyn lt (tconBuiltin "Bool")
+  unifyIn dyn rt (tconBuiltin "Bool")
+  tconBuiltin "Bool"
+
+consOp : DynCtx -> Mono -> Mono -> Mono
+consOp dyn lt rt =
+  let tailElem = freshVar dyn.dcModule ()
+  noteNumlitCtx dyn.dcModule lt rt JoinCons  -- tag cons head-vs-list Num mismatch
+  unifyIn dyn rt (TApp (tconBuiltin "List") tailElem)
+  TApp
+    (tconBuiltin "List")
+    (joinValueTypes dyn JoinCons [
+      (dyn.dcModule.mcLoc, lt),
+      (dyn.dcModule.mcLoc, tailElem),
+    ])
+
+-- `x |> f` is `f x` spelled backwards, and the argument's syntax reaches the
+-- abstraction the same way.
+pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
+pipeOp env l r lt rt =
+  let res = freshVar env.teDyn.dcModule ()
+  let eff = applicationRow env (EApp r l) rt lt res
+  performEffect env.teDyn.dcModule env.teDyn.dcModule.mcCells.curEffect eff
+  notePerformSite env eff
+  res
+
+-- g >> h : (a->b) -> (b->c) -> (a->c)  [flipped=False]
+-- g << h : (a->b) -> (c->a) -> (c->b)  [flipped=True]
+-- The composite takes g's own domain, qualifier included: nothing is applied
+-- to g here, so there is no argument to abstract.  g's result then flows into
+-- h as an ordinary argument.
+composeOp : DynCtx -> Mono -> Mono -> Bool -> Mono
+composeOp dyn gt ht False =
+  let (a, first, b) = calleeArrow dyn gt
+  let c = freshVar dyn.dcModule ()
+  let second = applicationRowTyped dyn ht b c
+  TFun a (joinRows (joinCellOf dyn.dcModule.mcGraph) first second) c
+composeOp dyn gt ht True = composeOp dyn ht gt False
+
+export
+inferUnop : DynCtx -> String -> Mono -> Mono
+inferUnop dyn "-" t = negateOp dyn t
+inferUnop dyn "!" t = derefOp dyn t
+inferUnop _dyn op _ = panic ("typecheck: unsupported unary op " ++ op)
+
+-- `!x` dereferences a `Ref`; `not` is the boolean negation.  It is typed as
+-- `inferValueField` types `x.value` on a `Ref`, since lowering sends both to one
+-- unstamped `CFieldAccess _ "value"`.  Unification, not a match on the type, so that it
+-- also types an operand whose type is not known yet.
+--
+-- `!aBool` is answered before the unification, which would only say `Ref a vs Bool`: the
+-- report names `not`, and the result is `Bool`, the type the surrounding expression was
+-- written to expect, so the one report brings no others.
+derefOp : DynCtx -> Mono -> Mono
+derefOp dyn t =
+  if monoIsBool (normalize t) then
+    pushTypeErrorHelpFixAt
+      dyn.dcModule
+      TBangOnBool
+      None
+      bangOnBoolMsg
+      bangOnBoolHelp
+      None
+    tconBuiltin "Bool"
+  else
+    refStored dyn t
+
+-- Unary minus `-x` carries a `Num` obligation on its operand type —
+-- a verbatim mirror of `numArithOp`/`recordIfaceObligation` for binary `+`/`-`/…,
+-- and the reason `-"x"` is a located `No impl of Num for String` reject at
+-- CHECK time rather than an eval-time `panic "unary minus on non-number"`.
+-- markNumlitOpTaint keeps the same literal-provenance error framing as
+-- the binary arithmetic operators (`-"x"` blames the operator, not a bare
+-- literal-vs-String mismatch).
+negateOp : DynCtx -> Mono -> Mono
+negateOp dyn t =
+  markNumlitOpTaint dyn.dcModule t
+  let slot = operandSlot dyn t t
+  recordIfaceObligation dyn.dcModule BNum slot
+  slot

@@ -16,9 +16,9 @@
    (`fetchEntry`). -}
 
 import support.path.{hostText, baseOf, dirOf, canonicalOrSelf}
-import driver.loader.{
-  LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
-}
+import driver.load_error.{LoadError(..), loadErrorMessage}
+import driver.load_graph.{packageFaultsOf}
+import driver.search_roots.{targetSearchRoots}
 import driver.package_graph.{
   DepLine(..),
   DepSource(..),

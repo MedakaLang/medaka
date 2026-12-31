@@ -1,0 +1,27 @@
+canonAdmitted : Bool -> List String -> String -> <FileRead, FileWrite | e> Bool
+closedStream : Value <IO> -> Value <IO> -> Value <IO>
+einvalKind : Int
+fileErrorKind : String -> Int
+grantedOpen : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStream : Bool -> (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedStreamClose : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+notCapableKind : Int
+nulStreamErr : Value e
+openedOutside : Bool -> Value <IO> -> Value <IO> -> <FileRead, FileWrite | e> Option String
+openedStream : Value <IO> -> Value <IO> -> <IO> Value <IO>
+pFileCloseRead : Value e -> Value e -> <FileRead | e> Value e
+pFileCloseWrite : Value e -> Value e -> <FileWrite | e> Value e
+pFileOpenAppend : Value e -> <FileWrite | e> Value e
+pFileOpenRead : Value e -> <FileRead | e> Value e
+pFileOpenWrite : Value e -> <FileWrite | e> Value e
+pFileRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
+pFileSeekRead : Value e -> Value e -> Value e -> <FileRead | e> Value e
+pFileSeekWrite : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFileWrite : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+pFileWriteBlock : Value e -> Value e -> Value e -> <FileWrite | e> Value e
+streamAnswer : Confined -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+streamConfined : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+streamIsOpen : Value <IO> -> Bool
+streamNamed : Bool -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
+streamPaths : HashMap Int (Option String)
+streamResult : (a -> Value e) -> Result (Int, String) a -> Value e

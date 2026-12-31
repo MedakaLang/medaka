@@ -30,15 +30,8 @@ import tools.prop_runner.{
   runPreparedPropRequestsResults,
 }
 import types.program_facts.{emptyFacts}
-import eval.eval.{
-  EvalEnv(..),
-  EnvFrame(..),
-  Value(..),
-  indexedFrame,
-  lookupEnv,
-  lookupRuntimeBinding,
-  runtimeCellsOf,
-}
+import eval.value.{EvalEnv(..), EnvFrame(..), Value(..)}
+import eval.env.{indexedFrame, lookupEnv, lookupRuntimeBinding, runtimeCellsOf}
 import list.{unique}
 import support.ordmap.{omEmpty}
 import support.util.{joinWith}
@@ -200,21 +193,15 @@ test "recursive plans retain Fork before the bound and select Leaf at it" = expe
     ),
     (
       "Fork remains reachable below the bound",
-      expectNotEqual (weightsAt
-        0
-        "data Tree = Leaf | Fork Tree Tree\n"
-        (namedTy "Tree")) [
-        1, 0
-      ],
+      expectNotEqual
+        (weightsAt 0 "data Tree = Leaf | Fork Tree Tree\n" (namedTy "Tree"))
+        [1, 0],
     ),
     (
       "only Leaf is selected at the bound",
-      expectEqual (weightsAt
-        24
-        "data Tree = Leaf | Fork Tree Tree\n"
-        (namedTy "Tree")) [
-        1, 0
-      ],
+      expectEqual
+        (weightsAt 24 "data Tree = Leaf | Fork Tree Tree\n" (namedTy "Tree"))
+        [1, 0],
     ),
   ]
 
@@ -236,7 +223,10 @@ test "finite planning uses instantiated generic arguments and rejects empty recu
       "Result Loop Loop has no generated finite value",
       expectTrue
         (match (planned
-          "data Loop = Loop Loop\ndata Bad = Bad (Result Loop Loop)\n"
+          """
+          data Loop = Loop Loop
+          data Bad = Bad (Result Loop Loop)
+          """
           (namedTy "Bad"))
           Ok _ => False
           Err _ => True),
@@ -253,18 +243,27 @@ test "finite planning uses instantiated generic arguments and rejects empty recu
     ),
     (
       "mutual recursion chooses the shortest finite bound route",
-      expectEqual (weightsAt
-        24
-        "data A = AB B | AL\ndata B = BA A | BC C\ndata C = Next D\ndata D = End\n"
-        (namedTy "B")) [
-        1, 0
-      ],
+      expectEqual
+        (weightsAt
+          24
+          """
+          data A = AB B | AL
+          data B = BA A | BC C
+          data C = Next D
+          data D = End
+          """
+          (namedTy "B"))
+        [1, 0],
     ),
     (
       "nonregular recursion reaches a container's empty witness",
       expectTrue
         (match (planned
-          "data Loop = Again Loop\ndata Empty a = Empty\ndata Rotate a b c = RotateNext (Rotate b c (Empty a)) | RotateEnd a\n"
+          """
+          data Loop = Again Loop
+          data Empty a = Empty
+          data Rotate a b c = RotateNext (Rotate b c (Empty a)) | RotateEnd a
+          """
           rotateLoop)
           Ok _ => True
           Err _ => False),
@@ -273,7 +272,10 @@ test "finite planning uses instantiated generic arguments and rejects empty recu
       "the rotating wrapper is finite on its own",
       expectTrue
         (match (planned
-          "data Loop = Again Loop\ndata Empty a = Empty\n"
+          """
+          data Loop = Again Loop
+          data Empty a = Empty
+          """
           (TyApp (namedTy "Empty") (namedTy "Loop")))
           Ok _ => True
           Err _ => False),
@@ -282,7 +284,11 @@ test "finite planning uses instantiated generic arguments and rejects empty recu
       "a direct finite rotating exit is recognized",
       expectTrue
         (match (planned
-          "data Loop = Again Loop\ndata Empty a = Empty\ndata Rotate a b c = RotateNext (Rotate b c (Empty a)) | RotateEnd (Empty a)\n"
+          """
+          data Loop = Again Loop
+          data Empty a = Empty
+          data Rotate a b c = RotateNext (Rotate b c (Empty a)) | RotateEnd (Empty a)
+          """
           rotateLoop)
           Ok _ => True
           Err _ => False),
@@ -290,7 +296,10 @@ test "finite planning uses instantiated generic arguments and rejects empty recu
     (
       "mutually applied recursion without a base stays uninhabited",
       expectTrue
-        (match planned "data A = Wrap (B A)\ndata B a = Pack a\n" (namedTy "A")
+        (match planned """
+          data A = Wrap (B A)
+          data B a = Pack a
+          """ (namedTy "A")
           Ok _ => False
           Err _ => True),
     ),
@@ -298,7 +307,10 @@ test "finite planning uses instantiated generic arguments and rejects empty recu
       "mutually applied recursion with a base has a finite witness",
       expectTrue
         (match (planned
-          "data A = Base | Wrap (B A)\ndata B a = Pack a\n"
+          """
+          data A = Base | Wrap (B A)
+          data B a = Pack a
+          """
           (namedTy "A"))
           Ok _ => True
           Err _ => False),
@@ -327,7 +339,10 @@ test "a constrained generic Arbitrary carrier selects full applied custom plans"
 test "custom helper discovery follows instantiated nominal fields" =
   let env =
     buildPlanEnv
-      (parse "data Box = Box Int\ndata Outer = Outer Box\n" ++ [boxArbitrary])
+      (parse """
+        data Box = Box Int
+        data Outer = Outer Box
+        """ ++ [boxArbitrary])
   match planFor env "policy" "value" (namedTy "Outer")
     Ok outer => expectTrue (match customPlansReachable env [outer]
       [CustomPlan (TypeKey "Box" _) _ _] => True
@@ -516,11 +531,12 @@ drawsFor source ty =
   match planFor env "policy" "value" ty
     Ok plan =>
       seedPropRng 20261009
-      let ge = GenEnv env omEmpty
-      map
-        (_ =>
-          showValue (genFromPlan ge (EvalEnv emptyFacts [ScanFrame []]) 0 plan))
-        [1, 2, 3, 4]
+      let ge = GenEnv {
+        gePlans = env,
+        geHelpers = omEmpty,
+        geProgram = EvalEnv emptyFacts [ScanFrame []],
+      }
+      map (_ => showValue (genFromPlan ge 0 plan)) [1, 2, 3, 4]
     Err e => [planErrorText e]
 
 shapeSource : String
@@ -554,13 +570,15 @@ test "seeded eval draws for terminating carriers keep their order" = expectEach
     ),
     (
       "tuple of Int and Option",
-      expectEqual (drawsFor
-        ""
-        (TyApp (TyApp tupleHead intTy) (builtinApp "Option" intTy))) [
-        "(733,Some(476))",
-        "(294,None)",
-        "(422,Some(461))",
-        "(-847,None)",
-      ],
+      expectEqual
+        (drawsFor
+          ""
+          (TyApp (TyApp tupleHead intTy) (builtinApp "Option" intTy)))
+        [
+          "(733,Some(476))",
+          "(294,None)",
+          "(422,Some(461))",
+          "(-847,None)",
+        ],
     ),
   ]

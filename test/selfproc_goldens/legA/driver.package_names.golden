@@ -1,0 +1,6 @@
+inFetchedCache : Option String -> String -> Bool
+keyAccepted : Option String -> String -> String -> String -> String -> <IO> Bool
+notKeyWhy : Option String -> String -> String -> String -> String -> <IO> String
+packageDirOf : String -> <IO> String
+packageNameIn : String -> <IO> String
+whyNotKey : Option String -> String -> String -> String -> String -> List String -> <IO> Option String

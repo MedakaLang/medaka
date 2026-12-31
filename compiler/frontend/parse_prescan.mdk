@@ -1,0 +1,527 @@
+-- The pre-scan: forms Medaka does not have, found in the token stream before the
+-- grammar reads it.  Many are habits from another language or a removed construct,
+-- which the grammar would report far from the cause or as something else.  A form is
+-- looked for only in a shape that no valid program has; the reason it is safe
+-- stands beside its helper or its constructor.
+
+import frontend.lex_token.{
+  Token(..), isLineEndTok, isBracketCloseTok, isBracketOpenTok, isColonTok,
+  isConsTok, isDedentTok, isEofTok, isEqualTok, isExportTok, isImplTok, isInTok,
+  isIndentTok, isLBraceTok, isLayoutTok, isLetTok, isOfTok, isPipeTok,
+  isPublicTok, isRBraceTok, isStarTok, isTUpperTok, peekTok
+}
+import frontend.parse_diagnostic.{ParseDiagnostic, ParseDiagnosticKind(..)}
+import frontend.parse_foreign.{foreignHead}
+import frontend.parse_locate.{LexedText(..), locateTokenDiagnostic}
+import frontend.parse_raw_string.{rawStringEndedEarly}
+import list.{findMap, sortOn}
+import support.source_index.{offsetToSourcePosition}
+
+-- The forms, in the order their diagnostics take precedence: a program that holds
+-- several is told of the first one here, wherever in the text they are.
+data Form =
+  -- A character or literal the lexer refused.
+  | Unlexed
+  -- `!=`.  The lexer has a token for it, which the grammar has no use for.
+  | BangEqual
+  -- `let mut`.  `mut` is reserved and has no use.  The grammar gives up on the
+  -- statement and reports what follows it, so only a hit here is at the `mut`.
+  | LetMut
+  -- `record Point = { ... }` (`recordHead`).
+  | RecordHead
+  -- `let = 5` (`contextualKeyword`).
+  | BoundKeyword
+  -- `function`, which is reserved and has no use.
+  | FunctionWord
+  -- `else let x = e` with no `in` (`letHasIn`).
+  | LetWithoutIn
+  -- `case e of` (`caseHasOf`).
+  | CaseOf
+  -- `case e` with arms below it (`caseArmArrow`).
+  | CaseArms
+  -- A name in backticks, for which the lexer has a token and the grammar no use.
+  | Backticks
+  -- `match e with`.  `with` is reserved and has no use; what its writer meant is
+  -- told by whether a `match` stands before it on the logical line.
+  | MatchWithArms
+  -- Any other `with` (`withKind`).
+  | OtherWith
+  -- `/*`.  `/` is binary and `*` has no prefix form, so the two never meet.  Before
+  -- `StarStar`, since `/**` holds a `**` too.
+  | SlashStar
+  -- `**`, two adjacent stars; `* *` and `(*)` are something else.
+  | StarStar
+  -- `!!` (`isIndexOperator`) or `>>=` (`isBindOperator`).
+  | HaskellOperator
+  -- `f :: T`.  `::` is cons, so it stands after a name in many a body, pattern and
+  -- guard; but no declaration begins with a name and `::`.
+  | DoubleColon
+  -- `if c { ... }` (`braceBlock`).
+  | BracedIf
+  -- `while c:` and the like (`isColonHeader`).
+  | ColonHeader
+  -- `for x in xs` (`isForInHeader`).
+  | ForInHeader
+  deriving (Eq, Ord)
+
+-- The first place of each form found, as a token index.  A valid program has next to
+-- none, so a list serves.
+type Hits = List (Form, Int)
+
+noteIf : Form -> Bool -> Int -> Hits -> Hits
+noteIf form isHere at hits
+  | isHere && not (any ((found, _) => found == form) hits) = (form, at) :: hits
+  | otherwise = hits
+
+note : Form -> Option Int -> Hits -> Hits
+note _ None hits = hits
+note form (Some at) hits = noteIf form True at hits
+
+-- ── the walk ───────────────────────────────────────────────────────────────
+
+-- Where on its logical line a token stands.  A declaration starts where a line does
+-- outside every block.
+data Place = DeclStart | LineStart | WithinLine | AfterMatch deriving (Eq)
+
+lineStartAt : Int -> Place
+lineStartAt depth = if depth == 0 then DeclStart else LineStart
+
+-- One walk over the tokens.  `depth` counts the blocks a token is in.
+scan : Array Token -> Array Int -> Hits
+scan toks offs = go 0 0 DeclStart []
+  where
+    n = arrayLength toks
+    go i depth place hits
+      | i >= n = hits
+      | otherwise =
+        let t = peekTok toks i
+        let next = scanToken toks offs i place (scanLine toks i place hits)
+        match t
+          TIndent => go (i + 1) (depth + 1) LineStart next
+          TDedent => go (i + 1) (depth - 1) (lineStartAt (depth - 1)) next
+          TNewline => go (i + 1) depth (lineStartAt depth) next
+          TMatch => go (i + 1) depth AfterMatch next
+          TWith => go (i + 1) depth WithinLine next
+          _ =>
+            go
+              (i + 1)
+              depth
+              (if place == AfterMatch then AfterMatch else WithinLine)
+              next
+
+-- The forms that a logical line begins with.
+scanLine : Array Token -> Int -> Place -> Hits -> Hits
+scanLine toks i DeclStart hits =
+  scanHeader toks i hits
+    |> note RecordHead (recordHead toks i)
+    |> noteIf BoundKeyword (bindsKeyword toks i) i
+scanLine toks i LineStart hits = scanHeader toks i hits
+scanLine _ _ _ hits = hits
+
+scanHeader : Array Token -> Int -> Hits -> Hits
+scanHeader toks i hits =
+  let t = peekTok toks i
+  hits
+    |> noteIf ForInHeader (t == TIdent "for" && isForInHeader toks (i + 1)) i
+    |> noteIf ColonHeader (isSome (headerWord t) && isColonHeader toks i) i
+
+-- The forms that a token shows, alone or with those next to it.
+scanToken : Array Token -> Array Int -> Int -> Place -> Hits -> Hits
+scanToken toks offs i place hits = match peekTok toks i
+  TLexError _ => noteIf Unlexed True i hits
+  TBangEq => noteIf BangEqual True i hits
+  TMut => noteIf LetMut True i hits
+  TFunction => noteIf FunctionWord True i hits
+  TBacktickIdent _ => noteIf Backticks True i hits
+  TSlash => noteIf SlashStar (isStarTok (peekTok toks (i + 1))) i hits
+  TStar =>
+    noteIf
+      StarStar
+      (isStarTok (peekTok toks (i + 1)) && isGlued offs i 1)
+      i
+      hits
+  TBang => noteIf HaskellOperator (isIndexOperator toks offs i) i hits
+  TRCompose => noteIf HaskellOperator (isBindOperator toks offs i) i hits
+  TWith =>
+    noteIf
+      (if place == AfterMatch then MatchWithArms else OtherWith)
+      True
+      i
+      hits
+  TIf => note BracedIf (braceBlock toks (i + 1)) hits
+  TThen => scanBranch toks i hits
+  TElse => scanBranch toks i hits
+  TIdent word => noteIf
+    DoubleColon
+    (place == DeclStart && isConsTok (peekTok toks (i + 1)))
+    (i + 1)
+    (if word == "case" then scanCase toks i hits else hits)
+  _ => hits
+
+scanBranch : Array Token -> Int -> Hits -> Hits
+scanBranch toks i =
+  noteIf
+    LetWithoutIn
+    (isLetTok (peekTok toks (i + 1)) && not (letHasIn toks (i + 2)))
+    (i + 1)
+
+scanCase : Array Token -> Int -> Hits -> Hits
+scanCase toks i hits
+  | caseHasOf toks (i + 1) = noteIf CaseOf True i hits
+  | otherwise = noteIf CaseArms (isSome (caseArmArrow toks (i + 1))) i hits
+
+-- Whether token `i + 1` begins `width` characters after token `i` does.
+isGlued : Array Int -> Int -> Int -> Bool
+isGlued offs i width =
+  arrayGetUnsafe (i + 1) offs == arrayGetUnsafe i offs + width
+
+-- ── the diagnostics ────────────────────────────────────────────────────────
+
+-- The refusal of a token stream before it is parsed, or `None` where the grammar
+-- decides.  A raw string that ended early is reported over any form found, which may
+-- be the text after it.  `medaka fmt` asks this without a parse.
+export
+prescanDiagnostic : LexedText -> Option ParseDiagnostic
+prescanDiagnostic text = do
+  (at, kind) <- findMap (refusal text) (sortOn fst (scan text.toks text.offs))
+  let found = locateTokenDiagnostic text kind at
+  Some (optionOr found (rawStringEndedEarly text))
+
+-- What a hit is reported as, and at which token.
+refusal : LexedText -> (Form, Int) -> Option (Int, ParseDiagnosticKind)
+refusal text (form, i) = match form
+  Unlexed => unlexedRefusal text.toks i
+  BangEqual => Some (i, BadNeq)
+  LetMut => Some (i, GenericParse letMutRemovedMsg)
+  RecordHead => Some (i, GenericParse recordRemovedMsg)
+  BoundKeyword => map (word => (i, ReservedKeyword word)) (contextualKeyword t)
+  FunctionWord => Some (i, GenericParse (functionMsg text.toks i))
+  LetWithoutIn => Some (i, GenericParse inlineLetMissingInMsg)
+  CaseOf => Some (i, HsCase)
+  CaseArms if areArmsBelow text i => Some (i, GenericParse caseArmsMsg)
+  CaseArms => None
+  Backticks => Some (i, GenericParse backtickInfixMsg)
+  MatchWithArms => Some (i, MatchWith)
+  OtherWith => Some (i, withKind text.toks i)
+  SlashStar => Some (i, BlockComment)
+  StarStar => Some (i, NoPow)
+  HaskellOperator if t == TRCompose => Some (i, HsOperator ">>=" "andThen m f")
+  HaskellOperator => Some (i, HsOperator "!!" "xs[i]")
+  DoubleColon => Some (i, HsSignature)
+  BracedIf => Some (i, BraceBlock)
+  ColonHeader => map (word => (i, ForeignKeyword word)) (headerWord t)
+  ForInHeader => Some (i, ForeignKeyword "for")
+  where
+    t = peekTok text.toks i
+
+unlexedRefusal : Array Token -> Int -> Option (Int, ParseDiagnosticKind)
+unlexedRefusal toks i = match peekTok toks i
+  TLexError (UnexpectedCharacter ";") =>
+    Some (optionOr (i, Semicolon) (foreignHead toks i))
+  TLexError problem => Some (i, problem)
+  _ => None
+
+-- The grammar has productions that refuse `let mut` too.
+export
+letMutRemovedMsg : String
+letMutRemovedMsg =
+  "`let mut` has been removed; bindings are immutable, so use a `Ref` cell: `let x = Ref 0`, then `x := v` and `!x`"
+
+recordRemovedMsg : String
+recordRemovedMsg =
+  "`record` is not a keyword; declare a record as `data X = { field : T }`"
+
+-- `function f(a, b)` is a definition in JavaScript's form, and any other use of the
+-- word the removed match on an argument without a name.
+functionMsg : Array Token -> Int -> String
+functionMsg toks i = match (peekTok toks (i + 1), peekTok toks (i + 2))
+  (TIdent _, TLParen) => "Medaka has no `function`; write `f x = ...`"
+  _ =>
+    "`function` is not a keyword; write `x => match x` with the arms indented below it"
+
+inlineLetMissingInMsg : String
+inlineLetMissingInMsg =
+  "inline `let` requires `in`, as in `else let x = e in body`; for a multi-line body put `else` on its own line and indent the block"
+
+caseArmsMsg : String
+caseArmsMsg =
+  "Medaka has no `case`; write `match e` with indented `pattern => body` arms"
+
+backtickInfixMsg : String
+backtickInfixMsg = "Medaka has no infix backticks; write `f x y`"
+
+letRecWithRemovedMsg : String
+letRecWithRemovedMsg =
+  "`let rec ... with` has been removed; define each binding as its own `let rec`"
+
+recordCopyMsg : String
+recordCopyMsg =
+  "a copy of the record `r` with a field changed is written `{ r | field = value }`, with `|`"
+
+-- A `with` inside braces is another language's record update; one outside them is a
+-- removed `let rec` group.
+withKind : Array Token -> Int -> ParseDiagnosticKind
+withKind toks i
+  | inBraces (i - 1) 0 = ForeignForm recordCopyMsg (Some ("with", "|"))
+  | otherwise = GenericParse letRecWithRemovedMsg
+  where
+    inBraces j depth
+      | j < 0 || isLayoutTok (peekTok toks j) = False
+      | isBracketCloseTok (peekTok toks j) = inBraces (j - 1) (depth + 1)
+      | isLBraceTok (peekTok toks j) && depth == 0 = True
+      | isBracketOpenTok (peekTok toks j) = inBraces (j - 1) (depth - 1)
+      | otherwise = inBraces (j - 1) depth
+
+-- ── `record` ───────────────────────────────────────────────────────────────
+
+-- The index of `record` in a declaration that begins at `i`, after any `export` or
+-- `public`, and declares a record as another language does.
+--
+-- `record` is an ordinary name, so the shape is what counts: `record Upper`, then
+--   (a) an `=` outside brackets with a `{` after it, on that line or the next, and
+--       no `|` directly in those braces; or
+--   (b) the end of the logical line with no `=` outside brackets, after a `:` or
+--       such a `{`.  A field on each line below `record Person` is this one: those
+--       lines continue the application `record Person`.
+--
+-- No valid program has either.  (a) An expression that begins with `{` is a record
+-- update, which has a `|`; a record literal begins with its constructor.  (b) Every
+-- declaration without a keyword of its own has an `=` outside brackets, but for a
+-- signature, whose name is lowercase and is followed by `:`.  The `:` or `{` asked
+-- for in (b) only keeps this message off other mistakes.
+recordHead : Array Token -> Int -> Option Int
+recordHead toks i
+  | isExportTok (peekTok toks i) || isPublicTok (peekTok toks i) =
+    recordHead toks (i + 1)
+  | peekTok toks i == TIdent "record"
+    && isTUpperTok (peekTok toks (i + 1))
+    && lineIsRecordBody toks (i + 2) 0 False = Some i
+  | otherwise = None
+
+-- Walks the logical line from `i`.  (a) is decided at the first `=` outside
+-- brackets, (b) at the line's end, where `sawField` is its evidence.
+lineIsRecordBody : Array Token -> Int -> Int -> Bool -> Bool
+lineIsRecordBody toks i depth sawField
+  | i >= arrayLength toks = sawField
+  | depth == 0 && isLineEndTok (peekTok toks i) = sawField
+  | depth == 0 && isEqualTok (peekTok toks i) = match braceAfterEq toks i
+    Some brace => not (braceHasBar toks (brace + 1))
+    None => False
+  | depth == 0 && isColonTok (peekTok toks i) =
+    lineIsRecordBody toks (i + 1) depth True
+  | depth == 0 && isLBraceTok (peekTok toks i) =
+    lineIsRecordBody toks (i + 1) 1 (not (braceHasBar toks (i + 1)))
+  | isBracketOpenTok (peekTok toks i) =
+    lineIsRecordBody toks (i + 1) (depth + 1) sawField
+  | isBracketCloseTok (peekTok toks i) =
+    lineIsRecordBody toks (i + 1) (depth - 1) sawField
+  | otherwise = lineIsRecordBody toks (i + 1) depth sawField
+
+-- The `{` after the `=` at `i`, next to it or on the line below.
+braceAfterEq : Array Token -> Int -> Option Int
+braceAfterEq toks i
+  | isLBraceTok (peekTok toks (i + 1)) = Some (i + 1)
+  | isLineEndTok (peekTok toks (i + 1)) && isLBraceTok (peekTok toks (i + 2)) =
+    Some (i + 2)
+  | otherwise = None
+
+-- Whether a `|` stands directly in the braces whose `{` is before `from`.  Braces
+-- that never close count as having one: nothing is known of them.
+braceHasBar : Array Token -> Int -> Bool
+braceHasBar toks from = go from 0
+  where
+    go i depth
+      | i >= arrayLength toks || isEofTok (peekTok toks i) = True
+      | isPipeTok (peekTok toks i) && depth == 0 = True
+      | isRBraceTok (peekTok toks i) && depth == 0 = False
+      | isBracketOpenTok (peekTok toks i) = go (i + 1) (depth + 1)
+      | isBracketCloseTok (peekTok toks i) = go (i + 1) (depth - 1)
+      | otherwise = go (i + 1) depth
+
+-- ── keywords bound as names ────────────────────────────────────────────────
+
+-- The reserved words the lexer lets through (`reservedIdentKeyword` leaves them
+-- out).  A declaration that begins with one and has `=` or `:` next binds it as a
+-- name.  In a valid program each is followed by an expression, a pattern or a name,
+-- and none but `let` begins a declaration.
+contextualKeyword : Token -> Option String
+contextualKeyword TLet = Some "let"
+contextualKeyword TRec = Some "rec"
+contextualKeyword TIf = Some "if"
+contextualKeyword TThen = Some "then"
+contextualKeyword TElse = Some "else"
+contextualKeyword _ = None
+
+bindsKeyword : Array Token -> Int -> Bool
+bindsKeyword toks i =
+  isSome (contextualKeyword (peekTok toks i))
+    && isBinderTok (peekTok toks (i + 1))
+
+isBinderTok : Token -> Bool
+isBinderTok TEqual = True
+isBinderTok TColon = True
+isBinderTok _ = False
+
+-- ── `let` in a branch ──────────────────────────────────────────────────────
+
+-- Whether the `let` before `from` has its `in` before the block around it ends.
+letHasIn : Array Token -> Int -> Bool
+letHasIn toks from = go from 0
+  where
+    go i depth = match peekTok toks i
+      TIn if depth == 0 => True
+      TIndent => go (i + 1) (depth + 1)
+      TDedent => depth > 0 && go (i + 1) (depth - 1)
+      TEof => False
+      _ => go (i + 1) depth
+
+-- ── `case` ─────────────────────────────────────────────────────────────────
+
+-- Whether an `of` follows the name `case` before the block around it ends.  Only an
+-- `impl` has an `of` in a valid program, so one after an `impl` is not this one's.
+caseHasOf : Array Token -> Int -> Bool
+caseHasOf toks from = go from 0
+  where
+    go i depth
+      | isOfTok (peekTok toks i) = True
+      | isImplTok (peekTok toks i) || isEofTok (peekTok toks i) = False
+      | isIndentTok (peekTok toks i) = go (i + 1) (depth + 1)
+      | isDedentTok (peekTok toks i) = depth > 0 && go (i + 1) (depth - 1)
+      | otherwise = go (i + 1) depth
+
+-- `case e` with `pattern => body` arms on the lines under it, as Scala spells a
+-- match.  The arms' lines continue the `case` line, so the whole reads as a lambda
+-- whose first parameter is named `case`.  The evidence is the first `=>` outside
+-- brackets on the logical line, with a scrutinee and a pattern at the least before
+-- it; the result is that arrow.  `areArmsBelow` holds it to an arrow on a later line
+-- than `case`, which no parameter list of a lambda is written across.
+caseArmArrow : Array Token -> Int -> Option Int
+caseArmArrow toks from = go from 0
+  where
+    go i depth
+      | i >= arrayLength toks = None
+      | depth == 0 && peekTok toks i == TFatArrow =
+        if i - from >= 2 then Some i else None
+      | depth == 0 && endsCaseLine (peekTok toks i) = None
+      | isBracketOpenTok (peekTok toks i) = go (i + 1) (depth + 1)
+      | isBracketCloseTok (peekTok toks i) =
+        if depth == 0 then None else go (i + 1) (depth - 1)
+      | otherwise = go (i + 1) depth
+
+-- A token that ends the logical line a `case` is on, or makes it a binding.
+endsCaseLine : Token -> Bool
+endsCaseLine t = isLineEndTok t || isEqualTok t
+
+areArmsBelow : LexedText -> Int -> Bool
+areArmsBelow text at = match caseArmArrow text.toks (at + 1)
+  Some arrow => lineOf at /= lineOf arrow
+  None => False
+  where
+    index = text.index ()
+    lineOf i =
+      map fst (offsetToSourcePosition index (arrayGetUnsafe i text.offs))
+
+-- ── operators ──────────────────────────────────────────────────────────────
+
+-- `!!`, Haskell's list index, at `i`.  A `!` in argument position takes one atom
+-- (`derefArg` in the parser), so `xs !! i` is not `xs` applied to a deref; a `!!` that
+-- begins an operand, as in `a + !!r`, is a deref of a deref and no hit.
+isIndexOperator : Array Token -> Array Int -> Int -> Bool
+isIndexOperator toks offs i =
+  i > 0
+    && endsAtomTok (peekTok toks (i - 1))
+    && peekTok toks (i + 1) == TBang
+    && isGlued offs i 1
+
+-- `>>=`, Haskell's bind, at `i`: `>>` wants an operand where `=` is.
+isBindOperator : Array Token -> Array Int -> Int -> Bool
+isBindOperator toks offs i =
+  isEqualTok (peekTok toks (i + 1)) && isGlued offs i 2
+
+-- A token an atom can end with, so that what follows is in argument position.
+endsAtomTok : Token -> Bool
+endsAtomTok (TIdent _) = True
+endsAtomTok (TUpper _) = True
+endsAtomTok (TInt _ _) = True
+endsAtomTok (TWideInt _ _ _) = True
+endsAtomTok (TFloat _) = True
+endsAtomTok (TString _) = True
+endsAtomTok (TChar _) = True
+endsAtomTok (TByte _) = True
+endsAtomTok (TBool _) = True
+endsAtomTok (TInterpEnd _) = True
+endsAtomTok TRParen = True
+endsAtomTok TRBracket = True
+endsAtomTok TRBrace = True
+endsAtomTok _ = False
+
+-- ── headers of other languages ─────────────────────────────────────────────
+
+-- The `{` of `if cond { ... }`, for the `if` before `from`.  A `then` outside
+-- brackets exempts a record in the condition, and an `=` before the brace makes it
+-- an equation's body.  A `=>` may end a match guard or a lambda, so past one nothing
+-- says that this `if` needs a `then`.
+braceBlock : Array Token -> Int -> Option Int
+braceBlock toks from = go from 0 None
+  where
+    go i depth brace
+      | depth == 0 = match peekTok toks i
+        TThen => None
+        TFatArrow => None
+        TElse => brace
+        TEqual if isNone brace => None
+        TNewline => brace
+        TEof => brace
+        TLBrace => go (i + 1) 1 (if isNone brace then Some i else brace)
+        t => go (i + 1) (depth + bracketStep t) brace
+      | i >= arrayLength toks = None
+      | otherwise = go (i + 1) (depth + bracketStep (peekTok toks i)) brace
+
+-- What a token adds to the count of open brackets.
+bracketStep : Token -> Int
+bracketStep t
+  | isBracketOpenTok t = 1
+  | isBracketCloseTok t = 0 - 1
+  | otherwise = 0
+
+-- The words that begin a loop, a definition or a handler in C or Python, all of them
+-- ordinary names here.
+headerWord : Token -> Option String
+headerWord (TIdent word)
+  | elem word headerWords = Some word
+headerWord _ = None
+
+headerWords : List String
+headerWords =
+  ["for", "while", "def", "elif", "class", "try", "except", "finally"]
+
+-- Whether the line from `from` ends in a `:` and has no `=`, both outside brackets.
+-- A binding of a name such as `for` has an `=`, and a signature has its type after
+-- the `:`.
+isColonHeader : Array Token -> Int -> Bool
+isColonHeader toks from = go from 0 False
+  where
+    go i depth afterColon
+      | i >= arrayLength toks = afterColon
+      | depth == 0 && isLineEndTok (peekTok toks i) = afterColon
+      | depth == 0 && isEqualTok (peekTok toks i) = False
+      | depth == 0 && isColonTok (peekTok toks i) = go (i + 1) depth True
+      | otherwise = go (i + 1) (depth + bracketStep (peekTok toks i)) False
+
+-- Whether pattern tokens and then `in` follow the `for` before `from`.  `for` is an
+-- ordinary name, and no valid line has an `in` with neither `let` nor `=` before it.
+isForInHeader : Array Token -> Int -> Bool
+isForInHeader toks from = go from
+  where
+    go i
+      | isInTok (peekTok toks i) = i > from
+      | isForPatTok (peekTok toks i) = go (i + 1)
+      | otherwise = False
+
+isForPatTok : Token -> Bool
+isForPatTok (TIdent _) = True
+isForPatTok TUnderscore = True
+isForPatTok TComma = True
+isForPatTok TLParen = True
+isForPatTok TRParen = True
+isForPatTok _ = False

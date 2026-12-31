@@ -1,5 +1,5 @@
 # META
-source_lines=589
+source_lines=579
 stages=DESUGAR,MARK
 # SOURCE
 {- | Child processes under the async scheduler: reads, writes, waits and
@@ -289,21 +289,19 @@ drainUntil : Process p ->
   Async <Clock, Exec p | e> (Result ProcessError DrainResult)
 drainUntil p stream limit deadline token = go 0 []
   where
-    go kept chunks = deferThen (readUntil
-      p
-      stream
-      (drainChunk limit kept)
-      deadline
-      token) (got => match got
-      Err err => deferPure (Err err)
-      Ok (Read bytes) => match limit
-        Some most if kept + B.length bytes > most =>
-          deferPure
-            (Ok (DrainLimited (B.take (max 0 most) (joined (bytes :: chunks)))))
-        _ => go (kept + B.length bytes) (bytes :: chunks)
-      Ok EndOfStream => deferPure (Ok (Drained (joined chunks)))
-      Ok ReadTimedOut => deferPure (Ok (DrainTimedOut (joined chunks)))
-      Ok ReadCancelled => deferPure (Ok (DrainCancelled (joined chunks))))
+    go kept chunks = deferThen
+      (readUntil p stream (drainChunk limit kept) deadline token)
+      (got => match got
+        Err err => deferPure (Err err)
+        Ok (Read bytes) => match limit
+          Some most if kept + B.length bytes > most =>
+            deferPure
+              (Ok
+                (DrainLimited (B.take (max 0 most) (joined (bytes :: chunks)))))
+          _ => go (kept + B.length bytes) (bytes :: chunks)
+        Ok EndOfStream => deferPure (Ok (Drained (joined chunks)))
+        Ok ReadTimedOut => deferPure (Ok (DrainTimedOut (joined chunks)))
+        Ok ReadCancelled => deferPure (Ok (DrainCancelled (joined chunks))))
 
 -- The chunks of a drain, held newest first, as one byte string.
 joined : List Bytes -> Bytes
@@ -347,11 +345,9 @@ waitBounded p deadline limits token =
           deferPure (Ok WaitTimedOut)
         else match pollExit p
           Ok (Some status) => deferPure (Ok (ChildExited status))
-          Ok None | Err ProcessBusy => deferThen (park
-            deadline
-            token
-            (exitWaits p ++ map Deadline.wait limits)) (_ =>
-            waitBounded p deadline limits token)
+          Ok None | Err ProcessBusy => deferThen
+            (park deadline token (exitWaits p ++ map Deadline.wait limits))
+            (_ => waitBounded p deadline limits token)
           Err err => deferPure (Err err)))
     identity
 
@@ -414,12 +410,9 @@ startUntil program opts deadline token = deferMap (mapErr (startErrorWith (launc
           Some False => deferPure (Ok (StartTimedOut LaunchStopped))
           None => match submit program opts
             Ok ticket => startPoll ticket deadline token
-            Err ProcessBusy | Err SubmissionQueueFull => deferThen (parkFor
-              (launchNap looks)
-              deadline
-              token
-              []) (_ =>
-              go (looks + 1))
+            Err ProcessBusy | Err SubmissionQueueFull => deferThen
+              (parkFor (launchNap looks) deadline token [])
+              (_ => go (looks + 1))
             Err err => deferPure (Err (StartRejected err))))
         identity
 
@@ -444,9 +437,9 @@ abandonLaunch : Int -> LaunchTicket p -> Async <Clock, Exec p | e> Unit
 abandonLaunch looks ticket =
   deferThen
     (liftIO (_ => match abortStart ticket
-      Ok LaunchPending | Err ProcessBusy => deferThen (sleep
-        (launchNap looks)) (_ =>
-        abandonLaunch (looks + 1) ticket)
+      Ok LaunchPending | Err ProcessBusy => deferThen
+        (sleep (launchNap looks))
+        (_ => abandonLaunch (looks + 1) ticket)
       _ => deferPure ()))
     identity
 
@@ -467,12 +460,9 @@ startPollFrom looks ticket deadline token =
       Some False => deferPure (Ok (StartTimedOut (stopLaunch ticket)))
       None => match checkStart ticket
         Ok (LaunchStarted p) => deferPure (Ok (Started p))
-        Ok LaunchPending | Err ProcessBusy => deferThen (parkFor
-          (launchNap looks)
-          deadline
-          token
-          []) (_ =>
-          startPollFrom (looks + 1) ticket deadline token)
+        Ok LaunchPending | Err ProcessBusy => deferThen
+          (parkFor (launchNap looks) deadline token [])
+          (_ => startPollFrom (looks + 1) ticket deadline token)
         Ok (LaunchFailed err) => deferPure (Err (StartRejected err))
         Ok LaunchAborted => deferPure (Err (StartRejected LaunchCancelled))
         Err err => deferPure (Err (StartCleanupPending err ticket))))
@@ -563,15 +553,14 @@ killSettle = millis 1000
 
 settleExit : Process p ->
   Async <Clock, Exec p | e> (Result ProcessError (Option ExitStatus))
-settleExit p = deferThen (Deadline.after
-  killSettle) (settle => deferThen (waitBounded
-  p
-  settle
-  []
-  CancelToken.never) (waited => match waited
-  Ok (ChildExited status) => deferPure (Ok (Some status))
-  Ok _ => deferPure (Ok None)
-  Err err => deferPure (Err err)))
+settleExit p = deferThen
+  (Deadline.after killSettle)
+  (settle => deferThen
+    (waitBounded p settle [] CancelToken.never)
+    (waited => match waited
+      Ok (ChildExited status) => deferPure (Ok (Some status))
+      Ok _ => deferPure (Ok None)
+      Err err => deferPure (Err err)))
 
 stopStage : Process p ->
   ProcessSignal ->
@@ -580,17 +569,18 @@ stopStage : Process p ->
   (ExitStatus -> StopResult) ->
   Async <Clock, Exec p | e> (Result ProcessError StopResult) ->
   Async <Clock, Exec p | e> (Result ProcessError StopResult)
-stopStage p sig mkDeadline limits done unfinished = deferThen (liftIO (_ =>
-  signal p sig)) (sent => match sent
-  Err err => deferPure (Err err)
-  Ok _ => deferThen mkDeadline (waitOn => deferThen (waitBounded
-    p
-    waitOn
-    limits
-    CancelToken.never) (waited => match waited
-    Ok (ChildExited status) => deferPure (Ok (done status))
-    Ok _ => unfinished
-    Err err => deferPure (Err err))))
+stopStage p sig mkDeadline limits done unfinished = deferThen
+  (liftIO (_ => signal p sig))
+  (sent => match sent
+    Err err => deferPure (Err err)
+    Ok _ => deferThen
+      mkDeadline
+      (waitOn => deferThen
+        (waitBounded p waitOn limits CancelToken.never)
+        (waited => match waited
+          Ok (ChildExited status) => deferPure (Ok (done status))
+          Ok _ => unfinished
+          Err err => deferPure (Err err))))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "attempt" false) (mem "awaitAny" false) (mem "checkpoint" false) (mem "waitRead" false) (mem "waitWrite" false) (mem "onCancel" false) (mem "shield" false) (mem "sleep" false))))

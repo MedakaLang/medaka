@@ -1,5 +1,5 @@
 # META
-source_lines=262
+source_lines=259
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -71,12 +71,10 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- seen: such a loop does run out of stack when a function on it is chosen.
 
 -- The prefix of the name a chosen function's body takes.
-export
 regionBodyPrefix : String
 regionBodyPrefix = "$region$"
 
 -- The origin family of such a body; its parts are the body and its wrapper.
-export
 regionBodyFamily : String
 regionBodyFamily = "region-site-body"
 
@@ -98,7 +96,6 @@ everyFunction = "*"
 -- a function has that function's name, since it does its work; a local
 -- function lifted out of one has the name of the function it was written in
 -- before its own symbol.
-export
 siteName : OrdMap SymbolOrigin -> String -> String
 siteName origins symbol = go 8 symbol
   where
@@ -275,15 +272,15 @@ ownReads name body (CClause pats e) =
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
-(DTypeSig true "regionBodyPrefix" (TyCon "String"))
+(DTypeSig false "regionBodyPrefix" (TyCon "String"))
 (DFunDef false "regionBodyPrefix" () (ELit (LString "$region$")))
-(DTypeSig true "regionBodyFamily" (TyCon "String"))
+(DTypeSig false "regionBodyFamily" (TyCon "String"))
 (DFunDef false "regionBodyFamily" () (ELit (LString "region-site-body")))
 (DTypeSig true "regionFunctionsEnv" (TyCon "String"))
 (DFunDef false "regionFunctionsEnv" () (ELit (LString "MEDAKA_REGION_FUNCTIONS")))
 (DTypeSig true "everyFunction" (TyCon "String"))
 (DFunDef false "everyFunction" () (ELit (LString "*")))
-(DTypeSig true "siteName" (TyFun (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")) (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig false "siteName" (TyFun (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "siteName" ((PVar "origins") (PVar "symbol")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "s")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "s")) (EVar "origins")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") (PVar "name"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (arm (PCon "Some" (PCon "SingleOrigin" (PVar "name"))) () (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" (PVar "family") (PCons PWild (PCons (PVar "from") PWild)))) ((GBool (EBinOp "&&" (EBinOp ">" (EVar "fuel") (ELit (LInt 0))) (EBinOp "/=" (EVar "from") (ELit (LString "")))))) (EIf (EBinOp "==" (EVar "family") (ELit (LString "lifted-local"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "from")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ""))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "from")))) (arm PWild () (EVar "s")))))) (EApp (EApp (EVar "go") (ELit (LInt 8))) (EVar "symbol"))))
 (DTypeSig true "namedRegionSites" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "namedRegionSites" ((PVar "chosen") (PVar "prog")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "everyFunction")) (EVar "name"))))) (EVar "chosen")) (arm (PList) () (EVar "prog")) (arm (PVar "names") () (EApp (EApp (EApp (EVar "regionSites") (EVar "False")) (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty"))) (EVar "prog")))))
@@ -313,15 +310,15 @@ ownReads name body (CClause pats e) =
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
-(DTypeSig true "regionBodyPrefix" (TyCon "String"))
+(DTypeSig false "regionBodyPrefix" (TyCon "String"))
 (DFunDef false "regionBodyPrefix" () (ELit (LString "$region$")))
-(DTypeSig true "regionBodyFamily" (TyCon "String"))
+(DTypeSig false "regionBodyFamily" (TyCon "String"))
 (DFunDef false "regionBodyFamily" () (ELit (LString "region-site-body")))
 (DTypeSig true "regionFunctionsEnv" (TyCon "String"))
 (DFunDef false "regionFunctionsEnv" () (ELit (LString "MEDAKA_REGION_FUNCTIONS")))
 (DTypeSig true "everyFunction" (TyCon "String"))
 (DFunDef false "everyFunction" () (ELit (LString "*")))
-(DTypeSig true "siteName" (TyFun (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")) (TyFun (TyCon "String") (TyCon "String"))))
+(DTypeSig false "siteName" (TyFun (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "siteName" ((PVar "origins") (PVar "symbol")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "s")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "s")) (EVar "origins")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") (PVar "name"))) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (arm (PCon "Some" (PCon "SingleOrigin" (PVar "name"))) () (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" (PVar "family") (PCons PWild (PCons (PVar "from") PWild)))) ((GBool (EBinOp "&&" (EBinOp ">" (EVar "fuel") (ELit (LInt 0))) (EBinOp "/=" (EVar "from") (ELit (LString "")))))) (EIf (EBinOp "==" (EVar "family") (ELit (LString "lifted-local"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "from")))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "s"))) (ELit (LString ""))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "from")))) (arm PWild () (EVar "s")))))) (EApp (EApp (EVar "go") (ELit (LInt 8))) (EVar "symbol"))))
 (DTypeSig true "namedRegionSites" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "namedRegionSites" ((PVar "chosen") (PVar "prog")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "everyFunction")) (EVar "name"))))) (EVar "chosen")) (arm (PList) () (EVar "prog")) (arm (PVar "names") () (EApp (EApp (EApp (EVar "regionSites") (EVar "False")) (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "omEmpty"))) (EVar "prog")))))

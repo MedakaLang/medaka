@@ -1,5 +1,5 @@
 # META
-source_lines=572
+source_lines=573
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/async/scope.mdk` and for `async.race`, which is built on
@@ -399,16 +399,17 @@ held : Int -> Int -> List String
 held cut pause =
   let log = Ref []
   run
-    (deferThen (cutAfter
-      cut
-      (scope (owner => defer
-        Scope.spawn owner (holder log 3 (forever ()))
-        Scope.spawn owner (holder log 0 (yields pause))
-        idle 3
-        Scope.spawn owner (holder log 1 (yields (pause + 1)))
-        yields pause
-        Scope.spawn owner (holder log 2 (yields (pause + 2)))))) (_ =>
-      note log "answered"))
+    (deferThen
+      (cutAfter
+        cut
+        (scope (owner => defer
+          Scope.spawn owner (holder log 3 (forever ()))
+          Scope.spawn owner (holder log 0 (yields pause))
+          idle 3
+          Scope.spawn owner (holder log 1 (yields (pause + 1)))
+          yields pause
+          Scope.spawn owner (holder log 2 (yields (pause + 2))))))
+      (_ => note log "answered"))
   reverse !log
 
 -- Whether everything taken in `log` was given back, once, before the answer.

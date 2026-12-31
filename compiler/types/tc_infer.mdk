@@ -1,9 +1,7 @@
--- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
--- match and arms, blocks, the shadow-application arms, the record arms, and the operator arms with
--- their typing rules (`inferBinop`, `inferUnop`)), signature pre-unification, exhaustiveness and
--- wide-literal checks at their sites, with their module-end steps beside them
--- (`checkDeferredMatches`, `checkFixedWidthLiterals`); the record arms' helpers are
--- `tc_infer_records`.
+-- The inference of an expression's type: variables, application, lambda, `let`, `match`,
+-- blocks, `do` binds, records and operators, each of which infers its parts through `infer`.
+-- What the recursion calls and does not call back is in the modules below it (`tc_application`,
+-- `tc_operators`, `tc_match_checks`, `tc_local_binding` and the others the layer table names).
 --
 -- Spec: DICT section 4 (the elaboration judgment); HM-CORE section 3-section 5 (owed, #2555);
 -- SHADOW section 1 (S2, S4-S7), section 1.1; S2-DECL (d); EFFECTS section 3.
@@ -13,383 +11,157 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
-import types.tc_scheme.{
-  instantiateValueTracked, predicateSlotCSlots, predicateSlotArgs
+import types.tc_operators.{binopOf, unopSpanLoc, inferUnop}
+import types.tc_effects.{
+  finishValueEffectsKeeping, beginEffectSummaryScope, collectProducedSummary,
+  freshEffectSummary, localBindingSummary, recordEffectBody,
+  registerLocalGroupAbs, DeclaredBy(..), DeclaredContract(..)
 }
-import types.tc_decls_alias.{signatureSpine}
-import types.registry.{HeadKey(..), headKeyOfCon, spLookup}
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  refBindingId, BuiltinClass(..), CDeclared(..), CDeclaredPrefix(..),
-  ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DoCtx(..),
-  ArgumentRead(..), DynCtx(..), EnvBinding(..), GoalKind(..), HeldFieldRead(..),
-  JoinContext(..), NumBoundaryDisposition(..), SiteKind(..), TcEnv(..),
-  UObligation(..), ValueScheme(..), dynFor, GraphCtx, ModuleCtx, RecordInfo,
-  RecordSubst, ScopedMember, SigVars, PredicateSlot, CheckedArms(..)
+import types.tc_term_env.{
+  extendLocalLet, extendLocalVar, extendLocalVars, lookupHeadRecord, lookupVar,
+  seedAlphaLets
 }
-import types.tc_mono.{
-  oncePerVars,
-  containerParamScalarArg,
-  monoUnboundIds,
-  containsI,
-  domainIsTupleOfArity,
-  expectedParamTypes,
-  funArity,
-  headMonoNode,
-  headTyconMono,
-  headTyconNameMono,
-  joinCellOf,
-  monoHasQualifier,
-  spineHeadsClash,
-  tyvarId,
-  litType,
-  matchCol0Type,
-  monoHasArrowInSlot,
-  monoIsBool,
-  monoScheme,
-  peelArrows,
-  peelQual,
-  resultAfterArrows,
-  atSlots,
-  slotFor,
-  schemeIds,
-  schemeMono,
-  tconBuiltin,
-  tupleMono,
-  tyVarNames,
-}
+import types.tc_solve.{determineKeeping, isLocalAbsName}
 import types.tc_diag_text.{
-  annotationRowMsg,
-  appSpineName,
-  bangOnBoolHelp,
-  bangOnBoolMsg,
-  binderNonExhaustiveMsg,
-  bindOutsideDoMsg,
-  calleeSpelling,
-  containerArgHint,
-  containerArgMsg,
-  discardedValueFix,
-  discardedValueMsg,
-  doBindArgHint,
-  doBindArgMsg,
-  thenableArgHint,
-  thenableArgMsg,
-  i64RangeText,
-  locKey,
-  nonExhaustiveMatchWarning,
-  lambdaCallMeantHelp,
-  lambdaWhereValueMsg,
-  notAFunctionHint,
-  wordOperatorHint,
-  notAFunctionMsg,
-  notAFunctionMsgFor,
-  overAppliedMsg,
-  renderCallArgs,
-  tyOfMsg,
-  u64RangeText,
-  unknownFieldMsg,
-  unreachableAltWarning,
-  unreachableArmWarning,
-  wideAnnotateHelp,
-  writtenDiag,
+  bindOutsideDoMsg, lambdaWhereValueMsg, unknownFieldMsg
+}
+import types.tc_infer_names.{
+  inferGrantedAt, recordOccurrenceFileBound, inferVar, inferRef
+}
+import types.tc_signatures.{
+  openAnnotationScope, checkAnnotatedGoals, writtenPredicates, standsAtLevel,
+  checkAnnotationRow
+}
+import types.tc_unify.{bindFrom, refStored, unifyIn}
+import types.tc_goals.{GoalKind(..), SiteKind(..), UObligation(..)}
+import types.tc_types.{
+  DoCtx(..), DynCtx(..), TcEnv(..), ModuleCtx, ArgumentRead(..)
+}
+import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt, ppTypeHere}
+import types.tc_infer_records.{
+  assignedFieldNames, checkMissingFields, checkRepeatedFields,
+  fieldAssignNamePair, fieldReadWaits, fieldSelectionWellTyped, firstFieldName,
+  inferFieldOfRecord, instantiateRecordPacking, instantiateRecordUpdate,
+  recordFieldMap, recordFieldNames, receiverDeclaresField,
+  recordUpdateWellTyped, resolveFieldRecord, stampedRecordHead,
+  substRecordField, unknownRecordFresh, valueReadWaits, variantUpdateBase
+}
+import types.tc_slots.{CDeclared(..), CDeclaredPrefix(..)}
+import types.tc_discard.{checkStmtNotDiscarded}
+import types.tc_grants.{recordClauseFileBound, recordValueFileBound}
+import types.tc_shadow.{methodCellOf}
+import types.tc_recording.{performEffect, recordFileValueFlow, closeScope}
+import types.tc_unify_into.{OperandOrder(..), unifyIntoOrd, unifySourceDomains}
+import types.tc_decl_envs.{RecordInfo, RecordSubst, BuiltinClass(..)}
+import types.tc_groups.{
+  GoalMarks(..), goalMarks, checkAnnotTooGeneral, checkLetGroupCycles,
+  checkRecBindNonFunction, checkRecursiveValue, exprLoc, generalizeGroup,
+  isNonexpansive, letBindGeneralizes, letGroupComponents, localIsValue,
+  refuseOpenedContext, inferredContext
+}
+import types.tc_slot_variance.{monoHasNonCovariantSlot}
+import types.tc_boundary_goals.{
+  NumBoundaryDisposition(..), DeclaringBinder(..), WrittenContext(..)
 }
 import types.tc_state.{
-  callUOblsWindow,
-  currentScopeStore,
-  dynAtIfSome,
-  envAt,
-  envAtIfSome,
-  mctxAt,
-  wLive,
-  wMark,
-  wWindow,
+  callUOblsWindow, dynAtIfSome, envAt, envAtIfSome, wLive, wMark, wWindow
 }
-import types.tc_env.{
-  extendLocalLet, extendLocalVar, extendLocalVars, funClausePair, lookupBinding,
-  lookupLocalFlag, lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
+import types.tc_goal_preds.{liveCallObls}
+import types.tc_mono.{
+  oncePerVars, monoUnboundIds, expectedParamTypes, headTyconNameMono,
+  joinCellOf, litType, monoHasArrowInSlot, monoScheme, peelArrows,
+  resultAfterArrows, atSlots, schemeMono, tconBuiltin, tupleMono, tyVarNames
 }
-import types.tc_diag.{
-  erredDuring, noteExprPart, noteTypeErrorDetected, pushTypeError,
-  pushTypeErrorHelpFixAt, ppTypeHere, recordTypeError, wholeExprOf
+import types.tc_application.{
+  doChainIsDeferred, plainParameters, callMeantHelp, inferCall,
+  isDoLoweredAndThenCalleeExpr, inferApp, noteDoStatement, inBodyOf
 }
-import types.tc_unify.{
-  openScope, applicationRowTyped, bindFrom, calleeArrow, captureScope,
-  enterLevel, exitLevel, freshVar, joinValueTypes, monoHasNonCovariantSlot,
-  noteNumlitCtx, openRow, operandSlot, optionOrFresh, performEffect,
-  poisonMismatchVars, unknownAtSlot, recordFileValueFlow, refStored,
-  settleFieldReads, settlePatLitsSince, settlePendingJoins, unify, unifyIn,
-  OperandOrder(..), unifyIntoOrd, unifySourceDomains, valueJoinOps,
-  wantSlotAuthority, closeScope, lowerToCurrent, monoUnboundVarLevels
-}
-import types.tc_decls.{
-  astTypeFreshTbl,
-  declaredVarMonos,
-  sigVarsIn,
-  instantiateSigTracked,
-  sigToSchemeTvs,
-  headAnnotTy,
-  SigScheme(..),
-  ConvertedTy(..),
-}
-import types.tc_solve.{
-  determineKeeping,
-  goalsMark,
-  equateGoalIndices,
-  improveAnnotatedGoals,
-  isLocalAbsName,
-  localSourceName,
-  pushLocalDictApp,
-  uOblArgs,
-}
-import types.tc_solve_check.{
-  localAbsSlots,
-  checkWrittenContext,
-  gateRefutesSigned,
-  declaredPredicateSlots,
-  liveCallObls,
-  numConstrainedIds,
-  withKnownSupers,
-}
-import types.tc_shadow.{methodCellOf, standaloneValueBinding}
-import types.tc_effects.{
-  DeclaredBy(..),
-  DeclaredContract(..),
-  declareContract,
-  instantiatedIndices,
-  finishValueEffectsKeeping,
-  beginEffectSummaryScope,
-  collectProducedSummary,
-  freshEffectSummary,
-  localBindingSummary,
-  notePerformSite,
-  recordEffectBody,
-  registerLocalAbsIf,
-  registerLocalGroupAbs,
-  argumentAuthority,
-}
-import types.tc_grants.{
-  appSpineArgCount,
-  grantOnlyBindingId,
-  recordCallFileBound,
-  recordCompositionFileBound,
-  rowMayBoundCall,
-  recordClauseFileBound,
-  recordGrantOcc,
-  recordInstanceFileBound,
-  recordValueFileBound,
-}
+import types.tc_bodies.{ConstraintReg(..)}
+import types.tc_joins.{joinValueTypes, settlePendingJoins, valueJoinOps}
 import types.tc_occurrence.{
-  bindingDeclaredAt,
-  inferDeclaredDictAt,
-  inferDictAtFound,
-  inferMethodAtCell,
-  inferNumLit,
-  inferWideLit,
-  noteDeclaration,
-  instantiateVarTrackedDeclared,
-  instantiateVarTrackedWithSubst,
-  isGrantOnlyEv,
-  markNumlitOpTaint,
-  maybeStandaloneValueMono,
-  methodOmittedVars,
-  recordBinopGoals,
-  recordIfaceObligation,
-  recordMethodObligationGuarded,
-  recordMethodObligationOwned,
-  recordNegatedLitRange,
-  recordUnopSite,
-  siteHeadCell,
-  siteRouteCell,
-  missedOccurrence,
-  unboundVarFresh,
+  inferMethodAtCell, inferNumLit, inferWideLit, OperatorSite(..),
+  recordNegatedLitRange, recordUnopSite, siteHeadCell, siteRouteCell
 }
-import types.tc_groups.{
-  GoalMarks(..),
-  checkAnnotTooGeneral,
-  checkLetGroupCycles,
-  checkRecBindNonFunction,
-  checkRecursiveValue,
-  constraintVarArgMonos,
-  constraintVarIfaceMonos,
-  exprLoc,
-  genLocalBinding,
-  generalizeGroup,
-  isNonexpansive,
-  letBindGeneralizes,
-  letGroupComponents,
-  localIsValue,
-  deferQuantified,
-  recordSchemeContext,
-  refuseOpenedContext,
-  residualsOf,
-  inferredContext,
-  sccProtectedSignatureIds,
-  sigConstraintArgTys,
-  sigConstraints,
+import types.tc_expr_shape.{
+  stmtSpanLoc, baseName, occurrenceName, buildsValue, calleeName, endsInLambda,
+  endsIn, appSpineExpr, plainAppHead, lamUnderLoc, sourceBindingArity,
+  isOmittedElse, valueSpanLoc
 }
 import types.tc_pat.{
-  bindParams,
-  bindPat,
-  closeExistentialScope,
-  extendPatVars,
-  inferPat,
-  inferPats,
-  meetingAt,
-  openExistentialScope,
-  patOpensExistentials,
-  recordLetBindType,
-  recordHoverBinder,
-  recordLocalBind,
-  settlePatLits,
-  takeOpenedExistentials,
-  takePatLits,
+  bindParams, bindPat, closeExistentialScope, extendPatVars, inferPat,
+  inferPats, meetingAt, openExistentialScope, patOpensExistentials,
+  recordLetBindType, recordHoverBinder, settlePatLits, takeOpenedExistentials,
+  takePatLits
 }
-import types.tc_infer_records.{
-  assignedFieldNames,
-  checkMissingFields,
-  checkRepeatedFields,
-  fieldAssignNamePair,
-  fieldReadWaits,
-  fieldSelectionWellTyped,
-  fieldTypeOf,
-  firstFieldName,
-  inferFieldOfRecord,
-  instantiateRecordPacking,
-  instantiateRecordUpdate,
-  recordFieldMap,
-  recordFieldNames,
-  receiverDeclaresField,
-  recordUpdateWellTyped,
-  resolveFieldRecord,
-  stampedRecordHead,
-  substRecordField,
-  unknownRecordFresh,
-  valueReadWaits,
-  variantUpdateBase,
+import types.tc_env.{funClausePair}
+import types.tc_held.{HeldFieldRead(..), JoinContext(..), CheckedArms(..)}
+import types.tc_match_checks.{
+  scheduleMatchChecks, checkBinderPats, checkBinderPat, matchWarningLoc
 }
+import types.tc_decls.{
+  astTypeFreshTbl, headAnnotTy, ConvertedTy(..), SigScheme(..)
+}
+import types.tc_bindings.{EnvBinding(..), ValueScheme(..)}
+import types.tc_local_binding.{
+  OpenLocal(..), openLocalBinding, generalizeLocal, forgetLocalAbs,
+  openLocalScope, closeLocalScope, registerLocalContext, declareQuantified,
+  groupSchemesOf
+}
+import types.tc_vars.{
+  enterLevel, freshVar, openRow, optionOrFresh, poisonMismatchVars,
+  lowerToCurrent
+}
+import types.tc_value_slots.{
+  builtAt, givesSlots, partInto, meetsBuilt, returningAtSlots, parameterSlot,
+  isArrow, funDomain, argumentInto, argumentIntoOrd, checkedInto, storedAt
+}
+import types.tc_deferred.{exitLevel, settleFieldReads, settlePatLitsSince}
+import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
-  isWildPat,
-  patHasOr,
-  patLoc,
-  stripLocP,
-  OpPlace(..),
-  stripLocE,
-  noDeclLoc,
-  Arm(..),
-  BinderId(..),
-  DoStmt(..),
-  EvId(..),
-  Expr(..),
-  FieldAssign(..),
-  Guard(..),
-  Ident(..),
-  LetBind(..),
-  Lit(..),
-  Loc(..),
-  NameRef(..),
-  Ns(..),
-  Pat(..),
-  Route(..),
-  TabKey(..),
-  Ty(..),
-  TyConOrigin(..),
-  intMinLiteralHelp,
-  intMinLiteralMsg,
-  isI64Head,
-  isPreludeSpelling,
-  preludeQualified,
-  isU64Head,
-  letBindName,
-  orElseLoc,
-  taggedFixedRange,
+  patLoc, stripLocP, OpPlace(..), stripLocE, Arm(..), BinderId(..), DoStmt(..),
+  EvId(..), Expr(..), FieldAssign(..), Guard(..), LetBind(..), Loc(..), Pat(..),
+  Ty(..), TyConOrigin(..), letBindName
 }
 import types.effect_rows.{
-  Atom(..), EffRow(..), collectRows, effrowLabels, joinRows, pureRow
+  Atom(..), EffRow(..), collectRows, effrowLabels, pureRow
 }
-import types.repr.{
-  AuthResidual(..),
-  Mono(..),
-  Scheme(..),
-  Tyvar(..),
-  VecObl,
-  normalize,
-  ppMono,
-  tupleHeadTagTc,
-}
-import types.effect_authority.{
-  authDomainTop,
-}
+import types.repr.{AuthResidual(..), Mono(..), normalize, tupleHeadTagTc}
 import types.effect_bindings.{
   BindingSummary(..), bodyArrows, bodyRowAt, newBindingSummary
 }
-import types.evidence_complete.{Inner(..)}
-import types.scopes.{ScopeOwner(..)}
 import support.ordmap.{
   omEmpty,
   omFromNames,
   omFromPairs,
-  omHasKey,
-  omInsert,
   omLookup,
-  omSize,
-  OrdMap,
 }
 import types.evidence.{ScopeId(..)}
-import types.publish.{TcDiag(..), Behind(..)}
 import map.{Map}
 import support.util.{
-  allList,
-  anyList,
-  orElseOpt,
   isEmptyL,
   isNonEmptyL,
-  joinWith,
   listLen,
-  reverseL,
-  splitOnChar,
   zipL,
   filterList,
 }
 import types.effect_infer.{captureEffects}
-import frontend.exhaust.{
-  HeadRows(..),
-  desugarPat,
-  Oracle,
-  escapesHeads,
-  headKey,
-  noHeadRows,
-  noteHeads,
-  oGetCtors,
-  oracleForPats,
-  patHasRange,
-  patUnreachable,
-  renderWitness,
-  respelledWitness,
-  unreachableAlts,
-  useful,
-  usefulWitness,
-}
-import frontend.desugar.{exprSpanLoc, joinLocs}
-import types.module_interface.{forgetLocalRows}
-import list.{findMap, last, partition, somes, zipWith}
+import frontend.desugar.{exprSpanLoc}
+import list.{zipWith}
 import types.effect_values.{joinProducedEnvelope}
-import types.scopes as Scopes
-import map as IdMap
 
 -- ── expression inference ──────────────────────────────────────────────────
-export
 infer : TcEnv -> Expr -> Mono
 infer _env (ELit l) = litType l
 -- PLAN.md #11: a source integer literal is `Num a` for a fresh `a`.  With the
 -- prelude loaded (Num registered + `fromInt` in scope), model the literal exactly
 -- as `fromInt n`.  inferMethodAt
--- "fromInt" records the Num impl obligation AND a pendingSite keyed on [dref] (the
+-- "fromInt" records the Num impl obligation AND a goal keyed on [dref] (the
 -- node's route cell), so resolveSites later stamps [dref]: RKey when the literal's
 -- type grounds to a concrete Num head, RDictFwd onto the enclosing `Num a` dict when
 -- it stays polymorphic (the soundness case, `1` in `inc x = x + 1` — exactly the
 -- route `fromInt 0` in `sum` gets).  Apply the `Int -> a` method type to an Int arg
 -- (mirror OCaml's `unify from_int_ty (TFun t_int … a)`) to recover the result var
--- [a], and stash (a, fref, n, dref) in numlitRefs so the post-HM setNumlitFloats can
+-- [a], and stash (a, fref, n, dref) in numlitRefs so the post-HM `setNumlitFloatsGo` can
 -- decide concrete-Float / concrete-Int / still-poly.  Recording the obligation here
 -- AND (when under `+`) in numArithOp is harmless: both unify the same var, both
 -- demand `Num`.  Without the prelude (bare-HM oracle, `builtinClassPresent BNum` False)
@@ -473,20 +245,6 @@ inDoChain env l e =
   }
   { env | teDyn = { env.teDyn | dcDo = Some doCtx } }
 
--- is this lowered do-chain a `defer` block?  Its head callee is the tagged
--- `deferThen` (see `callAndThen` in desugar.mdk), seen unmarked or, once the
--- mark pass has run, as the marked method occurrence.
-doChainIsDeferred : Expr -> Bool
-doChainIsDeferred (EApp f _) = doChainIsDeferred f
-doChainIsDeferred (ELoc _ e) = doChainIsDeferred e
-doChainIsDeferred (EDoOrigin _ (EVar x)) = isPreludeSpelling "deferThen" x
-doChainIsDeferred (EDoOrigin _ (ERef x _)) = isPreludeSpelling "deferThen" x
-doChainIsDeferred (EDoOrigin _ (EMethodAt x _ _)) =
-  isPreludeSpelling "deferThen" x
-doChainIsDeferred (EDoOrigin _ (EDictAt x _ _)) =
-  isPreludeSpelling "deferThen" x
-doChainIsDeferred _ = False
-
 inferArrayLit : TcEnv -> List Expr -> Mono
 inferArrayLit env es =
   let produced = inferProduced env es
@@ -500,108 +258,6 @@ inferIntRange env lo hi container =
   unifyIn env.teDyn (infer env lo) (tconBuiltin "Int")
   unifyIn env.teDyn (infer env hi) (tconBuiltin "Int")
   TApp container (tconBuiltin "Int")
-
--- Forget what a previous inference of the same binder left, before any member of
--- its group is inferred (a group member's body records its siblings' uses): an
--- earlier inference in this drive, or a check of the module id in an earlier one.
-forgetLocalAbs : GraphCtx -> String -> Unit
-forgetLocalAbs gctx name =
-  forgetLocalRows gctx.graphRun.localAbs gctx.graphRun.grants name
-
--- Enter a candidate local binder's own scope before its right-hand side is
--- inferred.
-openLocalScope : ModuleCtx -> String -> ScopeId
-openLocalScope mctx name =
-  let parent = captureScope mctx ()
-  let sid =
-    Scopes.freshScope
-      (currentScopeStore mctx.mcGraph ())
-      (Some parent)
-      mctx.mcCells.currentLevel.value
-      (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) parent).sfModuleId
-      (LocalBindingOwner name)
-  openScope mctx sid
-  sid
-
--- The candidate local's scope, opened when the binder is a candidate.
-openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
-openLocalScopeIf mctx name
-  | isLocalAbsName name =
-    forgetLocalAbs mctx.mcGraph name
-    Some (openLocalScope mctx name)
-  | otherwise = None
-
-closeLocalScope : ModuleCtx -> Option ScopeId -> Unit
-closeLocalScope mctx (Some _) = closeScope mctx ()
-closeLocalScope _mctx None = ()
-
--- An occurrence of a candidate local.  Once its binder has generalized with
--- predicates the occurrence instantiates them; before that (a recursive use) it is
--- recorded for `registerLocalAbs`.
-inferLocalDictAt : TcEnv -> String -> EvId -> Mono
-inferLocalDictAt env name ev =
-  match (omLookup
-    name
-    env.teDyn.dcModule.mcGraph.graphRun.localAbs.lasBinders.value)
-    Some (Some la) => match lookupVar env name
-      Some s =>
-        let inst = instantiateVarTrackedWithSubst env name 0 s
-        pushLocalDictApp
-          env.teDyn.dcModule
-          name
-          ev
-          la
-          inst.mtiSubstitution
-          (captureScope env.teDyn.dcModule ())
-          env.teDyn.dcModule.mcLoc
-          inst.mtiBody
-        inst.mtiBody
-      None => unboundVarFresh env.teDyn.dcModule name
-    Some None => inferVarId env name 0
-    None =>
-      recordLocalRecOcc env.teDyn.dcModule name ev
-      inferVarId env name 0
-
-recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
-recordLocalRecOcc mctx name ev =
-  let st = mctx.mcGraph.graphRun.localAbs
-  let occs =
-    (ev, captureScope mctx (), mctx.mcLoc)
-      :: optionOr [] (omLookup name st.lasRecOccs.value)
-  st.lasRecOccs := omInsert name occs st.lasRecOccs.value
-
-inferDictAt : TcEnv -> String -> EvId -> Mono
-inferDictAt env name ev
-  | isLocalAbsName name = inferLocalDictAt env name ev
-  | otherwise = inferGlobalDictAt env name ev
-
-inferGlobalDictAt : TcEnv -> String -> EvId -> Mono
-inferGlobalDictAt env name ev = match lookupVar env name
-  None => missedOccurrence env.teDyn.dcModule "unbound constrained fn" name
-  Some scheme =>
-    let inst = instantiateValueTracked env.teDyn.dcModule name scheme
-    let occurrence = (inst.mtiBody, inst.mtiSubstitution.misTypeSubst)
-    match bindingDeclaredAt env name inst
-      Some dc => inferDeclaredDictAt env.teDyn.dcModule name ev dc occurrence
-      None => inferDictAtFound env.teDyn.dcModule name ev inst
-
--- An `EDictAt` use: a dictionary application, a grant-only use, or both.  The
--- instantiation inference makes for it is recorded for its grants; a grant-only
--- use is inferred exactly as the stamped variable it stands for.
-inferGrantedAt : TcEnv -> String -> EvId -> Mono
-inferGrantedAt env name ev =
-  let st = env.teDyn.dcModule.mcGraph.graphRun.grants
-  st.gsLastInst := None
-  let t =
-    if isGrantOnlyEv env.teDyn.dcModule.mcGraph ev then
-      inferVarId env name (grantOnlyBindingId env.teDyn.dcModule name)
-    else
-      inferDictAt env name ev
-  match st.gsLastInst.value
-    Some (scheme, subst, rows) =>
-      recordGrantOcc env.teDyn.dcModule name ev scheme subst rows
-    None => ()
-  t
 
 -- bare sequential block: value of the last statement; earlier statements typed
 -- for effect; let/assign extend the env
@@ -625,12 +281,6 @@ inferStmt outer s =
     outer.teDyn.dcModule.mcLoc
     (inferStmtAt (envAtIfSome (stmtSpanLoc s) outer) s)
 
-stmtSpanLoc : DoStmt -> Option Loc
-stmtSpanLoc (DoExpr e) = exprSpanLoc e
-stmtSpanLoc (DoLet _ _ _ e _) = exprSpanLoc e
-stmtSpanLoc (DoAssign _ e) = exprSpanLoc e
-stmtSpanLoc (DoBind _ e) = exprSpanLoc e
-
 inferStmtAt : TcEnv -> DoStmt -> TcEnv
 inferStmtAt env (DoExpr e) =
   let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
@@ -641,11 +291,8 @@ inferStmtAt env (DoExpr e) =
     t
     e
   env
--- #866: the binder's own Loc is threaded to blockRecLet for the pin note.  A
--- FUNCTION-FORM block let (`let h a p q = …`) parses with rec=True and lands HERE, not
--- in blockLet — so a pin note built from `exprLoc` of the curried lambda (which carries
--- no ELoc wrapper) had no location and the diagnostic silently never fired for the most
--- ordinary spelling of a local helper.  The binder pattern always has a real Loc.
+-- A function-form block let (`let h a p = …`) parses as recursive and lands here.  The
+-- binder's own location is passed on: the curried lambda carries none.
 inferStmtAt env (DoLet _ True (PVar x xloc bid) e _) =
   blockRecLet env x (Some xloc) bid e
 inferStmtAt env (DoLet _ _ pat e _) = blockLet env pat e
@@ -666,182 +313,17 @@ inferStmtAt env (DoBind pat e) =
   settlePatLits env.teDyn (patLoc pat) lits
   extendPatVars env [pat] (snd pr)
 
--- A bare (non-final, non-`let`) block statement discards its value.  A free
--- result var (nothing downstream constrained it) is pinned to `Unit` via plain
--- `unify` — always succeeds, and is exactly what "this value goes unused"
--- means for an otherwise-unconstrained type.  A CONCRETE non-`Unit` type is a
--- real mismatch, but routing it through bare `unify` would render the generic
--- `Type mismatch: Int vs Unit` (ERROR-QUALITY.md dim 3/5: doesn't name the rule
--- or offer the fix), so it is reported here instead with its own code and a
--- one-token `fix` (`let _ = `) for the intentional-discard case.
-checkStmtNotDiscarded : DynCtx -> List UObligation -> Mono -> Expr -> Unit
-checkStmtNotDiscarded dyn stmtObls t e
-  | isInPlaceIndexAssign t e = ()
-  | otherwise = match normalize t
-    TCon "Unit" _ => ()
-    TVar cell => match !cell
-      Unbound id _ =>
-        -- A variable a pending `Num` obligation constrains is a number of a
-        -- kind a later statement may still fix (`Float`), so the report says
-        -- "a number"; pinning it to `Unit` instead fails as `No impl of Num for Unit`.
-        if containsI id (numConstrainedIds stmtObls) then
-          pushDiscardedValueDesc dyn.dcModule "a number" e
-        else if isSetIndexMethod e then
-          dyn.dcModule.mcCells.indexDiscardsHeld :=
-            (t, dyn.dcModule, e) :: dyn.dcModule.mcCells.indexDiscardsHeld.value
-        else
-          unifyIn dyn t (tconBuiltin "Unit")
-      Link _ => panic "checkStmtNotDiscarded: normalize left a Link"
-    nt => pushDiscardedValueError dyn.dcModule nt e
-
--- Judges each held statement whose container has a type by now, and with [final] every
--- one.  Whether an index assignment may stand alone is a property of the container's
--- type (`isInPlaceIndexAssign`), so an unknown one decides nothing at the statement; one
--- that never becomes known may be a container whose `setIndex` returns the only copy of
--- the update, and is refused.
-export
-settleIndexDiscards : ModuleCtx -> Bool -> Unit
-settleIndexDiscards mctx final = match mctx.mcCells.indexDiscardsHeld.value
-  [] => ()
-  held =>
-    let (due, kept) =
-      partition
-        ((container, _, _) =>
-          final || isSome (headTyconMono (normalize container)))
-        held
-    mctx.mcCells.indexDiscardsHeld := kept
-    each judgeIndexDiscard (reverseL due)
-
-judgeIndexDiscard : (Mono, ModuleCtx, Expr) -> Unit
-judgeIndexDiscard (container, at, e) = match normalize container
-  TCon "Unit" _ => ()
-  nt => if not (isInPlaceIndexAssign nt e) then pushDiscardedValueError at nt e
-
--- `a[i] := v` desugars to `setIndex a i v` (`rewriteAssignIndex`, desugar.mdk), and
--- `IndexMut.setIndex : c -> k -> v -> c` (core.mdk) returns the container.  The
--- impls for `Array` and for the stdlib's `Vector` update their argument in place and
--- return it, so a statement may drop the result.  Any other impl may return a new
--- container and leave its argument alone, where dropping the result loses the update,
--- so the exemption reads the type's identity, not its spelling: a program's own
--- `Vector` is not the stdlib's.
-isInPlaceIndexAssign : Mono -> Expr -> Bool
-isInPlaceIndexAssign t e =
-  isSetIndexMethod e && anyList (== headTyconMono t) inPlaceIndexMutTypes
-
-inPlaceIndexMutTypes : List (Option HeadKey)
-inPlaceIndexMutTypes = [
-  Some (headKeyOfCon OriginBuiltin "Array"),
-  Some (headKeyOfCon (OriginModule "vector") "Vector"),
-]
-
--- Whether a statement is a call of the `IndexMut` method: what `:=` on an index
--- desugars to, or the method by its bare name.  A function of the program's own
--- that is named `setIndex` is neither.
-isSetIndexMethod : Expr -> Bool
-isSetIndexMethod (ELoc _ e) = isSetIndexMethod e
-isSetIndexMethod (EDoOrigin _ e) = isSetIndexMethod e
-isSetIndexMethod (EAnnot e _) = isSetIndexMethod e
-isSetIndexMethod (EApp f _) = isSetIndexMethod f
-isSetIndexMethod (EMethodRef n) = isPreludeSpelling "setIndex" n
-isSetIndexMethod (EMethodAt n _ _) = isPreludeSpelling "setIndex" n
-isSetIndexMethod (EVar n) = n == preludeQualified "setIndex"
-isSetIndexMethod (ERef n _) = n == preludeQualified "setIndex"
-isSetIndexMethod (EVarAt n _) = n == preludeQualified "setIndex"
-isSetIndexMethod _ = False
-
--- A discarded `Result` or `Option` is a positive (R26): the help names the propagation or
--- the `bestEffort` discard, not `let _ =`, which would throw the error away unread.  A
--- discarded `test.Expectation` is a check its test would skip, so its help names
--- `expectAll`.  A discarded index assignment may hold the only copy of the update, so
--- its help names the binding.  None of the four carries the `let _ =` edit as a machine
--- fix, which an editor applies unread.
-pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
-pushDiscardedValueError mctx nt e =
-  let (help, fix) = match headTyconNameMono nt
-    Some "Result" => (
-      "propagate the error, or name the discard with `bestEffort \"<reason>\"`",
-      None,
-    )
-    Some "Option" => (
-      "handle the `None` case, rather than discarding the value",
-      None,
-    )
-    _ => otherDiscardHelp nt e
-  pushTypeErrorHelpFixAt
-    mctx
-    TDiscardedValue
-    (exprSpanLoc e)
-    (discardedValueMsg "`\{ppTypeHere mctx nt}`")
-    help
-    fix
-
-otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
-otherDiscardHelp nt e
-  | isTestExpectation nt = (
-    "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`",
-    None,
-  )
-  | isSetIndexMethod e && isNone (headTyconMono nt) = (
-    "the container's type is not known here, and assigning to an index of one that is not changed in place loses the update; annotate it, as in `(c : Array Int)`",
-    None,
-  )
-  | isSetIndexMethod e = (
-    "assigning to an index returns the updated `\{ppMono nt}`; bind it, as in `let updated = c[k] := v`",
-    None,
-  )
-  | ppMono nt == "List Unit" = (
-    "to run a function on each element for its effect, write `each f xs`, which has type Unit",
-    None,
-  )
-  | otherwise = (
-    "bind it with `let _ = ...` if dropping the value is intentional",
-    discardedValueFix (exprLoc e),
-  )
-
--- The stdlib's `test.Expectation`, matched by origin so that a program's own type of
--- that name keeps the general help.
-isTestExpectation : Mono -> Bool
-isTestExpectation t = match headMonoNode t
-  TCon "Expectation" (OriginModule "test") => True
-  _ => False
-
-pushDiscardedValueDesc : ModuleCtx -> String -> Expr -> Unit
-pushDiscardedValueDesc mctx desc e =
-  pushTypeErrorHelpFixAt
-    mctx
-    TDiscardedValue
-    (exprSpanLoc e)
-    (discardedValueMsg desc)
-    "bind it with `let _ = ...` if dropping the value is intentional"
-    (discardedValueFix (exprLoc e))
-
 blockRecLet : TcEnv -> String -> Option Loc -> BinderId -> Expr -> TcEnv
 blockRecLet env x xloc bid e =
-  checkRecBindNonFunction env.teDyn.dcModule x e  -- #799
-  enterLevel env.teDyn.dcModule ()
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
-  let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
-  let lscope = openLocalScopeIf env.teDyn.dcModule x
-  let (t1, residuals) = inferRecursiveValue env x e
-  closeLocalScope env.teDyn.dcModule lscope
-  exitLevel env.teDyn.dcModule ()
-  let sch =
-    genLocalBinding
-      env.teDyn
-      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-      (residualsOf 0 residuals)
-      True
-      t1  -- #866
-  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
-  recordLocalBind env.teDyn.dcModule x xloc bid t1 context
-  registerLocalAbsIf
-    env.teDyn.dcModule
-    x
-    lscope
-    sch
-    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
-  seedAlphaLets (extendLocalVar env x sch) x e  -- WS-2: α scope-seed
+  let mctx = env.teDyn.dcModule
+  checkRecBindNonFunction mctx x e
+  enterLevel mctx ()
+  let local = openLocalBinding mctx x
+  let (t, residuals) = inferRecursiveValue env x e
+  closeLocalScope mctx local.olScope
+  exitLevel mctx ()
+  let sch = generalizeLocal env local (x, xloc, bid) residuals True t
+  seedAlphaLets (extendLocalVar env x sch) x e
 
 -- The type of a local binding's right-hand side [e], and the rows evaluating
 -- it recorded for the body around it, which they are still charged to.  A
@@ -862,39 +344,29 @@ prependRows [] rest = rest
 prependRows (row :: rows) rest = row :: prependRows rows rest
 
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
-blockLet env (PVar x xloc bid) e =
-  enterLevel env.teDyn.dcModule ()
-  beginEffectSummaryScope env.teDyn.dcModule ()
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
-  let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
-  let lscope = openLocalScopeIf env.teDyn.dcModule x
+blockLet env (PVar x xloc bid) e = inferLetVar env x xloc bid e
+blockLet env pat e = bindLetPattern env pat (infer env e)
+
+-- [env] with the variable [x] a `let` binds to [e].
+inferLetVar : TcEnv -> String -> Loc -> BinderId -> Expr -> TcEnv
+inferLetVar env x xloc bid e =
+  let mctx = env.teDyn.dcModule
+  enterLevel mctx ()
+  beginEffectSummaryScope mctx ()
+  let local = openLocalBinding mctx x
   let (t, evaluated) = inferEvaluated env e
-  closeLocalScope env.teDyn.dcModule lscope
+  closeLocalScope mctx local.olScope
   let residuals = finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [
     (isNonexpansive env e, t),
   ]
-  exitLevel env.teDyn.dcModule ()
-  let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-  let sch =
-    genLocalBinding
-      env.teDyn
-      marks
-      (residualsOf 0 residuals)
-      (localIsValue env marks x bid t evaluated [e])
-      t  -- #866
-  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
-  recordLocalBind env.teDyn.dcModule x (Some xloc) bid t context
-  registerLocalAbsIf
-    env.teDyn.dcModule
-    x
-    lscope
-    sch
-    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
-  -- WS-2: α scope-seed — bindings are immutable, so the prefix is stable.
+  exitLevel mctx ()
+  let isValue = localIsValue env local.olMarks x bid t evaluated [e]
+  let sch = generalizeLocal env local (x, Some xloc, bid) residuals isValue t
   extendLocalLet env x sch e
-blockLet env pat e =
-  let t = infer env e
+
+-- [env] with what the pattern [pat] binds in a value of the type [t].
+bindLetPattern : TcEnv -> Pat -> Mono -> TcEnv
+bindLetPattern env pat t =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
   bindPat env pat (fst pr) t
@@ -908,13 +380,9 @@ inferRecordCreate env name org fields =
     None => unknownRecordFresh env.teDyn.dcModule name
     Some ri => inferRecordCreateWith env name ri fields
 
--- Record CREATE.  A construction supplies EVERY field, so a single `R { … }` with
--- N fields is itself O(N x N): each supplied field did a `lookupAssoc fn` over the N
--- declared field types.  Same fix as the access/update paths (issue #980): instantiate
--- the result + each supplied field via the O(log N) index, and check missing fields
--- against the declared NAME list.  `checkMissingFields` walks declared order (identical
--- to the old `snd ir` order, which is `map fst fields`), so the missing-field errors are
--- pushed in the same order; the per-supplied-field unify is byte-identical (same subst).
+-- A construction supplies every field, so each is found by the field index: a scan of the
+-- declared fields for each would be quadratic in their number.  `checkMissingFields` walks
+-- the declared order, which is the order its errors are reported in.
 inferRecordCreateWith : TcEnv ->
   String ->
   RecordInfo ->
@@ -947,18 +415,8 @@ unifyFieldAssignsIdx env rname ri subst xs0 = go xs0
   where
     go [] = ()
     go ((FieldAssign fn val) :: rest) =
-      unifyFieldAssignIdx env rname ri subst fn val
+      flowFieldAssign env rname ri subst fn val None
       go rest
-
-unifyFieldAssignIdx : TcEnv ->
-  String ->
-  RecordInfo ->
-  RecordSubst ->
-  String ->
-  Expr ->
-  Unit
-unifyFieldAssignIdx env rname ri subst fn val =
-  flowFieldAssign env rname ri subst fn val None
 
 -- One supplied field into its slot.  The value's type is inferred here unless
 -- it was inferred before the record was picked (`holdRecordUpdate`).
@@ -1093,19 +551,6 @@ inferVariantUpdate env cname org base fields =
       variantUpdateBase env (exprSpanLoc base) name cname org ri base fields
       inferRecordUpdateWith env cname base fields ri
 
--- The name [base] was written as, where it is one: an occurrence of a `let`
--- carries the name the mark pass gave its binder, and a binder a pass made
--- (the shared base of a dotted update) has a `$` and is no name of the program's.
-baseName : Expr -> Option String
-baseName (EVar x | ERef x _) = writtenName x
-baseName (EDictAt x _ _ | EMethodAt x _ _) = writtenName (localSourceName x)
-baseName _ = None
-
-writtenName : String -> Option String
-writtenName x = match splitOnChar '$' x
-  [written] if written /= "" => Some written
-  _ => None
-
 -- receiver-directed, like inferFieldAccess: infer base first, then
 -- pick the owning record by the base's head tycon, falling back to the first
 -- update field's owners.
@@ -1231,122 +676,6 @@ inferBinopE env ev op l r =
   let rt = infer env r
   binopOf env ev op l r dref lt rt
 
--- `l <op> r` with its operands' types [lt] and [rt] already inferred.
-binopOf : TcEnv ->
-  EvId ->
-  String ->
-  Expr ->
-  Expr ->
-  Ref Route ->
-  Mono ->
-  Mono ->
-  Mono
-binopOf env ev op l r dref lt rt =
-  -- The binop node carries no `ELoc`, so its own checks name the whole
-  -- `l <op> r` span (l's start .. r's end): the Num-obligation errors and the
-  -- comparison/Eq/Ord `typeMismatch` binop errors squiggle the operator
-  -- expression rather than a lone operand.
-  let span = binopSpanLoc l r
-  noteChainedOp env.teDyn.dcModule span l
-  let at = envAtIfSome span env
-  recordBinopGoals at.teDyn.dcModule ev op dref lt
-  if op == "|>" then
-    pipeOp at l r lt rt
-  else
-    let passed = composedSlot op l r lt rt
-    let result = inferBinop at.teDyn op lt rt
-    if op == "::" then storedAtHead at l lt result
-    match passed
-      Some (first, firstType, slot) => resultStoredAt at first firstType slot
-      None => ()
-    if op == ">>" || op == "<<" then
-      composedCallAt at l lt
-      composedCallAt at r rt
-      recordCompositionFileBound
-        at.teDyn.dcModule
-        (EBinOp op l r (OpPlace noDeclLoc ev))
-        [lt, rt]
-        result
-    result
-
--- The composite calls each operand, at the row of that operand's own arrow, from
--- inside the function it is.
-composedCallAt : TcEnv -> Expr -> Mono -> Unit
-composedCallAt env operand ty = match normalize ty
-  TFun _ row _ if rowMayBoundCall row =>
-    recordCallFileBound env.teDyn.dcModule False None operand row
-  _ => ()
-
--- The operand of a composition that runs first, its type, and the parameter
--- its result is passed to: `g` and `h`'s parameter in `g >> h` and `h << g`.
--- Read before the operator is typed, as an argument's slot is: a second
--- operand that is not yet an arrow has no parameter to bind by.
-composedSlot : String ->
-  Expr ->
-  Expr ->
-  Mono ->
-  Mono ->
-  Option (Expr, Mono, Mono)
-composedSlot ">>" g _ gt ht = map (slot => (g, gt, slot)) (parameterOf ht)
-composedSlot "<<" _ g ht gt = map (slot => (g, gt, slot)) (parameterOf ht)
-composedSlot _ _ _ _ _ = None
-
-parameterOf : Mono -> Option Mono
-parameterOf t = match normalize t
-  TFun dom _ _ => Some dom
-  _ => None
-
--- A composition passes its first function's result on with no expression of
--- its own, so the first function is recorded as one whose result is stored at
--- [slot] (EFFECTS-SEMANTICS §2.3).  Its own arrow is not a slot here.
-resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
-resultStoredAt env first firstType slot = match normalize firstType
-  TFun dom row _ =>
-    recordValueFileBound env.teDyn.dcModule first (TFun dom row slot) firstType
-  _ => ()
-
--- The head of a cons is stored at the element type of the list it makes.
-storedAtHead : TcEnv -> Expr -> Mono -> Mono -> Unit
-storedAtHead env headExpr headType list = match normalize list
-  TApp _ elem => storedAt env [(headExpr, headType)] elem
-  _ => ()
-
--- The operators of a chain (`a + b + c`) pose one goal between them, and the span of one
--- after the first leaves out the operands before it (`operandSpan`).  [span] is an
--- operator's, and [left] its left operand.
-noteChainedOp : ModuleCtx -> Option Loc -> Expr -> Unit
-noteChainedOp mctx (Some at) (EBinOp _ l r _) =
-  each
-    (before => noteExprPart mctx at (wholeExprOf mctx before))
-    (binopSpanLoc l r)
-noteChainedOp _ _ _ = ()
-
--- Synthesize the whole-binop span from its operand Exprs: file + start of the
--- left operand, end of the right operand.  An operand the parser leaves
--- unwrapped, such as an application, spans its located parts.  Falls back to
--- whichever single operand span is available (None only when neither has one).
-binopSpanLoc : Expr -> Expr -> Option Loc
-binopSpanLoc l r = match (operandSpan l, operandSpan r)
-  (Some (Loc f sl sc _ _), Some (Loc _ _ _ el ec)) => Some (Loc f sl sc el ec)
-  (Some ll, None) => Some ll
-  (None, Some rr) => Some rr
-  (None, None) => None
-
--- An operand's span: its own `ELoc`, or the span of an application's located
--- parts.  An unwrapped operator operand is not walked: in `a + b + c + ...`
--- the left operand is the whole chain so far, so walking it at every operator
--- is quadratic in the chain's length.
-operandSpan : Expr -> Option Loc
-operandSpan (e@(EApp _ _)) = exprSpanLoc e
-operandSpan e = exprLoc e
-
--- The span of the operator written at [at] with its operand [e], or [e]'s when the
--- source writes no operator.
-unopSpanLoc : Loc -> Expr -> Option Loc
-unopSpanLoc at e
-  | at == noDeclLoc = exprSpanLoc e
-  | otherwise = joinLocs (at :: toList (exprSpanLoc e))
-
 -- The EUnOp analogue of inferBinopE: infer the single operand, record its
 -- pending unop site (for `-`), then dispatch to inferUnop for the actual
 -- obligation/unification work (negateOp for `-`, Bool-unify for `!`).
@@ -1354,361 +683,14 @@ inferUnopE : TcEnv -> EvId -> String -> Expr -> Mono
 inferUnopE env ev op e =
   let dref = siteRouteCell env.teDyn.dcModule.mcGraph ev
   let t = infer env e
-  recordUnopSite env.teDyn.dcModule ev op dref t
+  recordUnopSite env.teDyn.dcModule OperatorSite {
+    opNode = ev,
+    opSpelling = op,
+    opRoute = dref,
+    opOperand = t,
+  }
   if op == "-" then recordNegatedLitRange env.teDyn.dcModule t e
   inferUnop env.teDyn op t
-
-inferBinop : DynCtx -> String -> Mono -> Mono -> Mono
-inferBinop dyn "+" lt rt = numArithOp dyn lt rt
-inferBinop dyn "-" lt rt = numArithOp dyn lt rt
-inferBinop dyn "*" lt rt = numArithOp dyn lt rt
-inferBinop dyn "/" lt rt = numArithOp dyn lt rt
-inferBinop dyn "%" lt rt = numArithOp dyn lt rt
-inferBinop dyn "++" lt rt = appendOp dyn lt rt
-inferBinop dyn "==" lt rt = eqCompareOp dyn lt rt
-inferBinop dyn "/=" lt rt = eqCompareOp dyn lt rt
-inferBinop dyn "<" lt rt = ordCompareOp dyn lt rt
-inferBinop dyn ">" lt rt = ordCompareOp dyn lt rt
-inferBinop dyn "<=" lt rt = ordCompareOp dyn lt rt
-inferBinop dyn ">=" lt rt = ordCompareOp dyn lt rt
-inferBinop dyn "&&" lt rt = boolOp dyn lt rt
-inferBinop dyn "||" lt rt = boolOp dyn lt rt
-inferBinop dyn "::" lt rt = consOp dyn lt rt
-inferBinop dyn ">>" lt rt = composeOp dyn lt rt False
-inferBinop dyn "<<" lt rt = composeOp dyn lt rt True
-inferBinop _dyn op _ _ = panic ("typecheck: unsupported operator " ++ op)
-
--- `++` (append) carries a `Semigroup` obligation on its (unified)
--- operand type — a verbatim mirror of `eqCompareOp`/`recordIfaceObligation` for `==`,
--- and the reason `"x" ++ Box 1` is a located `No impl of Semigroup for Box`
--- reject at CHECK time rather than an eval-time `E-PANIC`.  Reuses the same
--- pendingImplObligations / checkImplObligations path: a synthetic Semigroup
--- obligation with a bare iface-param declared type (`TyVar "a"`, typaram ["a"]) so
--- dispatchMonosOf recovers exactly the operand mono.  `Monoid a requires Semigroup
--- a`, so a declared `Monoid a =>` constraint superclass-closes to satisfy it (this
--- is what keeps core.mdk's `foldMap` default, which appends via `Monoid`, typing).
--- A still-polymorphic operand defers to the caller, exactly like Num/Eq/Ord.
---
--- Gated on the PRELUDE's `Semigroup` being present, via `builtinClassPresent`: the
--- bare-HM no-prelude oracle (tc_probe / typecheck_main.mdk) has no `Semigroup` class, so
--- recording the obligation only when it exists keeps those drivers byte-identical while
--- `medaka check` rejects.
--- The result is a new value of the operands' value type; what it may reach
--- is the abstraction's business (`alphaOf`), never inherited from an operand.
-appendOp : DynCtx -> Mono -> Mono -> Mono
-appendOp dyn lt rt =
-  noteNumlitCtx dyn.dcModule lt rt JoinAppend
-  let operands = { dyn | dcJoin = Some JoinAppend }
-  let slot = operandSlot operands (peelQual lt) rt
-  recordIfaceObligation dyn.dcModule BSemigroup slot
-  slot
-
--- G2: arithmetic `+ - * / %` carry a `Num` obligation on their (unified) operand
--- type — a `No impl of Num for <T>` reject.
--- `++` (append) is NOT Num — it carries a `Semigroup` obligation instead (appendOp
--- above).  We reuse the
--- existing pendingImplObligations / checkImplObligations path: a synthetic Num
--- obligation with a bare iface-param declared type (`TyVar "a"`, typaram ["a"]) so
--- dispatchMonosOf recovers exactly the operand mono.  When it grounds to a concrete
--- non-Num head (String/Bool) with no `impl Num`, the post-inference check rejects;
--- while still a polymorphic var (a `Num a =>` site) allConcreteHeads defers it to
--- the caller — exactly the oracle's behaviour.
---
--- Gated on the `Num` interface being REGISTERED (prelude loaded): the bare-HM,
--- no-prelude oracle (tc_probe / typecheck_main.mdk) imposes NO class constraint on
--- `+`, so `1 + 2 : Int` and `"a" - "b" : String` both type there.  Recording the
--- obligation only when Num exists keeps the no-prelude drivers byte-identical to
--- that oracle while the full check_main (prelude) path rejects, matching `medaka
--- check`.
-numArithOp : DynCtx -> Mono -> Mono -> Mono
-numArithOp dyn lt rt =
-  -- Taint any literal operand BEFORE the unify grounds it — so a literal
-  -- fed to an arithmetic op (`1 + "x"`, `x + 1`, `1 + x`) keeps `No impl of Num for
-  -- T` (the `+` is the culprit) rather than being reframed as a bare mismatch.
-  markNumlitOpTaint dyn.dcModule lt
-  markNumlitOpTaint dyn.dcModule rt
-  let slot = operandSlot dyn lt rt
-  recordIfaceObligation dyn.dcModule BNum slot
-  slot
-
--- A wide literal's magnitude (its halves) fits `I64`: below 2^63, or exactly 2^63
--- when it is negated.
-wideFitsI64 : Int -> Int -> Bool -> Bool
-wideFitsI64 hi lo negated =
-  hi < 2147483648 || negated && hi == 2147483648 && lo == 0
-
--- A wide literal is a `U64` literal or an error: at any other ground type, and at a
--- type still polymorphic when the module ends (whose `fromInt` would receive a value
--- no `Int` can carry), it is `L-INT-OVERFLOW`, exactly as the lexer's cap refused it
--- before wide literals existed.  At `I64` it fits up to `2^63 - 1`, and negated
--- (`-9223372036854775808`, which the parser reads as `-` applied to the wide
--- literal) down to `-2^63`: the literal is `I64`'s bit pattern of the magnitude,
--- and the `-` is `I64`'s wrapping negation, so `-2^63` is `minBound`.  Negated,
--- it fits no other type.
-export
-checkWideLiterals : ModuleCtx ->
-  List (Mono, String, Int, Int, Bool, Option Loc) ->
-  Unit
-checkWideLiterals _mctx [] = ()
-checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
-  let at = orElseLoc loc mctx.mcLoc
-  let shown = if negated then "-" ++ lx else lx
-  let pow62 = hi == 1073741824 && lo == 0
-  match normalize m
-    -- A positive 2^62 is the one wide literal the lexer admits as an `Int` (for
-    -- `-4611686018427387904`'s sake); at `Int` it gets the diagnostic that says so.
-    TCon "Int" _ if pow62 && not negated =>
-      recordTypeError
-        mctx
-        (TcDiag
-          LIntOverflow
-          1
-          at
-          intMinLiteralMsg
-          (Some intMinLiteralHelp)
-          None
-          TcAlone)
-    -- A negated 2^62 is `intMinBound`. The unparenthesised minus is accepted at `Int`,
-    -- so only the parenthesised negation reaches this arm, and the message names the
-    -- form to write instead.
-    TCon "Int" _ if pow62 && negated =>
-      recordTypeError
-        mctx
-        (TcDiag
-          LIntOverflow
-          1
-          at
-          "integer literal `-(\{lx})` is not accepted at `Int`; write `\{shown}` instead"
-          None
-          None
-          TcAlone)
-    TCon tag _ if isU64Head tag =>
-      if negated then
-        recordTypeError
-          mctx
-          (TcDiag
-            LIntOverflow
-            1
-            at
-            "integer literal \{shown} does not fit U64 (\{u64RangeText})"
-            None
-            None
-            TcAlone)
-    TCon tag _ if isI64Head tag =>
-      if not (wideFitsI64 hi lo negated) then
-        recordTypeError
-          mctx
-          (TcDiag
-            LIntOverflow
-            1
-            at
-            "integer literal \{shown} does not fit I64 (\{i64RangeText})"
-            None
-            None
-            TcAlone)
-    TCon tag _ =>
-      recordTypeError
-        mctx
-        (TcDiag
-          LIntOverflow
-          1
-          at
-          "integer literal \{shown} does not fit \{tag}"
-          (Some "only a `U64` or an `I64` holds a literal above 2^62")
-          None
-          TcAlone)
-    _ =>
-      recordTypeError
-        mctx
-        (TcDiag
-          LIntOverflow
-          1
-          at
-          "integer literal \{shown} fits only `U64` or `I64`, and its type here is undetermined"
-          (Some (wideAnnotateHelp shown negated))
-          None
-          TcAlone)
-  checkWideLiterals mctx rest
-
--- INTEGER-TYPES-DESIGN §3.2 item 2: a literal whose type grounded to a fixed-width
--- head must lie in that head's range, or it is `L-INT-OVERFLOW` naming the type and
--- the range.  Runs once per module after inference, on every driver, so `check`,
--- `run` and `build` all refuse `(300 : U8)`.  `-2 : U8` is caught here too, as the
--- negative value `recordNegatedLitRange` records for it.  Each literal reports at its
--- own location (no message dedup: two `300`s are two errors).
-export
-checkFixedWidthLiterals : ModuleCtx -> List (Mono, Int, Option Loc) -> Unit
-checkFixedWidthLiterals mctx literals =
-  each
-    ((m, n, loc) => match normalize m
-      TCon tag _ => match taggedFixedRange tag
-        Some (lo, hi) =>
-          if n < lo || n > hi then
-            recordTypeError
-              mctx
-              (TcDiag
-                LIntOverflow
-                1
-                (orElseLoc loc mctx.mcLoc)
-                "integer literal \{n} does not fit \{tag} (\{lo}..\{hi})"
-                None
-                None
-                TcAlone)
-        None =>
-          if isU64Head tag && n < 0 then
-            recordTypeError
-              mctx
-              (TcDiag
-                LIntOverflow
-                1
-                (orElseLoc loc mctx.mcLoc)
-                "integer literal \{n} does not fit U64 (\{u64RangeText})"
-                None
-                None
-                TcAlone)
-      _ => ())
-    literals
-
--- Stage-1 Eq dispatch (EQ-DISPATCH-DESIGN.md §2.1): `==`/`/=` carry an `Eq`
--- obligation on their (unified) operand type — a verbatim mirror of
--- `recordIfaceObligation` for `+`.  We reuse the existing pendingImplObligations /
--- checkImplObligations path: a synthetic Eq obligation with a bare iface-param
--- declared type (`TyVar "a"`, typaram ["a"]) so dispatchMonosOf recovers exactly
--- the operand mono.  When it grounds to a concrete non-Eq head (a function, an
--- un-derived ADT) with no `impl Eq`, the post-inference check rejects; while still
--- a polymorphic var (an `Eq a =>` site) allConcreteHeads defers it to the caller
--- — exactly the Num behaviour.  `<`/`>`/`<=`/`>=` carry the sibling `Ord`
--- obligation via `ordCompareOp` below.  `/=` shares this seam and lowers to
--- `if eq … then False else True` at the dict layer (binopMethodApp), so it does
--- not double-report.
---
--- Gated on the PRELUDE's `Eq` being present (`builtinClassPresent BEq`, #1539): the
--- bare-HM no-prelude oracle (tc_probe / typecheck_main)
--- has no `Eq` class, so recording the obligation only when Eq exists keeps those
--- drivers byte-identical while full check_main (prelude) rejects.
-eqCompareOp : DynCtx -> Mono -> Mono -> Mono
-eqCompareOp dyn lt rt =
-  recordIfaceObligation dyn.dcModule BEq (operandSlot dyn lt rt)
-  tconBuiltin "Bool"
-
--- Stage-1 Ord dispatch (EQ-DISPATCH-DESIGN.md §"sibling Ord follow-up"): the four
--- ordering comparisons `<`/`>`/`<=`/`>=` carry an `Ord` obligation on their
--- (unified) operand type — a verbatim mirror of `eqCompareOp` for `==`.  Reuses the
--- same pendingImplObligations / checkImplObligations path.  `Ord` supersets `Eq`
--- (`interface Ord a requires Eq a`), so a declared `Ord a =>` constraint already
--- superclass-closes to satisfy BOTH the `<`→Ord and a sibling `==`→Eq obligation;
--- an `Eq a =>` declaration does NOT close upward, so a bare `<` under `Eq a =>` is
--- correctly rejected as needing `Ord a`.  When the operand grounds to a concrete
--- non-Ord head (a function, an un-derived ADT) with no `impl Ord`, the
--- post-inference check rejects; while still a polymorphic var it defers to the
--- caller — exactly the Eq/Num behaviour.  NO change to eval/emit: `<` still lowers
--- to `EMethodAt "lt"` at the dict layer, so runtime/emit dispatch is unchanged.
---
--- Gated on the PRELUDE's `Ord` being present (`builtinClassPresent BOrd`, #1539).
-ordCompareOp : DynCtx -> Mono -> Mono -> Mono
-ordCompareOp dyn lt rt =
-  recordIfaceObligation dyn.dcModule BOrd (operandSlot dyn lt rt)
-  tconBuiltin "Bool"
-
-boolOp : DynCtx -> Mono -> Mono -> Mono
-boolOp dyn lt rt =
-  unifyIn dyn lt (tconBuiltin "Bool")
-  unifyIn dyn rt (tconBuiltin "Bool")
-  tconBuiltin "Bool"
-
-consOp : DynCtx -> Mono -> Mono -> Mono
-consOp dyn lt rt =
-  let tailElem = freshVar dyn.dcModule ()
-  noteNumlitCtx dyn.dcModule lt rt JoinCons  -- tag cons head-vs-list Num mismatch
-  unifyIn dyn rt (TApp (tconBuiltin "List") tailElem)
-  TApp
-    (tconBuiltin "List")
-    (joinValueTypes dyn JoinCons [
-      (dyn.dcModule.mcLoc, lt),
-      (dyn.dcModule.mcLoc, tailElem),
-    ])
-
--- `x |> f` is `f x` spelled backwards, and the argument's syntax reaches the
--- abstraction the same way.
-pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
-pipeOp env l r lt rt =
-  let res = freshVar env.teDyn.dcModule ()
-  let eff = applicationRow env (EApp r l) rt lt res
-  performEffect env.teDyn.dcModule env.teDyn.dcModule.mcCells.curEffect eff
-  notePerformSite env eff
-  res
-
--- g >> h : (a->b) -> (b->c) -> (a->c)  [flipped=False]
--- g << h : (a->b) -> (c->a) -> (c->b)  [flipped=True]
--- The composite takes g's own domain, qualifier included: nothing is applied
--- to g here, so there is no argument to abstract.  g's result then flows into
--- h as an ordinary argument.
-composeOp : DynCtx -> Mono -> Mono -> Bool -> Mono
-composeOp dyn gt ht False =
-  let (a, first, b) = calleeArrow dyn gt
-  let c = freshVar dyn.dcModule ()
-  let second = applicationRowTyped dyn ht b c
-  TFun a (joinRows (joinCellOf dyn.dcModule.mcGraph) first second) c
-composeOp dyn gt ht True = composeOp dyn ht gt False
-
-inferUnop : DynCtx -> String -> Mono -> Mono
-inferUnop dyn "-" t = negateOp dyn t
-inferUnop dyn "!" t = derefOp dyn t
-inferUnop _dyn op _ = panic ("typecheck: unsupported unary op " ++ op)
-
--- #1739 half A: `!x` is Ref-DEREFERENCE, not boolean negation — `not` is the sole
--- boolean negation (it is already a prelude fn).  The unify is the same one
--- `inferValueField` does for `x.value` on a `Ref`, and deliberately so: the two
--- spellings of the `Ref` read must infer identically, since desugar-free lowering
--- sends both to an unstamped `CFieldAccess _ "value"`.  `!x` is never a record's
--- field.  Unification rather than a structural match, so it also works when the
--- receiver is still an unsolved tyvar (a param not yet pinned to its signature).
---
--- The `Bool` arm is the REQUIRED diagnostic (user, 2026-07-10).  `!aBool` is the OLD
--- boolean-not use, and left to unification it fails as a bare `Ref a vs Bool`
--- mismatch that says nothing about what changed — so the Bool shape is INTERCEPTED
--- here, before unify, and answered with a message naming `not`.
---
--- The "use `not x`" advice is in the message, not only in `help`.  ERROR-QUALITY
--- §4.5 puts actionable advice on a `help:` line, but `help` is a JSON-ONLY channel
--- here — the CLI renderer never prints it — so advice that lives only there is
--- invisible to the human this diagnostic exists for.  The did-you-mean precedent
--- does the same ("Unbound variable: greetng. Did you mean 'greeting'"), and this is
--- the wording the user specified for this bite (2026-07-10).  `help` still carries
--- the longer WHY for the structured consumers.
---
--- It returns `Bool` on that path rather than a fresh var: the operand was a Bool and
--- the author meant negation, so `Bool` is the type the surrounding expression was
--- written to expect (`if !flag then …`), and handing it back keeps ONE located error
--- instead of a cascade of downstream mismatches — the recovery shape the
--- literal-provenance arms use.
-derefOp : DynCtx -> Mono -> Mono
-derefOp dyn t =
-  if monoIsBool (normalize t) then
-    pushTypeErrorHelpFixAt
-      dyn.dcModule
-      TBangOnBool
-      None
-      bangOnBoolMsg
-      bangOnBoolHelp
-      None
-    tconBuiltin "Bool"
-  else
-    refStored dyn t
-
--- Unary minus `-x` carries a `Num` obligation on its operand type —
--- a verbatim mirror of `numArithOp`/`recordIfaceObligation` for binary `+`/`-`/…,
--- and the reason `-"x"` is a located `No impl of Num for String` reject at
--- CHECK time rather than an eval-time `panic "unary minus on non-number"`.
--- markNumlitOpTaint keeps the same literal-provenance error framing as
--- the binary arithmetic operators (`-"x"` blames the operator, not a bare
--- literal-vs-String mismatch).
-negateOp : DynCtx -> Mono -> Mono
-negateOp dyn t =
-  markNumlitOpTaint dyn.dcModule t
-  let slot = operandSlot dyn t t
-  recordIfaceObligation dyn.dcModule BNum slot
-  slot
 
 -- backtick infix `x `f` y` is just f applied to x then y
 inferInfix : TcEnv -> String -> Expr -> Expr -> Mono
@@ -1722,115 +704,6 @@ inferInfix env op l r =
   let res = inferApp env (EApp inner r) (inferApp env inner ft lt) rt
   settleFieldReads env.teDyn.dcModule False
   res
-
--- The name an occurrence spells, whichever form marking gave it.
-occurrenceName : Expr -> Option String
-occurrenceName (EVar x | ERef x _ | EMethodAt x _ _ | EDictAt x _ _) = Some x
-occurrenceName _ = None
-
--- [e] is an occurrence of [x] at the type [ty].  A name that is both a method and a
--- value of the module has two schemes, and either may be the one it was typed by.
-recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
-recordOccurrenceFileBound env e x ty =
-  each
-    ((Forall _ _ _ _ _ body) =>
-      recordInstanceFileBound env.teDyn.dcModule e body ty)
-    (occurrenceSchemes env (stripLocE e) x)
-
-occurrenceSchemes : TcEnv -> Expr -> String -> List Scheme
-occurrenceSchemes env (ERef _ (Global (i@(Ident NsCtor _ _)))) x =
-  somes [spLookup (Some i) x env.teCtors]
-occurrenceSchemes env _ x =
-  let own = map (v => v.vsScheme) (standaloneValueBinding env x)
-  somes [own, lookupVar env x]
-
-inferVar : TcEnv -> String -> Mono
-inferVar env x = inferVarId env x 0
-
--- #837: the id-carrying entry point.  id 0 (every non-ERef caller, e.g.
--- inferInfix) is the bare-name fallback — byte-identical to the pre-#837 path.
-inferVarId : TcEnv -> String -> Int -> Mono
-inferVarId env x id = match maybeStandaloneValueMono env x
-  -- S4: bare value-position definer shadow → the standalone scheme.
-  Some m => m
-  None => inferVarPlainId env x id
-
--- A stamped occurrence.  A reference to a constructor reads the constructor's
--- scheme, not the value `lookupVar` prefers: a capitalised extern of the
--- runtime catalog (`extern Ref`) holds the value row of the same spelling.
-inferRef : TcEnv -> String -> NameRef -> Mono
-inferRef env x (Global (i@(Ident NsCtor _ _))) =
-  match spLookup (Some i) x env.teCtors
-    Some s => inferVarSchemeId env x 0 s
-    None => unboundVarFresh env.teDyn.dcModule x
-inferRef env x r = inferVarId env x (refBindingId env.teDyn.dcModule x r)
-
-inferVarPlainId : TcEnv -> String -> Int -> Mono
-inferVarPlainId env x id = match lookupBinding env x
-  Some b => inferVarBindingId env x id b
-  None => match lookupVar env x
-    Some s => inferVarSchemeId env x id s
-    None => unboundVarFresh env.teDyn.dcModule x
-
--- The occurrence [x] of the binding [b]: its scheme, declared row and method row
--- are all fields of the one row the environment holds for the spelling.
-inferVarBindingId : TcEnv -> String -> Int -> EnvBinding -> Mono
-inferVarBindingId env x id b =
-  let s = b.ebValue.vsScheme
-  let inst = instantiateVarTrackedDeclared env x id s b.ebValue.vsDeclared
-  match b.ebMethodRow
-    Some _ =>
-      recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
-    None =>
-      recordMethodObligationGuarded
-        env
-        x
-        s
-        inst.mtiBody
-        inst.mtiSubstitution
-        (methodOmittedVars env.teDyn.dcModule x)
-
-inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
-inferVarSchemeId env x id s = match lookupMethodRow env x
-  Some _ =>
-    let inst = instantiateVarTrackedWithSubst env x id s
-    recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
-  None =>
-    let inst = instantiateVarTrackedWithSubst env x id s
-    recordMethodObligationGuarded
-      env
-      x
-      s
-      inst.mtiBody
-      inst.mtiSubstitution
-      (methodOmittedVars env.teDyn.dcModule x)
-
--- The span of an application's outermost argument (Bite 3): peel any ELoc
--- wrapper on the `EApp` head, then read the argument Expr's span (an unwrapped
--- argument included).  Non-EApp shapes (never passed as `appExpr`) return None.
-appArgLoc : Expr -> Option Loc
-appArgLoc (ELoc _ e) = appArgLoc e
-appArgLoc (EApp _ x) = exprSpanLoc x
-appArgLoc _ = None
-
--- The span of a check about the application [app] itself: its own span, head
--- through last argument, or the [enclosing] construct's when that construct
--- begins with the application (at its first column, or one before it: an
--- opening bracket), so it does not start on unrelated code.
-appSpanLoc : Option Loc -> Expr -> Option Loc
-appSpanLoc enclosing app = match exprSpanLoc app
-  None => enclosing
-  Some own => if beginsWithSpan enclosing own then enclosing else Some own
-
--- Does [outer] start where [inner] starts, or one column before it, and reach
--- at least as far?
-beginsWithSpan : Option Loc -> Loc -> Bool
-beginsWithSpan (Some (Loc _ sl sc el ec)) (Loc _ isl isc iel iec) =
-  sl == isl
-    && isc - sc >= 0
-    && isc - sc <= 1
-    && (el > iel || el == iel && ec >= iec)
-beginsWithSpan None _ = False
 
 -- ── #2109: RESULT-FIRST inference against a known expected type ───────────
 -- `paramVarianceGuard` (the D-2 variance gate) fires only when BOTH rows at a
@@ -1930,35 +803,6 @@ inferExpected env e expected
     inferTails env (Some expected) e
   | otherwise = inferResultFirst env e expected
 
--- ── A new value meets a declared qualifier (EFFECTS-SEMANTICS §4.1) ───────
--- A list, a tuple and an application build a value nothing else holds yet, so
--- the declared type chooses the type each part is stored at
--- before the parts are inferred, and each part then flows into its slot as an
--- argument flows into a parameter: a literal under `List (String @"a/*")` is
--- held to the bound by its own text.  Inferred parts first, the literal is a
--- plain `String` by the time the declared type is met, and a plain `String`
--- reaches the whole domain.
---
--- [built] is the type the new value has with its parts' types still open.  It
--- takes [expected]'s arguments only when [expected] has a slot a part meets
--- as a subtype (`givesSlots`) and the two have one head; any other pair keeps
--- the plain order, and the caller's own check reports a mismatch as it always
--- did.
-builtAt : TcEnv -> Mono -> Mono -> Bool
-builtAt env built expected =
-  if givesSlots expected && meetsBuilt built expected then
-    unifyIn env.teDyn built expected
-    True
-  else
-    False
-
--- Whether a declared type has a slot that a part meets as a subtype and not
--- as the same type: one that writes a bound, or a function, whose row may
--- hold more than the part performs.  Every other declared type is met by
--- parts read first, with one answer either way.
-givesSlots : Mono -> Bool
-givesSlots expected = monoHasQualifier expected || monoHasArrowInSlot expected
-
 -- The members of a list literal, each checked into [elem], the type the
 -- declared list stores them at.
 inferListLitAt : TcEnv -> List Expr -> Mono -> Mono
@@ -2001,45 +845,6 @@ inferPart env e slot =
     if endsIn buildsValue e then inferExpected env e slot else infer env e
   partInto env e slot actual
 
--- A part that shows text and has no type for it (a literal, an append) is held
--- to its slot as an argument is to a parameter, and is stored at the slot's
--- type.  A part that has a type already, or none yet, keeps it, and the new
--- value's type flows into the declared one as it does when the parts are read
--- first.
-partInto : TcEnv -> Expr -> Mono -> Mono -> Mono
-partInto env e slot actual = match normalize actual
-  TQual _ _ | TVar _ => actual
-  _ => checkedInto (inArgumentBuilt env) e slot actual
-
--- [env] for holding a part to its slot: a mismatch there is inside the
--- argument being built, if one is, and says which parameter that is.
-inArgumentBuilt : TcEnv -> TcEnv
-inArgumentBuilt env = match env.teDyn.dcBuilding
-  Some (callee, domain) => { env |
-    teDyn = { env.teDyn |
-      dcCallee = callee,
-      dcArgument = Some (PartOfArgument domain),
-    },
-  }
-  None => env
-
--- Whether [e] builds a new value: a list, a cons, a tuple, or an application,
--- whose result nothing else holds yet (a pipe is an application, a `do`
--- block the one it lowers to, and a container literal the one its pin holds).
-buildsValue : Expr -> Bool
-buildsValue (ELoc _ inner) = buildsValue inner
-buildsValue (EListLit _) = True
-buildsValue (EArrayLit _) = True
-buildsValue (EBinOp "::" _ _ _) = True
-buildsValue (ETuple _) = True
-buildsValue (EApp _ _) = True
-buildsValue (EBinOp "|>" _ _ _) = True
-buildsValue (EDoOrigin _ inner) = buildsValue inner
-buildsValue (EHeadAnnot inner _) = buildsValue inner
--- Every other form names or computes a value that exists already.
--- lint-disable-next-line rule-walker-wildcard
-buildsValue _ = False
-
 -- An argument that builds a new value meets the qualifier its parameter
 -- declares as a declared binding's right-hand side meets its own.
 inferArgument : TcEnv -> Expr -> Expr -> Mono -> Mono
@@ -2054,12 +859,6 @@ inferArgumentAt env callee x domain
     let building = { env.teDyn | dcBuilding = Some (callee, domain) }
     inferExpected { env | teDyn = building } x domain
   | otherwise = infer env x
-
--- The spelling of an application's head, when it is not a body-local binder.
-calleeName : TcEnv -> Expr -> Option String
-calleeName env appExpr = match appSpineName appExpr
-  Some name if not (lookupLocalFlag env name) => Some name
-  _ => None
 
 -- A constructor or a function applied to [args], read against [expected].  An
 -- argument stored at one of the parameters of the type the application builds
@@ -2120,45 +919,6 @@ pipedArgument env x ft expected = match normalize ft
     None => inferArgumentAt env None x (atSlots res expected dom)
   _ => infer env x
 
--- Whether [res], the type an application builds, can be read against
--- [expected]: the two have one head, [res] is still a parameter, or both are
--- functions whose results can.
-meetsBuilt : Mono -> Mono -> Bool
-meetsBuilt res expected = match (normalize res, normalize expected)
-  (TFun _ _ a, TFun _ _ b) => meetsBuilt a b
-  _ =>
-    (isSome (headTyconNameMono expected) || isApplied expected)
-      && not (spineHeadsClash res expected)
-
--- A type applied to an argument, whatever its head: `f a` with `f` still open.
-isApplied : Mono -> Bool
-isApplied t = match normalize t
-  TApp _ _ => True
-  _ => False
-
--- [dom], the type of a parameter that is a function, with the type it returns
--- read at what [expected] gives each parameter of the type the application
--- builds (`atSlots`): the lambda passed for it returns a value the application
--- stores there.  A parameter that is itself one of those parameters stays
--- open, so the lambda keeps parameters of its own and joins a named function
--- stored beside it.
-returningAtSlots : Option Mono -> Mono -> Mono -> Mono
-returningAtSlots None _ dom = dom
-returningAtSlots (Some res) expected dom = match normalize dom
-  TFun a row b => TFun a row (returning b)
-  _ => dom
-  where
-    returning t = match normalize t
-      TFun a row b => TFun a row (returning b)
-      other => atSlots res expected other
-
--- The type [expected] gives a constructor's parameter [dom], when [dom] is
--- still one of the parameters of the type the constructor builds.
-parameterSlot : Mono -> Option Mono -> Mono -> Option Mono
-parameterSlot dom built expected = match (normalize dom, built)
-  (TVar cell, Some res) => slotFor (tyvarId cell) res expected
-  _ => None
-
 -- An expression whose value is one of its parts' (EFFECTS-SEMANTICS §4.1): a
 -- lambda among them meets [want], the arrow the whole expression is written
 -- against.  Any other part has its own type, which the whole expression's check
@@ -2178,33 +938,6 @@ inferTails env want (EBlock stmts) = inferBlock env want stmts
 inferTails env (Some want) e
   | buildsValue e && givesSlots want = inferExpected env e want
 inferTails env _ e = infer env e
-
-endsInLambda : Expr -> Bool
-endsInLambda e = endsIn isLambda e
-
-isLambda : Expr -> Bool
-isLambda (ELam _ _) = True
--- Every other form is not one.
--- lint-disable-next-line rule-walker-wildcard
-isLambda _ = False
-
--- Whether one of the parts whose value [e] takes satisfies [leaf].
-endsIn : (Expr -> Bool) -> Expr -> Bool
-endsIn leaf (ELoc _ e) = endsIn leaf e
-endsIn leaf (EIf _ t e) = endsIn leaf t || endsIn leaf e
-endsIn leaf (EMatch _ arms) = anyList ((Arm _ _ body) => endsIn leaf body) arms
-endsIn leaf (ELet _ _ _ _ body) = endsIn leaf body
-endsIn leaf (ELetGroup _ body) = endsIn leaf body
-endsIn leaf (EBlock stmts) = match last stmts
-  Some (DoExpr e) => endsIn leaf e
-  _ => False
--- Every other form is a value of its own, not one of its parts'.
-endsIn leaf e = leaf e
-
-isArrow : Mono -> Bool
-isArrow t = match normalize t
-  TFun _ _ _ => True
-  _ => False
 
 inferResultFirst : TcEnv -> Expr -> Mono -> Mono
 inferResultFirst env e expected =
@@ -2251,51 +984,6 @@ inferLamWhereValue env pats body want =
     None => pushTypeError mctx TTypeMismatch msg
   let _ = inferLam env pats body
   want
-
--- The names of [pats] when each of them is a plain name.
-plainParameters : List Pat -> Option (List String)
-plainParameters [] = Some []
-plainParameters ((PVar x _ _) :: rest) = map (x :: _) (plainParameters rest)
-plainParameters _ = None
-
--- A lambda whose first parameter is spelled as a function in scope, with more
--- parameters after it, reads as a call of that function written without the
--- parentheses its lambda argument needs.
-callMeantHelp : TcEnv -> List Pat -> Option String
-callMeantHelp env ((PVar f _ _) :: rest) = match (
-  map functionScheme (lookupVar env f),
-  plainParameters rest,
-)
-  (Some True, Some (p :: ps)) => Some (lambdaCallMeantHelp f (p :: ps))
-  _ => None
-callMeantHelp _ _ = None
-
-functionScheme : Scheme -> Bool
-functionScheme s = match normalize (schemeMono s)
-  TFun _ _ _ => True
-  _ => False
-
--- the application spine of [e]: its head and its arguments in order, looking
--- through the location wrappers that sit between one application node and
--- the next.  A non-application returns itself with no arguments.
-appSpineExpr : Expr -> (Expr, List Expr)
-appSpineExpr e = appSpineExprGo e []
-
--- Outermost node first, so each argument is prepended as it is met and the list
--- is already in application order.
-appSpineExprGo : Expr -> List Expr -> (Expr, List Expr)
-appSpineExprGo (EApp f x) args = appSpineExprGo f (x :: args)
-appSpineExprGo (ELoc _ (EApp f x)) args = appSpineExprGo (EApp f x) args
-appSpineExprGo e args = (e, args)
-
--- a head `inferAppExpr` would take through its plain arm: an ordinary variable
--- or a dictionary reference.  Anything else keeps the argument-first order.
-plainAppHead : Expr -> Bool
-plainAppHead (ELoc _ inner) = plainAppHead inner
-plainAppHead (EVar _) = True
-plainAppHead (ERef _ _) = True
-plainAppHead (EDictAt _ _ _) = True
-plainAppHead _ = False
 
 -- the arrows of [ft] peeled [n] deep, then the result flows into [expected]
 -- BEFORE any argument is looked at; each argument is then inferred against
@@ -2353,43 +1041,6 @@ inferAppExpr env f x = match lamUnderLoc x
     settleFieldReads env.teDyn.dcModule False
     res
 
--- `f x`, where [x] may be the tuple of a call written `f(a, b)`.  A domain that is no
--- tuple meets it here, and that mismatch carries the hint; the result is then
--- explained.  A domain that takes any type accepts it, and the hint is kept for an
--- error on the residual type.
-inferCall : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
-inferCall env f x ft xt = match tupleCallShapeHint f x ft
-  None => inferApp env (EApp f x) ft xt
-  Some (help, fix) =>
-    let mctx = env.teDyn.dcModule
-    let hinted =
-      { env | teDyn = { env.teDyn | dcTupleCall = Some (help, fix) } }
-    let (erred, res) = erredDuring mctx (_ => inferApp hinted (EApp f x) ft xt)
-    if erred then
-      let explained = freshVar mctx ()
-      poisonMismatchVars mctx explained explained
-      explained
-    else
-      mctx.mcCells.tupleCallCandidates :=
-        (res, help, fix) :: mctx.mcCells.tupleCallCandidates.value
-      res
-
--- A lambda under its location wrappers, with the innermost location, its
--- parameters and its body.  A parenthesised lambda is under two: the atom's
--- and the lambda's own.  Any other argument takes the ordinary path.
-lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
-lamUnderLoc (ELam pats body) = Some (None, pats, body)
-lamUnderLoc (ELoc l (ELam pats body)) = Some (Some l, pats, body)
-lamUnderLoc (ELoc _ (inner@(ELoc _ _))) = lamUnderLoc inner
-lamUnderLoc _ = None
-
--- the function's first parameter type (the lambda's expected type), or a fresh
--- var when `ft` is not yet a concrete arrow (then nothing is pushed; the trailing
--- `unify ft (TFun xt …)` reconciles).
-funDomain : ModuleCtx -> Mono -> Mono
-funDomain _mctx (TFun a _ _) = a
-funDomain mctx _ = freshVar mctx ()
-
 -- like inferLam, but checked against the arrow [expected] it flows into, when
 -- one is known: each lambda param is unified with the corresponding expected
 -- param type right after inferPat — so the body and the hover side-channel see
@@ -2439,375 +1090,11 @@ inferBindingChecked judge outer expected pats body =
   recordClauseFileBound env.teDyn.dcModule body arity (optionOr own expected)
   (own, force)
 
--- #894: is `appExpr`'s own callee EXACTLY the synthesized `andThen` `lowerDo` builds
--- for a `do`-bind (`callAndThen`, `compiler/frontend/desugar.mdk`)?  A STRUCTURAL
--- check off the one node `inferApp` was called for, with no ambient/dynamic flag: a
--- callee-name + do-origin-context test would also light up on a user's own explicit
--- `andThen` call nested inside a do-bind's scrutinee (`x <- andThen b f`), which is
--- neither `lowerDo`'s callee nor wants the `let`-instead-of-`<-` advice.
--- `callAndThen` tags ONLY the callee it itself constructs, so no user-authored
--- `andThen` occurrence can carry this wrapper.
-isDoLoweredAndThenCallee : Expr -> Bool
-isDoLoweredAndThenCallee (EApp callee _) = isDoLoweredAndThenCalleeExpr callee
-isDoLoweredAndThenCallee _ = False
-
-isDoLoweredAndThenCalleeExpr : Expr -> Bool
-isDoLoweredAndThenCalleeExpr (ELoc _ e) = isDoLoweredAndThenCalleeExpr e
--- `lowerDo` spells the callee through the prelude alias, which inference keeps
--- until it is done.  `defer` blocks (#824) lower through the same `callAndThen`
--- with `deferThen` as the bind method, so they get the same tailored reframing.
-isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EVar x)) = isDoBindMethod x
--- A stamped callee is an `ERef`; one the stamp does not hold stays the `EVar`
--- `lowerDo` spelled.  Both arms are live.
-isDoLoweredAndThenCalleeExpr (EDoOrigin _ (ERef x _)) = isDoBindMethod x
--- #2705: the mark pass runs on every driver before inference, and `andThen` /
--- `deferThen` are interface methods, so `lowerDo`'s callee reaches `inferApp` as
--- the marked occurrence shape; the wrapper is the same.
-isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EMethodAt x _ _)) = isDoBindMethod x
-isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EDictAt x _ _)) = isDoBindMethod x
-isDoLoweredAndThenCalleeExpr _ = False
-
-isDoBindMethod : String -> Bool
-isDoBindMethod x =
-  isPreludeSpelling "andThen" x || isPreludeSpelling "deferThen" x
-
--- the elements of a tuple-literal argument (through the transparent ELoc wrapper).
-tupleArgElems : Expr -> Option (List Expr)
-tupleArgElems (ELoc _ e) = tupleArgElems e
-tupleArgElems (ETuple es) = Some es
-tupleArgElems _ = None
-
--- source span covering the whole `name(args)` call: callee start → tuple end.
-tupleCallSpanLoc : Expr -> Expr -> Option Loc
-tupleCallSpanLoc f x = match (exprLoc f, exprLoc x)
-  (Some (Loc file sl sc _ _), Some (Loc _ _ _ el ec)) =>
-    Some (Loc file sl sc el ec)
-  _ => None
-
--- build the (help, optional fix) for a detected tuple-call.  The help names the
--- rule (Medaka calls with spaces, `(…)` is a tuple) and gives the exact rewrite;
--- when every element renders, a machine-applicable `fix` rewrites `add(1, 2)` →
--- `add 1 2` verbatim.  ERROR-QUALITY: located (caller sets loc), names the issue,
--- actionable fix, carries a code (T-NO-IMPL / T-TYPE-MISMATCH at the surface site).
-buildTupleCallHint : String ->
-  List Expr ->
-  Expr ->
-  Expr ->
-  (String, Option (Loc, String))
-buildTupleCallHint name es f x = match renderCallArgs es
-  Some parts =>
-    let argsCsv = joinWith ", " parts
-    let argsSpaced = joinWith " " parts
-    let spread = "\{name} \{argsSpaced}"
-    let help =
-      "Medaka calls functions with spaces, not parentheses: `\{name}(\{argsCsv})` passes the single tuple `(\{argsCsv})`; did you mean `\{spread}`?"
-    let fix = map (span => (span, spread)) (tupleCallSpanLoc f x)
-    (help, fix)
-  None =>
-    let n = listLen es
-    let help =
-      "Medaka calls functions with spaces, not parentheses: `\{name}(...)` passes one \{intToString n}-tuple, not \{intToString n} arguments; separate them with spaces, as in `\{name} x y`"
-    (help, None)
-
--- detect the tuple-call shape on the PRISTINE ft (before inferApp) and return the
--- (help, fix) to record against the residual result type, else None.  Fires only
--- when the argument is a tuple literal of arity N ≥ 2, the callee takes N arguments,
--- or more and its first param is of a known type (one that takes any type accepts the
--- tuple), and its first param is not itself an N-tuple (the genuine tuple-arg case),
--- and the callee is a named spine.
-tupleCallShapeHint : Expr ->
-  Expr ->
-  Mono ->
-  Option (String, Option (Loc, String))
-tupleCallShapeHint f x ft = do
-  es <- tupleArgElems x
-  let n = listLen es
-  let arity = funArity ft
-  if n < 2 || arity < n then
-    None
-  else if arity > n && isNone (domainHeadName ft) then
-    None
-  else if domainIsTupleOfArity ft n then
-    None
-  else
-    map (name => buildTupleCallHint name es f x) (appSpineName f)
-
--- The type constructor of [ft]'s first parameter, when it is known.
-domainHeadName : Mono -> Option String
-domainHeadName ft = match normalize ft
-  TFun dom _ _ => headTyconNameMono dom
-  _ => None
-
--- True iff the head variable of [ft]'s next parameter (`m` in `m a`) is
--- constrained by a recorded `Thenable` obligation, read off the module's call
--- obligation channel.  Only the diagnostic path asks, so the whole-channel read
--- is paid once per rejected application.
-containerParamIsThenable : TcEnv -> Mono -> Bool
-containerParamIsThenable env ft = match normalize ft
-  TFun dom _ _ => match normalize dom
-    TApp h _ =>
-      let ids = monoUnboundIds h
-      let thenableIds =
-        flatMap
-          (o =>
-            if o.pred.iface.irName == "Thenable" then
-              flatMap monoUnboundIds o.pred.args
-            else
-              [])
-          (callUOblsWindow env.teDyn.dcModule 0)
-      anyList (i => containsI i thenableIds) ids
-    _ => False
-  _ => False
-
-inferApp : TcEnv -> Expr -> Mono -> Mono -> Mono
-inferApp env appExpr ft xt =
-  let r = freshVar env.teDyn.dcModule ()
-  -- If the callee normalizes to a concrete NON-arrow head (a known type
-  -- constructor like `Int`/`List Int`, never a tyvar or an arrow), applying it
-  -- is genuinely impossible.  Emit a context-aware `T-NOT-A-FUNCTION` instead of
-  -- letting `unify ft (TFun …)` render a leaked `Int vs a -> b` mismatch, and
-  -- poison the fresh result var so no secondary obligation cascade fires (reuses
-  -- the poisoned-var set).  Fires ONLY on a ground non-arrow head: a real
-  -- function (`TFun`) or an as-yet-unresolved var (`TVar`) is unaffected.
-  match headTyconNameMono ft
-    Some _ => inferAppNotFunction env.teDyn.dcModule appExpr ft xt r
-    None => match containerParamScalarArg ft xt
-      Some scalarTy =>
-        -- Batch B #6: container-consuming HOF handed a scalar.  Reframe here
-        -- (callee name + arg loc in scope) instead of letting the generic sink
-        -- leak `a b vs String`.  Skip the unify (it would push the leaked
-        -- mismatch as a SECOND diagnostic) and poison `r` to suppress cascade.
-        --
-        -- #894: the SAME shape also fires when this application is a `do`-lowered
-        -- `andThen` call (`x <- b` / a bare statement line — `lowerDo`,
-        -- `compiler/frontend/desugar.mdk`) whose bound value isn't monadic. That
-        -- is not "pass a List or Array" — it is "use `let`, not `<-`". Detected
-        -- by AST SHAPE off `appExpr`'s own callee (`isDoLoweredAndThenCallee`,
-        -- `callAndThen` tags exactly its synthesized callee), NOT by name +
-        -- the do-origin context: a name+ambient-state heuristic false-positives on a
-        -- user's OWN explicit `andThen` call nested inside a do-bind's scrutinee
-        -- (`x <- andThen b f`).  The shape check can't: the wrapper is only ever
-        -- placed on the exact node `lowerDo` builds.
-        let isDoBind = isDoLoweredAndThenCallee appExpr
-        let isUnitDo = isDoBind && scalarTy == "Unit"
-        let isDeferred = isDoBind && doChainIsDeferred appExpr
-        let isThenable = containerParamIsThenable env ft
-        let msg =
-          if isDoBind then
-            doBindArgMsg isDeferred scalarTy
-          else if isThenable then
-            thenableArgMsg (appSpineName appExpr) scalarTy
-          else
-            containerArgMsg (appSpineName appExpr) scalarTy
-        let hint =
-          if isDoBind then
-            doBindArgHint isDeferred scalarTy
-          else if isThenable then
-            thenableArgHint scalarTy
-          else
-            containerArgHint (appSpineName appExpr) scalarTy
-        if isUnitDo && doUnitAlready env.teDyn then
-          noteTypeErrorDetected env.teDyn.dcModule ()
-        else
-          pushTypeErrorHelpFixAt
-            env.teDyn.dcModule
-            TTypeMismatch
-            (orElseLoc (appArgLoc appExpr) env.teDyn.dcModule.mcLoc)
-            msg
-            hint
-            None
-        if isUnitDo then
-          each (doCtx => doCtx.doUnitReported := True) env.teDyn.dcDo
-        -- Poison the container tyvar + element vars (in ft) exactly as the generic
-        -- unify sink would (`monoUnboundIds a ++ b`), so the dangling `Mappable f`
-        -- obligation sees a poisoned var and suppresses its own cascade.
-        poisonMismatchVars env.teDyn.dcModule ft xt
-        poisonMismatchVars env.teDyn.dcModule r r
-        r
-      None =>
-        -- Type-error span (Bite 3, fork 3 = ARGUMENT): a wrong-arg-type
-        -- mismatch is located at the argument expression rather than the
-        -- callee, so `len 5` (len : String -> Int) squiggles the `5`.
-        let at = envAtIfSome (appArgLoc appExpr) env
-        -- The argument flows INTO the callee's domain, so a closed~closed row
-        -- pair there is checked directionally (`unifyInto`): a purer argument in
-        -- an effect-allowing slot is accepted, the reverse is not.  A callee whose
-        -- type is still a variable has no domain to direct against yet.
-        let eff = applicationRow at appExpr ft xt r
-        performEffect at.teDyn.dcModule at.teDyn.dcModule.mcCells.curEffect eff
-        notePerformSite env eff
-        r
-
--- [dyn] is at the bind a `do` statement lowers to, whose span its goals are posed at.
-noteDoStatement : DynCtx -> Unit
-noteDoStatement dyn = match (dyn.dcModule.mcLoc, dyn.dcDo)
-  (Some at, Some block) => noteExprPart dyn.dcModule at block.doLoc
-  _ => ()
-
--- A `do` block of `Unit` statements is one mistake, the `do`, however many it holds.
-doUnitAlready : DynCtx -> Bool
-doUnitAlready dyn = match dyn.dcDo
-  Some doCtx => !doCtx.doUnitReported
-  None => False
-
--- The argument flows into the callee's domain.  A qualified domain also
--- receives the argument's abstraction as a lower bound of its authority: this
--- is the one route by which an argument determines an effect's parameter,
--- whatever the callee's name, position or implementation.
-argumentInto : TcEnv -> Option Expr -> Mono -> Mono -> Unit
-argumentInto env arg dom xt = argumentIntoOrd SlotFirst env arg dom xt
-
--- [order] is only the operand order a plain type mismatch names the two
--- sides in: a call argument names the slot first, a supplied record field the
--- value first, as their `unify`s did.
-argumentIntoOrd : OperandOrder -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
-argumentIntoOrd order env arg dom xt =
-  match arg
-    Some e => recordValueFileBound env.teDyn.dcModule e dom xt
-    None => ()
-  match normalize dom
-    TQual d q =>
-      unknownAtSlot env.teDyn xt d q
-      -- A value of another type is reported as that, and has no authority to
-      -- hold to the slot's.
-      let (mistyped, _) = erredDuring env.teDyn.dcModule (_ =>
-        unifyIntoOrd env.teDyn order True d xt)
-      if not mistyped then
-        wantSlotAuthority
-          env.teDyn.dcModule
-          xt
-          (argumentAuthority
-            (fieldTypeOf env.teDyn)
-            env
-            (authDomainTop q)
-            arg
-            xt)
-          q
-    _ => unifyIntoOrd env.teDyn order True dom xt
-
--- The same judgment for an expression that flows into a declared type rather
--- than a parameter: a signed body into its result, a lambda or method body into
--- the arrow it is checked against. A qualified declared type bounds the
--- expression's abstraction, and the expression then has the declared type, so
--- every use reads the declared qualifier. Any other declared type is left to
--- the caller's own directed check, and [actual] is returned unchanged.
-checkedInto : TcEnv -> Expr -> Mono -> Mono -> Mono
-checkedInto env e expected actual =
-  recordValueFileBound env.teDyn.dcModule e expected actual
-  match normalize expected
-    TQual _ _ =>
-      argumentInto (envAtIfSome (exprLoc e) env) (Some e) expected actual
-      expected
-    _ => actual
-
 -- The body [e] of a signed binding, a method or a lambda, inferred against the type
 -- [expected] its arrow declares for it and checked into that type.
 inferChecked : TcEnv -> Expr -> Mono -> Mono
 inferChecked env e expected =
   checkedInto env e expected (inferExpected env e expected)
-
--- The argument node of an application, when the callee's syntax is an
--- application at all; every other node is not one and has no argument to
--- abstract (the catch-all is the projection's negative answer, not an
--- unhandled constructor).
-appArgExpr : Expr -> Option Expr
-appArgExpr (ELoc _ e) = appArgExpr e
-appArgExpr (EApp _ x) = Some x
-appArgExpr _ = None
-
--- The function node, by the same reading.
-appCalleeExpr : Expr -> Option Expr
-appCalleeExpr (ELoc _ e) = appCalleeExpr e
-appCalleeExpr (EApp f _) = Some f
-appCalleeExpr _ = None
-
--- All callable eliminations recover the selected arrow's row unchanged.
--- Inference introduces a new row only while the callee's shape is unknown.
--- The caller decides whether invocation happens now or in a composed closure.
-applicationRow : TcEnv -> Expr -> Mono -> Mono -> Mono -> EffRow
-applicationRow env appExpr ft xt result = match normalize ft
-  TFun dom row res =>
-    let calleeDyn = { env.teDyn | dcCallee = calleeName env appExpr }
-    let argEnv = { env |
-      teDyn = { calleeDyn | dcArgument = Some (WholeArgument appExpr dom xt) },
-    }
-    argumentInto argEnv (appArgExpr appExpr) dom xt
-    bindFrom calleeDyn result res
-    recordCalleeBound env appExpr row
-    row
-  _ =>
-    let unknown = openRow env.teDyn.dcModule ()
-    unifyIn env.teDyn ft (TFun xt unknown result)
-    recordCalleeBound env appExpr unknown
-    unknown
-
-recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
-recordCalleeBound env appExpr row
-  | not (rowMayBoundCall row) = ()
-  | otherwise =
-    each
-      (callee =>
-        recordCallFileBound
-          env.teDyn.dcModule
-          env.teDyn.dcForcing
-          env.teDyn.dcBody
-          callee
-          row)
-      (appCalleeExpr appExpr)
-
--- The context of a function's body [body].  A body with no parameters is
--- evaluated where it stands.
-inBodyOf : List Pat -> Expr -> TcEnv -> TcEnv
-inBodyOf [] _ env = env
-inBodyOf _ body env =
-  let dyn = env.teDyn
-  { env | teDyn = { dyn | dcForcing = False, dcBody = Some body } }
-
--- The applied head is a ground non-function.  If the spine over-applies
--- a named function (callee name known AND at least one arg was consumed before
--- the type went non-arrow) use the arity-aware wording; otherwise fall back to
--- naming the non-function type.  No parameter will ever say what the argument's open
--- variables are, and no result what `r` is, so the error explains both.
-inferAppNotFunction : ModuleCtx -> Expr -> Mono -> Mono -> Mono -> Mono
-inferAppNotFunction mctx appExpr ft xt r =
-  let applied = appSpineArgCount appExpr
-  let takes = applied - 1
-  -- Reported at the application, not at a construct around it.
-  let loc = appSpanLoc mctx.mcLoc appExpr
-  match map calleeSpelling (appSpineName appExpr)
-    Some name =>
-      if takes >= 1 then
-        pushTypeError
-          (mctxAt loc mctx)
-          TNotAFunction
-          (overAppliedMsg name takes applied)
-      else
-        pushTypeErrorHelpFixAt
-          mctx
-          TNotAFunction
-          loc
-          (notAFunctionMsgFor (Some name) (ppTypeHere mctx ft))
-          (wordOperatorOf appExpr
-            |> optionOrElse (_ => notAFunctionHint (Some name)))
-          None
-    None =>
-      pushTypeErrorHelpFixAt
-        mctx
-        TNotAFunction
-        loc
-        (notAFunctionMsg (ppTypeHere mctx ft))
-        (wordOperatorOf appExpr |> optionOrElse (_ => notAFunctionHint None))
-        None
-  poisonMismatchVars mctx r xt
-  r
-
--- The help for `a and b`, which is `a` applied to the function `and`.
-wordOperatorOf : Expr -> Option String
-wordOperatorOf app = match stripLocE app
-  EApp f x => match stripLocE x
-    EVar name => orElseOpt (wordOperatorHint name) (wordOperatorOf f)
-    _ => wordOperatorOf f
-  _ => None
 
 inferLam : TcEnv -> List Pat -> Expr -> Mono
 inferLam env pats body =
@@ -2817,7 +1104,7 @@ inferLam env pats body =
 inferLet : TcEnv -> Option Mono -> Bool -> Pat -> Expr -> Expr -> Mono
 inferLet env want isFun pat e1 e2
   | isFun = match pat
-    PVar x xloc bid => inferRecLet env want x (Some xloc) bid e1 e2  -- #866: binder loc for the pin note
+    PVar x xloc bid => inferRecLet env want x (Some xloc) bid e1 e2
     _ => inferLetSimple env want pat e1 e2
   | otherwise = inferLetSimple env want pat e1 e2
 
@@ -2873,161 +1160,28 @@ inferRecursiveValue env name expr =
     immediate
   (owned.bsValue, residuals)
 
--- Source arity is the count of syntactic lambda parameters under the transparent
--- wrappers; every other expression is a computation that yields its value when
--- forced, so it has arity 0 even when that value turns out to be a function
--- (a conditional between two lambdas is a thunk producing a closure). The
--- catch-all is that rule, not a set of unhandled constructors.
-sourceBindingArity : Expr -> Int
-sourceBindingArity (ELoc _ expr) = sourceBindingArity expr
-sourceBindingArity (EDoOrigin _ expr) = sourceBindingArity expr
-sourceBindingArity (EAnnot expr _) = sourceBindingArity expr
-sourceBindingArity (EHeadAnnot expr _) = sourceBindingArity expr
-sourceBindingArity (ELetGroup _ expr) = sourceBindingArity expr
-sourceBindingArity (ELam pats _) = listLen pats
-sourceBindingArity _ = 0
-
--- Round-2 adversarial break "let-alias evasion" (#816): register a LOCAL
--- binding's generalized scheme obligations exactly as processSCC does for
--- top-level members, so a later use re-instantiates them into the
--- call-obligation window every checker reads.  Before this, `let f = hh`
--- (re-generalizing `hh : Num x => x -> x`) registered NOTHING: the RHS
--- occurrence's obligation stayed on a var generalization then orphaned, Int
--- defaulting satisfied it quietly, and `f x` at a method-scheme var sailed
--- through check into an eval panic / native SEGFAULT.  Name collisions across
--- bodies are safe: obligations are keyed by the scheme's own quantified ids,
--- and substMonos skips ids a different scheme's instantiation does not map.
---
--- A local binding whose scheme keeps class predicates is dictionary-abstracted
--- (`registerLocalAbs`): each use applies it to dictionaries solved at the use, so its
--- constrained vars generalize and defer exactly as described above.
--- Returns the context the binder generalized under.
-registerLocalScheme : ModuleCtx ->
-  String ->
-  Scheme ->
-  Int ->
-  Int ->
-  Int ->
-  List VecObl
-registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
-  declareQuantified mctx sch
-  -- Obligations registered universally; do not gate to IMPL/DEFAULT
-  -- bodies only. See docs/spec/DICT-SEMANTICS.md § "4.1 `gen` at a local binder".
-  let addedObls = wLive mctx mctx.mcCells.implObls oblN0
-  let callOblsDelta = liveCallObls mctx callN0
-  -- The dict-slot's forwarded obligation is ALREADY in callOblsDelta as the
-  -- mirroring PCallSlot obligation recorded at inferDictAtFound (recordCallObligations,
-  -- beside pushDictApp), reaching `inferredContext` with the other call obligations;
-  -- re-deriving it would be a redundant second source.
-  let context =
-    registerLocalContext
-      mctx
-      x
-      sch
-      (inferredContext mctx callOblsDelta addedObls)
-  refuseOpenedContext mctx callOblsDelta addedObls context
-  context
-
--- Defer a local binding's quantified variables, and keep and return the context
--- its scheme generalized under, which [contextOver] gives for its variables.
-registerLocalContext : ModuleCtx ->
-  String ->
-  Scheme ->
-  (List Int -> List VecObl) ->
-  List VecObl
-registerLocalContext mctx x sch contextOver =
-  deferQuantified mctx sch
-  let context = contextOver (schemeIds sch)
-  recordSchemeContext mctx omEmpty x context
-  context
-
--- A generalized local's quantified variables are its uses' to choose, as a
--- signature's are its callers' (DICT-SEMANTICS §3), so they are declared before
--- its context is read off its goals: an instance that answers a goal only by
--- binding one does not discharge it, the goal stays in the scheme, and each use
--- poses it at its own instantiation to the binder enclosing that use.
-declareQuantified : ModuleCtx -> Scheme -> Unit
-declareQuantified mctx sch =
-  declareRigidVars mctx (map intToString (schemeIds sch))
-
 inferLetSimple : TcEnv -> Option Mono -> Pat -> Expr -> Expr -> Mono
 inferLetSimple outer want pat e1 e2 =
   -- The binding's own checks are located at its right-hand side; the body is
   -- the enclosing construct's.
   let env = envAtIfSome (exprSpanLoc e1) outer
-  enterLevel env.teDyn.dcModule ()
-  beginEffectSummaryScope env.teDyn.dcModule ()
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
-  let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
-  let lscope = match pat
-    PVar x _ _ => openLocalScopeIf env.teDyn.dcModule x
-    _ => None
-  let (t1, evaluated) = inferEvaluated env e1
-  closeLocalScope env.teDyn.dcModule lscope
-  let residuals = finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [
-    (patIsVar pat && isNonexpansive env e1, t1),
-  ]
-  exitLevel env.teDyn.dcModule ()
-  inferLetBody
-    env
-    want
-    outer.teDyn.dcModule.mcLoc
-    pat
-    t1
-    evaluated
-    residuals
-    e1
-    e2
-    oblN0
-    callN0
-    dictN0
-    lscope
+  let bodyEnv = match pat
+    PVar x xloc bid => inferLetVar env x xloc bid e1
+    _ => inferLetPattern env pat e1
+  inferTails (envAt outer.teDyn.dcModule.mcLoc bodyEnv) want e2
 
-patIsVar : Pat -> Bool
-patIsVar (PVar _ _ _) = True
-patIsVar _ = False
-
--- [env] is located at the binding, [bodyLoc] is the span the body is inferred at.
-inferLetBody : TcEnv ->
-  Option Mono ->
-  Option Loc ->
-  Pat ->
-  Mono ->
-  List EffRow ->
-  Map Int (List AuthResidual) ->
-  Expr ->
-  Expr ->
-  Int ->
-  Int ->
-  Int ->
-  Option ScopeId ->
-  Mono
-inferLetBody env want bodyLoc (PVar x xloc bid) t1 evaluated residuals e1 e2 oblN0 callN0 dictN0 lscope =
-  let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-  let sch =
-    genLocalBinding
-      env.teDyn
-      marks
-      (residualsOf 0 residuals)
-      (localIsValue env marks x bid t1 evaluated [e1])
-      t1  -- #866
-  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
-  recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1 context
-  registerLocalAbsIf
-    env.teDyn.dcModule
-    x
-    lscope
-    sch
-    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
-  inferTails (envAt bodyLoc (extendLocalLet env x sch e1)) want e2  -- WS-2: α scope-seed
-inferLetBody env want bodyLoc pat t1 _ _ _ e2 _ _ _ _ =
-  let lits = takePatLits env.teDyn.dcModule ()
-  let pr = inferPat env pat
-  bindPat env pat (fst pr) t1
-  settlePatLits env.teDyn (patLoc pat) lits
-  checkBinderPat env (fst pr) pat
-  inferTails (envAt bodyLoc (extendPatVars env [pat] (snd pr))) want e2
+-- [env] with the variables of the pattern [pat] a `let` binds to [e].  None of them
+-- generalizes.
+inferLetPattern : TcEnv -> Pat -> Expr -> TcEnv
+inferLetPattern env pat e =
+  let mctx = env.teDyn.dcModule
+  enterLevel mctx ()
+  beginEffectSummaryScope mctx ()
+  let (t, _) = inferEvaluated env e
+  let _ =
+    finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [(False, t)]
+  exitLevel mctx ()
+  bindLetPattern env pat t
 
 inferIf : TcEnv -> Option Mono -> Expr -> Expr -> Expr -> Mono
 inferIf env want c t e =
@@ -3043,16 +1197,6 @@ inferIf env want c t e =
     joinValueTypes env.teDyn context [(exprLoc t, tt), (exprLoc e, ee)]
   storedAt env [(t, tt), (e, ee)] joined
   joined
-
--- The parser builds an omitted `else` as a bare unit literal (`elseBranch`,
--- `compiler/frontend/parser.mdk`) and wraps every atom it reads in `ELoc`, a
--- written `()` included, so only an omitted branch arrives unwrapped.  The
--- final clause is a deliberate catch-all: the question is whether the branch is
--- exactly that one parser-built shape, and every other constructor, including
--- one added to `Expr` later, is a written branch.
-isOmittedElse : Expr -> Bool
-isOmittedElse (ELit LUnit) = True
-isOmittedElse _ = False
 
 publishProducedResults : DynCtx ->
   BindingSummary ->
@@ -3103,12 +1247,6 @@ inferListLit env es =
   let elem = joinValueTypes env.teDyn JoinList produced
   storedAt env (zipL es (map snd produced)) elem
   TApp (tconBuiltin "List") elem
-
--- Each of [members] is used at [elem], the type a container's members or a branch's
--- values are joined at (EFFECTS-SEMANTICS §2.3).
-storedAt : TcEnv -> List (Expr, Mono) -> Mono -> Unit
-storedAt env members elem =
-  each ((e, ty) => recordValueFileBound env.teDyn.dcModule e elem ty) members
 
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnot env e ty
@@ -3166,92 +1304,6 @@ inferAnnotOverVars env e ty =
   exitLevel mctx ()
   lowerToCurrent mctx annot
   annot
-
--- The scope of the goals of an expression annotated with [annot] in the context [given]:
--- one of its own when there is a context.
-openAnnotationScope : ModuleCtx -> Mono -> List PredicateSlot -> ScopeId
-openAnnotationScope mctx _ [] = captureScope mctx ()
-openAnnotationScope mctx annot given =
-  let parent = captureScope mctx ()
-  let store = currentScopeStore mctx.mcGraph ()
-  let scope =
-    Scopes.freshScope
-      store
-      (Some parent)
-      mctx.mcCells.currentLevel.value
-      (Scopes.scopeFrame store parent).sfModuleId
-      AnnotationOwner
-  let _ = declareContract mctx DeclaredContract {
-    dclBy = ByAnnotation,
-    dclScope = scope,
-    dclHeads = [],
-    dclType = annot,
-    dclForce = pureRow,
-    dclContext = given,
-  }
-  openScope mctx scope
-  scope
-
--- Holds the goals recorded since the marks to an annotation: its type, its own variables
--- and the predicates its context states, in [scope].
-checkAnnotatedGoals : TcEnv ->
-  (Ty, List (String, Mono), List PredicateSlot) ->
-  ScopeId ->
-  Int ->
-  Int ->
-  Unit
-checkAnnotatedGoals env (ty, own, given) scope oblN0 callN0 =
-  let mctx = env.teDyn.dcModule
-  let annotation = [("", ty, own)]
-  let declared = sccProtectedSignatureIds annotation
-  if omSize declared == 0 then
-    ()
-  else
-    let goals =
-      wWindow mctx.mcCells.implObls oblN0 ++ callUOblsWindow mctx callN0
-    let givens = withKnownSupers mctx given
-    improveAnnotatedGoals env.teDyn declared goals
-    let mentionsOwn args =
-      anyList
-        (id => omHasKey (intToString id) declared)
-        (flatMap monoUnboundIds args)
-    equateGoalIndices
-      env.teDyn
-      declared
-      (filterList (uOblArgs mctx.mcGraph >> mentionsOwn) goals)
-    checkWrittenContext
-      mctx
-      WrittenContext {
-        wcBinder = DeclaredByAnnotation scope,
-        wcVarMaps = annotation,
-        wcVars = declared,
-        wcRigid = declared,
-        wcGivens = givens,
-        wcReported = gateRefutesSigned mctx,
-      }
-      goals
-
--- The predicates the context of [ty] states.
-writtenPredicates : ModuleCtx ->
-  Ty ->
-  List (String, Mono) ->
-  SigVars ->
-  List PredicateSlot
-writtenPredicates mctx ty tvs sigVars =
-  declaredPredicateSlots
-    (constraintVarIfaceMonos (sigConstraints ty) tvs)
-    (constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs)
-
-standsAtLevel : Int -> Mono -> Bool
-standsAtLevel level t = allList (snd >> (>= level)) (monoUnboundVarLevels t)
-
--- An annotated expression is evaluated where it stands, by no call, so a row its
--- type leads with would be a bound that holds nothing.
-checkAnnotationRow : ModuleCtx -> Ty -> Unit
-checkAnnotationRow mctx ty = match signatureSpine mctx ty
-  TyEffect _ _ _ | TyConstrained _ (TyEffect _ _ _) =>
-    pushTypeError mctx TEffectKindMismatch (annotationRowMsg ty)
-  _ => ()
 
 -- Head-pin (`:~`, EHeadAnnot): like inferAnnot but WITHOUT the
 -- checkAnnotTooGeneral skolemization guard — the pin's type variables are MEANT
@@ -3332,271 +1384,6 @@ inferMatch env want scrut arms =
     (MatchArms arms)
     (matchWarningLoc env.teDyn.dcModule.mcLoc arms)
   result
-
-scheduleMatchChecks : TcEnv -> Mono -> CheckedArms -> Option Loc -> Unit
-scheduleMatchChecks env scrutTy arms loc = match normalize scrutTy
-  TVar _ =>
-    env.teDyn.dcModule.mcCells.matchChecksDeferred :=
-      (scrutTy, arms, loc)
-        :: env.teDyn.dcModule.mcCells.matchChecksDeferred.value
-  _ => checkMatchChecks (mctxAt loc env.teDyn.dcModule) scrutTy arms
-
--- A `let` pattern or lambda parameter is judged as the single arm of a match
--- on its own type, at the binding.  The parameters of one binding are judged as
--- one tuple pattern, so a binding with several refutable parameters warns once,
--- not once per parameter.
-checkBinderPats : TcEnv -> List Mono -> List Pat -> Unit
-checkBinderPats env [t] [p] = checkBinderPat env t p
-checkBinderPats env ts ps
-  | allList patIsVar ps = ()
-  | otherwise = checkBinderPat env (tupleMono ts) (PTuple ps)
-
-checkBinderPat : TcEnv -> Mono -> Pat -> Unit
-checkBinderPat env ty pat =
-  if patIsVar pat then
-    ()
-  else
-    scheduleMatchChecks env ty (BinderPat pat) env.teDyn.dcModule.mcLoc
-
--- Where a binder's pattern is written: a parameter list, which no source writes as
--- one pattern, is at its first parameter that is no variable or wildcard.
-binderPlace : Pat -> Option Loc
-binderPlace (PTuple ps) =
-  let tests p = not (patIsVar p || isWildPat (stripLocP p))
-  findMap patLoc (filterList tests ps)
-binderPlace pat = patLoc pat
-
--- A match's warnings are located at the match through its last arm.  The
--- match's own span runs on over any comment or blank line that follows, on the
--- last arm's line or after it, so it is cut at the end of the last arm.  On
--- that arm's own line the cut takes the body's own span (its `ELoc`): the
--- parts of an unwrapped body do not reach its end (a field access's name has
--- no span).
-matchWarningLoc : Option Loc -> List Arm -> Option Loc
-matchWarningLoc (Some (Loc f sl sc el ec)) arms = match last arms
-  Some (Arm _ _ body) => match exprSpanLoc body
-    Some (Loc _ _ _ bel bec) if bel < el => Some (Loc f sl sc bel bec)
-    _ => match exprLoc body
-      Some (Loc _ _ _ bel bec) if bel == el && bec < ec =>
-        Some (Loc f sl sc bel bec)
-      _ => Some (Loc f sl sc el ec)
-  None => Some (Loc f sl sc el ec)
-matchWarningLoc None _ = None
-
--- A scrutinee whose type is still unknown after its arms (only literal, variable
--- and wildcard patterns, e.g. a lambda's parameter matched against integer
--- literals) is checked at the module's end instead, once `settleDeferredPatLits`
--- has given it its type, so the warning names it (`non-exhaustive match on U8`).
-checkMatchChecks : ModuleCtx -> Mono -> CheckedArms -> Unit
-checkMatchChecks mctx scrutTy checked =
-  checkMatchExhaustive mctx scrutTy checked
-  checkMatchRedundant mctx scrutTy (armsOf checked)
-
--- A binder's pattern is an arm whose body nothing reads.
-armsOf : CheckedArms -> List Arm
-armsOf (MatchArms arms) = arms
-armsOf (BinderPat pat) = [Arm pat [] (ELit LUnit)]
-
-export
-checkDeferredMatches : ModuleCtx -> List (Mono, CheckedArms, Option Loc) -> Unit
-checkDeferredMatches mctx matches =
-  each
-    ((scrutTy, arms, loc) => checkMatchChecks (mctxAt loc mctx) scrutTy arms)
-    matches
-
--- Warn if an all-wildcard query is still useful against the matrix of the
--- non-guarded arms — i.e. some scrutinee value escapes every arm.  Guarded arms
--- are excluded (their guard may fail at runtime), matching the reference.
---
--- `matchWarnings` is the channel for a typecheck-stage warning, so a push carries its own
--- `W-*` code: `diagOfTypeWarning` passes the code straight to `--json`, and `codeKind` derives
--- the JSON kind from its prefix.  A demoted error must not be pushed through `recordTypeError`
--- as a severity-2 diagnostic instead: that arms `typeErrorsSticky` and bumps `errorsDetected`
--- whatever the severity, so the warning would still abort `build` and `run`.
-checkMatchExhaustive : ModuleCtx -> Mono -> CheckedArms -> Unit
-checkMatchExhaustive mctx scrutTy checked =
-  let arms = armsOf checked
-  let rows = nonGuardedRows mctx arms
-  let oracle = armsOracle mctx arms
-  if useful oracle (matchCol0Type scrutTy) rows [PWild] then
-    let binder = match checked
-      BinderPat pat => Some pat
-      MatchArms _ => None
-    let (msg, help) = nonExhaustiveMsg mctx oracle scrutTy rows (isSome binder)
-    -- A let-bound function is nested one-parameter lambdas that share the
-    -- binding's location; the first refutable parameter's warning is the one.
-    let key = if isSome binder then locKey mctx.mcLoc else ""
-    if key /= "" && omHasKey key mctx.mcCells.bindersWarned.value then
-      ()
-    else
-      if key /= "" then
-        mctx.mcCells.bindersWarned :=
-          omInsert key () mctx.mcCells.bindersWarned.value
-      let at = andThen binder binderPlace
-      let warning =
-        TcDiag WNonexhaustive 2 (orElseLoc at mctx.mcLoc) msg help None TcAlone
-      mctx.mcCells.matchWarnings :=
-        writtenDiag warning :: mctx.mcCells.matchWarnings.value
-
-checkMatchRedundant : ModuleCtx -> Mono -> List Arm -> Unit
-checkMatchRedundant mctx scrutTy arms =
-  let oracle = armsOracle mctx arms
-  let col0 = matchCol0Type scrutTy
-  checkRedundantGo
-    mctx
-    oracle
-    col0
-    (map (t => map listLen (oGetCtors oracle t)) col0)
-    []
-    noHeadRows
-    arms
-
--- The match oracle, told whether these arms hold an or-pattern.
-armsOracle : ModuleCtx -> List Arm -> Oracle
-armsOracle mctx arms =
-  oracleForPats mctx.mcCells.matchOracle.value (map ((Arm pat _ _) => pat) arms)
-
--- PERF: `prec` accumulates the preceding arms' patterns and is PREPENDED to, so
--- it holds them in REVERSE arm order.  Appending (`prec ++ [[dp]]`) would copy the
--- whole accumulator once per arm: O(N²) allocation on a match with many arms.
---
--- Reversing the rows is sound because `useful` is a predicate over the set of
--- matrix rows ("does some value match the query and no row?"): `specializeCon` /
--- `specializeLit` / `defaultMatrix` are row-wise filters, and the only decision
--- that reads rows in order is `columnCtors`, which just needs SOME column-0
--- constructor to name the column's type — and it is consulted only when `col0`
--- is `None`, i.e. when the scrutinee type has no concrete head, in which case no
--- arm carries a constructor pattern and there is no head constructor to find in
--- either order.
-checkRedundantGo : ModuleCtx ->
-  Oracle ->
-  Option TabKey ->
-  Option (Option Int) ->
-  List (List Pat) ->
-  HeadRows ->
-  List Arm ->
-  Unit
-checkRedundantGo mctx oracle col0 width p0 h0 l0 = go p0 h0 l0
-  where
-    go _ _ [] = ()
-    go prec heads ((Arm pat gs body) :: rest) =
-      let dp = desugarPat mctx.mcCells.matchOracle.value pat
-      let here = orElseLoc (patLoc pat) (orElseLoc (exprLoc body) mctx.mcLoc)
-      let warn loc = pushMatchWarning mctx (orElseLoc loc here)
-      let dead = armUnreachable oracle col0 width prec heads dp
-      if dead then
-        warn None WUnreachableArm unreachableArmWarning
-      else if not (patHasRange pat)
-        && (heads.hrUnkeyed || not (eachNewHead heads.hrKeys dp)) then
-        -- A range is not in the covered matrix, so alternatives beside one cannot be
-        -- judged against it.
-        each
-          ((alt, loc) => warn loc WUnreachableAlt (unreachableAltWarning alt))
-          (unreachableAlts oracle col0 prec (armIsUnguarded gs) pat)
-      -- Only UNGUARDED, range-free arms contribute to the covered set: a guarded arm
-      -- may not fire, and a range covers part of its type that the matrix cannot name
-      -- (patHasRange) — either would produce a false "redundant" on a later arm.  An
-      -- unreachable arm covers nothing that the ones before it do not.
-      let contributes = not dead && armIsUnguarded gs && not (patHasRange pat)
-      let prec2 = if contributes then [dp] :: prec else prec
-      let heads2 = if contributes then noteHeads dp heads else heads
-      go prec2 heads2 rest
-
-pushMatchWarning : ModuleCtx -> Option Loc -> DiagCode -> String -> Unit
-pushMatchWarning mctx loc code msg =
-  mctx.mcCells.matchWarnings :=
-    TcDiag code 2 loc msg None None TcAlone :: mctx.mcCells.matchWarnings.value
-
--- PERF fast path.  `patUnreachable` runs the full Maranget `useful` recursion, which
--- re-scans EVERY preceding row — so the fold as a whole is O(arms²) on a wide match.
--- But an arm headed by a constructor or a literal can only be unreachable if some
--- preceding row matches a value of that head, and the only rows that can are the ones
--- with the same head and the ones whose head is no single constructor or literal.
--- When neither exists the arm is reachable, and the recursion is skipped; the same holds
--- at an argument of a constructor for the rows that constructor heads (`escapesHeads`).
---
--- [heads] are the head keys of the preceding contributing rows.  Erring towards
--- `patUnreachable` only costs the fast path and falls back to the exact check, never an
--- answer.
---
--- A wildcard arm is reachable while some constructor of the scrutinee's type heads no
--- preceding row.  [width] is the constructor count of that type, `Some None` for a
--- type with no constructor set, whose keyed rows (literals) never cover it, and `None`
--- where the scrutinee's type is unknown.
-armUnreachable : Oracle ->
-  Option TabKey ->
-  Option (Option Int) ->
-  List (List Pat) ->
-  HeadRows ->
-  Pat ->
-  Bool
-armUnreachable oracle col0 width prec heads dp = not (roomForWild heads dp || escapesHeads heads dp) && patUnreachable oracle col0 prec dp
-  where
-    roomForWild rows p =
-      not rows.hrUnkeyed && isWildPat p && headsLeaveRoom width rows.hrKeys
-
--- [dp] is an or-pattern whose alternatives have head keys of their own, none in
--- [heads], and hold no or-pattern: a value reaches each of them.
-eachNewHead : OrdMap (List HeadRows) -> Pat -> Bool
-eachNewHead heads0 (POr alts0) = not (any patHasOr alts0) && go heads0 alts0
-  where
-    go _ [] = True
-    go heads (alt :: alts) = match headKey alt
-      Some key if not (omHasKey key heads) => go (omInsert key [] heads) alts
-      _ => False
-eachNewHead _ _ = False
-
-headsLeaveRoom : Option (Option Int) -> OrdMap (List HeadRows) -> Bool
-headsLeaveRoom (Some (Some n)) heads = omSize heads < n
-headsLeaveRoom (Some None) _ = True
-headsLeaveRoom None _ = False
-
--- Only UNGUARDED arms contribute to the covered set (a guarded arm may not fire).
-armIsUnguarded : List Guard -> Bool
-armIsUnguarded [] = True
-armIsUnguarded (_ :: _) = False
-
--- Build the specialised warning: recover a concrete uncovered pattern (the
--- Maranget witness) and name it, plus the scrutinee type when it has a real
--- head name.  Without a witness the search gave up (`exhaust_search`), and the
--- warning says that instead of claiming a missing case.  Actionable-fix hint (F dimension): when a witness IS
--- recoverable, return a concrete-edit suggestion using the witness string
--- VERBATIM (so `Triangle _` reads as `Triangle _`, not `Triangle`) as the
--- `Some` help, which the message does not repeat.  #159: returns
--- `(message, Option help)` so the caller can stash both in the warning's TcDiag —
--- no more message-keyed help side channel.
-nonExhaustiveMsg : ModuleCtx ->
-  Oracle ->
-  Mono ->
-  List (List Pat) ->
-  Bool ->
-  (String, Option String)
-nonExhaustiveMsg mctx oracle scrutTy rows binder =
-  match usefulWitness oracle (matchCol0Type scrutTy) rows 1
-    Some (w :: _) =>
-      let witnessStr =
-        renderWitness (respelledWitness mctx.mcCells.matchOracle.value w)
-      if binder then
-        let (msg, hint) =
-          binderNonExhaustiveMsg (matchCol0Type scrutTy) witnessStr
-        (msg, Some hint)
-      else
-        let hint =
-          if witnessStr == "_" then
-            "add a `_ => ...` arm"
-          else
-            "add a `\{witnessStr} => ...` arm or a `_` wildcard"
-        let msg =
-          "Warning: non-exhaustive match\{tyOfMsg (matchCol0Type scrutTy)}: missing `\{witnessStr}`"
-        (msg, Some hint)
-    _ => (nonExhaustiveMatchWarning, Some "add a `_ => ...` arm")
-
--- one single-column matrix row per non-guarded arm (its desugared pattern)
-nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)
-nonGuardedRows _mctx [] = []
-nonGuardedRows mctx ((Arm pat [] _) :: rest) =
-  [desugarPat mctx.mcCells.matchOracle.value pat] :: nonGuardedRows mctx rest
-nonGuardedRows mctx ((Arm _ _ _) :: rest) = nonGuardedRows mctx rest
 
 inferArms : TcEnv ->
   Option Mono ->
@@ -3695,22 +1482,17 @@ inferLetGroup env want binds body =
 -- generalize
 processLetGroup : TcEnv -> List LetBind -> TcEnv
 processLetGroup env binds =
-  enterLevel env.teDyn.dcModule ()
-  beginEffectSummaryScope env.teDyn.dcModule ()
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
-  let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
-  let summaries = map (localBindingSummary env.teDyn.dcModule) binds
-  each
-    (entry => recordLetBindType env.teDyn.dcModule.mcGraph entry)
-    (zipL binds summaries)
+  let mctx = env.teDyn.dcModule
+  enterLevel mctx ()
+  beginEffectSummaryScope mctx ()
+  let marks = goalMarks mctx
+  let summaries = map (localBindingSummary mctx) binds
+  each (entry => recordLetBindType mctx.mcGraph entry) (zipL binds summaries)
   let placeholders = map (p => (fst p, monoScheme (snd p).bsValue)) summaries
   let recursive =
     map (p => (fst p, monoScheme (snd p).bsRecursiveValue)) summaries
   let env2 = extendLocalVars env recursive
-  each
-    (bind => forgetLocalAbs env.teDyn.dcModule.mcGraph (letBindName bind))
-    binds
+  each (bind => forgetLocalAbs mctx.mcGraph (letBindName bind)) binds
   let inferred = inferLetBinds env2 (zipL binds summaries)
   let lscopes = map fst inferred
   each (entry => checkRecursiveValue env.teDyn (snd entry)) summaries
@@ -3727,62 +1509,31 @@ processLetGroup env binds =
       env.teDyn
       NumBoundaryOwnedGroup
       (map (letBindGeneralizes env) (zipL binds summaries))
-  exitLevel env.teDyn.dcModule ()
+  exitLevel mctx ()
   let genv =
     generalizeGroup
       env
-      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
+      marks
       residuals
       (map snd inferred)
       (zipL binds placeholders)
-  -- Let-alias evasion (#816): a LOCAL constrained binding (`let f = hh`
-  -- re-generalizing `hh : Num x => x -> x`) that registered NOTHING in
-  -- schemeObligationsRef (only top-level SCCs do) would leave a later use `f x` with
-  -- no obligation at all: the one recorded at the RHS occurrence stays on a var the
-  -- generalization then orphans, Int defaulting quietly satisfies it, and a
-  -- scheme-var instantiation sails through check into an eval panic / native
-  -- SEGFAULT.  Register the group
-  -- exactly as processSCC does; instantiateVarTrackedWithSubst's per-use re-recording
-  -- then feeds the same call-obligation window every checker reads.  Name
-  -- collisions across bodies are safe: the obligation ids are the scheme's own
-  -- quantified ids, and substMonos skips entries whose ids a different scheme's
-  -- instantiation does not map.
-  let addedObls =
-    wLive env.teDyn.dcModule env.teDyn.dcModule.mcCells.implObls oblN0
-  let callOblsDelta = liveCallObls env.teDyn.dcModule callN0
+  -- Each member's scheme takes its obligations as a lone `let`'s does
+  -- (`registerLocalScheme`).
+  let addedObls = wLive mctx mctx.mcCells.implObls marks.gmObls
+  let callOblsDelta = liveCallObls mctx marks.gmCalls
   let schemes = groupSchemesOf genv binds
-  each (p => declareQuantified env.teDyn.dcModule (snd p)) schemes
-  -- Register EVERYWHERE, not only inside a method body.  The
-  -- uniform deferral (`undeterminedGoalExempt`'s OD2 test) makes a generalizable
-  -- where/let var defer into the enclosing scheme rather than trip an ambiguity
-  -- reject, closing the orphaned-local-constraint S0 (#827).  See registerLocalScheme.
-  -- Dict-slot forwarding rides callOblsDelta's PCallSlot obligations (see
-  -- registerLocalScheme).
-  let contextOver =
-    oncePerVars (inferredContext env.teDyn.dcModule callOblsDelta addedObls)
+  each (p => declareQuantified mctx (snd p)) schemes
+  let contextOver = oncePerVars (inferredContext mctx callOblsDelta addedObls)
   each
     ((LetBind name _ loc _, (_, member)) => match lookupVar genv name
       Some sch =>
-        let context =
-          registerLocalContext env.teDyn.dcModule name sch contextOver
-        refuseOpenedContext env.teDyn.dcModule callOblsDelta addedObls context
-        recordHoverBinder
-          env.teDyn.dcModule
-          name
-          (Some loc)
-          (schemeMono member)
-          context
+        let context = registerLocalContext mctx name sch contextOver
+        refuseOpenedContext mctx callOblsDelta addedObls context
+        recordHoverBinder mctx name (Some loc) (schemeMono member) context
       None => ())
     (zipL binds placeholders)
-  registerLocalGroupAbs genv oblN0 callN0 (zipL binds lscopes)
+  registerLocalGroupAbs genv marks.gmObls marks.gmCalls (zipL binds lscopes)
   genv
-
--- the generalized (name, scheme) pairs of a just-closed local group
-groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
-groupSchemesOf _env [] = []
-groupSchemesOf genv ((LetBind name _ _ _) :: rest) = match lookupVar genv name
-  Some sch => (name, sch) :: groupSchemesOf genv rest
-  None => groupSchemesOf genv rest
 
 -- Each member's local scope, and the row evaluating the member performs where
 -- the group stands: its body's, for a member with no parameter.
@@ -3810,120 +1561,6 @@ inferLetBinds env ((LetBind name clauses _ _, (_, owned)) :: rest) =
         owned.bsForce
     _ => ()
   (lscope, evaluated) :: inferLetBinds env rest
-
--- A binder's declared variables join the set every instance-head matcher holds
--- rigid (`declaredSigVarIds`), from the binder's close on.
-export
-declareRigidVars : ModuleCtx -> List String -> Unit
-declareRigidVars _mctx [] = ()
-declareRigidVars mctx keys =
-  mctx.mcCells.declaredSigVarIds :=
-    omFromNames keys mctx.mcCells.declaredSigVarIds.value
-
--- Extended Pass A: same as preunifySigs but also returns the tyvar maps (for
--- the signature-too-general check after body inference).  Returns a pair:
--- (constraintRegs, sigTvMaps) where sigTvMaps is [(name, sig_ast, tvs)] for
--- each signed member.
--- #1161: each reg is a TRIPLE — (name, slot-parallel (iface, mono) pairs,
--- slot-parallel predicate argument VECTORS).  The third is carried alongside the first
--- two, never instead of them, so nothing downstream that sizes or orders dict slots can
--- move.
-export
-preunifySigsEx : ModuleCtx ->
-  List ScopedMember ->
-  (List ConstraintReg, List (String, Ty, List (String, Mono)))
-preunifySigsEx mctx xs0 = go xs0
-  where
-    go [] = ([], [])
-    go (member :: rest) =
-      let m = member.smName
-      let v = member.smMono
-      let (restRegs, restTvs) = go rest
-      match omLookup m mctx.mcCells.sigTyMapRef.value
-        Some ty =>
-          member.smSigned := True
-          let (signedMono, tvs, sigVars, forceBound) =
-            instantiateSigTracked mctx ty
-          noteDeclaration mctx member.smScope tvs None
-          let contextArgs =
-            constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs
-          let ifaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs
-          let contract = DeclaredContract {
-            dclBy = ByDeclaration,
-            dclScope = member.smScope,
-            dclHeads = [],
-            dclType = signedMono,
-            dclForce = optionOr pureRow forceBound,
-            dclContext = declaredPredicateSlots ifaceMonos contextArgs,
-          }
-          let named = instantiatedIndices contract
-          member.smDeclaredVars :=
-            declaredVarMonos tvs (sigVarsIn named.dxRows named.dxAuths sigVars)
-          member.smDeclared := declareContract mctx contract
-          member.smForceBound := forceBound
-          member.smRecursive :=
-            Some
-              (contractBinding mctx ty (if isSome forceBound then
-                None
-              else
-                member.smForce))
-          bindFrom (dynFor mctx) v signedMono
-          let reg = ConstraintReg {
-            crName = m,
-            crScope = member.smScope,
-            crSigVars = sigVars,
-            crIfaceMonos = ifaceMonos,
-            crArgVecs = contextArgs,
-          }
-          (reg :: restRegs, (m, ty, tvs) :: restTvs)
-        None =>
-          unify mctx v member.smOwned.bsValue
-          (restRegs, restTvs)
-
--- The environment entry a signature [ty] alone determines, before its binding's
--- body is inferred: the scheme it declares and the predicates of its context.
--- Forcing the binding performs the row the signature leads with, or
--- [inferredForce] where it writes none.
-export
-contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
-contractBinding mctx ty inferredForce =
-  let SigScheme { ssScheme = declared, ssVars = tvs, ssSigVars = sigVars } =
-    sigToSchemeTvs mctx ty
-  let slots = writtenPredicates mctx ty tvs sigVars
-  let (Forall ids eids aids sources declaredForce declaredValue) = declared
-  EnvBinding {
-    ebValue = ValueScheme {
-      vsScheme =
-        Forall
-          ids
-          eids
-          aids
-          sources
-          (optionOr declaredForce inferredForce)
-          declaredValue,
-      vsDeclared = Some CDeclared {
-        cdSlots = predicateSlotCSlots slots,
-        cdPrefix = CDPLen (listLen slots),
-        cdArgs = predicateSlotArgs slots,
-      },
-    },
-    ebMethodRow = None,
-    ebStandalone = None,
-    ebBuiltBy = None,
-  }
-
--- The span of the expression whose value [e] is: a `let … in`, which has no
--- span of its own, returns its body's value, and a block returns its last
--- statement's.
-export
-valueSpanLoc : Expr -> Option Loc
-valueSpanLoc (ELoc l _) = Some l
-valueSpanLoc (ELet _ _ _ _ body) = valueSpanLoc body
-valueSpanLoc (ELetGroup _ body) = valueSpanLoc body
-valueSpanLoc (EBlock stmts) = match last stmts
-  Some (DoExpr e) => valueSpanLoc e
-  _ => exprSpanLoc (EBlock stmts)
-valueSpanLoc e = exprSpanLoc e
 
 -- zip-unify the equal-length prefix of param types and peeled sig domains; a
 -- shorter [qs] (partial sig) pushes nothing past its end
@@ -4008,7 +1645,7 @@ inferClauseEff outer peel (written, body) =
   -- #2109: a signed clause's body is inferred AGAINST the signature's result
   -- type (result-first), so a fresh construction at a non-covariant slot meets
   -- the declaration while its own slot is still a metavariable.  See
-  -- `inferExpected`.  An unsigned clause is byte-identical to before.
+  -- `inferExpected`.
   let (bodyTy, bodyEff) = captureEffects
     env.teDyn.dcModule.mcCells.curEffect
     (joinCellOf env.teDyn.dcModule.mcGraph)

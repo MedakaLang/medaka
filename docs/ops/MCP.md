@@ -15,7 +15,7 @@ coding agents and how to use it.
 
 `medaka mcp` is an MCP (Model Context Protocol) server that talks JSON-RPC 2.0
 over stdio — one newline-delimited JSON object per message, exactly the shape
-`compiler/tools/mcp.mdk` implements. It exposes the compiler's own
+`compiler/tools/mcp.mdk` implements (each tool is a `compiler/tools/mcp_*.mdk` module). It exposes the compiler's own
 checks/queries to coding agents: think of it as an LSP, but shaped for an
 agent's tool-call loop instead of an editor's request/notification loop. It
 negotiates the client's requested protocol version (falling back to the

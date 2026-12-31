@@ -146,7 +146,6 @@ baselineAllowedGo rows0 file rule = go rows0
 -- One entry per DISTINCT rule name in `names`, with how many times it occurs,
 -- rule-sorted.  `names` is one entry per finding, so the count is the finding
 -- count for that rule in that file.
-export
 ruleCounts : List String -> List (String, Int)
 ruleCounts names = map (r => (r, occurrencesOf r names)) (sortUniqS names)
 
@@ -186,7 +185,6 @@ baselineViolationLine file (Overrun { rule, found, allowed }) =
 
 -- The rules a file busted, as a plain name list — the input both promotion
 -- surfaces below reduce to.
-export
 baselineBustedRules : LintBaseline -> String -> List String -> List String
 baselineBustedRules base file names =
   map (v => bustedRuleOf v) (baselineViolations base file names)
@@ -234,6 +232,8 @@ export
 diagCodeOf : Diag -> String
 diagCodeOf (Diag _ code _ _ _ _ _) = diagIdText code
 
+-- `applyFindingDeny` for serialized diagnostics.
+export
 promoteDiags : List String -> List Diag -> List Diag
 promoteDiags [] diags = diags
 promoteDiags names diags = map (d => promoteDiag names d) diags
@@ -260,7 +260,6 @@ renderLintBaseline perFile = stringConcat [
   "\n",
 ]
 
-export
 baselineRowsOf : List (String, List String) -> List BaselineRow
 baselineRowsOf perFile =
   flatMap ((file, names) => map (baselineRowOf file) (ruleCounts names)) perFile
@@ -364,12 +363,10 @@ readLintExempt known cwd path = match readFile path
       [] => Ok (LintExempt cwd rows)
       r :: _ => Err (exemptMissingFileErr path r.exemptFile)
 
-export
 exemptMissingFileErr : String -> String -> String
 exemptMissingFileErr origin file =
   "\{origin}: row for '\{file}' names a file that does not exist"
 
-export
 parseLintExempt : List String ->
   String ->
   String ->

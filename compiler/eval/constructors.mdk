@@ -1,0 +1,70 @@
+-- A program's constructors as the evaluator reads them: the value each one builds,
+-- the type that owns it, and the field order of a constructor with named fields.
+
+import eval.value.{Value(..)}
+import frontend.ast.{
+  declaredRecordFieldOrders, ConPayload(..), Variant(..), Decl(..)
+}
+import list.{zip}
+import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
+import support.util.{listLen, reverseL}
+
+-- The type that owns each constructor.  A driver fills it before evaluation starts.
+export
+ctorToTypeRef : Ref (List (String, String))
+ctorToTypeRef = Ref []
+
+-- Each named-field constructor's field names, in declaration order.  A positional
+-- constructor has no entry.  Read at every field access, so it is a map: a program
+-- may declare hundreds.
+export
+ctorFieldOrdersRef : Ref (OrdMap (List String))
+ctorFieldOrdersRef = Ref omEmpty
+
+-- Reads the table off a program's declarations.  The first declaration of a
+-- constructor name wins.
+export
+installCtorFieldOrders : List Decl -> Unit
+installCtorFieldOrders decls =
+  ctorFieldOrdersRef :=
+    omFromPairs (reverseL (declaredRecordFieldOrders decls)) omEmpty
+
+-- The fields of a positional VCon built by a named-field constructor, by name in
+-- declaration order; `None` for a constructor `ctorFieldOrdersRef` does not hold.
+export
+namedCtorFields : String -> List (Value e) -> Option (List (String, Value e))
+namedCtorFields ctor vals =
+  map (order => zip order vals) (omLookup ctor !ctorFieldOrdersRef)
+
+export
+makeCtor : String -> Int -> Value e
+makeCtor name arity = makeCtorGo name arity []
+
+makeCtorGo : String -> Int -> List (Value e) -> Value e
+makeCtorGo name arity acc
+  | arity <= 0 = VCon name (reverseL acc)
+  | otherwise = VPrim (v => makeCtorGo name (arity - 1) (v :: acc))
+
+export
+collectCtors : List Decl -> List (String, Value e)
+collectCtors prog = flatMap ctorsOfDecl prog
+
+ctorsOfDecl : Decl -> List (String, Value e)
+ctorsOfDecl (DData { dataCtors = variants }) = map ctorEntry variants
+ctorsOfDecl (DNewtype { newtypeCtor = con, newtypeFieldTy = fty }) =
+  [ctorEntry (Variant con (ConPos [fty]))]
+ctorsOfDecl (DAttrib _ d) = ctorsOfDecl d
+ctorsOfDecl _ = []
+
+ctorEntry : Variant -> (String, Value e)
+ctorEntry (Variant n payload) = (n, makeCtor n (payloadArity payload))
+
+payloadArity : ConPayload -> Int
+payloadArity (ConPos tys) = listLen tys
+payloadArity (ConNamed fs _) = listLen fs
+
+-- `True`, `False` and `otherwise`, which a program with no prelude also uses.
+export
+boolSeeds : List (String, Value e)
+boolSeeds =
+  [("True", VBool True), ("False", VBool False), ("otherwise", VBool True)]

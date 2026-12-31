@@ -1,5 +1,7 @@
 -- compiler/tools/mcp_schema.mdk — the JSON Schema of an MCP tool's arguments.
-import json.{Json(..), asObject, asString, get, jArray, jObject, render}
+import json.{
+  Json(..), asObject, asString, get, jArray, jObject, render, asArray
+}
 import list.{findMap}
 
 {- | An argument: its name, JSON type and description. -}
@@ -65,3 +67,20 @@ kindText declared "array" = match itemKind declared
 kindText _ "integer" = "an integer"
 kindText _ "object" = "an object"
 kindText _ kind = "a \{kind}"
+
+-- `paths` -> `List String`, or `None` if missing, not a JSON array, or
+-- containing any non-string element — a malformed `paths` is reported as an
+-- argument error, never silently dropped/skipped element-by-element.
+export
+pathsArg : Json -> Option (List String)
+pathsArg args = do
+  v <- get "paths" args
+  do
+    arr <- asArray v
+    allJsonStrings (toList arr)
+
+allJsonStrings : List Json -> Option (List String)
+allJsonStrings [] = Some []
+allJsonStrings (j :: rest) = match (asString j, allJsonStrings rest)
+  (Some s, Some ss) => Some (s :: ss)
+  _ => None

@@ -1,7 +1,7 @@
 -- Arms of a decision that an or-pattern's alternatives share: each such body is
 -- emitted once, in a block its alternatives branch to.
 
-import backend.wasm_demand.{Env, envBindPat}
+import backend.wasm_scope.{Env, envBindPat}
 import ir.core_walk.{guardBinders, patBinders}
 import ir.match_decision.{sharedArms}
 import frontend.ast.{Pat(..)}

@@ -19,12 +19,12 @@
 -- Without MEDAKA_PERF set the driver exits silently.
 -- Use test/profile_compiler.sh [N] to collect min-of-N and print a table.
 
+import types.tc_drive.{DriveInputs(..)}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{openWalk, resolveGraph, resolvedErrorsByModule}
 import driver.loader.{loadProgram}
 import types.typecheck.{checkModules}
-import types.tc_types.{DriveInputs(..)}
 import support.timer.{
   perfEnabled,
   now,
@@ -37,7 +37,6 @@ import support.opcount.{setOpCounting, opSnap}
 import support.util.{listLen}
 import entries.entry_support.{rootsOrDefault, desugarPair, loadedInputs}
 
-export
 oracleMain : Unit -> <IO> Unit
 oracleMain () = match args ()
   runtimeP :: coreP :: entry :: roots =>

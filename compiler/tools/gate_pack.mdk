@@ -1060,7 +1060,6 @@ balPinPlace n gs p = match balShardOfGate p gs
   Some other =>
     "row '\{n}': pinned gate '\{p}' is committed on row '\{other}' instead"
 
-export
 balShardOfGate : String -> List Gate -> Option String
 balShardOfGate n gs = map (g => g.shard) (find (g => g.name == n) gs)
 

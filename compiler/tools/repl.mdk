@@ -27,7 +27,7 @@
 --   * Non-parse errors lack source locations (compiler AST is location-stripped).
 --   * No :load / :reload commands.
 
-import frontend.ast.{Decl(..), DataVis(..), Ns(..)}
+import frontend.ast.{Decl(..), DataVis(..), Ns(..), isImport}
 import frontend.parser.{
   parseLocatedResult, parseResult, ParseError, parseErrorLine, parseErrorCol,
   parseErrorMessage
@@ -45,24 +45,27 @@ import driver.diagnostics.{desugaredModPairs, loadErrorText}
 import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
 import driver.stage_diags.{resDiagText}
 import driver.diag_text.{tcDiagText}
-import driver.loader.{
-  EntryTrust(..), LoadedDecls, dropPathTriple, entryTrust, loadErrorMessage,
-  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE, packageFaultsOf,
-  projectTrust, stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
+import driver.module_trust.{
+  EntryTrust(..), entryTrust, projectTrust, stdlibOwnership
 }
+import driver.load_records.{LoadedDecls(..), idAndDecls}
+import driver.load_error.{loadErrorMessage}
+import driver.loader.{
+  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE
+}
+import driver.load_graph.{packageFaultsOf}
+import driver.entry_file.{stdinEntry}
+import driver.search_roots.{targetEntryRoots, targetSearchRoots}
 import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}
-import eval.eval.{
-  Value(..),
-  evalModulesRootEnvFacts,
-  testCapableExterns,
-  renderValue,
-  lookupBinding,
-  force,
-  applyValue,
-}
+import eval.eval.{evalModulesRootEnvFacts}
+import eval.value.{Value(..), force}
+import eval.render.{renderValue}
+import eval.env.{lookupBinding}
+import eval.expr.{applyValue}
+import eval.externs.{testCapableExterns}
 import support.ordmap.{OrdMap, omEmpty}
 import support.path.{canonicalOrSelf, joinPath}
 import tools.doctest.{hasUseDecls}
@@ -185,14 +188,12 @@ userSchemes ((n, s) :: rest) known
   | otherwise = (n, s) :: userSchemes rest known
 
 -- No module a session imports has it: a module id is a dotted path of names.
-export
 sessionModuleId : String
 sessionModuleId = "$repl"
 
 -- The walk a session line resolves under: the internal-extern guard on, the
 -- session module exempt from it when [trust] says so, and the modules it imports
 -- judged as [imported] says.
-export
 sessionWalk : EntryTrust -> Imported -> List Decl -> List Decl -> ResolveWalk
 sessionWalk trust imported runtimeDecls preludeDecls = { openWalk runtimeDecls preludeDecls |
   rwAllowInternal = False,
@@ -217,7 +218,6 @@ public export data Imported = Imported {
 }
 
 -- What a session that imports nothing holds.
-export
 nothingImported : EntryTrust -> Imported
 nothingImported trust = Imported {
   imports = [],
@@ -247,9 +247,9 @@ importedModules roots parsed source =
   match load.jlResult
     Err fault => Err (loadErrorMessage fault)
     Ok (modules, _) => Ok (
-      filter ((mid, path, _) => path /= stdinEntry && mid /= "core") modules,
+      filter (m => m.path /= stdinEntry && m.modId /= "core") modules,
       load.jlSources,
-      flatMap thirdOf (filter ((_, path, _) => path == stdinEntry) modules),
+      flatMap (m => m.decls) (filter (m => m.path == stdinEntry) modules),
     )
 
 -- The roots the imports of a session resolve against: the working directory's
@@ -271,7 +271,7 @@ sessionImports session inputs =
         roots
         session.seParsed
         (joinWith "" (map fst importing))
-      let pairs = map dropPathTriple loaded
+      let pairs = map idAndDecls loaded
       let (trusted, classes) =
         projectTrust stdinEntry roots session.seStdlibDir pairs
       let (_, owned) =
@@ -327,13 +327,6 @@ runPipeline src newDecls =
     Ok imported =>
       let written = filter (d => not (isImport d)) (flatMap snd inputs)
       runSession session imported (desugar (imported.imports ++ written))
-
-isImport : Decl -> Bool
-isImport (DUse _ _ _) = True
-isImport _ = False
-
-thirdOf : (a, b, c) -> c
-thirdOf (_, _, c) = c
 
 runSession : Session -> Imported -> List Decl -> <IO> PipelineResult
 runSession session imported combined =
@@ -425,7 +418,6 @@ probeSession inputs =
 -- the child cannot be set up.  The message names the line within the session
 -- source, which is the only place a location survives the child's abort.  The
 -- child's `main` is the probe's own, which does nothing.
-export
 initFailure : String -> String -> <IO> Option String
 initFailure medaka src =
   let root = scratchRoot ()
@@ -495,12 +487,10 @@ replWrapPrefix = "expr () = "
 
 -- The name the parsed function takes in place of the prefix's.  The `$` keeps it
 -- from every name a session declares or an expression reads.
-export
 replBinderName : String
 replBinderName = "$replExpr"
 
 -- [src] read as an expression: the unit function it is the body of.
-export
 parseExpression : String -> Result ParseError (List Decl)
 parseExpression src = map bound (parseResult (replWrapPrefix ++ src))
   where

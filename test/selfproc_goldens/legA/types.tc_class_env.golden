@@ -1,0 +1,39 @@
+buildClassEnvGo : GraphCtx -> List (TabKey, List Kind) -> Map String (List (TabKey, List Kind)) -> List DeclEnvModule -> ClassEnv -> ClassEnv
+ceAddRows : List CeRow -> ClassEnv -> ClassEnv
+ceInsertRow : CeRow -> ClassEnv -> ClassEnv
+ceLookupAt : RegKey -> Int -> ClassEnv -> Option CeRow
+ceLookupGraph : RegKey -> ClassEnv -> Option CeRow
+ceMethodOf : List (String, List Kind) -> IfaceMethod -> CeMethod
+ceMethodTyAt : IfaceRef -> String -> Int -> ClassEnv -> Option MethodTy
+ceMethodTyIn : List String -> String -> List CeMethod -> Option MethodTy
+ceParamKindsAt : Int -> ClassEnv -> TyConOrigin -> String -> Option (List Kind)
+ceRequiredAt : RegKey -> Int -> ClassEnv -> Option (List String)
+ceRowDoneKey : CeRow -> String
+ceRowHasConstructorParam : CeRow -> Bool
+ceRowIface : CeRow -> IfaceRef
+ceRowIfaceName : CeRow -> String
+ceRowKey : CeRow -> RegKey
+ceRowLoc : CeRow -> Option Loc
+ceRowMethodNames : CeRow -> List String
+ceRowMethods : CeRow -> List CeMethod
+ceRowOfIface : ClassEnv -> IfaceRef -> Option CeRow
+ceRowOrd : CeRow -> Int
+ceRowParamKinds : CeRow -> List (List Kind)
+ceRowRequired : CeRow -> List String
+ceRowSupers : CeRow -> List Super
+ceRowTyparams : CeRow -> List String
+ceRowsOwnedBy : Int -> ClassEnv -> List CeRow
+ceRowsVisibleAt : Int -> ClassEnv -> List CeRow
+ceSlotKindsAt : RegKey -> Int -> Int -> ClassEnv -> Option (List Kind)
+classEnvDeclFact : Decl -> List IfaceFacts
+classEnvDeclFacts : List Decl -> List IfaceFacts
+classEnvFinish : ClassEnv -> ClassEnv
+classEnvModuleRows : GraphCtx -> List (TabKey, List Kind) -> Map String (List (TabKey, List Kind)) -> DeclEnvModule -> ClassEnv -> List IfaceFacts -> List CeRow
+classEnvRowsFix : (List CeRow -> List CeRow) -> Int -> List CeRow -> List CeRow
+classEnvRowsOf : GraphCtx -> (ClassEnv -> KindReads) -> Int -> ClassEnv -> List IfaceFacts -> List CeRow
+nthKindList : Int -> List (List Kind) -> Option (List Kind)
+ownKindEntries : GraphCtx -> List (TabKey, List Kind) -> DeclEnvModule -> List (TabKey, List Kind)
+refersAhead : List IfaceFacts -> Bool
+requiredMethodNames : List IfaceMethod -> List String
+sameCeRowKinds : List CeRow -> List CeRow -> Bool
+superLookup : GraphCtx -> IfaceRef -> Option (List String, List Super)

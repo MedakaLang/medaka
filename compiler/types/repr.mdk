@@ -20,7 +20,6 @@ import types.effect_authority.{
   authRetag, authSubN, renderAuthorityWith, renderQualifierWith
 }
 import types.effect_rows.{
-  renderAtoms,
   renderAtomsWith,
   Atom(..),
   effrowNorm,
@@ -145,7 +144,7 @@ public export data IfaceRef = IfaceRef {
 --
 -- [voIds] cannot be derived from it.  One producer has only an id (it lifts a `CSlot`,
 -- whose payload is `csId : Int`), and a `Mono` is a `Ref Tyvar` that cannot be minted
--- from an id.  [voIds] is also what counts dictionary slots (`leadInferredPred`), which a
+-- from an id.  [voIds] is also what counts dictionary slots (`tc_residual.hasLead`), which a
 -- ground argument has no part in.  When [voArgs] is non-empty, [voIds] holds the ids of
 -- exactly its bare-variable positions, in order.
 public export data VecObl = VecObl {
@@ -456,7 +455,6 @@ ppMono t =
   let cnt = Ref 0
   ppGo ctx cnt 0 t
 
-export
 letters : String
 letters = "abcdefghijklmnopqrstuvwxyz"
 
@@ -721,11 +719,6 @@ ppBinderBound ctx cnt cell =
       }
       " @\{ppQualTerm ctx cnt bound}"
     _ => ""
-
-export
-effStr : List Atom -> String
-effStr [] = ""
-effStr labels = "<" ++ renderAtoms labels ++ "> "
 
 export
 ppEach : Ref TypeNames -> Ref Int -> Int -> List Mono -> List String

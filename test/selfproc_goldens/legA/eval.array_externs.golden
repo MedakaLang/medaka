@@ -1,0 +1,25 @@
+blockLength : Int -> <e> Int
+doSetRef : Ref (Value e) -> Value e -> <e> Value e
+lowByte : Int -> Int
+pArrayBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
+pArrayCopy : Value e -> <e> Value e
+pArrayFill : Value e -> Value e -> <e> Value e
+pArrayFromList : Value e -> <e> Value e
+pArrayGetUnsafe : Value e -> Value e -> <e> Value e
+pArrayLength : Value e -> <e> Value e
+pArrayMake : Value e -> Value e -> <e> Value e
+pArrayMakeWith : Value e -> Value e -> <e> Value e
+pArraySetUnsafe : Value e -> Value e -> Value e -> <e> Value e
+pByteBlockBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
+pByteBlockCopyUnsafe : Value e -> Value e -> <e> Value e
+pByteBlockFromIntArray : Value e -> <e> Value e
+pByteBlockFromString : Value e -> <e> Value e
+pByteBlockGetUnsafe : Value e -> Value e -> <e> Value e
+pByteBlockLength : Value e -> <e> Value e
+pByteBlockMake : Value e -> <e> Value e
+pByteBlockSetUnsafe : Value e -> Value e -> Value e -> <e> Value e
+pByteBlockToIntArray : Value e -> <e> Value e
+pByteBlockToString : Value e -> <e> Value e
+pRef : Value e -> <e> Value e
+pSetRef : Value e -> Value e -> <e> Value e
+pSha256Native : Value e -> <e> Value e

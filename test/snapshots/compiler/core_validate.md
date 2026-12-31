@@ -1,5 +1,5 @@
 # META
-source_lines=1826
+source_lines=1803
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
@@ -22,7 +22,7 @@ import backend.wasm_demand.{validateWasmDemand}
 -- refused: the emitters keep no field-order table to fall back on.
 --
 -- The call check: every application carries the mode its head's defined arity
--- gives it (`core_ir_lower.definedArityOf`, the helper the lowering's stamp
+-- gives it (`call_modes.definedArityOf`, the helper the lowering's stamp
 -- reads).  A known head's defined arity is the pattern count of the clause it
 -- names (a top-level or let-group binding, the entry an `RKey` route selects,
 -- the binding a `CDict` names, less the dictionaries the
@@ -98,6 +98,7 @@ import ir.core_ir.{
   CClause(..),
   CImplEntry(..),
   CImplBody(..),
+  ImplPin(..),
   ImplSym(..),
   MethodEvidence(..),
   CProgram(..),
@@ -294,8 +295,7 @@ validatePlanImplGroups (CProgram _ _ _ impls _ _) plan =
 -- a slot.  It is off for wasm: the wasm plan is built over a reach-filtered
 -- program that drops every impl of a method no reachable body names, so an
 -- instance's table there has empty fills, which the wasm emitter fills with a
--- trap (`wasm_emit.slotFunctionW`).
-export
+-- trap (`wasm_emit_dicts.slotFunctionW`).
 validateMethodTables : Backend -> EmitPlan -> CProgram -> List String
 validateMethodTables WasmBackend _ _ = []
 validateMethodTables _ plan _ =
@@ -486,10 +486,6 @@ validateExterns (Walk _ found _ _ _ _ _ _) = reverseL found
 validateRecords : Walk -> List String
 validateRecords (Walk _ _ bad _ _ _ _ _) = reverseL bad
 
-export
-renderRecordRefusal : List String -> String
-renderRecordRefusal bad = joinWith "\n" bad
-
 -- One line per application whose mode its head's defined arity contradicts, in
 -- program order; empty for a well-stamped program.
 validateCalls : CProgram -> Walk -> List String
@@ -568,13 +564,13 @@ methodResultRows (row :: rest) seen bad =
       "invalid callback position"
     else
       ""
-  methodResultRows rest (omInsert
-    row.iface
-    (omInsert row.method () methods)
-    seen) (if why == "" then
-    bad
-  else
-    "method result: \{why} [\{row.iface}#\{row.method}]" :: bad)
+  methodResultRows
+    rest
+    (omInsert row.iface (omInsert row.method () methods) seen)
+    (if why == "" then
+      bad
+    else
+      "method result: \{why} [\{row.iface}#\{row.method}]" :: bad)
 
 callbackPositionsValid : Int -> Int -> List Int -> Bool
 callbackPositionsValid _ _ [] = True
@@ -674,7 +670,7 @@ leadingMethodDicts method k ((PVar x _ _) :: rest) =
 leadingMethodDicts _ k _ = k
 
 -- The impl-symbol check: every impl entry carries the symbol words
--- `core_ir_lower.stampImplSymbols` wrote, and a supplied method's interface word
+-- `instance_symbols.stampImplSymbols` wrote, and a supplied method's interface word
 -- is the qualified word its canonical key opens with.  The emitters only prefix
 -- and join the stamp, so an entry with none would define a symbol named after
 -- nothing.
@@ -710,18 +706,11 @@ implSymbolFaults (CImplEntry method _ _ (CImplDefault _ tag _ (ImplSym sym iface
 -- Rows are deduplicated by (method, symbol tag, key) first, so a multi-clause impl
 -- and the joint list's duplicated prelude impls never fire it.
 --
--- Run by both emitters before they write any text.  An entry carries no source
+-- The text of the first collision, if any.  An entry carries no source
 -- location, so the message names the canonical dispatch keys,
--- `<module>::<Interface>|<type arguments>|`.  It panics with its own unprefixed text
+-- `<module>::<Interface>|<type arguments>|`.  The caller panics with this unprefixed text
 -- rather than joining the `internal error:` findings of the other checks, because
 -- the message is user-actionable.
-export
-validateImplSymbolInjectivity : CProgram -> Unit
-validateImplSymbolInjectivity cp = match implSymbolCollision cp
-  Some message => panic message
-  None => ()
-
--- The refusal text for the first collision, if any.
 implSymbolCollision : CProgram -> Option String
 implSymbolCollision (CProgram _ _ _ impls _ _) =
   let rows = dedupBy implPreImageKey (flatMap taggedImplSymRow impls)
@@ -729,25 +718,25 @@ implSymbolCollision (CProgram _ _ _ impls _ _) =
     Some message => Some message
     None => checkImplSymbolsInjective rows omEmpty False
 
--- (method, symbol tag, canonical key) of a supplied-method entry
-taggedImplSymRow : CImplEntry -> List (String, String, String)
+-- The name a supplied-method entry is stamped with.
+taggedImplSymRow : CImplEntry -> List ImplPin
 taggedImplSymRow (CImplEntry m _ _ (CImplTagged _ key _ (ImplSym tag _ _) _ _ _)) =
-  [(m, tag, key)]
+  [ImplPin { method = m, key = key, symTag = tag }]
 taggedImplSymRow _ = []
 
-implPreImageKey : (String, String, String) -> String
-implPreImageKey (m, tag, key) = "\{m}\n\{tag}\n\{key}"
+implPreImageKey : ImplPin -> String
+implPreImageKey pin = "\{pin.method}\n\{pin.symTag}\n\{pin.key}"
 
 -- one pass, O(n log n).  The three data lines are UNINDENTED on purpose: they are
 -- CONTENT-derived (the symbol and the two dispatch keys), so a `stdout-line` pin can
 -- match them with `grep -qxF` against a whitespace-stripped claim value without
 -- false-draining on a rewording of the prose around them.
-checkImplSymbolsInjective : List (String, String, String) ->
+checkImplSymbolsInjective : List ImplPin ->
   OrdMap String ->
   Bool ->
   Option String
 checkImplSymbolsInjective [] _ _ = None
-checkImplSymbolsInjective ((m, tag, key) :: rest) seen native =
+checkImplSymbolsInjective ((ImplPin { method = m, key, symTag = tag }) :: rest) seen native =
   let sym =
     if native then
       LN.llvmName (LN.LImplMethod tag m)
@@ -762,10 +751,6 @@ checkImplSymbolsInjective ((m, tag, key) :: rest) seen native =
 implBodyTag : CImplBody -> String
 implBodyTag (CImplTagged tag _ _ _ _ _ _) = tag
 implBodyTag (CImplDefault _ tag _ _ _ _ _) = tag
-
-export
-renderCallRefusal : List String -> String
-renderCallRefusal bad = joinWith "\n" bad
 
 -- The names in `names` that have no extern catalog row.
 missingCatalogRows : List String -> List String
@@ -1491,7 +1476,7 @@ walkStmts ctx scope ((CSAssign _ e) :: rest) w =
 
 -- ── the tail check ───────────────────────────────────────────────────────────
 -- One line per application whose tail flag disagrees with its position, in
--- program order; empty for a program `core_ir_lower.markTailSites` flagged.
+-- program order; empty for a program `call_modes.markTailSites` flagged.
 -- The walk states the position rules itself rather than calling the pass that
 -- applies them, so the two can disagree.  Tail position starts at the body of a
 -- clause with a parameter and of a lambda, and passes through the branches of
@@ -1501,10 +1486,6 @@ walkStmts ctx scope ((CSAssign _ e) :: rest) w =
 validateTails : CProgram -> List String
 validateTails (CProgram groups _ _ impls _ _) =
   reverseL (tailImpls impls (tailBinds groups []))
-
-export
-renderTailRefusal : List String -> String
-renderTailRefusal bad = joinWith "\n" bad
 
 tailBinds : List CBind -> List String -> List String
 tailBinds [] acc = acc
@@ -1804,10 +1785,6 @@ shapeName (BoundLit t) = "a \{runtimeTypeName t} literal"
 shapeName BoundInt = "an integer literal"
 shapeName BoundCell = "a constructor cell"
 
-export
-renderBinderRefusal : List String -> String
-renderBinderRefusal bad = joinWith "\n" bad
-
 validatePhysicalDemand : Backend -> EmitPlan -> CProgram -> List String
 validatePhysicalDemand WasmBackend plan cp = match plan.wasmPhysical
   None => ["missing-wasm-demand-plan"]
@@ -1841,7 +1818,7 @@ validatePhysicalDemand _ _ _ = []
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true) (mem "ExternUse" true))))
 (DUse false (UseGroup ("ir" "extern_uses") ((mem "collectExternUses" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "unwrapStatic" false) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "MethodEvidence" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "MethodResultFact" true) (mem "CallMode" true) (mem "CallSite" true) (mem "noDeclFacts" false) (mem "givenNames" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "litRuntimeType" false) (mem "leadingDictParams" false) (mem "ifaceMethodArityKey" false) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "ifaceWordOfKey" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "unwrapStatic" false) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplPin" true) (mem "ImplSym" true) (mem "MethodEvidence" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "MethodResultFact" true) (mem "CallMode" true) (mem "CallSite" true) (mem "noDeclFacts" false) (mem "givenNames" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "litRuntimeType" false) (mem "leadingDictParams" false) (mem "ifaceMethodArityKey" false) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "ifaceWordOfKey" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false) (mem "runtimeTypeName" false))))
 (DUse false (UseAlias ("map") "BM"))
 (DUse false (UseGroup ("ir" "call_modes") ((mem "ArityEnv" false) (mem "CallScope" false) (mem "bindGroupScope" false) (mem "bindLetScope" false) (mem "bindPatScope" false) (mem "bindPatsScope" false) (mem "callModeFor" false) (mem "definedArityOf" false) (mem "entryArityRow" false) (mem "programArities" false))))
@@ -1873,7 +1850,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "bodyDefects" ((PVar "backend") (PVar "plan") (PVar "cp") (PVar "walk")) (EApp (EVar "firstShapeDefect") (EListLit (ELam ((PLit LUnit)) (EApp (EVar "validateRecords") (EVar "walk"))) (ELam ((PLit LUnit)) (EApp (EVar "validateBinderStamps") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EVar "validateSymbolOrigins") (EVar "cp"))) (ELam ((PLit LUnit)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "validateScalarOperators") (EVar "walk")) (EApp (EApp (EVar "validateCalls") (EVar "cp")) (EVar "walk"))) (EApp (EVar "validateImplSymbols") (EVar "cp"))) (EApp (EApp (EVar "validateMethodContexts") (EVar "cp")) (EVar "walk"))) (EApp (EVar "validateDispatchEvidence") (EVar "walk"))) (EApp (EApp (EApp (EVar "validateMethodResults") (EVar "plan")) (EVar "cp")) (EVar "walk")))) (ELam ((PLit LUnit)) (EApp (EVar "validateTails") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validateMethodTables") (EVar "backend")) (EVar "plan")) (EVar "cp"))))))
 (DTypeSig false "validatePlanImplGroups" (TyFun (TyCon "CProgram") (TyFun (TyCon "EmitPlan") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "validatePlanImplGroups" ((PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild) (PVar "plan")) (EApp (EApp (EVar "validateImplGroups") (EVar "impls")) (EFieldAccess (EVar "plan") "implGroups")))
-(DTypeSig true "validateMethodTables" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "validateMethodTables" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "validateMethodTables" ((PCon "WasmBackend") PWild PWild) (EListLit))
 (DFunDef false "validateMethodTables" (PWild (PVar "plan") PWild) (EBlock (DoLet false false (PVar "tables") (EFieldAccess (EVar "plan") "methodTables")) (DoLet false false (PVar "rows") (EApp (EApp (EVar "map") (ELam ((PVar "key")) (ETuple (EVar "key") (EApp (EApp (EVar "optionOr") (EVar "emptyTable")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "tables") "instances")))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "tables") "instances")))) (DoLet false false (PVar "filled") (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EApp (EApp (EVar "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "group"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "cs")) (EVar "cs"))) (EFieldAccess (EAnnot (EApp (EVar "snd") (EVar "r")) (TyCon "InstanceTable")) "fills"))))) (EVar "rows"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "instanceTableFaults") (EVar "tables")) (EApp (EVar "fst") (EVar "r"))) (EApp (EVar "snd") (EVar "r"))))) (EVar "rows")) (EApp (EApp (EVar "coverageFaults") (EApp (EVar "listLen") (EFieldAccess (EVar "plan") "implGroups"))) (EVar "filled"))))))
 (DTypeSig false "coverageFaults" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -1921,8 +1898,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "validateExterns" ((PCon "Walk" PWild (PVar "found") PWild PWild PWild PWild PWild PWild)) (EApp (EVar "reverseL") (EVar "found")))
 (DTypeSig false "validateRecords" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "validateRecords" ((PCon "Walk" PWild PWild (PVar "bad") PWild PWild PWild PWild PWild)) (EApp (EVar "reverseL") (EVar "bad")))
-(DTypeSig true "renderRecordRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "renderRecordRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
 (DTypeSig false "validateCalls" (TyFun (TyCon "CProgram") (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "validateCalls" ((PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild) (PCon "Walk" PWild PWild PWild PWild (PVar "bad") PWild PWild PWild)) (EBinOp "++" (EApp (EVar "reverseL") (EVar "bad")) (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "impls")) (EVar "omEmpty")) (EListLit))))
 (DTypeSig false "validateScalarOperators" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1965,23 +1940,19 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig false "implSymbolFaults" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "implSymbolFaults" ((PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") (PCon "ImplSym" (PVar "sym") PWild PWild) PWild PWild PWild))) (EBinOp "++" (EIf (EBinOp "==" (EVar "sym") (ELit (LString ""))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl symbol: entry has no stamped symbol [in impl ")) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "]")))) (EListLit)) (EIf (EBinOp "==" (EVar "iface") (EApp (EVar "ifaceWordOfKey") (EVar "key"))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl symbol: interface word `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` is not the qualified word `"))) (EApp (EVar "$core.display") (EApp (EVar "ifaceWordOfKey") (EVar "key")))) (ELit (LString "` of its key [in impl "))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "]")))))))
 (DFunDef false "implSymbolFaults" ((PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplDefault" PWild (PVar "tag") PWild (PCon "ImplSym" (PVar "sym") (PVar "ifaceTag") (PVar "keyTag")) PWild PWild PWild))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "sym") (ELit (LString ""))) (EBinOp "==" (EVar "ifaceTag") (ELit (LString "")))) (EBinOp "==" (EVar "keyTag") (ELit (LString "")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl symbol: default entry has no stamped symbol [in impl ")) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "]")))) (EListLit)))
-(DTypeSig true "validateImplSymbolInjectivity" (TyFun (TyCon "CProgram") (TyCon "Unit")))
-(DFunDef false "validateImplSymbolInjectivity" ((PVar "cp")) (EMatch (EApp (EVar "implSymbolCollision") (EVar "cp")) (arm (PCon "Some" (PVar "message")) () (EApp (EVar "panic") (EVar "message"))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "implSymbolCollision" (TyFun (TyCon "CProgram") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "implSymbolCollision" ((PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild)) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "dedupBy") (EVar "implPreImageKey")) (EApp (EApp (EVar "flatMap") (EVar "taggedImplSymRow")) (EVar "impls")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "checkImplSymbolsInjective") (EVar "rows")) (EVar "omEmpty")) (EVar "True")) (arm (PCon "Some" (PVar "message")) () (EApp (EVar "Some") (EVar "message"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "checkImplSymbolsInjective") (EVar "rows")) (EVar "omEmpty")) (EVar "False")))))))
-(DTypeSig false "taggedImplSymRow" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))
-(DFunDef false "taggedImplSymRow" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplTagged" PWild (PVar "key") PWild (PCon "ImplSym" (PVar "tag") PWild PWild) PWild PWild PWild))) (EListLit (ETuple (EVar "m") (EVar "tag") (EVar "key"))))
+(DTypeSig false "taggedImplSymRow" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "ImplPin"))))
+(DFunDef false "taggedImplSymRow" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplTagged" PWild (PVar "key") PWild (PCon "ImplSym" (PVar "tag") PWild PWild) PWild PWild PWild))) (EListLit (ERecordCreate "ImplPin" ((fa "method" (EVar "m")) (fa "key" (EVar "key")) (fa "symTag" (EVar "tag"))))))
 (DFunDef false "taggedImplSymRow" (PWild) (EListLit))
-(DTypeSig false "implPreImageKey" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyCon "String")))
-(DFunDef false "implPreImageKey" ((PTuple (PVar "m") (PVar "tag") (PVar "key"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))
-(DTypeSig false "checkImplSymbolsInjective" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig false "implPreImageKey" (TyFun (TyCon "ImplPin") (TyCon "String")))
+(DFunDef false "implPreImageKey" ((PVar "pin")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "pin") "method"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "pin") "symTag"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "pin") "key"))) (ELit (LString ""))))
+(DTypeSig false "checkImplSymbolsInjective" (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "checkImplSymbolsInjective" ((PList) PWild PWild) (EVar "None"))
-(DFunDef false "checkImplSymbolsInjective" ((PCons (PTuple (PVar "m") (PVar "tag") (PVar "key")) (PVar "rest")) (PVar "seen") (PVar "native")) (EBlock (DoLet false false (PVar "sym") (EIf (EVar "native") (EApp (EVar "LN.llvmName") (EApp (EApp (EVar "LN.LImplMethod") (EVar "tag")) (EVar "m"))) (EApp (EVar "WN.wasmName") (EApp (EApp (EVar "WN.WImplMethod") (EVar "tag")) (EVar "m"))))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "sym")) (EVar "seen")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "checkImplSymbolsInjective") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "key")) (EVar "seen"))) (EVar "native"))) (arm (PCon "Some" (PVar "prev")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "emitted impl-symbol collision: two DISTINCT impls of method `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` are emitted under one symbol.\ncollided symbol: "))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "\nimpl 1 key: "))) (EApp (EVar "$core.display") (EVar "prev"))) (ELit (LString "\nimpl 2 key: "))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "\nTwo distinct impls cannot share one emitted symbol: the backend would define one body twice (the native link fails) or keep one and silently drop the other. The two keys above are the impls' canonical dispatch keys, spelled `<module>::<Interface>|<type arguments>|`. Since #1950 those keys are spelled into the symbol by `private_mangle.injectiveIdent`, which is INJECTIVE, so this is NOT a naming mistake you can rename your way out of -- it means the emitted-symbol scheme itself lost injectivity. Please report this message, with both keys above.")))))))))
+(DFunDef false "checkImplSymbolsInjective" ((PCons (PRec "ImplPin" ((rf "method" (PVar "m")) (rf "key" None) (rf "symTag" (PVar "tag"))) false) (PVar "rest")) (PVar "seen") (PVar "native")) (EBlock (DoLet false false (PVar "sym") (EIf (EVar "native") (EApp (EVar "LN.llvmName") (EApp (EApp (EVar "LN.LImplMethod") (EVar "tag")) (EVar "m"))) (EApp (EVar "WN.wasmName") (EApp (EApp (EVar "WN.WImplMethod") (EVar "tag")) (EVar "m"))))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "sym")) (EVar "seen")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "checkImplSymbolsInjective") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "key")) (EVar "seen"))) (EVar "native"))) (arm (PCon "Some" (PVar "prev")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "emitted impl-symbol collision: two DISTINCT impls of method `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` are emitted under one symbol.\ncollided symbol: "))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "\nimpl 1 key: "))) (EApp (EVar "$core.display") (EVar "prev"))) (ELit (LString "\nimpl 2 key: "))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "\nTwo distinct impls cannot share one emitted symbol: the backend would define one body twice (the native link fails) or keep one and silently drop the other. The two keys above are the impls' canonical dispatch keys, spelled `<module>::<Interface>|<type arguments>|`. Since #1950 those keys are spelled into the symbol by `private_mangle.injectiveIdent`, which is INJECTIVE, so this is NOT a naming mistake you can rename your way out of -- it means the emitted-symbol scheme itself lost injectivity. Please report this message, with both keys above.")))))))))
 (DTypeSig false "implBodyTag" (TyFun (TyCon "CImplBody") (TyCon "String")))
 (DFunDef false "implBodyTag" ((PCon "CImplTagged" (PVar "tag") PWild PWild PWild PWild PWild PWild)) (EVar "tag"))
 (DFunDef false "implBodyTag" ((PCon "CImplDefault" PWild (PVar "tag") PWild PWild PWild PWild PWild)) (EVar "tag"))
-(DTypeSig true "renderCallRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "renderCallRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
 (DTypeSig false "missingCatalogRows" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "missingCatalogRows" ((PVar "names")) (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EVar "isNone") (EApp (EVar "catalogRow") (EVar "n"))))) (EVar "names")))
 (DTypeSig false "missingRowsMessage" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -2210,8 +2181,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "walkStmts" ((PVar "ctx") (PVar "scope") (PCons (PCon "CSAssign" PWild (PVar "e")) (PVar "rest")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkStmts") (EVar "ctx")) (EVar "scope")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "walkE") (EVar "ctx")) (EVar "scope")) (EVar "e")) (EVar "w"))))
 (DTypeSig false "validateTails" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "validateTails" ((PCon "CProgram" (PVar "groups") PWild PWild (PVar "impls") PWild PWild)) (EApp (EVar "reverseL") (EApp (EApp (EVar "tailImpls") (EVar "impls")) (EApp (EApp (EVar "tailBinds") (EVar "groups")) (EListLit)))))
-(DTypeSig true "renderTailRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "renderTailRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
 (DTypeSig false "tailBinds" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "tailBinds" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "tailBinds" ((PCons (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "tailBinds") (EVar "rest")) (EApp (EApp (EApp (EVar "tailClauses") (EVar "name")) (EVar "clauses")) (EVar "acc"))))
@@ -2324,8 +2293,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "shapeName" ((PCon "BoundLit" (PVar "t"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeTypeName") (EVar "t")))) (ELit (LString " literal"))))
 (DFunDef false "shapeName" ((PCon "BoundInt")) (ELit (LString "an integer literal")))
 (DFunDef false "shapeName" ((PCon "BoundCell")) (ELit (LString "a constructor cell")))
-(DTypeSig true "renderBinderRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "renderBinderRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
 (DTypeSig false "validatePhysicalDemand" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "validatePhysicalDemand" ((PCon "WasmBackend") (PVar "plan") (PVar "cp")) (EMatch (EFieldAccess (EVar "plan") "wasmPhysical") (arm (PCon "None") () (EListLit (ELit (LString "missing-wasm-demand-plan")))) (arm (PCon "Some" (PVar "physical")) () (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "validateWasmDemand") (EFieldAccess (EVar "plan") "constructorFacts")) (ERecordUpdate (EFieldAccess (EVar "plan") "wasmInputs") ((fa "trmcVerdicts" (EFieldAccess (EVar "plan") "trmc")) (fa "dispatchGroups" (EFieldAccess (EVar "plan") "dispGroups"))))) (EVar "cp")) (EFieldAccess (EVar "plan") "externRequirements")) (EVar "physical")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceDemand") (EFieldAccess (EVar "plan") "wasmDemand")) (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceHostKeys") (EFieldAccess (EVar "plan") "hostKeys"))) (EBinOp "/=" (EFieldAccess (EVar "physical") "jsImports") (EFieldAccess (EVar "plan") "jsImports"))) (EListLit (ELit (LString "wasm-source-demand-mismatch"))) (EListLit))))))
 (DFunDef false "validatePhysicalDemand" (PWild PWild PWild) (EListLit))
@@ -2342,7 +2309,7 @@ validatePhysicalDemand _ _ _ = []
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true) (mem "ExternUse" true))))
 (DUse false (UseGroup ("ir" "extern_uses") ((mem "collectExternUses" false))))
 (DUse false (UseGroup ("ir" "extern_lower") ((mem "externRuntimeKey" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "unwrapStatic" false) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "MethodEvidence" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "MethodResultFact" true) (mem "CallMode" true) (mem "CallSite" true) (mem "noDeclFacts" false) (mem "givenNames" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "litRuntimeType" false) (mem "leadingDictParams" false) (mem "ifaceMethodArityKey" false) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "ifaceWordOfKey" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "unwrapStatic" false) (mem "CExpr" true) (mem "CField" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplPin" true) (mem "ImplSym" true) (mem "MethodEvidence" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "MethodResultFact" true) (mem "CallMode" true) (mem "CallSite" true) (mem "noDeclFacts" false) (mem "givenNames" false) (mem "mapProgramBinders" false) (mem "BinderSite" true) (mem "litRuntimeType" false) (mem "leadingDictParams" false) (mem "ifaceMethodArityKey" false) (mem "LinkedRows" true) (mem "LinkedTables" true) (mem "ifaceWordOfKey" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "binderOrdinal" false) (mem "runtimeTypeName" false))))
 (DUse false (UseAlias ("map") "BM"))
 (DUse false (UseGroup ("ir" "call_modes") ((mem "ArityEnv" false) (mem "CallScope" false) (mem "bindGroupScope" false) (mem "bindLetScope" false) (mem "bindPatScope" false) (mem "bindPatsScope" false) (mem "callModeFor" false) (mem "definedArityOf" false) (mem "entryArityRow" false) (mem "programArities" false))))
@@ -2374,7 +2341,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "bodyDefects" ((PVar "backend") (PVar "plan") (PVar "cp") (PVar "walk")) (EApp (EVar "firstShapeDefect") (EListLit (ELam ((PLit LUnit)) (EApp (EVar "validateRecords") (EVar "walk"))) (ELam ((PLit LUnit)) (EApp (EVar "validateBinderStamps") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EVar "validateSymbolOrigins") (EVar "cp"))) (ELam ((PLit LUnit)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "validateScalarOperators") (EVar "walk")) (EApp (EApp (EVar "validateCalls") (EVar "cp")) (EVar "walk"))) (EApp (EVar "validateImplSymbols") (EVar "cp"))) (EApp (EApp (EVar "validateMethodContexts") (EVar "cp")) (EVar "walk"))) (EApp (EVar "validateDispatchEvidence") (EVar "walk"))) (EApp (EApp (EApp (EVar "validateMethodResults") (EVar "plan")) (EVar "cp")) (EVar "walk")))) (ELam ((PLit LUnit)) (EApp (EVar "validateTails") (EVar "cp"))) (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "validateMethodTables") (EVar "backend")) (EVar "plan")) (EVar "cp"))))))
 (DTypeSig false "validatePlanImplGroups" (TyFun (TyCon "CProgram") (TyFun (TyCon "EmitPlan") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "validatePlanImplGroups" ((PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild) (PVar "plan")) (EApp (EApp (EVar "validateImplGroups") (EVar "impls")) (EFieldAccess (EVar "plan") "implGroups")))
-(DTypeSig true "validateMethodTables" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))))
+(DTypeSig false "validateMethodTables" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "validateMethodTables" ((PCon "WasmBackend") PWild PWild) (EListLit))
 (DFunDef false "validateMethodTables" (PWild (PVar "plan") PWild) (EBlock (DoLet false false (PVar "tables") (EFieldAccess (EVar "plan") "methodTables")) (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "map") (ELam ((PVar "key")) (ETuple (EVar "key") (EApp (EApp (EVar "optionOr") (EVar "emptyTable")) (EApp (EApp (EVar "omLookup") (EVar "key")) (EFieldAccess (EVar "tables") "instances")))))) (EApp (EVar "omKeys") (EFieldAccess (EVar "tables") "instances")))) (DoLet false false (PVar "filled") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "group"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "cs")) (EVar "cs"))) (EFieldAccess (EAnnot (EApp (EVar "snd") (EVar "r")) (TyCon "InstanceTable")) "fills"))))) (EVar "rows"))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EApp (EApp (EApp (EVar "instanceTableFaults") (EVar "tables")) (EApp (EVar "fst") (EVar "r"))) (EApp (EVar "snd") (EVar "r"))))) (EVar "rows")) (EApp (EApp (EVar "coverageFaults") (EApp (EVar "listLen") (EFieldAccess (EVar "plan") "implGroups"))) (EVar "filled"))))))
 (DTypeSig false "coverageFaults" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -2422,8 +2389,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "validateExterns" ((PCon "Walk" PWild (PVar "found") PWild PWild PWild PWild PWild PWild)) (EApp (EVar "reverseL") (EVar "found")))
 (DTypeSig false "validateRecords" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "validateRecords" ((PCon "Walk" PWild PWild (PVar "bad") PWild PWild PWild PWild PWild)) (EApp (EVar "reverseL") (EVar "bad")))
-(DTypeSig true "renderRecordRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "renderRecordRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
 (DTypeSig false "validateCalls" (TyFun (TyCon "CProgram") (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "validateCalls" ((PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild) (PCon "Walk" PWild PWild PWild PWild (PVar "bad") PWild PWild PWild)) (EBinOp "++" (EApp (EVar "reverseL") (EVar "bad")) (EApp (EApp (EApp (EVar "splitGroupFaults") (EVar "impls")) (EVar "omEmpty")) (EListLit))))
 (DTypeSig false "validateScalarOperators" (TyFun (TyCon "Walk") (TyApp (TyCon "List") (TyCon "String"))))
@@ -2466,23 +2431,19 @@ validatePhysicalDemand _ _ _ = []
 (DTypeSig false "implSymbolFaults" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "implSymbolFaults" ((PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplTagged" (PVar "tag") (PVar "key") (PVar "iface") (PCon "ImplSym" (PVar "sym") PWild PWild) PWild PWild PWild))) (EBinOp "++" (EIf (EBinOp "==" (EVar "sym") (ELit (LString ""))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl symbol: entry has no stamped symbol [in impl ")) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "]")))) (EListLit)) (EIf (EBinOp "==" (EVar "iface") (EApp (EVar "ifaceWordOfKey") (EVar "key"))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl symbol: interface word `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` is not the qualified word `"))) (EApp (EVar "$core.display") (EApp (EVar "ifaceWordOfKey") (EVar "key")))) (ELit (LString "` of its key [in impl "))) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "]")))))))
 (DFunDef false "implSymbolFaults" ((PCon "CImplEntry" (PVar "method") PWild PWild (PCon "CImplDefault" PWild (PVar "tag") PWild (PCon "ImplSym" (PVar "sym") (PVar "ifaceTag") (PVar "keyTag")) PWild PWild PWild))) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "sym") (ELit (LString ""))) (EBinOp "==" (EVar "ifaceTag") (ELit (LString "")))) (EBinOp "==" (EVar "keyTag") (ELit (LString "")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl symbol: default entry has no stamped symbol [in impl ")) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "]")))) (EListLit)))
-(DTypeSig true "validateImplSymbolInjectivity" (TyFun (TyCon "CProgram") (TyCon "Unit")))
-(DFunDef false "validateImplSymbolInjectivity" ((PVar "cp")) (EMatch (EApp (EVar "implSymbolCollision") (EVar "cp")) (arm (PCon "Some" (PVar "message")) () (EApp (EVar "panic") (EVar "message"))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "implSymbolCollision" (TyFun (TyCon "CProgram") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "implSymbolCollision" ((PCon "CProgram" PWild PWild PWild (PVar "impls") PWild PWild)) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "dedupBy") (EVar "implPreImageKey")) (EApp (EApp (EDictApp "flatMap") (EVar "taggedImplSymRow")) (EVar "impls")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "checkImplSymbolsInjective") (EVar "rows")) (EVar "omEmpty")) (EVar "True")) (arm (PCon "Some" (PVar "message")) () (EApp (EVar "Some") (EVar "message"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "checkImplSymbolsInjective") (EVar "rows")) (EVar "omEmpty")) (EVar "False")))))))
-(DTypeSig false "taggedImplSymRow" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))
-(DFunDef false "taggedImplSymRow" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplTagged" PWild (PVar "key") PWild (PCon "ImplSym" (PVar "tag") PWild PWild) PWild PWild PWild))) (EListLit (ETuple (EVar "m") (EVar "tag") (EVar "key"))))
+(DTypeSig false "taggedImplSymRow" (TyFun (TyCon "CImplEntry") (TyApp (TyCon "List") (TyCon "ImplPin"))))
+(DFunDef false "taggedImplSymRow" ((PCon "CImplEntry" (PVar "m") PWild PWild (PCon "CImplTagged" PWild (PVar "key") PWild (PCon "ImplSym" (PVar "tag") PWild PWild) PWild PWild PWild))) (EListLit (ERecordCreate "ImplPin" ((fa "method" (EVar "m")) (fa "key" (EVar "key")) (fa "symTag" (EVar "tag"))))))
 (DFunDef false "taggedImplSymRow" (PWild) (EListLit))
-(DTypeSig false "implPreImageKey" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyCon "String")))
-(DFunDef false "implPreImageKey" ((PTuple (PVar "m") (PVar "tag") (PVar "key"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))
-(DTypeSig false "checkImplSymbolsInjective" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig false "implPreImageKey" (TyFun (TyCon "ImplPin") (TyCon "String")))
+(DFunDef false "implPreImageKey" ((PVar "pin")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "pin") "method"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "pin") "symTag"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "pin") "key"))) (ELit (LString ""))))
+(DTypeSig false "checkImplSymbolsInjective" (TyFun (TyApp (TyCon "List") (TyCon "ImplPin")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "checkImplSymbolsInjective" ((PList) PWild PWild) (EVar "None"))
-(DFunDef false "checkImplSymbolsInjective" ((PCons (PTuple (PVar "m") (PVar "tag") (PVar "key")) (PVar "rest")) (PVar "seen") (PVar "native")) (EBlock (DoLet false false (PVar "sym") (EIf (EVar "native") (EApp (EVar "LN.llvmName") (EApp (EApp (EVar "LN.LImplMethod") (EVar "tag")) (EVar "m"))) (EApp (EVar "WN.wasmName") (EApp (EApp (EVar "WN.WImplMethod") (EVar "tag")) (EVar "m"))))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "sym")) (EVar "seen")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "checkImplSymbolsInjective") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "key")) (EVar "seen"))) (EVar "native"))) (arm (PCon "Some" (PVar "prev")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "emitted impl-symbol collision: two DISTINCT impls of method `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` are emitted under one symbol.\ncollided symbol: "))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "\nimpl 1 key: "))) (EApp (EVar "$core.display") (EVar "prev"))) (ELit (LString "\nimpl 2 key: "))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "\nTwo distinct impls cannot share one emitted symbol: the backend would define one body twice (the native link fails) or keep one and silently drop the other. The two keys above are the impls' canonical dispatch keys, spelled `<module>::<Interface>|<type arguments>|`. Since #1950 those keys are spelled into the symbol by `private_mangle.injectiveIdent`, which is INJECTIVE, so this is NOT a naming mistake you can rename your way out of -- it means the emitted-symbol scheme itself lost injectivity. Please report this message, with both keys above.")))))))))
+(DFunDef false "checkImplSymbolsInjective" ((PCons (PRec "ImplPin" ((rf "method" (PVar "m")) (rf "key" None) (rf "symTag" (PVar "tag"))) false) (PVar "rest")) (PVar "seen") (PVar "native")) (EBlock (DoLet false false (PVar "sym") (EIf (EVar "native") (EApp (EVar "LN.llvmName") (EApp (EApp (EVar "LN.LImplMethod") (EVar "tag")) (EVar "m"))) (EApp (EVar "WN.wasmName") (EApp (EApp (EVar "WN.WImplMethod") (EVar "tag")) (EVar "m"))))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "sym")) (EVar "seen")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "checkImplSymbolsInjective") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "sym")) (EVar "key")) (EVar "seen"))) (EVar "native"))) (arm (PCon "Some" (PVar "prev")) () (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "emitted impl-symbol collision: two DISTINCT impls of method `")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "` are emitted under one symbol.\ncollided symbol: "))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString "\nimpl 1 key: "))) (EApp (EVar "$core.display") (EVar "prev"))) (ELit (LString "\nimpl 2 key: "))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "\nTwo distinct impls cannot share one emitted symbol: the backend would define one body twice (the native link fails) or keep one and silently drop the other. The two keys above are the impls' canonical dispatch keys, spelled `<module>::<Interface>|<type arguments>|`. Since #1950 those keys are spelled into the symbol by `private_mangle.injectiveIdent`, which is INJECTIVE, so this is NOT a naming mistake you can rename your way out of -- it means the emitted-symbol scheme itself lost injectivity. Please report this message, with both keys above.")))))))))
 (DTypeSig false "implBodyTag" (TyFun (TyCon "CImplBody") (TyCon "String")))
 (DFunDef false "implBodyTag" ((PCon "CImplTagged" (PVar "tag") PWild PWild PWild PWild PWild PWild)) (EVar "tag"))
 (DFunDef false "implBodyTag" ((PCon "CImplDefault" PWild (PVar "tag") PWild PWild PWild PWild PWild)) (EVar "tag"))
-(DTypeSig true "renderCallRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "renderCallRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
 (DTypeSig false "missingCatalogRows" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "missingCatalogRows" ((PVar "names")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EVar "isNone") (EApp (EVar "catalogRow") (EVar "n"))))) (EVar "names")))
 (DTypeSig false "missingRowsMessage" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -2711,8 +2672,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "walkStmts" ((PVar "ctx") (PVar "scope") (PCons (PCon "CSAssign" PWild (PVar "e")) (PVar "rest")) (PVar "w")) (EApp (EApp (EApp (EApp (EVar "walkStmts") (EVar "ctx")) (EVar "scope")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "walkE") (EVar "ctx")) (EVar "scope")) (EVar "e")) (EVar "w"))))
 (DTypeSig false "validateTails" (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "validateTails" ((PCon "CProgram" (PVar "groups") PWild PWild (PVar "impls") PWild PWild)) (EApp (EVar "reverseL") (EApp (EApp (EVar "tailImpls") (EVar "impls")) (EApp (EApp (EVar "tailBinds") (EVar "groups")) (EListLit)))))
-(DTypeSig true "renderTailRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "renderTailRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
 (DTypeSig false "tailBinds" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "tailBinds" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "tailBinds" ((PCons (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "tailBinds") (EVar "rest")) (EApp (EApp (EApp (EVar "tailClauses") (EVar "name")) (EVar "clauses")) (EVar "acc"))))
@@ -2825,8 +2784,6 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "shapeName" ((PCon "BoundLit" (PVar "t"))) (EBinOp "++" (EBinOp "++" (ELit (LString "a ")) (EApp (EVar "$core.display") (EApp (EVar "runtimeTypeName") (EVar "t")))) (ELit (LString " literal"))))
 (DFunDef false "shapeName" ((PCon "BoundInt")) (ELit (LString "an integer literal")))
 (DFunDef false "shapeName" ((PCon "BoundCell")) (ELit (LString "a constructor cell")))
-(DTypeSig true "renderBinderRefusal" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "renderBinderRefusal" ((PVar "bad")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EVar "bad")))
 (DTypeSig false "validatePhysicalDemand" (TyFun (TyCon "Backend") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "validatePhysicalDemand" ((PCon "WasmBackend") (PVar "plan") (PVar "cp")) (EMatch (EFieldAccess (EVar "plan") "wasmPhysical") (arm (PCon "None") () (EListLit (ELit (LString "missing-wasm-demand-plan")))) (arm (PCon "Some" (PVar "physical")) () (EBinOp "++" (EApp (EApp (EApp (EApp (EApp (EVar "validateWasmDemand") (EFieldAccess (EVar "plan") "constructorFacts")) (ERecordUpdate (EFieldAccess (EVar "plan") "wasmInputs") ((fa "trmcVerdicts" (EFieldAccess (EVar "plan") "trmc")) (fa "dispatchGroups" (EFieldAccess (EVar "plan") "dispGroups"))))) (EVar "cp")) (EFieldAccess (EVar "plan") "externRequirements")) (EVar "physical")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceDemand") (EFieldAccess (EVar "plan") "wasmDemand")) (EBinOp "/=" (EFieldAccess (EVar "physical") "sourceHostKeys") (EFieldAccess (EVar "plan") "hostKeys"))) (EBinOp "/=" (EFieldAccess (EVar "physical") "jsImports") (EFieldAccess (EVar "plan") "jsImports"))) (EListLit (ELit (LString "wasm-source-demand-mismatch"))) (EListLit))))))
 (DFunDef false "validatePhysicalDemand" (PWild PWild PWild) (EListLit))

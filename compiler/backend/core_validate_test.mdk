@@ -1,3 +1,4 @@
+import types.tc_elab.{grantWholeDomain}
 import frontend.ast.{Loc(..)}
 import frontend.route.{instanceRoute}
 import backend.package_identity.{IdentityPlan(..)}
@@ -66,6 +67,7 @@ import ir.core_ir.{
   CField(..),
   CImplBody(..),
   CImplEntry(..),
+  ImplPin(..),
   ImplSym(..),
   MethodEvidence(..),
   CProgram(..),
@@ -129,13 +131,13 @@ import backend.llvm_emit_units.{emitUnit as llvmUnitChecked}
 import backend.llvm_emit_gaps.{emitProgramGaps as llvmCensusChecked}
 import backend.llvm_symbols as LlvmSymbols
 import backend.emit_plan.{EmitPlan(..), buildEmitPlan}
-import backend.wasm_demand as WasmDemand
+import backend.wasm_demand_plan.{WasmDemandPlan(..)}
+import backend.wasm_host_imports.{PlannedImport(..)}
 import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
 
 import types.target_profile.{lookupProfile}
 import test_process.{underRoot, boundedVerbSeconds, withScratchDir}
 import string.{contains, split, startsWith}
-import types.tc_elab.{grantWholeDomain}
 
 -- The Wasm emitters as these tests read them.  None of the programs here has a
 -- physical-symbol defect, so a defect stands in the text as its codes.
@@ -550,16 +552,16 @@ test "(y) under a checked target, every finding names a compiler bug, and a with
     ),
     (
       "with no checked target, every line reads as today",
-      expectEqual (refusalLines
-        WasmBackend
-        "main = netTcpConnect \"localhost\" 80") [
-        renderExternRefusalUnder
-          None
-          (externsFromWalk
-            (walkProgram
-              WasmBackend
-              (lowered "main = netTcpConnect \"localhost\" 80"))),
-      ],
+      expectEqual
+        (refusalLines WasmBackend "main = netTcpConnect \"localhost\" 80")
+        [
+          renderExternRefusalUnder
+            None
+            (externsFromWalk
+              (walkProgram
+                WasmBackend
+                (lowered "main = netTcpConnect \"localhost\" 80"))),
+        ],
     ),
   ]
 
@@ -2704,7 +2706,11 @@ test "renderer discovery reads through named binders, arrows and qualifiers" =
     ["named", "nested"]
     (publicRendererNames
       (parse
-        "export named : (plan : EmitPlan) -> (prog : CProgram) -> String\nexport nested : (EmitPlan -> Int) -> CProgram -> String\nexport other : Int -> String\n"))
+        """
+        export named : (plan : EmitPlan) -> (prog : CProgram) -> String
+        export nested : (EmitPlan -> Int) -> CProgram -> String
+        export other : Int -> String
+        """))
 
 test "the emission gateway matrix covers every public renderer derived from both emitters" =
   match (publicRendererRoutes "llvm", publicRendererRoutes "wasm")
@@ -3832,7 +3838,7 @@ test "impl groups survive the LLVM prelude and program halves" =
         []
         half
         []
-        [("m", "I|Box Int|", "first")]
+        [ImplPin "m" "I|Box Int|" "first"]
         "")
       plan
       cp

@@ -1,0 +1,10 @@
+fileOfModuleId : String -> String -> String
+isImportSegment : String -> Bool
+joinSlash : List String -> String
+moduleIdOfPath : List String -> String -> String
+relUnderRoots : List String -> String -> String
+segmentsBelow : List String -> String -> List String
+segmentsUnder : String -> String -> List String
+slashToDot : String -> String
+splitDot : String -> List String
+underDir : String -> String -> Bool

@@ -20,6 +20,30 @@
 -- import those, and its fixtures need the same tables.  `recordKindsOf` reads `tc_decls`'
 -- own `kindIsDeclared`, so the registration test it serves cannot disagree with it.
 
+import types.tc_mark_sets.{
+  MarkCtx(..), AliasKeyBinding(..), MarkSets(..), ModuleMarking(..),
+  PreludeMarkFacts(..), ScopeClass(..)
+}
+import types.tc_term_env.{withCtors}
+import types.tc_goals.{
+  EvCell(..), OblProjection(..), Predicate(..), Provenance(..), UObligation(..)
+}
+import types.tc_types.{CheckRunSeed(..), ModuleCtx(..), TcEnv}
+import types.tc_slots.{MethodPredicateSlot, PredicateSlotArgs(..)}
+import types.tc_param_kinds.{declParamKinds}
+import types.tc_class_env.{buildClassEnvGo, classEnvFinish}
+import types.tc_decl_envs.{AliasTable, Kind(..), ClassEnv, ImplEnv}
+import types.tc_method_env.{methodEnvGo}
+import types.tc_state.{
+  blankModuleCtx, currentScopeStore, emptyClassEnv, freshModuleCtx,
+  probeGraphCtx, wAll, builtinCtors, emptyDeclEnvAcc
+}
+import types.tc_mono.{tconBuiltin, monoTyvarIds}
+import types.tc_scope.{insertRecordPop}
+import types.tc_impl_env.{buildImplEnvGo, implAccFinish}
+import types.tc_env.{aliasTable, tabNameIndexOnto, tyTabKey}
+import types.tc_decls.{kindIsDeclared, registerAllData, declEnvModule}
+import types.tc_bindings.{ValueScheme(..)}
 import support.ordmap.{omEmpty}
 import support.diag_codes.{codeText}
 import list.{drop, range, reverse, zip, get}
@@ -34,28 +58,9 @@ import frontend.ast.{
 }
 import frontend.resolve_stamp.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
-import types.tc_mono.{tconBuiltin, monoTyvarIds}
 import types.publish.{TcDiag(..), tcCode, tcMsg}
-import types.tc_decls.{kindIsDeclared, registerAllData}
-import types.tc_scope.{insertRecordPop}
-import types.tc_env.{
-  aliasTable, buildClassEnvGo, buildImplEnvGo, classEnvFinish, declEnvModule,
-  declParamKinds, emptyDeclEnvAcc, implAccFinish, methodEnvGo, tabNameIndexOnto,
-  tyTabKey, withCtors
-}
 import types.scopes.{ScopeOwner(..), freshScope, openScopeCursor}
-import types.tc_state.{
-  blankModuleCtx, currentScopeStore, emptyClassEnv, freshModuleCtx,
-  probeGraphCtx, wAll, builtinCtors
-}
 import types.evidence.{ScopeId(..)}
-import types.tc_types.{
-  AliasTable, CheckRunSeed(..), EvCell(..), Kind(..), MarkCtx(..),
-  ModuleCtx(..), AliasKeyBinding(..), ClassEnv, ImplEnv, MarkSets(..),
-  ModuleMarking(..), OblProjection(..), Predicate(..), PreludeMarkFacts(..),
-  Provenance(..), ScopeClass(..), TcEnv, UObligation(..), ValueScheme(..),
-  MethodPredicateSlot, PredicateSlotArgs(..)
-}
 
 -- The environment before any declaration, in the module [mctx]: the builtin
 -- constructors and nothing else.

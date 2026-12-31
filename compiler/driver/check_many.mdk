@@ -3,7 +3,7 @@
 -- its own, run as a child, so a file's check is the one `medaka check <file>`
 -- gives and the files are checked side by side.
 import driver.cli_diagnostics.{dieMsg}
-import driver.loader.{findProjectRoot}
+import driver.search_roots.{findProjectRoot}
 import list.{last, zipWith}
 import support.cli_targets.{expandLintTarget}
 import support.path.{canonicalOrSelf}

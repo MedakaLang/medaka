@@ -11,6 +11,7 @@ import test.{
   expectAll,
   expectEach,
   expectEqual,
+  expectNone,
   expectErrContains,
   expectFalse,
   expectTextContainsAll,
@@ -177,19 +178,19 @@ test "the refusal of a URL that cannot be written says why" =
     Ok _ => expectEqual "refused" "accepted"
 
 test "a name add will not write is a reserved word" = expectEach [
-  ("an apostrophe, left to the editor", expectEqual None (unusable "foo'")),
+  ("an apostrophe, left to the editor", expectNone (unusable "foo'")),
   ("let", expectTrue (isSome (unusable "let"))),
   ("import", expectTrue (isSome (unusable "import"))),
   ("mut", expectTrue (isSome (unusable "mut"))),
-  ("test imports", expectEqual None (unusable "test")),
-  ("data imports", expectEqual None (unusable "data")),
-  ("type imports", expectEqual None (unusable "type")),
-  ("a plain name", expectEqual None (unusable "json5")),
-  ("a name with an underscore", expectEqual None (unusable "my_lib")),
-  ("a keyword in a longer name", expectEqual None (unusable "letter")),
-  ("not a name, left to the editor", expectEqual None (unusable "a.b")),
-  ("a quoted name, left to the editor", expectEqual None (unusable "'json5'")),
-  ("an empty name, left to the editor", expectEqual None (unusable "")),
+  ("test imports", expectNone (unusable "test")),
+  ("data imports", expectNone (unusable "data")),
+  ("type imports", expectNone (unusable "type")),
+  ("a plain name", expectNone (unusable "json5")),
+  ("a name with an underscore", expectNone (unusable "my_lib")),
+  ("a keyword in a longer name", expectNone (unusable "letter")),
+  ("not a name, left to the editor", expectNone (unusable "a.b")),
+  ("a quoted name, left to the editor", expectNone (unusable "'json5'")),
+  ("an empty name, left to the editor", expectNone (unusable "")),
 ]
 
 test "a held lock is removed with rmdir, the path quoted when a shell would split it" = expectEach

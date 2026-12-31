@@ -24,7 +24,8 @@ import int
 import string as S
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse,
-  expectGreaterThan, expectLessThan, expectTextContainsAll, fail
+  expectGreaterThan, expectLessThan, expectTextContainsAll, fail, expectTrue,
+  expectNone
 }
 import test_process.{
   underRoot, withScratchDir, expectSpawnOk, expectSpawnFails,
@@ -86,16 +87,16 @@ collectFrom : Process p ->
   Int ->
   List Bytes ->
   Async <Clock, Exec p> (Bytes, Bool)
-collectFrom p stream idleMs acc = deferThen (Deadline.after
-  (millis idleMs)) (deadline => deferThen (readUntil
-  p
-  stream
-  chunkSize
-  deadline
-  CancelToken.never) (r => match r
-  Ok (Read b) => collectFrom p stream idleMs (b :: acc)
-  Ok EndOfStream => deferPure (concat (reverse acc), True)
-  _ => deferPure (concat (reverse acc), False)))
+collectFrom p stream idleMs start = go start
+  where
+    go acc = deferThen
+      (Deadline.after (millis idleMs))
+      (deadline => deferThen
+        (readUntil p stream chunkSize deadline CancelToken.never)
+        (r => match r
+          Ok (Read b) => go (b :: acc)
+          Ok EndOfStream => deferPure (concat (reverse acc), True)
+          _ => deferPure (concat (reverse acc), False)))
 
 -- Reads `stream` until the accumulated text has a line starting with `prefix`
 -- (returned whole) or 15 s pass.
@@ -103,9 +104,9 @@ awaitLine : Process p ->
   OutputStream ->
   String ->
   Async <Clock, Exec p> (Option String, Bytes)
-awaitLine p stream prefix = deferThen (Deadline.after
-  (millis opDeadlineMs)) (deadline =>
-  awaitLineGo p stream prefix deadline [])
+awaitLine p stream prefix = deferThen
+  (Deadline.after (millis opDeadlineMs))
+  (deadline => awaitLineGo p stream prefix deadline [])
 
 awaitLineGo : Process p ->
   OutputStream ->
@@ -113,28 +114,26 @@ awaitLineGo : Process p ->
   Deadline ->
   List Bytes ->
   Async <Clock, Exec p> (Option String, Bytes)
-awaitLineGo p stream prefix deadline acc =
-  let seen = concat (reverse acc)
-  match find (startsWith prefix) (lines (decodeUtf8Lossy seen))
-    Some line => deferPure (Some line, seen)
-    None => deferThen (readUntil
-      p
-      stream
-      chunkSize
-      deadline
-      CancelToken.never) (r => match r
-      Ok (Read b) => awaitLineGo p stream prefix deadline (b :: acc)
-      _ => deferPure (None, seen))
+awaitLineGo p stream prefix deadline start = go start
+  where
+    go acc =
+      let seen = concat (reverse acc)
+      match find (startsWith prefix) (lines (decodeUtf8Lossy seen))
+        Some line => deferPure (Some line, seen)
+        None => deferThen
+          (readUntil p stream chunkSize deadline CancelToken.never)
+          (r => match r
+            Ok (Read b) => go (b :: acc)
+            _ => deferPure (None, seen))
 
 send : Process p -> Bytes -> Async <Clock, Exec p> Bool
-send p bytes = deferThen (Deadline.after
-  (millis opDeadlineMs)) (deadline => deferThen (writeUntil
-  p
-  bytes
-  deadline
-  CancelToken.never) (r => match r
-  Ok (Written n) => deferPure (n == B.length bytes)
-  _ => deferPure False))
+send p bytes = deferThen
+  (Deadline.after (millis opDeadlineMs))
+  (deadline => deferThen
+    (writeUntil p bytes deadline CancelToken.never)
+    (r => match r
+      Ok (Written n) => deferPure (n == B.length bytes)
+      _ => deferPure False))
 
 sendAll : Process p -> List Bytes -> Async <Clock, Exec p> Bool
 sendAll _ [] = deferPure True
@@ -174,9 +173,9 @@ countLines needle text = count (== needle) (lines text)
 -- The integer after `label` on the first line that starts with it; None when
 -- no line does or the text after the label is not an integer.
 labelledInt : String -> List String -> Option Int
-labelledInt label ls = match find (startsWith label) ls
-  Some l => Int.parse (optionOr "" (stripPrefix label l))
-  None => None
+labelledInt label ls = do
+  l <- find (startsWith label) ls
+  Int.parse (optionOr "" (stripPrefix label l))
 
 -- Every child ends a healthy run with this line, so a conversation that never
 -- ran cannot pass.
@@ -203,19 +202,21 @@ fragments = [
 ]
 
 firstBadChunk : Int -> Bytes -> Bytes -> Option Int
-firstBadChunk at expected actual =
-  if at >= max (B.length expected) (B.length actual) then
-    None
-  else if B.sliceClamped at (at + chunkSize) expected
-    == B.sliceClamped at (at + chunkSize) actual then
-    firstBadChunk (at + chunkSize) expected actual
-  else
-    Some at
+firstBadChunk start expected actual = go start
+  where
+    go at =
+      if at >= max (B.length expected) (B.length actual) then
+        None
+      else if B.sliceClamped at (at + chunkSize) expected
+        == B.sliceClamped at (at + chunkSize) actual then
+        go (at + chunkSize)
+      else
+        Some at
 
 expectBytes : Bytes -> Bytes -> Expectation
 expectBytes expected actual = expectAll [
   expectEqual (B.length expected) (B.length actual),
-  expectEqual None (firstBadChunk 0 expected actual),
+  expectNone (firstBadChunk 0 expected actual),
 ]
 
 echoTrip : Process p -> <Exec p, Clock> (Bytes, String)
@@ -247,9 +248,7 @@ floodTotal = 1048576
 flood : Process p -> <Exec p, Clock> (Option Int, Bytes, Bytes, String)
 flood p =
   let (line, _) = run (awaitLine p ChildStderr "timed-out committed=")
-  let committed = match line
-    Some l => labelledInt "timed-out committed=" [l]
-    None => None
+  let committed = flatMap (l => labelledInt "timed-out committed=" [l]) line
   let (first, _) = run (collect p ChildStdout 500)
   let signalled = run (send p (encodeUtf8 "g"))
   let (rest, _) = run (collect p ChildStdout drainIdleMs)
@@ -460,7 +459,7 @@ expectStray dir mode needle exitOk =
     Ok ((out, err), status) => expectAll [
       expectEqual 0 (B.length out),
       expectTextContainsAll ["STRAY-PRINTLN", needle] err,
-      expectEqual True (exitOk status),
+      expectTrue (exitOk status),
       expectDone err,
     ]
 
@@ -680,13 +679,12 @@ test "appendFileExceptStdout refuses the standard output file while the channel 
 -- digit from the right. The kernel interface is Linux's; the portable
 -- descriptor-level check is in test/process_runtime_fixtures/stdio_channel.c.
 nonblockFlag : String -> Option Bool
-nonblockFlag text = match find (startsWith "flags:") (lines text)
-  Some l =>
-    let digits = S.trim (optionOr "" (stripPrefix "flags:" l))
-    Some
-      (optionOr 0 (Int.parse (S.take 1 (S.drop (S.length digits - 4) digits)))
-        >= 4)
-  None => None
+nonblockFlag text = do
+  l <- find (startsWith "flags:") (lines text)
+  let digits = S.trim (optionOr "" (stripPrefix "flags:" l))
+  Some
+    (optionOr 0 (Int.parse (S.take 1 (S.drop (S.length digits - 4) digits)))
+      >= 4)
 
 flagsScript : String
 flagsScript = "\"$0\" exitopen; grep '^flags:' /proc/self/fdinfo/1"

@@ -16,7 +16,6 @@ support.util
 types.capability_manifest
 types.disposition
 types.effect_authority
-types.effect_bindings
 types.effect_domain
 types.effect_infer
 types.effect_invocation
@@ -40,5 +39,16 @@ types.runtime_types
 types.scopes
 types.solver_contract
 types.stored_reads
+types.tc_bindings
+types.tc_boundary_goals
+types.tc_decl_envs
+types.tc_drive
+types.tc_goals
+types.tc_grant_state
+types.tc_held
+types.tc_mark_sets
+types.tc_slot_tables
+types.tc_slots
+types.tc_trace
 types.tc_types
 types.type_spelling

@@ -1,0 +1,3 @@
+asEvaluator : (Unit -> <e> a) -> <FileWrite | e> a
+markPerformed : String -> <FileWrite | e> Unit
+performedLog : Ref String

@@ -1,12 +1,13 @@
 # META
-source_lines=177
+source_lines=178
 stages=DESUGAR,MARK
 # SOURCE
 -- What a program's `main` prints: whether its value is a Unit, and the call that
 -- prints any other scalar.
 
 import backend.wasm_repr.{WasmRepr(..)}
-import backend.wasm_demand.{appHead, envEmpty}
+import backend.wasm_core_shapes.{appHead}
+import backend.wasm_scope.{envEmpty}
 import ir.core_walk.{patBinders}
 import ir.core_ir.{CArm(..), CBind(..), CClause(..), CExpr(..), CStmt(..)}
 import types.runtime_types.{RuntimeType(..)}
@@ -181,7 +182,8 @@ refPrintFor prog WRef =
     "ref-mode main produced a non-scalar value — printing ADTs is W6b (Debug)"
 # DESUGAR
 (DUse false (UseGroup ("backend" "wasm_repr") ((mem "WasmRepr" true))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "appHead" false) (mem "envEmpty" false))))
+(DUse false (UseGroup ("backend" "wasm_core_shapes") ((mem "appHead" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "envEmpty" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CStmt" true))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
@@ -260,7 +262,8 @@ refPrintFor prog WRef =
 (DFunDef false "refPrintFor" ((PVar "prog") (PCon "WRef")) (EApp (EApp (EVar "gapLP") (EVar "prog")) (ELit (LString "ref-mode main produced a non-scalar value — printing ADTs is W6b (Debug)"))))
 # MARK
 (DUse false (UseGroup ("backend" "wasm_repr") ((mem "WasmRepr" true))))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "appHead" false) (mem "envEmpty" false))))
+(DUse false (UseGroup ("backend" "wasm_core_shapes") ((mem "appHead" false))))
+(DUse false (UseGroup ("backend" "wasm_scope") ((mem "envEmpty" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CStmt" true))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))

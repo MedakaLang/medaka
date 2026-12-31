@@ -11,13 +11,9 @@ import frontend.parser.{parse, parseWithPositionsOpt}
 import string.{contains, endsWith, join}
 import test.{Expectation, expectEach, expectEqual, expectFalse, expectTrue}
 import tools.fmt.{formatSource}
-import tools.printer.{
-  escStringLit,
-  escapeByteLit,
-  escapeCharLit,
-  defRhsToLexableString,
-  exprToLexableString,
-}
+import tools.printer_literals.{escStringLit, escapeByteLit, escapeCharLit}
+import tools.printer_types.{ppTy}
+import tools.printer.{defRhsToLexableString, exprToLexableString}
 import support.char.{hiddenAlone}
 
 -- The one-character string of a code point.
@@ -833,3 +829,23 @@ test "a guard holds any binary operator but an assignment without parentheses" =
       "f x", "  | x || y = 1", "  | otherwise = 0"
     ],
   ]
+
+-- The type of the one signature `src` declares, as `ppTy` spells it.
+signatureText : String -> String
+signatureText src = match parse src
+  (DTypeSig _ _ ty _) :: _ => ppTy ty
+  _ => "no signature"
+
+-- The spelling reads back as the type it was printed from.
+spelledAs : String -> Expectation
+spelledAs ty = expectEqual ty (signatureText "f : \{ty}\n")
+
+test "a qualified type that is an argument keeps its parentheses" = expectEach [
+  (
+    "under an application",
+    spelledAs "(root : String @FileRead*) -> List (String @root)",
+  ),
+  ("in a tuple", spelledAs "(root : String @FileRead*) -> (String @root, Int)"),
+  ("alone", spelledAs "(root : String @FileRead*) -> String @root"),
+  ("as a parameter", spelledAs "String @Store \"cfg/*\" -> Int"),
+]

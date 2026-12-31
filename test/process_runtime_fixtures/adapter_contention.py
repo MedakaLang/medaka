@@ -37,12 +37,9 @@ for mode in ("eventual", "expiry", "cancel"):
 
 shutil.copy(fixture / "adapter_contention.mdk", scratch / "adapter_contention.mdk")
 source = (root / "stdlib/process_async.mdk").read_text()
-old = """            Err ProcessBusy | Err SubmissionQueueFull => deferThen (parkFor
-              (launchNap looks)
-              deadline
-              token
-              []) (_ =>
-              go (looks + 1))
+old = """            Err ProcessBusy | Err SubmissionQueueFull => deferThen
+              (parkFor (launchNap looks) deadline token [])
+              (_ => go (looks + 1))
 """
 assert source.count(old) == 1
 (scratch / "process_async.mdk").write_text(source.replace(old, ""))

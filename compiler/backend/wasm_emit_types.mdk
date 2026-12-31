@@ -4,7 +4,7 @@ import ir.constructor_facts.{declaredRuntimeType}
 import frontend.runtime_constructors.{
   RuntimeOwner(..), runtimeCtorName, runtimeRoster
 }
-import backend.wasm_demand as WD
+import backend.wasm_demand.{slotTypeMax}
 import backend.wasm_closures as WC
 import list.{range, replicate}
 import support.util.{contains, filterList, joinWith, reverseL}
@@ -83,7 +83,7 @@ slotTypeLines types =
       "    (type $\{WC.slotTypeName n} (func\{joinWith "" (replicate n " (param (ref eq))")} (result (ref eq))))")
     (filterList
       (n => contains (WC.slotTypeName n) types)
-      (range 1 (WD.slotTypeMax + 1)))
+      (range 1 (slotTypeMax + 1)))
 
 -- The types of the built-in containers the program uses, each a root and a cell like a
 -- user type's.  `[]` is an i31, so a list has the one struct; a tuple has one

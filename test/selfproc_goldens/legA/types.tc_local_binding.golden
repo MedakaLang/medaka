@@ -1,0 +1,10 @@
+closeLocalScope : ModuleCtx -> Option ScopeId -> Unit
+declareQuantified : ModuleCtx -> Scheme -> Unit
+forgetLocalAbs : GraphCtx -> String -> Unit
+generalizeLocal : TcEnv -> OpenLocal -> (String, Option Loc, BinderId) -> Map Int (List AuthResidual) -> Bool -> Mono -> Scheme
+groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
+openLocalBinding : ModuleCtx -> String -> OpenLocal
+openLocalScope : ModuleCtx -> String -> ScopeId
+openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
+registerLocalContext : ModuleCtx -> String -> Scheme -> (List Int -> List VecObl) -> List VecObl
+registerLocalScheme : ModuleCtx -> String -> Scheme -> GoalMarks -> List VecObl

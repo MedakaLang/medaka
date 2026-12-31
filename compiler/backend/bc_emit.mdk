@@ -17,7 +17,9 @@ import backend.bc_emit_data.{
   reserveConstructors, reserveProgramConstructors, constructorFunction,
   constructorInfo, consFunction
 }
-import backend.bc_emit_prim.{binaryFramed, unaryFramed, appendFramed}
+import backend.bc_emit_prim.{
+  ScalarOp(..), binaryFramed, unaryFramed, appendFramed
+}
 import types.runtime_types.{addBinderRow}
 import backend.bc_emit_range.{emitListRange, emitArrayRange}
 import backend.bc_emit_trmc.{
@@ -680,7 +682,12 @@ emitFramed state output node = match node.source
   CBinPrim op _ _ tag site => do
     leftNode <- child output node LeftOperand
     rightNode <- child output node RightOperand
-    (opcode, kind, checked) <- binaryFramed state op tag leftNode rightNode
+    (ScalarOp opcode kind checked) <- binaryFramed
+      state
+      op
+      tag
+      leftNode
+      rightNode
     emitChild state output node LeftOperand
     emitChild state output node RightOperand
     let operands = if checked then [kind, sourceSite state site] else [kind]

@@ -37,7 +37,7 @@
 #   sh test/pinned_paths.sh --gen        print the derived list
 #   sh test/pinned_paths.sh --census RULE [EXEMPT_TOML]
 #       RUN THIS BEFORE a drain of RULE rewrites anything. Lists every raw
-#       finding of RULE (no --exempt) on a listed .mdk path that has no row for
+#       finding of RULE (an empty --exempt and --baseline) on a listed .mdk path that has no row for
 #       RULE in the exempt table (default test/lint_path_exempt.toml). Each
 #       output line is "RULE<TAB>FILE". Exit 1 if there is any.
 # Env overrides (for mutation tests): PINNED_SUMMARIES, PINNED_SCRIPTS
@@ -134,7 +134,7 @@ case "${1:-}" in
       targets="$targets $ROOT/$p"
     done
     # shellcheck disable=SC2086
-    "$MEDAKA" lint --internal --only="$rule" $targets >"$scratch/raw" 2>&1
+    "$MEDAKA" lint --internal --exempt=/dev/null --baseline=/dev/null --only="$rule" $targets >"$scratch/raw" 2>&1
     lint_status=$?
     if [ "$lint_status" -gt 1 ]; then
       echo "census: lint exited $lint_status; refusing to read its output as a census"

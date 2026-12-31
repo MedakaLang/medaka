@@ -1,0 +1,24 @@
+absorbElements : ModuleCtx -> Authority -> Authority -> Unit
+axesBesidePattern : Authority -> Authority -> Option (String, String)
+equateAuthorities : ModuleCtx -> Authority -> Authority -> Unit
+flexibleAuthvar : ModuleCtx -> Ref Authvar -> Bool
+flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
+indexOutsidePatterns : ModuleCtx -> Authority -> List Authority
+isCovering : AuthorityDemand -> Bool
+isIndexHalf : AuthorityDemand -> Bool
+keptBeside : ModuleCtx -> Ref Authvar -> Authority -> Bool
+pathReading : (Authority, Authority) -> List (Authority, Authority)
+solveFlexibleUpper : ModuleCtx -> Authority -> Authority -> Bool
+substituteIndex : ModuleCtx -> Ref Authvar -> Authority -> Unit
+substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
+unifyIndex : ModuleCtx -> Authority -> Authority -> Unit
+unifyIndexAt : ModuleCtx -> Option String -> Authority -> Authority -> Unit
+unifyIndexInOrder : ModuleCtx -> Option String -> Authority -> Authority -> Unit
+unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
+wantAuthority : ModuleCtx -> Authority -> Authority -> Unit
+wantAuthorityFrom : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit
+wantAuthorityOne : ModuleCtx -> Option String -> Option String -> AuthorityDemand -> Authority -> Authority -> Unit
+wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
+wantIndexHalf : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit
+widenOpenedFor : ModuleCtx -> Int -> Authority -> Authority
+withoutVar : Ref Authvar -> Authority -> List Authority

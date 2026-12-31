@@ -1,0 +1,62 @@
+-- The context an import's module resolves its own imports in, and the spelling its
+-- path keeps, over a fixture whose root is reached under several spellings.
+
+import support.path.{canonicalOrSelf, newRealPaths}
+import list.{sort}
+import driver.loader.{loadProgramFilesE}
+import driver.load_error.{loadErrorMessage}
+import test.{expectEqual}
+import driver.module_mint.{mintScopeIn, mintImported}
+import driver.import_edges.{contextRootOf}
+import driver.project_manifest.{readDeps}
+import driver.package_graph.{
+  ImportTarget(..), contextOf, packageGraphOf, resolveImport
+}
+import frontend.ast.{moduleKey}
+
+-- A file below the entry's manifest reached under two spellings: `util` from
+-- the entry's directory and `src.util` from the project root.
+export
+porder : String
+porder = "test/cross_project_fixtures/graph/porder/proj"
+
+-- The key and the context root each of [spellings] gets from the entry's
+-- package.
+idsAndRoots : List String -> <IO> List (String, String)
+idsAndRoots spellings =
+  let roots = ["\{porder}/src", porder, "stdlib"]
+  match packageGraphOf "\{porder}/src/main_ab.mdk" roots
+    Err _ => []
+    Ok g =>
+      let ctx = contextOf g "\{porder}/src"
+      let scope = mintScopeIn (newRealPaths ()) (readDeps porder) roots
+      map
+        (m => match resolveImport ctx m
+          Found file found =>
+            let (id, homeRoot) = mintImported scope file found
+            (moduleKey id, contextRootOf g roots file found homeRoot)
+          _ => (m, ""))
+        spellings
+
+test "two spellings of one module give one id and one context root" =
+  expectEqual
+    [("src.util", porder), ("src.util", porder)]
+    (idsAndRoots ["util", "src.util"])
+
+-- `medaka build` appends the compiler's directory, absolute, to a target's
+-- roots, so a target inside the compiler, named relatively, reaches one
+-- directory under two spellings.  Every module keeps the spelling it was found
+-- under: an absolute path here would reach a runtime error's location.
+test "a root named twice, relatively and absolutely, keeps the written spelling of every path" =
+  let roots = ["\{porder}/src", porder, canonicalOrSelf porder, "stdlib"]
+  let loaded = loadProgramFilesE (_ => None) "\{porder}/src/main_ab.mdk" roots
+  expectEqual
+    (Ok [
+      "\{porder}/helper.mdk",
+      "\{porder}/src/main_ab.mdk",
+      "\{porder}/src/other.mdk",
+      "\{porder}/src/util.mdk",
+    ])
+    (map
+      (mods => sort (map (m => m.path) mods))
+      (mapErr loadErrorMessage loaded))

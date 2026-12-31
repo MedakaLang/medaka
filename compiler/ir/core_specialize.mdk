@@ -90,7 +90,6 @@ specializeDictionaries = specializeWith defaultSpecializeBudget
 
 -- Selection is bounded and sees only original calls, never newly made workers.
 -- The prelude's original bodies and impl bodies remain program-independent.
-export
 specializeWith : SpecializeBudget -> List String -> CProgram -> CProgram
 specializeWith budget excluded prog =
   fst (specializeRun False budget excluded prog)

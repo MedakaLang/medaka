@@ -23,6 +23,7 @@ import test.{
   Expectation,
   expectAll,
   expectEqual,
+  expectNone,
   expectEqualLines,
   expectEqualText,
   expectErrContains,
@@ -111,8 +112,8 @@ test "atPath accepts index zero" =
 test "asNumber converts an int and keeps a float" = expectAll [
   expectEqual (Some 1.0) (asNumber (JInt 1)),
   expectEqual (Some 1.5) (asNumber (JFloat 1.5)),
-  expectEqual None (asNumber (JString "1")),
-  expectEqual None (asNumber JNull),
+  expectNone (asNumber (JString "1")),
+  expectNone (asNumber JNull),
 ]
 
 -- The expected texts below are the output of Python's
@@ -446,7 +447,7 @@ test "parse reads a flat array of 8000 elements" =
     (j => expectAll [
       expectEqual (Some 8000) (map arrayLength (asArray j)),
       expectEqual (Some (JInt 1)) (at 7999 j),
-      expectEqual None (at 8000 j),
+      expectNone (at 8000 j),
     ])
     (parse (flatArray 8000))
 
@@ -464,7 +465,7 @@ test "parse reads an object of 4000 members" =
       expectEqual (Some 4000) (map arrayLength (asObject j)),
       expectEqual (Some (JInt 4000)) (get "k4000" j),
       expectEqual (Some (JInt 1)) (get "k1" j),
-      expectEqual None (get "k4001" j),
+      expectNone (get "k4001" j),
     ])
     (parse (flatObject 4000))
 
@@ -629,7 +630,7 @@ test "renderLines writes 30000 values and parseLines reads them back" =
 
 test "get finds the last key of an object of 30000 members" = expectAll [
   expectEqual (Some (JInt 29999)) (get "k29999" (keyed 30000)),
-  expectEqual None (get "k30000" (keyed 30000)),
+  expectNone (get "k30000" (keyed 30000)),
 ]
 
 test "equality compares arrays and objects of 30000 members" = expectAll [

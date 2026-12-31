@@ -86,6 +86,14 @@ public export data InstanceShape = InstanceShape {
   isTys : List Ty,
 }
 
+-- One slot's disposition, with its instance's shape and its interface's word
+-- (`route_key.ifaceWordOf`).
+public export data DispositionRow = DispositionRow {
+  shape : InstanceShape,
+  ifaceWord : String,
+  disposition : MethodDisposition,
+}
+
 export data DispositionTable = DispositionTable {
   dtRows : List MethodDisposition,
   dtIndex : OrdMap MethodDisposition,
@@ -111,15 +119,14 @@ export
 dispositionRows : DispositionTable -> List MethodDisposition
 dispositionRows table = table.dtRows
 
--- The producer's builder: each row with its instance's shape and its interface's
--- word (`route_key.ifaceWordOf`), which also fills the inheritor index, and each
+-- The producer's builder: the rows, which also fill the inheritor index, and each
 -- interface word with its direct superinterface count.
 export
-buildDispositionTableWithShapes : List (InstanceShape, String, MethodDisposition) ->
+buildDispositionTableWithShapes : List DispositionRow ->
   List (String, Int) ->
   DispositionTable
 buildDispositionTableWithShapes shaped superCounts =
-  let rows = map ((_, _, d) => d) shaped
+  let rows = map (row => row.disposition) shaped
   DispositionTable {
     dtRows = rows,
     dtIndex = insertDispositions rows omEmpty,
@@ -135,11 +142,11 @@ ifaceSuperCount : String -> DispositionTable -> Int
 ifaceSuperCount ifaceWord table =
   optionOr 0 (omLookup ifaceWord table.dtIfaceSuperCounts)
 
-insertInheritors : List (InstanceShape, String, MethodDisposition) ->
+insertInheritors : List DispositionRow ->
   OrdMap (List InstanceShape) ->
   OrdMap (List InstanceShape)
 insertInheritors [] acc = acc
-insertInheritors ((shape, ifaceWord, InheritedDefault { method = m }) :: rest) acc =
+insertInheritors ((DispositionRow shape ifaceWord (InheritedDefault { method = m })) :: rest) acc =
   let key = slotKey ifaceWord m
   insertInheritors
     rest
@@ -150,7 +157,6 @@ insertInheritors (_ :: rest) acc = insertInheritors rest acc
 --
 -- > slotKey "core::Ord" "lt"
 -- "core::Ord#lt"
-export
 slotKey : String -> String -> String
 slotKey ifaceWord method = "\{ifaceWord}#\{method}"
 

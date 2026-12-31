@@ -1,0 +1,35 @@
+charPred : (Char -> Bool) -> Value e -> <e> Value e
+evalCountOcc : String -> String -> Int
+evalCountOccGo : String -> String -> Int -> Int
+evalLastIndexOf : String -> String -> Option Int
+isBoundary : String -> Int -> Bool
+pCharCode : Value e -> <e> Value e
+pCharFromCode : Value e -> <e> Value e
+pCharToLower : Value e -> <e> Value e
+pCharToStr : Value e -> <e> Value e
+pCharToUpper : Value e -> <e> Value e
+pDebugCharLit : Value e -> <e> Value e
+pDebugStringLit : Value e -> <e> Value e
+pStringByteLength : Value e -> <e> Value e
+pStringCodepointAtByte : Value e -> Value e -> <e> Value e
+pStringCompare : Value e -> Value e -> <e> Value e
+pStringConcat : Value e -> <e> Value e
+pStringCountOccurrences : Value e -> Value e -> <e> Value e
+pStringEndsWith : Value e -> Value e -> <e> Value e
+pStringFindBytesFrom : Value e -> Value e -> Value e -> <e> Value e
+pStringFromChars : Value e -> <e> Value e
+pStringFromUtf8Bytes : Value e -> <e> Value e
+pStringIndexOf : Value e -> Value e -> <e> Value e
+pStringJoin : Value e -> Value e -> <e> Value e
+pStringLastIndexOf : Value e -> Value e -> <e> Value e
+pStringLength : Value e -> <e> Value e
+pStringReverse : Value e -> <e> Value e
+pStringSlice : Value e -> Value e -> Value e -> <e> Value e
+pStringSliceBytes : Value e -> Value e -> Value e -> <e> Value e
+pStringStartsWith : Value e -> Value e -> <e> Value e
+pStringToChars : Value e -> <e> Value e
+pStringToFloat : Value e -> <e> Value e
+pStringToInt : Value e -> <e> Value e
+pStringToLower : Value e -> <e> Value e
+pStringToUpper : Value e -> <e> Value e
+pStringToUtf8Bytes : Value e -> <e> Value e

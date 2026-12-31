@@ -8,6 +8,14 @@ import list.{findIndex}
 import map as M
 import string.{toUpperAscii}
 
+-- A binary or negating instruction at one scalar representation: [kind] is its index in
+-- `valueKinds`, and a [checked] one can trap, so it takes a source site.
+public export data ScalarOp = ScalarOp {
+  opcode : Int,
+  kind : Int,
+  checked : Bool,
+} deriving (Eq, Debug)
+
 literalHead : CExpr -> Option String
 literalHead (CLit (LInt _)) = Some "Int"
 literalHead (CLit (LFloat _)) = Some "Float"
@@ -36,7 +44,6 @@ scalarHead RTU8 = Some "U8"
 scalarHead RTCon = None
 scalarHead RTValue = None
 
-export
 operandHead : EmitState -> FramedNode -> Option String
 operandHead state node = match node.source
   CBinPrim ("+" | "-" | "*" | "/" | "%") _ _ tag _ if tag /= "" => Some tag
@@ -77,7 +84,7 @@ binaryFramed : EmitState ->
   String ->
   FramedNode ->
   FramedNode ->
-  Result EmitFault (Int, Int, Bool)
+  Result EmitFault ScalarOp
 binaryFramed state op tag left right = do
   let l = operandHead state left
   let r = operandHead state right
@@ -113,7 +120,7 @@ appendFramed state tag left right =
   let l = operandHead state left
   let r = operandHead state right
   if tag /= "" || l == Some "String" && r == Some "String" then do
-    (opcode, kind, _) <- binaryFramed state "++" tag left right
+    (ScalarOp opcode kind _) <- binaryFramed state "++" tag left right
     Ok (opcode, [kind])
   else if sequenceHead l && sequenceHead r then
     Ok (100, [])
@@ -179,7 +186,7 @@ binaryPrimitive : String ->
   String ->
   CExpr ->
   CExpr ->
-  Result EmitFault (Int, Int, Bool)
+  Result EmitFault ScalarOp
 binaryPrimitive op tag left right = do
   head <- if tag /= "" then
     Ok tag
@@ -201,7 +208,7 @@ binaryPrimitive op tag left right = do
     None => Err (EmitFault "primitive" ("unsupported binary operator: " ++ op))
   scalarInstruction name kind
 
-scalarInstruction : String -> Int -> Result EmitFault (Int, Int, Bool)
+scalarInstruction : String -> Int -> Result EmitFault ScalarOp
 scalarInstruction name kind =
   let checked =
     kind == 0
@@ -210,7 +217,7 @@ scalarInstruction name kind =
   let instructionName = name ++ (if checked then "_CHECKED" else "")
   match opcodeNamed instructionName
     Some row if representationAllowed instructionName kind =>
-      Ok (row.ordinal, kind, checked)
+      Ok (ScalarOp row.ordinal kind checked)
     _ =>
       Err
         (EmitFault
@@ -227,7 +234,7 @@ unaryHead op (Some head) = do
   if op == "not" && head == "Bool" then
     Ok (55, [])
   else if op == "-" then do
-    (opcode, kind, checked) <- scalarInstruction "NEGATE" kind
+    (ScalarOp opcode kind checked) <- scalarInstruction "NEGATE" kind
     Ok (opcode, if checked then [kind, 0] else [kind])
   else
     Err (EmitFault "primitive" ("unsupported unary operator: " ++ op))

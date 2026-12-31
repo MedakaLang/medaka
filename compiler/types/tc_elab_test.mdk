@@ -10,8 +10,29 @@
 -- grant rewrite of a method occurrence and of a recorded use (it needs the grant tables a drive
 -- fills), `resolveExactReturnSite` (it needs a method-return request a drive builds), and the
 -- committed arm of `resolveAdmittedSite` (it needs two admitted declarations of one spelling).
--- What a whole check elaborates is observed through `types.typecheck` in `typecheck_test`.
+-- What a whole check elaborates is observed through `types.typecheck` in `typecheck_core_test`.
 
+import types.tc_goals.{
+  PendingDictApp(..), PendingEntry(..), PendingMethodDict(..), RecDictApp(..),
+  SiteKind(..)
+}
+import types.tc_types.{LocalAbs(..), ModuleCtx, siteFor}
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_decl_envs.{BuiltinClasses(..)}
+import types.tc_state.{currentScopeStore, dictParamName, emptyBuiltinClasses}
+import types.tc_elab.{
+  dictPassModulesIfEnabled, drivenEvidence, grantWholeDomain,
+  realizeRecDictApps, resolveArgStamps, resolveDictApps, resolveAdmittedSite,
+  resolveArithSite, resolveNumLitSite, resolvePredicateOpSite,
+  resolveMethodDicts, resolveOpSite, resolveSite, selfDeclArities, selfDeclMask
+}
+import types.tc_mono.{tconBuiltin}
+import types.tc_occurrence.{mintMethodCellRaw}
+import types.tc_drive.{ElabResult(..)}
+import types.tc_slot_tables.{qualTableOf, QualTable}
+import types.tc_test_support_test.{
+  at, boolM, fresh as freshBare, ifaceOf, intM, pvar, readerOfLib, routeTag
+}
 import frontend.route.{instanceRoute}
 import test.{
   Expectation,
@@ -57,30 +78,7 @@ import frontend.ast.{
 import ir.sexp.{exprSexp, programToSexp}
 import types.repr.{IfaceRef(..), Mono(..)}
 import types.solver_contract.{ClassPredicate(..)}
-import types.tc_mono.{tconBuiltin}
-import types.tc_types.{
-  qualTableOf,
-  QualTable,
-  ElabResult(..),
-  LocalAbs(..),
-  BuiltinClasses(..),
-  ModuleCtx,
-  PendingDictApp(..),
-  PendingEntry(..),
-  PendingMethodDict(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  RecDictApp(..),
-  SiteKind(..),
-  siteFor,
-}
-import types.tc_occurrence.{mintMethodCellRaw}
 import types.scopes.{ScopeOwner(..), freshScope}
-import types.tc_state.{
-  currentScopeStore,
-  dictParamName,
-  emptyBuiltinClasses,
-}
 import list.{
   drop,
   sort,
@@ -95,33 +93,6 @@ import support.ordmap.{
   omHasKey,
   omInsert,
   omKeys,
-}
-import types.tc_elab.{
-  dictPassModulesIfEnabled,
-  drivenEvidence,
-  grantWholeDomain,
-  realizeRecDictApps,
-  resolveArgStamps,
-  resolveDictApps,
-  resolveAdmittedSite,
-  resolveArithSite,
-  resolveNumLitSite,
-  resolvePredicateOpSite,
-  resolveMethodDicts,
-  resolveOpSite,
-  resolveSite,
-  selfDeclArities,
-  selfDeclMask,
-}
-import types.tc_test_support_test.{
-  at,
-  boolM,
-  fresh as freshBare,
-  ifaceOf,
-  intM,
-  pvar,
-  readerOfLib,
-  routeTag,
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -706,23 +677,27 @@ scopeIn m =
 sizeAt : Mono -> Mono
 sizeAt mono = TFun mono pureRow intM
 
+-- A pending site of [kind] of the method `size`, at [mono] in the module [m], whose
+-- route cell is [tag].
+sizeSite : ModuleCtx -> Ref Route -> Mono -> SiteKind -> PendingEntry
+sizeSite m tag mono kind = PendingEntry {
+  peName = "size",
+  peRoute = tag,
+  peMono = mono,
+  peKind = kind,
+  peLoc = None,
+  peScope = scopeIn m,
+  peEv = EvId "probe" 0,
+}
+
 -- The route and the impl-dict routes `resolveSite` leaves on a `size` site seeded with [seed],
 -- resolved at [mono] in the module [m].
 siteAt : ModuleCtx -> Route -> Mono -> (String, List String)
 siteAt m seed mono =
   let tag = Ref seed
   let impls = Ref []
-  resolveSite
-    (siteFor m)
-    omEmpty
-    "size"
-    tag
-    impls
-    mono
-    (sizeAt mono)
-    "enc"
-    None
-    (scopeIn m)
+  let site = sizeSite m tag mono (SKReturn impls (sizeAt mono))
+  resolveSite (siteFor m) omEmpty site impls (sizeAt mono)
   (routeTag tag.value, map routeTag impls.value)
 
 test "a return site at a type a live impl answers is stamped with that impl's word" =
@@ -740,17 +715,8 @@ test "a return site's impl-dict routes are rewritten whether or not the route wa
   let m = readerOfLib ()
   let tag = Ref (RDict "seed")
   let impls = Ref [RDict "stale"]
-  resolveSite
-    (siteFor m)
-    omEmpty
-    "size"
-    tag
-    impls
-    boolM
-    (sizeAt boolM)
-    "enc"
-    None
-    (scopeIn m)
+  let site = sizeSite m tag boolM (SKReturn impls (sizeAt boolM))
+  resolveSite (siteFor m) omEmpty site impls (sizeAt boolM)
   expectEqual ("dict:seed", []) (routeTag tag.value, map routeTag impls.value)
 
 -- ── resolveOpSite ─────────────────────────────────────────────────────────
@@ -761,7 +727,8 @@ opSiteAt seed operand =
   let m = readerOfLib ()
   let tag = Ref seed
   let isBinop = True
-  resolveOpSite (siteFor m) isBinop "add" tag operand "enc" (scopeIn m)
+  let site = { sizeSite m tag operand SKOp | peName = "add" }
+  resolveOpSite (siteFor m) isBinop site
   routeTag tag.value
 
 test "an operator at a primitive operand keeps the route it was minted with" = expectAll
@@ -780,15 +747,7 @@ argSiteAt seed mono =
   let tag = Ref seed
   let impls = Ref []
   resolveArgStamps (siteFor m) [
-    PendingEntry
-      "size"
-      tag
-      mono
-      "enc"
-      (SKArg impls (sizeAt mono) [])
-      None
-      (scopeIn m)
-      (EvId "probe" 0),
+    sizeSite m tag mono (SKArg impls (sizeAt mono) []),
   ]
   (routeTag tag.value, map routeTag impls.value)
 
@@ -804,24 +763,8 @@ test "a pending site that is not an argument site is left to its own resolver, a
   let arg = Ref RNone
   let impls = Ref []
   resolveArgStamps (siteFor m) [
-    PendingEntry
-      "size"
-      returned
-      intM
-      "enc"
-      (SKReturn impls (sizeAt intM))
-      None
-      (scopeIn m)
-      (EvId "probe" 0),
-    PendingEntry
-      "size"
-      arg
-      intM
-      "enc"
-      (SKArg impls (sizeAt intM) [])
-      None
-      (scopeIn m)
-      (EvId "probe" 1),
+    sizeSite m returned intM (SKReturn impls (sizeAt intM)),
+    sizeSite m arg intM (SKArg impls (sizeAt intM) []),
   ]
   expectEqual
     ("none", "key:lib::Sizeable|Int|")
@@ -837,7 +780,6 @@ test "a method occurrence with no method-level constraint records no dictionary 
       pmdRoutesRef = routes,
       pmdEv = EvId "probe" 0,
       pmdSlots = [],
-      pmdEncl = "enc",
       pmdScope = scopeIn m,
       pmdInner = Ref innerNone,
     },
@@ -871,7 +813,6 @@ dictAppOf m routes monos ifaces = PendingDictApp {
   pdaMonos = monos,
   pdaIfaces = ifaces,
   pdaArgVecs = map (t => [t]) monos,
-  pdaEncl = "enc",
   pdaLoc = None,
   pdaAt = None,
   pdaScope = scopeIn m,
@@ -1095,17 +1036,9 @@ numLitAt : Route -> Mono -> String
 numLitAt seed mono =
   let m = readerOfLib ()
   let tag = Ref seed
-  resolveNumLitSite
-    (siteFor m)
-    omEmpty
-    "size"
-    tag
-    mono
-    mono
-    (sizeablePred mono)
-    "enc"
-    None
-    (scopeIn m)
+  let predicate = sizeablePred mono
+  let site = sizeSite m tag mono (SKNumReturn predicate mono)
+  resolveNumLitSite (siteFor m) omEmpty site mono predicate
   routeTag tag.value
 
 predOpAt : Route -> Mono -> String
@@ -1113,15 +1046,9 @@ predOpAt seed mono =
   let m = readerOfLib ()
   let tag = Ref seed
   let isBinop = True
-  resolvePredicateOpSite
-    (siteFor m)
-    isBinop
-    "size"
-    tag
-    mono
-    (sizeablePred mono)
-    "enc"
-    (scopeIn m)
+  let predicate = sizeablePred mono
+  let site = sizeSite m tag mono (SKPredicateOp predicate)
+  resolvePredicateOpSite (siteFor m) isBinop site predicate
   routeTag tag.value
 
 test "a numeric literal at a concrete Int keeps the route it was minted with" = expectAll
@@ -1142,7 +1069,8 @@ test "an admitted-set occurrence no declaration selects keeps its cells" =
   let iface = Ref "seed"
   let tag = Ref (RDict "seed")
   let impls = Ref [RDict "stale"]
-  resolveAdmittedSite (siteFor m) "size" iface tag impls intM "enc" (scopeIn m)
+  let site = sizeSite m tag intM (SKAdmittedReturn iface impls intM)
+  resolveAdmittedSite (siteFor m) site iface impls intM
   expectEqual
     ("seed", "dict:seed", ["dict:stale"])
     (iface.value, routeTag tag.value, map routeTag impls.value)
@@ -1399,7 +1327,10 @@ test "a file-read bound wraps only its own declaration's body, not main" = expec
   [("main", joinNl (pathReader "f" ++ ["main = println 1"]))]
 
 test "the self-declaration mask holds the names the module declares" =
-  let prog = desugar (parse "f = 1\ng x = x\n")
+  let prog = desugar (parse """
+    f = 1
+    g x = x
+    """)
   expectAll [
     expectEqual ["f", "g"] (omKeys (selfDeclMask prog)),
     expectFalse (omHasKey "h" (selfDeclMask prog)),

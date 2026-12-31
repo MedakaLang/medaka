@@ -15,6 +15,7 @@
 -- allows.  A dependent left out is listed, never passed over.  So is one whose types were not checked, because a name in
 -- it, or in a file it imports, does not resolve.
 
+import types.tc_drive.{DriveInputs(..)}
 import driver.diagnostic_value.{Diag(..), diagIdKind, diagIdText, eachPlace}
 import driver.interface_files.{PreludeInputs(..)}
 import driver.diagnostics.{
@@ -23,9 +24,10 @@ import driver.diagnostics.{
 }
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.main_shape.{mainShapeWarnings}
-import driver.loader.{
-  dropPathTriple, readDeps, stdlibOwnership, targetSearchRoots
-}
+import driver.load_records.{idAndDecls}
+import driver.project_manifest.{readDeps}
+import driver.module_trust.{stdlibOwnership}
+import driver.search_roots.{targetSearchRoots}
 import driver.profile_select.{carryManifestProfile}
 import frontend.ast.{Decl, Loc(..), Ns(..)}
 import frontend.name_scope.{declaredNames}
@@ -53,7 +55,6 @@ import types.publish.{PartialAnalysis(..), PubScheme(..), TcReport(..)}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{profileName, selectedProfile}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
 
 -- [ccEntries] are the programs and tests the checks loaded, [ccJoint] of them in one
 -- load, and [ccChecked] the project's files those checks read.  [ccUnchecked] are the
@@ -82,7 +83,7 @@ public export data ChangeCheck = ChangeCheck {
 
 -- The project's import graph.  A load looks for the imports of its entry in the entry's
 -- directory, its home, before the project's, and for those of any other file after it
--- (`driver.loader.contextRootOf`), so one file can import different ones in two loads.
+-- (`driver.import_edges.contextRootOf`), so one file can import different ones in two loads.
 data Graph = Graph {
   -- which files may import a file, whatever the entry
   grImporters : HashMap String (List String),
@@ -505,7 +506,7 @@ setOf xs =
 --
 -- An entry is loaded so when it can be imported by its path below the project's
 -- directory, and when every file of its load imports the same files there as under the
--- entry itself (`driver.loader.contextRootOf`).  A check of a program also judges what
+-- entry itself (`driver.import_edges.contextRootOf`).  A check of a program also judges what
 -- its `main` gives, which a load that imports the program does not; a `main` that gives
 -- `Unit` leaves nothing to judge (`types.entry_outcome.mainIsUnitNow`), and a program
 -- with any other is checked on its own too (`ownChecks`).  The load says which they
@@ -1071,7 +1072,7 @@ checkEntry toolchain snap parses extra textAt entry =
     _ => andThen (pathInSnapshot snap path) textAt
   let owned mods =
     let (flat, names) =
-      stdlibOwnership entry roots stdlibDir (map dropPathTriple mods)
+      stdlibOwnership entry roots stdlibDir (map idAndDecls mods)
     (
       driveInputsFor !selectedProfile flat names,
       omEmpty,

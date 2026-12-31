@@ -12,6 +12,55 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_module`.
 
+import types.tc_mark_sets.{ModuleMarking(..)}
+import types.tc_solve.{
+  arithEntry, currentModuleMarks, dictAppEntry, goalKindTag, goalMonos,
+  goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
+  refileDeterminedRows, siteEntry, uOblArgs
+}
+import types.tc_diag_text.{ambiguousImplMsg, locGoalKey, locKey}
+import types.tc_solve_check.{checkCallObligationsU}
+import types.tc_goals.{
+  EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..), Obligation(..),
+  ObligationSite(..), PendingEntry(..), Predicate(..), RecDictApp(..),
+  SiteCell(..), SiteKind(..), UObligation(..)
+}
+import types.tc_types.{
+  CheckRunSeed(..), DrainFinding(..), GraphCtx(..), GraphMarks(..),
+  GroupCtx(..), ModuleCtx(..), SiteCtx(..), StampCtx(..), StampStep(..),
+  TcEnv(..), siteFor
+}
+import types.tc_diag.{recordTypeError, typeErrorsArmed}
+import types.tc_slots.{MethodPredicateSlot(..), MethodSchemeRow(..)}
+import types.tc_shadow.{checkAdmittedOccObls}
+import types.tc_decl_envs.{
+  BuiltinClasses(..), CeRow(..), ClassEnv(..), DeclEnvModule(..), ImplEnv(..),
+  RecordInfo(..)
+}
+import types.tc_groups.{nestedRequireGoals}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), HeldVerdict(..), LiveGoal(..), NumBoundary(..),
+  NumBoundaryDisposition(..), NumGuard(..)
+}
+import types.tc_state.{
+  blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
+}
+import types.tc_elab.{
+  realizeRecDictApps, resolveAdmittedSite, resolveArgStamps, resolveArithSite,
+  resolveDictApps, resolveExactReturnSite, resolveMethodDicts,
+  resolveNumLitSite, resolveOpSite, resolvePredicateOpSite, resolveSite
+}
+import types.tc_mono.{monoUnboundIds, monoVectorClosed, resultAfterArrows}
+import types.tc_bodies.{ConstraintReg(..), ScopedMember(..)}
+import types.tc_impl_env.{ieUniverse}
+import types.tc_occurrence.{evIdModule}
+import types.tc_undetermined.{undeterminedVectorVerdict}
+import types.tc_held.{PendingBinder(..)}
+import types.tc_bindings.{
+  EnvBinding(..), ModuleBindings(..), ModuleSeed(..), ScopedScheme(..)
+}
+import types.tc_vars.{isPoisoned}
+import types.tc_written_context.{judgeWrittenGoal}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   BinderId(..), ConPayload(..), Decl(..), EvEntry(..), EvId(..), EvVal(..),
@@ -23,19 +72,6 @@ import types.runtime_types.{
   BinderRow(..), RuntimeType(..), addBinderRows, binderOrdinal, runtimeTypeOf
 }
 import types.scopes.{ScopeOwner(..)}
-import types.tc_types.{
-  BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DrainFinding(..),
-  EnvBinding(..), EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
-  GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
-  LiveGoal(..), MethodPredicateSlot(..), MethodSchemeRow(..),
-  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
-  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), Obligation(..),
-  ObligationSite(..), PendingBinder(..), PendingEntry(..), Predicate(..),
-  RecDictApp(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
-  SiteCell(..), SiteCtx(..), SiteKind(..), StampCtx(..), StampStep(..),
-  TcEnv(..), UObligation(..), siteFor
-}
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith
 }
@@ -46,81 +82,26 @@ import support.ordmap.{
 }
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), Behind(..), tcLoc}
-import types.tc_diag.{recordTypeError, typeErrorsArmed}
-import types.tc_unify.{isPoisoned}
-import types.tc_env.{ieUniverse}
-import types.tc_mono.{monoUnboundIds, monoVectorClosed, resultAfterArrows}
 import support.util.{
   anyList, dedupBy, filterList, isEmptyL, isNonEmptyL, lenKey, reverseL
 }
-import types.tc_occurrence.{evIdModule}
-import types.tc_solve.{
-  arithEntry, currentModuleMarks, dictAppEntry, goalKindTag, goalMonos,
-  goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
-  refileDeterminedRows, siteEntry, uOblArgs
-}
-import types.tc_state.{
-  blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
-}
-import types.tc_solve_check.{
-  checkCallObligationsU, judgeWrittenGoal, undeterminedVectorVerdict
-}
-import types.tc_shadow.{checkAdmittedOccObls}
-import types.tc_groups.{nestedRequireGoals}
-import types.tc_diag_text.{ambiguousImplMsg, locGoalKey, locKey}
 import list.{sortOn}
-import types.tc_elab.{
-  realizeRecDictApps, resolveAdmittedSite, resolveArgStamps, resolveArithSite,
-  resolveDictApps, resolveExactReturnSite, resolveMethodDicts,
-  resolveNumLitSite, resolveOpSite, resolvePredicateOpSite, resolveSite
-}
 import map as IdMap
 import types.effect_solver as EffectSolver
 import types.scopes as Scopes
 
 resolveSites : SiteCtx -> OrdMap Unit -> List PendingEntry -> Unit
 resolveSites _sx _ [] = ()
-resolveSites sx rpNames ((PendingEntry name tagRef resultMono encl kind loc scope _) :: rest) =
-  let sx = { sx | sxSite = loc }
-  match kind
-    SKReturn implRef fullMono =>
-      resolveSite
-        sx
-        rpNames
-        name
-        tagRef
-        implRef
-        resultMono
-        fullMono
-        encl
-        loc
-        scope
+resolveSites sx rpNames (site :: rest) =
+  let sx = { sx | sxSite = site.peLoc }
+  match site.peKind
+    SKReturn implRef fullMono => resolveSite sx rpNames site implRef fullMono
     SKAdmittedReturn ifaceRef implRef fullMono =>
-      resolveAdmittedSite sx name ifaceRef tagRef implRef fullMono encl scope
+      resolveAdmittedSite sx site ifaceRef implRef fullMono
     SKExactReturn implRef request =>
-      resolveExactReturnSite
-        sx
-        rpNames
-        name
-        tagRef
-        implRef
-        resultMono
-        request
-        encl
-        loc
-        scope
+      resolveExactReturnSite sx rpNames site implRef request
     SKNumReturn predicate fullMono =>
-      resolveNumLitSite
-        sx
-        rpNames
-        name
-        tagRef
-        resultMono
-        fullMono
-        predicate
-        encl
-        loc
-        scope
+      resolveNumLitSite sx rpNames site fullMono predicate
     _ => ()
   resolveSites sx rpNames rest
 
@@ -144,20 +125,11 @@ resolveArithSites sites = each ((dref, m) => resolveArithSite dref m) sites
 -- route is stampOpRouteVal, a pure Route-returning extraction of the old stampOpRoute.
 resolveOpSites : SiteCtx -> Bool -> List PendingEntry -> Unit
 resolveOpSites _sx _ [] = ()
-resolveOpSites sx isBinop ((PendingEntry method tagRef operandMono encl kind loc scope _) :: rest) =
-  let sx = { sx | sxSite = loc }
-  match kind
-    SKOp => resolveOpSite sx isBinop method tagRef operandMono encl scope
-    SKPredicateOp predicate =>
-      resolvePredicateOpSite
-        sx
-        isBinop
-        method
-        tagRef
-        operandMono
-        predicate
-        encl
-        scope
+resolveOpSites sx isBinop (site :: rest) =
+  let sx = { sx | sxSite = site.peLoc }
+  match site.peKind
+    SKOp => resolveOpSite sx isBinop site
+    SKPredicateOp predicate => resolvePredicateOpSite sx isBinop site predicate
     _ => ()
   resolveOpSites sx isBinop rest
 
@@ -225,13 +197,14 @@ judgeLiveGoal saved byModule (found, judged) lg =
 
 judgeHeldGoal : ModuleCtx -> LiveGoal -> Unit
 judgeHeldGoal stamp lg = match lg.lgVerdict
-  HeldUndetermined rigidIds window =>
+  HeldUndetermined boundary =>
     if monoVectorClosed (uOblArgs stamp.mcGraph lg.lgGoal) then
       judgeGroundedGoal stamp lg.lgGoal
     else
       each
-        (undeterminedVectorVerdict stamp rigidIds omEmpty window)
-        (lg.lgGoal :: nestedRequireGoals stamp rigidIds omEmpty [lg.lgGoal])
+        (undeterminedVectorVerdict stamp boundary omEmpty)
+        (lg.lgGoal
+          :: nestedRequireGoals stamp boundary.gbRigidIds omEmpty [lg.lgGoal])
   HeldWritten ctx => judgeWrittenGoal stamp ctx lg.lgGoal
 
 -- A held goal that a later module closed.  Its evidence comes from its own module's

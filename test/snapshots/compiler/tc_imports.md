@@ -1,5 +1,5 @@
 # META
-source_lines=663
+source_lines=657
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_imports: what a module's import declarations bring into its check: the declarations whose
@@ -13,6 +13,24 @@ stages=DESUGAR,MARK
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
+import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
+import types.tc_term_env.{addCtor}
+import types.tc_types.{DynCtx(..), GraphCtx(..), ModuleCtx(..), TcEnv(..)}
+import types.tc_infer_records.{recordFieldNames}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), DeclEnvs(..), OverlayHit(..), RecordInfo
+}
+import types.tc_mark.{preludeDictNamesIn}
+import types.tc_scope.{declCtorNamed, resolveMemberRows, schemeOblEntriesFor}
+import types.tc_env.{
+  declEnvRowVisible, declEnvSiblingSees, declEnvVisibleTo, declTopFnNames,
+  importedBindings, namesToSet, publicDataDecl
+}
+import types.tc_slot_tables.{QualTable}
+import types.tc_decls.{
+  addFieldOwners, importerDefiners, isAliasDecl, recordDeclKinds, registerData,
+  rejectCyclicAliases
+}
 import frontend.ast.{
   ConPayload(..), Decl(..), Ident, Ns(..), TyConOrigin(..), UseMember(..),
   UsePath(..), Variant(..), mkIdent
@@ -22,22 +40,6 @@ import support.ordmap.{omEmpty, omHasKey, omLookup, OrdMap}
 import support.util.{filterList, orElseOpt, preludeModuleId}
 import types.registry.{SpellingPop, spInsert, spLookupIdent}
 import types.repr.{Scheme, VecObl}
-import types.tc_decls.{
-  addFieldOwners, importerDefiners, isAliasDecl, recordDeclKinds, registerData,
-  rejectCyclicAliases
-}
-import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
-import types.tc_env.{
-  addCtor, declEnvRowVisible, declEnvSiblingSees, declEnvVisibleTo,
-  declTopFnNames, importedBindings, namesToSet, publicDataDecl
-}
-import types.tc_infer_records.{recordFieldNames}
-import types.tc_mark.{preludeDictNamesIn}
-import types.tc_scope.{declCtorNamed, resolveMemberRows, schemeOblEntriesFor}
-import types.tc_types.{
-  DeclEnvModule(..), DeclEnvs(..), DynCtx(..), GraphCtx(..), ModuleCtx(..),
-  OverlayHit(..), QualTable, RecordInfo, TcEnv(..)
-}
 
 -- ── import-scoped constructor overlay ─────────────────────────────────────────
 -- The `data`/`newtype` decls (from the surrounding universe pool) whose
@@ -208,7 +210,6 @@ findOverlayDecl mid n ctors cur idx =
       (optionOr [] (omLookup n idx)))
 
 -- The declaration a member names, among the candidates for it.
-export
 overlayChoice : Bool -> OverlayCandidates -> Option Decl
 overlayChoice ctors found =
   if ctors then
@@ -222,7 +223,6 @@ public export data OverlayCandidates = OverlayCandidates {
   ocBareType : Option Decl,
 }
 
-export
 noOverlayCandidates : OverlayCandidates
 noOverlayCandidates = OverlayCandidates {
   ocOwnedType = None,
@@ -608,12 +608,6 @@ export
 definerRowsOf : List (String, (String, String)) -> List (String, String)
 definerRowsOf rows = map (e => (fst e, fst (snd e))) rows
 
--- ── import aliasing: re-key the dict-arity / dict-iface tables ───────────────────
--- Both tables (funConstraintsRef, funConstraintIfacesRef) are keyed by the name a CALL
--- SITE writes.  An alias makes that name differ from the definition's, so without this
--- an aliased constrained callee gets zero dict routes and under-applies.  Generic over
--- the payload so the arity table (List Int) and the iface table (List String) share it.
---
 -- [qual] is the (definerMid, name)-keyed table, which is what makes this exact: an
 -- entry is copied only when its DEFINER is the very module the alias names.
 -- #1114 (#845): THIS module's imported bindings' SCHEME CONTEXTS, keyed by the local
@@ -667,19 +661,22 @@ importedContextRows qual (DUse _ path _) =
 importedContextRows _ _ = []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decls_variance") ((mem "seedParamPolarityFixpointScoped" false))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "addCtor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" true) (mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "TcEnv" true))))
+(DUse false (UseGroup ("types" "tc_infer_records") ((mem "recordFieldNames" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "OverlayHit" true) (mem "RecordInfo" false))))
+(DUse false (UseGroup ("types" "tc_mark") ((mem "preludeDictNamesIn" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "declCtorNamed" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declTopFnNames" false) (mem "importedBindings" false) (mem "namesToSet" false) (mem "publicDataDecl" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "QualTable" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "recordDeclKinds" false) (mem "registerData" false) (mem "rejectCyclicAliases" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "mkIdent" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "explicitOverWild" false) (mem "useModId" false) (mem "writtenImportsOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "orElseOpt" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "SpellingPop" false) (mem "spInsert" false) (mem "spLookupIdent" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false) (mem "VecObl" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "recordDeclKinds" false) (mem "registerData" false) (mem "rejectCyclicAliases" false))))
-(DUse false (UseGroup ("types" "tc_decls_variance") ((mem "seedParamPolarityFixpointScoped" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declTopFnNames" false) (mem "importedBindings" false) (mem "namesToSet" false) (mem "publicDataDecl" false))))
-(DUse false (UseGroup ("types" "tc_infer_records") ((mem "recordFieldNames" false))))
-(DUse false (UseGroup ("types" "tc_mark") ((mem "preludeDictNamesIn" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "declCtorNamed" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "DynCtx" true) (mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "OverlayHit" true) (mem "QualTable" false) (mem "RecordInfo" false) (mem "TcEnv" true))))
 (DTypeSig true "importedCtorTypeDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyCon "DeclEnvs") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "importedCtorTypeDecls" ((PVar "unitDecls") (PVar "cur") (PVar "envs")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "importOverlayDecls") (EVar "cur")) (EVar "envs"))) (EVar "unitDecls")))
 (DTypeSig false "importOverlayDecls" (TyFun (TyCon "Int") (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))))))
@@ -690,10 +687,10 @@ importedContextRows _ _ = []
 (DFunDef false "memberOverlayDecl" ((PVar "cur") (PVar "idx") (PVar "mid") (PCon "UseMember" (PVar "n") (PVar "ctors") PWild PWild)) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "findOverlayDecl") (EVar "mid")) (EVar "n")) (EVar "ctors")) (EVar "cur")) (EVar "idx")) (arm (PCon "Some" (PVar "d")) () (EListLit (EVar "d"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "findOverlayDecl" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))) (TyApp (TyCon "Option") (TyCon "Decl"))))))))
 (DFunDef false "findOverlayDecl" ((PVar "mid") (PVar "n") (PVar "ctors") (PVar "cur") (PVar "idx")) (EApp (EApp (EVar "overlayChoice") (EVar "ctors")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "overlayHits") (EVar "mid")) (EVar "n")) (EVar "ctors")) (EVar "cur")) (EVar "noOverlayCandidates")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "idx"))))))
-(DTypeSig true "overlayChoice" (TyFun (TyCon "Bool") (TyFun (TyCon "OverlayCandidates") (TyApp (TyCon "Option") (TyCon "Decl")))))
+(DTypeSig false "overlayChoice" (TyFun (TyCon "Bool") (TyFun (TyCon "OverlayCandidates") (TyApp (TyCon "Option") (TyCon "Decl")))))
 (DFunDef false "overlayChoice" ((PVar "ctors") (PVar "found")) (EIf (EVar "ctors") (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "orElseOpt") (EFieldAccess (EVar "found") "ocOwnedType")) (EFieldAccess (EVar "found") "ocOwnedCtor"))) (EFieldAccess (EVar "found") "ocBareType")) (EFieldAccess (EVar "found") "ocOwnedCtor")))
 (DData Public "OverlayCandidates" () ((variant "OverlayCandidates" (ConNamed (field "ocOwnedType" (TyApp (TyCon "Option") (TyCon "Decl"))) (field "ocOwnedCtor" (TyApp (TyCon "Option") (TyCon "Decl"))) (field "ocBareType" (TyApp (TyCon "Option") (TyCon "Decl")))))) ())
-(DTypeSig true "noOverlayCandidates" (TyCon "OverlayCandidates"))
+(DTypeSig false "noOverlayCandidates" (TyCon "OverlayCandidates"))
 (DFunDef false "noOverlayCandidates" () (ERecordCreate "OverlayCandidates" ((fa "ocOwnedType" (EVar "None")) (fa "ocOwnedCtor" (EVar "None")) (fa "ocBareType" (EVar "None")))))
 (DTypeSig false "overlayHits" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "OverlayCandidates") (TyFun (TyApp (TyCon "List") (TyCon "OverlayHit")) (TyCon "OverlayCandidates"))))))))
 (DFunDef false "overlayHits" ((PVar "mid") (PVar "n") (PVar "ctors") (PVar "cur") (PVar "acc0") (PVar "hits0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "h") (PVar "rest"))) (EBlock (DoLet false false (PVar "acc2") (EIf (EApp (EApp (EVar "overlayHitVisible") (EVar "cur")) (EVar "h")) (EApp (EApp (EApp (EApp (EVar "overlayScanOne") (EVar "mid")) (EVar "n")) (EVar "acc")) (EFieldAccess (EVar "h") "ohDecl")) (EVar "acc"))) (DoExpr (EIf (EApp (EApp (EVar "overlayDecided") (EVar "ctors")) (EVar "acc2")) (EVar "acc2") (EApp (EApp (EVar "go") (EVar "acc2")) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "hits0"))))
@@ -745,19 +742,22 @@ importedContextRows _ _ = []
 (DFunDef false "importedContextRows" (PWild PWild) (EListLit))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decls_variance") ((mem "seedParamPolarityFixpointScoped" false))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "addCtor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" true) (mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "TcEnv" true))))
+(DUse false (UseGroup ("types" "tc_infer_records") ((mem "recordFieldNames" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "OverlayHit" true) (mem "RecordInfo" false))))
+(DUse false (UseGroup ("types" "tc_mark") ((mem "preludeDictNamesIn" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "declCtorNamed" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declTopFnNames" false) (mem "importedBindings" false) (mem "namesToSet" false) (mem "publicDataDecl" false))))
+(DUse false (UseGroup ("types" "tc_slot_tables") ((mem "QualTable" false))))
+(DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "recordDeclKinds" false) (mem "registerData" false) (mem "rejectCyclicAliases" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "ConPayload" true) (mem "Decl" true) (mem "Ident" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "mkIdent" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "explicitOverWild" false) (mem "useModId" false) (mem "writtenImportsOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "orElseOpt" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "SpellingPop" false) (mem "spInsert" false) (mem "spLookupIdent" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Scheme" false) (mem "VecObl" false))))
-(DUse false (UseGroup ("types" "tc_decls") ((mem "addFieldOwners" false) (mem "importerDefiners" false) (mem "isAliasDecl" false) (mem "recordDeclKinds" false) (mem "registerData" false) (mem "rejectCyclicAliases" false))))
-(DUse false (UseGroup ("types" "tc_decls_variance") ((mem "seedParamPolarityFixpointScoped" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "addCtor" false) (mem "declEnvRowVisible" false) (mem "declEnvSiblingSees" false) (mem "declEnvVisibleTo" false) (mem "declTopFnNames" false) (mem "importedBindings" false) (mem "namesToSet" false) (mem "publicDataDecl" false))))
-(DUse false (UseGroup ("types" "tc_infer_records") ((mem "recordFieldNames" false))))
-(DUse false (UseGroup ("types" "tc_mark") ((mem "preludeDictNamesIn" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "declCtorNamed" false) (mem "resolveMemberRows" false) (mem "schemeOblEntriesFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "DynCtx" true) (mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "OverlayHit" true) (mem "QualTable" false) (mem "RecordInfo" false) (mem "TcEnv" true))))
 (DTypeSig true "importedCtorTypeDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyCon "DeclEnvs") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "importedCtorTypeDecls" ((PVar "unitDecls") (PVar "cur") (PVar "envs")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "importOverlayDecls") (EVar "cur")) (EVar "envs"))) (EVar "unitDecls")))
 (DTypeSig false "importOverlayDecls" (TyFun (TyCon "Int") (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))))))
@@ -768,10 +768,10 @@ importedContextRows _ _ = []
 (DFunDef false "memberOverlayDecl" ((PVar "cur") (PVar "idx") (PVar "mid") (PCon "UseMember" (PVar "n") (PVar "ctors") PWild PWild)) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "findOverlayDecl") (EVar "mid")) (EVar "n")) (EVar "ctors")) (EVar "cur")) (EVar "idx")) (arm (PCon "Some" (PVar "d")) () (EListLit (EVar "d"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "findOverlayDecl" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))) (TyApp (TyCon "Option") (TyCon "Decl"))))))))
 (DFunDef false "findOverlayDecl" ((PVar "mid") (PVar "n") (PVar "ctors") (PVar "cur") (PVar "idx")) (EApp (EApp (EVar "overlayChoice") (EVar "ctors")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "overlayHits") (EVar "mid")) (EVar "n")) (EVar "ctors")) (EVar "cur")) (EVar "noOverlayCandidates")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "idx"))))))
-(DTypeSig true "overlayChoice" (TyFun (TyCon "Bool") (TyFun (TyCon "OverlayCandidates") (TyApp (TyCon "Option") (TyCon "Decl")))))
+(DTypeSig false "overlayChoice" (TyFun (TyCon "Bool") (TyFun (TyCon "OverlayCandidates") (TyApp (TyCon "Option") (TyCon "Decl")))))
 (DFunDef false "overlayChoice" ((PVar "ctors") (PVar "found")) (EIf (EVar "ctors") (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "orElseOpt") (EFieldAccess (EVar "found") "ocOwnedType")) (EFieldAccess (EVar "found") "ocOwnedCtor"))) (EFieldAccess (EVar "found") "ocBareType")) (EFieldAccess (EVar "found") "ocOwnedCtor")))
 (DData Public "OverlayCandidates" () ((variant "OverlayCandidates" (ConNamed (field "ocOwnedType" (TyApp (TyCon "Option") (TyCon "Decl"))) (field "ocOwnedCtor" (TyApp (TyCon "Option") (TyCon "Decl"))) (field "ocBareType" (TyApp (TyCon "Option") (TyCon "Decl")))))) ())
-(DTypeSig true "noOverlayCandidates" (TyCon "OverlayCandidates"))
+(DTypeSig false "noOverlayCandidates" (TyCon "OverlayCandidates"))
 (DFunDef false "noOverlayCandidates" () (ERecordCreate "OverlayCandidates" ((fa "ocOwnedType" (EVar "None")) (fa "ocOwnedCtor" (EVar "None")) (fa "ocBareType" (EVar "None")))))
 (DTypeSig false "overlayHits" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "OverlayCandidates") (TyFun (TyApp (TyCon "List") (TyCon "OverlayHit")) (TyCon "OverlayCandidates"))))))))
 (DFunDef false "overlayHits" ((PVar "mid") (PVar "n") (PVar "ctors") (PVar "cur") (PVar "acc0") (PVar "hits0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "h") (PVar "rest"))) (EBlock (DoLet false false (PVar "acc2") (EIf (EApp (EApp (EVar "overlayHitVisible") (EVar "cur")) (EVar "h")) (EApp (EApp (EApp (EApp (EVar "overlayScanOne") (EVar "mid")) (EVar "n")) (EVar "acc")) (EFieldAccess (EVar "h") "ohDecl")) (EVar "acc"))) (DoExpr (EIf (EApp (EApp (EVar "overlayDecided") (EVar "ctors")) (EVar "acc2")) (EVar "acc2") (EApp (EApp (EVar "go") (EVar "acc2")) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "hits0"))))

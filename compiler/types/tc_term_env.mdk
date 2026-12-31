@@ -1,0 +1,268 @@
+-- `TcEnv`, the term environment: lookup of a variable, a constructor or a record by name or
+-- identity, and extension by a binding, a method row or an abstraction's reading of a `let`.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_diag` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.tc_types.{ModuleCtx(..), TcEnv(..), dynFor}
+import types.tc_slots.{MethodSchemeRow(..), CDeclared}
+import types.tc_decl_envs.{RecordInfo(..)}
+import types.tc_method_env.{methodRowCanCarry}
+import types.tc_bindings.{EnvBinding(..), ValueScheme(..)}
+import frontend.ast.{
+  BinderId, Expr(..), Ident(..), Ns(..), TyConOrigin(..), mkIdent
+}
+import types.repr.{Mono(..), Scheme(..)}
+import types.effect_infer.{AlphaBinder(..)}
+import support.ordmap.{
+  omEmpty,
+  omFromPairs,
+  omHasKey,
+  omInsert,
+  omLookup,
+}
+import types.registry.{SpellingPop, spInsert, spLookup}
+
+-- Recursive contracts precede body generalization. Their predicate templates
+-- belong to the same allocation as their scheme, not the final definition's ids.
+export
+bindingDeclared : TcEnv -> String -> Option CDeclared
+bindingDeclared env name = do
+  binding <- lookupBinding env name
+  binding.ebValue.vsDeclared
+
+export
+lookupBinding : TcEnv -> String -> Option EnvBinding
+lookupBinding env n = omLookup n env.teVars
+
+export
+lookupVar : TcEnv -> String -> Option Scheme
+lookupVar env n = match omLookup n env.teVars
+  Some binding => Some binding.ebValue.vsScheme
+  None => lookupCtorIdent env None n
+
+export
+lookupMethodRow : TcEnv -> String -> Option MethodSchemeRow
+lookupMethodRow env n = do
+  binding <- lookupBinding env n
+  binding.ebMethodRow
+
+-- The scheme of the constructor an occurrence spelled [n] denotes, [origin]
+-- being the declaring module resolve stamped on the occurrence.
+export
+lookupCtor : TcEnv -> TyConOrigin -> String -> Option Scheme
+lookupCtor env origin n = lookupCtorIdent env (mkIdent NsCtor origin n) n
+
+-- As `lookupCtor`, for an occurrence that carries the constructor's own identity.
+export
+lookupCtorIdent : TcEnv -> Option Ident -> String -> Option Scheme
+lookupCtorIdent env ident n = spLookup ident n env.teCtors
+
+export
+extendVar : TcEnv -> String -> Scheme -> TcEnv
+extendVar env n s =
+  { env | teVars = omInsert n (ordinaryEnvBinding s) env.teVars }
+
+export
+extendVars : TcEnv -> List (String, Scheme) -> TcEnv
+extendVars env vars =
+  extendBindings env (map ((n, s) => (n, ordinaryEnvBinding s)) vars)
+
+export
+extendMethodRow : TcEnv -> String -> MethodSchemeRow -> TcEnv
+extendMethodRow env n row =
+  { env | teVars = omInsert n (methodEnvBinding row) env.teVars }
+
+export
+extendMethodRows : TcEnv -> List MethodSchemeRow -> TcEnv
+extendMethodRows env [] = env
+extendMethodRows env (row :: rest) =
+  let env2 =
+    if methodRowCanCarry row then
+      extendMethodRow env row.msrName row
+    else
+      extendVar env row.msrName row.msrScheme
+  extendMethodRows env2 rest
+
+export
+extendBindings : TcEnv -> List (String, EnvBinding) -> TcEnv
+extendBindings env [] = env
+extendBindings env bindings = { env |
+  teVars = omFromPairs bindings env.teVars,
+}
+
+-- A selected standalone is a term binding, even when a method is also visible
+-- under its spelling. Keep both descriptors in the lexical environment. A local
+-- binder replaces the complete entry, so no hidden outer initializer survives.
+export
+lookupStandaloneValue : TcEnv -> String -> Option ValueScheme
+lookupStandaloneValue env name = do
+  binding <- lookupBinding env name
+  binding.ebStandalone
+
+-- #739: is [name] an imported or constrained prelude value (has a known source module)?  A miss in
+-- the qual constraint table for such a name is authoritative ("unconstrained in its
+-- source"), so `declaredConstraintFor` must NOT fall through to the source-blind bare-name
+-- table for it.  A local name and an unconstrained prelude one are absent here.
+export
+hasImportDefiner : ModuleCtx -> String -> Bool
+hasImportDefiner mctx name =
+  isSome (omLookup name mctx.mcCells.currentImportDefinersRef.value)
+
+export
+bindingWithStandalone : EnvBinding -> ValueScheme -> EnvBinding
+bindingWithStandalone binding source = EnvBinding {
+  ebValue = binding.ebValue,
+  ebMethodRow = binding.ebMethodRow,
+  ebStandalone = Some source,
+  ebBuiltBy = None,
+}
+
+export
+extendTermBindings : TcEnv -> List (String, Scheme) -> TcEnv
+extendTermBindings env bindings =
+  fold
+    (acc (name, scheme) => extendBindings acc [
+      (
+        name,
+        bindingWithStandalone
+          (ordinaryEnvBinding scheme)
+          (ordinaryValueScheme scheme),
+      ),
+    ])
+    env
+    bindings
+
+-- Every binder of a body (`let`, `where`, lambda, pattern, prop and `do` binders) is
+-- entered through these, so `lookupLocalFlag` answers for it.
+-- A local binder shadows the α-let entry of its name: the abstraction reads
+-- a name by its binding, never by a spelling an outer let happens to share.
+export
+extendLocalVar : TcEnv -> String -> Scheme -> TcEnv
+extendLocalVar env n s = extendLocalAs AParam env n s
+
+extendLocalAs : AlphaBinder -> TcEnv -> String -> Scheme -> TcEnv
+extendLocalAs binder env n s = { env |
+  teVars = omInsert n (ordinaryEnvBinding s) env.teVars,
+  teAlphaLets = (n, binder) :: env.teAlphaLets,
+  teIsLocal = omInsert n True env.teIsLocal,
+}
+
+-- [env] with the local [n] bound to the value of [rhs].  A `let` of a value
+-- does not see itself, so the abstraction reads [rhs] in the scope before it:
+-- a name [rhs] shares with [n] is the binding [n] hides.
+export
+extendLocalLet : TcEnv -> String -> Scheme -> Expr -> TcEnv
+extendLocalLet env n s rhs = extendLocalAs (ALet rhs) env n s
+
+export
+extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
+extendLocalVars env vars = fold (acc (n, s) => extendLocalVar acc n s) env vars
+
+-- [n], bound in [env] by the as-pattern binder of [built], holds a value the
+-- constructor of [built] built.
+export
+builtBy : TcEnv -> (String, (BinderId, Ident)) -> TcEnv
+builtBy env (n, built) = match omLookup n env.teVars
+  Some binding => { env |
+    teVars = omInsert n { binding | ebBuiltBy = Some built } env.teVars,
+  }
+  None => env
+
+-- The constructor that built the value [n] holds and the as-pattern binder
+-- that says so, where the binding of [n] in scope is that binder's.
+export
+lookupBuiltBy : TcEnv -> String -> Option (BinderId, Ident)
+lookupBuiltBy env n = do
+  binding <- omLookup n env.teVars
+  binding.ebBuiltBy
+
+-- Whether [n] is bound in a body: the map holds a name only `extendLocalAs` entered.
+export
+lookupLocalFlag : TcEnv -> String -> Bool
+lookupLocalFlag env n = omHasKey n env.teIsLocal
+
+-- [env] with the constructor [n] of the type [owner] that the module [origin]
+-- declares.
+export
+addCtor : TcEnv -> TyConOrigin -> String -> String -> Scheme -> TcEnv
+addCtor env origin owner n s =
+  { env | teCtors = spInsert (mkIdent NsCtor origin n) n owner s env.teCtors }
+
+-- An environment holding the constructors [cs] and nothing else, in the module [mctx].
+export
+withCtors : ModuleCtx -> SpellingPop Scheme -> TcEnv
+withCtors mctx cs = TcEnv {
+  teVars = omEmpty,
+  teCtors = cs,
+  teAlphaLets = [],
+  teIsLocal = omEmpty,
+  teDyn = dynFor mctx,
+}
+
+-- [n], already bound in [env], read by the abstraction as [rhs].  The entry
+-- sits over the binding's own, so [rhs] does not read an outer definition of
+-- the name: this is for a binding whose right-hand side sees itself, a
+-- recursive `let` or a member of a group.
+export
+seedAlphaLets : TcEnv -> String -> Expr -> TcEnv
+seedAlphaLets env n rhs =
+  { env | teAlphaLets = (n, ALet rhs) :: env.teAlphaLets }
+
+-- read the accumulated α-let scope (for the hole-fill site)
+export
+envAlphaLets : TcEnv -> List (String, AlphaBinder)
+envAlphaLets env = env.teAlphaLets
+
+-- The checked type of a name in scope, for the abstraction's variable rule.  A
+-- name whose scheme quantifies has no one type: each use has its own, and the
+-- scheme's variables are not a use's to unify.
+export
+envVarType : TcEnv -> String -> Option Mono
+envVarType env x = do
+  b <- lookupBinding env x
+  match b.ebValue.vsScheme
+    Forall [] [] [] _ _ ty => Some ty
+    _ => None
+
+-- The record declared latest under the spelling [name], for a reader with no
+-- identity to ask by.
+export
+lookupRecordByName : ModuleCtx -> String -> Option RecordInfo
+lookupRecordByName mctx name =
+  spLookup None name mctx.mcCells.recordPopRef.value
+
+-- The record a head spelled [name] names, [origin] being the declaring module
+-- the stamp gave the constructor the head binds.  A bound constructor that is
+-- not a record (a positional `R` beside an imported record type `R`) answers
+-- nothing.
+export
+lookupHeadRecord : ModuleCtx -> String -> TyConOrigin -> Option RecordInfo
+lookupHeadRecord mctx name origin =
+  spLookup (mkIdent NsCtor origin name) name mctx.mcCells.recordPopRef.value
+
+-- Compatibility projection for the existing term environment and scheme output.
+export
+legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)
+legacyMethodSchemes rows = map (row => (row.msrName, row.msrScheme)) rows
+
+export
+ordinaryEnvBinding : Scheme -> EnvBinding
+ordinaryEnvBinding scheme = EnvBinding {
+  ebValue = ordinaryValueScheme scheme,
+  ebMethodRow = None,
+  ebStandalone = None,
+  ebBuiltBy = None,
+}
+
+ordinaryValueScheme : Scheme -> ValueScheme
+ordinaryValueScheme scheme =
+  ValueScheme { vsScheme = scheme, vsDeclared = None }
+
+methodEnvBinding : MethodSchemeRow -> EnvBinding
+methodEnvBinding row = EnvBinding {
+  ebValue = ordinaryValueScheme row.msrScheme,
+  ebMethodRow = Some row,
+  ebStandalone = None,
+  ebBuiltBy = None,
+}

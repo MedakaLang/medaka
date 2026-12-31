@@ -533,7 +533,7 @@ plan alone. One PR, one commit per step; every step's gate list is in its commit
    deliberately left in `typecheck.mdk` until a second half needs them importable.
 
 8. **Step 5 unit 2 done for the route channels** (#2547): `GraphRun.goals`, one list of
-   `Obligation { oKind, oDest : EvDest, oEncl, oLoc, oPayload }` carrying the return-site,
+   `Obligation { oKind, oDest : EvDest, oLoc, oPayload }` carrying the return-site,
    arg-stamp, RLocal, binop/unop, arithmetic, dictionary-application, method-dict and
    record-dict goals; `EvDest` is `EvRoute (Ref Route) | EvRoutes (Ref (List Route))`.
    Every stamper keeps its parameter shape, projected back out of the bag, in its old
@@ -832,7 +832,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    Shape (a) — the `medaka_emitter` child owns the whole verdict, the parent runs resolve
    only — was implemented in full: the child loads with `loadProgramFilesLocatedE`, renders
    its per-module diagnostics through `emitGateDiags` (the same `typecheckDiagsFold` +
-   `renderTriple*` face `check` uses), the #2089 gate is hard by default, the child signals a
+   `renderFile*` face `check` uses), the #2089 gate is hard by default, the child signals a
    located diagnostic with `emitDiagExitCode` and `build_cmd` forwards its stderr verbatim in
    both exit cases.  Two of the eight acceptance items pass: the build is clean and
    `selfcompile_fixpoint` reports **C3a PASS and C3b PASS** with the gate hard, and emitted IR
@@ -994,7 +994,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    it. `routeUndeterminedTop` now routes by `goalCandidates`, with no census. `check` still
    renders only the per-module diagnostics collected before the drain, so the drain's own
    verdict on the `s6-drain-quiescence-*` programs is pinned in-process by
-   `compiler/types/typecheck_test.mdk`.
+   `compiler/types/typecheck_residual_test.mdk`.
 
 18. **`run --json` envelopes a static error, 2026-09-09** (#2798). `runRunCmd`'s error arms
    — SIX of them; derive rather than trust this number, `grep -n 'runAbortJson'
@@ -1009,7 +1009,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    **Three qualifications on "the arrays match", all measured.** (a) It holds PER FILE THAT
    HAS DIAGNOSTICS. (b) The `files` array itself differs: `check --json` emits
    `{"file":…,"diagnostics":[]}` rows for clean modules and `run --json` drops them
-   (`nonEmptyTriples`), so a consumer keying on `files[0].file` sees a different document.
+   (`hasDiags`), so a consumer keying on `files[0].file` sees a different document.
    (c) On the ACCEPT path there is nothing to match — a clean `run --json` emits no envelope
    at all (`flushRunEnvelope`'s `([], []) => ()`), and of a library's modules `run`
    reports only the warnings about how the program's modules compose (`projectWarnings`);
@@ -3552,7 +3552,7 @@ reach. Run the three commands rather than trusting this table's membership.
 
 **The three selection legs above — CHECKER (`concreteReqMatchByIface`), ROUTER
 (`entailInst`'s `EKNestedTop` arm), and METHOD-keyed (`implDictRoutesForRow` /
-`argImplDictRoutesForEncl`) — are coupled and must move onto `IE` together.**
+`argImplDictRoutes`) — are coupled and must move onto `IE` together.**
 Measured (DECISIONS.md RUN-B-023): repointing only the CHECKER and ROUTER legs took
 #1564's fixture from a loud located reject to `check` exit 0 with a SEGFAULTING
 binary (139) — the checker discharged the `requires` so the impl gained a dict param,

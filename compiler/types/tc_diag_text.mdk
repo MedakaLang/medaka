@@ -1,7 +1,7 @@
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
 -- builder, diagnostic key (`locKey`, `msgAtKey`, `locGoalKey`) and rewrite of diagnostic text
 -- (`writtenDiag`, `prependDiagOpt`) whose operands are values (`Mono`, `Ty`, atoms, kinds,
--- `IfaceRef`, `Loc`, AST nodes, names) and whose closure is `tc_types`, `tc_mono`, `repr`, the
+-- `IfaceRef`, `Loc`, AST nodes, names) and whose closure is the data modules, `tc_mono`, `repr`, the
 -- AST and the effect leaves; no row takes a context record, an environment or a cell.
 --
 -- Spec: ERROR-QUALITY.md; A5. Precedent: GHC.Tc.Errors.Ppr (unsourced here: a leaf that
@@ -16,22 +16,15 @@
 -- `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.type_spelling.{TypeScope, qualifyTypes}
+import types.tc_decl_envs.{Kind(..), RecordInfo}
+import types.tc_boundary_goals.{DeclaringBinder(..)}
 import types.tc_mono.{
-  cohPpPair,
-  dedupI,
-  findTvName,
-  monoUnboundIds,
-  firstIdConflict,
-  headIdConflict,
-  headMonoNode,
-  headTyconMono,
-  headTyconNameMono,
-  isPreludeOrigin,
-  recordOwnerModule,
-  recordResultMono,
-  isUnboundTvar,
+  cohPpPair, dedupI, findTvName, monoUnboundIds, firstIdConflict,
+  headIdConflict, HeadClash(..), headMonoNode, headTyconMono, headTyconNameMono,
+  isPreludeOrigin, recordOwnerModule, recordResultMono, isUnboundTvar
 }
+import types.tc_bodies.{MethodBodyKind(..)}
+import types.type_spelling.{TypeScope, qualifyTypes}
 import frontend.ast.{
   authTermsSurface,
   EffAtomTy(..),
@@ -74,12 +67,6 @@ import types.repr.{
   tupleHeadTagTc,
 }
 import types.registry.{HeadKey, headKeyOfCon}
-import types.tc_types.{
-  DeclaringBinder(..),
-  Kind(..),
-  MethodBodyKind(..),
-  RecordInfo,
-}
 import list.{filterMap, findMap, last, take}
 import char.{isLowerAscii}
 import string as S
@@ -769,7 +756,7 @@ export
 sameSpellingHint : String -> Mono -> Mono -> Option String
 sameSpellingHint here a b = map (idConflictHelp here) (sameSpelledTypes a b)
 
-sameSpelledTypes : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+sameSpelledTypes : Mono -> Mono -> Option HeadClash
 sameSpelledTypes a b
   | ppMono a /= ppMono b = headIdConflict a b
   | otherwise = firstIdConflict a b
@@ -1014,17 +1001,17 @@ isPreludeOrUnstamped (OriginModule m) = m == "core"
 isPreludeOrUnstamped _ = True
 
 -- [here] is the module being checked.
-idConflictHelp : String -> (String, TyConOrigin, TyConOrigin) -> String
-idConflictHelp here (name, o1, o2) =
+idConflictHelp : String -> HeadClash -> String
+idConflictHelp here (HeadClash { name, left, right }) =
   let phrase origin = match origin
     OriginModule m if m == here => "this module"
     _ => originPhrase origin
   let remedy =
-    if isPreludeOrigin o1 || isPreludeOrigin o2 then
+    if isPreludeOrigin left || isPreludeOrigin right then
       "build this value with a constructor or function of the type this position expects"
     else
       "import the one you mean instead of declaring a second type with that name"
-  "two different types share the name `\{name}`: one comes from \{phrase o1}, the other from \{phrase o2}; \{remedy}"
+  "two different types share the name `\{name}`: one comes from \{phrase left}, the other from \{phrase right}; \{remedy}"
 
 -- What tells apart two effect labels of one spelling in a message that prints both
 -- rows: where each is declared.  [one] and [other] say which row is which, and [here] is

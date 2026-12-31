@@ -1,0 +1,30 @@
+bindNames : List (String, String) -> List (String, Ref (Value e)) -> List (String, Ref (Value e))
+coreAliasCells : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
+coreImportExports : List (String, Ref (Value e)) -> List (String, Ref (Value e)) -> List Decl -> CoreSurface (Value e)
+ctorNamesOfDecl : Decl -> List (String, List String)
+ctorsByTypeOf : List Decl -> List (String, List String)
+ctorsByTypeUnder : ExportView -> List Decl -> List (String, List String)
+firstOrEmpty : List String -> String
+foreignCells : String -> List Decl -> List (String, Ref (Value e))
+globalFramesWith : List (String, Ref (Value e)) -> EnvFrame (Value e) -> List (EnvFrame (Value e))
+ifaceMethodNmE : IfaceMethod -> String
+importFrameOf : ModExports (Value e) -> List (String, ModExports (Value e)) -> List Decl -> List (String, Ref (Value e))
+importsMapFor : List SiblingPair -> String -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e))
+memberBind : UseMember -> (String, String)
+memberCells : ModExports (Value e) -> UseMember -> List (String, Ref (Value e))
+methodCell : List (String, Ref (Value e)) -> String -> List (String, Ref (Value e))
+methodCellsOf : List (String, Ref (Value e)) -> Map String Unit -> List Decl -> List (String, Ref (Value e))
+moduleCoreExports : CoreSurface (Value e) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
+moduleExports : ExportView -> ModExports (Value e) -> List (String, ModExports (Value e)) -> EnvFrame (Value e) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
+moduleGlobalFrames : List (String, Ref (Value e)) -> EnvFrame (Value e) -> List Decl -> List (EnvFrame (Value e))
+moduleMethodNames : List Decl -> List String
+moduleMethodNamesOf : Decl -> List String
+plainBind : List (String, List String) -> (String, String) -> List (String, Ref (Value e)) -> List (String, Ref (Value e))
+preludeShadowNames : List Decl -> List String
+qualifyCell : String -> (String, Ref (Value e)) -> (String, Ref (Value e))
+reexport : ModExports (Value e) -> List (String, ModExports (Value e)) -> UsePath -> List (String, Ref (Value e))
+resolveMembers : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
+selfBind : String -> (String, String)
+useImports : ModExports (Value e) -> List (String, ModExports (Value e)) -> Decl -> List (String, Ref (Value e))
+useModuleId : UsePath -> String
+withSubjectFull : List SiblingPair -> String -> ModExports (Value e) -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e))

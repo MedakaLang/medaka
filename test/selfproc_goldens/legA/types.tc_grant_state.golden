@@ -1,0 +1,3 @@
+grantTopKey : String -> String -> String
+methodGrantKey : String -> String -> String
+setGrantIds : Ref (Map String (List Int)) -> (String, List Int) -> Unit

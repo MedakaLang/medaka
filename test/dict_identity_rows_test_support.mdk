@@ -1,0 +1,963 @@
+{- | Verdict rows of `diff_compiler_dict_semantics_test.mdk`: names and instances across
+   modules (`docs/spec/DICT-SEMANTICS.md` §8). Interfaces and bindings of one spelling,
+   aliases and re-exports, the scope of an instance, and the classes behind operators and
+   literals. -}
+
+import dict_rows_test_support.{CodeAssert(..), Expect(..), Row(..)}
+
+export
+identityRows : List Row
+identityRows = [
+  Row {
+    entry = "s-predicate-iface-decl-negative/main.mdk",
+    label =
+      "§8 I4 a signature constrained by `amod.Same` cannot cover a body obligation for the distinct `zmod.Same`, despite identical spelling and argument vector",
+    expect = Rejects [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "s-predicate-iface-decl-structured-negative/main.mdk",
+    label =
+      "§8 I4 a structured `zmod.Same (Wrap a)` obligation cannot consume the same-spelled foreign `amod.Same (Wrap a)` evidence, and is reported once, as having no instance",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "s-predicate-iface-decl-positive/main.mdk",
+    label =
+      "§8 I4 control: a selectively imported interface keeps its identity through a wildcard value import and a wildcard re-export, producing one value through each route",
+    expect = Prints "(111, 211, 311)\n",
+  },
+  Row {
+    entry = "s-self-prelude-ordering-only.mdk",
+    label =
+      "a module that declares only `Ordering` is an ordinary user module, not core; the prelude still rejects its reuse of the prelude constructor `Lt` (the type name alone may shadow the prelude's, #3465)",
+    expect = Rejects [Present "R-DUPLICATE-DEF"],
+  },
+  Row {
+    entry = "s-self-prelude-foldable-only.mdk",
+    label =
+      "a module that declares only `Foldable` is an ordinary user module, not core; the prelude still rejects the duplicate declaration",
+    expect = Rejects [Present "R-DUPLICATE-DEF"],
+  },
+  Row {
+    entry = "i7-operator-method-name-in-program.mdk",
+    label =
+      "§8 I7 at evidence: a program interface with the methods `eq`, `compare`, `lt`, `gte` and `append` changes no operator; each runs the prelude class's instance at the operand, by a written impl, through a `requires`, and from a given",
+    expect =
+      Prints
+        "[True, False, False, True]\n[True, False, True]\n[False, False, True, True]\n[102, 4005, 4006, 4007, 4008, 4009]\n[6, 7]\n",
+  },
+  Row {
+    entry = "literal-fromint-binding-no-num-impl-rejected.mdk",
+    label =
+      "§8 I7 (#3956): a literal at `Nat`, which has no prelude `Num` impl, is rejected although a standalone `fromInt` is bound",
+    expect = Rejects [Present "T-TYPE-MISMATCH"],
+  },
+  Row {
+    entry = "literal-fromint-binding-beside-num-impl-accepted.mdk",
+    label =
+      "§8 I7 accept control for the row above: with a real `impl Num Money` the literal `4` dispatches through the prelude `Num`, not the standalone `fromInt` (which would give 104), on every engine",
+    expect = Prints "7\n",
+  },
+  Row {
+    entry = "i4-xmod-method-level-slot-rejected/main.mdk",
+    label =
+      "§8 I4 a method-level `=>` slot names its own class (#1446). `peek : Sizer b => h -> b -> Int` is declared in `zmod`, where the only `Sizer` in scope is `zmod`'s, so `useCell n = peek Cell n` at Int poses `zmod.Sizer Int`, and the graph's only `impl Sizer Int` is `amod.Sizer`'s, a different declaration with other methods. The `requires` rows below take another producer (`recordMethodLevelSlotObls` is this one's), so they stay green when only this slot is matched by spelling. The diagnostic is in `zmod.mdk`",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i4-xmod-method-level-slot-control/main.mdk",
+    label =
+      "§8 I4 control for the row above: `zmod` has its own `impl Sizer Int`, so `peek Cell 3` = `bulk 3` = 10. `amod`'s `weight n = n * 100` would give 300, so the value tells a wrong selection from a lifted reject. `amod`'s impl is at `Bool` here",
+    expect = Prints "10\n",
+  },
+  Row {
+    entry = "i4-xmod-requires-foreign-iface-rejected/main.mdk",
+    label =
+      "§8 I4 a conditional instance's `requires` names its own class (#1446, #1438). `zmod`'s `requires Sizer a` denotes `zmod.Sizer`; at the goal `Debug (Wrap Int)` it becomes `zmod.Sizer Int`, and the graph's only `impl Sizer Int` belongs to `amod.Sizer`, a different declaration with other methods. A match by spelling accepts the program and projects `bulk` out of the wrong dictionary",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i4-xmod-requires-own-iface-control/main.mdk",
+    label =
+      "§8 I4 control for the row above: `zmod` has its own `impl Sizer Int`, so `bulk 3` = 10, printing `W10`. `amod`'s `weight n = n * 100` would give `W300`, so the value tells a wrong selection from a lifted reject. `amod`'s impl is at `Bool` here",
+    expect = Prints "W10\n",
+  },
+  Row {
+    entry = "i4-xmod-sig-constraint-foreign-iface-rejected/main.mdk",
+    label =
+      "§8 I4 a signature's `=>` constraint names its own class (#1438). `zmod` declares its own `interface Sizer a where bulk` and `useBulk : Sizer b => b -> Int` and imports nothing, so `useBulk 3` poses `zmod.Sizer Int`, and the graph's only `impl Sizer Int` belongs to `amod.Sizer`. This row reaches the collision through a constrained binding instantiated at a cross-module call. The goal is posed by `zmod`'s signature and elaborated while `zmod` is processed, not in `main`, which is always last",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i4-xmod-sig-constraint-own-iface-control/main.mdk",
+    label =
+      "§8 I4 control for the row above: `zmod` has its own `impl Sizer Int`, so `useBulk 3` = 10. `amod`'s `weight n = n * 100` would give 300, so the value tells a wrong selection from a lifted reject. `amod`'s impl is at `Bool` here",
+    expect = Prints "10\n",
+  },
+  Row {
+    entry = "i4-xmod-method-occurrence-foreign-iface-rejected/main.mdk",
+    label =
+      "§8 I4 a bare method occurrence names its own class (#1507). `zmod`'s `useBulk` has no signature, so the goal is posed by the occurrence `bulk x` alone, and `bulk` in `zmod` denotes `zmod.Sizer`; the graph's only `impl Sizer Int` belongs to `amod.Sizer`. Since `useBulk` is unsigned its constraint enters an inferred scheme, and the diagnostic lands at the call in `main.mdk`, not in `zmod.mdk`",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i4-xmod-method-occurrence-own-iface-control/main.mdk",
+    label =
+      "§8 I4 control for the row above: `zmod` has its own `impl Sizer Int`, still with no signature on `useBulk`, so `useBulk 3` = 10, a value only `zmod`'s impl produces. `amod`'s impl is at `Bool` here",
+    expect = Prints "10\n",
+  },
+  Row {
+    entry = "i4-xmod-method-and-iface-different-modules-rejected/main.mdk",
+    label =
+      "§8 I4 the method occurrence and the impl's interface name come from two modules, neither the call site's own (#1507). `u.mdk` imports the value `pmth` from `p` and the type `Same` from `g`, so `impl Same P` is an impl of `g.Same`, while `use1 x = pmth x` poses `p.Same P`, which has no instance",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i4-xmod-method-and-iface-different-modules-control/main.mdk",
+    label =
+      "§8 I4 control for the row above, one token apart: `use1` calls `gmth`, whose declaring interface is `g.Same`, so `impl Same P` answers and `use1 (P 3)` = 7",
+    expect = Prints "7\n",
+  },
+  Row {
+    entry = "i4-rule3-ambiguous-xmod-identity/main.mdk",
+    label =
+      "§8 I4 + §3 `inst` an ambiguous goal across modules (the ambiguity fixtures of test/typecheck_error_fixtures/ are single files). `roundtrip : Mk a => Int -> Int` fixes `a` in neither argument nor result, so `match(IE, Mk ?a)` = {Widget, Gadget}, mutually ⊑-incomparable. The diagnostic lands in the body in `lib.mdk`, not at the entry's call. It does not tell a match by identity from one by spelling; i4-xmod-requires-foreign-iface-rejected does",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "i7-flatten-arm-fresh-universe.mdk",
+    label =
+      "§8 I7 + §7.1 every dispatch here is a prelude impl reached through a conditional instance, over the four classes of I7 (Num, Eq, Ord, Semigroup), in a file with no imports: `check` takes the single-module arm, and `run` and `build` also drive the internal passes that see the prelude flattened. The two arms read different impl universes, and a row stamped with an identity by one and looked up by the other would miss. This pins the consequence, not which universe a pass read",
+    expect = Prints "6\n[Some 1, None]\n[1, 2, 3]\nTrue\nTrue\n",
+  },
+  Row {
+    entry = "i7-qual4-gate-num.mdk",
+    label =
+      "§8 I7 qual. 4, class `Num` (#1539): the prelude is present, so the operator's `Num Blob` predicate is synthesized and `Blob` cannot discharge it; without the `builtinClassPresent BNum` gate the file is accepted. The operands are signature-typed parameters because a literal (`Blob 1 + Blob 2`) reports a type mismatch whether or not the gate fires",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i7-qual4-gate-eq.mdk",
+    label =
+      "§8 I7 qual. 4, class `Eq` (#1539). Sibling of the `Num` row; `Blob` is deliberately not `deriving Eq`, since an impl would discharge the obligation and the row would pass whether or not the gate fired",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i7-qual4-gate-ord.mdk",
+    label =
+      "§8 I7 qual. 4, class `Ord` (#1539). Sibling of the `Num` row. `Ord a requires Eq a`, so the superclass is demanded too; the first diagnostic is the `Ord` one, which section 6 pins by span",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i7-qual4-gate-semigroup.mdk",
+    label =
+      "§8 I7 qual. 4, class `Semigroup` (#1539). Sibling of the `Num` row, for the `++` seam",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i7-qual4-user-class-same-spelling.mdk",
+    label =
+      "§8 I7 qual. 2+4 (#1539), a known divergence: I7 qual. 2 says that a user may declare an interface spelled `Num`, and the tree rejects it with `R-DUPLICATE-DEF`, because the prelude's declarations are flattened into the user's list. When the prelude becomes a module of its own (§7.1 U1) this row must become an acceptance: `frobnicate` resolves to the user's class, and `1 + 1` still demands the prelude's `Num` and prints 2",
+    expect = Rejects [Present "R-DUPLICATE-DEF"],
+  },
+  Row {
+    entry = "s8-i1-samename-independent-dict-arity/main.mdk",
+    label =
+      "§8 I1: dictionary arity is keyed by binding identity, not by the bare name: two modules' same-named `widget` abstract 1 and 0 dictionaries (section 3 asserts the arity)",
+    expect = Prints "101\n201\n",
+  },
+  Row {
+    entry = "s8-i1-samename-unconstrained-poly-callee/main.mdk",
+    label =
+      "§8 I1 on the evaluator's path (#1425): the unconstrained same-named binding is polymorphic (`a -> a`), so a phantom leading dictionary parameter is visible in the value: the function returns the dictionary. `C.pick (1 : Int)` = `sz 1 + 100` = 101, `U.use 1` = `pick 1 + 200` = 201. The sibling above cannot see it: its `pick` is monomorphic, and section 3 reads the emitted code, whose names are already mangled. Keep `umod` first in the entry: in the other order two faults mask each other",
+    expect = Prints "101\n201\n",
+  },
+  Row {
+    entry = "s8-i1-samename-wildcard-import-callee/main.mdk",
+    label =
+      "§8 I1 under the wildcard import spelling (#1425). A wildcard-imported name must reach its definer's row in `currentImportDefinersRef`; without one, `declaredConstraintFor` reads the bare-name table, where `cmod.pick`'s constrained row answers for `umod.pick`. `C.pick (1 : Int)` = 101, `pick 1 + 200` = 201. The answer does not depend on import order, so `test/diff_compiler_import_order.sh` cannot see a wrong one; the value here does",
+    expect = Prints "101\n201\n",
+  },
+  Row {
+    entry = "s8-i1-samename-wildcard-transitive-definer/main.mdk",
+    label =
+      "§8 I1 the wildcard spelling where the entry never names the colliding module: `cmod` is two hops away, reachable only through `smod`. A bare-name arity table is poisoned by every loaded module, so a definer looked up only in the entry's own imports keeps the row above green and reds this one. `hop 1` = 101, `pick 1 + 200` = 201",
+    expect = Prints "101\n201\n",
+  },
+  Row {
+    entry = "1426-wildcard-samename-verb-agreement/main.mdk",
+    label =
+      "§8 I1 (#1426): `ps.h : Display a => a -> String` beside the wildcard-imported unconstrained `qs.h : a -> a`. The program is well typed and prints `ok / 5` on every verb. The answer does not depend on import order, so `import_order` cannot grade it",
+    expect = Prints "ok / 5\n",
+  },
+  Row {
+    entry = "756-samename-verb-selective-agreement/main.mdk",
+    label =
+      "#756 (same-name verb), selective spelling `import q.{f}` beside `import p`: `p.f : Display a => a -> String` vs `q.f : a -> String`, called at a type with no `Display`. The selected `q.f` needs no dict, so the program is well-typed and prints `q` on every verb. Value hand-derived from the declared signatures",
+    expect = Prints "q\n",
+  },
+  Row {
+    entry = "756-samename-verb-alias-agreement/main.mdk",
+    label =
+      "#756 (same-name verb), alias spelling `import q as Q` (`Q.f Z`) beside `import p`; same pair as the selective row. Prints `q` on every verb. Value hand-derived from the declared signatures",
+    expect = Prints "q\n",
+  },
+  Row {
+    entry = "756b-samename-verb-selective-agreement/main.mdk",
+    label =
+      "#756 (same-name verb), the #1426 pair `ps.h : Display a => a -> String` / `qs.h : a -> a` with `qs` imported selectively (`qs.{h}`); the wildcard spelling is the `1426-wildcard-samename-verb-agreement` row. `tag (h NoDisp)` needs no `Display`, `ph 5` does and has it: `ok / 5` on every verb. Value hand-derived from the declared signatures",
+    expect = Prints "ok / 5\n",
+  },
+  Row {
+    entry = "756b-samename-verb-alias-agreement/main.mdk",
+    label =
+      "#756 (same-name verb), the #1426 pair with `qs` imported by alias (`import qs as Q`, `Q.h NoDisp`). `ok / 5` on every verb. Value hand-derived from the declared signatures",
+    expect = Prints "ok / 5\n",
+  },
+  Row {
+    entry = "2495-xmod-samehead-impl-no-false-trap/main.mdk",
+    label =
+      "#2495 (arg-tag false trap): two modules each declare an interface `Wrap` (method `wsize`) with an impl at the same head `Sole`; the entry imports only `ma.{wsize}` and bare `mb`. `go` is generic over `Wrap`, so the call resolves by identity to `ma`'s impl and prints `1` (not `9`) with no dispatch trap on `run` or the built binary. Value hand-derived from the declared signatures",
+    expect = Prints "1\n",
+  },
+  Row {
+    entry = "3534-require-head-same-name-iface/main.mdk",
+    label =
+      "#3534 (requires resolved by spelling): `ma` and `mb` each declare an interface `Sh` with an `Int` impl; `mb`'s `impl Sh (Box a) requires Sh a` names `mb.Sh`, so `B.shl (Box 5)` is `B[` ++ `box` ++ mb's `sh 5` ++ `]` and the line is `A<a1>|B[boxb5]` on every verb. Value hand-derived from the declared impls",
+    expect = Prints "A<a1>|B[boxb5]\n",
+  },
+  Row {
+    entry = "3534-require-list-two-same-name-ifaces/main.mdk",
+    label =
+      "#3534, two same-spelled interfaces in one requires list: `mc`'s `impl Both (W a) requires A.Sh a, B.Sh a` (`A`/`B` alias `ma`/`mb`, each declaring `Sh` with a default `shl`) has body `A.shl v ++ \"+\" ++ B.shl v`. Each slot is answered by its own interface's `Sh Int` impl, so `both (W 7)` prints `A<a7>+B[b7]`; a slot answered by the other interface shows its bracket style. Value hand-derived from the declared impls",
+    expect = Prints "A<a7>+B[b7]\n",
+  },
+  Row {
+    entry = "3680-sig-two-same-spelled-constraints/main.mdk",
+    label =
+      "#3680, a signature naming two same-spelled interfaces: `ma` and `mb` each declare `Sh` with a default `shl` (`A<..>` vs `B[..]`) and an `Sh Int` impl. `f : (A.Sh a, B.Sh a) => a -> String` owes two dictionary slots, one per declaration, and `f v = A.shl v ++ \"+\" ++ B.shl v` reads each from its own, so `f 7` is `A<a7>+B[b7]`. Value hand-derived from the declared impls",
+    expect = Prints "A<a7>+B[b7]\n",
+  },
+  Row {
+    entry = "3680-sig-same-spelled-constraint-bare-beside-alias/main.mdk",
+    label =
+      "#3680 with one constraint bare: `import mb.{Sh, shl}` beside `import ma as A`, so `f : (Sh a, A.Sh a) => a -> String` names `mb.Sh` and `ma.Sh`. `A.shl v` is `ma`'s default over `ma`'s `Sh Int` (`A<a7>`) and bare `shl v` is `mb`'s (`B[b7]`), so `f 7` is `A<a7>+B[b7]`. Value hand-derived from the declared impls",
+    expect = Prints "A<a7>+B[b7]\n",
+  },
+  Row {
+    entry = "3679-inferred-two-same-spelled-ifaces/main.mdk",
+    label =
+      "#3679, an inferred constraint over two same-spelled interfaces: unannotated `f v = A.shl v ++ \"+\" ++ B.shl v` generalizes over `ma.Sh` and `mb.Sh`, two slots, so `f 7` is `A<a7>+B[b7]`. Value hand-derived from the declared impls",
+    expect = Prints "A<a7>+B[b7]\n",
+  },
+  Row {
+    entry = "3679-inferred-two-same-spelled-ifaces-xmod/main.mdk",
+    label =
+      "#3679 across a module boundary and in the other order: `mc` exports unannotated `f2 v = B.shl v ++ \"+\" ++ A.shl v`, so `main`'s `f2 7` passes `mb.Sh Int` and `ma.Sh Int` into their own slots and prints `B[b7]+A<a7>`. Value hand-derived from the declared impls",
+    expect = Prints "B[b7]+A<a7>\n",
+  },
+  Row {
+    entry = "3679-inferred-two-same-spelled-ifaces-local-lambda/main.mdk",
+    label =
+      "#3679 on a let-bound lambda: `let f = v => A.shl v ++ \"+\" ++ B.shl v` generalizes over both `Sh` declarations, so `f 7` is `A<a7>+B[b7]`. Value hand-derived from the declared impls",
+    expect = Prints "A<a7>+B[b7]\n",
+  },
+  Row {
+    entry = "3679-inferred-same-spelled-iface-through-requires/main.mdk",
+    label =
+      "#3679 through a conditional impl: `mb` adds `impl Sh (Box a) requires Sh a` (`sh (Box v) = \"box\" ++ sh v`), and unannotated `g v = B.shl (Box v) ++ A.shl v` reduces `mb.Sh (Box a)` to `mb.Sh a` beside `ma.Sh a`. `g 7` is `B[` ++ `box` ++ `b7` ++ `]` then `A<a7>`: `B[boxb7]A<a7>`. Value hand-derived from the declared impls",
+    expect = Prints "B[boxb7]A<a7>\n",
+  },
+  Row {
+    entry = "s8-i1-samename-reexport-selective-through-wildcard/main.mdk",
+    label =
+      "§8 I1 across a selective re-export reached by a wildcard import (#1425): `rmod` declares nothing and only `export import umod.{pick}`, so its supply must resolve `pick` to `umod` and not only list declared exports. `C.pick (1 : Int)` = `sz 1 + 100` = 101, `pick 1 + 200` = 201: a re-export changes neither binding's identity. The answer does not depend on import order, so `import_order` cannot grade it",
+    expect = Prints "101\n201\n",
+  },
+  Row {
+    entry = "s8-i1-samename-reexport-wildcard-through-wildcard/main.mdk",
+    label =
+      "§8 I1 across a wildcard re-export reached by a wildcard import, one token from the row above: `export import umod.*`. A supply that enumerates the forms of a re-export can cover the selective one and miss this. 101 / 201",
+    expect = Prints "101\n201\n",
+  },
+  Row {
+    entry = "s8-i1-samename-reexport-transitive-definer/main.mdk",
+    label =
+      "§8 I1 across a re-export where the entry names neither module: `cmod` is two hops away behind `smod`, and `pick`'s definer `umod` is reachable only through `rmod`'s `export import`. A definer looked up only in the entry's own imports keeps both rows above green and reds this one. `S.hop 1` = 101, `pick 1 + 200` = 201",
+    expect = Prints "101\n201\n",
+  },
+  Row {
+    entry = "s8-i1-samename-reexport-selective-import-control/main.mdk",
+    label =
+      "§8 I1 control for the three `-reexport-` rows above: `import rmod.{pick}` where they write `import rmod.*`, so a failure of those alone is the import form's. A named import's row carries the true definer (`umod`), not the module it spells (`rmod`), and this row reds alone if that stops. 101 / 201",
+    expect = Prints "101\n201\n",
+  },
+  Row {
+    entry = "s8-i2-global-instance-env/main.mdk",
+    label =
+      "§8 I2 / §6 C4: `IE` is assembled across the whole import graph -- the sole `impl Sz Coin` is reached only transitively, and `main` never imports its module at all",
+    expect = Prints "42\n",
+  },
+  Row {
+    entry = "s8-i3-evidence-travels/main.mdk",
+    label =
+      "§8 I3: a constrained binding does not re-resolve its own predicates -- the only impl is declared downstream of `twice`, so the dict provably came from the call site",
+    expect = Prints "42\n",
+  },
+  Row {
+    entry = "b1-xmod-default-inherited-tag/main.mdk",
+    label =
+      "§5 a cross-module method-less impl inherits the interface default. The disposition table publishes an `InheritedDefault` row for it regardless of module, so `keyForSite` selects it and stamps its canonical dictionary word (`rowRouteKey`), the same as a same-module impl. Its same-module twin in the same program takes the identical route",
+    expect = Prints "4242\n",
+  },
+  Row {
+    entry = "b1-xmod-default-absent-rejected/main.mdk",
+    label =
+      "reject half of the row above: the same program without the interface default is refused, naming the missing method",
+    expect = Rejects [Present "T-INCOMPLETE-IMPL"],
+  },
+  Row {
+    entry = "b1-xmod-same-spelled-iface-impl-selection/main.mdk",
+    label =
+      "§8 I4 + §3 `inst` (#1514): two unrelated modules each declare their own `Same`, `Blob` and `impl Same Blob`, and each computes its value inside its own module, so neither goal has a second candidate: aValue = 10+1 = 11, zValue = 10+100 = 110, bystanderValue = 5+1+1 = 7. 11 / 11 / 7 is `zmod` answered by `amod`'s impl. This row covers the direct call; b1-xmod-same-spelled-iface-constrained-wrapper covers a call through a constrained function",
+    expect = Prints "11\n110\n7\n",
+  },
+  Row {
+    entry = "b1-xmod-distinct-spelled-iface-control/main.mdk",
+    label =
+      "§8 I4 control for the row above: `zmod2.mdk` spells its interface, type and method `Same2`/`Blob2`/`sizeOf2`, and nothing else changes. The values are the sibling's on purpose: the sibling red alone means the spelling collision, both red means cross-module dispatch",
+    expect = Prints "11\n110\n7\n",
+  },
+  Row {
+    entry = "b1-xmod-same-spelled-iface-constrained-wrapper/main.mdk",
+    label =
+      "§8 I4 + §3 the same collision reached through a constrained function: each module calls through its own `Same a => a -> Int` wrapper, so the site receives a dictionary constant. The heads are distinct (`ABlob`/`ZBlob`), and only the interface spelling is shared: 10+1 = 11 and 10+100 = 110. With one constant passed to both calls the dispatcher has no arm for one of them, and the binary faults while `run` prints a wrong value; the section-3 rows pin the two constants",
+    expect = Prints "(11, 110)\n",
+  },
+  Row {
+    entry = "b4bii-xmod-same-spelled-iface-requires-decl-order/main.mdk",
+    label =
+      "§8 I4 + §3 two unrelated modules each declare their own `interface Same a` and each impls it at the shared head `Box a` of a third module; `amod`'s impl has `requires Eq a`, `zmod`'s none. `foo (Box Opaque)` is `zmod.Same`'s, so `Opaque` needs no `Eq`: 1; `bar (Box 1)` discharges `Eq Int`: 2; total 3. A lookup of the context by spelling imposes the other module's `Eq Opaque`, and the absent T-NO-IMPL is what reds. Keep the head shared: heads are compared by identity already. Read this row with its `-swapped` sibling: one of the two passes a compiler that lets declaration order decide",
+    expect = PrintsWith "3\n" [Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry =
+      "b4bii-xmod-same-spelled-iface-requires-decl-order-swapped/main.mdk",
+    label =
+      "§8 I4 the row above with the two module names exchanged and nothing else, so still 3. A selection by spelling passes whichever order is lucky, so neither row is enough alone, and the module names, whose sort order is the variable, must stay",
+    expect = PrintsWith "3\n" [Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "b4bii-xmod-foreign-empty-context-discharged/main.mdk",
+    label =
+      "§8 I4 + §6 C2 the false-accept half of the same collision. `viaA` is `amod`'s constrained function, so its `Same a` is `amod.Same`, and the impl at `Box Opaque` is `amod`'s `impl Same (Box a) requires Eq a`, whose context `Eq Opaque` has no instance. A match by spelling reaches `zmod`'s row, discharges its empty context, and prints 1, the other class's method",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "b4bii-xmod-req-route-leg-still-spelling/main.mdk",
+    label =
+      "§6 C2 both legs of a `requires` lookup on one goal: the constrained `useIt : Same a => a -> Int` of `zmod` is called at `Box Opaque`, so the checker selects `zmod.Same`'s row by identity, and the route word is computed for the row of the interface the call site supplies. 11 through `zmod`'s context-free impl, 22 through `amod`'s `requires Eq a` at `Eq Int`; total 33. A router that reached `amod`'s row would hand `useIt` a dictionary of the other class, so section 3 pins the dictionary too",
+    expect = PrintsWith "33\n" [Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s8-xmod-reexport-alias-unconstrained/main.mdk",
+    label =
+      "§8 a re-export read through an alias (#1337, #1472): the key in the re-exporter's public schemes is mangled for the definer (`lib_plain__g`), and `import … as R` must find it there. `g x = x + 1` is re-exported by identity, so `R.g 1` = 2. `run` prints 2 whether or not the scheme is found; section 3 pins that the binary's `println` receives a real dictionary constant and not a null one",
+    expect = Prints "2\n",
+  },
+  Row {
+    entry = "s8-xmod-reexport-selective-unconstrained-control/main.mdk",
+    label =
+      "§8 control for the row above: the same program with `lib.rplain.{g}` and a bare `g 1`. The sibling red alone means the alias spelling; both red means the re-export itself. The value is 2 in both on purpose, so section 3 carries both",
+    expect = Prints "2\n",
+  },
+  Row {
+    entry = "s8-xmod-reexport-alias-constrained/main.mdk",
+    label =
+      "§8 a constrained callee through a re-export and an alias (#1427, #2840): `f : Num a => a -> a`, `f x = x + 1`, so `R.f 1` = 2 on every verb. Two lookups must resolve `R.f` to its definer: the scheme environment, which `build` needs, and the set of names that take a dictionary (`aliasDictNamesOfPath`), which `run` needs, since a module that only re-exports defines nothing. The `-depth3` rows show that neither holds at depth 1 by accident",
+    expect = Prints "2\n",
+  },
+  Row {
+    entry = "s8-xmod-reexport-alias-wildcard-twoimpl/main.mdk",
+    label =
+      "§8 the wildcard re-export spelling of the row above, `export import lib.decl.*` (#2840). `lib.decl`'s `Sz` has two impls, so the two `R.f` calls must route to different dictionaries: `sz 1` = 1 and `R.f 1` = 101; `sz \"abc\"` = 1000 and `R.f \"abc\"` = 1100. Section 3 asserts the two dictionary constants",
+    expect = Prints "101\n1100\n",
+  },
+  Row {
+    entry = "s8-xmod-reexport-selective-constrained-control/main.mdk",
+    label =
+      "§8 control for s8-xmod-reexport-alias-constrained: the selective spelling of the same program, with the same answer 2 on every verb. The two rows are equal by construction; a difference on one verb names the lookup of that verb that treats the spellings apart",
+    expect = Prints "2\n",
+  },
+  Row {
+    entry = "s8-xmod-reexport-direct-import-constrained-control/main.mdk",
+    label =
+      "§8 control without a re-export (#1369): s8-xmod-reexport-selective-constrained-control with `lib.decl.{f}` imported directly, so a failure of the re-export rows alone is the re-export's. `f 1` = 2",
+    expect = Prints "2\n",
+  },
+  Row {
+    entry = "s8-xmod-reexport-alias-constrained-depth3/main.mdk",
+    label =
+      "§8 the alias spelling over a re-export chain of depth 3 (#2840): `R` names `lib.hop3`, three hops from the definer `lib.decl`, and no hop declares a function, so `R.f` resolves only by following the whole chain. `f x = x + 1`, `R.f 1` = 2",
+    expect = Prints "2\n",
+  },
+  Row {
+    entry = "s8-xmod-reexport-alias-constrained-depth3-float/main.mdk",
+    label =
+      "§8 the same chain at `Float` (#2840), which shows that the dictionary is the right one and not merely present: `f x = x + x` at `Float` has no answer an `Int` dictionary could also give. `R.f 2.5` = 5.0",
+    expect = Prints "5.0\n",
+  },
+  Row {
+    entry = "s8-xmod-reexport-alias-perm-ab/main.mdk",
+    label =
+      "§8 order of the re-exports, 1 of 2 (#1337): a hub re-exports `ga` and `gb` from two definers, so its public schemes hold keys mangled for two modules, and `combine x = H.ga x + H.gb x` is 34 = (3+1) + (3*10) whichever line comes first. Section 4 permutes the impls of single files and cannot reach a hub, so the pair is written out. The two definers' arithmetic differs so that a key resolved to the wrong one changes the value",
+    expect = Prints "34\n",
+  },
+  Row {
+    entry = "s8-xmod-reexport-alias-perm-ba/main.mdk",
+    label =
+      "§8 order of the re-exports, 2 of 2: `lib/hub.mdk`'s two `export import` lines exchanged and nothing else, so 34 again. Either row alone passes a compiler that lets the order decide",
+    expect = Prints "34\n",
+  },
+  Row {
+    entry = "s8-xmod-alias-name-collides-core-mangle/main.mdk",
+    label =
+      "§8 a user binding spelled like a mangled name of core, with no re-export in the program: `core__foo : Int` = 7 in lib/other.mdk, read as `O.core__foo` through an alias. The lookup of a re-exported scheme must not take it for a name mangled already. The identifier is the test: under a normal name this row asserts nothing",
+    expect = Prints "7\n",
+  },
+  Row {
+    entry = "s8-xmod-alias-name-collides-sibling-mangle/main.mdk",
+    label =
+      "§8 the same with a loaded module's prefix: `lib.other` exports a binding spelled `lib_plain__g` while `lib.plain` is loaded: 42 + `g 1` = 44. Any prefix test makes such a name a false positive, however narrow, so the question must be whether some loaded module exports that name in its mangled form. Keep both imports: `import lib.plain.{g}` is what loads `lib.plain`",
+    expect = Prints "44\n",
+  },
+  Row {
+    entry = "1386-alias-qualified-obligation-checked/main.mdk",
+    label =
+      "§8 I4 an alias-qualified method occurrence poses its obligation (#1386): `A.mth` names `ifacea`'s `IA.mth`, and `Blob` implements only `IB`, whose method is `mthb`, so there is no bare name to fall back on. Rejected, `No impl of IA for Blob`",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "1386-alias-qualified-obligation-checked/control.mdk",
+    label =
+      "§8 I4 control for the row above: the same call where `Blob` implements `IA`, accepted, printing 1",
+    expect = Prints "1\n",
+  },
+  Row {
+    entry = "1276-alias-run-arm-obligation-checked/main.mdk",
+    label =
+      "§8 I4 the same obligation beside a bare-name collision (#1276): `Blob` has no `IA` impl, and `IB`, which it does implement, also declares a method spelled `mth`. Rejected, `No impl of IA for Blob`; an alias erased before the check runs `IB`'s impl and prints 2",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "1276-alias-run-arm-obligation-checked/control.mdk",
+    label =
+      "§8 I4 control for the row above: the same collision where `Blob` implements `IA`, accepted, printing 1",
+    expect = Prints "1\n",
+  },
+  Row {
+    entry = "1386-alias-reproB-standalone-collision-rejected/main.mdk",
+    label =
+      "§8 I4 the same obligation beside a standalone (#1386): `fmod` exports an unrelated `mth : Blob -> Int` returning 42, and `Blob` has no `IA` impl. Rejected, `No impl of IA for Blob`; rewriting `A.mth` to a bare `mth` would run the standalone and print 42",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "1386-alias-reproB-standalone-collision-rejected/control.mdk",
+    label =
+      "§8 I4 control for the row above: the same standalone collision where `Blob` implements `IA`, accepted, printing 1 (IA's impl) and not 42 (the standalone)",
+    expect = Prints "1\n",
+  },
+  Row {
+    entry = "1182-alias-dispatch-half-known-bad/main.mdk",
+    label =
+      "§8 I4 which impl body an alias-qualified occurrence runs: `Blob` implements both `IA` and `IB`, and `A.mth Blob` and `B.mth Blob` name two interfaces, so 1 then 2. Each spelling has its own row in the method scope (`aliasQualifiedMethodEntries`); under a shared bare name both calls run one impl, accepted on every verb. A bare occurrence with two admitted declarations is another question (#1182, #1265)",
+    expect = Prints "1\n2\n",
+  },
+  Row {
+    entry = "s-cardinality-same-iface2.mdk",
+    label =
+      "§4 one dictionary per predicate (#1871, #1866): one interface and two predicates that share the lead variable but differ in the vector, `Ix a Char, Ix a Bool`, dispatch both obligations: 222 + 111 = 333. Section 3 pins the two dictionary slots. Section 4 permutes the two `impl Ix` blocks",
+    expect = Prints "333\n",
+  },
+  Row {
+    entry = "s-cardinality-inferred.mdk",
+    label =
+      "§4 one dictionary per predicate (#1871, #1869): two unsigned bindings, each with one 2-ary predicate over a bare variable, and impls declared in opposite orders in the two interfaces: 2442 = 222 + 2220. s-cardinality-inferred-swapped has the other order, s-cardinality-signatured the signed twin",
+    expect = Prints "2442\n",
+  },
+  Row {
+    entry = "s-cardinality-inferred-swapped.mdk",
+    label =
+      "§4 one dictionary per predicate (#1871, #1869): s-cardinality-inferred with both interfaces' impl orders exchanged, which section 4 cannot do since it permutes one interface at a time. 2442 again",
+    expect = Prints "2442\n",
+  },
+  Row {
+    entry = "s-cardinality-signatured.mdk",
+    label =
+      "§4 one dictionary per predicate (#1871, #1869): the signed twin of the inferred pair above, with the same impls and bodies: 2442. Section 3 pins that its slot count equals the inferred one's",
+    expect = Prints "2442\n",
+  },
+  Row {
+    entry = "s-cardinality-xmod-reject/main.mdk",
+    label =
+      "§4 one dictionary per predicate across modules (#1871, #1868): the importer instantiates `Ix a Bool` at `Int`, and the definer's only impl is `Ix Int Char`, so `match(IE, Ix Int Bool)` is empty. s-cardinality-xmod-accept is the accept half",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s-cardinality-xmod-accept/main.mdk",
+    label =
+      "§4 one dictionary per predicate across modules (#1871): one exported predicate `Ix a b` and one impl, the importer supplying the vector `Int, Bool` across the boundary: 111. Section 3 pins the arity, 1 dictionary + 2 values",
+    expect = Prints "111\n",
+  },
+  Row {
+    entry = "s-shadow-standalone-vector-arity.mdk",
+    label =
+      "C4, L3 (F-R4): `size` is both an interface method and a top-level function of the module: a located duplicate-declaration error; the constrained-vector shape takes no part (L1)",
+    expect = Rejects [Present "R-DUPLICATE-METHOD-VALUE"],
+  },
+  Row {
+    entry = "ev-global-table-bystander-unaffected/main.mdk",
+    label =
+      "the evidence table (`evIndexOf`, compiler/types/route_key.mdk) leaves unrelated code alone (#2549): the graph is full of dictionary passing, and `main` prints only the values of bystander.mdk, which declares no interface, imports nothing and is monomorphic: 7 and 7 * 3 = 21. `wmod` applies the constrained `cmod.tally` at two types; `umod`'s unconstrained same-named `pick` is the empty-routes case (#739), whose fault would be a phantom obligation, so the accepting verdicts pin it",
+    expect = Prints "7\n21\n",
+  },
+  Row {
+    entry = "m2-standalone-beside-two-unnameable-ifaces/main.mdk",
+    label =
+      "the method scope never chooses a declaration by processing order: `ma.IA` and `mb.IB` both declare `mth`, this module reaches them only through `ga.fa`/`gb.fb`, so neither interface is nameable here and its own top-level `mth` is not a shadow (SHADOW-SEMANTICS.md S1-NS). `mth 1` is the standalone (101), `fa` is `IA Int`'s body (1010), `fb` is `IB Int`'s (2020). Value hand-derived from the declarations",
+    expect = Prints "3131\n",
+  },
+  Row {
+    entry = "m2-standalone-beside-two-unnameable-ifaces/swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two import clauses swapped, the same 3131",
+    expect = Prints "3131\n",
+  },
+  Row {
+    entry = "m2-two-wildcard-ifaces-bare-occurrence-rejected/main.mdk",
+    label =
+      "#1675: `import ma.*` + `import mb.*` reach two declarations of `mth`, and the bare occurrence names both with no discriminator. Resolve rejects it, and a module resolve rejected is not typechecked, so no typecheck code follows (no `T-TYPE-MISMATCH`, no `T-NO-IMPL`)",
+    expect = Rejects [
+      Present "R-AMBIGUOUS-OCCURRENCE",
+      Absent "T-TYPE-MISMATCH",
+      Absent "T-NO-IMPL",
+    ],
+  },
+  Row {
+    entry = "m2-two-wildcard-ifaces-bare-occurrence-rejected/swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two wildcard imports swapped, the same reject and no typecheck code",
+    expect = Rejects [
+      Present "R-AMBIGUOUS-OCCURRENCE",
+      Absent "T-TYPE-MISMATCH",
+      Absent "T-NO-IMPL",
+    ],
+  },
+  Row {
+    entry = "m2-alias-bound-to-two-ifaces-rejected/main.mdk",
+    label =
+      "one alias bound to two modules (`import ma as A`, `import mb as A`) that both declare `mth`: `A.mth` names two declarations and is rejected at the occurrence as `R-AMBIGUOUS-OCCURRENCE`",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "m2-alias-bound-to-two-ifaces-rejected/swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two alias imports swapped, the same reject",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "m2-under-applied-two-admitted-rejected/main.mdk",
+    label =
+      "C6, L2 rung 3: `import amodI.{IA, af}` and `import zmodI.{IZ, zf}` bind no bare method name, so the explicit `fmodI.mth` answers and the under-applied `g = mth \"abc\"` prints 99",
+    expect = Prints "99\n",
+  },
+  Row {
+    entry = "m2-under-applied-two-admitted-rejected/swapped.mdk",
+    label =
+      "C6, L3: import order never decides; the swapped interface imports print the same 99",
+    expect = Prints "99\n",
+  },
+  Row {
+    entry = "admitted-set-wildcard-private-iface-accepted/main.mdk",
+    label =
+      "S2-DECL (d) for a method-only admitted set (#1302): `IB.mth` and the private `MSIP.mth` that `import mspriv.*` admits; only `impl IB Blob` answers at the receiver, so the occurrence commits to it and prints `helper 5`",
+    expect = PrintsWith "6\n" [Absent "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "admitted-set-reexport-merge-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. Only `impl IG W` exists, but the impl at the receiver takes no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-result-elem-one-impl-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The result type and the single impl take no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-receiver-decides-per-occurrence-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The receiver type of each occurrence takes no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-two-impls-disagree-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. Two impls at one receiver that disagree take no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-rigid-receiver-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. A rigid receiver takes no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-rigid-receiver-rejected/swapped.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The hub lists the declarations in the other order; order never decides (L3)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-rigid-receiver-data-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. A rigid receiver of a data type takes no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-rigid-receiver-data-rejected/swapped.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The hub lists the declarations in the other order; order never decides (L3)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry =
+      "admitted-set-receiver-grounded-at-quiescence-rejected/unused-local.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The occurrence sits in a binding nothing uses; an occurrence is what is ambiguous, not its use",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry =
+      "admitted-set-receiver-grounded-at-quiescence-rejected/unused-export.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The ambiguous occurrence is in the imported module `live_double`, so the entry is rejected for it",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-receiver-grounded-at-quiescence-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The ambiguous occurrence is in the imported module `live_double`",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry =
+      "admitted-set-receiver-grounded-at-quiescence-rejected/export-used-at-bool.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The ambiguous occurrence is in the imported module `live_identity`; the use at Bool takes no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry =
+      "admitted-set-receiver-grounded-at-quiescence-rejected/same-module.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The occurrence is in value position in the entry module; position takes no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry =
+      "admitted-set-receiver-grounded-at-quiescence-rejected/export-used-at-signature.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The ambiguous occurrence is in the imported module `live_identity`; the use at a signature takes no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry =
+      "admitted-set-receiver-grounded-at-quiescence-rejected/export-mapped.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The ambiguous occurrence is in the imported module `live_map`",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-decl-type-mismatch-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. That the declarations' types differ takes no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-decl-type-mismatch-rejected/swapped.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. Import order never decides (L3)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-decl-arity-mismatch-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. That the declarations' arities differ takes no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-decl-arity-mismatch-rejected/swapped.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. Import order never decides (L3)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-occurrence-typed-by-first-decl-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. No declaration types the occurrence: the first does not win",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-occurrence-typed-by-first-decl-rejected/swapped.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. Import order never decides (L3)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "admitted-set-selected-decl-method-constraints-rejected/main.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. The method constraints of the selected declaration take no part (L1)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry =
+      "admitted-set-selected-decl-method-constraints-rejected/swapped.mdk",
+    label =
+      "C7, L3: the hub re-exports two distinct declarations of `mth`, so the explicit import binds `mth` to both: a located R-AMBIGUOUS-OCCURRENCE at the occurrence. Import order never decides (L3)",
+    expect = Rejects [Present "R-AMBIGUOUS-OCCURRENCE"],
+  },
+  Row {
+    entry = "alias-beside-bare-method/main.mdk",
+    label =
+      "SYNTAX.md \"Import aliasing\": `import ma as A` binds `ma`'s methods as `A.sh` only, so beside `import mb.{Sh, sh}` the bare `sh` is `mb.sh` alone (`mb`'s `Sh Int` adds 2000). 2007, hand-derived from the declarations; never `ma`'s 1007 by import order and never an emitter panic",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two import clauses swapped, the same 2007",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/wildcard.mdk",
+    label =
+      "the wildcard spelling of the row above: `import ma as A` beside `import mb.*`. The alias still binds no bare name, so `sh` is `mb.sh`: 2007",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/wildcard-swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two import clauses swapped, the same 2007",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/method-only.mdk",
+    label =
+      "the method-only spelling: `import mb.{sh}` without the interface, beside `import ma as A`. `sh` is `mb.sh`: 2007",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/method-only-swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two import clauses swapped, the same 2007",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/given.mdk",
+    label =
+      "the given-constraint reader: `f : Sh a => a -> Int; f v = sh v` beside `import ma as A`. `Sh` and `sh` are both `mb`'s, so `f 7` is `mb`'s `Sh Int`: 2007",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/given-swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two import clauses swapped, the same 2007",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/mono.mdk",
+    label =
+      "the monomorphic reader: `f : Int -> Int; f v = sh v` beside `import ma as A`. `sh` is `mb.sh`: 2007",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/mono-swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two import clauses swapped, the same 2007",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/both.mdk",
+    label =
+      "both spellings in one module: bare `sh` is `mb.sh` (2007 at 7) and `A.sh` is `ma.sh` (1007 at 7), so 3014. Never 2014 or 4014, one declaration read through both spellings",
+    expect = Prints "3014\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/both-swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two import clauses swapped, the same 3014",
+    expect = Prints "3014\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/reverse.mdk",
+    label =
+      "the mirror of the row above: `import mb as B` beside `import ma.{Sh, sh}`. Bare `sh` is `ma.sh` (1007) and `B.sh` is `mb.sh` (2007): 3014",
+    expect = Prints "3014\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/reverse-swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two import clauses swapped, the same 3014",
+    expect = Prints "3014\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/local-impl.mdk",
+    label =
+      "a local `impl Sh Flag` beside `import ma as A` + `import mb.{Sh, sh}`: the bare `Sh` is `mb`'s, so `sh Flag` is the local body (5), and `A.sh 1` is `ma`'s `Sh Int` (1001): 1006 on every engine, never an emitter panic",
+    expect = Prints "1006\n",
+  },
+  Row {
+    entry = "alias-beside-bare-method/local-impl-swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two import clauses swapped, the same 1006",
+    expect = Prints "1006\n",
+  },
+  Row {
+    entry = "alias-beside-bare-return-method/main.mdk",
+    label =
+      "a RETURN-position method (`mk : Int -> a`) beside an alias of the other declaring module: `v : Int; v = mk 7` is `mb`'s `Mk Int` (2007), since `import ma as A` binds no bare `mk`",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-return-method/swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: the two import clauses swapped, the same 2007",
+    expect = Prints "2007\n",
+  },
+  Row {
+    entry = "alias-beside-bare-requires/main.mdk",
+    label =
+      "#3534's `requires` head beside an alias: `mc` writes `import ma as A` and `import mb.{Sh, shl}`, then `impl Both (W a) requires Sh a` whose body calls bare `shl`. Both bare names are `mb`'s, so `both (W 7)` is `mb`'s default `shl` over `mb`'s `Sh Int`: B[b7]",
+    expect = Prints "B[b7]\n",
+  },
+  Row {
+    entry = "alias-beside-bare-requires/swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: `mc`'s two import clauses swapped (`mcs`), the same B[b7]",
+    expect = Prints "B[b7]\n",
+  },
+  Row {
+    entry = "alias-beside-bare-requires/both-heads.mdk",
+    label =
+      "two `requires` heads, bare and alias-qualified: `requires Sh a, A.Sh a` beside `import ma as A` + `import mb.{Sh, shl}`, body `A.shl v ++ \"+\" ++ shl v`. `A.shl` is `ma`'s (A<a7>) and bare `shl` is `mb`'s (B[b7])",
+    expect = Prints "A<a7>+B[b7]\n",
+  },
+  Row {
+    entry = "alias-beside-bare-requires/both-heads-swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: `mr`'s two import clauses swapped (`mrs`), the same A<a7>+B[b7]",
+    expect = Prints "A<a7>+B[b7]\n",
+  },
+  Row {
+    entry = "alias-beside-bare-requires/reverse-heads.mdk",
+    label =
+      "the mirror: `import ma.{Sh, shl}` + `import mb as B`, `requires Sh a, B.Sh a`, body `shl v ++ \"+\" ++ B.shl v`. Bare `shl` is `ma`'s and `B.shl` is `mb`'s: A<a7>+B[b7], never B[b7]+B[b7]",
+    expect = Prints "A<a7>+B[b7]\n",
+  },
+  Row {
+    entry = "alias-beside-bare-requires/reverse-heads-swapped.mdk",
+    label =
+      "the S2-DECL (e) half of the row above: `mq`'s two import clauses swapped (`mqs`), the same A<a7>+B[b7]",
+    expect = Prints "A<a7>+B[b7]\n",
+  },
+  Row {
+    entry = "alias-in-instance-context/main.mdk",
+    label =
+      "§8 I4.3 #4071: an alias private to the impl's module, in the impl's `requires` and in a method's context, is read at the type it denotes where another module discharges it",
+    expect = Prints "foo:1.\nfoo:P.\n7:33.\n",
+  },
+  Row {
+    entry = "i5-scope-unsigned-binder/main.mdk",
+    label =
+      "§8 I5 instance scope: the importer's more specific `impl Pretty (List Color)` is outside the library's import closure, so the library's unsigned binder reduces `Pretty (List a)` as its signed twin does; a goal in the importer selects the specific impl. Hand-derived: list, list, user-colors",
+    expect = Prints "list\nlist\nuser-colors\n",
+  },
+  Row {
+    entry = "i5-scope-determination/main.mdk",
+    label =
+      "§3 determination under §8 I5: the importer's `impl Conv Int Color` unifies with the library's `Conv Int ?b` but is outside its closure, so the goal stays determined by `impl Conv Int String`. Hand-derived: string, color",
+    expect = Prints "string\ncolor\n",
+  },
+  Row {
+    entry = "i5-scope-builtin-home-not-imported/main.mdk",
+    label =
+      "§8 I5 instance scope: `Eq U8` is declared in `u8`, which `user.mdk` does not import, so the goal there has no instance although the entry imports `u8`",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "i5-scope-incomparable-overlap-unrelated-modules/main.mdk",
+    label =
+      "§8 I5.4: `impl C (Pair TA b)` in `ma` and `impl C (Pair a TB)` in `mb` are incomparable and neither module imports the other, so each module's unsigned binder would commit to the one impl in its own closure and `fa TB` and `fb TA` would answer `C (Pair TA TB)` differently. The pair is an error of the program that loads both modules",
+    expect =
+      Rejects [Present "T-CONFLICTING-IMPL", Absent "W-INCOMPARABLE-IMPLS"],
+  },
+  Row {
+    entry = "i5-scope-incomparable-overlap-importing-module/main.mdk",
+    label =
+      "§8 I5.4, the legal side: the same incomparable pair with `mb` importing `ma`. Both impls are in `mb`'s scope, where a closed goal matching both would be reported, so the pair is the §6.1 warning and no goal here matches both. Hand-derived: ma, mb",
+    expect = PrintsWith "ma\nmb\n" [
+      Present "W-INCOMPARABLE-IMPLS",
+      Absent "T-CONFLICTING-IMPL",
+    ],
+  },
+  Row {
+    entry = "i5-orphan-local-type-below-foreign-head.mdk",
+    label =
+      "§8 I5.1 no orphan impls, the legal side: `impl Display (List Color)` has a prelude interface and a prelude head constructor, and is legal because the module declares `Color`, which occurs below the head. It is more specific than the prelude's `impl Display (List a)`. Hand-derived: colors",
+    expect = Prints "colors\n",
+  },
+  Row {
+    entry = "5288-orphan-impl-library-call/main.mdk",
+    label =
+      "§8 I5.1 no orphan impls (#5288): the entry declares `impl Pretty (Option a)` although `Pretty` is the library's and `Option` the prelude's, and the library's `prettySome` states the goal `Pretty (Option a)`; the impl is rejected where it is declared",
+    expect = Rejects [Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "5288-orphan-impl-library-ref/main.mdk",
+    label =
+      "§8 I5.1 no orphan impls (#5288): the orphan `impl Pretty (Option a)` reads the entry's own `Ref`, which a library call would have reached through it",
+    expect = Rejects [Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "5288-orphan-overlap-library-call/main.mdk",
+    label =
+      "§8 I5.1 no orphan impls (#5288): the entry's `impl Pretty (List Int)` is more specific than the library's `impl Pretty (List a)` and would decide the library's own `pretty [1, 2]`; it is an orphan",
+    expect = Rejects [Present "T-ORPHAN-IMPL"],
+  },
+  Row {
+    entry = "context-closed-xmod/main.mdk",
+    label =
+      "§8 I7: an importer supplies the closed and the row-only predicates an imported binding or method declares",
+    expect = Prints "5\n15\n4\n8\n",
+  },
+  Row {
+    entry = "4516-xmod-same-spelled-iface-own-supers/main.mdk",
+    label =
+      "§8 I4 (#4516): two same-spelled `Rank`'s with different supers at one head type; each module's `Rank a` context gives its own interface's super, so 10 + 1 and 20 + 2",
+    expect = Prints "(11, 22)\n",
+  },
+  Row {
+    entry = "4516-xmod-same-spelled-iface-other-super-rejected/main.mdk",
+    label =
+      "§8 I4 (#4516): a `Rank a` context does not give the super of another module's `Rank`",
+    expect = Rejects [Present "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "requires-method-name-of-two-interfaces/main.mdk",
+    label =
+      "§3 W3-inst: an instance's `requires` are given in the body of a method whose name another interface declares too. Hand-derived: 5 + 100 * 6 + 10000 * 7",
+    expect = Prints "70605\n",
+  },
+]

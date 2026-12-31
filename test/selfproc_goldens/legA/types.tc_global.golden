@@ -9,10 +9,10 @@ checkGradedImplTys : ModuleCtx -> ClassEnv -> Int -> TyConOrigin -> String -> In
 checkHeadIndexSlots : ModuleCtx -> TyConOrigin -> String -> List Ty -> Unit
 checkHeadVarsEscaped : ModuleCtx -> IfaceRef -> List (String, Mono) -> SigVars -> Unit
 checkImplCompletenessMap : ModuleCtx -> ClassEnv -> Int -> List Decl -> Unit
-checkImplHeadGoal : SiteCtx -> String -> List (String, Int) -> Map String Unit -> List PredicateSlot -> (IfaceRef, List Mono, Option Loc) -> Unit
+checkImplHeadGoal : SiteCtx -> String -> List (String, Int) -> Map String Unit -> List PredicateSlot -> PredAt -> Unit
 checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadKinds : ModuleCtx -> KindScope -> ClassEnv -> Int -> IfaceRef -> Option Loc -> List Ty -> List Require -> Unit
-checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Unit
+checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List UObligation -> List PredAt -> Unit
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
 checkImplHeadRigidity : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> List (String, HeadVarRoot) -> PinWatch -> Option Loc -> Unit
 checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
@@ -76,12 +76,12 @@ headVarNarrowed : Map String Unit -> Map String HeadVarRoot -> (String, HeadVarR
 headVarRootKey : HeadVarRoot -> String
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String
 implBodyGivens : ModuleCtx -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List PredicateSlot
-implBodyHead : ModuleCtx -> IfaceRef -> List Ty -> (List (String, Mono), SigVars, List Mono)
+implBodyHead : ModuleCtx -> IfaceRef -> List Ty -> ImplHeadVars
 implBodyLoc : Expr -> Option Loc
 implCompletenessMsgsOfMap : ClassEnv -> Int -> Decl -> List (Option Loc, String)
 implDeclLoc : Decl -> Option (Option Loc)
 implHeadGround : Decl -> Bool
-implHeadMonos : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
+implHeadMonos : ModuleCtx -> List Ty -> ImplHeadVars
 implHeadParametric : Decl -> Bool
 implHeadRefused : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> ImplSource -> List Ty -> Bool
 implHeadTypeVarRoots : List (String, Mono) -> List (String, Int)
@@ -93,14 +93,13 @@ inferDefaultBodies : TcEnv -> List Decl -> Unit
 inferDefaultClauses : TcEnv -> IfaceRef -> MethodTy -> String -> List FunClause -> Unit
 inferDefaultMethod : TcEnv -> IfaceRef -> List (String, List Kind) -> List String -> IfaceMethod -> Unit
 inferDefaultMethods : TcEnv -> IfaceRef -> List (String, List Kind) -> List String -> List IfaceMethod -> Unit
+inferImpl : TcEnv -> ClassEnv -> Int -> IfaceRef -> List Ty -> List Require -> List ImplMethod -> ImplSource -> Unit
 inferImplBodies : TcEnv -> ClassEnv -> Int -> List (Option Loc, Decl) -> Unit
-inferImplMethod : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -> SigVars -> List Mono -> List Require -> ScopedImplMethod -> Unit
-inferImplMethods : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -> SigVars -> List Mono -> List Require -> List ScopedImplMethod -> Unit
+inferImplMethod : TcEnv -> ClassEnv -> Int -> IfaceRef -> ImplHeadVars -> List Require -> ScopedImplMethod -> Unit
+inferImplMethods : TcEnv -> ClassEnv -> Int -> IfaceRef -> ImplHeadVars -> List Require -> List ScopedImplMethod -> Unit
 inferMethodBody : TcEnv -> IfaceRef -> MethodBodyKind -> MethodTy -> String -> List Pat -> Expr -> Unit
 inferOneIfaceDefaults : TcEnv -> Decl -> Unit
 inferOneImpl : TcEnv -> ClassEnv -> Int -> Decl -> Unit
-inferPlainImpl : TcEnv -> ClassEnv -> Int -> IfaceRef -> List Ty -> List ImplMethod -> ImplSource -> Unit
-inferRequiresImpl : TcEnv -> ClassEnv -> Int -> IfaceRef -> List Ty -> List Require -> List ImplMethod -> ImplSource -> Unit
 inferUserImplBodies : TcEnv -> ClassEnv -> Int -> List Decl -> Unit
 instantiateMethodBody : ModuleCtx -> MethodBodyKind -> List String -> Ty -> List (String, List Kind) -> MethodBodyInstance
 instantiateSigVars : SigVars -> MethodInstantiationSubst -> SigVars

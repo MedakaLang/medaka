@@ -12,19 +12,22 @@
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.tc_types.{ModuleCtx, OpenEffectScope(..), UObligation, siteFor}
+import types.tc_num_default.{connectedIds}
+import types.tc_solve.{goalsCarried, uOblArgs}
+import types.tc_unify.{unify}
+import types.tc_goals.{UObligation}
+import types.tc_types.{ModuleCtx, siteFor}
+import types.tc_unify_rows.{bindRow}
+import types.tc_solve_entail.{undecidedGoals}
+import types.tc_state.{mctxAt, wLive, wWindow}
 import types.tc_mono.{
   authCellsIn, containsI, effectCells, effvarLevel, monoUnboundIds,
   monoVarCells, oblArgKeyNaming, schemeAuthIds, schemeIds, sourcesBeside,
   tyvarId, dedupI
 }
-import types.tc_solve.{goalsCarried, uOblArgs}
-import types.tc_solve_check.{connectedIds}
-import types.tc_solve_entail.{undecidedGoals}
-import types.tc_state.{mctxAt, wLive, wWindow}
-import types.tc_unify.{
-  bindRow, closeVariables, lowerAuthLevels, lowerRowLevels,
-  monoUnboundVarLevels, unify
+import types.tc_held.{OpenEffectScope(..)}
+import types.tc_vars.{
+  closeVariables, lowerAuthLevels, lowerRowLevels, monoUnboundVarLevels
 }
 import types.effect_authority.{
   Authority(..), Authvar(..), authVars, authvarId, authvarLevel, isClosedLevel,

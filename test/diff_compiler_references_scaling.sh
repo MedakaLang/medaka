@@ -32,7 +32,7 @@
 #
 # #254 Stage 1.1 ADDITION: `buildRefIndexProject` (true whole-project scope —
 # recursive `listDir` enumeration + a dependency-first topo-sort, see
-# refindex.mdk) is a NEW code path with its own linearity risk (the
+# refindex_order.mdk) is a NEW code path with its own linearity risk (the
 # enumeration, and the topo-sort's own hash-map bookkeeping). `run_project`
 # below measures it via `refindex_main --project` over the SAME synthetic
 # N/2N fixtures `gen` already produces (a flat directory is already a valid
@@ -148,7 +148,7 @@ run() {
 # the entry-rooted closure already reaches (main.mdk bare-imports every
 # m<i>), so this measures the NEW code path (recursive listDir enumeration +
 # the dependency-first topo-sort `buildRefIndexProject` needs — see
-# refindex.mdk) over the identical file set/sizes as `run` above.
+# refindex_order.mdk) over the identical file set/sizes as `run` above.
 run_project() {
   d="$1"
   out="$("$SELF" --project "$RT" "$CORE" "$d" "$d/main.mdk" 2>/dev/null)"

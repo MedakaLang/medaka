@@ -1,0 +1,127 @@
+-- The entry of a load: the names of the entries that are no file (`stdinEntry`,
+-- `textEntry`), the text they are served from, and the file an entry path names
+-- under the roots.
+
+import support.path.{dirOf, baseOf, canonicalOrSelf}
+import driver.package_graph.{entryDirOfRoots}
+import string as Str
+import list.{last}
+import support.util.{
+  startsWith,
+}
+
+import driver.source_read.{sourceNotUtf8Message}
+
+-- The name `medaka run -` gives a program read from standard input: the entry
+-- path every diagnostic shows, and the one entry `entryUnderRoots` accepts
+-- without a file behind it.  Relative imports and the `medaka.toml` walk-up
+-- resolve against the working directory, since it has no directory of its own.
+export
+stdinEntry : String
+stdinEntry = "<stdin>"
+
+-- The name a load gives a program text with no file and no directory behind
+-- it, whose text the caller's `read` override serves.  Nothing of it is found
+-- relative to the working directory, as `stdinEntry`'s is: `entryDirectory`
+-- says what it has instead.
+export
+textEntry : String
+textEntry = "<source>"
+
+-- The path of a file the user typed: a file named `<source>` is spelled so that
+-- the load does not read it as `textEntry`.
+export
+typedFile : String -> String
+typedFile path = if path == textEntry then "./\{path}" else path
+
+-- The directory the entry [entry] is found from, or `None` for `textEntry`,
+-- which has none.  An entry with no directory is admitted under the stdlib
+-- root, the last root of its load, and its imports resolve there; it reads no
+-- `medaka.toml` and declares no dependency; its home is no root, so trust
+-- grants it nothing; and it is judged as a file of no project.
+export
+entryDirectory : String -> Option String
+entryDirectory entry = if entry == textEntry then None else Some (dirOf entry)
+
+-- The whole program text from standard input, or why there is none.  A failed
+-- read stops the process (`E-STDIN-READ`) before this sees it, so an empty
+-- result is an empty stream.  `readAll` decodes lossily, so a U+FFFD in the
+-- text is refused the way a non-UTF-8 source file is (a program that spells
+-- U+FFFD itself is refused too; write it as an escape).
+export
+readStdinProgram : Unit -> <Stdin> Result String String
+readStdinProgram _ =
+  let text = readAll ()
+  if text == "" then
+    Err
+      "\{stdinEntry}: standard input is empty, so there is no program text to run"
+  else if Str.contains "\u{fffd}" text then
+    Err (sourceNotUtf8Message stdinEntry)
+  else
+    Ok text
+
+-- The loader `read` override serving `text` for the stdin entry only.
+export
+stdinReadOverride : String -> String -> Option String
+stdinReadOverride text path = if path == stdinEntry then Some text else None
+
+-- The loader `read` override serving `text` for the file `held` only.  A verb
+-- that has read its target hands the load those bytes, so the load parses the
+-- text the verb renders its diagnostics from and the file is read once.  The
+-- load reads any other spelling of the file from disk.
+export
+heldSourceOverride : String -> String -> String -> Option String
+heldSourceOverride held text path = if path == held then Some text else None
+
+-- The root a typed entry path lies under, the first that holds it.  The entry's
+-- id is derived from its path (`moduleIdOfPath`), so an entry file with an
+-- interior dot (`probe.perm.mdk`) carries the id `probe.perm`, which as an import
+-- would read as the nested path `probe/perm.mdk`.  The entry is a file the user
+-- named, so that file wins when it lies under a root; an import never gets this,
+-- so `import probe.perm` still means `probe/perm.mdk`.  An entry with no
+-- directory (`entryDirectory`) lies under the stdlib root, with no file.
+export
+entryUnderRoots : List String -> String -> <IO> Option (String, String)
+entryUnderRoots roots entry = match entryDirectory entry
+  Some _ => fileUnderRoots roots entry
+  None => map (r => (entry, r)) (last roots)
+
+-- `entryUnderRoots` for an entry with a directory.
+fileUnderRoots : List String -> String -> <IO> Option (String, String)
+fileUnderRoots [] _ = None
+fileUnderRoots (r :: rs) entry =
+  let under = entryUnder r entry
+  if entry /= "" && under && (entry == stdinEntry || fileExists entry) then
+    Some (entry, r)
+  else
+    fileUnderRoots rs entry
+
+-- Whether the root `r` holds the entry path `entry` as the user typed it:
+-- `entry` is below `r`, or `r` is the working directory `.` and `entry` is
+-- relative, which covers `x.mdk` as well as `./x.mdk`.
+export
+entryUnder : String -> String -> Bool
+entryUnder r entry =
+  startsWith "\{r}/" entry || r == "." && not (startsWith "/" entry)
+
+-- The file a load over [roots] (the stdlib root last) reads as the entry
+-- [entry]: the real file, spelled under the directory its package is found
+-- from (`entryDirOf`), when that is another directory than the entry's own and
+-- a root holds that spelling; else [entry] as typed.  Roots derived from that
+-- directory (`targetSearchRoots`) always hold it.
+export
+entryFileOf : List String -> String -> <IO> String
+entryFileOf roots entry =
+  entryFileFrom (entryDirOfRoots roots entry) roots entry
+
+-- `entryFileOf` for the directory [home] its package is found from.
+export
+entryFileFrom : String -> List String -> String -> <IO> String
+entryFileFrom home roots entry =
+  if home == dirOf entry then
+    entry
+  else
+    let file = "\{home}/\{baseOf (canonicalOrSelf entry)}"
+    match entryUnderRoots roots file
+      Some _ => file
+      None => entry

@@ -13,7 +13,7 @@ import backend.llvm_symbol_names as LN
 import backend.wasm_symbol_names as WN
 import frontend.ast.{Addr(..), Lit(..), Pat(..), noDeclLoc}
 import ir.core_ir.{CExpr(..), mkApp}
-import backend.trmc_analysis.{dispIsBaseLeaf}
+import backend.trmc_analysis.{FnHooks(..), dispIsBaseLeaf}
 import string.{contains}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTrue, labelFail
@@ -93,9 +93,11 @@ leaves = [
 test "a group's base leaf has no edge to a member at or below it" =
   let isBase =
     dispIsBaseLeaf
-      (n => n)
-      (n => n == "f" || n == "g")
-      (_ => 1)
+      FnHooks {
+        canonical = n => n,
+        isFn = n => n == "f" || n == "g",
+        arityOf = _ => 1,
+      }
       [
         "f",
         "g",

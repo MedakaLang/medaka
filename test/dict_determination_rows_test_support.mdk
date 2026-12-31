@@ -1,0 +1,1023 @@
+{- | Verdict rows of `diff_compiler_dict_semantics_test.mdk`: a goal whose variables are
+   still open (`docs/spec/DICT-SEMANTICS.md` §3 on improvement and determination,
+   §6.2, §6.3). One unifying instance fixes them, a numeral defaults, or the goal is
+   ambiguous; and how many diagnostics one mistake owes. -}
+
+import dict_rows_test_support.{CodeAssert(..), Expect(..), Row(..)}
+
+export
+determinationRows : List Row
+determinationRows = [
+  Row {
+    entry = "s6-d1-test-body-num-default/main.mdk",
+    label =
+      "§6.3 D1/D4: closed test-body Num defaults before Eq/Debug checking; explicit Float and generalized local variables retain their determination channels",
+    expect = PrintsWith "0\n" [Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-d1-prop-body-num-default.mdk",
+    label =
+      "§6.3 D1/D4: property-body Num defaults, while a Float parameter and generalized local function remain caller selected",
+    expect = PrintsWith "0\n" [Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-d2-test-body-num-unsatisfied.mdk",
+    label =
+      "§6.3 D2: substituting Int leaves Need Int unsatisfied and must reject before execution",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s6-d2-test-body-ambiguous.mdk",
+    label =
+      "§6.3 D2: Int defaulting exposes two incomparable Need instances and the ground co-predicate must reject",
+    expect =
+      Rejects [Present "T-AMBIGUOUS-INSTANCE", Present "W-INCOMPARABLE-IMPLS"],
+  },
+  Row {
+    entry = "s6-d4-test-body-outer-live/main.mdk",
+    label =
+      "§6.3 D4: an outer monomorphic variable stays live across test bodies until the later Float use determines it",
+    expect = PrintsWith "0\n" [Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-drain-quiescence-inferred-scheme.mdk",
+    label =
+      "§6.3 the sweep at quiescence, inferred-scheme half of #3031: the inferred scheme of `top` quantifies the `Sh a` receiver, so the sweep replays that goal with `a` still unbound. `routeUndeterminedTop` gives a goal every variable of which a scheme quantifies no route, and leaves the verdict to the boundary. `check` does not render the sweep's own diagnostics, so `compiler/types/typecheck_residual_test.mdk` pins its verdict; this row pins the verdict and value of the verbs. The file holds no numeric literal, so it is not the undefaulted-`Num` class of #2646",
+    expect = PrintsWith "22\n" [Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-drain-quiescence-declared-scheme.mdk",
+    label =
+      "§6.3 sweep at quiescence, declared-scheme twin of the row above: here the receiver is quantified by a written signature (`nonlead : (Ixd a b, Shb b) => b -> a -> a`) and an unannotated `relay` carries it to graph end, so a #3031 fix that consulted only a binding's own inferred scheme would close one half and leave this one standing. `check` must not report `T-AMBIGUOUS-INSTANCE`",
+    expect = PrintsWith "7\n" [Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-drain-quiescence-let-alias.mdk",
+    label =
+      "§6.2 T3 in the sweep at quiescence, #3031's own repro: `greet`'s `Display a` goal, posed through a let-alias, is quantified by the inferred scheme, so the drain's undetermined-goal route defers it to the caller instead of reporting it ambiguous at a stale location. Prints `hi` twice",
+    expect = PrintsWith "hi\nhi\n" [Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-drain-quiescence-projected-goal.mdk",
+    label =
+      "§6.2 T3 in the sweep at quiescence: `relay`'s two call goals are on a scheme-quantified variable and each reaches exactly one instance, so `routeUndeterminedTop` chooses neither for them (its `ReachOne` `goalsClosed` guard) and nothing is reported ambiguous. `check` does not render the drain's own verdict; `compiler/types/typecheck_residual_test.mdk` pins that no route is minted. Prints 2.5",
+    expect = PrintsWith "2.5\n" [Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-2-t3-closed-goal-reported.mdk",
+    label =
+      "§6.2 T3, the closed half of the #1155 closedness pair: two ⊑-incomparable user impls, about which coherence only warns, so the file is refused at the ground goal `Sh (Q Int Bool (List Int))` alone. It carries the goal-site error and the declaration-time warning",
+    expect =
+      Rejects [Present "T-AMBIGUOUS-INSTANCE", Present "W-INCOMPARABLE-IMPLS"],
+  },
+  Row {
+    entry = "s6-2-t4-open-goal-deferred.mdk",
+    label =
+      "§6.2 T4, the open half of the #1155 closedness pair, one token from its sibling (`[1]` -> `[]`), so `?e` is an unbound metavariable no scheme quantifies. The candidate set and the verdict are the sibling's: both impls match the goal as it stands, and a match survives every binding of `?e`, so the goal is ambiguous at quiescence and is rejected at its own occurrence on every verb (R-SC3, #1183)",
+    expect =
+      Rejects [Present "W-INCOMPARABLE-IMPLS", Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "ambiguity-each-site-reported.mdk",
+    label =
+      "§6.2 T4 at three sites in one module: each `==` poses its own undetermined goal, so each is `T-AMBIGUOUS-INSTANCE` at its own site, though the three messages share their text; section 5 grades the three spans",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "ambiguity-one-per-variable.mdk",
+    label =
+      "ERROR-QUALITY rubric X: `Zero ?a` at `y = identity zero` and `Eq ?a` at `y == y` are two goals on one undetermined variable, so one `T-AMBIGUOUS-INSTANCE`, at the `zero` that introduces it; section 5 grades the count and the span",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "ambiguity-two-variables-two-diagnostics.mdk",
+    label =
+      "control for the one-per-variable row: `sink zero + sink zero` poses `Zero ?a` and `Zero ?b` on two variables, so two diagnostics; section 5 grades both spans",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "ambiguity-shared-rigid-two-diagnostics.mdk",
+    label =
+      "control for the one-per-variable row: `Conv a ?b` and `Conv a ?c` share only `g`'s rigid `a`, which is no shared cause, so two diagnostics; section 5 grades both spans",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-t4-channel-multimodule/main.mdk",
+    label =
+      "§6.2 T4 in a module that is not the entry, the multi-module twin of `s6-2-t4-open-goal-deferred.mdk`. The open goal `Sh (Q Int Bool (List a))` and both ⊑-incomparable heads live in lib.mdk, so the R-SC3 reject (#1183) is located in lib.mdk; section 5 grades that location on `run` and `build`",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "impl-improvement-unique-instance.mdk",
+    label =
+      "§3 improvement: `impl Pick a a a` is the only instance unifying with `Pick (List t) (List Int) (List Int)`, so `t = Int` is committed and `mk` at `t` selects `impl Mk Int`; `wrap` is improved before it generalizes, to `a -> List a`. Hand-derived: [42] ++ [3, 7], then [] twice",
+    expect = Prints "[42, 3, 7]\n[]\n[]\n",
+  },
+  Row {
+    entry = "impl-improvement-overlap-no-commit.mdk",
+    label =
+      "§3 improvement never fires under overlap: `Pick a a a` and `Pick a (List Int) a` both unify with the goal, so `t` is not committed at the group's close. After defaulting both still unify and neither is ⊑ the other, so `t` stays undetermined at quiescence and the method-occurrence goal is `T-AMBIGUOUS-INSTANCE` on every verb (§6.2 T4, R-SC3, #3535)",
+    expect =
+      Rejects [Present "W-INCOMPARABLE-IMPLS", Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "impl-improvement-before-num-default.mdk",
+    label =
+      "§3 improvement runs before §6.3 defaulting: `Get (Box Float) e` against the only instance `Get (Box a) a` fixes `e = Float` before the literal `4` could default `e` to Int. Hand-derived: 3.0 > 4 is false, \"small\"",
+    expect = Prints "small\n",
+  },
+  Row {
+    entry = "local-improved-where-two-uses.mdk",
+    label =
+      "§3 \"When\" at a `where` helper, DICT §3's own `wrap y = pick [y] []`: improvement runs before the helper generalizes, so `wrap : a -> List a` is used at Int and String, as the top-level `wrap` is. Hand-derived: ([], [])",
+    expect = Prints "([], [])\n",
+  },
+  Row {
+    entry = "local-improved-let-two-uses.mdk",
+    label =
+      "§3 \"When\" at a local `let`: `k u = pick [] u` improves to `k : List a -> List a` before it generalizes and is used at `[n]` and `[\"s\"]`, as the top-level `k` is. Hand-derived: ([3], [\"s\"])",
+    expect = Prints "([3], [\"s\"])\n",
+  },
+  Row {
+    entry = "local-improved-get-two-uses.mdk",
+    label =
+      "§3 \"When\", the `Get`/`Box` face in an unsigned `main`: `k u = get (Box [])` improves to `k : a -> List b` before it generalizes and is used at `List Int` and `List String`, as the top-level `k` is. Hand-derived: [] twice",
+    expect = Prints "[]\n[]\n",
+  },
+  Row {
+    entry = "method-var-via-local-too-specific.mdk",
+    label =
+      "§3 #3797 through a local: `k u = get (Box [])` improves to `k : a -> List t`, so `w _ y = k y` pins the method's `b`, refused with T-IMPL-TOO-SPECIFIC as with a top-level `k`",
+    expect =
+      Rejects [Present "T-IMPL-TOO-SPECIFIC", Absent "T-MISSING-CONSTRAINT"],
+  },
+  Row {
+    entry = "determine-bytes-index-literal-compare.mdk",
+    label =
+      "§3 determination, #3437 Bytes face: `Index Bytes Int U8` is the one instance unifying with `Index Bytes Int ?v`, so the literal is a U8 before defaulting",
+    expect = Prints "True\n",
+  },
+  Row {
+    entry = "determine-bytes-index-literal-let.mdk",
+    label =
+      "§3 determination, #3437 Bytes face with the comparison inside a local `let`",
+    expect = Prints "True\n",
+  },
+  Row {
+    entry = "determine-bytes-index-literal-where.mdk",
+    label =
+      "§6.3 D3: a `where` hands the compared literal's type to the enclosing boundary, as a local `let` does (#3959)",
+    expect = Prints "True\n",
+  },
+  Row {
+    entry = "d3-where-value-numeral-shared-rejected.mdk",
+    label =
+      "§6.3 D3: the numeral a `where` value holds has one type, though the function beside it generalizes",
+    expect = Rejects [Present "T-TYPE-MISMATCH"],
+  },
+  Row {
+    entry = "determine-bytes-literal-out-of-range-rejected.mdk",
+    label =
+      "§3 determination bounds the literal by the determined type: 300 against the determined U8 is refused at the literal",
+    expect = Rejects [Present "L-INT-OVERFLOW"],
+  },
+  Row {
+    entry = "determine-unique-instance-sets-literal-type.mdk",
+    label =
+      "§3 determination before defaulting (R4): the only `Ix Float Char` makes the literal a Float",
+    expect = Prints "2\n",
+  },
+  Row {
+    entry = "determine-given-beside-instance.mdk",
+    label =
+      "§3 #5834: a stated `Pick Int b` keeps the one instance `Pick Float c` from fixing the literal; without it the instance does",
+    expect = Prints "int\nintb\nfloat\n",
+  },
+  Row {
+    entry = "determine-closed-local-context.mdk",
+    label =
+      "§3: a generalized local's context keeps no instance from a goal its body left to the enclosing binding",
+    expect = Prints "S A\nJ C A\n",
+  },
+  Row {
+    entry = "determine-given-keeps-default.mdk",
+    label =
+      "§6.3 D3 clause 3 #5834: a literal defaults to the type a stated or required predicate has, where no instance unifies",
+    expect = Prints "ints\nint\n",
+  },
+  Row {
+    entry = "determine-given-ambiguous-rejected.mdk",
+    label =
+      "§3 Reject #5834: a stated predicate and an instance answer one goal at two types, and no literal decides",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "determine-given-one-position-rejected.mdk",
+    label =
+      "§3 #5834: a stated `Sz a` whose `a` the signature's type mentions keeps the sole instance from being chosen",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "determine-two-unifying-instances-default.mdk",
+    label =
+      "§3 determination control: two instances unify, nothing is committed, and defaulting to Int selects `Ix Int Char` exactly as at base",
+    expect = Prints "1\n",
+  },
+  Row {
+    entry = "determine-result-variable-unique-instance.mdk",
+    label =
+      "§3 determination at an inferred result variable: `Conv (Wrap Int) Bool` fixes `mk : Unit -> Bool` (scheme in section 2)",
+    expect = Prints "True\n",
+  },
+  Row {
+    entry = "determine-array-literal-literal-index.mdk",
+    label =
+      "§3 determination control: `[|3, 4|][0]` with every variable owned; `Index (Array a) Int a` determines the index, defaulting the element, 3 as at base",
+    expect = Prints "3\n",
+  },
+  Row {
+    entry = "determine-array-u64-index-compare-control.mdk",
+    label =
+      "§3 determination control: an element type the signature already fixes (U64) is left alone, False as at base",
+    expect = Prints "False\n",
+  },
+  Row {
+    entry = "determine-no-unifying-instance-rejected.mdk",
+    label =
+      "§3 determination reject half, #3808: no instance head unifies with `Ix ?a Bool` and every variable is owned, so T-NO-IMPL at the call (span in section 6)",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "determine-array-float-index-literal-compare.mdk",
+    label =
+      "§3 determination, #3437 Array Float face: `Index (Array a) Int a` makes `1` a Float",
+    expect = Prints "True\n",
+  },
+  Row {
+    entry = "determine-array-float-index-float-literal-control.mdk",
+    label =
+      "control for the row above: the literal written `1.0`, True with or without determination",
+    expect = Prints "True\n",
+  },
+  Row {
+    entry = "determine-conditional-instance-scheme.mdk",
+    label =
+      "§3 determination holds argument-position variables rigid: `f`'s goal reduces to the residual `Conv a b` (scheme in section 2), nothing is determined",
+    expect = Prints "no call\n",
+  },
+  Row {
+    entry = "determine-conditional-instance-two-calls.mdk",
+    label =
+      "§3 the caller decides what determination left open: each call of `f : Conv a b => ...` selects its own instance",
+    expect = Prints "w:int-bool\nw:char-int\n",
+  },
+  Row {
+    entry = "connect-result-top-level.mdk",
+    label =
+      "§6.3 D3 clause 2, #3521 top-level face: `e` of `Get b e` is in `dbl`'s type and connected to the argument `b`, so it is not a defaulting candidate (scheme in section 2); the caller's `Box Float` fixes it",
+    expect = Prints "small\n",
+  },
+  Row {
+    entry = "connect-index-sum-unsigned.mdk",
+    label =
+      "§6.3 D3 clause 2, connection through two goals: the result `d` of `Index a b d` and `Index a c d` generalizes (scheme in section 2), and each call fixes it through the array's one instance",
+    expect = Prints "3.75\n7\n",
+  },
+  Row {
+    entry = "connect-outside-type-defaults.mdk",
+    label =
+      "§6.3 D3 clause 2 control: `k` of `Ix a k` is connected to the argument but in no type of `f`, so it still defaults, and `f 1` selects `Ix Int Int`: 9 as at base",
+    expect = Prints "9\n",
+  },
+  Row {
+    entry = "connect-outside-type-rejected.mdk",
+    label =
+      "§6.3 D3 clause 2 control, reject half: `e` of `Get c e` is in no type of `f`, so it defaults to Int and the call at `Box Float` is T-NO-IMPL (span in section 6), as at base",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "connect-result-block-let.mdk",
+    label =
+      "§6.3 D3 clause 2 at a block `let`: the local `dbl` generalizes with `e` connected to its argument, so the `let` does not default it; `small`",
+    expect = Prints "small\n",
+  },
+  Row {
+    entry = "connect-result-let-in.mdk",
+    label =
+      "§6.3 D3 clause 2 at a `let … in`: the inline spelling of the row above, `small`",
+    expect = Prints "small\n",
+  },
+  Row {
+    entry = "connect-result-where.mdk",
+    label =
+      "§6.3 D3 clause 2 at a `where` component: the component already withholds every variable a member's type mentions, so `small` as at base; the twin of the two `let` rows",
+    expect = Prints "small\n",
+  },
+  Row {
+    entry = "d3-group-variable-missing-from-member.mdk",
+    label =
+      "§6.3 D3 clause 2 #5800: an argument variable one member's type lacks is no channel of the group, so its numeral defaults; one in every member's type stays the caller's",
+    expect = Prints "True\nFalse\n1\nTrue\n[2, 3, 1]\n[3.5, 1.5]\n",
+  },
+  Row {
+    entry = "d3-group-literal-to-unsigned-member.mdk",
+    label =
+      "§6.3 D3 clause 2 #5792: the numeral a signed member passes an unsigned one defaults, since the signed member's type lacks its variable",
+    expect = Prints "B\n",
+  },
+  Row {
+    entry = "d3-group-literal-to-unsigned-member-where.mdk",
+    label = "§6.3 D3 clause 2 #5792: the `where` twin",
+    expect = Prints "B\n",
+  },
+  Row {
+    entry = "blanket-instance-open-element.mdk",
+    label =
+      "§3 #5797: a goal a blanket instance answers whatever its open variable is needs no annotation",
+    expect = Prints "aB\n",
+  },
+  Row {
+    entry = "match-goal-variable-ambiguous.mdk",
+    label =
+      "§6.2 T4 at a repeated head variable: an open goal that one instance matches only by binding is ambiguous, not answered by the other",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "where-group-partial-variable-determined.mdk",
+    label =
+      "§6.3 D3 #5803: a constrained variable one `where` member's type lacks is the enclosing boundary's, which determines it",
+    expect = Prints "5\n",
+  },
+  Row {
+    entry = "where-group-partial-variable-from-use.mdk",
+    label =
+      "§6.3 D3 #5803: the enclosing body's use fixes the variable the `where` component hands over",
+    expect = Prints "54\n",
+  },
+  Row {
+    entry = "where-group-partial-variable-ambiguous.mdk",
+    label =
+      "§6.3 D3 #5803's refused twin: two instances and no use that fixes the variable",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "where-group-partial-variable-unconstrained.mdk",
+    label =
+      "§6.3 D3 #5803: a variable one member's type lacks and no goal mentions still generalizes",
+    expect = Prints "5\n[1]\n[\"s\"]\n",
+  },
+  Row {
+    entry = "default-body-receiver-is-rigid.mdk",
+    label =
+      "§6.1.3 #5791: a default body's receiver variables are rigid at a constrained call, as at a method occurrence",
+    expect = Prints "gen\ngen\ngen\n",
+  },
+  Row {
+    entry = "default-body-constrained-call-open.mdk",
+    label =
+      "§6.2 T4 #5791's refused twin: an open variable of the default body's own at a constrained call is ambiguous",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "d3-group-variable-missing-determined.mdk",
+    label =
+      "§3 determination #5800: the group owns an argument variable one member's type lacks, so the one instance fixes it",
+    expect = Prints "3\n",
+  },
+  Row {
+    entry = "d3-group-variable-missing-ambiguous.mdk",
+    label =
+      "§6.2 T4 #5800: a predicate on an argument variable the calling member's type lacks has no caller to choose it, and is ambiguous at the call",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "body-settle-index-element.mdk",
+    label =
+      "§3 settle sequence at an impl body (#3521's impl-body face): `Index (Array a) k e` with the head's `a` rigid has one unifying instance, so `k = Int` and `e = a` before defaulting. Hand-derived: 3.75, then 7",
+    expect = Prints "3.75\n7\n",
+  },
+  Row {
+    entry = "body-settle-pick-improved.mdk",
+    label =
+      "§3 improvement at an impl body (#3549): `pick [] [3, 7]` at `List Int` against the only `impl Pick a a a` fixes the element at the body's close, so the build has an instance to emit. Hand-derived: [3, 7]",
+    expect = Prints "[3, 7]\n",
+  },
+  Row {
+    entry = "body-settle-two-index-instances.mdk",
+    label =
+      "§3 determination's joint consistency at an impl body (#3809): a second `Index (Array a) Rng (Array a)` would close the sibling `Num k` at `Rng`, so only the Int instance is a candidate. Hand-derived: 3.75, then 7",
+    expect = Prints "3.75\n7\n",
+  },
+  Row {
+    entry = "determine-scheme-variable-exempt.mdk",
+    label =
+      "§3 / §4.2 OD3: `Conv (Wrap Int) ?t` has no unifying instance, but `?t` is `mk`'s result variable, so the goal enters `mk`'s scheme (section 2 pins it) instead of a T-NO-IMPL at the definition. Hand-derived: 1",
+    expect = Prints "1\n",
+  },
+  Row {
+    entry = "determine-scheme-variable-library/main.mdk",
+    label =
+      "§3 / §4.2 OD3 across modules: the library exports `mk () = conv (Wrap 1)` with no instance; an importer that takes only `Wrap` and never calls `mk` is not refused for it. Hand-derived: 1",
+    expect = Prints "1\n",
+  },
+  Row {
+    entry = "determine-scheme-variable-importer-instance/main.mdk",
+    label =
+      "§3 across modules, the importer-instance twin: the importer's `impl Conv (Wrap Int) Verdict` (`Verdict` local) is the one instance, and `mk ()` at Verdict holds 1 > 0. Hand-derived: pos",
+    expect = Prints "pos\n",
+  },
+  Row {
+    entry = "s6-2-t5-later-module-does-not-determine/main.mdk",
+    label =
+      "§6.2 T5 the module boundary freezes: `a` exports `cell` with its element open and only the importing module grounds it, so `cell` is refused, and that covers the goal at `display !cell`",
+    expect =
+      Rejects [Present "T-EXPORT-OPEN-TYPE", Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s6-2-t5-same-module-determines.mdk",
+    label =
+      "§6.2 T4, the legal side of T5: the same program in one module, where `cell := Some 1` grounds the goal before the module closes. Hand-derived: Some 1",
+    expect = Prints "Some 1\n",
+  },
+  Row {
+    entry = "determine-quiescence-nested-call.mdk",
+    label =
+      "§3 determination to quiescence, nested-call spelling: `Mk Int Float` fixes `?e = Float`, then `Pr Float Float` fixes the literal. Hand-derived: 4.0",
+    expect = Prints "4.0\n",
+  },
+  Row {
+    entry = "determine-quiescence-lambda.mdk",
+    label =
+      "§3 determination to quiescence, lambda-application spelling of the same program. Hand-derived: 4.0",
+    expect = Prints "4.0\n",
+  },
+  Row {
+    entry = "determine-quiescence-top-level-value.mdk",
+    label =
+      "§3 determination to quiescence, top-level-value spelling (`e = mk 0`). Hand-derived: 4.0",
+    expect = Prints "4.0\n",
+  },
+  Row {
+    entry = "determine-quiescence-apply-order.mdk",
+    label =
+      "§3 determination to quiescence: the window lists `Pr ?e ?r` before `Mk ?n ?e`, so `Pr` is determined only by the sweep after `Mk`'s commit. Hand-derived: 4.0. One sweep refused it as `No impl of Pr for Float Int`",
+    expect = Prints "4.0\n",
+  },
+  Row {
+    entry = "determine-arrow-instance-counts.mdk",
+    label =
+      "§3 determination's candidate count: `Conv (Int -> Int) Bool` unifies with `Conv ?a ?b` structurally and counts beside `Conv Int String`, so nothing is committed, the `conv` occurrence is ambiguous, and `Display ?b` at the `println` call shares its `?b`, so it is one diagnostic (count in section 5, span in section 6). Counting census-named heads only committed `Conv Int String` and printed `int`",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-arrow-beside-headless-ambiguous.mdk",
+    label =
+      "§3 an open `Sz ?a` that `impl Sz (Int -> Int)` and `impl Sz a` both unify with has two candidates, so the goal is ambiguous (#2028)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-constrained-head-counts.mdk",
+    label =
+      "§3 `impl Zero (Eq x => Int)` is a candidate for `Zero ?a`, whose first position is a variable, beside `impl Zero Bool`, so the goal is ambiguous (#1641)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-effect-head-counts.mdk",
+    label =
+      "§3 the effect-qualified twin: the row leading `impl Zero (<Stdout> Int)` is refused, the impl is then read at `Int`, and it and `impl Zero Bool` both reach `Zero ?a`, so the goal is ambiguous too (#1641)",
+    expect =
+      Rejects [Present "T-EFFECT-KIND-MISMATCH", Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-dict-unused-ambiguous.mdk",
+    label =
+      "§4.2 OD3: `plain 14` poses `Sz ?a` although `plain`'s body never reads the dictionary, and two instances reach it (#3713)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-dict-unused-no-impl.mdk",
+    label =
+      "§4.2 OD3's zero arm: `plain 14` poses `Sz ?a` and `Sz` has no instance, although `plain`'s body never reads the dictionary (#3713)",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "undetermined-method-goal-default-body.mdk",
+    label =
+      "§6.2 T4 at a method occurrence in a default body (#3535): `round x _ = back (conv x)` poses `Conv a ?c`/`Conv2 a ?c`, `a` rigid and `?c` the body's own, which nothing can fix; two instances reach it at `a = Int` with no stable minimum",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-method-goal-top-level.mdk",
+    label =
+      "§6.2 T4 at a method occurrence in a signed top-level body, #3535's `roundT` twin: the same open `?c` under the signature's rigid `a`",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-method-goal-control.mdk",
+    label =
+      "control for the two #3535 rows above: `back (W 3)` at `Int` poses the closed goal `Conv2 Int W`, answered by its one instance; prints 4",
+    expect = PrintsWith "4\n" [Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-nested-requires-goal.mdk",
+    label =
+      "§6.2 T4 at a nested `requires` goal (#3757): `def : Option ?a` is determined by `impl Def (Option a) requires Def a`, which poses `Def ?a`; `impl Def Int` and `impl Def (Option a)` both reach it with no stable minimum",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-nested-requires-goal-deep.mdk",
+    label =
+      "the same verdict one nesting deeper: `Option (Option ?a)` poses `Def (Option ?a)` and then `Def ?a`; the open goal is the innermost, so one diagnostic",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-nested-requires-goal-control.mdk",
+    label =
+      "control for the two #3757 rows above: `def : Option Int` fixes the nested goal to the closed `Def Int`, which `impl Def Int` alone answers; prints `some`",
+    expect = PrintsWith "some\n" [Absent "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-nested-class-prelude.mdk",
+    label =
+      "§6.2 T4 at a nested `requires` prerequisite over the prelude: `[] == []`, `None == None`, `Ok 1 == Ok 1`, `debug []`, an interpolated `[]`, `compare [] []` and `hash None` each select an instance whose prerequisite on the element type nothing fixes (no literal under it, no given, no later binding), and each interface has two or more instances with no stable minimum. One T-AMBIGUOUS-INSTANCE per binding; section 5 grades the seven sites",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-nested-class-user.mdk",
+    label =
+      "§6.2 T4 at a nested prerequisite of a user instance (`N == N` under `impl Eq (L a) requires Eq a`) and down a `requires` chain A -> B -> C (`fa (Some [])` poses `C ?b`); section 5 grades the two sites",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-nested-prerequisite-none.mdk",
+    label =
+      "#3923: `fa None` poses `B ?a`, which `impl B (List b)` determines, and that instance's prerequisite `C ?b` is judged: two impls, ambiguous",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-nested-prerequisite-live-grounded.mdk",
+    label =
+      "#3941: `fa !cell` on a live variable that `main` grounds to `List Bool`. The unifier path's `C ?x` waits for quiescence with its parent and selects `C Bool`; a prerequisite posed on the head's fresh variable would be falsely ambiguous",
+    expect = Prints "12\n",
+  },
+  Row {
+    entry = "undetermined-nested-prerequisite-live-never-grounded.mdk",
+    label =
+      "#3941 F2 control: the same live `cell`, never grounded, is walked at quiescence: `C ?x` reaches two impls, ambiguous (deferring the walk must not drop it)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-nested-prerequisite-quantified.mdk",
+    label =
+      "#3941, scheme face: `w`'s goal is on a variable its scheme quantifies, so the unifier path poses no `C ?x` at `w`; `main` instantiates it to `List Bool`. A prerequisite on the head's fresh variable would be falsely ambiguous at `w`",
+    expect = Prints "100\n",
+  },
+  Row {
+    entry = "undetermined-nested-class-xmod/main.mdk",
+    label =
+      "§6.2 T4 at a nested prerequisite whose instances are imported: `match def` fixes `def : Option ?a`, whose instance poses `Def ?a`, reached by `Def Int`, `Def Bool` and `Def (Option b)` with no stable minimum",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-nested-class-value-main.mdk",
+    label =
+      "§6.2 T4 at a value `main`: `main = Err \"x\"` is printed through `Display (Result String ?a)`, whose prerequisite `Display ?a` nothing fixes; there is no value-main carve-out",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "undetermined-nested-class-controls.mdk",
+    label =
+      "controls for the four `undetermined-nested-class-*` rows above: a literal under the element type is defaulted by D3, a given answers `Eq a`, an annotation fixes `def`, and `length []`/`sum []` pose no goal on the element. Hand-derived values in the header",
+    expect = PrintsWith "[1, 2]\nFalse\nFalse\nSome (Some 7)\n0\n0\n" [
+      Absent "T-AMBIGUOUS-INSTANCE",
+    ],
+  },
+  Row {
+    entry = "determine-through-prerequisite.mdk",
+    label =
+      "§3 \"Through a prerequisite\": the one instance that unifies with an open prerequisite fixes its types, one level down and several",
+    expect = Prints "7\n7\n9\n[[2], [1]]\n[[\"<1>\", \"<2>\"], [\"<3>\"]]\n",
+  },
+  Row {
+    entry = "determine-prerequisite-partner-variable.mdk",
+    label =
+      "§3 \"Through a prerequisite\", clause 5: a group owns the variable of a prerequisite that some member's type lacks",
+    expect = Prints "option nm\noption nm\nlist 4\n5\n",
+  },
+  Row {
+    entry = "determine-prerequisite-partner-ambiguous.mdk",
+    label =
+      "§3 \"Through a prerequisite\", clause 5: a prerequisite on a variable some member's type lacks is ambiguous under two instances",
+    expect =
+      Rejects [Present "T-AMBIGUOUS-INSTANCE", Absent "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "determine-prerequisite-ambiguous.mdk",
+    label =
+      "§3 \"Through a prerequisite\", clause 1: a prerequisite two instances unify with is ambiguous, and is not reported as having none",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE", Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "determine-prerequisite-quantified.mdk",
+    label =
+      "§3 \"Through a prerequisite\", clause 5: a prerequisite on a variable of the binding's type is its context, which a caller's predicate answers",
+    expect = Prints "3\n3\n",
+  },
+  Row {
+    entry = "determine-prerequisite-sibling-without-instance.mdk",
+    label =
+      "§3 \"Through a prerequisite\", clause 3: a commit that would leave the literal's `Num` with no instance is not made",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-TYPE-MISMATCH"],
+  },
+  Row {
+    entry = "determined-goal-argument-dispatch.mdk",
+    label =
+      "§3: the instance a determination took is the evidence at a method dispatched on an argument",
+    expect = Prints "4\n2\nany 0\n",
+  },
+  Row {
+    entry = "determine-prerequisite-not-committed.mdk",
+    label =
+      "§3 determination through a prerequisite counts every instance that unifies: `Eq2 ?n` is left open rather than committed to `MyList ?m`, whose `Num (MyList ?m)` no instance meets; `?n` defaults to `Int`, and the closed `Eq2 Int` is T-NO-IMPL. Committing `MyList ?m` reported a literal-vs-`MyList Int` mismatch and gave the prelude-free emit oracles a wrong dictionary",
+    expect = Rejects [Present "T-NO-IMPL", Absent "T-TYPE-MISMATCH"],
+  },
+  Row {
+    entry = "determine-prerequisite-refutes-every-candidate.mdk",
+    label =
+      "§3: `S ?s`'s candidates are each refuted by the prerequisite `C ?s`; a goal every candidate of which a sibling refutes is counted by its candidates alone, so it is T-AMBIGUOUS-INSTANCE. Committing `Box ?m` for `C ?s` reported T-NO-IMPL for `Box (Box a)`, a type the program never had; counting only unrefuted candidates accepted it and printed 11",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE", Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "local-boundary-determines-own-goals.mdk",
+    label =
+      "§3/§6.3 D1 a local boundary runs the whole settle sequence over its own goals, in every local binding form. Hand-derived: 5 six times, then 4. The locals quantified the element type and lost the `Index` evidence",
+    expect = Prints "5\n5\n5\n5\n5\n5\n4\n",
+  },
+  Row {
+    entry = "local-goal-of-uses-not-enclosing.mdk",
+    label =
+      "§4.1 G4 a goal over a variable a closed local quantifies is its uses', and an enclosing boundary binds nothing through it. Hand-derived: (7, a), (2.5, 2.5), 5, 103, 8.5, 8",
+    expect = Prints "(7, a)\n(2.5, 2.5)\n5\n103\n8.5\n8\n",
+  },
+  Row {
+    entry = "local-boundary-keeps-uses-choice.mdk",
+    label =
+      "§3 determination at a local boundary fixes no type its uses or its enclosing binder still choose, whichever instances are in scope. Hand-derived: 7 six times, then [7]",
+    expect = Prints "7\n7\n7\n7\n7\n7\n[7]\n",
+  },
+  Row {
+    entry = "local-boundary-given-beside-instance.mdk",
+    label =
+      "§3 a predicate in scope that a goal can still become keeps the one instance from improving or determining it. Hand-derived: 5 three times, then 6",
+    expect = Prints "5\n5\n5\n6\n",
+  },
+  Row {
+    entry = "local-boundary-given-beside-two-instances.mdk",
+    label =
+      "§4.1 G4 the given answers a local goal beside two instances, wherever the goal is bound. Hand-derived: 105 three times, then 6",
+    expect = Prints "105\n105\n105\n6\n",
+  },
+  Row {
+    entry = "local-boundary-given-ambiguous-rejected.mdk",
+    label =
+      "§3 Reject: a local boundary takes neither the given nor the instance that both answer a goal nothing fixes",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "where-literal-through-constrained-callee.mdk",
+    label =
+      "§6.3 D3 a `where` component hands over a numeral that reaches it as the `Num` of a constrained sibling. Hand-derived: 5, 6",
+    expect = Prints "5\n6\n",
+  },
+  Row {
+    entry = "local-boundary-element-mismatch-rejected.mdk",
+    label =
+      "§6.3 D3 the element literal of a local `let` defaults at its close, so a use at Float is a located mismatch",
+    expect = Rejects [Present "T-TYPE-MISMATCH"],
+  },
+  Row {
+    entry = "local-boundary-key-type-rejected.mdk",
+    label = "§3 a local goal no instance unifies with stays refused",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "undetermined-sole-headless-determined.mdk",
+    label =
+      "§3 determination at any arity: the one instance `impl Sz a` reaches `Sz ?a`, and every verb dispatches through it (#3714). Hand-derived: 14. The build stamped the method's result head and panicked",
+    expect = Prints "14\n",
+  },
+  Row {
+    entry = "undetermined-sole-headed-determined.mdk",
+    label =
+      "§3 determination of a one-position goal: the one instance `impl Zero Int` fixes `?a = Int` under `ignore2 zero`. Hand-derived: 5",
+    expect = Prints "5\n",
+  },
+  Row {
+    entry = "undetermined-comparable-overlap-min.mdk",
+    label =
+      "§3 min⊑ at an open goal: both `Sh` instances match `Sh (Q Int Bool (List ?e))` and `Q Int Bool z` is ⊑ `Q Int y z`, so the goal is not ambiguous. Hand-derived: 2",
+    expect = Prints "2\n",
+  },
+  Row {
+    entry = "determine-vector-ambiguous-headless.mdk",
+    label =
+      "§3 the call window's vector verdict: `Ix Int Bool` and the headless `Ix a Bool` both unify with `Ix ?a Bool`, and `?a` is `main`'s, so the `useIx` call is ambiguous (span in section 6)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "determine-vector-ambiguous-two-instances.mdk",
+    label =
+      "§3 the call window's vector verdict: `Ix Int Bool` and `Ix Char Bool` both unify with `Ix ?a Bool`, so the `useIx` call is ambiguous (span in section 6)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "determine-vector-ambiguous-method-body.mdk",
+    label =
+      "§3 the call window's vector verdict at an impl body's close: `useIx []` in `report` poses `Ix ?a Bool`, which two instances unify with and whose `?a` is the body's (span in section 6)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "determine-vector-ambiguous-signature-call.mdk",
+    label =
+      "§3 the call window's vector verdict with the first position closed: `useMk 3 []` leaves `Mk Int ?b`, which `Mk Int Bool` and `Mk Int String` both unify with (span in section 6)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "determine-quiescence-truncated-let.mdk",
+    label =
+      "§3 determination against truncated siblings: the one-position `Mk ?` and `Pr ?` beside the joint goals are projections, so they do not refute `Mk Int Float`. Hand-derived: 4.0",
+    expect = Prints "4.0\n",
+  },
+  Row {
+    entry = "determine-quiescence-truncated-let-chain.mdk",
+    label =
+      "§3 determination against truncated siblings, two local `let`'s. Hand-derived: 4.0",
+    expect = Prints "4.0\n",
+  },
+  Row {
+    entry = "determine-variable-head-ambiguous.mdk",
+    label =
+      "§3 a variable-headed instance is a candidate: `Conv a Bool` and `Conv Int String` both unify with `conv 1`'s goal, so nothing is committed and `Display ?b` is ambiguous (span in section 6). Pins the code, not which interface the message names",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "determine-variable-head-char.mdk",
+    label =
+      "§3 the variable-headed control: only `Conv a Bool` unifies with `Conv Char ?b`, so it fixes `?b = Bool`. Hand-derived: True",
+    expect = Prints "True\n",
+  },
+  Row {
+    entry = "body-settle-3809-float-key.mdk",
+    label =
+      "§6.3 D3 clause 3 at an impl body (#3809): both keys satisfy `Num`, so `k` defaults; grounding `e` would leave `Index (Array a) Int Int` with no instance while `a` is held, so `e` is withheld and the second determination fixes `e = a`. Hand-derived: 3.75, then 7",
+    expect = Prints "3.75\n7\n",
+  },
+  Row {
+    entry = "default-guard-float-key-call.mdk",
+    label =
+      "§6.3 D3 clause 3 with the element's `Num` on the call window (a constrained callee): `e` is withheld and determined. Hand-derived: 3.0, then 6",
+    expect = Prints "3.0\n6\n",
+  },
+  Row {
+    entry = "default-guard-one-index.mdk",
+    label =
+      "§6.3 D3 clause 3 lets the key ground when `Index (Array a) Int ?e` still has an instance. Hand-derived: 1.5",
+    expect = Prints "1.5\n",
+  },
+  Row {
+    entry = "default-guard-let-keys-annotated.mdk",
+    label =
+      "§6.3 D3 clause 3 through a local `let` in an impl body, keys written `Int`: the `let` holds the body's `a` and withholds `e`; the body determines it. Hand-derived: 3.75, then 7",
+    expect = Prints "3.75\n7\n",
+  },
+  Row {
+    entry = "default-guard-signature-given.mdk",
+    label =
+      "§6.3 D3 clause 3 consults givens: the declared `Index c Int e` covers the goal once the keys default. Hand-derived: 3.75, then 7",
+    expect = Prints "3.75\n7\n",
+  },
+  Row {
+    entry = "default-guard-top-level-control.mdk",
+    label =
+      "§6.3 D3 clause 3's control: at a top-level group an argument-position variable is not held for satisfiability, so the keys ground and `e` generalizes (scheme in section 2). Hand-derived: 3.75, then 7",
+    expect = Prints "3.75\n7\n",
+  },
+  Row {
+    entry = "default-guard-withheld-ambiguous-method-body.mdk",
+    label =
+      "§6.3 D3 clause 3 and §3 Reject at an impl body: `e` is withheld and both `Get (Box a) Int Float` and `Get (Box a) Int N` still unify, `a` held rigid, so the goal is ambiguous (span in section 6)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "default-guard-withheld-ambiguous-group.mdk",
+    label =
+      "§6.3 D3 clause 3 and §3 Reject at a top-level group: `e` is withheld and two rows still unify (span in section 6)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "default-guard-withheld-ambiguous-let.mdk",
+    label =
+      "§6.3 D3 clause 3 and §3 Reject through a local `let`: the `let` and the enclosing group both withhold `e`, and two rows still unify (span in section 6)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "default-guard-withheld-ambiguous-key.mdk",
+    label =
+      "§6.3 D3 clause 3 withholds the key itself when `Int` has no row and `Float` and `U64` both do; no other default type is tried, so the goal is ambiguous (span in section 6)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "determine-vector-ambiguous-unused-dictionary.mdk",
+    label =
+      "§3 the call window's vector verdict depends on the goal alone: `useMk` never reads its dictionary, and `Mk Int ?b` is still ambiguous (span in section 6)",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "default-guard-let-in-body-ownership-gap.mdk",
+    label =
+      "#3820, #3809 through a local `let` in an impl body with unannotated keys: the key literals are in no type of the `let`, which hands them to the method body; the body grounds them, withholds `e` and determines `e = a`. Hand-derived: 3.75, then 7",
+    expect = Prints "3.75\n7\n",
+  },
+  Row {
+    entry = "default-guard-let-tied-to-enclosing-arg.mdk",
+    label =
+      "#3821, D3 clause 2 at a local `let`: `e` is in the `let`'s type and `Index c k e` ties it to the enclosing argument's `c`, so the `let` leaves it to the enclosing boundary; `g` gets the `let`-free scheme `(Index a Int b, Num b) => a -> b`. Hand-derived: 3.75, then 7",
+    expect = Prints "3.75\n7\n",
+  },
+  Row {
+    entry = "effrow-async-do-spawntask-no-impl.mdk",
+    label =
+      "§3 empty matching set at an effect-indexed head, #3689's repro: `Thenable`/`Applicative (Async <Stdout>)` have no instance, so T-NO-IMPL. The code cell is the assertion: base panicked `ordinary return solver outcome failed validation` at exit 1 on every verb, because `monoSameGiven` had no `TEff` arm and the wanted never equalled itself (#3788); a panic carries no `check --json` code",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "effrow-async-do-spawn-no-impl.mdk",
+    label =
+      "§3 #3689's `spawn` variant: T-NO-IMPL among several diagnostics (also a do-needs-Thenable error and `Int literal vs Unit`)",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "effrow-async-pure-no-impl.mdk",
+    label =
+      "§3 #3689 without `do`: `pure ()` at `Async <>` has no `Applicative` instance, T-NO-IMPL, so the verdict comes from the effect row in the wanted and not from the desugaring",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "test-body-float-key.mdk",
+    label =
+      "#3822 (test body, Float key): a `test` body is a numeric boundary like any other. `[|1.5, 2.25|][0]` poses `Index (Array Float) Int Float` whose key literal is the body's own; the settle sequence defaults the key to Int and the goal has its one instance. The old closed-body defaulting grounded `?e` to Int with no determination and rejected `no impl of Index for (Array Float) Int Int`",
+    expect = Prints "ok\n",
+  },
+  Row {
+    entry = "test-body-two-impl-get.mdk",
+    label =
+      "#3822 (test body, two instances): `get (Box True) 0 + 1` poses `Get (Box Bool) Int ?e` with `?e` Num-constrained and two instances (Float, N) reaching it, so the body boundary withholds the default and the verdict is `T-AMBIGUOUS-INSTANCE`, as the same expression in `main` gets",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE", Absent "T-NO-IMPL"],
+  },
+  Row {
+    entry = "no-impl-one-fault-folds.mdk",
+    label =
+      "§3 one fault is one diagnostic: `x + 1` at `String` poses `Num String` at the operator and at the literal, and `T-NO-IMPL` keeps its text-keyed fold, so the pair is one diagnostic; section 5 grades the count on every verb",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "s6-3-live-root-composition-defaults-accepted.mdk",
+    label =
+      "§6.3 D1/D3 at quiescence (§6.2 T4): a value-restricted composition leaves its `Num` variable live and nothing grounds it, so the sweep at the end of the graph defaults it to `Int` and every dictionary routes `Num Int`",
+    expect = Prints "ok\n",
+  },
+  Row {
+    entry = "s6-3-live-root-partial-application-defaults-accepted.mdk",
+    label =
+      "§6.3 D1/D3 at quiescence (§6.2 T4): the partial application `count 5` leaves the accumulator's `Num` variable live, and the graph-end drain defaults it to `Int`",
+    expect = Prints "x\n",
+  },
+  Row {
+    entry = "s6-2-t4-live-root-open-goal-rejected.mdk",
+    label =
+      "§6.2 T4 / R-SC3 at quiescence: `e = map debug` leaves `Debug` and `Mappable` goals on argument-position variables of a non-generalized member, nothing grounds them, and each reaches two or more instances, so the binding is one located `T-AMBIGUOUS-INSTANCE` on every verb and no unrouted-dispatch hole",
+    expect =
+      Rejects [Present "T-AMBIGUOUS-INSTANCE", Absent "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "s6-2-t4-live-root-open-goal-export-rejected/main.mdk",
+    label =
+      "the row above as an unused library export beside a used one: the library binding is the located `T-EXPORT-OPEN-TYPE`",
+    expect =
+      Rejects [Present "T-EXPORT-OPEN-TYPE", Absent "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "live-root-importer-error-reports-importer-only/main.mdk",
+    label =
+      "a library live root grounded only by the importer's erroneous use (`U8` without `import u8`): the drain's findings in the library rest on that error, so only the importer's type errors are reported and no unrouted-dispatch hole in the library",
+    expect = Rejects [Present "T-TYPE-MISMATCH", Absent "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "determined-headless-occurrence-top-level-accepted.mdk",
+    label =
+      "§3 Determination by the one unifying instance: an argument-position occurrence whose goal is committed to the headless `impl Pick a a a` dispatches through it, read through the representative after a later group unifies the committed variable",
+    expect = Prints "ok\n",
+  },
+  Row {
+    entry = "annotation-literal-behind-join-rejected.mdk",
+    label =
+      "§3 improvement: a literal pattern whose type reaches the annotation's variable through a deferred join of the scrutinee is refused like a direct one (#5828)",
+    expect = Rejects [Present "T-TYPE-TOO-GENERAL"],
+  },
+  Row {
+    entry = "annotation-literal-behind-join.mdk",
+    label =
+      "the control for the row above: the same expression annotated at Int",
+    expect = Prints "z\n",
+  },
+  Row {
+    entry = "determine-sole-given.mdk",
+    label =
+      "§3 Determination: the one predicate that unifies with a goal no instance head does gives it types and authority (#6024). Hand-derived: b/x",
+    expect = Prints "b/x\n",
+  },
+  Row {
+    entry = "determine-sole-given-rejected.mdk",
+    label = "§3 Determination: that authority is outside the bound",
+    expect = Rejects [Present "T-AUTHORITY"],
+  },
+  Row {
+    entry = "determine-sole-given-two-rejected.mdk",
+    label = "§3 Determination: two such predicates determine nothing",
+    expect = Rejects [Present "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "quiescence-determines-argument-variable.mdk",
+    label =
+      "#4192, §3 and §6.2 T4: a goal no group owns, over an argument of a binding that does not generalize, is determined by its one unifying instance when the module closes",
+    expect = Prints "x\n",
+  },
+  Row {
+    entry = "quiescence-argument-variable-defaults.mdk",
+    label =
+      "§6.3 D1 and §6.2 T4: a numeric variable two instances leave open when the module closes is `Int` before any goal on it is ambiguous",
+    expect = Prints "ok\n",
+  },
+  Row {
+    entry = "quiescence-argument-variable-two-instances.mdk",
+    label =
+      "#4192, the refused twin: two instances satisfy the same goals and `Int` satisfies neither, so it is ambiguous, once",
+    expect =
+      Rejects [Present "T-AMBIGUOUS-INSTANCE", Absent "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "s6-2-t5-later-module-grounds-no-impl/main.mdk",
+    label =
+      "#4192, §6.2 T5 and §8 I5: only the importing module fixes the type, and `a` cannot see its instance, so the export is refused in `a`",
+    expect =
+      Rejects [Present "T-EXPORT-OPEN-TYPE", Absent "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "s6-2-t5-later-module-grounds-literal/main.mdk",
+    label =
+      "§6.2 T5: a literal's `Num ?a` that the importing module would close at a type with no `Num` instance. It defaults to `Int` where its module ends, so the use is a mismatch, and the export's open container is refused",
+    expect = Rejects [Present "T-EXPORT-OPEN-TYPE", Present "T-TYPE-MISMATCH"],
+  },
+  Row {
+    entry = "ambiguity-one-per-variable-return-goals.mdk",
+    label =
+      "ERROR-QUALITY rubric X (#3926): three return-position goals on one undetermined pair of variables; the verb table grades the count",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "ambiguity-one-per-variable-rerooted.mdk",
+    label =
+      "ERROR-QUALITY rubric X (#3926): goals on two variables a later unification makes one; the verb table grades the count",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "index-assign-container-known-later.mdk",
+    label =
+      "§3 improvement: an index assignment stands alone when its container, known only from what follows it, from a caller of a local function or from an `Index` goal's instance, is changed in place. Hand-derived: [1,4,3] is 341, [1,5,3] is 351, [1,2,7] is 721",
+    expect = Prints "341\n351\n721\n",
+  },
+  Row {
+    entry = "index-assign-open-container-rejected.mdk",
+    label =
+      "reject half of index-assign-container-known-later.mdk: a container of any type may be one whose update is lost",
+    expect = Rejects [Present "T-DISCARDED-VALUE"],
+  },
+  Row {
+    entry = "index-assign-rebuilt-container-rejected.mdk",
+    label =
+      "reject half of index-assign-container-known-later.mdk: the container, known only after the statement, is not changed in place",
+    expect = Rejects [Present "T-DISCARDED-VALUE"],
+  },
+  Row {
+    entry = "index-element-field-read.mdk",
+    label =
+      "§3 improvement: a field two records declare is read off the element the one `Index` instance determines, at a signed function, through two indexes, through joins of elements, in an impl body, along a chain of reads and along a chain of joins of them. Hand-derived: 4 + 1, 2, 8, 3 * 10 + 1, 6, 6 + 1, 6 + 2",
+    expect = Prints "5\n2\n8\n31\n6\n7\n8\n",
+  },
+  Row {
+    entry = "index-element-field-two-instances-rejected.mdk",
+    label =
+      "reject half of index-element-field-read.mdk: two instances leave the element open, so the record is not chosen",
+    expect = Rejects [Present "T-AMBIGUOUS-FIELD"],
+  },
+]

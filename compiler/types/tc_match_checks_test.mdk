@@ -1,0 +1,305 @@
+-- Tests of `types.tc_match_checks`: the warnings of a `match`'s arms and of a binder's
+-- pattern, at once and deferred to the module's end.
+
+import types.tc_diag_text.{locKey}
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_held.{CheckedArms(..)}
+import types.tc_match_checks.{checkDeferredMatches, checkMatchChecks}
+import types.tc_test_support_test.{at, envWithData, scopedWith}
+import types.tc_infer_test.{
+  shapes, typeOfMain, warningCodes, tyT, shapesOrigin, arg, tcHelp
+}
+import support.util.{joinWith}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
+  expectLessThan
+}
+import frontend.ast.{Arm(..), Expr(..), Guard(..), Lit(..), Loc(..), Pat(..)}
+import list.{reverse}
+import types.publish.{tcLoc, tcMsg}
+import types.repr.{Mono(..)}
+
+-- The messages of the match warnings [m] holds.
+warningMessages : ModuleCtx -> List String
+warningMessages m = reverse (map tcMsg m.mcCells.matchWarnings.value)
+
+-- The helps of the match warnings [m] holds.
+warningHelps : ModuleCtx -> List (Option String)
+warningHelps m = reverse (map tcHelp m.mcCells.matchWarnings.value)
+
+armOf : String -> Arm
+armOf c = Arm (PCon c shapesOrigin []) [] (ELit LUnit)
+
+test "checkMatchChecks warns of a missing constructor and of an arm that covers nothing new" = expectAll
+  [
+    checksOf [armOf "Ta"] ["W-NONEXHAUSTIVE"],
+    checksOf [armOf "Ta", armOf "Tb"] [],
+    checksOf [armOf "Ta", armOf "Tb", armOf "Ta"] ["W-UNREACHABLE-ARM"],
+    checksOf
+      [armOf "Ta", armOf "Tb", Arm PWild [] (ELit LUnit)]
+      ["W-UNREACHABLE-ARM"],
+  ]
+
+-- The codes of the warnings the checks over [arms] push for a scrutinee of type `T`.
+checksOf : List Arm -> List String -> Expectation
+checksOf arms codes =
+  let m = scopedWith shapes
+  let _ = envWithData m shapes
+  checkMatchChecks m tyT (MatchArms arms)
+  expectEqual codes (warningCodes m)
+
+-- An arm of an or-pattern over the constructors [names].
+orArm : List String -> Arm
+orArm names =
+  Arm (POr (map (c => PCon c shapesOrigin []) names)) [] (ELit LUnit)
+
+test "an alternative is unreachable once an arm or an alternative before it has its constructor" = expectAll
+  [
+    checksOf [orArm ["Ta", "Tb"]] [],
+    checksOf [armOf "Ta", orArm ["Ta", "Tb"]] ["W-UNREACHABLE-ALT"],
+    checksOf [orArm ["Ta", "Ta"], armOf "Tb"] ["W-UNREACHABLE-ALT"],
+    checksOf [armOf "Ta", armOf "Tb", orArm ["Ta", "Tb"]] ["W-UNREACHABLE-ARM"],
+    warnsOver "a list" """
+      main = match [Ta]
+        [(Ta | Ta)] => 'a'
+        _ => 'b'
+      """ [
+      "W-UNREACHABLE-ALT",
+    ],
+  ]
+
+-- [n] arms, each of an or-pattern over two of the 2[n] constructors of a type.
+orArmsAllocation : Int -> <IO> Float
+orArmsAllocation n =
+  let ctor i = "K\{i}"
+  let decls = "data T = \{joinWith " | " (map ctor [1..=2 * n])}\n"
+  let arms = map (i => orArm [ctor (2 * i - 1), ctor (2 * i)]) [1..=n]
+  let m = scopedWith decls
+  let _ = envWithData m decls
+  let before = allocBytes ()
+  checkMatchChecks m tyT (MatchArms arms)
+  let bytes = allocBytes () - before
+  if isEmpty (warningCodes m) then bytes else panic "an arm was refused"
+
+test "the arms of many or-patterns are checked in work linear in their count" =
+  let small = orArmsAllocation 50
+  let large = orArmsAllocation 200
+  expectAll [
+    expectGreaterThan 0.0 small,
+    expectLessThan (small * 7.0) large,
+  ]
+
+test "a wildcard arm is unreachable once every constructor heads an arm, and not before" = expectAll
+  [
+    checksOf [armOf "Ta", wildArm] [],
+    checksOf [wildArm, wildArm] ["W-UNREACHABLE-ARM"],
+    checksOf [armOf "Ta", wildArm, wildArm] ["W-UNREACHABLE-ARM"],
+    checksOf [armOf "Ta", armOf "Ta", wildArm] ["W-UNREACHABLE-ARM"],
+    warnsOver "Bool" """
+      main = match True
+        True => 'a'
+        _ => 'b'
+      """ [],
+    warnsOver "Int" """
+      main = match 1
+        1 => 'a'
+        2 => 'b'
+        _ => 'c'
+      """ [],
+    warnsOver "a pair" """
+      main = match (Ta, Tb)
+        (x, y) => 'a'
+        _ => 'c'
+      """ [
+      "W-UNREACHABLE-ARM",
+    ],
+    warnsOver
+      "a pair"
+      """
+      main = match (Ta, Tb)
+        (Ta, y) => 'a'
+        _ => 'c'
+      """
+      [],
+  ]
+
+wildArm : Arm
+wildArm = Arm PWild [] (ELit LUnit)
+
+-- The codes of the warnings inferring `main` of [src] pushes; [what] names the scrutinee.
+warnsOver : String -> String -> List String -> Expectation
+warnsOver what src codes =
+  let m = scopedWith shapes
+  let env = envWithData m shapes
+  let typed = isSome (typeOfMain m env src)
+  expectEqual (what, True, codes) (what, typed, warningCodes m)
+
+test "an arm with a guard does not cover its constructor" = expectAll [
+  checksOf
+    [
+      Arm (PCon "Ta" shapesOrigin []) [GBool (ELit (LBool True))] (ELit LUnit),
+      armOf "Tb",
+    ]
+    ["W-NONEXHAUSTIVE"],
+  checksOf
+    [
+      Arm (PCon "Ta" shapesOrigin []) [GBool (ELit (LBool True))] (ELit LUnit),
+      armOf "Ta",
+      armOf "Tb",
+    ]
+    [],
+]
+
+test "an or-pattern arm covers its alternatives, a guarded one covers none, and a covered alternative warns" = expectAll
+  [
+    checksOf
+      [
+        Arm
+          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
+          []
+          (ELit LUnit),
+      ]
+      [],
+    checksOf
+      [
+        Arm
+          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
+          [GBool (ELit (LBool True))]
+          (ELit LUnit),
+      ]
+      ["W-NONEXHAUSTIVE"],
+    checksOf
+      [
+        Arm
+          (POr [PCon "Ta" shapesOrigin [], PCon "Ta" shapesOrigin []])
+          []
+          (ELit LUnit),
+        armOf "Tb",
+      ]
+      ["W-UNREACHABLE-ALT"],
+    checksOf
+      [
+        armOf "Ta",
+        Arm
+          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
+          []
+          (ELit LUnit),
+      ]
+      ["W-UNREACHABLE-ALT"],
+    checksOf
+      [
+        armOf "Ta",
+        armOf "Tb",
+        Arm
+          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
+          []
+          (ELit LUnit),
+      ]
+      ["W-UNREACHABLE-ARM"],
+  ]
+
+test "a guarded or-pattern arm re-tries later alternatives, so overlapping alternatives do not warn" = expectAll
+  [
+    checksOf
+      [
+        Arm
+          (POr [PCon "Ta" shapesOrigin [], PCon "Ta" shapesOrigin []])
+          [GBool (ELit (LBool True))]
+          (ELit LUnit),
+        armOf "Ta",
+        armOf "Tb",
+      ]
+      [],
+    checksOf
+      [
+        armOf "Ta",
+        Arm
+          (POr [PCon "Ta" shapesOrigin [], PCon "Tb" shapesOrigin []])
+          [GBool (ELit (LBool True))]
+          (ELit LUnit),
+        armOf "Tb",
+      ]
+      ["W-UNREACHABLE-ALT"],
+  ]
+
+test "a refutable binding pattern warns in the words of a binding, not of a match" =
+  let m = scopedWith shapes
+  let _ = envWithData m shapes
+  checkMatchChecks m tyT (binder "Ta")
+  expectAll [
+    expectEqual ["W-NONEXHAUSTIVE"] (warningCodes m),
+    expectEqual
+      ["Warning: refutable binding pattern on `T`: missing `Tb`"]
+      (warningMessages m),
+    expectEqual
+      [
+        Some
+          "handle `Tb` with a `match` or an `if let` instead of binding the pattern directly",
+      ]
+      (warningHelps m),
+  ]
+
+-- A module record whose current location is [loc].
+atLoc : ModuleCtx -> Loc -> ModuleCtx
+atLoc m loc = { m | mcLoc = Some loc }
+
+binder : String -> CheckedArms
+binder c = BinderPat (PCon c shapesOrigin [])
+
+test "refutable binders at one location warn once, and at two locations warn twice" =
+  let one = scopedWith shapes
+  let _ = envWithData one shapes
+  checkMatchChecks (atLoc one at) tyT (binder "Ta")
+  checkMatchChecks (atLoc one at) tyT (binder "Tb")
+  let two = scopedWith shapes
+  let _ = envWithData two shapes
+  checkMatchChecks (atLoc two at) tyT (binder "Ta")
+  checkMatchChecks (atLoc two arg) tyT (binder "Tb")
+  expectEqual
+    (["W-NONEXHAUSTIVE"], ["W-NONEXHAUSTIVE", "W-NONEXHAUSTIVE"])
+    (warningCodes one, warningCodes two)
+
+-- The warning codes pushed by `checkDeferredMatches` over [entries], each a scrutinee type
+-- and arms at no location.
+deferredCodes : List (Mono, List Arm) -> List String
+deferredCodes entries =
+  let m = scopedWith shapes
+  let _ = envWithData m shapes
+  checkDeferredMatches m (map (e => (fst e, MatchArms (snd e), None)) entries)
+  warningCodes m
+
+test "a deferred match is checked as an immediate one is" = expectEach [
+  (
+    "missing",
+    expectEqual ["W-NONEXHAUSTIVE"] (deferredCodes [(tyT, [armOf "Ta"])]),
+  ),
+  (
+    "complete",
+    expectEqual [] (deferredCodes [(tyT, [armOf "Ta", armOf "Tb"])]),
+  ),
+  (
+    "unreachable",
+    expectEqual
+      ["W-UNREACHABLE-ARM"]
+      (deferredCodes [(tyT, [armOf "Ta", armOf "Tb", armOf "Ta"])]),
+  ),
+]
+
+test "every deferred match is checked, in the order they were deferred" =
+  expectEqual
+    ["W-NONEXHAUSTIVE", "W-UNREACHABLE-ARM"]
+    (deferredCodes [
+      (tyT, [armOf "Ta"]),
+      (tyT, [armOf "Ta", armOf "Tb", armOf "Ta"]),
+    ])
+
+test "no deferred match raises no warning" = expectEqual [] (deferredCodes [])
+
+test "a deferred match warns at the span it was deferred from" =
+  let m = scopedWith shapes
+  let _ = envWithData m shapes
+  let loc = Some (Loc "m.mdk" 9 3 9 12)
+  checkDeferredMatches m [(tyT, MatchArms [armOf "Ta"], loc)]
+  expectEqual
+    ["m.mdk:9:3"]
+    (map (d => locKey (tcLoc d)) m.mcCells.matchWarnings.value)

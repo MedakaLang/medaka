@@ -1,5 +1,5 @@
 # META
-source_lines=721
+source_lines=724
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_error_causes: what the type errors of a module come from.
@@ -14,6 +14,13 @@ stages=DESUGAR,MARK
 -- What a report clashes on is read from the types it carries (`Clash`), never from its
 -- text.
 
+import types.tc_diag_text.{exportedIntHelp, performingLocalHelp}
+import types.tc_types.{ModuleCtx}
+import types.tc_diag.{stdlibOwnsModule}
+import types.tc_mono.{
+  headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
+}
+import types.tc_bindings.{ModuleSeed}
 import frontend.ast.{
   Arm(..), BinderId(..), Decl(..), DoStmt(..), Expr(..), FunClause(..),
   Guard(..), GuardArm(..), LetBind(..), Loc(..), NameRef(..), Pat, patBinders,
@@ -32,12 +39,6 @@ import types.publish.{
   ArgumentPlace(..), Behind(..), Clash(..), TcDiag(..), tcLoc
 }
 import types.repr.{Mono(..), Scheme(..), normalize}
-import types.tc_diag.{stdlibOwnsModule}
-import types.tc_diag_text.{exportedIntHelp, performingLocalHelp}
-import types.tc_mono.{
-  headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
-}
-import types.tc_types.{ModuleCtx, ModuleSeed}
 import list.{findMap, indexed, last, sort, sortOn, unique, uniqueOn, zipWith}
 import map as Map
 import set as Set
@@ -565,36 +566,38 @@ misplacedKeys rows =
       (acc s => Map.insertWith (++) s.sdCall [s] acc)
       Map.empty
       (flatMap argumentSides rows)
-  let keysOf (s, wanted, given) = (
-    s.sdError,
-    map (t => "\{s.sdCall} places \{t}") (wanted :: toList given),
+  let keysOf (SideKeys { side, wanted, given }) = (
+    side.sdError,
+    map (t => "\{side.sdCall} places \{t}") (wanted :: toList given),
   )
   fold
     (acc (i, keys) => Map.insertWith (++) i keys acc)
     Map.empty
     (flatMap (map keysOf << outOfPlace << sideKeys) (Map.values byCall))
 
+-- A side of a call with the keys of the type it wants and the one it was given.
+data SideKeys = SideKeys { side : Side, wanted : String, given : Option String }
+
 -- The sides of one call, each with the keys of its types.  Types that no argument needs
 -- its rows or authorities to tell from its place are compared without them.
-sideKeys : List Side -> List (Side, String, Option String)
+sideKeys : List Side -> List SideKeys
 sideKeys sides =
   let alike s = Some (shapeKey s.sdWanted) == map shapeKey s.sdGiven
   let keyOf = if any alike sides then wholeKey else shapeKey
-  map (s => (s, keyOf s.sdWanted, map keyOf s.sdGiven)) sides
+  map (s => SideKeys s (keyOf s.sdWanted) (map keyOf s.sdGiven)) sides
 
 -- Of the wrong arguments [sides] of one call, those in another's place: each is what
 -- another wants.  In a call that has all its arguments another is also what each wants;
 -- in one that is short of an argument the rest have moved along, and one type is missing.
 -- Two arguments of which only one is what the other wants are two mistakes.
-outOfPlace : List (Side, String, Option String) ->
-  List (Side, String, Option String)
+outOfPlace : List SideKeys -> List SideKeys
 outOfPlace sides =
-  let wanted = Set.fromList (map ((_, w, _) => w) sides)
-  let given = Set.fromList (filterMap ((_, _, g) => g) sides)
-  let isShort = any ((_, _, g) => isNone g) sides
-  let fits (_, w, g) = match g
-    None => Set.has w given
-    Some t => Set.has t wanted && (isShort || Set.has w given)
+  let wanted = Set.fromList (map (s => s.wanted) sides)
+  let given = Set.fromList (filterMap (s => s.given) sides)
+  let isShort = any (s => isNone s.given) sides
+  let fits s = match (s : SideKeys).given
+    None => Set.has s.wanted given
+    Some t => Set.has t wanted && (isShort || Set.has s.wanted given)
   let kept = filter fits sides
   if length kept == length sides then sides else outOfPlace kept
 
@@ -725,6 +728,11 @@ pointed : Int -> List String -> OrdMap Int -> OrdMap Int
 pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false) (mem "performingLocalHelp" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "stdlibOwnsModule" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleSeed" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "LetBind" true) (mem "Loc" true) (mem "NameRef" true) (mem "Pat" false) (mem "patBinders" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "childExprs" false) (mem "declBodies" false) (mem "DeclBody" true) (mem "firstExprLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve_error_text") ((mem "againOnLines" false))))
@@ -733,10 +741,6 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ArgumentPlace" true) (mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "tcLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "stdlibOwnsModule" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false) (mem "performingLocalHelp" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "ModuleSeed" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "sort" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueOn" false) (mem "zipWith" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseAlias ("set") "Set"))
@@ -862,11 +866,12 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DTypeSig false "argumentSides" (TyFun (TyCon "Placed") (TyApp (TyCon "List") (TyCon "Side"))))
 (DFunDef false "argumentSides" ((PCon "Placed" (PVar "c") (PVar "causes") PWild)) (EMatch (EFieldAccess (EVar "c") "clTypes") (arm (PCon "Mismatched" (PVar "a") (PVar "b") (PVar "place")) () (EBlock (DoLet false false (PTuple (PVar "wanted") (PVar "given")) (EApp (EApp (EApp (EVar "option") (ETuple (EVar "a") (EVar "b"))) (ELam ((PVar "p")) (ETuple (EFieldAccess (EVar "p") "apWanted") (EFieldAccess (EVar "p") "apGiven")))) (EVar "place"))) (DoLet false true (PVar "sideOf") (ELam ((PVar "call")) (ELam ((PVar "t")) (ELam ((PVar "known")) (ERecordCreate "Side" ((fa "sdError" (EFieldAccess (EVar "c") "clIndex")) (fa "sdCall" (EVar "call")) (fa "sdWanted" (EVar "t")) (fa "sdGiven" (EVar "known")))))))) (DoLet false false (PVar "ownCall") (EApp (EApp (EVar "andThen") (EVar "place")) (ELam ((PVar "p")) (EApp (EApp (EVar "map") (EVar "callKey")) (EFieldAccess (EVar "p") "apCall"))))) (DoLet false true (PVar "argumentOf") (ELam ((PVar "call")) (EMatch (EVar "ownCall") (arm (PCon "Some" (PVar "own")) ((GBool (EBinOp "/=" (EVar "own") (EVar "call")))) (EVar "None")) (arm PWild () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "sideOf") (EVar "call")) (EVar "wanted")) (EApp (EVar "Some") (EVar "given")))))))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "cause")) (EMatch (ETuple (EVar "cause") (EApp (EVar "normalize") (EVar "given"))) (arm (PTuple (PCon "Argument" (PVar "call")) PWild) () (EApp (EVar "argumentOf") (EVar "call"))) (arm (PTuple (PCon "Result" (PVar "call")) (PCon "TFun" (PVar "t") PWild PWild)) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "sideOf") (EVar "call")) (EVar "t")) (EVar "None")))) (arm PWild () (EVar "None"))))) (EVar "causes"))))) (arm PWild () (EListLit))))
 (DTypeSig false "misplacedKeys" (TyFun (TyApp (TyCon "List") (TyCon "Placed")) (TyApp (TyApp (TyCon "Map.Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "misplacedKeys" ((PVar "rows")) (EBlock (DoLet false false (PVar "byCall") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "Map.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EVar "s") "sdCall")) (EListLit (EVar "s"))) (EVar "acc")))) (EVar "Map.empty")) (EApp (EApp (EVar "flatMap") (EVar "argumentSides")) (EVar "rows")))) (DoLet false true (PVar "keysOf") (ELam ((PTuple (PVar "s") (PVar "wanted") (PVar "given"))) (ETuple (EFieldAccess (EVar "s") "sdError") (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "sdCall"))) (ELit (LString " places "))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ""))))) (EBinOp "::" (EVar "wanted") (EApp (EVar "toList") (EVar "given"))))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "i") (PVar "keys"))) (EApp (EApp (EApp (EApp (EVar "Map.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "i")) (EVar "keys")) (EVar "acc")))) (EVar "Map.empty")) (EApp (EApp (EVar "flatMap") (EBinOp "<<" (EBinOp "<<" (EApp (EVar "map") (EVar "keysOf")) (EVar "outOfPlace")) (EVar "sideKeys"))) (EApp (EVar "Map.values") (EVar "byCall")))))))
-(DTypeSig false "sideKeys" (TyFun (TyApp (TyCon "List") (TyCon "Side")) (TyApp (TyCon "List") (TyTuple (TyCon "Side") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "sideKeys" ((PVar "sides")) (EBlock (DoLet false true (PVar "alike") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "Some") (EApp (EVar "shapeKey") (EFieldAccess (EVar "s") "sdWanted"))) (EApp (EApp (EVar "map") (EVar "shapeKey")) (EFieldAccess (EVar "s") "sdGiven"))))) (DoLet false false (PVar "keyOf") (EIf (EApp (EApp (EVar "any") (EVar "alike")) (EVar "sides")) (EVar "wholeKey") (EVar "shapeKey"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EVar "s") (EApp (EVar "keyOf") (EFieldAccess (EVar "s") "sdWanted")) (EApp (EApp (EVar "map") (EVar "keyOf")) (EFieldAccess (EVar "s") "sdGiven"))))) (EVar "sides")))))
-(DTypeSig false "outOfPlace" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Side") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "Side") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "outOfPlace" ((PVar "sides")) (EBlock (DoLet false false (PVar "wanted") (EApp (EVar "Set.fromList") (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "w") PWild)) (EVar "w"))) (EVar "sides")))) (DoLet false false (PVar "given") (EApp (EVar "Set.fromList") (EApp (EApp (EVar "filterMap") (ELam ((PTuple PWild PWild (PVar "g"))) (EVar "g"))) (EVar "sides")))) (DoLet false false (PVar "isShort") (EApp (EApp (EVar "any") (ELam ((PTuple PWild PWild (PVar "g"))) (EApp (EVar "isNone") (EVar "g")))) (EVar "sides"))) (DoLet false true (PVar "fits") (ELam ((PTuple PWild (PVar "w") (PVar "g"))) (EMatch (EVar "g") (arm (PCon "None") () (EApp (EApp (EVar "Set.has") (EVar "w")) (EVar "given"))) (arm (PCon "Some" (PVar "t")) () (EBinOp "&&" (EApp (EApp (EVar "Set.has") (EVar "t")) (EVar "wanted")) (EBinOp "||" (EVar "isShort") (EApp (EApp (EVar "Set.has") (EVar "w")) (EVar "given")))))))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (EVar "fits")) (EVar "sides"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "length") (EVar "kept")) (EApp (EVar "length") (EVar "sides"))) (EVar "sides") (EApp (EVar "outOfPlace") (EVar "kept"))))))
+(DFunDef false "misplacedKeys" ((PVar "rows")) (EBlock (DoLet false false (PVar "byCall") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "Map.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EVar "s") "sdCall")) (EListLit (EVar "s"))) (EVar "acc")))) (EVar "Map.empty")) (EApp (EApp (EVar "flatMap") (EVar "argumentSides")) (EVar "rows")))) (DoLet false true (PVar "keysOf") (ELam ((PRec "SideKeys" ((rf "side" None) (rf "wanted" None) (rf "given" None)) false)) (ETuple (EFieldAccess (EVar "side") "sdError") (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "side") "sdCall"))) (ELit (LString " places "))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ""))))) (EBinOp "::" (EVar "wanted") (EApp (EVar "toList") (EVar "given"))))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "i") (PVar "keys"))) (EApp (EApp (EApp (EApp (EVar "Map.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "i")) (EVar "keys")) (EVar "acc")))) (EVar "Map.empty")) (EApp (EApp (EVar "flatMap") (EBinOp "<<" (EBinOp "<<" (EApp (EVar "map") (EVar "keysOf")) (EVar "outOfPlace")) (EVar "sideKeys"))) (EApp (EVar "Map.values") (EVar "byCall")))))))
+(DData Private "SideKeys" () ((variant "SideKeys" (ConNamed (field "side" (TyCon "Side")) (field "wanted" (TyCon "String")) (field "given" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DTypeSig false "sideKeys" (TyFun (TyApp (TyCon "List") (TyCon "Side")) (TyApp (TyCon "List") (TyCon "SideKeys"))))
+(DFunDef false "sideKeys" ((PVar "sides")) (EBlock (DoLet false true (PVar "alike") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "Some") (EApp (EVar "shapeKey") (EFieldAccess (EVar "s") "sdWanted"))) (EApp (EApp (EVar "map") (EVar "shapeKey")) (EFieldAccess (EVar "s") "sdGiven"))))) (DoLet false false (PVar "keyOf") (EIf (EApp (EApp (EVar "any") (EVar "alike")) (EVar "sides")) (EVar "wholeKey") (EVar "shapeKey"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EApp (EApp (EVar "SideKeys") (EVar "s")) (EApp (EVar "keyOf") (EFieldAccess (EVar "s") "sdWanted"))) (EApp (EApp (EVar "map") (EVar "keyOf")) (EFieldAccess (EVar "s") "sdGiven"))))) (EVar "sides")))))
+(DTypeSig false "outOfPlace" (TyFun (TyApp (TyCon "List") (TyCon "SideKeys")) (TyApp (TyCon "List") (TyCon "SideKeys"))))
+(DFunDef false "outOfPlace" ((PVar "sides")) (EBlock (DoLet false false (PVar "wanted") (EApp (EVar "Set.fromList") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "wanted"))) (EVar "sides")))) (DoLet false false (PVar "given") (EApp (EVar "Set.fromList") (EApp (EApp (EVar "filterMap") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "given"))) (EVar "sides")))) (DoLet false false (PVar "isShort") (EApp (EApp (EVar "any") (ELam ((PVar "s")) (EApp (EVar "isNone") (EFieldAccess (EVar "s") "given")))) (EVar "sides"))) (DoLet false true (PVar "fits") (ELam ((PVar "s")) (EMatch (EFieldAccess (EAnnot (EVar "s") (TyCon "SideKeys")) "given") (arm (PCon "None") () (EApp (EApp (EVar "Set.has") (EFieldAccess (EVar "s") "wanted")) (EVar "given"))) (arm (PCon "Some" (PVar "t")) () (EBinOp "&&" (EApp (EApp (EVar "Set.has") (EVar "t")) (EVar "wanted")) (EBinOp "||" (EVar "isShort") (EApp (EApp (EVar "Set.has") (EFieldAccess (EVar "s") "wanted")) (EVar "given")))))))) (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (EVar "fits")) (EVar "sides"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "length") (EVar "kept")) (EApp (EVar "length") (EVar "sides"))) (EVar "sides") (EApp (EVar "outOfPlace") (EVar "kept"))))))
 (DTypeSig false "withinKeys" (TyFun (TyCon "Placed") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "withinKeys" ((PCon "Placed" PWild (PVar "causes") (PVar "types"))) (EApp (EApp (EVar "filterMap") (ELam ((PVar "cause")) (EMatch (EVar "cause") (arm (PCon "Within" (PVar "b")) () (EApp (EVar "Some") (EApp (EApp (EVar "withinKey") (EVar "types")) (EVar "b")))) (arm PWild () (EVar "None"))))) (EVar "causes")))
 (DTypeSig false "appliedKeys" (TyFun (TyCon "Placed") (TyApp (TyCon "List") (TyCon "String"))))
@@ -906,6 +911,11 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DFunDef false "pointed" ((PVar "group") (PVar "keys") (PVar "groupOf")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "k")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "group")) (EVar "acc")))) (EVar "groupOf")) (EVar "keys")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false) (mem "performingLocalHelp" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "stdlibOwnsModule" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleSeed" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "LetBind" true) (mem "Loc" true) (mem "NameRef" true) (mem "Pat" false) (mem "patBinders" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "childExprs" false) (mem "declBodies" false) (mem "DeclBody" true) (mem "firstExprLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve_error_text") ((mem "againOnLines" false))))
@@ -914,10 +924,6 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "ArgumentPlace" true) (mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "tcLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "stdlibOwnsModule" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "exportedIntHelp" false) (mem "performingLocalHelp" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "headTyconNameMono" false) (mem "monoUnboundIds" false) (mem "oblArgKeyNaming" false) (mem "tconBuiltin" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "ModuleCtx" false) (mem "ModuleSeed" false))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "sort" false) (mem "sortOn" false) (mem "unique" false) (mem "uniqueOn" false) (mem "zipWith" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseAlias ("set") "Set"))
@@ -1043,11 +1049,12 @@ pointed group keys groupOf = fold (acc k => omInsert k group acc) groupOf keys
 (DTypeSig false "argumentSides" (TyFun (TyCon "Placed") (TyApp (TyCon "List") (TyCon "Side"))))
 (DFunDef false "argumentSides" ((PCon "Placed" (PVar "c") (PVar "causes") PWild)) (EMatch (EFieldAccess (EVar "c") "clTypes") (arm (PCon "Mismatched" (PVar "a") (PVar "b") (PVar "place")) () (EBlock (DoLet false false (PTuple (PVar "wanted") (PVar "given")) (EApp (EApp (EApp (EVar "option") (ETuple (EVar "a") (EVar "b"))) (ELam ((PVar "p")) (ETuple (EFieldAccess (EVar "p") "apWanted") (EFieldAccess (EVar "p") "apGiven")))) (EVar "place"))) (DoLet false true (PVar "sideOf") (ELam ((PVar "call")) (ELam ((PVar "t")) (ELam ((PVar "known")) (ERecordCreate "Side" ((fa "sdError" (EFieldAccess (EVar "c") "clIndex")) (fa "sdCall" (EVar "call")) (fa "sdWanted" (EVar "t")) (fa "sdGiven" (EVar "known")))))))) (DoLet false false (PVar "ownCall") (EApp (EApp (EMethodRef "andThen") (EVar "place")) (ELam ((PVar "p")) (EApp (EApp (EMethodRef "map") (EVar "callKey")) (EFieldAccess (EVar "p") "apCall"))))) (DoLet false true (PVar "argumentOf") (ELam ((PVar "call")) (EMatch (EVar "ownCall") (arm (PCon "Some" (PVar "own")) ((GBool (EBinOp "/=" (EVar "own") (EVar "call")))) (EVar "None")) (arm PWild () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "sideOf") (EVar "call")) (EVar "wanted")) (EApp (EVar "Some") (EVar "given")))))))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "cause")) (EMatch (ETuple (EVar "cause") (EApp (EVar "normalize") (EVar "given"))) (arm (PTuple (PCon "Argument" (PVar "call")) PWild) () (EApp (EVar "argumentOf") (EVar "call"))) (arm (PTuple (PCon "Result" (PVar "call")) (PCon "TFun" (PVar "t") PWild PWild)) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "sideOf") (EVar "call")) (EVar "t")) (EVar "None")))) (arm PWild () (EVar "None"))))) (EVar "causes"))))) (arm PWild () (EListLit))))
 (DTypeSig false "misplacedKeys" (TyFun (TyApp (TyCon "List") (TyCon "Placed")) (TyApp (TyApp (TyCon "Map.Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "misplacedKeys" ((PVar "rows")) (EBlock (DoLet false false (PVar "byCall") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "Map.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EVar "s") "sdCall")) (EListLit (EVar "s"))) (EVar "acc")))) (EVar "Map.empty")) (EApp (EApp (EDictApp "flatMap") (EVar "argumentSides")) (EVar "rows")))) (DoLet false true (PVar "keysOf") (ELam ((PTuple (PVar "s") (PVar "wanted") (PVar "given"))) (ETuple (EFieldAccess (EVar "s") "sdError") (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "sdCall"))) (ELit (LString " places "))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ""))))) (EBinOp "::" (EVar "wanted") (EApp (EMethodRef "toList") (EVar "given"))))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "i") (PVar "keys"))) (EApp (EApp (EApp (EApp (EVar "Map.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "i")) (EVar "keys")) (EVar "acc")))) (EVar "Map.empty")) (EApp (EApp (EDictApp "flatMap") (EBinOp "<<" (EBinOp "<<" (EApp (EMethodRef "map") (EVar "keysOf")) (EVar "outOfPlace")) (EVar "sideKeys"))) (EApp (EVar "Map.values") (EVar "byCall")))))))
-(DTypeSig false "sideKeys" (TyFun (TyApp (TyCon "List") (TyCon "Side")) (TyApp (TyCon "List") (TyTuple (TyCon "Side") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "sideKeys" ((PVar "sides")) (EBlock (DoLet false true (PVar "alike") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "Some") (EApp (EVar "shapeKey") (EFieldAccess (EVar "s") "sdWanted"))) (EApp (EApp (EMethodRef "map") (EVar "shapeKey")) (EFieldAccess (EVar "s") "sdGiven"))))) (DoLet false false (PVar "keyOf") (EIf (EApp (EApp (EDictApp "any") (EVar "alike")) (EVar "sides")) (EVar "wholeKey") (EVar "shapeKey"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EVar "s") (EApp (EVar "keyOf") (EFieldAccess (EVar "s") "sdWanted")) (EApp (EApp (EMethodRef "map") (EVar "keyOf")) (EFieldAccess (EVar "s") "sdGiven"))))) (EVar "sides")))))
-(DTypeSig false "outOfPlace" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Side") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "Side") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "outOfPlace" ((PVar "sides")) (EBlock (DoLet false false (PVar "wanted") (EApp (EVar "Set.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "w") PWild)) (EVar "w"))) (EVar "sides")))) (DoLet false false (PVar "given") (EApp (EVar "Set.fromList") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple PWild PWild (PVar "g"))) (EVar "g"))) (EVar "sides")))) (DoLet false false (PVar "isShort") (EApp (EApp (EDictApp "any") (ELam ((PTuple PWild PWild (PVar "g"))) (EApp (EVar "isNone") (EVar "g")))) (EVar "sides"))) (DoLet false true (PVar "fits") (ELam ((PTuple PWild (PVar "w") (PVar "g"))) (EMatch (EVar "g") (arm (PCon "None") () (EApp (EApp (EVar "Set.has") (EVar "w")) (EVar "given"))) (arm (PCon "Some" (PVar "t")) () (EBinOp "&&" (EApp (EApp (EVar "Set.has") (EVar "t")) (EVar "wanted")) (EBinOp "||" (EVar "isShort") (EApp (EApp (EVar "Set.has") (EVar "w")) (EVar "given")))))))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (EVar "fits")) (EVar "sides"))) (DoExpr (EIf (EBinOp "==" (EApp (EMethodRef "length") (EVar "kept")) (EApp (EMethodRef "length") (EVar "sides"))) (EVar "sides") (EApp (EVar "outOfPlace") (EVar "kept"))))))
+(DFunDef false "misplacedKeys" ((PVar "rows")) (EBlock (DoLet false false (PVar "byCall") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "Map.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EVar "s") "sdCall")) (EListLit (EVar "s"))) (EVar "acc")))) (EVar "Map.empty")) (EApp (EApp (EDictApp "flatMap") (EVar "argumentSides")) (EVar "rows")))) (DoLet false true (PVar "keysOf") (ELam ((PRec "SideKeys" ((rf "side" None) (rf "wanted" None) (rf "given" None)) false)) (ETuple (EFieldAccess (EVar "side") "sdError") (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "side") "sdCall"))) (ELit (LString " places "))) (EApp (EVar "$core.display") (EVar "t"))) (ELit (LString ""))))) (EBinOp "::" (EVar "wanted") (EApp (EMethodRef "toList") (EVar "given"))))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "i") (PVar "keys"))) (EApp (EApp (EApp (EApp (EVar "Map.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "i")) (EVar "keys")) (EVar "acc")))) (EVar "Map.empty")) (EApp (EApp (EDictApp "flatMap") (EBinOp "<<" (EBinOp "<<" (EApp (EMethodRef "map") (EVar "keysOf")) (EVar "outOfPlace")) (EVar "sideKeys"))) (EApp (EVar "Map.values") (EVar "byCall")))))))
+(DData Private "SideKeys" () ((variant "SideKeys" (ConNamed (field "side" (TyCon "Side")) (field "wanted" (TyCon "String")) (field "given" (TyApp (TyCon "Option") (TyCon "String")))))) ())
+(DTypeSig false "sideKeys" (TyFun (TyApp (TyCon "List") (TyCon "Side")) (TyApp (TyCon "List") (TyCon "SideKeys"))))
+(DFunDef false "sideKeys" ((PVar "sides")) (EBlock (DoLet false true (PVar "alike") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "Some") (EApp (EVar "shapeKey") (EFieldAccess (EVar "s") "sdWanted"))) (EApp (EApp (EMethodRef "map") (EVar "shapeKey")) (EFieldAccess (EVar "s") "sdGiven"))))) (DoLet false false (PVar "keyOf") (EIf (EApp (EApp (EDictApp "any") (EVar "alike")) (EVar "sides")) (EVar "wholeKey") (EVar "shapeKey"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EApp (EApp (EVar "SideKeys") (EVar "s")) (EApp (EVar "keyOf") (EFieldAccess (EVar "s") "sdWanted"))) (EApp (EApp (EMethodRef "map") (EVar "keyOf")) (EFieldAccess (EVar "s") "sdGiven"))))) (EVar "sides")))))
+(DTypeSig false "outOfPlace" (TyFun (TyApp (TyCon "List") (TyCon "SideKeys")) (TyApp (TyCon "List") (TyCon "SideKeys"))))
+(DFunDef false "outOfPlace" ((PVar "sides")) (EBlock (DoLet false false (PVar "wanted") (EApp (EVar "Set.fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "wanted"))) (EVar "sides")))) (DoLet false false (PVar "given") (EApp (EVar "Set.fromList") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "given"))) (EVar "sides")))) (DoLet false false (PVar "isShort") (EApp (EApp (EDictApp "any") (ELam ((PVar "s")) (EApp (EVar "isNone") (EFieldAccess (EVar "s") "given")))) (EVar "sides"))) (DoLet false true (PVar "fits") (ELam ((PVar "s")) (EMatch (EFieldAccess (EAnnot (EVar "s") (TyCon "SideKeys")) "given") (arm (PCon "None") () (EApp (EApp (EVar "Set.has") (EFieldAccess (EVar "s") "wanted")) (EVar "given"))) (arm (PCon "Some" (PVar "t")) () (EBinOp "&&" (EApp (EApp (EVar "Set.has") (EVar "t")) (EVar "wanted")) (EBinOp "||" (EVar "isShort") (EApp (EApp (EVar "Set.has") (EFieldAccess (EVar "s") "wanted")) (EVar "given")))))))) (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (EVar "fits")) (EVar "sides"))) (DoExpr (EIf (EBinOp "==" (EApp (EMethodRef "length") (EVar "kept")) (EApp (EMethodRef "length") (EVar "sides"))) (EVar "sides") (EApp (EVar "outOfPlace") (EVar "kept"))))))
 (DTypeSig false "withinKeys" (TyFun (TyCon "Placed") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "withinKeys" ((PCon "Placed" PWild (PVar "causes") (PVar "types"))) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "cause")) (EMatch (EVar "cause") (arm (PCon "Within" (PVar "b")) () (EApp (EVar "Some") (EApp (EApp (EVar "withinKey") (EVar "types")) (EVar "b")))) (arm PWild () (EVar "None"))))) (EVar "causes")))
 (DTypeSig false "appliedKeys" (TyFun (TyCon "Placed") (TyApp (TyCon "List") (TyCon "String"))))

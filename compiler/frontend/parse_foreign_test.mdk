@@ -181,7 +181,10 @@ test "only constraints stand before the `=>` of a type" = expectAll [
         "f : Eq a => a\n",
         "f : (Eq a, Conv a (List b)) => a\n",
         "f : M.Eq a => a\n",
-        "f : Eq a =>\n  a\n",
+        """
+        f : Eq a =>
+          a
+        """,
       ]),
 ]
 
@@ -203,7 +206,10 @@ test "a word another language reserves is still a name" =
         "f when = when\n",
         "f for = [for]\n",
         "f x = { x | a = 1 }\n",
-        "enum : List Int\nenum = [1]\n",
+        """
+        enum : List Int
+        enum = [1]
+        """,
       ])
 
 test "a declaration after a block stands at the column of the first one" = expectAll
@@ -217,7 +223,11 @@ test "a declaration after a block stands at the column of the first one" = expec
       ),
     ],
     expectEqual "parsed" (verdict " x =\n   1\n y = 2\n"),
-    expectEqual "parsed" (verdict "x =\n  1\ny = 2\n"),
+    expectEqual "parsed" (verdict """
+      x =
+        1
+      y = 2
+      """),
   ]
 
 test "a bar where this layout takes none is told so" = saysAt [
@@ -245,5 +255,10 @@ test "a `where` of a method is judged as any other, and the header's own is not"
     ],
     expectEqual
       "parsed"
-      (verdict "impl C Int where\n  c x = go x\n    where\n      go y = y\n"),
+      (verdict """
+        impl C Int where
+          c x = go x
+            where
+              go y = y
+        """),
   ]

@@ -4,8 +4,10 @@
 import ir.constructor_facts.{ConstructorFacts}
 import support.symbol_encoding.{encodePair}
 import backend.wasm_repr.{LocalSlot(..), WasmRepr(..)}
-import backend.wasm_demand.{Env, WasmTypeContext, isValBind, wasmTypeContext}
-import backend.wasm_demand as WD
+import backend.wasm_core_shapes.{isValBind}
+import backend.wasm_scope.{Env}
+import backend.wasm_static_types.{WasmTypeContext, wasmTypeContext}
+import backend.wasm_static_types as StaticTypes
 import backend.trmc_analysis.{SelfRef(..), TrmcVerdicts}
 import ir.core_walk.{bindName}
 import frontend.ast.{Addr(..), Loc(..), Pat(..), noDeclLoc}
@@ -54,7 +56,7 @@ public export data WasmProgramIndex = WasmProgramIndex {
   fnNames : OrdMap Unit,
   valNames : OrdMap Unit,
   -- the defined arity of every top-level binding, constructor and impl entry
-  -- (`core_ir_lower.programArities`)
+  -- (`call_modes.programArities`)
   arities : ArityEnv,
   implBuckets : OrdMap (List CImplEntry),
   -- the super count of each interface word (`DeclFacts.factSupers`); a word
@@ -272,7 +274,7 @@ siteEntriesW prog method tag =
 
 -- The defined arity of a callee reached outside an application (a value-position
 -- occurrence, a dispatch-group member), read from the program as
--- `core_ir_lower.stampCallModes` reads it for an application.
+-- `call_modes.stampCallModes` reads it for an application.
 export
 definedArityW : Prog -> CExpr -> Option Int
 definedArityW prog hd = definedArityOf (progIndex prog).arities omEmpty hd
@@ -327,7 +329,7 @@ methodValueArityW prog (node@(CMethod _ (MethodEvidence _ siteArity _ _ _))) =
     None => siteArity
 methodValueArityW _ _ = 0
 
--- [hd] applied to [args], stamped with the mode `core_ir_lower.stampCallModes` would
+-- [hd] applied to [args], stamped with the mode `call_modes.stampCallModes` would
 -- give it: the application an eta-value closure's body makes.  It is that body's
 -- tail call, so it is flagged as one unless it is a partial application.
 export
@@ -363,15 +365,15 @@ findByKeyArityW tag siteArity xs0 = go xs0
 
 export
 varStamp : Prog -> Env -> String -> RuntimeType
-varStamp prog = WD.varStamp (progIndex prog).typeContext
+varStamp prog = StaticTypes.varStamp (progIndex prog).typeContext
 
 export
 returnStamp : Prog -> Env -> String -> RuntimeType
-returnStamp prog = WD.returnStamp (progIndex prog).typeContext
+returnStamp prog = StaticTypes.returnStamp (progIndex prog).typeContext
 
 export
 cexprStamp : Prog -> Env -> CExpr -> RuntimeType
-cexprStamp prog = WD.cexprStamp (progIndex prog).typeContext
+cexprStamp prog = StaticTypes.cexprStamp (progIndex prog).typeContext
 
 -- is [e] statically a Float?
 export

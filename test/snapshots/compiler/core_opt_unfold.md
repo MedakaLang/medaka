@@ -1,5 +1,5 @@
 # META
-source_lines=537
+source_lines=536
 stages=DESUGAR,MARK
 # SOURCE
 import list.{elemIndex, get}
@@ -424,7 +424,6 @@ directArm params (CApp head args (CallSite _ _ loc)) = match plainHead head
   _ => None
 directArm _ _ = None
 
-export
 varNames : List Pat -> Option (List String)
 varNames [] = Some []
 varNames ((PVar x _ _) :: rest) = map (x :: _) (varNames rest)
@@ -655,7 +654,7 @@ keepHead _ key head u acc =
 (DTypeSig false "directArm" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Unfolding")))))
 (DFunDef false "directArm" ((PVar "params") (PCon "CApp" (PVar "head") (PVar "args") (PCon "CallSite" PWild PWild (PVar "loc")))) (EMatch (EApp (EVar "plainHead") (EVar "head")) (arm (PCon "Some" (PVar "h")) ((GBool (EApp (EVar "not") (EApp (EApp (EVar "elem") (EApp (EVar "headName") (EVar "h"))) (EVar "params"))))) (EMatch (EApp (EApp (EVar "afterParameters") (EVar "params")) (EVar "args")) (arm (PCon "Some" (PList)) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "Forward") (EApp (EVar "length") (EVar "params"))) (EVar "h")) (EVar "loc")))) (arm (PCon "Some" (PList (PCon "CLit" (PVar "lit")))) ((GBool (EApp (EVar "scalarLit") (EVar "lit")))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "ForwardWithLiteral") (EVar "lit")) (EApp (EVar "length") (EVar "params"))) (EVar "h")) (EVar "loc")))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))))
 (DFunDef false "directArm" (PWild PWild) (EVar "None"))
-(DTypeSig true "varNames" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig false "varNames" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "varNames" ((PList)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "varNames" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest"))) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "x") (EVar "$sec$s")))) (EApp (EVar "varNames") (EVar "rest"))))
 (DFunDef false "varNames" (PWild) (EVar "None"))
@@ -809,7 +808,7 @@ keepHead _ key head u acc =
 (DTypeSig false "directArm" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Unfolding")))))
 (DFunDef false "directArm" ((PVar "params") (PCon "CApp" (PVar "head") (PVar "args") (PCon "CallSite" PWild PWild (PVar "loc")))) (EMatch (EApp (EVar "plainHead") (EVar "head")) (arm (PCon "Some" (PVar "h")) ((GBool (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EApp (EVar "headName") (EVar "h"))) (EVar "params"))))) (EMatch (EApp (EApp (EVar "afterParameters") (EVar "params")) (EVar "args")) (arm (PCon "Some" (PList)) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "Forward") (EApp (EMethodRef "length") (EVar "params"))) (EVar "h")) (EVar "loc")))) (arm (PCon "Some" (PList (PCon "CLit" (PVar "lit")))) ((GBool (EApp (EVar "scalarLit") (EVar "lit")))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "ForwardWithLiteral") (EVar "lit")) (EApp (EMethodRef "length") (EVar "params"))) (EVar "h")) (EVar "loc")))) (arm PWild () (EVar "None")))) (arm PWild () (EVar "None"))))
 (DFunDef false "directArm" (PWild PWild) (EVar "None"))
-(DTypeSig true "varNames" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig false "varNames" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "varNames" ((PList)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "varNames" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "x") (EVar "$sec$s")))) (EApp (EVar "varNames") (EVar "rest"))))
 (DFunDef false "varNames" (PWild) (EVar "None"))

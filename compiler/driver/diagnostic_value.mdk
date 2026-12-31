@@ -49,6 +49,18 @@ public export data Places =
   | SameAs Loc
   deriving (Eq)
 
+-- The diagnostics of one file: the path they are reported by, and the text they are
+-- rendered against.
+public export data FileDiags = FileDiags {
+  path : String,
+  source : String,
+  diags : List Diag,
+}
+
+export
+hasDiags : FileDiags -> Bool
+hasDiags file = not (isEmpty file.diags)
+
 -- [d] as one diagnostic for each place of its mistake, the reported one first.
 export
 eachPlace : Diag -> List Diag

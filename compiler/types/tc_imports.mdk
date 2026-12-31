@@ -9,6 +9,24 @@
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
+import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
+import types.tc_term_env.{addCtor}
+import types.tc_types.{DynCtx(..), GraphCtx(..), ModuleCtx(..), TcEnv(..)}
+import types.tc_infer_records.{recordFieldNames}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), DeclEnvs(..), OverlayHit(..), RecordInfo
+}
+import types.tc_mark.{preludeDictNamesIn}
+import types.tc_scope.{declCtorNamed, resolveMemberRows, schemeOblEntriesFor}
+import types.tc_env.{
+  declEnvRowVisible, declEnvSiblingSees, declEnvVisibleTo, declTopFnNames,
+  importedBindings, namesToSet, publicDataDecl
+}
+import types.tc_slot_tables.{QualTable}
+import types.tc_decls.{
+  addFieldOwners, importerDefiners, isAliasDecl, recordDeclKinds, registerData,
+  rejectCyclicAliases
+}
 import frontend.ast.{
   ConPayload(..), Decl(..), Ident, Ns(..), TyConOrigin(..), UseMember(..),
   UsePath(..), Variant(..), mkIdent
@@ -18,22 +36,6 @@ import support.ordmap.{omEmpty, omHasKey, omLookup, OrdMap}
 import support.util.{filterList, orElseOpt, preludeModuleId}
 import types.registry.{SpellingPop, spInsert, spLookupIdent}
 import types.repr.{Scheme, VecObl}
-import types.tc_decls.{
-  addFieldOwners, importerDefiners, isAliasDecl, recordDeclKinds, registerData,
-  rejectCyclicAliases
-}
-import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
-import types.tc_env.{
-  addCtor, declEnvRowVisible, declEnvSiblingSees, declEnvVisibleTo,
-  declTopFnNames, importedBindings, namesToSet, publicDataDecl
-}
-import types.tc_infer_records.{recordFieldNames}
-import types.tc_mark.{preludeDictNamesIn}
-import types.tc_scope.{declCtorNamed, resolveMemberRows, schemeOblEntriesFor}
-import types.tc_types.{
-  DeclEnvModule(..), DeclEnvs(..), DynCtx(..), GraphCtx(..), ModuleCtx(..),
-  OverlayHit(..), QualTable, RecordInfo, TcEnv(..)
-}
 
 -- ── import-scoped constructor overlay ─────────────────────────────────────────
 -- The `data`/`newtype` decls (from the surrounding universe pool) whose
@@ -204,7 +206,6 @@ findOverlayDecl mid n ctors cur idx =
       (optionOr [] (omLookup n idx)))
 
 -- The declaration a member names, among the candidates for it.
-export
 overlayChoice : Bool -> OverlayCandidates -> Option Decl
 overlayChoice ctors found =
   if ctors then
@@ -218,7 +219,6 @@ public export data OverlayCandidates = OverlayCandidates {
   ocBareType : Option Decl,
 }
 
-export
 noOverlayCandidates : OverlayCandidates
 noOverlayCandidates = OverlayCandidates {
   ocOwnedType = None,
@@ -604,12 +604,6 @@ export
 definerRowsOf : List (String, (String, String)) -> List (String, String)
 definerRowsOf rows = map (e => (fst e, fst (snd e))) rows
 
--- ── import aliasing: re-key the dict-arity / dict-iface tables ───────────────────
--- Both tables (funConstraintsRef, funConstraintIfacesRef) are keyed by the name a CALL
--- SITE writes.  An alias makes that name differ from the definition's, so without this
--- an aliased constrained callee gets zero dict routes and under-applies.  Generic over
--- the payload so the arity table (List Int) and the iface table (List String) share it.
---
 -- [qual] is the (definerMid, name)-keyed table, which is what makes this exact: an
 -- entry is copied only when its DEFINER is the very module the alias names.
 -- #1114 (#845): THIS module's imported bindings' SCHEME CONTEXTS, keyed by the local

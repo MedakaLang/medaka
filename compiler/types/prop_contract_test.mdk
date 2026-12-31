@@ -1,10 +1,11 @@
+import types.tc_drive.{StepKeys(..)}
 import support.diag_codes.{codeText}
-import types.tc_types.{StepKeys(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
-  defaultDriveInputs, checkOneDiags, checkModulesDiagsChain, tcCode
+  ModDiags(..), defaultDriveInputs, checkOneDiags, checkModulesDiagsChain,
+  tcCode
 }
 import test.{expectAll, expectEqual}
 
@@ -53,7 +54,9 @@ identity b = b
         ),
         ("prop_contract", desugar (parseLocated source)),
       ])
-  flatMap ((_, (_, errors, _)) => map (d => codeText (tcCode d)) errors) results
+  flatMap
+    ((ModDiags { errors, ... }) => map (d => codeText (tcCode d)) errors)
+    results
 
 test "property result types are constrained in flat checking" =
   expectEqual

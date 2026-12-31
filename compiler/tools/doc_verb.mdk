@@ -14,7 +14,8 @@ import list.{sortOn}
 import driver.profile_select.{carryVerbProfile}
 import args.{Args(..), flagValue}
 import frontend.parser.{parseResult}
-import driver.loader.{readKeptTarget, targetSearchRoots}
+import driver.source_read.{readKeptTarget}
+import driver.search_roots.{targetSearchRoots}
 import driver.front_gate.{entryParseErrorText}
 import tools.doc.{
   runDoc, docArgSpec, ModuleDoc, computeModuleDoc, docParseError, mdName,

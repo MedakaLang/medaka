@@ -1,0 +1,138 @@
+-- compiler/tools/mcp_format.mdk — the formatting a check is asked for: files formatted in place, or
+-- judged, and what became of each.
+
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import frontend.parser.{parseErrorLine, parseErrorCol, parseErrorMessage}
+import json.{Json(..), jObject, jArray}
+import string.{stripPrefix}
+import support.path.{hostTextAt}
+import support.pinned_paths.{pinnedRefusal}
+import support.replace_file.{rewriteSource}
+import support.source_index.{
+  indexSource, offsetToUtf16Position, clampSourcePositionToOffset
+}
+import support.util.{joinWith}
+import tools.fmt.{formatSourceChecked, formattedParseFault}
+import tools.mcp_reply.{ReplyBody(..), ToolReply(..)}
+import tools.mcp_summary.{counted}
+import tools.text_edits.{lineEdits}
+
+-- The formatted text, or why there is none: the source does not parse.
+fmtOutcome : String -> Result String String
+fmtOutcome src = match tokenizeWithOffsetPairs src
+  (toks, pairs) => match formatSourceChecked src toks pairs
+    Err e =>
+      let index = indexSource src
+      let offset =
+        clampSourcePositionToOffset index (parseErrorLine e) (parseErrorCol e)
+      let loc = match offsetToUtf16Position index offset
+        Some (line, col) => "line \{intToString line}, col \{intToString col}"
+        None => "unknown position"
+      Err "does not parse (\{loc}): \{parseErrorMessage e}"
+    Ok formatted => Ok formatted
+
+-- What became of one file.  [Reformatted] counts the runs of lines that changed,
+-- and is a file that was written, or under `check` one that would be.
+data Formatting =
+  | Reformatted Int
+  | Formatted
+  | Unparsed String
+  | Unformattable String
+
+-- Formats the file at [path] where it is, as `medaka fmt --write` does: a
+-- byte-pinned file and formatted text that does not parse are left as they are.
+formatFile : Bool -> String -> <IO> Formatting
+formatFile check path = match readFile path
+  Err e => Unformattable "cannot be read: \{hostTextAt path e}"
+  Ok src => match fmtOutcome src
+    Err why => Unparsed why
+    Ok formatted if formatted == src => Formatted
+    Ok formatted =>
+      let runs = length (lineEdits src formatted)
+      if check then
+        Reformatted runs
+      else match (pinnedRefusal path, formattedParseFault formatted)
+        (Some refusal, _) =>
+          Unformattable (optionOr refusal (stripPrefix "\{path} " refusal))
+        (None, Some fault) =>
+          Unformattable
+            "was not rewritten: the formatted text does not parse (\{fault}). This is a fault in the formatter, and the file is unchanged"
+        (None, None) => match rewriteSource path src formatted
+          Err e => Unformattable "cannot be written: \{hostTextAt path e}"
+          Ok _ => Reformatted runs
+
+formattingJson : (String, Formatting) -> Json
+formattingJson (path, outcome) =
+  jObject
+    (("file", JString path)
+      :: (match outcome
+        Reformatted runs => [("changed", JBool True), ("runs", JInt runs)]
+        Formatted => [("changed", JBool False)]
+        Unparsed why => [("failed", JString why)]
+        Unformattable why => [("failed", JString why)]))
+
+-- One line for each file that was not formatted already.
+formattingLine : Bool -> (String, Formatting) -> List String
+formattingLine check (path, outcome) = match outcome
+  Reformatted runs =>
+    let said =
+      if check then
+        "not formatted, \{counted runs "place"} would change"
+      else
+        "formatted, \{counted runs "place"} changed"
+    ["\{path}: \{said}"]
+  Formatted => []
+  Unparsed _ =>
+    if check then [] else ["\{path}: not formatted, it does not parse"]
+  Unformattable why => ["\{path}: FAILED, it \{why}"]
+
+-- Formats [paths] where they are, or under [check] says which are not formatted.
+-- A file that could not be formatted makes the result an error, and the others
+-- are formatted all the same.  A file that does not parse is not such a file: the
+-- check that follows reports it, with the place.
+export
+fmtFiles : Bool -> List String -> <IO> ToolReply
+fmtFiles check paths =
+  let outcomes = map (path => (path, formatFile check path)) paths
+  let isClean (_, outcome) = match outcome
+    Formatted => True
+    _ => False
+  let hasFailed (_, outcome) = match outcome
+    Unformattable _ => True
+    _ => False
+  let isUnparsed (_, outcome) = match outcome
+    Unparsed _ => True
+    _ => False
+  let unparsed = count isUnparsed outcomes
+  let total = length outcomes - unparsed
+  let clean = count isClean outcomes
+  let failures = count hasFailed outcomes
+  let changed = total - clean - failures
+  let headline =
+    if check then
+      if changed + failures == 0 then
+        "Formatted already: \{counted total "file"}. Nothing was written."
+      else
+        "\{counted changed "file"} of \{intToString total} not formatted. Nothing was written; call again with `fix` to format."
+    else if changed + failures == 0 then
+      "Formatted already: \{counted total "file"}. Nothing needed writing."
+    else
+      "Formatted and wrote \{counted changed "file"} of \{intToString total}; \{intToString clean} formatted already."
+  let failed =
+    if failures == 0 then [] else ["\{counted failures "file"} FAILED."]
+  ToolReply {
+    body =
+      Worded
+        (joinWith
+          "\n"
+          ((if total == 0 then [] else [headline])
+            ++ failed
+            ++ flatMap (formattingLine check) outcomes))
+        (jObject [
+          ("clean", JBool (changed + failures + unparsed == 0)),
+          ("written", JBool (not check && changed > 0)),
+          ("files", jArray (map formattingJson outcomes)),
+        ]),
+    isError = failures > 0,
+    notices = [],
+  }

@@ -1,5 +1,5 @@
 # META
-source_lines=147
+source_lines=146
 stages=DESUGAR,MARK
 # SOURCE
 -- Deterministic per-stage CALL counter: how many times each pipeline stage ran in
@@ -92,7 +92,6 @@ stagePrefix = "[stage]\t"
 
 -- True for a line `stageDump` printed, a stage's or the trace's; the build driver
 -- separates a child's from its other stderr with it.
-export
 isStageLine : String -> Bool
 isStageLine l = startsWith stagePrefix l || isTypeTraceLine l
 
@@ -175,7 +174,7 @@ isTypeTraceLine l = startsWith tracePrefix l
 (DFunDef false "failWith" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "stagePrefix" (TyCon "String"))
 (DFunDef false "stagePrefix" () (ELit (LString "[stage]\t")))
-(DTypeSig true "isStageLine" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isStageLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isStageLine" ((PVar "l")) (EBinOp "||" (EApp (EApp (EVar "startsWith") (EVar "stagePrefix")) (EVar "l")) (EApp (EVar "isTypeTraceLine") (EVar "l"))))
 (DTypeSig true "forwardStageLines" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "forwardStageLines" ((PVar "err")) (EBlock (DoLet false false (PTuple (PVar "stage") (PVar "rest")) (EApp (EApp (EVar "partition") (EVar "isStageLine")) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "err")))) (DoLet false false PWild (EMatch (EVar "stage") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EVar "stage")))))) (DoExpr (EApp (EVar "joinNl") (EVar "rest")))))
@@ -221,7 +220,7 @@ isTypeTraceLine l = startsWith tracePrefix l
 (DFunDef false "failWith" ((PVar "msg")) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))))
 (DTypeSig false "stagePrefix" (TyCon "String"))
 (DFunDef false "stagePrefix" () (ELit (LString "[stage]\t")))
-(DTypeSig true "isStageLine" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isStageLine" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isStageLine" ((PVar "l")) (EBinOp "||" (EApp (EApp (EVar "startsWith") (EVar "stagePrefix")) (EVar "l")) (EApp (EVar "isTypeTraceLine") (EVar "l"))))
 (DTypeSig true "forwardStageLines" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "forwardStageLines" ((PVar "err")) (EBlock (DoLet false false (PTuple (PVar "stage") (PVar "rest")) (EApp (EApp (EVar "partition") (EVar "isStageLine")) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "err")))) (DoLet false false PWild (EMatch (EVar "stage") (arm (PList) () (ELit LUnit)) (arm PWild () (EApp (EVar "ePutStrLn") (EApp (EVar "joinNl") (EVar "stage")))))) (DoExpr (EApp (EVar "joinNl") (EVar "rest")))))

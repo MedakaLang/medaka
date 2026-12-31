@@ -38,13 +38,16 @@ import string.{
   words,
   indexOf,
 }
-import char.{isAlphaNumAscii, isLowerAscii, isSpace}
+import char.{isLowerAscii, isSpace}
 import int
 import test.{
   Expectation(..), expectAll, expectAtLeast, expectEqual, expectationMessage,
   fail, pass, expectEach, expectEqualText, expectLessThan, expectTextContainsAll
 }
 import test_process.{underRoot}
+import arch_exports_test_support.{
+  SourceFile(..), identChar, identTokens, unusedExports, wordChar
+}
 import arch_pins_test_support.{
   fileRows, pin, risenRows, trailerLines, withTrailerHint
 }
@@ -98,9 +101,7 @@ loadOne root path =
 
 modId : String -> String -> String
 modId root path =
-  let rel = match stripPrefix "\{root}/" path
-    Some r => r
-    None => path
+  let rel = optionOr path (stripPrefix "\{root}/" path)
   replaceFirst "/" "." (replaceFirst ".mdk" "" rel)
 
 -- A column-0 line that is neither blank, indented, nor a `--` comment.
@@ -118,9 +119,9 @@ importOf l =
     None
   else
     let body = dropExport l
-    match stripPrefix "import" body
-      None => None
-      Some rest => match toList (toChars rest)
+    do
+      rest <- stripPrefix "import" body
+      match toList (toChars rest)
         c :: _ if isSpace c => Some (dottedPath (trimLeft rest))
         _ => None
 
@@ -235,7 +236,7 @@ countRows prefix countFn mods =
 astRefFields : List (String, List String) -> Int
 astRefFields mods = match filter (p => fst p == "frontend.ast") mods
   [] => -1
-  (_, ls) :: _ => length (filter hasRefLine ls)
+  (_, ls) :: _ => count hasRefLine ls
 
 hasRefLine : String -> Bool
 hasRefLine l =
@@ -533,7 +534,7 @@ isCodeLine l = trimLeft l /= "" && not (isCommentLine l)
 oversizeRows : List (String, List String) -> List String
 oversizeRows mods =
   filterMap
-    ((m, ls) => if length (filter isCodeLine ls) > 3000 then Some m else None)
+    ((m, ls) => if count isCodeLine ls > 3000 then Some m else None)
     mods
 
 test "arch_boundaries: modules over 3,000 code lines match oversize.golden" =
@@ -620,6 +621,24 @@ test "arch_boundaries: types.tc_state closure matches its golden" =
 test "arch_boundaries: types.tc_env closure matches its golden" =
   closurePin "types.tc_env"
 
+test "arch_boundaries: types.tc_param_kinds closure matches its golden" =
+  closurePin "types.tc_param_kinds"
+
+test "arch_boundaries: types.tc_class_env closure matches its golden" =
+  closurePin "types.tc_class_env"
+
+test "arch_boundaries: types.tc_impl_env closure matches its golden" =
+  closurePin "types.tc_impl_env"
+
+test "arch_boundaries: types.tc_malformed_heads closure matches its golden" =
+  closurePin "types.tc_malformed_heads"
+
+test "arch_boundaries: types.tc_method_env closure matches its golden" =
+  closurePin "types.tc_method_env"
+
+test "arch_boundaries: types.tc_term_env closure matches its golden" =
+  closurePin "types.tc_term_env"
+
 test "arch_boundaries: types.tc_diag closure matches its golden" =
   closurePin "types.tc_diag"
 
@@ -627,7 +646,7 @@ test "arch_boundaries: types.tc_diag_text closure matches its golden" =
   closurePin "types.tc_diag_text"
 
 -- Every module of the typecheck family that sits above `tc_diag_text`: all of them
--- except the modules the leaf may import (`tc_types`, `tc_mono`) and the leaf itself.
+-- except the modules the leaf may import (the data modules, `tc_mono`) and the leaf itself.
 -- Derived from `typecheckFamily`, so a row added there is covered when it lands. A
 -- golden can be re-blessed; this set cannot.
 aboveDiagText : List String
@@ -635,7 +654,7 @@ aboveDiagText =
   filter
     (m =>
       m /= "types.tc_mono"
-        && m /= "types.tc_types"
+        && not (elem m dataModules)
         && m /= "types.tc_diag_text")
     typecheckFamily
 
@@ -702,21 +721,20 @@ topSigs (l :: rest) = match sigHead l
       :: topSigs (dropWhile startsWithSpace rest)
 
 sigHead : String -> Option (String, String)
-sigHead l = match indexOf " : " l
-  None => None
-  Some i =>
-    let name = fromChars (take i (toList (toChars l)))
-    if name /= "" && all identChar (toList (toChars name)) then
-      Some (name, fromChars (drop (i + 3) (toList (toChars l))))
-    else
-      None
+sigHead l = do
+  i <- indexOf " : " l
+  let name = fromChars (take i (toList (toChars l)))
+  if name /= "" && all identChar (toList (toChars name)) then
+    Some (name, fromChars (drop (i + 3) (toList (toChars l))))
+  else
+    None
 
 -- The segments of a signature split at each `->` outside parentheses.
 splitAtArrows : String -> List String
 splitAtArrows s = arrowGo 0 [] (toList (toChars s))
 
 arrowGo : Int -> List Char -> List Char -> List String
-arrowGo depth cur [] = [fromChars (reverse cur)]
+arrowGo _depth cur [] = [fromChars (reverse cur)]
 arrowGo depth cur ('-' :: '>' :: rest) =
   if depth == 0 then
     fromChars (reverse cur) :: arrowGo depth [] rest
@@ -859,6 +877,36 @@ test "arch_boundaries: types.tc_pat closure matches its golden" =
 
 test "arch_boundaries: types.tc_infer_records closure matches its golden" =
   closurePin "types.tc_infer_records"
+
+test "arch_boundaries: types.tc_expr_shape closure matches its golden" =
+  closurePin "types.tc_expr_shape"
+
+test "arch_boundaries: types.tc_match_checks closure matches its golden" =
+  closurePin "types.tc_match_checks"
+
+test "arch_boundaries: types.tc_literal_ranges closure matches its golden" =
+  closurePin "types.tc_literal_ranges"
+
+test "arch_boundaries: types.tc_discard closure matches its golden" =
+  closurePin "types.tc_discard"
+
+test "arch_boundaries: types.tc_value_slots closure matches its golden" =
+  closurePin "types.tc_value_slots"
+
+test "arch_boundaries: types.tc_application closure matches its golden" =
+  closurePin "types.tc_application"
+
+test "arch_boundaries: types.tc_operators closure matches its golden" =
+  closurePin "types.tc_operators"
+
+test "arch_boundaries: types.tc_infer_names closure matches its golden" =
+  closurePin "types.tc_infer_names"
+
+test "arch_boundaries: types.tc_signatures closure matches its golden" =
+  closurePin "types.tc_signatures"
+
+test "arch_boundaries: types.tc_local_binding closure matches its golden" =
+  closurePin "types.tc_local_binding"
 
 test "arch_boundaries: types.tc_infer closure matches its golden" =
   closurePin "types.tc_infer"
@@ -1019,6 +1067,53 @@ test "arch_boundaries: tools.lint_fix closure matches its golden" =
 test "arch_boundaries: tools.lint_scope closure matches its golden" =
   closurePin "tools.lint_scope"
 
+-- Exports that wait for their first user, each with the text that says so.
+awaitedExports : List String
+awaitedExports = [
+  "support.hooks hookUnset",  -- compiler/support/ARCHITECTURE.md, the hooks seam
+]
+
+-- A value no other file uses is private, so that `rule-dead-code` can tell when
+-- nothing uses it at all.
+test "arch_boundaries: every exported value of a compiler module is named by an importer" =
+  match walkDir (underRoot "compiler")
+    Err e => fail "\{e}"
+    Ok paths =>
+      let files = filterMap (sourceFileAt (underRoot "compiler")) paths
+      expectEqual awaitedExports (unusedExports files)
+
+sourceFileAt : String -> String -> <IO> Option SourceFile
+sourceFileAt root path
+  | endsWith ".mdk" path = match readFile path
+    Ok text =>
+      let text = lines text
+      Some SourceFile {
+        id = modId root path,
+        text = text,
+        imports = importsOf text,
+      }
+    Err _ => None
+  | otherwise = None
+
+test "arch_boundaries: the unused-export check reads imports, comments and siblings" =
+  let file = (id, imports, text) => SourceFile { id, imports, text }
+  expectEqual
+    ["a lonely", "a said", "a mine"]
+    (unusedExports [
+      file (
+        "a",
+        [],
+        [
+          "export", "used : Int", "export lonely : Int", "export",
+          "{- | A doc. -}", "said : Int", "export", "mine : Int", "export",
+          "door : Int", "own = mine"
+        ],
+      ),
+      file ("b", ["a"], ["import a.{used}", "-- said", "x = used"]),
+      file ("c", [], ["lonely = 1"]),
+      file ("a_test", ["a"], ["mine + door"]),
+    ])
+
 -- Defined names (column-0, first word not a declaration keyword): an
 -- identifier `[a-z_][A-Za-z0-9_']*` or a parenthesised operator.
 definedName : String -> Option String
@@ -1047,16 +1142,9 @@ nameAtStart l = match toList (toChars l)
   '(' :: more =>
     let op = takeWhile (x => x /= ')' && not (isSpace x)) more
     match dropWhile (x => x /= ')' && not (isSpace x)) more
-      ')' :: _ if length op > 0 => Some (fromChars op)
+      ')' :: _ if not (isEmpty op) => Some (fromChars op)
       _ => None
   _ => None
-
-identChar : Char -> Bool
-identChar c = wordChar c || c == '\''
-
--- A character of the regex class `\w`.
-wordChar : Char -> Bool
-wordChar c = isAlphaNumAscii c || c == '_'
 
 -- The names the emitter [m] defines, over the module [m] and every `[m]_*`.
 emitterNames : List (String, List String) -> String -> S.Set String
@@ -1108,9 +1196,9 @@ firstSome ((Some x) :: _) = Some x
 firstSome (None :: rest) = firstSome rest
 
 kindAfter : String -> List String -> String -> Option String
-kindAfter kw prefix l = match dropWords prefix l
-  None => None
-  Some r => match stripPrefix kw r
+kindAfter kw prefix l = do
+  r <- dropWords prefix l
+  match stripPrefix kw r
     Some rest if startsWithSpace rest => match toList (toChars (trimLeft rest))
       c :: more if c >= 'A' && c <= 'Z' =>
         Some "\{kw} \{fromChars (c :: takeWhile identChar more)}"
@@ -1229,7 +1317,7 @@ test "arch_boundaries: public Wasm compositions validate before markers and stat
       outputAfterRenderer
         "entries.playground_main"
         "runEmit"
-        "emitWatMarker warnTriples",
+        "emitWatMarker warned",
     ),
     (
       "modules stats",
@@ -1300,7 +1388,7 @@ test "arch_boundaries: llvm/wasm twins match twins.golden" =
 -- `=>`, or in a clause head left of the first `=`) and is a read, so it is
 -- dropped. A line with no marker, or one whose marker comes first, is a write.
 -- Over-inclusion is tolerated; a missed write is not. A row is `spellable`
--- when the literal has the shape of the lexer's `scanLower` identifier
+-- when the literal has the shape of the lexer's scanLower identifier
 -- (`[a-z_][A-Za-z0-9_']*`), else `unspellable`. The `text` rows count the
 -- prefixes that doctest and probe generators write into source TEXT, which is
 -- lexed again.
@@ -1431,15 +1519,6 @@ generatedNameRows mods =
 -- included; comments and strings count, since the census is of text.
 importCtors : List String
 importCtors = ["DUse", "UseMember"]
-
-identTokens : String -> List String
-identTokens s = tokGo (toList (toChars s))
-
-tokGo : List Char -> List String
-tokGo cs = match dropWhile (c => not (identChar c)) cs
-  [] => []
-  rest =>
-    fromChars (takeWhile identChar rest) :: tokGo (dropWhile identChar rest)
 
 importReaderRows : List (String, List String) -> List String
 importReaderRows mods =
@@ -1584,7 +1663,7 @@ derivedField s = match stripPrefix "derived(" s
 
 fieldList : List String -> Bool
 fieldList parts =
-  parts /= [] && filter (p => not (elem p sourceFields)) parts == []
+  not (isEmpty parts) && not (any (p => not (elem p sourceFields)) parts)
 
 badSource : List String -> Option String
 badSource cells =
@@ -1668,18 +1747,56 @@ bundleFieldNames ls recName =
   let body = takeWhile (l => not (startsWith "}" l)) after
   map (f => "\{recName}.\{f}") (filterMap fieldNameOf body)
 
--- The modules of the `types.typecheck` family: the entry module and the leaf modules
--- its rows are partitioned into.
+-- The modules that hold the typechecker's data alone, in the order of the layer table.
+-- The bundle records are declared in the last two.
+dataModules : List String
+dataModules = [
+  "types.tc_decl_envs",
+  "types.tc_slots",
+  "types.tc_slot_tables",
+  "types.tc_goals",
+  "types.tc_boundary_goals",
+  "types.tc_walks",
+  "types.tc_grant_state",
+  "types.tc_mark_sets",
+  "types.tc_trace",
+  "types.tc_bindings",
+  "types.tc_bodies",
+  "types.tc_held",
+  "types.tc_impl_match",
+  "types.tc_types",
+  "types.tc_drive",
+]
+
+-- The modules of the `types.typecheck` family that infer and solve: the entry module and
+-- the leaf modules its rows are partitioned into.
 typecheckFamily : List String
 typecheckFamily = [
   "types.typecheck",
   "types.tc_mono",
   "types.tc_state",
   "types.tc_env",
+  "types.tc_param_kinds",
+  "types.tc_class_env",
+  "types.tc_impl_env",
+  "types.tc_malformed_heads",
+  "types.tc_method_env",
+  "types.tc_term_env",
   "types.tc_diag_text",
   "types.tc_diag",
   "types.tc_scope",
+  "types.tc_vars",
+  "types.tc_recording",
+  "types.tc_whole_labels",
+  "types.tc_authority_report",
+  "types.tc_mismatch",
+  "types.tc_slot_variance",
+  "types.tc_unify_authority",
+  "types.tc_unify_rows",
   "types.tc_unify",
+  "types.tc_joins",
+  "types.tc_unify_into",
+  "types.tc_deferred",
   "types.tc_scheme",
   "types.tc_decls_variance",
   "types.tc_decls_alias",
@@ -1690,6 +1807,12 @@ typecheckFamily = [
   "types.tc_solve_givens",
   "types.tc_solve_entail",
   "types.tc_solve",
+  "types.tc_goal_preds",
+  "types.tc_residual",
+  "types.tc_ambiguity",
+  "types.tc_num_default",
+  "types.tc_undetermined",
+  "types.tc_written_context",
   "types.tc_solve_check",
   "types.tc_shadow",
   "types.tc_grants",
@@ -1700,6 +1823,16 @@ typecheckFamily = [
   "types.tc_groups",
   "types.tc_pat",
   "types.tc_infer_records",
+  "types.tc_expr_shape",
+  "types.tc_match_checks",
+  "types.tc_literal_ranges",
+  "types.tc_discard",
+  "types.tc_value_slots",
+  "types.tc_application",
+  "types.tc_operators",
+  "types.tc_infer_names",
+  "types.tc_signatures",
+  "types.tc_local_binding",
   "types.tc_infer",
   "types.tc_elab",
   "types.tc_global",
@@ -1719,11 +1852,11 @@ typecheckFamilyLines : List (String, List String) -> List String
 typecheckFamilyLines mods = flatMap (m => linesFor m mods) typecheckFamily
 
 -- The cell census: the column-0 `name = Ref` cells of the typecheck family, then
--- the `Bundle.field` names of the `tc_types` bundles.
+-- the `Bundle.field` names of the bundles the data modules declare.
 cellCensus : List (String, List String) -> List String
 cellCensus mods =
   filterMap cellName (typecheckFamilyLines mods)
-    ++ bundleNames (linesFor "types.tc_types" mods)
+    ++ bundleNames (flatMap (m => linesFor m mods) dataModules)
 
 -- Names in exactly one of the two lists, sorted.
 symmetricDifference : List String -> List String -> List String
@@ -1789,9 +1922,7 @@ partitionRows ls (record, header) =
 -- Some (field, class) for a `field = … class.field,` line.
 partitionRow : String -> Option (String, String)
 partitionRow l = match split " = " (trim l)
-  [field, rhs] => match last (words rhs)
-    Some w => classOf field w
-    None => None
+  [field, rhs] => flatMap (classOf field) (last (words rhs))
   _ => None
 
 -- Some (field, class) when [w] is `class.field` (its trailing comma dropped).
@@ -1820,7 +1951,7 @@ test "arch_boundaries: the module-field partition classifies every ModuleCtx fie
       expectAtLeast 91 (length fields),
       -- A new ModuleCells field is `run` by default in moduleCellsFrom's update: bump this
       -- count only after naming the field in the update or deciding it is a run cell.
-      expectEqual 108 (length (filter (startsWith "ModuleCells.") fields)),
+      expectEqual 108 (count (startsWith "ModuleCells.") fields),
       expectEqual
         []
         (symmetricDifference

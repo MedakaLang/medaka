@@ -1,9 +1,9 @@
 # META
-source_lines=1055
+source_lines=890
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted comment-preserving formatter — `formatParsed`, the driver over
--- compiler/tools/printer.mdk's comment-free Doc printer.
+-- the document printer of compiler/tools/printer_decl.mdk.
 --
 -- Walks the top-level declarations in source order, interleaving the lexer's
 -- captured comment side-channel (compiler/frontend/lexer.mdk `collectComments`
@@ -40,58 +40,35 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{
   DataVis(..), Variant(..), ConPayload(..), Decl(..), Loc(..), bareDecl,
-  declNameLoc
+  declNameLoc, isImport
 }
-import tools.printer.{
-  render,
-  printDecl,
-  printDataDeclCommented,
-  printNamedFieldData,
-  PComment(..),
-  setComments,
-  takeLeftoverComments,
-  commentsPlaced,
-  setTrailingCommas,
-  setImportForced,
-  setUnitStarts,
+import tools.printer_doc.{render}
+import tools.printer_decl.{
+  printDecl, printDataDeclCommented, printNamedFieldData, setImportForced
 }
+import tools.printer_comments.{
+  PComment(..), setComments, takeLeftoverComments, commentsPlaced
+}
+import tools.printer_pieces.{setTrailingCommas}
+import tools.printer_spans.{setUnitStarts}
 import frontend.lexer.{
-  Token(..),
-  Comment,
-  commentLine,
-  commentCol,
-  commentText,
-  collectComments,
-  tokenizeWithOffsetPairs,
+  Token(..), Comment, commentLine, commentCol, commentText, collectComments,
+  tokenizeWithOffsetPairs
 }
 import frontend.parser.{
-  parseSourceSyntaxPairs,
-  parseResultPairs,
-  prescanErrorPairs,
-  ParseError(..),
-  DeclPos,
-  positionsDecls,
-  positionsVariantLines,
-  declPosLine,
-  declPosEndLine,
+  parseSourceSyntaxPairs, parseResultPairs, prescanErrorPairs, ParseError(..),
+  DeclPos, positionsDecls, positionsVariantLines, declPosLine, declPosEndLine
 }
 import frontend.parse_result.{
   ParsedSource, parsedDecls, parsedPositions, parsedMetadata,
   metadataTrailingCommas, metadataUnitStarts, parseErrorMessage
 }
 import tools.fmt_faithful.{commentsKept, sameDecl, sameProgram}
-import support.char.{hiddenInSource}
+import tools.literal_spelling.{restoreVerbatimLiterals}
 import list.{head, last, span, zip, zipWith}
 import string.{trimLeft}
 import support.util.{
-  anyList,
-  listLen,
-  reverseL,
-  isEmptyL,
-  isNonEmptyL,
-  filterList,
-  splitNl,
-  joinNl,
+  anyList, listLen, reverseL, isEmptyL, isNonEmptyL, filterList, splitNl, joinNl
 }
 
 -- ── `medaka fmt`'s three output modes ─────────────
@@ -306,10 +283,6 @@ isDataDeclF : Decl -> Bool
 isDataDeclF (DData { dataOrigin = _ }) = True
 isDataDeclF (DAttrib _ inner) = isDataDeclF inner
 isDataDeclF _ = False
-
-isImportDecl : Decl -> Bool
-isImportDecl (DUse _ _ _) = True
-isImportDecl _ = False
 
 -- A single-variant record-style data decl (`data X = X { f : T, ... }`).  Its
 -- per-field trailing comments cannot be carried by the per-VARIANT vcommentsFor
@@ -637,7 +610,7 @@ stepExprDecl : FmtState ->
 stepExprDecl (FmtState pieces2 cs1 vlines1 _cursor1 _started1 placed1) srcLines commas decl line endLine =
   let interior = filterList (isInterior line endLine) cs1
   setComments (map (toPComment srcLines) interior) (endLine + 1)
-  setImportForced (isImportDecl decl && anyCommaWithin line endLine commas)
+  setImportForced (isImport decl && anyCommaWithin line endLine commas)
   let declStr0 = render (printDecl decl)
   let leftover = takeLeftoverComments ()
   let placedNow = commentsPlaced ()
@@ -813,7 +786,6 @@ formatSource src = match tokenizeWithOffsetPairs src
 -- `formatSource` over an ALREADY-tokenized stream (`tokenizeWithOffsetPairs
 -- src`), so a caller that lexed the source for its own parse does not lex it
 -- again. Panics on a parse failure, as `parseWithPositions` does.
-export
 formatSourcePairs : String -> List Token -> List (Int, Int) -> String
 formatSourcePairs src toks pairs = match parseSourceSyntaxPairs src toks pairs
   Some parsed => formatParsed src parsed
@@ -920,152 +892,19 @@ formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
   (toks, pairs) => match parseResultPairs formatted toks pairs
     Err e => Some (parseErrorMessage e)
     Ok _ => None
-
--- ── Verbatim-spelled literal preservation ─────────────
--- `formatParsed` re-renders every string literal in the canonical
--- double-quoted spelling (`printLit`, tools/printer.mdk) — the AST's `Lit`
--- type has no room to remember that a literal was written `"""..."""`.  This
--- restores the original spelling as a pure TEXT patch applied AFTER
--- formatting: a literal's span starts at its opening quote (at the `r` for a raw
--- literal), so a literal whose source starts `"""` or `r"` is spelled
--- verbatim.  Formatting never adds, removes, or
--- reorders string literals, so the Nth literal in the original source is the
--- Nth in the formatted output; the correlation is by ORDER alone.  Interpolated
--- literals are restored too (see stringLitSpans).
-
-isTripleStringAt : String -> Int -> Bool
-isTripleStringAt src pos = stringSlice pos (pos + 3) src == "\"\"\""
-
--- A raw literal's span starts at its `r`; no other literal does.
-isRawStringAt : String -> Int -> Bool
-isRawStringAt src pos =
-  let opening = stringSlice pos (pos + 2) src
-  opening == "r\"" || opening == "r#"
-
--- Each string and char literal in source order as (start, end).  A plain
--- literal is one `TString` or `TChar` token.  An interpolated literal is the
--- run from its `TInterpOpen`, whose span starts at the opening quote, to the
--- `TInterpEnd` that closes it, nested interpolations included, and is followed
--- by the literals inside its holes (outer before inner, so spans can nest).
-stringLitSpans : List Token -> List (Int, Int) -> List (Int, Int)
-stringLitSpans [] _ = []
-stringLitSpans _ [] = []
-stringLitSpans ((TString _) :: ts) ((s, e) :: ps) =
-  (s, e) :: stringLitSpans ts ps
-stringLitSpans ((TChar _) :: ts) ((s, e) :: ps) = (s, e) :: stringLitSpans ts ps
-stringLitSpans ((TInterpOpen _) :: ts) ((s, _) :: ps) =
-  match interpLitBody ts ps
-    None => []
-    Some (end, inner, ts2, ps2) => (s, end) :: inner ++ stringLitSpans ts2 ps2
-stringLitSpans (_ :: ts) (_ :: ps) = stringLitSpans ts ps
-
--- The end of the interpolated literal whose opening was just consumed, the
--- literals inside its holes, and the tokens after it.
-interpLitBody : List Token ->
-  List (Int, Int) ->
-  Option (Int, List (Int, Int), List Token, List (Int, Int))
-interpLitBody [] _ = None
-interpLitBody _ [] = None
-interpLitBody ((TInterpEnd _) :: ts) ((_, e) :: ps) = Some (e, [], ts, ps)
-interpLitBody ((TString _) :: ts) ((s, e) :: ps) =
-  map
-    ((end, inner, ts2, ps2) => (end, (s, e) :: inner, ts2, ps2))
-    (interpLitBody ts ps)
-interpLitBody ((TChar _) :: ts) ((s, e) :: ps) =
-  map
-    ((end, inner, ts2, ps2) => (end, (s, e) :: inner, ts2, ps2))
-    (interpLitBody ts ps)
-interpLitBody ((TInterpOpen _) :: ts) ((s, _) :: ps) = do
-  (nend, nested, ts2, ps2) <- interpLitBody ts ps
-  map
-    ((end, inner, ts3, ps3) => (end, (s, nend) :: nested ++ inner, ts3, ps3))
-    (interpLitBody ts2 ps2)
-interpLitBody (_ :: ts) (_ :: ps) = interpLitBody ts ps
-
--- Whether each literal is kept as written, paired with its source text (empty
--- for any other literal, which is never restored).  A triple-quoted or raw
--- literal is kept, and so is a string or char literal that spells a character
--- as `\u{...}` and holds no character the printer escapes: the printer writes
--- a literal from its value, and a no-break space or a combining accent written
--- raw reads as a different string, or, alone between quotes, as nothing.
-verbatimLitInfo : String -> List (Int, Int) -> List (Bool, String)
-verbatimLitInfo _ [] = []
-verbatimLitInfo src ((s, e) :: ls) =
-  -- Bound: one slice per literal, at ascending offsets of the same source string.
-  -- lint-disable-next-line rule-reslice-in-loop
-  let text = stringSlice s e src
-  let keep =
-    isTripleStringAt src s
-      || isRawStringAt src s
-      || isSome (stringIndexOf "\\u{" text) && not (holdsHidden text)
-  (keep, if keep then text else "") :: verbatimLitInfo src ls
-
--- A character the printer always escapes, written raw: such a literal is
--- left to the printer, which escapes it.
-holdsHidden : String -> Bool
-holdsHidden text = any (c => hiddenInSource (charCode c)) (stringToChars text)
-
--- Zip the original literal order against the formatted output's literal
--- spans, keeping only the ones that need restoring.  A token-count mismatch
--- is only safe at the TAIL (the final clause drops whatever is left).
-tripleStringSubs : List (Bool, String) ->
-  List (Int, Int) ->
-  List (Int, Int, String)
-tripleStringSubs ((True, raw) :: is) ((s, e) :: ss) =
-  (s, e, raw) :: tripleStringSubs is ss
-tripleStringSubs ((False, _) :: is) (_ :: ss) = tripleStringSubs is ss
-tripleStringSubs _ _ = []
-
--- Apply substitutions to `out` in one pass.  `subs` is in ASCENDING offset
--- order.  A span inside an already-restored outer literal is skipped, so each
--- chunk is the untouched text between two spans.
-applyTripleSubs : List (Int, Int, String) -> String -> String
-applyTripleSubs subs out = stringConcat (applyTripleGo subs out 0 [])
-
--- Chunks are collected reversed and flipped once at the end.
-applyTripleGo : List (Int, Int, String) ->
-  String ->
-  Int ->
-  List String ->
-  List String
-applyTripleGo [] out cursor acc =
-  reverseL (stringSlice cursor (stringLength out) out :: acc)
-applyTripleGo ((s, e, raw) :: rest) out cursor acc =
-  if s < cursor then
-    applyTripleGo rest out cursor acc
-  else
-    -- Bound: one chunk per literal span, at ascending offsets of one output string.
-    -- lint-disable-next-line rule-reslice-in-loop
-    applyTripleGo rest out e (raw :: stringSlice cursor s out :: acc)
-
-mayHaveRestorable : String -> Bool
-mayHaveRestorable src =
-  isSome (stringIndexOf "\"\"\"" src)
-    || isSome (stringIndexOf "r\"" src)
-    || isSome (stringIndexOf "r#" src)
-    || isSome (stringIndexOf "\\u{" src)
-
--- A source with no `"""`, `r"`, `r#` or `\u{` substring has no literal to keep
--- as written, so there is nothing to restore and both tokenizations are
--- skipped.
-restoreVerbatimLiterals : String -> String -> String
-restoreVerbatimLiterals src formatted = match mayHaveRestorable src
-  False => formatted
-  True => match tokenizeWithOffsetPairs src
-    (origToks, origSpans) => match tokenizeWithOffsetPairs formatted
-      (fmtToks, fmtSpans) =>
-        let origInfo = verbatimLitInfo src (stringLitSpans origToks origSpans)
-        let fmtStrSpans = stringLitSpans fmtToks fmtSpans
-        applyTripleSubs (tripleStringSubs origInfo fmtStrSpans) formatted
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Loc" true) (mem "bareDecl" false) (mem "declNameLoc" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "render" false) (mem "printDecl" false) (mem "printDataDeclCommented" false) (mem "printNamedFieldData" false) (mem "PComment" true) (mem "setComments" false) (mem "takeLeftoverComments" false) (mem "commentsPlaced" false) (mem "setTrailingCommas" false) (mem "setImportForced" false) (mem "setUnitStarts" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Loc" true) (mem "bareDecl" false) (mem "declNameLoc" false) (mem "isImport" false))))
+(DUse false (UseGroup ("tools" "printer_doc") ((mem "render" false))))
+(DUse false (UseGroup ("tools" "printer_decl") ((mem "printDecl" false) (mem "printDataDeclCommented" false) (mem "printNamedFieldData" false) (mem "setImportForced" false))))
+(DUse false (UseGroup ("tools" "printer_comments") ((mem "PComment" true) (mem "setComments" false) (mem "takeLeftoverComments" false) (mem "commentsPlaced" false))))
+(DUse false (UseGroup ("tools" "printer_pieces") ((mem "setTrailingCommas" false))))
+(DUse false (UseGroup ("tools" "printer_spans") ((mem "setUnitStarts" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "Comment" false) (mem "commentLine" false) (mem "commentCol" false) (mem "commentText" false) (mem "collectComments" false) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseSourceSyntaxPairs" false) (mem "parseResultPairs" false) (mem "prescanErrorPairs" false) (mem "ParseError" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "parsedDecls" false) (mem "parsedPositions" false) (mem "parsedMetadata" false) (mem "metadataTrailingCommas" false) (mem "metadataUnitStarts" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("tools" "fmt_faithful") ((mem "commentsKept" false) (mem "sameDecl" false) (mem "sameProgram" false))))
-(DUse false (UseGroup ("support" "char") ((mem "hiddenInSource" false))))
+(DUse false (UseGroup ("tools" "literal_spelling") ((mem "restoreVerbatimLiterals" false))))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "span" false) (mem "zip" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "listLen" false) (mem "reverseL" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "splitNl" false) (mem "joinNl" false))))
@@ -1119,9 +958,6 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DFunDef false "isDataDeclF" ((PRec "DData" ((rf "dataOrigin" PWild)) false)) (EVar "True"))
 (DFunDef false "isDataDeclF" ((PCon "DAttrib" PWild (PVar "inner"))) (EApp (EVar "isDataDeclF") (EVar "inner")))
 (DFunDef false "isDataDeclF" (PWild) (EVar "False"))
-(DTypeSig false "isImportDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "isImportDecl" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "isImportDecl" (PWild) (EVar "False"))
 (DTypeSig false "isSingleNamedFieldData" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isSingleNamedFieldData" ((PRec "DData" ((rf "dataCtors" (PList (PCon "Variant" PWild (PCon "ConNamed" PWild PWild))))) false)) (EVar "True"))
 (DFunDef false "isSingleNamedFieldData" (PWild) (EVar "False"))
@@ -1199,7 +1035,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DTypeSig false "verbatimDecl" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyCon "String"))))))))
 (DFunDef false "verbatimDecl" ((PVar "srcLines") (PVar "pieces") (PVar "cursor") (PVar "line") (PVar "endLine") (PVar "cs")) (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EApp (EApp (EVar "max") (EVar "endLine")) (EApp (EVar "lastCommentLine") (EVar "cs"))))) (DoExpr (EMatch (EVar "pieces") (arm (PCons PWild (PCons (PVar "comment") PWild)) ((GBool (EBinOp "==" (EVar "cursor") (EVar "line")))) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EApp (EVar "splitNl") (EVar "comment"))))) (DoExpr (EApp (EVar "trimLeft") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "shared"))) (EApp (EVar "stringLength") (EVar "whole"))) (EVar "whole")))))) (arm PWild () (EVar "whole"))))))
 (DTypeSig false "stepExprDecl" (TyFun (TyCon "FmtState") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "FmtState"))))))))
-(DFunDef false "stepExprDecl" ((PCon "FmtState" (PVar "pieces2") (PVar "cs1") (PVar "vlines1") (PVar "_cursor1") (PVar "_started1") (PVar "placed1")) (PVar "srcLines") (PVar "commas") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "interior") (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "isInterior") (EVar "line")) (EVar "endLine"))) (EVar "cs1"))) (DoExpr (EApp (EApp (EVar "setComments") (EApp (EApp (EVar "map") (EApp (EVar "toPComment") (EVar "srcLines"))) (EVar "interior"))) (EBinOp "+" (EVar "endLine") (ELit (LInt 1))))) (DoExpr (EApp (EVar "setImportForced") (EBinOp "&&" (EApp (EVar "isImportDecl") (EVar "decl")) (EApp (EApp (EApp (EVar "anyCommaWithin") (EVar "line")) (EVar "endLine")) (EVar "commas"))))) (DoLet false false (PVar "declStr0") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "leftover") (EApp (EVar "takeLeftoverComments") (ELit LUnit))) (DoLet false false (PVar "placedNow") (EApp (EVar "commentsPlaced") (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leftover")) (EBlock (DoLet false false (PVar "inSpan") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "<=" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "csRest") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp ">" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "pieces3") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces2")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces3")) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed1") (EApp (EVar "listLen") (EVar "inSpan")))))) (EBlock (DoLet false false (PVar "cs3") (EApp (EApp (EVar "dropConsumed") (EVar "cs1")) (EVar "interior"))) (DoExpr (EMatch (EApp (EApp (EVar "takeTrailing") (EVar "cs3")) (EVar "endLine")) (arm (PTuple (PVar "trailing") (PVar "csRest")) () (EBlock (DoLet false false (PVar "pieces4") (EApp (EApp (EVar "appendTrailing") (EBinOp "::" (EVar "declStr0") (EVar "pieces2"))) (EVar "trailing"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EVar "pieces4"))) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EBinOp "+" (EVar "placed1") (EVar "placedNow")) (EApp (EVar "listLen") (EVar "trailing"))))))))))))))
+(DFunDef false "stepExprDecl" ((PCon "FmtState" (PVar "pieces2") (PVar "cs1") (PVar "vlines1") (PVar "_cursor1") (PVar "_started1") (PVar "placed1")) (PVar "srcLines") (PVar "commas") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "interior") (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "isInterior") (EVar "line")) (EVar "endLine"))) (EVar "cs1"))) (DoExpr (EApp (EApp (EVar "setComments") (EApp (EApp (EVar "map") (EApp (EVar "toPComment") (EVar "srcLines"))) (EVar "interior"))) (EBinOp "+" (EVar "endLine") (ELit (LInt 1))))) (DoExpr (EApp (EVar "setImportForced") (EBinOp "&&" (EApp (EVar "isImport") (EVar "decl")) (EApp (EApp (EApp (EVar "anyCommaWithin") (EVar "line")) (EVar "endLine")) (EVar "commas"))))) (DoLet false false (PVar "declStr0") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "leftover") (EApp (EVar "takeLeftoverComments") (ELit LUnit))) (DoLet false false (PVar "placedNow") (EApp (EVar "commentsPlaced") (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leftover")) (EBlock (DoLet false false (PVar "inSpan") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "<=" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "csRest") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp ">" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "pieces3") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces2")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces3")) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed1") (EApp (EVar "listLen") (EVar "inSpan")))))) (EBlock (DoLet false false (PVar "cs3") (EApp (EApp (EVar "dropConsumed") (EVar "cs1")) (EVar "interior"))) (DoExpr (EMatch (EApp (EApp (EVar "takeTrailing") (EVar "cs3")) (EVar "endLine")) (arm (PTuple (PVar "trailing") (PVar "csRest")) () (EBlock (DoLet false false (PVar "pieces4") (EApp (EApp (EVar "appendTrailing") (EBinOp "::" (EVar "declStr0") (EVar "pieces2"))) (EVar "trailing"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EVar "pieces4"))) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EBinOp "+" (EVar "placed1") (EVar "placedNow")) (EApp (EVar "listLen") (EVar "trailing"))))))))))))))
 (DTypeSig false "stepAttributedData" (TyFun (TyCon "FmtState") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "FmtState")))))))
 (DFunDef false "stepAttributedData" ((PVar "st") (PVar "srcLines") (PAs "d" (PRec "DData" () false)) (PVar "line") (PVar "endLine")) (EApp (EApp (EApp (EApp (EApp (EVar "stepDataDecl") (EVar "st")) (EVar "srcLines")) (EVar "d")) (EVar "line")) (EVar "endLine")))
 (DFunDef false "stepAttributedData" ((PCon "FmtState" (PVar "pieces") (PVar "cs") (PVar "vlines") (PVar "cursor") (PVar "started") (PVar "placed")) (PVar "srcLines") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "bareDecl") (EVar "decl"))) (DoLet false false (PVar "nameLine") (EMatch (EApp (EVar "declNameLoc") (EVar "bare")) (arm (PCon "Some" (PCon "Loc" PWild (PVar "l") PWild PWild PWild)) () (EVar "l")) (arm (PCon "None") () (EVar "line")))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "<" (EApp (EVar "commentLine") (EVar "c")) (EVar "nameLine")))) (EVar "cs")) (EBlock (DoLet false false (PTuple (PVar "vlinesRest") PWild) (EApp (EApp (EVar "takeNVariantLines") (EVar "vlines")) (EApp (EVar "variantCount") (EVar "bare")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces")))) (EListLit)) (EVar "vlinesRest")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed") (EApp (EVar "listLen") (EVar "cs")))))) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "attrsLength") (EBinOp "-" (EApp (EVar "stringLength") (EVar "whole")) (EApp (EVar "stringLength") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "bare")))))) (DoLet false false (PVar "attrs") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "attrsLength")) (EVar "whole"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepDataDecl") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (EVar "attrs") (EVar "pieces"))) (EVar "cs")) (EVar "vlines")) (EVar "cursor")) (EVar "started")) (EVar "placed"))) (EVar "srcLines")) (EVar "bare")) (EVar "nameLine")) (EVar "endLine"))))))))
@@ -1221,7 +1057,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DFunDef false "drainAll" ((PCon "FmtState" (PVar "pieces") (PCons (PVar "c") (PVar "rest")) (PVar "vlines") (PVar "cursor") (PVar "started") (PVar "placed"))) (EApp (EVar "drainAll") (EApp (EApp (EVar "emitComment") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces")) (EVar "rest")) (EVar "vlines")) (EVar "cursor")) (EVar "started")) (EVar "placed"))) (EVar "c"))))
 (DTypeSig true "formatSource" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "formatSource" ((PVar "src")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EApp (EApp (EApp (EVar "formatSourcePairs") (EVar "src")) (EVar "toks")) (EVar "pairs")))))
-(DTypeSig true "formatSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "String")))))
+(DTypeSig false "formatSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "String")))))
 (DFunDef false "formatSourcePairs" ((PVar "src") (PVar "toks") (PVar "pairs")) (EMatch (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Some" (PVar "parsed")) () (EApp (EApp (EVar "formatParsed") (EVar "src")) (EVar "parsed"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "parse error"))))))
 (DTypeSig true "formatParsed" (TyFun (TyCon "String") (TyFun (TyCon "ParsedSource") (TyCon "String"))))
 (DFunDef false "formatParsed" ((PVar "src0") (PVar "parsed0")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "src") (PVar "parsed")) (EBlock (DoLet false false (PVar "formatted") (EApp (EApp (EVar "formatOnce") (EVar "src")) (EVar "parsed"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EVar "formatted") (EVar "src"))) (EVar "formatted") (EBlock (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "formatted")) (EApp (EApp (EVar "map") (ELam ((PVar "again")) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "formatted")) (EVar "again")))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "formatted")) (EVar "toks")) (EVar "pairs")))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "passLimit")) (EVar "src0")) (EVar "parsed0"))))
@@ -1237,52 +1073,19 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DFunDef false "formatSourceChecked" ((PVar "src") (PVar "toks") (PVar "pairs")) (EMatch (EApp (EApp (EApp (EVar "prescanErrorPairs") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Some" (PVar "parsed")) () (EApp (EVar "Ok") (EApp (EApp (EVar "formatParsed") (EVar "src")) (EVar "parsed")))) (arm (PCon "None") () (EApp (EApp (EVar "map") (ELam (PWild) (EApp (EApp (EApp (EVar "formatSourcePairs") (EVar "src")) (EVar "toks")) (EVar "pairs")))) (EApp (EApp (EApp (EVar "parseResultPairs") (EVar "src")) (EVar "toks")) (EVar "pairs"))))))))
 (DTypeSig true "formattedParseFault" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "formattedParseFault" ((PVar "formatted")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "parseResultPairs") (EVar "formatted")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EVar "parseErrorMessage") (EVar "e")))) (arm (PCon "Ok" PWild) () (EVar "None"))))))
-(DTypeSig false "isTripleStringAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "isTripleStringAt" ((PVar "src") (PVar "pos")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 3)))) (EVar "src")) (ELit (LString "\"\"\""))))
-(DTypeSig false "isRawStringAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "isRawStringAt" ((PVar "src") (PVar "pos")) (EBlock (DoLet false false (PVar "opening") (EApp (EApp (EApp (EVar "stringSlice") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "src"))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "opening") (ELit (LString "r\""))) (EBinOp "==" (EVar "opening") (ELit (LString "r#")))))))
-(DTypeSig false "stringLitSpans" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "stringLitSpans" ((PList) PWild) (EListLit))
-(DFunDef false "stringLitSpans" (PWild (PList)) (EListLit))
-(DFunDef false "stringLitSpans" ((PCons (PCon "TString" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ps"))) (EBinOp "::" (ETuple (EVar "s") (EVar "e")) (EApp (EApp (EVar "stringLitSpans") (EVar "ts")) (EVar "ps"))))
-(DFunDef false "stringLitSpans" ((PCons (PCon "TChar" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ps"))) (EBinOp "::" (ETuple (EVar "s") (EVar "e")) (EApp (EApp (EVar "stringLitSpans") (EVar "ts")) (EVar "ps"))))
-(DFunDef false "stringLitSpans" ((PCons (PCon "TInterpOpen" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") PWild) (PVar "ps"))) (EMatch (EApp (EApp (EVar "interpLitBody") (EVar "ts")) (EVar "ps")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "end") (PVar "inner") (PVar "ts2") (PVar "ps2"))) () (EBinOp "::" (ETuple (EVar "s") (EVar "end")) (EBinOp "++" (EVar "inner") (EApp (EApp (EVar "stringLitSpans") (EVar "ts2")) (EVar "ps2")))))))
-(DFunDef false "stringLitSpans" ((PCons PWild (PVar "ts")) (PCons PWild (PVar "ps"))) (EApp (EApp (EVar "stringLitSpans") (EVar "ts")) (EVar "ps")))
-(DTypeSig false "interpLitBody" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
-(DFunDef false "interpLitBody" ((PList) PWild) (EVar "None"))
-(DFunDef false "interpLitBody" (PWild (PList)) (EVar "None"))
-(DFunDef false "interpLitBody" ((PCons (PCon "TInterpEnd" PWild) (PVar "ts")) (PCons (PTuple PWild (PVar "e")) (PVar "ps"))) (EApp (EVar "Some") (ETuple (EVar "e") (EListLit) (EVar "ts") (EVar "ps"))))
-(DFunDef false "interpLitBody" ((PCons (PCon "TString" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ps"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "end") (PVar "inner") (PVar "ts2") (PVar "ps2"))) (ETuple (EVar "end") (EBinOp "::" (ETuple (EVar "s") (EVar "e")) (EVar "inner")) (EVar "ts2") (EVar "ps2")))) (EApp (EApp (EVar "interpLitBody") (EVar "ts")) (EVar "ps"))))
-(DFunDef false "interpLitBody" ((PCons (PCon "TChar" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ps"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "end") (PVar "inner") (PVar "ts2") (PVar "ps2"))) (ETuple (EVar "end") (EBinOp "::" (ETuple (EVar "s") (EVar "e")) (EVar "inner")) (EVar "ts2") (EVar "ps2")))) (EApp (EApp (EVar "interpLitBody") (EVar "ts")) (EVar "ps"))))
-(DFunDef false "interpLitBody" ((PCons (PCon "TInterpOpen" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") PWild) (PVar "ps"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "interpLitBody") (EVar "ts")) (EVar "ps"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "nend") (PVar "nested") (PVar "ts2") (PVar "ps2")) () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "end") (PVar "inner") (PVar "ts3") (PVar "ps3"))) (ETuple (EVar "end") (EBinOp "::" (ETuple (EVar "s") (EVar "nend")) (EBinOp "++" (EVar "nested") (EVar "inner"))) (EVar "ts3") (EVar "ps3")))) (EApp (EApp (EVar "interpLitBody") (EVar "ts2")) (EVar "ps2"))))))))
-(DFunDef false "interpLitBody" ((PCons PWild (PVar "ts")) (PCons PWild (PVar "ps"))) (EApp (EApp (EVar "interpLitBody") (EVar "ts")) (EVar "ps")))
-(DTypeSig false "verbatimLitInfo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyCon "String"))))))
-(DFunDef false "verbatimLitInfo" (PWild (PList)) (EListLit))
-(DFunDef false "verbatimLitInfo" ((PVar "src") (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ls"))) (EBlock (DoLet false false (PVar "text") (EApp (EApp (EApp (EVar "stringSlice") (EVar "s")) (EVar "e")) (EVar "src"))) (DoLet false false (PVar "keep") (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "isTripleStringAt") (EVar "src")) (EVar "s")) (EApp (EApp (EVar "isRawStringAt") (EVar "src")) (EVar "s"))) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\\u{"))) (EVar "text"))) (EApp (EVar "not") (EApp (EVar "holdsHidden") (EVar "text")))))) (DoExpr (EBinOp "::" (ETuple (EVar "keep") (EIf (EVar "keep") (EVar "text") (ELit (LString "")))) (EApp (EApp (EVar "verbatimLitInfo") (EVar "src")) (EVar "ls"))))))
-(DTypeSig false "holdsHidden" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "holdsHidden" ((PVar "text")) (EApp (EApp (EVar "any") (ELam ((PVar "c")) (EApp (EVar "hiddenInSource") (EApp (EVar "charCode") (EVar "c"))))) (EApp (EVar "stringToChars") (EVar "text"))))
-(DTypeSig false "tripleStringSubs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))))))
-(DFunDef false "tripleStringSubs" ((PCons (PTuple (PCon "True") (PVar "raw")) (PVar "is")) (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ss"))) (EBinOp "::" (ETuple (EVar "s") (EVar "e") (EVar "raw")) (EApp (EApp (EVar "tripleStringSubs") (EVar "is")) (EVar "ss"))))
-(DFunDef false "tripleStringSubs" ((PCons (PTuple (PCon "False") PWild) (PVar "is")) (PCons PWild (PVar "ss"))) (EApp (EApp (EVar "tripleStringSubs") (EVar "is")) (EVar "ss")))
-(DFunDef false "tripleStringSubs" (PWild PWild) (EListLit))
-(DTypeSig false "applyTripleSubs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "applyTripleSubs" ((PVar "subs") (PVar "out")) (EApp (EVar "stringConcat") (EApp (EApp (EApp (EApp (EVar "applyTripleGo") (EVar "subs")) (EVar "out")) (ELit (LInt 0))) (EListLit))))
-(DTypeSig false "applyTripleGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "applyTripleGo" ((PList) (PVar "out") (PVar "cursor") (PVar "acc")) (EApp (EVar "reverseL") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (EVar "cursor")) (EApp (EVar "stringLength") (EVar "out"))) (EVar "out")) (EVar "acc"))))
-(DFunDef false "applyTripleGo" ((PCons (PTuple (PVar "s") (PVar "e") (PVar "raw")) (PVar "rest")) (PVar "out") (PVar "cursor") (PVar "acc")) (EIf (EBinOp "<" (EVar "s") (EVar "cursor")) (EApp (EApp (EApp (EApp (EVar "applyTripleGo") (EVar "rest")) (EVar "out")) (EVar "cursor")) (EVar "acc")) (EApp (EApp (EApp (EApp (EVar "applyTripleGo") (EVar "rest")) (EVar "out")) (EVar "e")) (EBinOp "::" (EVar "raw") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (EVar "cursor")) (EVar "s")) (EVar "out")) (EVar "acc"))))))
-(DTypeSig false "mayHaveRestorable" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "mayHaveRestorable" ((PVar "src")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\"\"\""))) (EVar "src"))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "r\""))) (EVar "src")))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "r#"))) (EVar "src")))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\\u{"))) (EVar "src")))))
-(DTypeSig false "restoreVerbatimLiterals" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "restoreVerbatimLiterals" ((PVar "src") (PVar "formatted")) (EMatch (EApp (EVar "mayHaveRestorable") (EVar "src")) (arm (PCon "False") () (EVar "formatted")) (arm (PCon "True") () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "origToks") (PVar "origSpans")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted")) (arm (PTuple (PVar "fmtToks") (PVar "fmtSpans")) () (EBlock (DoLet false false (PVar "origInfo") (EApp (EApp (EVar "verbatimLitInfo") (EVar "src")) (EApp (EApp (EVar "stringLitSpans") (EVar "origToks")) (EVar "origSpans")))) (DoLet false false (PVar "fmtStrSpans") (EApp (EApp (EVar "stringLitSpans") (EVar "fmtToks")) (EVar "fmtSpans"))) (DoExpr (EApp (EApp (EVar "applyTripleSubs") (EApp (EApp (EVar "tripleStringSubs") (EVar "origInfo")) (EVar "fmtStrSpans"))) (EVar "formatted")))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Loc" true) (mem "bareDecl" false) (mem "declNameLoc" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "render" false) (mem "printDecl" false) (mem "printDataDeclCommented" false) (mem "printNamedFieldData" false) (mem "PComment" true) (mem "setComments" false) (mem "takeLeftoverComments" false) (mem "commentsPlaced" false) (mem "setTrailingCommas" false) (mem "setImportForced" false) (mem "setUnitStarts" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Loc" true) (mem "bareDecl" false) (mem "declNameLoc" false) (mem "isImport" false))))
+(DUse false (UseGroup ("tools" "printer_doc") ((mem "render" false))))
+(DUse false (UseGroup ("tools" "printer_decl") ((mem "printDecl" false) (mem "printDataDeclCommented" false) (mem "printNamedFieldData" false) (mem "setImportForced" false))))
+(DUse false (UseGroup ("tools" "printer_comments") ((mem "PComment" true) (mem "setComments" false) (mem "takeLeftoverComments" false) (mem "commentsPlaced" false))))
+(DUse false (UseGroup ("tools" "printer_pieces") ((mem "setTrailingCommas" false))))
+(DUse false (UseGroup ("tools" "printer_spans") ((mem "setUnitStarts" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "Comment" false) (mem "commentLine" false) (mem "commentCol" false) (mem "commentText" false) (mem "collectComments" false) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseSourceSyntaxPairs" false) (mem "parseResultPairs" false) (mem "prescanErrorPairs" false) (mem "ParseError" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "parsedDecls" false) (mem "parsedPositions" false) (mem "parsedMetadata" false) (mem "metadataTrailingCommas" false) (mem "metadataUnitStarts" false) (mem "parseErrorMessage" false))))
 (DUse false (UseGroup ("tools" "fmt_faithful") ((mem "commentsKept" false) (mem "sameDecl" false) (mem "sameProgram" false))))
-(DUse false (UseGroup ("support" "char") ((mem "hiddenInSource" false))))
+(DUse false (UseGroup ("tools" "literal_spelling") ((mem "restoreVerbatimLiterals" false))))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false) (mem "span" false) (mem "zip" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("string") ((mem "trimLeft" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "listLen" false) (mem "reverseL" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "filterList" false) (mem "splitNl" false) (mem "joinNl" false))))
@@ -1336,9 +1139,6 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DFunDef false "isDataDeclF" ((PRec "DData" ((rf "dataOrigin" PWild)) false)) (EVar "True"))
 (DFunDef false "isDataDeclF" ((PCon "DAttrib" PWild (PVar "inner"))) (EApp (EVar "isDataDeclF") (EVar "inner")))
 (DFunDef false "isDataDeclF" (PWild) (EVar "False"))
-(DTypeSig false "isImportDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "isImportDecl" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "isImportDecl" (PWild) (EVar "False"))
 (DTypeSig false "isSingleNamedFieldData" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isSingleNamedFieldData" ((PRec "DData" ((rf "dataCtors" (PList (PCon "Variant" PWild (PCon "ConNamed" PWild PWild))))) false)) (EVar "True"))
 (DFunDef false "isSingleNamedFieldData" (PWild) (EVar "False"))
@@ -1416,7 +1216,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DTypeSig false "verbatimDecl" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyCon "String"))))))))
 (DFunDef false "verbatimDecl" ((PVar "srcLines") (PVar "pieces") (PVar "cursor") (PVar "line") (PVar "endLine") (PVar "cs")) (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EApp (EApp (EMethodRef "max") (EVar "endLine")) (EApp (EVar "lastCommentLine") (EVar "cs"))))) (DoExpr (EMatch (EVar "pieces") (arm (PCons PWild (PCons (PVar "comment") PWild)) ((GBool (EBinOp "==" (EVar "cursor") (EVar "line")))) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EApp (EVar "splitNl") (EVar "comment"))))) (DoExpr (EApp (EVar "trimLeft") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "shared"))) (EApp (EVar "stringLength") (EVar "whole"))) (EVar "whole")))))) (arm PWild () (EVar "whole"))))))
 (DTypeSig false "stepExprDecl" (TyFun (TyCon "FmtState") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "FmtState"))))))))
-(DFunDef false "stepExprDecl" ((PCon "FmtState" (PVar "pieces2") (PVar "cs1") (PVar "vlines1") (PVar "_cursor1") (PVar "_started1") (PVar "placed1")) (PVar "srcLines") (PVar "commas") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "interior") (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "isInterior") (EVar "line")) (EVar "endLine"))) (EVar "cs1"))) (DoExpr (EApp (EApp (EVar "setComments") (EApp (EApp (EMethodRef "map") (EApp (EVar "toPComment") (EVar "srcLines"))) (EVar "interior"))) (EBinOp "+" (EVar "endLine") (ELit (LInt 1))))) (DoExpr (EApp (EVar "setImportForced") (EBinOp "&&" (EApp (EVar "isImportDecl") (EVar "decl")) (EApp (EApp (EApp (EVar "anyCommaWithin") (EVar "line")) (EVar "endLine")) (EVar "commas"))))) (DoLet false false (PVar "declStr0") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "leftover") (EApp (EVar "takeLeftoverComments") (ELit LUnit))) (DoLet false false (PVar "placedNow") (EApp (EVar "commentsPlaced") (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leftover")) (EBlock (DoLet false false (PVar "inSpan") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "<=" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "csRest") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp ">" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "pieces3") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces2")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces3")) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed1") (EApp (EVar "listLen") (EVar "inSpan")))))) (EBlock (DoLet false false (PVar "cs3") (EApp (EApp (EVar "dropConsumed") (EVar "cs1")) (EVar "interior"))) (DoExpr (EMatch (EApp (EApp (EVar "takeTrailing") (EVar "cs3")) (EVar "endLine")) (arm (PTuple (PVar "trailing") (PVar "csRest")) () (EBlock (DoLet false false (PVar "pieces4") (EApp (EApp (EVar "appendTrailing") (EBinOp "::" (EVar "declStr0") (EVar "pieces2"))) (EVar "trailing"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EVar "pieces4"))) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EBinOp "+" (EVar "placed1") (EVar "placedNow")) (EApp (EVar "listLen") (EVar "trailing"))))))))))))))
+(DFunDef false "stepExprDecl" ((PCon "FmtState" (PVar "pieces2") (PVar "cs1") (PVar "vlines1") (PVar "_cursor1") (PVar "_started1") (PVar "placed1")) (PVar "srcLines") (PVar "commas") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "interior") (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "isInterior") (EVar "line")) (EVar "endLine"))) (EVar "cs1"))) (DoExpr (EApp (EApp (EVar "setComments") (EApp (EApp (EMethodRef "map") (EApp (EVar "toPComment") (EVar "srcLines"))) (EVar "interior"))) (EBinOp "+" (EVar "endLine") (ELit (LInt 1))))) (DoExpr (EApp (EVar "setImportForced") (EBinOp "&&" (EApp (EVar "isImport") (EVar "decl")) (EApp (EApp (EApp (EVar "anyCommaWithin") (EVar "line")) (EVar "endLine")) (EVar "commas"))))) (DoLet false false (PVar "declStr0") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "leftover") (EApp (EVar "takeLeftoverComments") (ELit LUnit))) (DoLet false false (PVar "placedNow") (EApp (EVar "commentsPlaced") (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leftover")) (EBlock (DoLet false false (PVar "inSpan") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "<=" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "csRest") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp ">" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "pieces3") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces2")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces3")) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed1") (EApp (EVar "listLen") (EVar "inSpan")))))) (EBlock (DoLet false false (PVar "cs3") (EApp (EApp (EVar "dropConsumed") (EVar "cs1")) (EVar "interior"))) (DoExpr (EMatch (EApp (EApp (EVar "takeTrailing") (EVar "cs3")) (EVar "endLine")) (arm (PTuple (PVar "trailing") (PVar "csRest")) () (EBlock (DoLet false false (PVar "pieces4") (EApp (EApp (EVar "appendTrailing") (EBinOp "::" (EVar "declStr0") (EVar "pieces2"))) (EVar "trailing"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EVar "pieces4"))) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EBinOp "+" (EVar "placed1") (EVar "placedNow")) (EApp (EVar "listLen") (EVar "trailing"))))))))))))))
 (DTypeSig false "stepAttributedData" (TyFun (TyCon "FmtState") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "FmtState")))))))
 (DFunDef false "stepAttributedData" ((PVar "st") (PVar "srcLines") (PAs "d" (PRec "DData" () false)) (PVar "line") (PVar "endLine")) (EApp (EApp (EApp (EApp (EApp (EVar "stepDataDecl") (EVar "st")) (EVar "srcLines")) (EVar "d")) (EVar "line")) (EVar "endLine")))
 (DFunDef false "stepAttributedData" ((PCon "FmtState" (PVar "pieces") (PVar "cs") (PVar "vlines") (PVar "cursor") (PVar "started") (PVar "placed")) (PVar "srcLines") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "bareDecl") (EVar "decl"))) (DoLet false false (PVar "nameLine") (EMatch (EApp (EVar "declNameLoc") (EVar "bare")) (arm (PCon "Some" (PCon "Loc" PWild (PVar "l") PWild PWild PWild)) () (EVar "l")) (arm (PCon "None") () (EVar "line")))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "<" (EApp (EVar "commentLine") (EVar "c")) (EVar "nameLine")))) (EVar "cs")) (EBlock (DoLet false false (PTuple (PVar "vlinesRest") PWild) (EApp (EApp (EVar "takeNVariantLines") (EVar "vlines")) (EApp (EVar "variantCount") (EVar "bare")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces")))) (EListLit)) (EVar "vlinesRest")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed") (EApp (EVar "listLen") (EVar "cs")))))) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "attrsLength") (EBinOp "-" (EApp (EVar "stringLength") (EVar "whole")) (EApp (EVar "stringLength") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "bare")))))) (DoLet false false (PVar "attrs") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "attrsLength")) (EVar "whole"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepDataDecl") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (EVar "attrs") (EVar "pieces"))) (EVar "cs")) (EVar "vlines")) (EVar "cursor")) (EVar "started")) (EVar "placed"))) (EVar "srcLines")) (EVar "bare")) (EVar "nameLine")) (EVar "endLine"))))))))
@@ -1438,7 +1238,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DFunDef false "drainAll" ((PCon "FmtState" (PVar "pieces") (PCons (PVar "c") (PVar "rest")) (PVar "vlines") (PVar "cursor") (PVar "started") (PVar "placed"))) (EApp (EVar "drainAll") (EApp (EApp (EVar "emitComment") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces")) (EVar "rest")) (EVar "vlines")) (EVar "cursor")) (EVar "started")) (EVar "placed"))) (EVar "c"))))
 (DTypeSig true "formatSource" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "formatSource" ((PVar "src")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EApp (EApp (EApp (EVar "formatSourcePairs") (EVar "src")) (EVar "toks")) (EVar "pairs")))))
-(DTypeSig true "formatSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "String")))))
+(DTypeSig false "formatSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "String")))))
 (DFunDef false "formatSourcePairs" ((PVar "src") (PVar "toks") (PVar "pairs")) (EMatch (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Some" (PVar "parsed")) () (EApp (EApp (EVar "formatParsed") (EVar "src")) (EVar "parsed"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "parse error"))))))
 (DTypeSig true "formatParsed" (TyFun (TyCon "String") (TyFun (TyCon "ParsedSource") (TyCon "String"))))
 (DFunDef false "formatParsed" ((PVar "src0") (PVar "parsed0")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "src") (PVar "parsed")) (EBlock (DoLet false false (PVar "formatted") (EApp (EApp (EVar "formatOnce") (EVar "src")) (EVar "parsed"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EVar "formatted") (EVar "src"))) (EVar "formatted") (EBlock (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "formatted")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "again")) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "formatted")) (EVar "again")))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "formatted")) (EVar "toks")) (EVar "pairs")))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "passLimit")) (EVar "src0")) (EVar "parsed0"))))
@@ -1454,40 +1254,3 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DFunDef false "formatSourceChecked" ((PVar "src") (PVar "toks") (PVar "pairs")) (EMatch (EApp (EApp (EApp (EVar "prescanErrorPairs") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EMatch (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Some" (PVar "parsed")) () (EApp (EVar "Ok") (EApp (EApp (EVar "formatParsed") (EVar "src")) (EVar "parsed")))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (ELam (PWild) (EApp (EApp (EApp (EVar "formatSourcePairs") (EVar "src")) (EVar "toks")) (EVar "pairs")))) (EApp (EApp (EApp (EVar "parseResultPairs") (EVar "src")) (EVar "toks")) (EVar "pairs"))))))))
 (DTypeSig true "formattedParseFault" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "formattedParseFault" ((PVar "formatted")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "parseResultPairs") (EVar "formatted")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EVar "parseErrorMessage") (EVar "e")))) (arm (PCon "Ok" PWild) () (EVar "None"))))))
-(DTypeSig false "isTripleStringAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "isTripleStringAt" ((PVar "src") (PVar "pos")) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 3)))) (EVar "src")) (ELit (LString "\"\"\""))))
-(DTypeSig false "isRawStringAt" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "isRawStringAt" ((PVar "src") (PVar "pos")) (EBlock (DoLet false false (PVar "opening") (EApp (EApp (EApp (EVar "stringSlice") (EVar "pos")) (EBinOp "+" (EVar "pos") (ELit (LInt 2)))) (EVar "src"))) (DoExpr (EBinOp "||" (EBinOp "==" (EVar "opening") (ELit (LString "r\""))) (EBinOp "==" (EVar "opening") (ELit (LString "r#")))))))
-(DTypeSig false "stringLitSpans" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "stringLitSpans" ((PList) PWild) (EListLit))
-(DFunDef false "stringLitSpans" (PWild (PList)) (EListLit))
-(DFunDef false "stringLitSpans" ((PCons (PCon "TString" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ps"))) (EBinOp "::" (ETuple (EVar "s") (EVar "e")) (EApp (EApp (EVar "stringLitSpans") (EVar "ts")) (EVar "ps"))))
-(DFunDef false "stringLitSpans" ((PCons (PCon "TChar" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ps"))) (EBinOp "::" (ETuple (EVar "s") (EVar "e")) (EApp (EApp (EVar "stringLitSpans") (EVar "ts")) (EVar "ps"))))
-(DFunDef false "stringLitSpans" ((PCons (PCon "TInterpOpen" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") PWild) (PVar "ps"))) (EMatch (EApp (EApp (EVar "interpLitBody") (EVar "ts")) (EVar "ps")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PTuple (PVar "end") (PVar "inner") (PVar "ts2") (PVar "ps2"))) () (EBinOp "::" (ETuple (EVar "s") (EVar "end")) (EBinOp "++" (EVar "inner") (EApp (EApp (EVar "stringLitSpans") (EVar "ts2")) (EVar "ps2")))))))
-(DFunDef false "stringLitSpans" ((PCons PWild (PVar "ts")) (PCons PWild (PVar "ps"))) (EApp (EApp (EVar "stringLitSpans") (EVar "ts")) (EVar "ps")))
-(DTypeSig false "interpLitBody" (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Token")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))))))
-(DFunDef false "interpLitBody" ((PList) PWild) (EVar "None"))
-(DFunDef false "interpLitBody" (PWild (PList)) (EVar "None"))
-(DFunDef false "interpLitBody" ((PCons (PCon "TInterpEnd" PWild) (PVar "ts")) (PCons (PTuple PWild (PVar "e")) (PVar "ps"))) (EApp (EVar "Some") (ETuple (EVar "e") (EListLit) (EVar "ts") (EVar "ps"))))
-(DFunDef false "interpLitBody" ((PCons (PCon "TString" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ps"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "end") (PVar "inner") (PVar "ts2") (PVar "ps2"))) (ETuple (EVar "end") (EBinOp "::" (ETuple (EVar "s") (EVar "e")) (EVar "inner")) (EVar "ts2") (EVar "ps2")))) (EApp (EApp (EVar "interpLitBody") (EVar "ts")) (EVar "ps"))))
-(DFunDef false "interpLitBody" ((PCons (PCon "TChar" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ps"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "end") (PVar "inner") (PVar "ts2") (PVar "ps2"))) (ETuple (EVar "end") (EBinOp "::" (ETuple (EVar "s") (EVar "e")) (EVar "inner")) (EVar "ts2") (EVar "ps2")))) (EApp (EApp (EVar "interpLitBody") (EVar "ts")) (EVar "ps"))))
-(DFunDef false "interpLitBody" ((PCons (PCon "TInterpOpen" PWild) (PVar "ts")) (PCons (PTuple (PVar "s") PWild) (PVar "ps"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "interpLitBody") (EVar "ts")) (EVar "ps"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "nend") (PVar "nested") (PVar "ts2") (PVar "ps2")) () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "end") (PVar "inner") (PVar "ts3") (PVar "ps3"))) (ETuple (EVar "end") (EBinOp "::" (ETuple (EVar "s") (EVar "nend")) (EBinOp "++" (EVar "nested") (EVar "inner"))) (EVar "ts3") (EVar "ps3")))) (EApp (EApp (EVar "interpLitBody") (EVar "ts2")) (EVar "ps2"))))))))
-(DFunDef false "interpLitBody" ((PCons PWild (PVar "ts")) (PCons PWild (PVar "ps"))) (EApp (EApp (EVar "interpLitBody") (EVar "ts")) (EVar "ps")))
-(DTypeSig false "verbatimLitInfo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyCon "String"))))))
-(DFunDef false "verbatimLitInfo" (PWild (PList)) (EListLit))
-(DFunDef false "verbatimLitInfo" ((PVar "src") (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ls"))) (EBlock (DoLet false false (PVar "text") (EApp (EApp (EApp (EVar "stringSlice") (EVar "s")) (EVar "e")) (EVar "src"))) (DoLet false false (PVar "keep") (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "isTripleStringAt") (EVar "src")) (EVar "s")) (EApp (EApp (EVar "isRawStringAt") (EVar "src")) (EVar "s"))) (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\\u{"))) (EVar "text"))) (EApp (EVar "not") (EApp (EVar "holdsHidden") (EVar "text")))))) (DoExpr (EBinOp "::" (ETuple (EVar "keep") (EIf (EVar "keep") (EVar "text") (ELit (LString "")))) (EApp (EApp (EVar "verbatimLitInfo") (EVar "src")) (EVar "ls"))))))
-(DTypeSig false "holdsHidden" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "holdsHidden" ((PVar "text")) (EApp (EApp (EDictApp "any") (ELam ((PVar "c")) (EApp (EVar "hiddenInSource") (EApp (EVar "charCode") (EVar "c"))))) (EApp (EVar "stringToChars") (EVar "text"))))
-(DTypeSig false "tripleStringSubs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Bool") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))))))
-(DFunDef false "tripleStringSubs" ((PCons (PTuple (PCon "True") (PVar "raw")) (PVar "is")) (PCons (PTuple (PVar "s") (PVar "e")) (PVar "ss"))) (EBinOp "::" (ETuple (EVar "s") (EVar "e") (EVar "raw")) (EApp (EApp (EVar "tripleStringSubs") (EVar "is")) (EVar "ss"))))
-(DFunDef false "tripleStringSubs" ((PCons (PTuple (PCon "False") PWild) (PVar "is")) (PCons PWild (PVar "ss"))) (EApp (EApp (EVar "tripleStringSubs") (EVar "is")) (EVar "ss")))
-(DFunDef false "tripleStringSubs" (PWild PWild) (EListLit))
-(DTypeSig false "applyTripleSubs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "applyTripleSubs" ((PVar "subs") (PVar "out")) (EApp (EVar "stringConcat") (EApp (EApp (EApp (EApp (EVar "applyTripleGo") (EVar "subs")) (EVar "out")) (ELit (LInt 0))) (EListLit))))
-(DTypeSig false "applyTripleGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "applyTripleGo" ((PList) (PVar "out") (PVar "cursor") (PVar "acc")) (EApp (EVar "reverseL") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (EVar "cursor")) (EApp (EVar "stringLength") (EVar "out"))) (EVar "out")) (EVar "acc"))))
-(DFunDef false "applyTripleGo" ((PCons (PTuple (PVar "s") (PVar "e") (PVar "raw")) (PVar "rest")) (PVar "out") (PVar "cursor") (PVar "acc")) (EIf (EBinOp "<" (EVar "s") (EVar "cursor")) (EApp (EApp (EApp (EApp (EVar "applyTripleGo") (EVar "rest")) (EVar "out")) (EVar "cursor")) (EVar "acc")) (EApp (EApp (EApp (EApp (EVar "applyTripleGo") (EVar "rest")) (EVar "out")) (EVar "e")) (EBinOp "::" (EVar "raw") (EBinOp "::" (EApp (EApp (EApp (EVar "stringSlice") (EVar "cursor")) (EVar "s")) (EVar "out")) (EVar "acc"))))))
-(DTypeSig false "mayHaveRestorable" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "mayHaveRestorable" ((PVar "src")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\"\"\""))) (EVar "src"))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "r\""))) (EVar "src")))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "r#"))) (EVar "src")))) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\\u{"))) (EVar "src")))))
-(DTypeSig false "restoreVerbatimLiterals" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "restoreVerbatimLiterals" ((PVar "src") (PVar "formatted")) (EMatch (EApp (EVar "mayHaveRestorable") (EVar "src")) (arm (PCon "False") () (EVar "formatted")) (arm (PCon "True") () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "origToks") (PVar "origSpans")) () (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted")) (arm (PTuple (PVar "fmtToks") (PVar "fmtSpans")) () (EBlock (DoLet false false (PVar "origInfo") (EApp (EApp (EVar "verbatimLitInfo") (EVar "src")) (EApp (EApp (EVar "stringLitSpans") (EVar "origToks")) (EVar "origSpans")))) (DoLet false false (PVar "fmtStrSpans") (EApp (EApp (EVar "stringLitSpans") (EVar "fmtToks")) (EVar "fmtSpans"))) (DoExpr (EApp (EApp (EVar "applyTripleSubs") (EApp (EApp (EVar "tripleStringSubs") (EVar "origInfo")) (EVar "fmtStrSpans"))) (EVar "formatted")))))))))))

@@ -127,7 +127,10 @@ checkedCallWithConvention reg modifier convention sym ret ops origin (CallCovera
       result => result
     if callFacts tokens
       /= [
-        (modifier, Some convention, canonicalName ("@" ++ symbolName sym)),
+        CallFact
+          modifier
+          (Some convention)
+          (canonicalName ("@" ++ symbolName sym)),
       ] then
       Err
         (UncheckedText
@@ -702,13 +705,17 @@ afterParens ((Token text _ _) :: rest) depth =
       rest
       (depth + (if text == "(" then 1 else if text == ")" then -1 else 0))
 
-callFacts : List Token -> List (CallModifier, Option CallConvention, String)
+-- What a call instruction's text says of its call.
+data CallFact = CallFact {
+  modifier : CallModifier,
+  convention : Option CallConvention,
+  callee : String,
+} deriving (Eq)
+
+callFacts : List Token -> List CallFact
 callFacts tokens = reverseL (callFactsGo tokens "" [])
 
-callFactsGo : List Token ->
-  String ->
-  List (CallModifier, Option CallConvention, String) ->
-  List (CallModifier, Option CallConvention, String)
+callFactsGo : List Token -> String -> List CallFact -> List CallFact
 callFactsGo [] _ acc = acc
 callFactsGo ((Token text _ _) :: rest) previous acc =
   if text == "call"
@@ -718,7 +725,7 @@ callFactsGo ((Token text _ _) :: rest) previous acc =
       callFactsGo
         rest
         text
-        ((modifierOf previous, callConventionOf rest, name) :: acc)
+        (CallFact (modifierOf previous) (callConventionOf rest) name :: acc)
     None => callFactsGo rest text acc
   else
     callFactsGo rest text acc

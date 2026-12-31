@@ -27,58 +27,20 @@ import tools.packed_index.{
 import tools.doc.{docsAbove}
 import tools.index_entry.{decodeEntry, encodeEntry}
 import tools.index_store.{checkoutOf, keptScopes, pruneStore, scopeOf, storeIn}
-import tools.refindex.{Held(..), ImplSite(..)}
+import tools.refindex_held.{Held(..)}
+import tools.refindex_data.{ImplSite(..)}
 import hash_map as HashMap
 import array.{get as textAt}
 import tools.agent_symbols.{
-  locLine,
-  Kept(..),
-  Source(..),
-  allSymbols,
-  implSites,
-  importsByModule,
-  packedIndexOf,
-  projectSources,
-  Answer(..),
-  Coverage(..),
-  Detail(..),
-  Filter(..),
-  HandleError(..),
-  Implementation(..),
-  References(..),
-  Scope(..),
-  Site(..),
-  Snapshot(..),
-  Symbol(..),
-  SymbolKind(..),
-  Target(..),
-  coverageOf,
-  declarationText,
-  definitionSite,
-  detailsOf,
-  handleOf,
-  identifierTokens,
-  implementations,
-  kindName,
-  leftOver,
-  lineAt,
-  named,
-  Session,
-  flushStores,
-  newSession,
-  openSnapshot,
-  rootOf,
-  snapshotWith,
-  pathInSnapshot,
-  references,
-  resolveHandle,
-  search,
-  siteOrder,
-  snapshotId,
-  sourceText,
-  targetAt,
-  tokenAt,
-  unaccounted,
+  locLine, Kept(..), Source(..), allSymbols, implSites, importsByModule,
+  packedIndexOf, projectSources, Answer(..), Coverage(..), Detail(..),
+  Filter(..), HandleError(..), Implementation(..), References(..), Scope(..),
+  Site(..), Snapshot(..), Symbol(..), SymbolKind(..), Target(..), coverageOf,
+  declarationText, definitionSite, detailsOf, handleOf, identifierTokens,
+  implementations, kindName, leftOver, lineAt, named, Session, flushStores,
+  newSession, openSnapshot, rootOf, snapshotWith, pathInSnapshot, references,
+  resolveHandle, search, siteOrder, snapshotId, sourceText, targetAt, tokenAt,
+  unaccounted
 }
 
 import tools.mcp_navigation.{
@@ -233,10 +195,16 @@ onlyBeta c = c.radius
 """
 
 leftSource : String
-leftSource = "export both : Int\nboth = 1\n"
+leftSource = """
+  export both : Int
+  both = 1
+  """
 
 rightSource : String
-rightSource = "export both : Int\nboth = 2\n"
+rightSource = """
+  export both : Int
+  both = 2
+  """
 
 clashSource : String
 clashSource =
@@ -854,7 +822,10 @@ viaQualifier act = A.runs act
 """
 
 utilsSource : String
-utilsSource = "export greet : Int\ngreet = 1\n"
+utilsSource = """
+  export greet : Int
+  greet = 1
+  """
 
 memberSource : String
 memberSource = """
@@ -1016,7 +987,10 @@ export impl Loud Horn where
 """
 
 soundsSource : String
-soundsSource = "export interface Loud a where\n  loud : a -> Int\n"
+soundsSource = """
+  export interface Loud a where
+    loud : a -> Int
+  """
 
 subjectTestSource : String
 subjectTestSource =
@@ -1038,7 +1012,10 @@ cellOf n = Ref (helped + n)
 """
 
 helpSource : String
-helpSource = "export helped : Int\nhelped = 1\n"
+helpSource = """
+  export helped : Int
+  helped = 1
+  """
 
 oddFiles : List (String, String)
 oddFiles = [
@@ -1405,21 +1382,51 @@ test "the projects around a project count for an answer" = inProject
     let written = map (writeIn dir) [
       ("medaka.toml", manifestOf "main" [("one", "dep")]),
       ("dep/medaka.toml", manifestOf "one" []),
-      ("dep/lib.mdk", "export deep : Int\ndeep = 1\n"),
+      ("dep/lib.mdk", """
+        export deep : Int
+        deep = 1
+        """),
       (
         "own.mdk",
-        "import one.lib.{deep}\n\nexport shared : Int\nshared = deep\n\nhidden : Int -> Int\nhidden one = one\n\nexport interface Kind a where\n  kind : a -> Int\n",
+        """
+        import one.lib.{deep}
+
+        export shared : Int
+        shared = deep
+
+        hidden : Int -> Int
+        hidden one = one
+
+        export interface Kind a where
+          kind : a -> Int
+        """,
       ),
       (
         "ops.mdk",
-        "same : Int -> Bool\nsame n = n == 1 && eq n 2\n\nless : Int -> Int\nless n = n - 1\n\nturned : Int -> List Bool\nturned n =\n  -n :: []\n  |> map (/= 1)\n",
+        """
+        same : Int -> Bool
+        same n = n == 1 && eq n 2
+
+        less : Int -> Int
+        less n = n - 1
+
+        turned : Int -> List Bool
+        turned n =
+          -n :: []
+          |> map (/= 1)
+        """,
       ),
       ("outer/medaka.toml", manifestOf "outer" []),
       ("outer/other.mdk", "x = 1\n"),
       ("outer/inner/medaka.toml", manifestOf "inner" [("main", "../..")]),
       (
         "outer/inner/use.mdk",
-        "import main.own.{shared, Kind}\n\nimpl Kind Int where\n  kind n = n + shared\n",
+        """
+        import main.own.{shared, Kind}
+
+        impl Kind Int where
+          kind n = n + shared
+        """,
       ),
     ]
     let session = newSession ()
@@ -1534,10 +1541,24 @@ test "a snapshot is another once a library file a load can read is another" = in
       [
         ("medaka.toml", manifestOf "main" [("one", "dep")]),
         ("dep/medaka.toml", manifestOf "one" []),
-        ("dep/a.mdk", "export f : Int\nf = 1\n"),
-        ("dep/b.mdk", "export f : Int\nf = 2\n"),
-        ("dep/help_test.mdk", "export helped : Int\nhelped = 1\n"),
-        ("own.mdk", "import one.h.{f}\n\nexport shared : Int\nshared = f\n"),
+        ("dep/a.mdk", """
+          export f : Int
+          f = 1
+          """),
+        ("dep/b.mdk", """
+          export f : Int
+          f = 2
+          """),
+        ("dep/help_test.mdk", """
+          export helped : Int
+          helped = 1
+          """),
+        ("own.mdk", """
+          import one.h.{f}
+
+          export shared : Int
+          shared = f
+          """),
       ]
     -- The link's name sorts after its file's, so the walk meets it second.
     let linked = isOk (createSymlink "a.mdk" "\{dir}/dep/h.mdk")
@@ -1546,7 +1567,10 @@ test "a snapshot is another once a library file a load can read is another" = in
     let first = idNow ()
     let again = idNow ()
     let edited =
-      writeIn dir ("dep/help_test.mdk", "export helped : Int\nhelped = 2\n")
+      writeIn dir ("dep/help_test.mdk", """
+        export helped : Int
+        helped = 2
+        """)
     let afterTest = idNow ()
     let turned =
       isOk (removeFile "\{dir}/dep/h.mdk")
@@ -1574,8 +1598,16 @@ test "a snapshot is another once a manifest comes below a dependency" = inProjec
     let written = map (writeIn dir) [
       ("medaka.toml", manifestOf "main" [("one", "dep")]),
       ("dep/medaka.toml", manifestOf "one" []),
-      ("dep/sub/h.mdk", "export f : Int\nf = 1\n"),
-      ("own.mdk", "import one.sub.h.{f}\n\nexport shared : Int\nshared = f\n"),
+      ("dep/sub/h.mdk", """
+        export f : Int
+        f = 1
+        """),
+      ("own.mdk", """
+        import one.sub.h.{f}
+
+        export shared : Int
+        shared = f
+        """),
     ]
     let session = newSession ()
     let idNow () = (openSnapshot session (library ()) "\{dir}/own.mdk").snId
@@ -1602,15 +1634,28 @@ test "a snapshot is another once a manifest comes below a dependency" = inProjec
 test "a snapshot is another once the place a linked file is really in is another" = inProject
   []
   (dir =>
-    let program = "import h.{f}\n\nmain = println f\n"
+    let program = """
+      import h.{f}
+
+      main = println f
+      """
     let written = map (writeIn dir) [
       ("app/medaka.toml", manifestOf "app" []),
-      ("app/h.mdk", "export f : Int\nf = 1\n"),
+      ("app/h.mdk", """
+        export f : Int
+        f = 1
+        """),
       ("shared/medaka.toml", manifestOf "shared" []),
-      ("shared/h.mdk", "export f : Int\nf = 2\n"),
+      ("shared/h.mdk", """
+        export f : Int
+        f = 2
+        """),
       ("shared/main.mdk", program),
       ("other/medaka.toml", manifestOf "other" []),
-      ("other/h.mdk", "export f : Int\nf = 3\n"),
+      ("other/h.mdk", """
+        export f : Int
+        f = 3
+        """),
       ("other/main.mdk", program),
     ]
     let linked = isOk (createSymlink "../shared/main.mdk" "\{dir}/app/main.mdk")
@@ -1618,7 +1663,10 @@ test "a snapshot is another once the place a linked file is really in is another
     let idNow () = (openSnapshot session (library ()) "\{dir}/app/h.mdk").snId
     let first = idNow ()
     let again = idNow ()
-    let edited = writeIn dir ("shared/h.mdk", "export f : Int\nf = 4\n")
+    let edited = writeIn dir ("shared/h.mdk", """
+      export f : Int
+      f = 4
+      """)
     let afterEdit = idNow ()
     let turned =
       isOk (removeFile "\{dir}/app/main.mdk")
@@ -1668,32 +1716,49 @@ anotherAfter files links entry change = inProject files (dir =>
 usesDep : List (String, String)
 usesDep = [
   ("app/medaka.toml", manifestOf "app" [("dep", "../dep")]),
-  ("app/main.mdk", "import dep.m.{n}\n\nmain = println n\n"),
+  ("app/main.mdk", """
+    import dep.m.{n}
+
+    main = println n
+    """),
   ("dep/medaka.toml", manifestOf "dep" []),
 ]
 
 -- A program that reads `h` from the directory its file is in.
 readsBeside : String
-readsBeside = "import h.{f}\n\nmain = println f\n"
+readsBeside = """
+  import h.{f}
+
+  main = println f
+  """
 
 fIs : Int -> String
 fIs n = "export f : Int\nf = \{intToString n}\n"
 
 test "a snapshot is another once a directory comes that has a dependency's name" = anotherAfter
-  (("dep/m.mdk", "export n : Int\nn = 1\n") :: usesDep)
+  (("dep/m.mdk", """
+    export n : Int
+    n = 1
+    """) :: usesDep)
   []
   "app/main.mdk"
   (dir => isOk (makeDirAll "\{dir}/app/dep"))
 
 test "a snapshot is another once a link that leads nowhere comes as a manifest" = anotherAfter
-  (("dep/sub/m.mdk", "export n : Int\nn = 1\n") :: usesDep)
+  (("dep/sub/m.mdk", """
+    export n : Int
+    n = 1
+    """) :: usesDep)
   []
   "app/main.mdk"
   (dir => isOk (createSymlink "nowhere" "\{dir}/dep/sub/medaka.toml"))
 
 test "a snapshot is another once a manifest comes above the file a dependency's link leads to" =
   anotherAfter
-    (("third/m.mdk", "export n : Int\nn = 1\n") :: usesDep)
+    (("third/m.mdk", """
+      export n : Int
+      n = 1
+      """) :: usesDep)
     [("../third/m.mdk", "dep/m.mdk")]
     "app/main.mdk"
     (dir => writeIn dir ("third/medaka.toml", manifestOf "third" []))
@@ -1745,12 +1810,23 @@ test "the library below a project's directory is the library" =
     [
       ("lib/runtime.mdk", ""),
       ("lib/core.mdk", ""),
-      ("lib/text.mdk", "export shout : String -> String\nshout s = s\n"),
+      ("lib/text.mdk", """
+        export shout : String -> String
+        shout s = s
+        """),
       (
         "main.mdk",
-        "import text.{shout}\n\nloud : String\nloud = shout \"a\"\n",
+        """
+        import text.{shout}
+
+        loud : String
+        loud = shout "a"
+        """,
       ),
-      ("own/text.mdk", "export shout : String -> String\nshout s = s\n"),
+      ("own/text.mdk", """
+        export shout : String -> String
+        shout s = s
+        """),
     ]
     (dir =>
       let snap = openSnapshot (newSession ()) "\{dir}/lib" "\{dir}/main.mdk"
@@ -1792,8 +1868,14 @@ test "a handle names one symbol of one snapshot" =
     [
       ("runtime.mdk", ""),
       ("core.mdk", ""),
-      ("a.mdk", "export one : Int\none = 1\n"),
-      ("b.mdk", "export one : Int\none = 2\n"),
+      ("a.mdk", """
+        export one : Int
+        one = 1
+        """),
+      ("b.mdk", """
+        export one : Int
+        one = 2
+        """),
     ]
     (dir =>
       let session = newSession ()
@@ -1810,10 +1892,16 @@ test "a handle names one symbol of one snapshot" =
         map (h => handleOutcome (resolveHandle session dir h)) handles
       let foreign =
         map (h => handleOutcome (resolveHandle (newSession ()) dir h)) handles
-      let edited = writeText "\{dir}/b.mdk" "export one : Int\none = 3\n"
+      let edited = writeText "\{dir}/b.mdk" """
+        export one : Int
+        one = 3
+        """
       let stale = map (h => handleOutcome (resolveHandle session dir h)) handles
       let later = open ()
-      let restored = writeText "\{dir}/b.mdk" "export one : Int\none = 2\n"
+      let restored = writeText "\{dir}/b.mdk" """
+        export one : Int
+        one = 2
+        """
       let again = open ()
       [
         (
@@ -1903,7 +1991,11 @@ test "a declared name is found whole, narrowed by a module, an owner or a kind" 
 test "a field's declaration is its own, though another record of its module has the name" = inProject
   ((
       "pairs.mdk",
-      "public export data Person = { name : String }\n\npublic export data Town = { name : String, size : Int }\n",
+      """
+      public export data Person = { name : String }
+
+      public export data Town = { name : String, size : Int }
+      """,
     )
     :: projectFiles)
   (dir =>
@@ -2211,7 +2303,10 @@ test "a snapshot after an edit answers as one built from nothing, and indexes on
     let brokenAgrees = agrees "a file that stops parsing"
     let wroteGone =
       writeIn dir ("middle.mdk", middleSource)
-        && writeIn dir ("alpha.mdk", "export other : Int\nother = 1\n")
+        && writeIn dir ("alpha.mdk", """
+          export other : Int
+          other = 1
+          """)
     let goneAgrees = agrees "exports that go away under their uses"
     let wroteFirst = writeIn dir ("alpha.mdk", alphaSource)
     let restoredAgrees = agrees "the first texts again"
@@ -2253,14 +2348,34 @@ subjectFiles : List (String, String)
 subjectFiles = [
   (
     "sub.mdk",
-    "export shown : Int\nshown = inner + 1\n\ninner : Int\ninner = 1\n",
+    """
+    export shown : Int
+    shown = inner + 1
+
+    inner : Int
+    inner = 1
+    """,
   ),
   (
     "sub_test.mdk",
-    "import sub.{shown, inner}\n\nboth : Int\nboth = shown + inner\n",
+    """
+    import sub.{shown, inner}
+
+    both : Int
+    both = shown + inner
+    """,
   ),
-  ("user.mdk", "import sub.{shown}\n\nexport used : Int\nused = shown\n"),
-  ("main.mdk", "import user.{used}\n\nmain = used\n"),
+  ("user.mdk", """
+    import sub.{shown}
+
+    export used : Int
+    used = shown
+    """),
+  ("main.mdk", """
+    import user.{used}
+
+    main = used
+    """),
 ]
 
 test "a private name is indexed again for its module's test sibling, and for no other importer" = inProject
@@ -2272,7 +2387,13 @@ test "a private name is indexed again for its module's test sibling, and for no 
     let first = length (indexedFor (warm ()))
     let wrote = writeIn dir (
       "sub.mdk",
-      "export shown : Int\nshown = kept + 1\n\nkept : Int\nkept = 1\n",
+      """
+      export shown : Int
+      shown = kept + 1
+
+      kept : Int
+      kept = 1
+      """,
     )
     let after = warm ()
     [
@@ -2294,16 +2415,46 @@ grownFiles : List (String, String)
 grownFiles = [
   (
     "sub.mdk",
-    "export shown : Int\nshown = inner + 1\n\ninner : Int\ninner = 1\n",
+    """
+    export shown : Int
+    shown = inner + 1
+
+    inner : Int
+    inner = 1
+    """,
   ),
-  ("user.mdk", "import sub.{shown}\n\nexport used : Int\nused = shown\n"),
-  ("waits.mdk", "import later.{late}\n\nexport waited : Int\nwaited = late\n"),
-  ("named.mdk", "import sub.shown\n\nexport viaName : Int\nviaName = shown\n"),
+  ("user.mdk", """
+    import sub.{shown}
+
+    export used : Int
+    used = shown
+    """),
+  ("waits.mdk", """
+    import later.{late}
+
+    export waited : Int
+    waited = late
+    """),
+  ("named.mdk", """
+    import sub.shown
+
+    export viaName : Int
+    viaName = shown
+    """),
   (
     "lists.mdk",
-    "import list.{reverse}\n\nexport turned : List Int\nturned = reverse [1, 2]\n",
+    """
+    import list.{reverse}
+
+    export turned : List Int
+    turned = reverse [1, 2]
+    """,
   ),
-  ("main.mdk", "import user.{used}\n\nmain = used\n"),
+  ("main.mdk", """
+    import user.{used}
+
+    main = used
+    """),
 ]
 
 test "a file more or fewer is indexed with the files it changes the reading of, and no other" = inProject
@@ -2334,25 +2485,42 @@ test "a file more or fewer is indexed with the files it changes the reading of, 
     let (apart, apartAgrees) =
       step
         "a file nothing names"
-        (add "apart.mdk" "export apart : Int\napart = 1\n")
+        (add "apart.mdk" """
+          export apart : Int
+          apart = 1
+          """)
     let (sibling, siblingAgrees) =
       step
         "a test sibling"
         (add
           "sub_test.mdk"
-          "import sub.{shown, inner}\n\nboth : Int\nboth = shown + inner\n")
+          """
+          import sub.{shown, inner}
+
+          both : Int
+          both = shown + inner
+          """)
     let (later, laterAgrees) =
       step
         "the module an import was waiting for"
-        (add "later.mdk" "export late : Int\nlate = 3\n")
+        (add "later.mdk" """
+          export late : Int
+          late = 3
+          """)
     let (nested, nestedAgrees) =
       step
         "a module where an import named a name"
-        (add "sub/shown.mdk" "export shown : Int\nshown = 5\n")
+        (add "sub/shown.mdk" """
+          export shown : Int
+          shown = 5
+          """)
     let (shadow, shadowAgrees) =
       step
         "a module of the library's name"
-        (add "list.mdk" "export reverse : List a -> List a\nreverse xs = xs\n")
+        (add "list.mdk" """
+          export reverse : List a -> List a
+          reverse xs = xs
+          """)
     let (unshadowed, unshadowedAgrees) =
       step "the library's module again" (remove "list.mdk")
     let (unnested, unnestedAgrees) =
@@ -2366,7 +2534,12 @@ test "a file more or fewer is indexed with the files it changes the reading of, 
       isOk (removeFile "\{dir}/user.mdk")
         && writeIn dir (
           "deep/user.mdk",
-          "import sub.{shown}\n\nexport used : Int\nused = shown\n",
+          """
+          import sub.{shown}
+
+          export used : Int
+          used = shown
+          """,
         ))
     [
         ("the first build indexes every file", expectTrue (first > 8)),
@@ -2437,10 +2610,27 @@ cycleFiles : List (String, String)
 cycleFiles = [
   (
     "one.mdk",
-    "import two.{second}\n\nexport first : Int\nfirst = 1\n\nexport third : Int\nthird = second\n",
+    """
+    import two.{second}
+
+    export first : Int
+    first = 1
+
+    export third : Int
+    third = second
+    """,
   ),
-  ("two.mdk", "import one.{first}\n\nexport second : Int\nsecond = first\n"),
-  ("main.mdk", "import one.{first, third}\n\nmain = first + third\n"),
+  ("two.mdk", """
+    import one.{first}
+
+    export second : Int
+    second = first
+    """),
+  ("main.mdk", """
+    import one.{first, third}
+
+    main = first + third
+    """),
 ]
 
 test "modules that import each other answer after an edit as a build from nothing does" = inProject
@@ -2454,12 +2644,28 @@ test "modules that import each other answer after an edit as a build from nothin
     let first = length (indexedFor (warm ()))
     let wroteTwo = writeIn dir (
       "two.mdk",
-      "import one.{first}\n\nexport second : Int\nsecond = first\n\nexport fourth : Int\nfourth = second\n",
+      """
+      import one.{first}
+
+      export second : Int
+      second = first
+
+      export fourth : Int
+      fourth = second
+      """,
     )
     let afterTwo = agrees "after an export in the one indexed first"
     let wroteOne = writeIn dir (
       "one.mdk",
-      "import two.{second, fourth}\n\nexport first : Int\nfirst = 1\n\nexport third : Int\nthird = second + fourth\n",
+      """
+      import two.{second, fourth}
+
+      export first : Int
+      first = 1
+
+      export third : Int
+      third = second + fourth
+      """,
     )
     let afterOne = agrees "after a use of it in the other"
     [
@@ -2471,7 +2677,12 @@ test "modules that import each other answer after an edit as a build from nothin
 
 baseSource : String
 baseSource =
-  "public export data Shape = Dot | Box Int\n\nexport unit : Int\nunit = 1\n"
+  """
+  public export data Shape = Dot | Box Int
+
+  export unit : Int
+  unit = 1
+  """
 
 chainFiles : List (String, String)
 chainFiles = [
@@ -2479,17 +2690,37 @@ chainFiles = [
   ("pass.mdk", "export import base.{Shape(..)}\n"),
   (
     "mid.mdk",
-    "import base.{unit}\n\nexport twice : Int\ntwice = unit + unit\n",
+    """
+    import base.{unit}
+
+    export twice : Int
+    twice = unit + unit
+    """,
   ),
   (
     "far.mdk",
-    "import pass.{Shape(..)}\n\nexport boxed : Int -> Shape\nboxed width = Box { width }\n",
+    """
+    import pass.{Shape(..)}
+
+    export boxed : Int -> Shape
+    boxed width = Box { width }
+    """,
   ),
   (
     "top.mdk",
-    "import mid.{twice}\n\nexport top : Int\ntop = twice + Mid.later\n",
+    """
+    import mid.{twice}
+
+    export top : Int
+    top = twice + Mid.later
+    """,
   ),
-  ("main.mdk", "import far.{boxed}\nimport top.{top}\n\nmain = top\n"),
+  ("main.mdk", """
+    import far.{boxed}
+    import top.{top}
+
+    main = top
+    """),
 ]
 
 test "a change to a module's names is indexed again in the files that asked for them" = inProject
@@ -2522,7 +2753,15 @@ test "a change to a module's names is indexed again in the files that asked for 
     let ringAgrees = agrees "a new constructor"
     let wroteLater = writeIn dir (
       "mid.mdk",
-      "import base.{unit}\n\nexport twice : Int\ntwice = unit + unit\n\nexport later : Int\nlater = 4\n",
+      """
+      import base.{unit}
+
+      export twice : Int
+      twice = unit + unit
+
+      export later : Int
+      later = 4
+      """,
     )
     let afterLater = indexedFor (warm ())
     let laterAgrees = agrees "a name a file asked for before it was there"
@@ -2568,7 +2807,27 @@ test "a change to a module's names is indexed again in the files that asked for 
 -- lines, a doctest, and a name nothing declares.
 storedSource : String
 storedSource =
-  "{- A comment\n   over two lines. -}\nimport alpha.{value}\n\n{- | Twice a number.\n\n   > twice 2\n   4 -}\nexport twice : Int -> Int\ntwice n = n + n + value\n\nexport text : String\ntext = \"\"\"\n  two\n  lines\n  \"\"\"\n\nlost : Int\nlost = nowhere\n"
+  """
+  {- A comment
+     over two lines. -}
+  import alpha.{value}
+
+  {- | Twice a number.
+
+     > twice 2
+     4 -}
+  export twice : Int -> Int
+  twice n = n + n + value
+
+  export text : String
+  text = \"\"\"
+    two
+    lines
+    \"\"\"
+
+  lost : Int
+  lost = nowhere
+  """
 
 storedFiles : List (String, String)
 storedFiles = ("stored.mdk", storedSource) :: projectFiles
@@ -2718,7 +2977,10 @@ test "a build that reads a store answers as one from nothing, and indexes what t
         let (afterWild, wildAgrees) = process "one"
         let before = storedNames storeDir
         let wroteFresh =
-          writeIn dir ("fresh.mdk", "export fresh : Int\nfresh = 1\n")
+          writeIn dir ("fresh.mdk", """
+            export fresh : Int
+            fresh = 1
+            """)
         let (afterFresh, freshAgrees) = process "one"
         let withFresh = storedNames storeDir
         let removedFresh = isOk (removeFile "\{dir}/fresh.mdk")

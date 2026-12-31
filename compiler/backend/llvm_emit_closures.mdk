@@ -28,7 +28,7 @@ import support.ordmap.{OrdMap, omInsert, omLookup, omHasKey, omEmpty}
 
 -- shadow-insert a placeholder env entry per run name (word "0", LTClosure) over
 -- `env`, for capture-name computation only — siblings shadow the same name in the
--- enclosing scope, matching the old `sibEnv ++ env` first-match-wins concat.
+-- enclosing scope.
 export
 sibPlaceholderEnv : List String -> OrdMap (String, LTy) -> OrdMap (String, LTy)
 sibPlaceholderEnv names env =

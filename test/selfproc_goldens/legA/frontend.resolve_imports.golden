@@ -19,7 +19,6 @@ importNameErrors : (String -> Option ModuleExports) -> UsePath -> ModuleExports 
 importNameOrigins : Map String ModuleExports -> UsePath -> List (String, String, List String)
 importNamesIn : Ns -> Map String ModuleExports -> UsePath -> List String
 importedCtorDecls : ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> List Decl -> List Decl
-importedCtorDeclsLast : List Decl -> List SiblingPair -> List (String, List Decl) -> List (String, List Decl) -> List Decl
 importedCtorDeclsStep : Option ModuleExports -> ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> (String, List Decl) -> (List Decl, ModuleExports)
 importedCtorExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> ModuleExports
 importedEffects : Map String ModuleExports -> List Decl -> List String

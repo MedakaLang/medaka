@@ -102,6 +102,14 @@
 -- digest that differs from the nodes present, a missing, truncated or extra
 -- node, a section count that differs from the nodes present, or any component
 -- refusal is an `Err`, never a partial record.
+import types.tc_slots.{
+  PredicateSlot(..), PredicateSlotArgs(..), MethodPredicateSlot(..),
+  CDeclaredPrefix(..)
+}
+import types.tc_decl_envs.{
+  RecordInfo(..), BuiltinClasses(..), PublishedInvocationView(..), Kind(..),
+  Polarity(..)
+}
 import list.{isSortedBy, mapAccum, reverse, sortOn}
 import string as S
 import map as IdMap
@@ -127,11 +135,6 @@ import types.repr.{
   Mono(..), Tyvar(..), Scheme(..), AuthResidual(..), VecObl(..), IfaceRef(..)
 }
 import types.stored_reads.{StoredRow(..)}
-import types.tc_types.{
-  RecordInfo(..), PredicateSlot(..), PredicateSlotArgs(..),
-  MethodPredicateSlot(..), CDeclaredPrefix(..), BuiltinClasses(..),
-  PublishedInvocationView(..), Kind(..), Polarity(..)
-}
 import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), EffLabel(..)}
 import types.effect_authority.{
   AuthBinder(..), Authority(..), Authvar(..), scopeLevel

@@ -9,22 +9,12 @@ import test.{expectEach, expectEqual, expectNone}
 import frontend.parser.{parse}
 import hash_map.{new as hmNew, get as hmGet}
 import list.{sort}
-import tools.refindex.{
-  ImportScope(..),
-  addExport,
-  mkKey,
-  newCtx,
-  nsCtor,
-  nsEffect,
-  nsIface,
-  nsMethod,
-  nsTy,
-  nsVal,
-  processImports,
-  registerReExports,
-  scopeSlot,
-  sep,
+import tools.refindex_imports.{ImportScope(..), processImports}
+import tools.refindex_exports.{addExport, registerReExports}
+import tools.refindex_keys.{
+  mkKey, nsCtor, nsEffect, nsIface, nsMethod, nsTy, nsVal, scopeSlot, sep
 }
+import tools.refindex_context.{newCtx}
 
 -- The origin key the value `foo` has in a scope built from [src]'s imports,
 -- where modules `a` and `b` each export their own `foo`.
@@ -51,13 +41,19 @@ test "an explicit import binds over a wildcard of the same name, in either order
       "explicit first",
       expectEqual
         (Some (mkKey "a" nsVal "foo"))
-        (importedFoo "import a.{foo}\nimport b.*\n"),
+        (importedFoo """
+          import a.{foo}
+          import b.*
+          """),
     ),
     (
       "wildcard first",
       expectEqual
         (Some (mkKey "a" nsVal "foo"))
-        (importedFoo "import b.*\nimport a.{foo}\n"),
+        (importedFoo """
+          import b.*
+          import a.{foo}
+          """),
     ),
     (
       "a wildcard alone",
@@ -218,8 +214,14 @@ carriedKeys ns kinds src =
 
 test "L10(a): a name a hub's list re-exports answers over the one its wildcard brings, on either side of it" =
   let from mid ns = mkKey mid ns "x"
-  let wildFirst = "export import a.*\nexport import b.{x}\n"
-  let wildLast = "export import b.{x}\nexport import a.*\n"
+  let wildFirst = """
+    export import a.*
+    export import b.{x}
+    """
+  let wildLast = """
+    export import b.{x}
+    export import a.*
+    """
   expectEach
     (flatMap
         (ns => [
@@ -244,6 +246,9 @@ test "L10(a): a name a hub's list re-exports answers over the one its wildcard b
           "two wildcards bring both",
           expectEqual
             [from "a" nsTy, from "b" nsTy]
-            (carriedKeys nsTy [nsTy] "export import a.*\nexport import b.*\n"),
+            (carriedKeys nsTy [nsTy] """
+              export import a.*
+              export import b.*
+              """),
         ),
       ])

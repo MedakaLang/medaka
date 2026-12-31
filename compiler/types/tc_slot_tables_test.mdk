@@ -1,0 +1,35 @@
+-- Tests of `types.tc_slot_tables`: the rows of a table qualified by module.
+
+import types.tc_slot_tables.{
+  qualTableOf, qualRowsAt, qualRows, qualPrepend, qualModuleRows
+}
+import test.{expectEach, expectEqual}
+
+test "a qualified table answers for a module and a name from the rows of that module, newest first" =
+  let older = qualTableOf [(("a", "f"), 1), (("b", "f"), 2), (("a", "g"), 3)]
+  let t = qualPrepend [(("a", "g"), 4), (("c", "f"), 5), (("a", "f"), 6)] older
+  expectEach [
+    (
+      "the rows in order",
+      expectEqual
+        [
+          (("a", "g"), 4),
+          (("c", "f"), 5),
+          (("a", "f"), 6),
+          (("a", "f"), 1),
+          (("b", "f"), 2),
+          (("a", "g"), 3),
+        ]
+        (qualRows t),
+    ),
+    (
+      "one module's rows",
+      expectEqual
+        [("g", 4), ("f", 6), ("f", 1), ("g", 3)]
+        (qualModuleRows "a" t),
+    ),
+    ("one name of a module", expectEqual [6, 1] (qualRowsAt "a" "f" t)),
+    ("the same name elsewhere", expectEqual [2] (qualRowsAt "b" "f" t)),
+    ("a name the module has no row of", expectEqual [] (qualRowsAt "c" "g" t)),
+    ("a module with no rows", expectEqual [] (qualModuleRows "d" t)),
+  ]

@@ -69,7 +69,8 @@ Three of the rows below are also enforced, syntactically, by
 `compiler/tools/lint.mdk` (#3235): `rule-test-bool-literal-equal`
 (`expectEqual True e`), `rule-test-equal-in-true` (`expectTrue (a == b)`) and
 `rule-prelude-shadow` (any module redeclaring the prelude's
-`isOk`/`isErr`/`isSome`/`isNone`). The first two carry `--fix`. They are gated,
+`isOk`/`isErr`/`isSome`/`isNone`). The first two carry `--fix`, as does the
+baselined `rule-test-equal-none` (`expectEqual None e`). The three are gated,
 not baselined, so a new one of those three shapes fails the commit rather than
 accumulating. Everything else in this table is yours to get right. A sprint
 packet whose §5 names a test file should name the verb from here too — see the
@@ -192,8 +193,9 @@ original prediction:
   disposed, its unit-test-shaped sites stayed in-file because they asserted
   properties of private record types and widening the central module for test
   access was out of scope. The Phase 4 split reversed that: each `tc_*` module
-  has a `tc_<name>_test.mdk` sibling, and `typecheck_test.mdk` holds only what
-  tests the entry. Put a new typechecker test in the sibling of the module that
+  has a `tc_<name>_test.mdk` sibling. Tests of a whole check are in the
+  `typecheck_<subject>_test.mdk` files, and `typecheck_test.mdk` holds those of
+  the entry's own drives. Put a new typechecker test in the sibling of the module that
   owns the declaration (`compiler/types/ARCHITECTURE.md` names the owner).
 - **`compiler/types/route_key.mdk` → stayed in-file.** Its fixtures
   (`rkTyInt`/`rkTyBool`/`rkTyList`) are *also* pinned by the #1110 ratchet

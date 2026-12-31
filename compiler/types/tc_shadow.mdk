@@ -9,45 +9,30 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import list.{lookup}
+import types.tc_term_env.{hasImportDefiner, lookupStandaloneValue}
 import types.tc_scheme.{
   qualConstraintDecl, clampPrefix, predicateSlotCSlots, predicateSlotArgs
 }
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  funConstraintDeclaredFor,
-  AdmittedAnswer(..),
-  CDeclared(..),
-  CDeclaredPrefix(..),
-  CSlot(..),
-  EvCell,
-  GraphCtx,
-  ImplEnv,
-  MethodTrackedInstantiation,
-  ModuleCtx,
-  TcEnv(..),
-  ValueScheme,
-  siteFor,
-  MethodEntry(..),
-}
-import types.tc_mono.{nthFunDomain, substMono}
-import types.tc_diag_text.{ambiguousShadowHelp, shadowIfaceLabel}
-import types.tc_env.{
-  hasImportDefiner,
-  lookupIdxById,
-  lookupStandaloneValue,
-  methodRowIface,
-}
-import types.publish.{Behind(..), Clash(..), TcDiag(..), frozenClash}
-import types.tc_diag.{pushTypeErrorHelpFixAt, recordOncePerBinding}
-import types.tc_scope.{
-  ifaceSortKey,
-  methodAdmittedHere,
-  methodEntryHere,
-  methodVisibleHere,
-}
-import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve.{admittedSelection}
+import types.tc_diag_text.{ambiguousShadowHelp, shadowIfaceLabel}
+import types.tc_goals.{EvCell, MethodTrackedInstantiation}
+import types.tc_types.{
+  funConstraintDeclaredFor, GraphCtx, ModuleCtx, TcEnv(..), siteFor
+}
+import types.tc_diag.{pushTypeErrorHelpFixAt, recordOncePerBinding}
+import types.tc_slots.{CDeclared(..), CDeclaredPrefix(..), CSlot(..)}
+import types.tc_decl_envs.{ImplEnv, MethodEntry(..)}
+import types.tc_method_env.{lookupIdxById, methodRowIface}
+import types.tc_mono.{nthFunDomain, substMono}
+import types.tc_scope.{
+  ifaceSortKey, methodAdmittedHere, methodEntryHere, methodVisibleHere
+}
+import types.tc_bindings.{ValueScheme}
+import types.tc_walks.{AdmittedAnswer(..)}
+import types.tc_solve_givens.{lookupPredicateSlots}
+import list.{lookup}
+import support.diag_codes.{DiagCode(..)}
+import types.publish.{Behind(..), Clash(..), TcDiag(..), frozenClash}
 import frontend.ast.{EvId(..), Loc(..), orElseLoc}
 import types.repr.{IfaceRef(..), Mono(..), ppMono}
 import support.util.{
@@ -142,9 +127,9 @@ declaredConstraintFor mctx name = match qualConstraintDecl mctx name
   -- #739: source-exact fallback.  An EXPLICITLY-imported name (present in
   -- currentImportDefinersRef) whose (import-source, name) qual entry is ABSENT is
   -- genuinely UNCONSTRAINED in its source module — every module's constrained fns ARE
-  -- attributed into crossModuleFunConstraintsQualRef when it is processed, so a MISS for a
+  -- attributed into `crossModuleFunPredicateSlotsQualRef` when it is processed, so a MISS for a
   -- known import means "no constraint", not "look elsewhere".  Do NOT fall back to the
-  -- bare-name funConstraintsRef here: on the emit path that table is JOINTLY seeded across
+  -- bare-name funPredicateSlotsRef here: on the emit path that table is JOINTLY seeded across
   -- every module (aliasConstraintEntries), so a DIFFERENT module's same-named CONSTRAINED
   -- fn (`p.f : Display a => …`) would be misattributed to this unconstrained callee
   -- (`q.f`), and per-module tyvarCounter reset makes its constraint id collide with a fresh

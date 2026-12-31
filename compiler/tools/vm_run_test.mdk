@@ -1,3 +1,5 @@
+import types.tc_decl_envs.{DeclEnvModule(..)}
+import types.tc_drive.{Driven(..), StepKeys(..)}
 import test_process.{
   underRoot, withScratchDir, boundedVerb, boundedVerbSeconds,
   spawnTimeoutSeconds
@@ -16,7 +18,6 @@ import frontend.ast.{Decl}
 import types.program_facts.{factsOfElab}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{driveInputsFor, elaborateModulesKeyed}
-import types.tc_types.{StepKeys(..), DeclEnvModule(..)}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees, executedMainRequirement
@@ -1191,7 +1192,10 @@ test "VM source-site literals do not capture user bindings" = expectAll [
   runCase
     "main = let __site__ = s x y ex ey => x + y in __site__ \"fish\" 2 3 4 5\n"
     ["5\n"],
-  runCase "__site__ s x y ex ey = x + y\nmain = __site__ \"fish\" 2 3 4 5\n" [
+  runCase """
+    __site__ s x y ex ey = x + y
+    main = __site__ "fish" 2 3 4 5
+    """ [
     "5\n",
   ],
 ]
@@ -1430,7 +1434,12 @@ endingPrograms = [
   ("exits", "main = exit 3\n", 3, ""),
   (
     "overflows the stack",
-    "deep : Int -> Int\ndeep n = 1 + deep (n + 1)\n\nmain = println (deep 0)\n",
+    """
+    deep : Int -> Int
+    deep n = 1 + deep (n + 1)
+
+    main = println (deep 0)
+    """,
     1,
     "[E-STACK-OVERFLOW]",
   ),
@@ -1544,7 +1553,7 @@ checkedAgainst libraries loads source paths = do
   let sources = filter ((m, _) => elem m loads) libraries ++ [("app", source)]
   let desugared = map ((m, src) => (m, desugarIn m (P.parse src))) sources
   let driver = EntryKey "async" "runMain"
-  let ((elab, _, outputs), rows) =
+  let (Driven { made = elab, outputs, ... }, rows) =
     elaborateModulesKeyed
       (executedMainInputs (driveInputsFor None False []) driver desugared)
       (valueMainCandidate [] desugared)

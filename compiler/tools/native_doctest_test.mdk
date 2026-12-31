@@ -1,7 +1,7 @@
 -- Tests for `compiler/tools/native_doctest.mdk`: which examples a failed probe
 -- build is laid at.
 
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import map as M
 import tools.doctest.{Example(..)}
 import tools.native_doctest.{
@@ -65,29 +65,25 @@ test "two errors blame each its own example, and two in one example join" =
         "error: /tmp/p/dt_a.mdk:5:1: first\nerror: /tmp/p/dt_a.mdk:8:1: third\nerror: /tmp/p/dt_a.mdk:5:9: second"))
 
 test "an error outside every example's binding blames no example" = expectAll [
-  expectEqual
-    None
+  expectNone
     (map
       M.entries
       (exampleBlames
         owners
         "/tmp/p/dt_a.mdk"
         "error: /tmp/p/dt_a.mdk:3:0: in the target\nerror: /tmp/p/dt_a.mdk:5:1: in an example")),
-  expectEqual
-    None
+  expectNone
     (map
       M.entries
       (exampleBlames
         owners
         "/tmp/p/dt_a.mdk"
         "error: /tmp/p/dt_a.mdk:11:2: in a runner")),
-  expectEqual
-    None
+  expectNone
     (map
       M.entries
       (exampleBlames owners "/tmp/p/dt_a.mdk" "error: no position")),
-  expectEqual
-    None
+  expectNone
     (map M.entries (exampleBlames owners "/tmp/p/dt_a.mdk" "clang: not found")),
 ]
 

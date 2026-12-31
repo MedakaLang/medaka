@@ -1,6 +1,6 @@
 import test.{
-  Expectation, expectAll, expectEqual, expectFalse, expectTextContainsAll,
-  expectTrue, fail
+  Expectation, expectAll, expectEqual, expectNone, expectFalse,
+  expectTextContainsAll, expectTrue, fail
 }
 import test_process.{medakaBin, boundedVerb, withScratchDir}
 import io.{runVerb}
@@ -11,7 +11,7 @@ import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve_trust.{TrustClass(..)}
 import frontend.resolve.{openWalk, resolveFile, resolvedErrors}
 import frontend.resolve_error_text.{ppResError}
-import driver.loader.{EntryTrust(..)}
+import driver.module_trust.{EntryTrust(..)}
 import types.typecheck.{checkOneScheme, defaultDriveInputs}
 import types.publish.{PubScheme(..), ppPubScheme}
 import tools.repl.{
@@ -162,7 +162,7 @@ test "a binding whose initialiser aborts is reported with its location" = expect
     expectEqual
       (Some "session.mdk:1:7: runtime error [E-PANIC]: late")
       (initFailure (medakaBin ()) "boom = panic \"late\"\n"),
-    expectEqual None (initFailure (medakaBin ()) "a = 1\n"),
+    expectNone (initFailure (medakaBin ()) "a = 1\n"),
   ]
 
 input : String -> (String, List Decl)
@@ -593,7 +593,14 @@ test "the repl refuses a foreign function by name and carries on" =
     (dir =>
       match (writeFile
         "\{dir}/foreign.mdk"
-        "extern cLabs : Int -> <FFI \"c\"> Int\n  bind c \"labs\"\n\nexport\ntwice : Int -> Int\ntwice x = x * 2\n")
+        """
+        extern cLabs : Int -> <FFI "c"> Int
+          bind c "labs"
+
+        export
+        twice : Int -> Int
+        twice x = x * 2
+        """)
         Err e => fail (display e)
         Ok () => match replIn dir foreignSession
           Err e => fail "could not spawn medaka: \{e}"

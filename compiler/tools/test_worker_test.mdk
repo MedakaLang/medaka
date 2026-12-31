@@ -1,7 +1,7 @@
 -- Unit tests for `tools/test_worker.mdk`: which requests an aborted child leaves
 -- decided, and which run again.
 
-import tools.doctest.{ExResult(..)}
+import tools.doctest.{ExResult(..), TestRow(..)}
 import tools.test_worker.{attributeEvalAbort, workerAbortDetail}
 import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
 import tools.prop_runner.{PropResult(..), PropStatus(..), PropRequest(..)}
@@ -39,9 +39,9 @@ decidedText (EvalWorkerRows props tests) = (
     props,
   map
     (row => match row
-      (name, line, Pass _ _) => "\{name}:\{intToString line}:pass"
-      (name, line, Fail _ _ _) => "\{name}:\{intToString line}:fail"
-      (name, line, Errored message) =>
+      TestRow name line (Pass _ _) => "\{name}:\{intToString line}:pass"
+      TestRow name line (Fail _ _ _) => "\{name}:\{intToString line}:fail"
+      TestRow name line (Errored message) =>
         "\{name}:\{intToString line}:error:\{message}")
     tests,
 )
@@ -82,7 +82,7 @@ test "an abort in the test phase keeps the finished rows, names the running test
       (Some
         (EvalWorkerRows
           [passedProp "p1", passedProp "p2"]
-          [("t0", 10, Pass "1" "1")])))
+          [TestRow "t0" 10 (Pass "1" "1")])))
 
 test "an abort on the first test of the phase takes that test and re-runs the others" =
   expectEqual
@@ -111,9 +111,9 @@ test "an abort before the marker, or after every row, errors every request and r
           (EvalWorkerRows
             [passedProp "p1", passedProp "p2"]
             [
-              ("t0", 10, Pass "1" "1"),
-              ("t1", 11, Pass "1" "1"),
-              ("t2", 12, Pass "1" "1"),
+              TestRow "t0" 10 (Pass "1" "1"),
+              TestRow "t1" 11 (Pass "1" "1"),
+              TestRow "t2" 12 (Pass "1" "1"),
             ])),
     ]
 
@@ -128,7 +128,7 @@ test "an abort in a doctest example takes that example and re-runs the later one
       examples
       "PD"
       "TD"
-      (Some (EvalWorkerRows [] [("f 0", 3, Pass "1" "1")]))
+      (Some (EvalWorkerRows [] [TestRow "f 0" 3 (Pass "1" "1")]))
   expectEqual
     (
       (

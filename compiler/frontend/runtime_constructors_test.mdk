@@ -1,10 +1,10 @@
 import types.private_mangle as M
-import backend.wasm_demand as W
+import backend.wasm_program_modes as W
 import frontend.runtime_constructors.{
   RuntimeOwner(..), RuntimeCtorId(..), RuntimeCtorFact(..), namedRuntimeCtor,
   runtimeCtorFact, runtimeRoster, runtimeCtorName, runtimeOwnerWord
 }
-import test.{expectEqual, expectAll}
+import test.{expectEqual, expectNone, expectAll}
 
 test "runtime constructor catalog" =
   let ids = [
@@ -70,7 +70,7 @@ test "runtime constructor catalog" =
     expectEqual
       RuntimeCtorFact { owner = RuntimeTuple 3, ordinal = 0, arity = 3 }
       (runtimeCtorFact (RuntimeTupleCtor 3)),
-    expectEqual None (runtimeCtorName (RuntimeTupleCtor 2)),
+    expectNone (runtimeCtorName (RuntimeTupleCtor 2)),
     expectEqual
       [None, None, None]
       (map namedRuntimeCtor ["Tup2", "Tuple3", "unknown"]),

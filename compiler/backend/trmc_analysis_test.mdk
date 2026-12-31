@@ -16,7 +16,9 @@ import ir.core_ir.{
   mkApp,
   synthBind,
 }
-import backend.trmc_analysis.{SelfRef(..), allCallHeads, freeVars, trmcEligible}
+import backend.trmc_analysis.{
+  SelfRef(..), TrmcSubject(..), allCallHeads, freeVars, trmcEligible
+}
 
 loc : Loc
 loc = Loc "" 1 0 1 0
@@ -120,12 +122,9 @@ trmcBody innerBody =
 
 trmcVerdict : CExpr -> String
 trmcVerdict innerBody =
-  if trmcEligible
-    (_ => False)
-    (_ => 0)
-    (SelfByVar "loop")
-    1
-    [([PVar "xs" loc noBinderId], trmcBody innerBody)] then
+  if trmcEligible (TrmcSubject (_ => False) (_ => 0) (SelfByVar "loop") 1) [
+    ([PVar "xs" loc noBinderId], trmcBody innerBody),
+  ] then
     "TRMC-eligible"
   else
     "TRMC-ineligible"

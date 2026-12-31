@@ -11,6 +11,8 @@ import tools.mcp_summary.{
   definitionSummary, diagnosticsSummary, implementationsSummary, outlineSummary,
   referencesSummary, searchSummary, testSummary
 }
+import list.{findMap}
+import support.path.{hostTextAt}
 
 -- What a tool found, before the session decides how it is sent.
 public export data ReplyBody =
@@ -132,3 +134,45 @@ withoutMember : String -> Json -> Json
 withoutMember key j = match asObject j
   None => j
   Some members => jObject (filter ((name, _) => name /= key) (toList members))
+
+-- `isError` says that the call could not be done: a bad argument, an unreadable
+-- file, a refusal.  A report is a call that was done, whatever it found, so
+-- diagnostics and failed tests are in its text and do not set it.  A client
+-- shows an error's text cut short, and a model takes one for a broken tool.
+export
+succeeded : ReplyBody -> ToolReply
+succeeded body = ToolReply { body = body, isError = False, notices = [] }
+
+export
+failed : ReplyBody -> ToolReply
+failed body = ToolReply { body = body, isError = True, notices = [] }
+
+-- An argument-validation failure, surfaced as an isError:true tool result (NOT a
+-- crash, NOT a JSON-RPC error — the call was well-formed, its arguments weren't).
+export
+toolArgError : String -> ToolReply
+toolArgError msg = failed (PlainText msg)
+
+-- The isError:true result for a tool whose `file` argument could not be read.
+export
+cannotReadFile : String -> String -> String -> ToolReply
+cannotReadFile tool path e =
+  toolArgError
+    (stringConcat [
+      tool,
+      ": cannot read file '",
+      path,
+      "': ",
+      hostTextAt path e,
+    ])
+
+-- The first of [paths] that is not a readable file. The lint pipeline takes one
+-- for an empty source, which has no findings.
+export
+firstUnreadable : List String -> <FileRead> Option (String, String)
+firstUnreadable paths = findMap readFailure paths
+
+readFailure : String -> <FileRead> Option (String, String)
+readFailure path = match readFile path
+  Err e => Some (path, e)
+  Ok _ => None

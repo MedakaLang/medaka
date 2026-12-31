@@ -1,6 +1,9 @@
 -- Sibling tests for `program_facts.mdk`.
 
-import test.{Expectation, expectEqual, expectAll, expectTrue, expectFalse, fail}
+import types.tc_drive.{Driven(..), DriveInputs(..), DriveOutputs(..)}
+import test.{
+  Expectation, expectEqual, expectNone, expectAll, expectTrue, expectFalse, fail
+}
 import frontend.ast.{Decl, EvId(..), EvVal(..), EvEntry(..), Route(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
@@ -30,7 +33,6 @@ import types.capability_manifest.{
   InvocationProtocol(..),
   CapabilityManifest,
 }
-import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import driver.main_autoprint.{factsForExecutedTrees, asyncWrapModules}
 
 manifestIdentities : List CapabilityManifest ->
@@ -52,7 +54,7 @@ test "checked elaborated source and evidence facts preserve frozen manifest iden
         HostInvocation,
     ],
   }
-  let (elab, report, outputs) =
+  let Driven { made = elab, report, outputs } =
     elaborateModulesWithReport
       inputs
       False
@@ -134,7 +136,7 @@ entryOutcomePrelude =
 
 outcomeFacts : (ProgramFacts, ProgramFacts)
 outcomeFacts =
-  let (elab, report, outputs) =
+  let Driven { made = elab, report, outputs } =
     elaborateModulesWithReport
       { defaultDriveInputs |
         diManifestRequests = [
@@ -199,7 +201,7 @@ test "physical wrapper adjustment preserves the original frozen invocation" =
   ]
 
 test "source-aware checked facts retain module ownership and checked alias heads" =
-  let (elab, _, outputs) =
+  let Driven { made = elab, outputs, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       False
@@ -263,7 +265,7 @@ initOrderMods =
     ]
 
 test "checked and elaborated facts carry each module's init order in drive order" =
-  let (elab, report, outputs) =
+  let Driven { made = elab, report, outputs } =
     elaborateModulesWithReport
       defaultDriveInputs
       False
@@ -282,5 +284,5 @@ test "checked and elaborated facts carry each module's init order in drive order
         (c => (factsOfChecked outputs c).pfInitOrders)
         report.trChecked),
     expectEqual expected (factsOfElab elab).pfInitOrders,
-    expectEqual None emptyFacts.pfInitOrders,
+    expectNone emptyFacts.pfInitOrders,
   ]

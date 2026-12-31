@@ -1,3 +1,4 @@
+import types.tc_drive.{DriveOutputs}
 import types.capability_manifest.{EntryKey(..), ManifestRequirement(..)}
 -- TYPED + DICT-PASSED Core IR S-expression dump, on the SHIPPING modules path —
 -- the observability probe core_ir_dump_main.mdk cannot be (it is prelude-free and
@@ -32,7 +33,6 @@ import entries.entry_support.{
   programOfRun,
 }
 import types.program_facts.{ProgramFacts}
-import types.tc_types.{DriveOutputs}
 
 main : <IO> Unit
 main =

@@ -2,6 +2,7 @@
 -- reach filter, no source DCE, the whole-program passes off, no program `main`.
 -- `vm_run.mdk` owns the same lowering for one program.
 
+import types.tc_drive.{Driven(..)}
 import support.path.{hostText, canonicalOrSelf}
 import frontend.ast.{Decl, externDecls}
 import frontend.desugar.{desugarIn}
@@ -15,10 +16,11 @@ import types.target_profile.{selectedProfile}
 import types.typecheck.{
   elaborateModulesWithReport, checkedFfiExternTypeNamesModules
 }
-import driver.loader.{
-  loadProgramFilesLocatedE, loadErrorMessage, stdinEntry, stdinReadOverride,
-  stdlibOwnership, modIdToPath, dropPathTriple, loadedSourceOf
-}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.load_error.{loadErrorMessage}
+import driver.entry_file.{stdinEntry, stdinReadOverride}
+import driver.module_trust.{stdlibOwnership}
+import driver.load_records.{idAndPath, idAndDecls, loadedSourceOf}
 import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, internalFrontWalk
 }
@@ -62,7 +64,6 @@ public export data PackageArtifact = PackageArtifact {
 -- The source of the one-line-per-module entry a loader needs to reach [ids]; `core`
 -- is the auto-prelude and is not imported. Aliased, because a bare dotted import
 -- binds no module a loader can name.
-export
 packageEntrySource : List String -> String
 packageEntrySource ids =
   join
@@ -90,7 +91,6 @@ packageDecls facts core modules =
 -- a file in the working directory takes the place of a stdlib module of its
 -- name, and a package built from it would carry a fingerprint that does not
 -- cover it.
-export
 packageStrays : String -> List (String, String) -> List String
 packageStrays root loaded =
   flatMap
@@ -123,12 +123,12 @@ buildPackageAt runtimeP coreP stdlibRoot = do
       (stdinReadOverride (packageEntrySource ids))
       stdinEntry
       roots)
-  _ <- match packageStrays root (map modIdToPath loaded)
+  _ <- match packageStrays root (map idAndPath loaded)
     [] => Ok ()
     strays =>
       Err
         "package: modules read from outside the stdlib root \{root}: \{join ", " strays}"
-  let mods = map dropPathTriple loaded
+  let mods = map idAndDecls loaded
   entryId <- match last mods
     Some (mid, _) => Ok mid
     None => Err "package: the stdlib graph is empty"
@@ -141,7 +141,7 @@ buildPackageAt runtimeP coreP stdlibRoot = do
       flat
       owned
       (siblingPairsOf roots loaded)
-  let (elab, report, outputs) =
+  let Driven { made = elab, report, outputs } =
     elaborateModulesWithReport
       inputs
       False
@@ -155,7 +155,7 @@ buildPackageAt runtimeP coreP stdlibRoot = do
   let stamped =
     stampModulePaths
       (map
-        (loadedModule => packageFileName root (modIdToPath loadedModule))
+        (loadedModule => packageFileName root (idAndPath loadedModule))
         loaded)
       libraries
   let facts =
@@ -169,7 +169,7 @@ buildPackageAt runtimeP coreP stdlibRoot = do
     fold
       (acc (mid, path) => omInsert mid path acc)
       omEmpty
-      (map modIdToPath loaded)
+      (map idAndPath loaded)
   sources <- traverse
     (mid => match omLookup mid paths
       Some path => match loadedSourceOf path
@@ -206,7 +206,6 @@ buildPackage = buildPackageWith defaultPassConfig
 
 -- A package lowered with the whole-program passes on would be specialised to the
 -- modules it was lowered with, so a config that asks for them is refused.
-export
 buildPackageWith : PassConfig ->
   String ->
   List Decl ->

@@ -434,7 +434,6 @@ parseSelector tok = match selPrefix "name:" tok
 
 {- | Does a gate satisfy one selector?  Every field is glob-matched, so a
    literal value is an exact match and `area:back*` also works. -}
-export
 matchesSelector : Selector -> Gate -> Bool
 matchesSelector (SelName p) g = globMatch p g.name
 matchesSelector (SelArea p) g = globMatch p g.area
@@ -444,7 +443,6 @@ matchesSelector (SelTier p) g = anyTierMatch p g.tiers
 {- | Whether the glob of a `tier:` selector matches one of a gate's run tokens, or
    the tier part of one.  So `tier:nightly` selects every gate that runs nightly in
    any mode, and `tier:nightly/PERF_DEEP=1` that mode alone. -}
-export
 anyTierMatch : String -> List String -> Bool
 anyTierMatch _ [] = False
 anyTierMatch p (t :: ts)
@@ -472,7 +470,6 @@ tierPartOf tok = match splitOnChar '/' tok
 
    > modePartOf "merge"
    "" -}
-export
 modePartOf : String -> String
 modePartOf tok =
   let n = stringLength (tierPartOf tok)

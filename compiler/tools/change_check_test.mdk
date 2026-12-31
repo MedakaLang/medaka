@@ -22,6 +22,7 @@ import tools.change_check.{
 }
 import tools.diagnostic_delta.{Delta(..), Finding(..), mistakes}
 import tools.mcp_edits_test.{writeIn}
+import tools.source_edits.{Replacement(..)}
 import tools.text_edits.{editFile}
 
 export
@@ -39,21 +40,53 @@ toolchain _ =
 files : List (String, String)
 files = [
   ("medaka.toml", "[project]\nname = \"joint\"\n"),
-  ("lib.mdk", "export size : Int\nsize = 1\n"),
+  ("lib.mdk", """
+    export size : Int
+    size = 1
+    """),
   (
     "lib_test.mdk",
-    "import lib.{size}\nimport test.{expectEqual}\n\ntest \"a size\" = expectEqual 1 size\n",
+    """
+    import lib.{size}
+    import test.{expectEqual}
+
+    test "a size" = expectEqual 1 size
+    """,
   ),
   (
     "more_test.mdk",
-    "import lib.{size}\nimport test.{expectEqual}\n\ntest \"more\" = expectEqual \"\" size\n",
+    """
+    import lib.{size}
+    import test.{expectEqual}
+
+    test "more" = expectEqual "" size
+    """,
   ),
-  ("main.mdk", "import lib.{size}\n\nmain = println size\n"),
+  ("main.mdk", """
+    import lib.{size}
+
+    main = println size
+    """),
   (
     "quoted_test.mdk",
-    "import lib.{size}\nimport test.{expectEqual}\n\nprogram = \"\"\"\nmain = 6.0\n\"\"\"\n\ntest \"quoted\" = expectEqual 1 size\n",
+    """
+    import lib.{size}
+    import test.{expectEqual}
+
+    program = \"\"\"
+    main = 6.0
+    \"\"\"
+
+    test "quoted" = expectEqual 1 size
+    """,
   ),
-  ("shown.mdk", "import lib.{size}\n\ndata Q = Q Int\n\nmain = Q size\n"),
+  ("shown.mdk", """
+    import lib.{size}
+
+    data Q = Q Int
+
+    main = Q size
+    """),
 ]
 
 inFiles : List (String, String) ->
@@ -148,7 +181,13 @@ test "an entry that reads a file that does not parse is checked alone, and the o
       ("broken.mdk", "export b : Int\nb = (\n"),
       (
         "broken_test.mdk",
-        "import broken.{b}\nimport lib.{size}\nimport test.{expectEqual}\n\ntest \"b\" = expectEqual b size\n",
+        """
+        import broken.{b}
+        import lib.{size}
+        import test.{expectEqual}
+
+        test "b" = expectEqual b size
+        """,
       ),
     ])
   (dir =>
@@ -171,13 +210,40 @@ test "an entry that reads a file that does not parse is checked alone, and the o
 homes : List (String, String)
 homes = [
   ("medaka.toml", "[project]\nname = \"homes\"\n"),
-  ("a/util.mdk", "export u : String\nu = \"\"\n"),
-  ("b/util.mdk", "export u : Char\nu = 'b'\n"),
-  ("shared.mdk", "import util.{u}\n\nexport v : Int\nv = u\n"),
-  ("a/main.mdk", "import shared.{v}\n\nmain = println v\n"),
-  ("b/main.mdk", "import shared.{v}\n\nmain = println v\n"),
-  ("shared_test.mdk", "import shared.{v}\n\ntest \"v\" = v == 0\n"),
-  ("other_test.mdk", "import shared.{v}\n\ntest \"v\" = v == 1\n"),
+  ("a/util.mdk", """
+    export u : String
+    u = ""
+    """),
+  ("b/util.mdk", """
+    export u : Char
+    u = 'b'
+    """),
+  ("shared.mdk", """
+    import util.{u}
+
+    export v : Int
+    v = u
+    """),
+  ("a/main.mdk", """
+    import shared.{v}
+
+    main = println v
+    """),
+  ("b/main.mdk", """
+    import shared.{v}
+
+    main = println v
+    """),
+  ("shared_test.mdk", """
+    import shared.{v}
+
+    test "v" = v == 0
+    """),
+  ("other_test.mdk", """
+    import shared.{v}
+
+    test "v" = v == 1
+    """),
 ]
 
 test "an entry whose files read others beside it than below the project is left out of the load" = inFiles
@@ -223,7 +289,8 @@ changed dir file text limit =
   do
     path <- pathInSnapshot snap "\{dir}/\{file}"
     source <- sourceText snap path
-    edit <- toOption (editFile path source [(0, stringLength source, text)])
+    edit <- toOption
+      (editFile path source [Replacement 0 (stringLength source) text])
     Some (checkChange tc snap limit (_ loc => [loc]) [edit])
 
 -- The files of [found], by their names.
@@ -242,21 +309,57 @@ dependents = [
   ("medaka.toml", "[project]\nname = \"dependents\"\n"),
   (
     "base.mdk",
-    "export twice : Int -> Int\ntwice n = n * 2\n\nexport label : String\nlabel = \"\"\n\npick : Option Int -> Int\npick (Some n) = n\n",
+    """
+    export twice : Int -> Int
+    twice n = n * 2
+
+    export label : String
+    label = ""
+
+    pick : Option Int -> Int
+    pick (Some n) = n
+    """,
   ),
-  ("mid.mdk", "import base.{twice}\n\nexport four : Int\nfour = twice 2\n"),
-  ("app.mdk", "import mid.{four}\n\nmain = println four\n"),
-  ("other.mdk", "import base.{label}\n\nmain = println label\n"),
+  ("mid.mdk", """
+    import base.{twice}
+
+    export four : Int
+    four = twice 2
+    """),
+  ("app.mdk", """
+    import mid.{four}
+
+    main = println four
+    """),
+  ("other.mdk", """
+    import base.{label}
+
+    main = println label
+    """),
   (
     "base_test.mdk",
-    "import base.{twice}\nimport test.{expectEqual}\n\ntest \"four\" = expectEqual 4 (twice 2)\n",
+    """
+    import base.{twice}
+    import test.{expectEqual}
+
+    test "four" = expectEqual 4 (twice 2)
+    """,
   ),
 ]
 
 -- `base.mdk` with `twice` on strings.
 onStrings : String
 onStrings =
-  "export twice : String -> String\ntwice s = s\n\nexport label : String\nlabel = \"\"\n\npick : Option Int -> Int\npick (Some n) = n\n"
+  """
+  export twice : String -> String
+  twice s = s
+
+  export label : String
+  label = ""
+
+  pick : Option Int -> Int
+  pick (Some n) = n
+  """
 
 test "another type breaks every file that uses the name, not the ones that do not" = inFiles
   dependents
@@ -276,13 +379,26 @@ changedAfterFirst dir file text =
   do
     path <- pathInSnapshot snap "\{dir}/\{file}"
     source <- sourceText snap path
-    edit <- toOption (editFile path source [(0, stringLength source, text)])
+    edit <- toOption
+      (editFile path source [Replacement 0 (stringLength source) text])
     Some (checkAfterFirst tc snap 100000 (_ loc => [loc]) [edit])
 
 -- `base.mdk` with a function more: it checks as it did, warning included.
 oneMore : String
 oneMore =
-  "export twice : Int -> Int\ntwice n = n * 2\n\nexport label : String\nlabel = \"\"\n\npick : Option Int -> Int\npick (Some n) = n\n\nexport thrice : Int -> Int\nthrice n = n * 3\n"
+  """
+  export twice : Int -> Int
+  twice n = n * 2
+
+  export label : String
+  label = ""
+
+  pick : Option Int -> Int
+  pick (Some n) = n
+
+  export thrice : Int -> Int
+  thrice n = n * 3
+  """
 
 test "a change that leaves no error is not compared with the project before it" = inFiles
   dependents
@@ -356,11 +472,30 @@ test "a syntax error is new, and nothing is called gone for want of a check" = i
 twoHomes : List (String, String)
 twoHomes = [
   ("medaka.toml", "[project]\nname = \"homes\"\n"),
-  ("a/util.mdk", "export u : Int\nu = 1\n"),
-  ("b/util.mdk", "export u : Int\nu = 2\n"),
-  ("shared.mdk", "import util.{u}\n\nexport v : Int\nv = u + 1\n"),
-  ("a/main.mdk", "import shared.{v}\n\nmain = println v\n"),
-  ("b/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+  ("a/util.mdk", """
+    export u : Int
+    u = 1
+    """),
+  ("b/util.mdk", """
+    export u : Int
+    u = 2
+    """),
+  ("shared.mdk", """
+    import util.{u}
+
+    export v : Int
+    v = u + 1
+    """),
+  ("a/main.mdk", """
+    import shared.{v}
+
+    main = println v
+    """),
+  ("b/main.mdk", """
+    import shared.{v}
+
+    main = println v
+    """),
 ]
 
 -- An entry's directory is searched first for its own imports and last for those of the
@@ -368,14 +503,32 @@ twoHomes = [
 nearAndFar : List (String, String)
 nearAndFar = [
   ("medaka.toml", "[project]\nname = \"near\"\n"),
-  ("util.mdk", "export u : Int\nu = 4\n"),
-  ("c/util.mdk", "export u : Int\nu = 3\n"),
-  ("c/lone.mdk", "import util.{u}\n\nexport w : Int\nw = u + 1\n"),
-  ("main.mdk", "import c.lone.{w}\n\nmain = println w\n"),
+  ("util.mdk", """
+    export u : Int
+    u = 4
+    """),
+  ("c/util.mdk", """
+    export u : Int
+    u = 3
+    """),
+  ("c/lone.mdk", """
+    import util.{u}
+
+    export w : Int
+    w = u + 1
+    """),
+  ("main.mdk", """
+    import c.lone.{w}
+
+    main = println w
+    """),
 ]
 
 uString : String
-uString = "export u : String\nu = \"\"\n"
+uString = """
+  export u : String
+  u = ""
+  """
 
 -- Of each: the changed file, its new text, the entries, the files with a new error.
 test "a change is checked from every entry that reads the file" = expectAll [
@@ -388,7 +541,12 @@ test "a change is checked from every entry that reads the file" = expectAll [
     ("util.mdk", uString, ["main.mdk"], ["lone.mdk"]),
     (
       "c/lone.mdk",
-      "import util.{u}\n\nexport w : String\nw = \"\"\n",
+      """
+      import util.{u}
+
+      export w : String
+      w = ""
+      """,
       ["c/lone.mdk", "main.mdk"],
       [],
     ),
@@ -398,25 +556,28 @@ test "a change is checked from every entry that reads the file" = expectAll [
 homeCase : String ->
   (String, String, List String, List String) ->
   <IO> List (String, Expectation)
-homeCase dir (file, text, entries, errors) = onCheck (changed
-  dir
-  file
-  text
-  100000) (check => [
-  (
-    file,
-    expectAll [
-      expectEqual (map (e => "\{dir}/\{e}") entries) (sort check.ccEntries),
-      expectEqual errors (filesOf check.ccDelta.dlNew),
-      expectEqual [] check.ccUnchecked,
-    ],
-  ),
-])
+homeCase dir (file, text, entries, errors) = onCheck
+  (changed dir file text 100000)
+  (check => [
+    (
+      file,
+      expectAll [
+        expectEqual (map (e => "\{dir}/\{e}") entries) (sort check.ccEntries),
+        expectEqual errors (filesOf check.ccDelta.dlNew),
+        expectEqual [] check.ccUnchecked,
+      ],
+    ),
+  ])
 
 test "one entry's reading of an import is not taken for another's" = inFiles
   twoHomes
   (dir =>
-    let text = "import util.{u}\n\nexport v : Int\nv = u + 2\n"
+    let text = """
+      import util.{u}
+
+      export v : Int
+      v = u + 2
+      """
     onCheck (changed dir "shared.mdk" text 100000) (check => [
       ("nothing new", expectEqual [] (filesOf check.ccDelta.dlNew)),
       ("nothing before", expectEqual 0 (length check.ccDelta.dlKept)),
@@ -428,14 +589,31 @@ test "one entry's reading of an import is not taken for another's" = inFiles
 imported : List (String, String)
 imported = [
   ("medaka.toml", "[project]\nname = \"imported\"\n"),
-  ("lib.mdk", "export size : Int\nsize = 1\n"),
+  ("lib.mdk", """
+    export size : Int
+    size = 1
+    """),
   (
     "prog.mdk",
-    "import lib.{size}\n\nexport data Q = Q Int\n\nexport made : Q\nmade = Q size\n\nmain = made\n",
+    """
+    import lib.{size}
+
+    export data Q = Q Int
+
+    export made : Q
+    made = Q size
+
+    main = made
+    """,
   ),
   (
     "prog_test.mdk",
-    "import prog.{made}\nimport test.{expectEqual}\n\ntest \"made\" = expectEqual 1 1\n",
+    """
+    import prog.{made}
+    import test.{expectEqual}
+
+    test "made" = expectEqual 1 1
+    """,
   ),
 ]
 
@@ -461,15 +639,32 @@ profiled = [
   ),
   (
     "lib.mdk",
-    "export home : Unit -> <Env> Option String\nhome () = getEnv \"MEDAKA_TEST_UNSET\"\n",
+    """
+    export home : Unit -> <Env> Option String
+    home () = getEnv "MEDAKA_TEST_UNSET"
+    """,
   ),
   (
     "prog.mdk",
-    "import lib.{home}\n\nexport ask : Unit -> <Env, Stdout> Unit\nask () = match home ()\n  Some _ => println \"set\"\n  None => println \"unset\"\n\nmain = ask ()\n",
+    """
+    import lib.{home}
+
+    export ask : Unit -> <Env, Stdout> Unit
+    ask () = match home ()
+      Some _ => println "set"
+      None => println "unset"
+
+    main = ask ()
+    """,
   ),
   (
     "prog_test.mdk",
-    "import prog.{ask}\nimport test.{expectEqual}\n\ntest \"asked\" = expectEqual 1 1\n",
+    """
+    import prog.{ask}
+    import test.{expectEqual}
+
+    test "asked" = expectEqual 1 1
+    """,
   ),
 ]
 
@@ -494,7 +689,12 @@ test "under a profile, a program that a test imports is judged by the profile" =
 test "a program the bound leaves to another load is named, and counted as a check left" = inFiles
   ((
       "lib_test.mdk",
-      "import prog.{ask}\nimport test.{expectEqual}\n\ntest \"first\" = expectEqual 1 1\n",
+      """
+      import prog.{ask}
+      import test.{expectEqual}
+
+      test "first" = expectEqual 1 1
+      """,
     )
     :: filter (file => fst file /= "prog_test.mdk") profiled)
   (dir =>
@@ -511,7 +711,10 @@ test "a program the bound leaves to another load is named, and counted as a chec
 
 test "a file that defines `main` is a program, however the definition is written" = expectEach
   [
-    ("a definition", expectTrue (declaresMain "x = 1\nmain = println x\n")),
+    ("a definition", expectTrue (declaresMain """
+      x = 1
+      main = println x
+      """)),
     ("with a tab", expectTrue (declaresMain "main\t= println 1\n")),
     ("with a comment", expectTrue (declaresMain "main{- c -}= println 1\n")),
     (
@@ -522,12 +725,19 @@ test "a file that defines `main` is a program, however the definition is written
     ("exported", expectTrue (declaresMain "export  main = println 1\n")),
     (
       "exported on the line above",
-      expectTrue (declaresMain "export\nmain = println 1\n"),
+      expectTrue (declaresMain """
+        export
+        main = println 1
+        """),
     ),
     ("another name", expectFalse (declaresMain "mainly = 1\n")),
     (
       "a line of a text",
-      expectFalse (declaresMain "x = \"\"\"\nmain = 1\n\"\"\"\n"),
+      expectFalse (declaresMain """
+        x = \"\"\"
+        main = 1
+        \"\"\"
+        """),
     ),
     ("a signature", expectTrue (declaresMain "main : Int\n")),
     ("a text that does not parse", expectFalse (declaresMain "main = (\n")),

@@ -120,10 +120,11 @@ test "deriving (Debug) reaches the prelude's derivedDebugWrap past a user one" =
 test "deriving (Display) reaches the prelude's derivedDisplayWrap past a user one" =
   expectEqual "V (Some 1)" (C.display (V (Some 1)))
 
-test "do reaches the prelude's andThen past a user andThen" = expectEqual (Some
-  2) (do
-  x <- Some 1
-  Some (x + 1))
+test "do reaches the prelude's andThen past a user andThen" = expectEqual
+  (Some 2)
+  (do
+    x <- Some 1
+    Some (x + 1))
 
 test "defer reaches the prelude's deferThen past a user deferThen" =
   let prog : Async <> Int = defer
@@ -312,19 +313,30 @@ f x = x
     ),
     (
       "over a definition",
-      expectEqual (Ok [("clause", "f")]) (attributesLeft "@noinline\nf x = x\n"),
+      expectEqual (Ok [("clause", "f")]) (attributesLeft """
+        @noinline
+        f x = x
+        """),
     ),
     (
       "above another attribute",
       expectEqual
         (Ok [("clause", "f")])
-        (attributesLeft "@noinline\n@must_use\nf x = x\n"),
+        (attributesLeft """
+          @noinline
+          @must_use
+          f x = x
+          """),
     ),
     (
       "below another attribute",
       expectEqual
         (Ok [("clause", "f")])
-        (attributesLeft "@deprecated \"x\"\n@noinline\nf x = x\n"),
+        (attributesLeft """
+          @deprecated "x"
+          @noinline
+          f x = x
+          """),
     ),
     (
       "another attribute alone",

@@ -1,10 +1,12 @@
 # META
-source_lines=279
+source_lines=280
 stages=DESUGAR,MARK
 # SOURCE
 -- The tree arm's additional rows. Declarations and both evidence tables use
 -- the AST cursor reader so decoding a library never materialises a second AST
 -- made of S-expressions.
+import types.tc_types.{LocalAbs(..)}
+import types.tc_grant_state.{GrantBinder(..), GrantOcc(..)}
 import frontend.ast.{Decl, EvTable}
 import frontend.ast_codec.{declsSExp, evEntriesSExp, readDecls, readEvEntries}
 import support.sexp_value.{
@@ -30,7 +32,6 @@ import types.module_interface_sexp.{
 import types.prelude_interface.{joinKey}
 import types.effect_rows.{Atom}
 import types.module_tree_ids.{treeIdProblem}
-import types.tc_types.{GrantBinder(..), GrantOcc(..), LocalAbs(..)}
 
 grantBinderNode : GrantBinder -> SExp
 grantBinderNode (TopGrantBinder mid n) = tagged "top" [SAtom mid, SAtom n]
@@ -283,6 +284,8 @@ readTreeSection facts digest key path text = match F.splitAfterLine text
             None => Ok ModuleSection { msJoins = joins, msInterface = full }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_types") ((mem "LocalAbs" true))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "GrantBinder" true) (mem "GrantOcc" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "EvTable" false))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false) (mem "evEntriesSExp" false) (mem "readDecls" false) (mem "readEvEntries" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "atomInt" false) (mem "cursorAtEnd" false) (mem "cursorOf" false) (mem "cursorOffset" false) (mem "cursorSkipText" false) (mem "expectAtom" false) (mem "parseSExp" false) (mem "renderSExp" false))))
@@ -295,7 +298,6 @@ readTreeSection facts digest key path text = match F.splitAfterLine text
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "module_tree_ids") ((mem "treeIdProblem" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GrantBinder" true) (mem "GrantOcc" true) (mem "LocalAbs" true))))
 (DTypeSig false "grantBinderNode" (TyFun (TyCon "GrantBinder") (TyCon "SExp")))
 (DFunDef false "grantBinderNode" ((PCon "TopGrantBinder" (PVar "mid") (PVar "n"))) (EApp (EApp (EVar "tagged") (ELit (LString "top"))) (EListLit (EApp (EVar "SAtom") (EVar "mid")) (EApp (EVar "SAtom") (EVar "n")))))
 (DFunDef false "grantBinderNode" ((PCon "LocalGrantBinder" (PVar "n"))) (EApp (EApp (EVar "tagged") (ELit (LString "local"))) (EListLit (EApp (EVar "SAtom") (EVar "n")))))
@@ -339,6 +341,8 @@ readTreeSection facts digest key path text = match F.splitAfterLine text
 (DFunDef false "readTreeSection" ((PVar "facts") (PVar "digest") (PVar "key") (PVar "path") (PVar "text")) (EMatch (EApp (EVar "F.splitAfterLine") (EVar "text")) (arm (PCon "None") () (EApp (EApp (EVar "F.refuse") (EVar "path")) (ELit (LString "missing tree payload")))) (arm (PCon "Some" (PTuple (PVar "header") (PVar "payload"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "parseSExp") (EVar "header")))) (ELam ((PVar "node")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EApp (EVar "treeHeader") (EVar "path")) (EVar "node")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "expected") (PVar "joins")) () (EIf (EBinOp "/=" (EVar "expected") (EVar "digest")) (EApp (EVar "Err") (EApp (EVar "StaleKey") (ELit (LString "interface (.mdki)")))) (ELet false (PVar "matches") (ELam ((PVar "js")) (EApp (EApp (EVar "all") (ELam ((PVar "j")) (EApp (EApp (EVar "elem") (EApp (EVar "joinKey") (EVar "j"))) (EApp (EApp (EVar "map") (EVar "joinKey")) (EVar "js"))))) (EVar "joins"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decodeModuleSectionGatedWith") (EApp (EVar "factsFileCodecReading") (EVar "fullSectionReader"))) (ELam ((PVar "k")) (EIf (EBinOp "==" (EFieldAccess (EVar "k") "fkModule") (EFieldAccess (EVar "key") "mkModule")) (EVar "None") (EApp (EVar "Some") (ELit (LString "module")))))) (EVar "matches")) (EVar "key")) (EVar "facts"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "value")) () (EMatch (EVar "value") (arm (PCon "None") () (EApp (EApp (EVar "F.refuse") (EVar "path")) (ELit (LString "no matching facts section")))) (arm (PCon "Some" (PVar "mi")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "decodeTreePayload") (EVar "payload")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "trees") (PVar "evidence")) () (ELet false (PVar "full") (ERecordUpdate (EVar "mi") ((fa "miTrees" (EApp (EVar "Some") (EVar "trees"))) (fa "miEvTable" (EVar "evidence")))) (EMatch (EApp (EApp (EVar "treeIdProblem") (EVar "full")) (EVar "trees")) (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EVar "F.refuse") (EVar "path")) (EVar "why"))) (arm (PCon "None") () (EApp (EVar "Ok") (ERecordCreate "ModuleSection" ((fa "msJoins" (EVar "joins")) (fa "msInterface" (EVar "full")))))))))))))))))))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_types") ((mem "LocalAbs" true))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "GrantBinder" true) (mem "GrantOcc" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "EvTable" false))))
 (DUse false (UseGroup ("frontend" "ast_codec") ((mem "declsSExp" false) (mem "evEntriesSExp" false) (mem "readDecls" false) (mem "readEvEntries" false))))
 (DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpError" true) (mem "atomInt" false) (mem "cursorAtEnd" false) (mem "cursorOf" false) (mem "cursorOffset" false) (mem "cursorSkipText" false) (mem "expectAtom" false) (mem "parseSExp" false) (mem "renderSExp" false))))
@@ -351,7 +355,6 @@ readTreeSection facts digest key path text = match F.splitAfterLine text
 (DUse false (UseGroup ("types" "prelude_interface") ((mem "joinKey" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
 (DUse false (UseGroup ("types" "module_tree_ids") ((mem "treeIdProblem" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GrantBinder" true) (mem "GrantOcc" true) (mem "LocalAbs" true))))
 (DTypeSig false "grantBinderNode" (TyFun (TyCon "GrantBinder") (TyCon "SExp")))
 (DFunDef false "grantBinderNode" ((PCon "TopGrantBinder" (PVar "mid") (PVar "n"))) (EApp (EApp (EVar "tagged") (ELit (LString "top"))) (EListLit (EApp (EVar "SAtom") (EVar "mid")) (EApp (EVar "SAtom") (EVar "n")))))
 (DFunDef false "grantBinderNode" ((PCon "LocalGrantBinder" (PVar "n"))) (EApp (EApp (EVar "tagged") (ELit (LString "local"))) (EListLit (EApp (EVar "SAtom") (EVar "n")))))

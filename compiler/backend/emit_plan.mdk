@@ -5,10 +5,10 @@ import backend.package_identity.{
 import backend.impl_groups.{ImplClauseGroup, groupImplEntries}
 import ir.constructor_facts.{ConstructorFacts, planConstructors}
 import support.symbol_encoding.{encodePair}
-import backend.wasm_demand.{
-  JsImport(..), WasmDemand(..), WasmDemandInputs(..), WasmDemandPlan,
-  planWasmDemand
-}
+import backend.wasm_demand.{WasmDemandInputs(..), planWasmDemand}
+import backend.wasm_demand_plan.{WasmDemandPlan}
+import backend.wasm_source_demand.{WasmDemand(..)}
+import backend.wasm_host_imports.{JsImport(..)}
 import backend.wasm_names.{uniqueBinders}
 -- The per-emission plan: facts about the lowered program that both backends read
 -- and neither recomputes.  Built once, right after lowering, from the program an
@@ -61,7 +61,9 @@ import backend.trmc_analysis.{
   TrmcVerdicts(..),
   SelfRef(..),
   DispGroup,
+  TrmcSubject(..),
   trmcEligible,
+  FnHooks(..),
   detectDispatchGroups,
   dictUniformClauses,
   methodSelf,
@@ -462,10 +464,7 @@ clausesTrmc ctors self clauses =
   arity > 0
     && dictUniformClauses clauses
     && trmcEligible
-      (isCtorIn ctors)
-      (ctorArityIn ctors)
-      self
-      arity
+      (TrmcSubject (isCtorIn ctors) (ctorArityIn ctors) self arity)
       (map clausePair clauses)
 
 selfTrmcBind : OrdMap Int -> CBind -> Bool
@@ -533,11 +532,11 @@ planDispatchGroups ctors fns groups impls =
   let arities =
     omFromPairs (reverseL (map (b => (bindName b, bindArity b)) fns)) omEmpty
   detectDispatchGroups
-    (n => canonFnIn arities n)
-    (n => omHasKey n arities)
-    (n => match omLookup n arities
-      Some a => a
-      None => 0 - 1)
+    FnHooks {
+      canonical = n => canonFnIn arities n,
+      isFn = n => omHasKey n arities,
+      arityOf = n => optionOr (0 - 1) (omLookup n arities),
+    }
     (nm _ cs => clausesTrmc ctors (SelfByVar nm) cs)
     fns
     groups

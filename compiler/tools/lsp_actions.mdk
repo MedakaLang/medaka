@@ -6,7 +6,7 @@
 -- rule in its title and refers to no diagnostic.
 
 import driver.diagnostic_value.{Diag(..), Fix(..), eachPlace}
-import driver.loader.{findProjectRoot}
+import driver.search_roots.{findProjectRoot}
 import driver.package_graph.{entryDirOf}
 import frontend.ast.{Loc(..)}
 import frontend.syntax_source.{SourceSpan(..)}
@@ -140,12 +140,12 @@ findingAction (snapshot@(SourceSnapshot _ _ _ _ index)) span finding =
       let places = toList finding.loc ++ map (e => e.feSpan) fix.fixEdits
       if any (touches index span) places then
         toList
-          (editAction snapshot (fixTitle
-            finding.rule
-            fix.fixMessage
-            fix.fixApplicability) quickFixKind edits [
-            ("isPreferred", JBool (fix.fixApplicability == Safe)),
-          ])
+          (editAction
+            snapshot
+            (fixTitle finding.rule fix.fixMessage fix.fixApplicability)
+            quickFixKind
+            edits
+            [("isPreferred", JBool (fix.fixApplicability == Safe))])
       else
         []
     None => []

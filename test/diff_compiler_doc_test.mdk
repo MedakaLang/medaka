@@ -12,7 +12,7 @@
 import list as L
 import fs.{walkDir, makeDirAll}
 import compiler_cli_test_support.{fixtureStems}
-import string.{lines, startsWith, endsWith, replaceAll, split, join}
+import string.{contains, lines, startsWith, endsWith, replaceAll, join}
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import test.{
   Expectation, expectAll, expectEach, expectGolden, expectAtLeast, expectFalse,
@@ -47,9 +47,6 @@ hasHeader text name =
         ["#", "##", "###", "####", "#####", "######"])
     (lines text)
 
-hasSubstr : String -> String -> Bool
-hasSubstr needle hay = length (split needle hay) > 1
-
 -- Pure function: the head line `name a b _` of a value entry is `name` followed
 -- by a space and something other than `:` (the type line is `name : ...`).
 headLineOn : String -> String -> Bool
@@ -60,10 +57,6 @@ headLineOn pm p =
         && l /= p ++ " "
         && not (startsWith (p ++ " :") l))
     (lines pm)
-
-present : Result String String -> Bool
-present (Ok _) = True
-present (Err _) = False
 
 -- `doc` on one file: a non-zero exit is a failure, not a silent empty page.
 withDoc : String ->
@@ -114,7 +107,7 @@ libPages tmp = do
   libExit tmp res
 
 libExit : String -> (Int, String, String) -> Result String String
-libExit tmp (code, out, err) =
+libExit tmp (code, _out, err) =
   if code /= 0 then
     Err "library-mode doc exited \{intToString code}: \{err}"
   else
@@ -126,10 +119,10 @@ pageOf tmp name = readFile "\{tmp}/\{name}"
 -- Every target gets a page, including async.mdk: a name-keyed drop is caught.
 allPages : String -> <Exec, IO, FileRead> Expectation
 allPages tmp =
-  if present (pageOf tmp "async.md")
-    && present (pageOf tmp "alpha.md")
-    && present (pageOf tmp "beta.md")
-    && present (pageOf tmp "gamma.md") then
+  if isOk (pageOf tmp "async.md")
+    && isOk (pageOf tmp "alpha.md")
+    && isOk (pageOf tmp "beta.md")
+    && isOk (pageOf tmp "gamma.md") then
     pass
   else
     fail "library-mode every-target-documented (a target produced no page)"
@@ -224,7 +217,7 @@ test "medaka doc: library mode refuses a duplicate module basename" = withScratc
       if code == 0 then
         fail "duplicate module basename was accepted (exit 0)"
       else if not
-        (hasSubstr "share the module name `samename`" (out ++ err)) then
+        (contains "share the module name `samename`" (out ++ err)) then
         fail
           "duplicate basename refusal lacks the expected message:\n\{out}\{err}"
       else match readFile "\{base}/out/samename.md"
@@ -245,7 +238,13 @@ ownProfileRun base order = do
       "[package]\nname = \"\{name}\"\n\n[target]\nprofile = \"\{profile}\"\n"
     writeFile
       "\{base}/\{name}/\{name}.mdk"
-      "act : Int -> <IO> Unit\nact _ = println \"x\"\n\nexport\nnarrow f = act 1\n"
+      """
+      act : Int -> <IO> Unit
+      act _ = println "x"
+
+      export
+      narrow f = act 1
+      """
   _ <- project ("native", "llvm/native-posix")
   _ <- project ("browser", "wasmgc/browser-worker")
   res <- boundedVerb
@@ -293,7 +292,7 @@ docOutExpect out wantCode wantLine =
           "medaka doc --out \{out} exited \{intToString code}, wanted \{intToString wantCode}:\n\{stdout}\{stderr}"
       else match wantLine
         Some line => expectTextContainsAll [line] (stdout ++ stderr)
-        None => expectFalse (hasSubstr "medaka doc: --out" (stdout ++ stderr))
+        None => expectFalse (contains "medaka doc: --out" (stdout ++ stderr))
 
 -- `afile`, a regular file; `dangling`, a link to nothing; `adir`, a directory.
 docOutFixtures : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
@@ -348,11 +347,11 @@ testTargetChecks out = match readFile "\{out}/index.md"
   Ok index => match readFile "\{out}/inventory.json"
     Err e => fail "library mode wrote no inventory.json: \{e}"
     Ok inventory => expectAll [
-      expectTrue (present (pageOf out "alpha.md")),
-      expectFalse (present (pageOf out "probe_test.md")),
-      expectTrue (hasSubstr "\"module\":\"alpha\"" inventory),
-      expectFalse (hasSubstr "probe_test" inventory),
-      expectFalse (hasSubstr "probe_test" index),
+      expectTrue (isOk (pageOf out "alpha.md")),
+      expectFalse (isOk (pageOf out "probe_test.md")),
+      expectTrue (contains "\"module\":\"alpha\"" inventory),
+      expectFalse (contains "probe_test" inventory),
+      expectFalse (contains "probe_test" index),
     ]
 
 test "medaka doc: library mode writes no page or inventory row for a *_test.mdk target" = withScratchDir
@@ -436,7 +435,7 @@ malformedDocIn dir =
       Ok (1, _, err) => expectAll [
         expectSatisfies
           "the output carries no E-PANIC"
-          (out => not (hasSubstr "E-PANIC" out))
+          (out => not (contains "E-PANIC" out))
           err,
         expectTextContainsAll ["\{path}:1:6", "expected an expression"] err,
       ]
@@ -469,7 +468,7 @@ faultRow label manifest main needles = (
     Err e => fail "could not stage or run: \{e}"
     Ok (1, _, err) => expectAll [
       expectTextContainsAll needles err,
-      expectFalse (hasSubstr "unresolved import graph" err),
+      expectFalse (contains "unresolved import graph" err),
     ]
     Ok (code, _, err) =>
       fail "doc exited \{intToString code}, wanted 1: \{err}"),
@@ -554,7 +553,7 @@ importFaultRow label files needles = (
       Err e => fail "could not spawn medaka doc: \{e}"
       Ok (1, _, err) => expectAll [
         expectTextContainsAll needles err,
-        expectFalse (hasSubstr "unresolved import graph" err),
+        expectFalse (contains "unresolved import graph" err),
       ]
       Ok (code, _, err) =>
         fail "doc exited \{intToString code}, wanted 1: \{err}"),

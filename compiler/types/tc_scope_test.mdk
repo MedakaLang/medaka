@@ -7,12 +7,29 @@
 -- built with the envelope's own builders, so each test needs a minted `ModuleCtx` and none
 -- is a doctest.
 
+import types.tc_mark_sets.{AliasKeyBinding(..), MarkSets(..)}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
+import types.tc_decl_envs.{
+  DeclEnvModule, DeclEnvs(..), MethodRow(..), MethodEntry(..)
+}
+import types.tc_method_env.{methodEnvGo}
+import types.tc_state.{blankModuleCtx, probeGraphCtx, wAll}
+import types.tc_scope.{
+  AliasMethodRow(..), aliasMethodSpellings, aliasQualifiedMethodEntries,
+  ifaceSortKey, importFormRows, memberAliasCands, methodAdmissionHere,
+  methodAdmittedHere, methodIfaceHere, methodVisibleHere,
+  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousAliasUse,
+  resolveMemberRows, sortIfaceRefs
+}
+import types.tc_decls.{declEnvModulesFrom, declEnvModule}
+import types.tc_test_support_test.{placeholderMarkSets}
 import support.diag_codes.{codeText}
 import support.util.{lookupAssoc}
 import list.{last}
 import test.{
   expectAll,
   expectEqual,
+  expectNone,
   expectFalse,
   expectTrue,
 }
@@ -34,30 +51,6 @@ import support.name_index.{niFromPairs}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys, omLookup}
 import types.publish.{tcCode}
 import types.repr.{IfaceRef(..)}
-import types.tc_decls.{declEnvModulesFrom}
-import types.tc_env.{declEnvModule, methodEnvGo}
-import types.tc_scope.{
-  aliasMethodSpellings, aliasQualifiedMethodEntries, ifaceSortKey,
-  importFormRows, memberAliasCands, methodAdmissionHere, methodAdmittedHere,
-  methodIfaceHere, methodVisibleHere, nameableIfaceMethodSet, nameableIfaceRows,
-  reportAmbiguousAliasUse, resolveMemberRows, sortIfaceRefs
-}
-import types.tc_test_support_test.{placeholderMarkSets}
-import types.tc_state.{
-  blankModuleCtx,
-  probeGraphCtx,
-  wAll,
-}
-import types.tc_types.{
-  AliasKeyBinding(..),
-  DeclEnvModule,
-  DeclEnvs(..),
-  GraphCtx(..),
-  MarkSets(..),
-  MethodRow(..),
-  ModuleCtx(..),
-  MethodEntry(..),
-}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -216,7 +209,7 @@ test "a single visible declaration decides without any import" =
 test "a spelling no module declares has no declaration" =
   let m = readTwo ""
   expectAll [
-    expectEqual None (originOf (methodIfaceHere m "nothing")),
+    expectNone (originOf (methodIfaceHere m "nothing")),
     expectEqual [] (admitted m "nothing"),
     expectTrue (isNone (methodAdmissionHere m "nothing")),
   ]
@@ -266,7 +259,7 @@ import mb.{IB}
 test "a path that names neither the method nor an interface of it admits nothing" =
   let m = readTwo "import mb.{other}\n"
   expectAll [
-    expectEqual None (originOf (methodIfaceHere m "mth")),
+    expectNone (originOf (methodIfaceHere m "mth")),
     expectEqual [] (admitted m "mth"),
   ]
 
@@ -280,7 +273,7 @@ import mb.*
 import ma.*
 """
   expectAll [
-    expectEqual None (originOf (methodIfaceHere m "mth")),
+    expectNone (originOf (methodIfaceHere m "mth")),
     expectEqual ["ma::IA", "mb::IB"] (admitted m "mth"),
     expectEqual (admitted m "mth") (admitted swapped "mth"),
     expectEqual (Some []) (map (map ifaceSortKey) (methodAdmissionHere m "mth")),
@@ -394,8 +387,8 @@ loc = 1
       (map aliasKey (memberAliasCands kept.mcGraph "user" (readerProg kept))),
   ]
 
-aliasKey : (String, String, a) -> String
-aliasKey (k, _, _) = k
+aliasKey : AliasMethodRow -> String
+aliasKey row = row.key
 
 -- ── a test sibling reads its subject's full rows ──────────────────────────
 

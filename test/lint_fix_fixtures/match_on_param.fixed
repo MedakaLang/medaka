@@ -21,6 +21,8 @@ partialThenMore x n = 9
 
 -- The function ends where its last string does.
 stringLast (Some y) = y
-stringLast None = "b\n"
+stringLast None = """
+    b
+  """
 
 afterString = 1

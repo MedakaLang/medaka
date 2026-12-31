@@ -1,5 +1,5 @@
 # META
-source_lines=232
+source_lines=230
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolve_suggest.mdk - the did-you-mean of an unbound name: the
@@ -43,7 +43,6 @@ suggestName env scope n =
       Some (sug, _) if lookupValue env scope sug => Some sug
       _ => suggestNameFuzzy env scope n
 
-export
 suggestNameFuzzy : Env -> Scope -> String -> Option String
 suggestNameFuzzy env scope n
   | stringLength n < 3 = None
@@ -91,7 +90,6 @@ suggestType env n =
     Some sug => Some sug
     None => suggestTypeFuzzy env n
 
-export
 suggestTypeFuzzy : Env -> String -> Option String
 suggestTypeFuzzy env n
   | stringLength n < 3 = None
@@ -245,7 +243,7 @@ keepBetter c d (Some (bc, bd))
 (DUse false (UseGroup ("frontend" "resolve_env") ((mem "Env" true) (mem "Scope" true) (mem "scopeNames" false) (mem "lookupValue" false) (mem "layerKeys" false) (mem "SugPool" true))))
 (DTypeSig true "suggestName" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "aliases")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
-(DTypeSig true "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestNameFuzzy" ((PVar "env") (PVar "scope") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EApp (EVar "scopeNames") (EVar "scope"))) (arm (PCon "Some" (PVar "best")) () (EApp (EVar "Some") (EVar "best"))) (arm (PCon "None") () (EApp (EApp (EVar "bestOfPool") (EVar "n")) (EApp (EVar "sugValuePool") (EVar "env"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "aliasAmong") (EFieldAccess (EVar "exp") "modId")) (EVar "names")) (EVar "n")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "nearestAmong") (EVar "names")) (EVar "n")))))))
@@ -255,7 +253,7 @@ keepBetter c d (Some (bc, bd))
 (DFunDef false "nearestAmong" ((PVar "names") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))
 (DTypeSig true "suggestType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestType" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellTypeAliases") (EVar "foreignTypeAliases"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "suggestTypeFuzzy") (EVar "env")) (EVar "n")))))
-(DTypeSig true "suggestTypeFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DTypeSig false "suggestTypeFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestTypeFuzzy" ((PVar "env") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "bestOfPool") (EVar "n")) (EApp (EVar "sugTypePool") (EVar "env"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "suggestCtor" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestCtor" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellCtorAliases") (EVar "foreignCtorAliases"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "suggestCtorFuzzy") (EVar "env")) (EVar "n")))))
@@ -303,7 +301,7 @@ keepBetter c d (Some (bc, bd))
 (DUse false (UseGroup ("frontend" "resolve_env") ((mem "Env" true) (mem "Scope" true) (mem "scopeNames" false) (mem "lookupValue" false) (mem "layerKeys" false) (mem "SugPool" true))))
 (DTypeSig true "suggestName" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestName" ((PVar "env") (PVar "scope") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases")) (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "aliases")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "libraryRenames")) (arm (PCon "Some" (PTuple (PVar "sug") PWild)) ((GBool (EApp (EApp (EApp (EVar "lookupValue") (EVar "env")) (EVar "scope")) (EVar "sug")))) (EApp (EVar "Some") (EVar "sug"))) (arm PWild () (EApp (EApp (EApp (EVar "suggestNameFuzzy") (EVar "env")) (EVar "scope")) (EVar "n")))))))))
-(DTypeSig true "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig false "suggestNameFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "suggestNameFuzzy" ((PVar "env") (PVar "scope") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EApp (EVar "scopeNames") (EVar "scope"))) (arm (PCon "Some" (PVar "best")) () (EApp (EVar "Some") (EVar "best"))) (arm (PCon "None") () (EApp (EApp (EVar "bestOfPool") (EVar "n")) (EApp (EVar "sugValuePool") (EVar "env"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "aliasAmong") (EFieldAccess (EVar "exp") "modId")) (EVar "names")) (EVar "n")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "nearestAmong") (EVar "names")) (EVar "n")))))))
@@ -313,7 +311,7 @@ keepBetter c d (Some (bc, bd))
 (DFunDef false "nearestAmong" ((PVar "names") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))
 (DTypeSig true "suggestType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestType" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellTypeAliases") (EVar "foreignTypeAliases"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "suggestTypeFuzzy") (EVar "env")) (EVar "n")))))
-(DTypeSig true "suggestTypeFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DTypeSig false "suggestTypeFuzzy" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestTypeFuzzy" ((PVar "env") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "bestOfPool") (EVar "n")) (EApp (EVar "sugTypePool") (EVar "env"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "suggestCtor" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestCtor" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellCtorAliases") (EVar "foreignCtorAliases"))) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "suggestCtorFuzzy") (EVar "env")) (EVar "n")))))

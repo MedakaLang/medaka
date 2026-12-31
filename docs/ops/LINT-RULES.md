@@ -52,6 +52,8 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-test-bool-literal-equal`](#rule-test-bool-literal-equal) | internal | style | gated | fixable | file |
 | [`rule-test-bool-helper`](#rule-test-bool-helper) | internal | style | gated | not-fixable | file |
 | [`rule-test-equal-in-true`](#rule-test-equal-in-true) | internal | style | gated | fixable-unsafe | file |
+| [`rule-test-equal-none`](#rule-test-equal-none) | internal | style | baselined | fixable | file |
+| [`rule-escaped-program`](#rule-escaped-program) | internal | style | gated | fixable | file |
 | [`rule-prelude-shadow`](#rule-prelude-shadow) | universal | suspicious | gated | not-fixable | file |
 | [`rule-accumulator-append`](#rule-accumulator-append) | universal | perf | gated | not-fixable | file |
 | [`rule-reslice-in-loop`](#rule-reslice-in-loop) | universal | perf | gated | not-fixable | file |
@@ -747,6 +749,38 @@ After:
   expectEqual a b
 ```
 
+## rule-test-equal-none
+
+`expectEqual None e`. Prefer `expectNone e`
+
+`expectEqual None e` is what `expectNone e` is for. Both pass on `None` alone and report the same operands, and `expectNone` asks for no `Eq` instance. Only the message for a `Some` that prints long differs: `expectEqual` shortens its first line and prints both operands below it. `expectEqual e None` is not reported, since the rewrite would swap which operand a failure calls expected. `--fix` imports `expectNone` where it has to, and leaves a call alone where `expectEqual` is not `test`'s own or `expectNone` is another name of the file.
+
+```
+Before:
+  expectEqual None (find even [1, 3])
+After:
+  expectNone (find even [1, 3])
+```
+
+## rule-escaped-program
+
+a program of several lines that a test file writes as one line with `\n` escapes. Prefer a `"""` block
+
+A program in a test is read by people, and its layout is part of its meaning. Written as one line with `\n` escapes neither its lines nor their indentation can be seen. A `"""` block drops the line break after its opening quotes and the indentation its lines share, so it can stand at the depth of the code around it.
+
+The rule reads files that hold a `test`. It reports a string without interpolation whose text is two lines or more, each of them ended, and parses as Medaka. A text that starts or ends with a blank line, starts indented or leaves its last line open, is taken for a piece of a program and is not reported, nor is one with a carriage return. `--fix` writes the block where the block has the same text.
+
+```
+Before:
+  check "f x = x\n\nmain = f 1\n"
+After:
+  check """
+    f x = x
+
+    main = f 1
+    """
+```
+
 ## rule-prelude-shadow
 
 a module declares a top-level `isOk`/`isErr`/`isSome`/`isNone`, shadowing the prelude function of that name (suggest-only)
@@ -982,9 +1016,11 @@ After:
 
 ## rule-comment-stale-backtick
 
-a backticked identifier in a comment names nothing the file's own project, its declared dependencies or the stdlib declares, and occurs in no code line or doctest of the file (#4319)
+a backticked identifier in a comment names nothing the file's own project, its declared dependencies or the stdlib declares, or a `module.name` names a module that does not declare it, and it occurs in no code line or doctest of the file (#4319)
 
 A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory), of a project that manifest declares under `[dependencies]` (and theirs in turn), or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only an undeclared project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.
+
+Two more kinds of name are findings. A camelCase name that only `_test` modules declare is one in a comment of any file that is not itself a test, since no other module can import it. So is a qualified `module.name`, where the module part is a module id of the project or its last segments, and that module declares no such name: write the module that declares it, not one that exports it again. A qualified name is skipped when the index cannot vouch for it: a stdlib module, a path that is itself a module, a name declared nowhere under a qualifier of one plain word, a span that stands on a code line of the file, or a file that lies directly in its project's root directory.
 
 ```
 Before:

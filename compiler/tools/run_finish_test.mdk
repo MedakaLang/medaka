@@ -18,42 +18,39 @@ verdictOf policy applies = LinkVerdict {
   linkApplicable = if applies then Ok () else Err "other sources",
 }
 
--- The drive chosen for one combination of the inputs.
-driveOf : RunEngine -> VmLinkPolicy -> Bool -> Bool -> Bool -> Bool -> RunDrive
-driveOf engine policy json applies interfaces stdlibImport = runDriveFor
-  DriveFacts {
-    dfEngine = engine,
-    dfLink = Ok (verdictOf policy applies),
-    dfJson = json,
-    dfInterfaces = interfaces,
-    dfStdlibImport = stdlibImport,
-  }
+-- A run that can use facts without the library's trees.  Each case below differs from
+-- it in one input.
+linkedRun : DriveFacts
+linkedRun = DriveFacts {
+  dfEngine = VmEngine,
+  dfLink = Ok (verdictOf LinkAuto True),
+  dfJson = False,
+  dfInterfaces = True,
+  dfStdlibImport = True,
+}
 
 -- Every combination of the inputs, each with a label naming it.
 combinations : List (String, RunDrive)
-combinations =
-  let bools = [False, True]
-  flatMap
-    (e =>
-      flatMap
-        (p =>
-          flatMap
-            (j =>
-              flatMap
-                (a =>
-                  flatMap
-                    (i =>
-                      map
-                        (s => (
-                          "\{engineName e} \{policyName p} json=\{j} applies=\{a} interfaces=\{i} stdlib=\{s}",
-                          driveOf e p j a i s,
-                        ))
-                        bools)
-                    bools)
-                bools)
-            bools)
-        [LinkAuto, LinkRequire, LinkClosed])
-    [EvalEngine, VmEngine]
+combinations = do
+  dfEngine <- [EvalEngine, VmEngine]
+  policy <- [LinkAuto, LinkRequire, LinkClosed]
+  dfJson <- bools
+  applies <- bools
+  dfInterfaces <- bools
+  dfStdlibImport <- bools
+  let dfLink = Ok (verdictOf policy applies)
+  pure (
+    "\{engineName dfEngine} \{policyName policy} json=\{dfJson} applies=\{applies} interfaces=\{dfInterfaces} stdlib=\{dfStdlibImport}",
+    runDriveFor DriveFacts {
+      dfEngine,
+      dfLink,
+      dfJson,
+      dfInterfaces,
+      dfStdlibImport,
+    },
+  )
+  where
+    bools = [False, True]
 
 engineName : RunEngine -> String
 engineName EvalEngine = "eval"
@@ -76,31 +73,35 @@ test "the engine, link policy and available files select the drive" = expectEach
   [
     (
       "linked VM run",
-      expectEqual ServeStdlib (driveOf VmEngine LinkAuto False True True True),
+      expectEqual ServeStdlib (runDriveFor linkedRun),
     ),
     (
       "eval engine",
-      expectEqual ServeTrees (driveOf EvalEngine LinkAuto False True True True),
+      expectEqual ServeTrees (runDriveFor { linkedRun | dfEngine = EvalEngine }),
     ),
     (
       "MEDAKA_VM_LINK=closed",
-      expectEqual CheckAll (driveOf VmEngine LinkClosed False True True True),
+      expectEqual
+        CheckAll
+        (runDriveFor { linkedRun | dfLink = Ok (verdictOf LinkClosed True) }),
     ),
     (
       "--json",
-      expectEqual CheckAll (driveOf VmEngine LinkAuto True True True True),
+      expectEqual CheckAll (runDriveFor { linkedRun | dfJson = True }),
     ),
     (
       "package does not apply",
-      expectEqual CheckAll (driveOf VmEngine LinkAuto False False True True),
+      expectEqual
+        CheckAll
+        (runDriveFor { linkedRun | dfLink = Ok (verdictOf LinkAuto False) }),
     ),
     (
       "MEDAKA_NO_INTERFACE",
-      expectEqual CheckAll (driveOf VmEngine LinkAuto False True False True),
+      expectEqual CheckAll (runDriveFor { linkedRun | dfInterfaces = False }),
     ),
     (
       "no stdlib import",
-      expectEqual CheckAll (driveOf VmEngine LinkAuto False True True False),
+      expectEqual CheckAll (runDriveFor { linkedRun | dfStdlibImport = False }),
     ),
     (
       "link verdict refused",

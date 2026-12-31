@@ -1,5 +1,5 @@
 # META
-source_lines=648
+source_lines=647
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolve_origins.mdk - the origin stamp: each type, interface and
@@ -38,7 +38,7 @@ stampTyOrigins = stampTyOriginsWith (_ => None)
 
 -- What a module's scope binds a spelling to in a namespace: the declaration, or
 -- none when it binds nothing or two declarations (a reported resolve error).
--- The same alias as `types.tc_types.PreludeAnswer`: `frontend` may not import
+-- The same alias as `types.tc_mark_sets.PreludeAnswer`: `frontend` may not import
 -- `types`, so each side declares its own.
 type ScopeAnswer = Ns -> String -> Option NameRef
 
@@ -542,7 +542,6 @@ fillDeclOrigin _ (o@(OriginModule _)) = o
 -- expression bodies included, so a second walk would allocate a second tree for each
 -- declaration.  The stamp ignores the field name; `resolve_origins_test.mdk` reads it
 -- to check each of the four places by name.
-export
 mapOriginsInDecl : (Ty -> (Ty, Bool)) ->
   (String -> String -> TyConOrigin -> TyConOrigin) ->
   Decl ->
@@ -841,7 +840,7 @@ stampOneModule mid answer prog =
 (DFunDef false "fillDeclOrigin" ((PVar "mid") (PCon "OriginUnresolved")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EVar "OriginUnresolved") (EApp (EVar "OriginModule") (EVar "mid"))))
 (DFunDef false "fillDeclOrigin" (PWild (PCon "OriginBuiltin")) (EVar "OriginBuiltin"))
 (DFunDef false "fillDeclOrigin" (PWild (PAs "o" (PCon "OriginModule" PWild))) (EVar "o"))
-(DTypeSig true "mapOriginsInDecl" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "TyConOrigin")))) (TyFun (TyCon "Decl") (TyCon "Decl")))))
+(DTypeSig false "mapOriginsInDecl" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "TyConOrigin")))) (TyFun (TyCon "Decl") (TyCon "Decl")))))
 (DFunDef false "mapOriginsInDecl" ((PVar "fTy") (PVar "fIface") (PVar "d")) (EApp (EApp (EVar "mapIfaceOccDeclLocal") (EVar "fIface")) (EApp (EVar "fst") (EApp (EApp (EVar "mapTyInDecl") (EApp (EApp (EVar "mapOriginsInTy") (EVar "fTy")) (EVar "fIface"))) (EVar "d")))))
 (DTypeSig false "mapOriginsInTy" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "TyConOrigin")))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
 (DFunDef false "mapOriginsInTy" ((PVar "fTy") (PVar "fIface") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EApp (EVar "fTy") (EApp (EApp (EVar "TyConstrained") (EApp (EApp (EVar "map") (EApp (EVar "mapConstraintOcc") (EVar "fIface"))) (EVar "cs"))) (EVar "t"))))
@@ -1054,7 +1053,7 @@ stampOneModule mid answer prog =
 (DFunDef false "fillDeclOrigin" ((PVar "mid") (PCon "OriginUnresolved")) (EIf (EBinOp "==" (EVar "mid") (ELit (LString ""))) (EVar "OriginUnresolved") (EApp (EVar "OriginModule") (EVar "mid"))))
 (DFunDef false "fillDeclOrigin" (PWild (PCon "OriginBuiltin")) (EVar "OriginBuiltin"))
 (DFunDef false "fillDeclOrigin" (PWild (PAs "o" (PCon "OriginModule" PWild))) (EVar "o"))
-(DTypeSig true "mapOriginsInDecl" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "TyConOrigin")))) (TyFun (TyCon "Decl") (TyCon "Decl")))))
+(DTypeSig false "mapOriginsInDecl" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "TyConOrigin")))) (TyFun (TyCon "Decl") (TyCon "Decl")))))
 (DFunDef false "mapOriginsInDecl" ((PVar "fTy") (PVar "fIface") (PVar "d")) (EApp (EApp (EVar "mapIfaceOccDeclLocal") (EVar "fIface")) (EApp (EVar "fst") (EApp (EApp (EVar "mapTyInDecl") (EApp (EApp (EVar "mapOriginsInTy") (EVar "fTy")) (EVar "fIface"))) (EVar "d")))))
 (DTypeSig false "mapOriginsInTy" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "TyConOrigin")))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
 (DFunDef false "mapOriginsInTy" ((PVar "fTy") (PVar "fIface") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EApp (EVar "fTy") (EApp (EApp (EVar "TyConstrained") (EApp (EApp (EMethodRef "map") (EApp (EVar "mapConstraintOcc") (EVar "fIface"))) (EVar "cs"))) (EVar "t"))))

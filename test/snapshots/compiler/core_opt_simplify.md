@@ -1434,7 +1434,7 @@ scrutineeLet st fires stmts = match reverseL stmts
 armsRead : Store -> String -> List CArm -> Bool
 armsRead st x arms = mentions st [x] (CDecision (CLit LUnit) arms (CTLeaf 0))
 
--- The comparison operators `CBinPrim` carries (`llvm_emit.intPred`).
+-- The comparison operators `CBinPrim` carries (`llvm_emit_ops.intPred`).
 compareInts : String -> Int -> Int -> Option Bool
 compareInts "==" a b = Some (a == b)
 compareInts "/=" a b = Some (a /= b)

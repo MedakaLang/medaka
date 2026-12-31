@@ -16,7 +16,7 @@ import tools.native_props.{
   propSection, requestIndex, NativePropPlan, Indexed(..)
 }
 import tools.prop_plan.{PlanModule(..), buildPlanEnvModules, planErrorText}
-import tools.probe_backend.{ProbeBackend(..)}
+import tools.probe_backend.{ProbeBackend(..), ProbeSubject(..)}
 import tools.probe_transcript.{
   freshProbeNonce, probeNameNonce, Chunk(..), Section(..)
 }
@@ -34,13 +34,21 @@ test "probe namespaces avoid occupied bindings and aliases without rewriting sou
       (freshProbeNonce
         "123"
         ["__np_", "NpCore_"]
-        "__np_123_state = 0\nimport core as NpCore_123_1\n__np_123_2_state = 0\n"),
+        """
+        __np_123_state = 0
+        import core as NpCore_123_1
+        __np_123_2_state = 0
+        """),
     expectEqual
       "123"
       (freshProbeNonce
         "123"
         ["__np_", "NpCore_"]
-        "-- __np_123_state\nmessage = \"NpCore_123\"\n__np_1234_state = 0\n"),
+        """
+        -- __np_123_state
+        message = "NpCore_123"
+        __np_1234_state = 0
+        """),
     expectEqual
       "123_1"
       (freshProbeNonce
@@ -90,12 +98,14 @@ rows : String -> <Exec, IO> List (String, Int, Int, Bool, String)
 rows target =
   map
     rowOf
-    (runNativePlannedPropRequests NativeProbe target source (nativeModules
-      source) [
-      PropRequest "first" 1 3,
-      PropRequest "second" 2 7,
-      PropRequest "observer" 99 1,
-    ])
+    (runNativePlannedPropRequests
+      (ProbeSubject NativeProbe target source)
+      (nativeModules source)
+      [
+        PropRequest "first" 1 3,
+        PropRequest "second" 2 7,
+        PropRequest "observer" 99 1,
+      ])
 
 rowOf : PropResult -> (String, Int, Int, Bool, String)
 rowOf r = (
@@ -118,10 +128,10 @@ test "native requests isolate per-law seeds and budgets in one probe" = withTarg
 
 nonPositiveBudget : String -> <Exec, IO> Expectation
 nonPositiveBudget target =
-  match (runNativePlannedPropRequests NativeProbe target source (nativeModules
-    source) [
-    PropRequest "first" 5 0,
-  ])
+  match (runNativePlannedPropRequests
+    (ProbeSubject NativeProbe target source)
+    (nativeModules source)
+    [PropRequest "first" 5 0])
     [r] =>
       let status = match propResultStatus r
         PropErroredResult => True
@@ -254,9 +264,7 @@ test "native compiler failures retain their build classification and replay meta
       Err message => fail message
       Ok _ =>
         match (runNativePlannedPropRequests
-          NativeProbe
-          target
-          text
+          (ProbeSubject NativeProbe target text)
           (nativeModules text)
           [PropRequest "unresolved body" (-91) 23])
           [row] => expectAll [
@@ -272,9 +280,7 @@ test "native runtime failures retain the requested replay seed and budget" = wit
       Err message => fail message
       Ok _ =>
         match (runNativePlannedPropRequests
-          NativeProbe
-          target
-          text
+          (ProbeSubject NativeProbe target text)
           (nativeModules text)
           [PropRequest "trapped" (0 - 20261005) 7])
           [result] => expectAll [
@@ -321,9 +327,7 @@ test "a target whose file is named core.mdk runs its laws natively" = withTarget
           (map
             rowOf
             (runNativePlannedPropRequests
-              NativeProbe
-              target
-              namedCoreSource
+              (ProbeSubject NativeProbe target namedCoreSource)
               (nativeModules namedCoreSource)
               [PropRequest "id" 3 20])))
 
@@ -464,7 +468,11 @@ prop "shape" (left : List (Tree Int)) (right : Tree Int) = left == left && right
 
 test "native source salts helper globals without rewriting user globals" =
   let text =
-    "__np_state : Int\n__np_state = 77\nprop \"shape\" (n : Int) = __np_state == 77 && n == n\n"
+    """
+    __np_state : Int
+    __np_state = 77
+    prop "shape" (n : Int) = __np_state == 77 && n == n
+    """
   match rendered text
     Err message => fail message
     Ok probe => match parse probe
@@ -573,7 +581,11 @@ test "native source prints a reference write as `:=`, which no program binds" = 
 
 test "native source spells a section after a b-prime binder" = expectProbeRelexes
   "a b-prime binder beside a section"
-  "prop \"shape\" (n : Int) =\n  let b' = n\n  (+ 1) b' == b' + 1\n"
+  """
+  prop "shape" (n : Int) =
+    let b' = n
+    (+ 1) b' == b' + 1
+  """
   (probe => expectAll [
     expectEqual 0 (countOccurrences "$" probe),
     expectTrue (contains "(__pt0 => __pt0 + 1) b'" probe),

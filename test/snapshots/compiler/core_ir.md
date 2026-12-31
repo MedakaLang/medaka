@@ -1,5 +1,5 @@
 # META
-source_lines=1257
+source_lines=1266
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{CoreSymbolOrigins, SymbolOrigin(..)}
@@ -173,9 +173,9 @@ receiverEvidence (MethodEvidence _ _ (RKey _ word _ sups) prereqs _) =
 receiverEvidence ev = ev.meDispatch
 
 -- How an application is made, from its head's defined arity k and its n
--- arguments.  `core_ir_lower.stampCallModes` decides it for every application a
+-- arguments.  `call_modes.stampCallModes` decides it for every application a
 -- lowering returns, and `core_validate.validateCalls` refuses one that disagrees
--- with `core_ir_lower.definedArityOf`.  Every argument is evaluated, left to
+-- with `call_modes.definedArityOf`.  Every argument is evaluated, left to
 -- right, before the head is applied to any of them, whatever the mode.
 public export data CallMode =
   -- n == k
@@ -188,7 +188,7 @@ public export data CallMode =
   -- through a runtime dictionary, a field read, an extern
   | CallDynamic
 
--- An application's mode and its tail flag.  `core_ir_lower.markTailSites` sets
+-- An application's mode and its tail flag.  `call_modes.markTailSites` sets
 -- the flag on an application in tail position that is not a partial one, and
 -- `core_validate.validateTails` refuses a program that disagrees.  For
 -- `CallOver` the flag means the final application of the result is the tail
@@ -473,7 +473,7 @@ public export data CImplBody =
   | CImplDefault String String String ImplSym (List Int) (List Pat) CExpr
 
 -- The emitted-symbol words of an impl entry, stamped once by
--- `core_ir_lower.stampImplSymbols` and read by both emitters, which only prefix
+-- `instance_symbols.stampImplSymbols` and read by both emitters, which only prefix
 -- and join them.  Fields: the symbol tag (the encoded head tag when the entry is
 -- the sole impl of (method, head), else the encoded canonical key -- the `<tag>` of
 -- `mdk_impl_<tag>_<method>`), then, for an inherited
@@ -485,6 +485,15 @@ public export data ImplSym = ImplSym String String String
 export
 noImplSym : ImplSym
 noImplSym = ImplSym "" "" ""
+
+-- The symbol tag of the entry of [method] for the instance whose canonical key is
+-- [key], where the entry is not itself at hand: a name already given to it by the
+-- lowering of a library that is linked against, or one to compare with others.
+public export data ImplPin = ImplPin {
+  method : String,
+  key : String,
+  symTag : String,
+}
 
 -- ── programs ───────────────────────────────────────────────────────────────
 -- The method-context table, the fifth field of `CProgram`: per interface method of the lowered declarations whose
@@ -514,7 +523,7 @@ public export data CProgram =
 
 -- The declaration facts a dictionary built at a site is held to
 -- (`core_validate.validateDispatchEvidence`): each instance's `requires` count,
--- keyed by its canonical key word (`core_ir_lower.instanceReqCounts`), and each of
+-- keyed by its canonical key word (`method_facts.instanceReqCounts`), and each of
 -- those instances' interfaces' direct superinterface count, keyed by interface
 -- word (`disposition.ifaceSuperCount`).  A dictionary stores the supers, then the
 -- requires.  Only an emitting lowering fills them; every other lowering carries
@@ -1353,6 +1362,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "ImplSym" () ((variant "ImplSym" (ConPos (TyCon "String") (TyCon "String") (TyCon "String")))) ())
 (DTypeSig true "noImplSym" (TyCon "ImplSym"))
 (DFunDef false "noImplSym" () (EApp (EApp (EApp (EVar "ImplSym") (ELit (LString ""))) (ELit (LString ""))) (ELit (LString ""))))
+(DData Public "ImplPin" () ((variant "ImplPin" (ConNamed (field "method" (TyCon "String")) (field "key" (TyCon "String")) (field "symTag" (TyCon "String"))))) ())
 (DTypeSig true "ifaceMethodArityKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ifaceMethodArityKey" ((PVar "ifaceWord") (PVar "mname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ifaceWord"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString ""))))
 (DData Public "CProgram" () ((variant "CProgram" (ConPos (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "DeclFacts")))) ())
@@ -1628,6 +1638,7 @@ mapStmtBinders f (CSAssign x e) = CSAssign x (mapExprBinders f e)
 (DData Public "ImplSym" () ((variant "ImplSym" (ConPos (TyCon "String") (TyCon "String") (TyCon "String")))) ())
 (DTypeSig true "noImplSym" (TyCon "ImplSym"))
 (DFunDef false "noImplSym" () (EApp (EApp (EApp (EVar "ImplSym") (ELit (LString ""))) (ELit (LString ""))) (ELit (LString ""))))
+(DData Public "ImplPin" () ((variant "ImplPin" (ConNamed (field "method" (TyCon "String")) (field "key" (TyCon "String")) (field "symTag" (TyCon "String"))))) ())
 (DTypeSig true "ifaceMethodArityKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ifaceMethodArityKey" ((PVar "ifaceWord") (PVar "mname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ifaceWord"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "mname"))) (ELit (LString ""))))
 (DData Public "CProgram" () ((variant "CProgram" (ConPos (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyCon "DeclFacts")))) ())

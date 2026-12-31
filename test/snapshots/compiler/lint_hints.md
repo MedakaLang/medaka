@@ -1,5 +1,5 @@
 # META
-source_lines=446
+source_lines=445
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_hints.mdk — the rewrite-hint engine: a rule that rewrites
@@ -313,7 +313,6 @@ bindMeta n subject found = match lookupAssoc n found.foundBinds
   None => Some (Found ((n, subject) :: found.foundBinds) found.foundHeads)
 
 -- The right side with the bound subexpressions put in.
-export
 instantiate : Hint -> Found -> Expr
 instantiate h found = fill found.foundBinds h.hintRhs
 
@@ -542,7 +541,7 @@ ownsName _ _ = False
 (DFunDef false "matchBoth" ((PVar "p1") (PVar "s1") (PVar "p2") (PVar "s2") (PVar "found")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "matchT") (EVar "p1")) (EVar "s1")) (EVar "found"))) (ELam ((PVar "found2")) (EApp (EApp (EApp (EVar "matchT") (EVar "p2")) (EVar "s2")) (EVar "found2")))))
 (DTypeSig false "bindMeta" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Found") (TyApp (TyCon "Option") (TyCon "Found"))))))
 (DFunDef false "bindMeta" ((PVar "n") (PVar "subject") (PVar "found")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "found") "foundBinds")) (arm (PCon "Some" (PVar "prev")) () (EIf (EBinOp "==" (EApp (EVar "exprSexp") (EApp (EVar "unwrapLoc") (EVar "prev"))) (EApp (EVar "exprSexp") (EApp (EVar "unwrapLoc") (EVar "subject")))) (EApp (EVar "Some") (EVar "found")) (EVar "None"))) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EApp (EVar "Found") (EBinOp "::" (ETuple (EVar "n") (EVar "subject")) (EFieldAccess (EVar "found") "foundBinds"))) (EFieldAccess (EVar "found") "foundHeads"))))))
-(DTypeSig true "instantiate" (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyCon "Expr"))))
+(DTypeSig false "instantiate" (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyCon "Expr"))))
 (DFunDef false "instantiate" ((PVar "h") (PVar "found")) (EApp (EApp (EVar "fill") (EFieldAccess (EVar "found") "foundBinds")) (EFieldAccess (EVar "h") "hintRhs")))
 (DTypeSig false "fill" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Expr"))) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "fill" ((PVar "binds") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "optionOr") (EApp (EVar "EVar") (EVar "n"))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "binds"))))
@@ -679,7 +678,7 @@ ownsName _ _ = False
 (DFunDef false "matchBoth" ((PVar "p1") (PVar "s1") (PVar "p2") (PVar "s2") (PVar "found")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "matchT") (EVar "p1")) (EVar "s1")) (EVar "found"))) (ELam ((PVar "found2")) (EApp (EApp (EApp (EVar "matchT") (EVar "p2")) (EVar "s2")) (EVar "found2")))))
 (DTypeSig false "bindMeta" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Found") (TyApp (TyCon "Option") (TyCon "Found"))))))
 (DFunDef false "bindMeta" ((PVar "n") (PVar "subject") (PVar "found")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "found") "foundBinds")) (arm (PCon "Some" (PVar "prev")) () (EIf (EBinOp "==" (EApp (EVar "exprSexp") (EApp (EVar "unwrapLoc") (EVar "prev"))) (EApp (EVar "exprSexp") (EApp (EVar "unwrapLoc") (EVar "subject")))) (EApp (EVar "Some") (EVar "found")) (EVar "None"))) (arm (PCon "None") () (EApp (EVar "Some") (EApp (EApp (EVar "Found") (EBinOp "::" (ETuple (EVar "n") (EVar "subject")) (EFieldAccess (EVar "found") "foundBinds"))) (EFieldAccess (EVar "found") "foundHeads"))))))
-(DTypeSig true "instantiate" (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyCon "Expr"))))
+(DTypeSig false "instantiate" (TyFun (TyCon "Hint") (TyFun (TyCon "Found") (TyCon "Expr"))))
 (DFunDef false "instantiate" ((PVar "h") (PVar "found")) (EApp (EApp (EVar "fill") (EFieldAccess (EVar "found") "foundBinds")) (EFieldAccess (EVar "h") "hintRhs")))
 (DTypeSig false "fill" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Expr"))) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "fill" ((PVar "binds") (PCon "EVar" (PVar "n"))) (EApp (EApp (EVar "optionOr") (EApp (EVar "EVar") (EVar "n"))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "binds"))))

@@ -76,6 +76,7 @@ genBindingRestricted : DynCtx -> Map Int Unit -> List AuthResidual -> Bool -> Ef
 genLocalBinding : DynCtx -> GoalMarks -> List AuthResidual -> Bool -> Mono -> Scheme
 generalizeGroup : TcEnv -> GoalMarks -> Map Int (List AuthResidual) -> List EffRow -> List (LetBind, (String, Scheme)) -> TcEnv
 goalIsOpen : ModuleCtx -> IfaceRef -> List Mono -> Bool
+goalMarks : ModuleCtx -> GoalMarks
 goalsBelow : ModuleCtx -> RequireWalk -> List UObligation -> List (UObligation, ReqWalk)
 goalsByNodeSince : ModuleCtx -> Int -> Map Int (List Obligation)
 groundedSignatureVariable : List (String, Mono) -> Option (String, Mono)
@@ -92,7 +93,7 @@ ifaceMethodEVars : IfaceMethod -> List String
 implDeclMethods : Decl -> List (List ImplMethod)
 implMethodEVars : ImplMethod -> List String
 implRowMethods : ModuleCtx -> DeclEnvModule -> ImplRow -> Option (List ImplMethod)
-inferredContext : ModuleCtx -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List Int -> List VecObl
+inferredContext : ModuleCtx -> List PredAt -> List UObligation -> List Int -> List VecObl
 instanceMethodClauses : ModuleCtx -> ImplRow -> String -> Option (String, List (List Pat, Expr))
 instanceMethodIsValue : ModuleCtx -> String -> IfaceRef -> List Mono -> Bool
 interpEVars : InterpPart -> List String
@@ -102,7 +103,7 @@ isNonexpansive : TcEnv -> Expr -> Bool
 isSyntacticLambda : Expr -> Bool
 isTypeName : Ty -> Bool
 judgeLetBind : TcEnv -> GoalMarks -> (EffRow, (LetBind, (String, Scheme))) -> (LetBind, Mono, Bool)
-keepBoundResidual : (IfaceRef, List Int, List Mono) -> VecObl
+keepBoundResidual : ResidualPred -> VecObl
 keepGroupNames : Map String Unit -> List String -> List String
 keepOneType : DynCtx -> EffRow -> Mono -> Unit
 kvEVars : (Expr, Expr) -> List String
@@ -143,15 +144,15 @@ quantifyingToo : List Int -> Scheme -> Scheme
 recordSchemeContext : ModuleCtx -> Map String Int -> String -> List VecObl -> Unit
 refIsValue : TcEnv -> Map Int (List Obligation) -> Expr -> Bool
 referenceText : Expr -> String
-refuseOpenedContext : ModuleCtx -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List VecObl -> Unit
+refuseOpenedContext : ModuleCtx -> List PredAt -> List UObligation -> List VecObl -> Unit
 regSigVarsFor : String -> List ConstraintReg -> Option SigVars
-registerSchemeObligations : ModuleCtx -> Map String Int -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List (String, Scheme) -> Unit
+registerSchemeObligations : ModuleCtx -> Map String Int -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> List PredAt -> List UObligation -> List (String, Scheme) -> Unit
 reportLocalCycle : ModuleCtx -> Map String (Option Loc) -> InitViolation -> Unit
 requireGoalAt : UObligation -> List Int -> (IfaceRef, List Mono) -> List UObligation
 requireGoalsBelow : ModuleCtx -> RequireWalk -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
 requiresEnd : ModuleCtx -> Map String Unit -> UObligation -> Bool
 residualOblArgs : List Int -> List Mono -> List Mono
-residualVecObls : ModuleCtx -> Bool -> List Int -> IfaceRef -> List Mono -> Option Loc -> List VecObl
+residualVecObls : ModuleCtx -> Bool -> List Int -> PredAt -> List VecObl
 residualsOf : Int -> Map Int (List AuthResidual) -> List AuthResidual
 rowMayPerform : EffRow -> Bool
 sameInstance : InstRef -> InstRef -> Bool
@@ -174,5 +175,5 @@ uOblGoalArgs : GraphCtx -> UObligation -> List Mono
 unifiedRowReqs : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (String, Mono), List Int, List Require)
 valueObstacle : TcEnv -> GoalMarks -> (Unit -> Bool) -> Mono -> List Expr -> Option Obstacle
 vecOblKey : VecObl -> String
-vecOblOfPred : ModuleCtx -> Bool -> List Int -> (IfaceRef, List Mono, Option Loc) -> List VecObl
+vecOblOfPred : ModuleCtx -> Bool -> List Int -> PredAt -> List VecObl
 zeroParamBodies : List FunClause -> List Expr

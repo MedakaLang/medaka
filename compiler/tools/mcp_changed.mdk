@@ -17,9 +17,10 @@
 
 import driver.diagnostic_value.{Diag(..), diagIdText}
 import driver.diagnostics.{diagIsError, loadErrorDiag}
-import driver.loader.{
-  importSpellings, packageFaultsOf, readDeps, targetSearchRoots
-}
+import driver.import_edges.{importSpellings}
+import driver.load_graph.{packageFaultsOf}
+import driver.project_manifest.{readDeps}
+import driver.search_roots.{targetSearchRoots}
 import frontend.ast.{Loc(..)}
 import frontend.parser.{parseLocatedResult}
 import hash_map.{get as hmGet, insertInPlace as hmSet, new as hmNew}
@@ -373,6 +374,7 @@ importName path = match moduleStem path
 -- The `.mdk` files under the directory [dir] that git lists there, tracked or
 -- neither tracked nor ignored.  git follows no link and enters no repository
 -- nested in the one [dir] is in.  None for a directory that is not there.
+export
 sourcesUnder : String -> <IO> Result String (List String)
 sourcesUnder dir =
   if not (isDirectory dir) then
@@ -533,7 +535,6 @@ importersAmong names sources =
 -- matched under each of its paths.  A reader is admitted once for each place it
 -- is read at (`placeOf`): through a link in another directory it is another
 -- program, which reads other imports.
-export
 readersOf : (String -> <IO> Bool) -> Sources -> List String -> <IO> List String
 readersOf keep sources targets =
   let here = canonicalOrSelf "."
@@ -1128,7 +1129,7 @@ firstLine text = match split "\n" (trim text)
 -- projects, and [cdProjects] a member for each.  [cdAlone] are the files that are
 -- programs of their own, which no check here read, and [cdReaders] those with no
 -- manifest above them that read one of them.  The caller checks both
--- (`tools.mcp.checkedPrograms`), the readers while it has time.  [cdUnread] are
+-- (`tools.mcp_programs.checkedPrograms`), the readers while it has time.  [cdUnread] are
 -- those of [cdAlone] that have a project above them whose walk did not read
 -- them.
 public export data Changed = Changed {

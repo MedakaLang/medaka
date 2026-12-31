@@ -1,5 +1,5 @@
 # META
-source_lines=682
+source_lines=681
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolve_definitions.mdk - whether each name of a group is
@@ -495,7 +495,6 @@ contigGo position seen (d :: rest)
 -- declLoc: the first ELoc span found in a pre-order walk of a decl's body
 -- (walks the body via mapExpr to grab the
 -- first ELoc).  DFunDef only; other decls have no body span → None.
-export
 declLoc : Decl -> Option Loc
 declLoc (DAttrib _ d) = declLoc d
 declLoc (DFunDef _ _ _ body _ _) = firstExprLoc body
@@ -839,7 +838,7 @@ findDupsGo seen (n :: rest)
 (DTypeSig false "contigGo" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "contigGo" (PWild PWild (PList)) (EListLit))
 (DFunDef false "contigGo" ((PVar "position") (PVar "seen") (PCons (PVar "d") (PVar "rest"))) (EIf (EApp (EVar "isTransparentDecl") (EVar "d")) (EApp (EApp (EApp (EVar "contigGo") (EVar "position")) (EVar "seen")) (EVar "rest")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "names") (EApp (EVar "declBinderNames") (EVar "d"))) (DoLet false true (PVar "reopened") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "seen")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "previous")) () (EBinOp "/=" (EBinOp "+" (EVar "previous") (ELit (LInt 1))) (EVar "position")))))) (DoLet false false (PVar "repeated") (EApp (EApp (EVar "filterList") (EVar "reopened")) (EVar "names"))) (DoLet false false (PVar "errs") (EMatch (EVar "repeated") (arm (PList) () (EListLit)) (arm (PVar "ns") () (EBlock (DoLet false false (PVar "loc") (EApp (EVar "declLoc") (EVar "d"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "asValueDuplicate") (EApp (EVar "valueDeclName") (EVar "d"))) (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EVar "loc"))))) (EVar "ns"))))))) (DoLet false false (PVar "updated") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "position")) (EVar "m")))) (EVar "seen")) (EVar "names"))) (DoExpr (EBinOp "++" (EVar "errs") (EApp (EApp (EApp (EVar "contigGo") (EBinOp "+" (EVar "position") (ELit (LInt 1)))) (EVar "updated")) (EVar "rest"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "declLoc" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DTypeSig false "declLoc" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "declLoc" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declLoc") (EVar "d")))
 (DFunDef false "declLoc" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EApp (EVar "firstExprLoc") (EVar "body")))
 (DFunDef false "declLoc" (PWild) (EVar "None"))
@@ -1039,7 +1038,7 @@ findDupsGo seen (n :: rest)
 (DTypeSig false "contigGo" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "contigGo" (PWild PWild (PList)) (EListLit))
 (DFunDef false "contigGo" ((PVar "position") (PVar "seen") (PCons (PVar "d") (PVar "rest"))) (EIf (EApp (EVar "isTransparentDecl") (EVar "d")) (EApp (EApp (EApp (EVar "contigGo") (EVar "position")) (EVar "seen")) (EVar "rest")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "names") (EApp (EVar "declBinderNames") (EVar "d"))) (DoLet false true (PVar "reopened") (ELam ((PVar "n")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "seen")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "previous")) () (EBinOp "/=" (EBinOp "+" (EVar "previous") (ELit (LInt 1))) (EVar "position")))))) (DoLet false false (PVar "repeated") (EApp (EApp (EVar "filterList") (EVar "reopened")) (EVar "names"))) (DoLet false false (PVar "errs") (EMatch (EVar "repeated") (arm (PList) () (EListLit)) (arm (PVar "ns") () (EBlock (DoLet false false (PVar "loc") (EApp (EVar "declLoc") (EVar "d"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "asValueDuplicate") (EApp (EVar "valueDeclName") (EVar "d"))) (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EVar "loc"))))) (EVar "ns"))))))) (DoLet false false (PVar "updated") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "position")) (EVar "m")))) (EVar "seen")) (EVar "names"))) (DoExpr (EBinOp "++" (EVar "errs") (EApp (EApp (EApp (EVar "contigGo") (EBinOp "+" (EVar "position") (ELit (LInt 1)))) (EVar "updated")) (EVar "rest"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "declLoc" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))))
+(DTypeSig false "declLoc" (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "declLoc" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declLoc") (EVar "d")))
 (DFunDef false "declLoc" ((PCon "DFunDef" PWild PWild PWild (PVar "body") PWild PWild)) (EApp (EVar "firstExprLoc") (EVar "body")))
 (DFunDef false "declLoc" (PWild) (EVar "None"))

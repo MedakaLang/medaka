@@ -214,6 +214,14 @@ ruleNameTestBoolLiteralEqual : String
 ruleNameTestBoolLiteralEqual = "rule-test-bool-literal-equal"
 
 export
+ruleNameTestEqualNone : String
+ruleNameTestEqualNone = "rule-test-equal-none"
+
+export
+ruleNameEscapedProgram : String
+ruleNameEscapedProgram = "rule-escaped-program"
+
+export
 ruleNameTestBoolHelper : String
 ruleNameTestBoolHelper = "rule-test-bool-helper"
 
@@ -249,7 +257,6 @@ ruleNamePreludeShadow = "rule-prelude-shadow"
 -- would wrongly exempt a stdlib file that only CONSUMES a name it doesn't own
 -- (`stdlib/toml.mdk` reimplementing `list.reverse` as listReverse) right
 -- alongside the file that legitimately defines it.
-export
 isStdlibPath : String -> Bool
 isStdlibPath path = contains "stdlib" (splitOnChar '/' path)
 
@@ -286,7 +293,6 @@ stdlibModuleOfFile facts path = match facts.ffStdlibRel
 -- the stdlib module a linted file defines, from the path text alone (the file
 -- need not exist and no load runs), and only `rule-stdlib-reimpl` reads it, to
 -- tell which stdlib module owns a name.
-export
 stdlibModuleOf : String -> Option String
 stdlibModuleOf path = stdlibModuleGo (splitOnChar '/' (stripMdk path)) None
 
@@ -788,7 +794,6 @@ isName e = match unwrapLoc e
 -- generic bottom-up rewrite: rebuild children first, THEN apply the node-local
 -- transform `f` at this (child-rewritten) node.  Bottom-up so a rewrite exposed by
 -- an inner one (`not (not (not x))`) is re-collapsed by the enclosing node.
-export
 rewriteExprBU : (Expr -> Expr) -> Expr -> Expr
 rewriteExprBU f e = f (mapChildExprs (rewriteExprBU f) e)
 
@@ -984,7 +989,6 @@ exprLoc ctx = orElseLoc ctx.ctxOwn (orElseLoc ctx.ctxSpan ctx.ctxDeclLoc)
 
 -- The span a replacement of the node being visited takes: the node's own
 -- wrapper, brackets included, else the extent of its operands.
-export
 nodeSpan : Ctx -> Expr -> Option Loc
 nodeSpan ctx e = match ctx.ctxOwn
   Some l => Some l
@@ -1195,7 +1199,6 @@ usesModuleName idx facts home hd = match varSite hd
             == [[home]])
 
 -- Whether the file binds `name` anywhere, or a wildcard import may.
-export
 bindsName : StdlibIndex -> FileFacts -> String -> Bool
 bindsName idx facts name =
   not (isEmpty (bindersNamed (factScopes facts) name))

@@ -576,7 +576,6 @@ holdsNames section =
 
 -- The value of the first line of [key] under the header [section] among [ls]
 -- (`linesOfKey`).
-export
 firstKey : String -> String -> List ManifestLine -> Option TomlValue
 firstKey section key = firstKeyWhere (== section) key
 
@@ -587,7 +586,6 @@ firstKey section key = firstKeyWhere (== section) key
 
    > firstKeyWhere (/= "dependencies") "k" (readManifestText "[dependencies]\nk = 1\n[p]\nk = 2")
    Some (TInt 2) -}
-export
 firstKeyWhere : (String -> Bool) ->
   String ->
   List ManifestLine ->
@@ -597,7 +595,6 @@ firstKeyWhere inSection key ls = valueOfFirst (linesOfKey inSection key ls)
 {- | The value of the first of [ls]: `None` when there is none, or when the
    first is a line the reader refused, which has no value.  The first
    occurrence of a key decides, even when the reader refuses it. -}
-export
 valueOfFirst : List ManifestLine -> Option TomlValue
 valueOfFirst ((KeyLine _ _ _ v _) :: _) = Some v
 valueOfFirst _ = None

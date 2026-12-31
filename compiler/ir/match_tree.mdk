@@ -80,10 +80,10 @@ maxTreeNodes : Int
 maxTreeNodes = 4611686018427387903
 
 -- Guarded ARM INDICES as an `OrdMap Unit` membership set: O(log N) per leaf
--- lookup where the `List Bool` walk was O(arm index).  Built once per
+-- lookup where walking the `List Bool` is O(arm index).  Built once per
 -- `compileTree` entry (twice per match at most — see `compileArmsC`), never
--- inside the recursion.  `nthBool guards i` was `False` for any `i` past the
--- list's end, so an index absent from the set reads exactly as it did.
+-- inside the recursion.  An index past the list's end is absent from the set, so its arm
+-- reads as unguarded.
 guardSet : Int -> List Bool -> OrdMap Unit -> OrdMap Unit
 guardSet _ [] acc = acc
 guardSet i (True :: rest) acc =

@@ -8,10 +8,8 @@ stages=DESUGAR,MARK
 -- `binLevel` reads the raw `ParserE` representation, which allocates nothing at a
 -- level that has no operator.
 
-import frontend.parse_hints.{
-  matchContinuationHint, letMutRemovedMsg, isLineEndTok, isBracketOpenTok,
-  isBracketCloseTok
-}
+import frontend.parse_hints.{matchContinuationHint}
+import frontend.parse_prescan.{letMutRemovedMsg}
 import frontend.parse_foreign.{recordNeedsCtorMsg}
 import frontend.parse_engine.{
   PR(..), PFail(..), ParserE(..), Parser, ParseContext, ParseMark, runPWith,
@@ -31,7 +29,10 @@ import frontend.ast.{
   LetBind(..), Expr(..), Loc(..), noDeclLoc
 }
 import frontend.lexer.{Token(..), isThenTok}
-import frontend.lex_token.{isDeferTok, isEqualTok, isCloseDelim}
+import frontend.lex_token.{
+  isBracketCloseTok, isBracketOpenTok, isCloseDelim, isDeferTok, isEqualTok,
+  isLineEndTok
+}
 import support.util.{reverseL, joinWith}
 import list.{last}
 import frontend.parse_names.{
@@ -46,7 +47,6 @@ import frontend.parse_patterns.{
 }
 import frontend.parse_types.{annotTail, parseTy}
 
-export
 located : Parser Expr -> Parser Expr
 located p = defer
   s <- getPos
@@ -2428,20 +2428,21 @@ fieldPathExtend (Some (x, fs)) f = Some (x, fs ++ [f])
 fieldPathExtend None _ = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "parse_hints") ((mem "matchContinuationHint" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
+(DUse false (UseGroup ("frontend" "parse_hints") ((mem "matchContinuationHint" false))))
+(DUse false (UseGroup ("frontend" "parse_prescan") ((mem "letMutRemovedMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_foreign") ((mem "recordNeedsCtorMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "runPWith" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "many" false) (mem "sepBy1" false) (mem "sepThen" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "noteDiscarded" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "guardMiss" false) (mem "OpPlace" true) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "unminted" false) (mem "negateLiteral" false) (mem "Lit" true) (mem "Ty" true) (mem "Pat" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "isThenTok" false))))
-(DUse false (UseGroup ("frontend" "lex_token") ((mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isCloseDelim" false))))
+(DUse false (UseGroup ("frontend" "lex_token") ((mem "isBracketCloseTok" false) (mem "isBracketOpenTok" false) (mem "isCloseDelim" false) (mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isLineEndTok" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingComma" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "operatorPlace" false) (mem "placeOfToken" false) (mem "isCtorName" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperQualTail" false))))
 (DUse false (UseGroup ("frontend" "parse_patterns") ((mem "lamParamPats" false) (mem "exprToParams" false) (mem "exprToPat" false) (mem "punLabel" false) (mem "stripLoc" false) (mem "stripLoc1" false) (mem "isIntMinLit" false) (mem "asAtOrElse" false) (mem "noPatternHere" false) (mem "recordParamMsg" false) (mem "parseArmPat" false) (mem "parsePat" false) (mem "reservedKeywordMsg" false) (mem "parseParamPat" false))))
 (DUse false (UseGroup ("frontend" "parse_types") ((mem "annotTail" false) (mem "parseTy" false))))
-(DTypeSig true "located" (TyFun (TyApp (TyCon "Parser") (TyCon "Expr")) (TyApp (TyCon "Parser") (TyCon "Expr"))))
+(DTypeSig false "located" (TyFun (TyApp (TyCon "Parser") (TyCon "Expr")) (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "located" ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "p")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "spanLoc") (EVar "s")) (EVar "q"))) (ELam ((PVar "loc")) (EApp (EVar "deferPure") (EApp (EApp (EVar "ELoc") (EVar "loc")) (EVar "e"))))))))))))
 (DTypeSig false "parseExpr" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseExpr" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseAssign")) (ELam ((PVar "e")) (EApp (EVar "annotOpt") (EVar "e"))))) (EVar "pos")))))
@@ -3157,20 +3158,21 @@ fieldPathExtend None _ = None
 (DFunDef false "fieldPathExtend" ((PCon "None") PWild) (EVar "None"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "parse_hints") ((mem "matchContinuationHint" false) (mem "letMutRemovedMsg" false) (mem "isLineEndTok" false) (mem "isBracketOpenTok" false) (mem "isBracketCloseTok" false))))
+(DUse false (UseGroup ("frontend" "parse_hints") ((mem "matchContinuationHint" false))))
+(DUse false (UseGroup ("frontend" "parse_prescan") ((mem "letMutRemovedMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_foreign") ((mem "recordNeedsCtorMsg" false))))
 (DUse false (UseGroup ("frontend" "parse_engine") ((mem "PR" true) (mem "PFail" true) (mem "ParserE" true) (mem "Parser" false) (mem "ParseContext" false) (mem "ParseMark" false) (mem "runPWith" false) (mem "contextTokens" false) (mem "contextOffsets" false) (mem "contextLineStarts" false) (mem "contextHasTab" false) (mem "contextP" false) (mem "getPos" false) (mem "peekTok" false) (mem "peekP" false) (mem "peek2P" false) (mem "advance" false) (mem "emit" false) (mem "expectTok" false) (mem "failP" false) (mem "fatalP" false) (mem "fatalProblemAtP" false) (mem "fatalAtP" false) (mem "orElse" false "parseOrElse") (mem "orElseFrom" false) (mem "many" false) (mem "sepBy1" false) (mem "sepThen" false) (mem "mark" false) (mem "rewind" false) (mem "locOfSpan" false) (mem "spanLoc" false) (mem "depthOf" false) (mem "withDepth" false) (mem "recordUnitStart" false) (mem "forgetLatestUnitStart" false) (mem "unexpectedTokenMsg" false) (mem "forgetDiscarded" false) (mem "discardedBeyond" false) (mem "noteDiscarded" false))))
 (DUse false (UseGroup ("frontend" "parse_diagnostic") ((mem "ParseDiagnosticKind" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "guardMiss" false) (mem "OpPlace" true) (mem "TyConOrigin" true) (mem "noBinderId" false) (mem "unminted" false) (mem "negateLiteral" false) (mem "Lit" true) (mem "Ty" true) (mem "Pat" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "Loc" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "isThenTok" false))))
-(DUse false (UseGroup ("frontend" "lex_token") ((mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isCloseDelim" false))))
+(DUse false (UseGroup ("frontend" "lex_token") ((mem "isBracketCloseTok" false) (mem "isBracketOpenTok" false) (mem "isCloseDelim" false) (mem "isDeferTok" false) (mem "isEqualTok" false) (mem "isLineEndTok" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("frontend" "parse_names") ((mem "identNameP" false) (mem "optTrailingComma" false) (mem "optTrailingCommaTuple" false) (mem "skipNewlines" false) (mem "operatorPlace" false) (mem "placeOfToken" false) (mem "isCtorName" false) (mem "aliasAdvice" false) (mem "maxNestDepth" false) (mem "nestTooDeepMsg" false) (mem "upperQualTail" false))))
 (DUse false (UseGroup ("frontend" "parse_patterns") ((mem "lamParamPats" false) (mem "exprToParams" false) (mem "exprToPat" false) (mem "punLabel" false) (mem "stripLoc" false) (mem "stripLoc1" false) (mem "isIntMinLit" false) (mem "asAtOrElse" false) (mem "noPatternHere" false) (mem "recordParamMsg" false) (mem "parseArmPat" false) (mem "parsePat" false) (mem "reservedKeywordMsg" false) (mem "parseParamPat" false))))
 (DUse false (UseGroup ("frontend" "parse_types") ((mem "annotTail" false) (mem "parseTy" false))))
-(DTypeSig true "located" (TyFun (TyApp (TyCon "Parser") (TyCon "Expr")) (TyApp (TyCon "Parser") (TyCon "Expr"))))
+(DTypeSig false "located" (TyFun (TyApp (TyCon "Parser") (TyCon "Expr")) (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "located" ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "p")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "q")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "spanLoc") (EVar "s")) (EVar "q"))) (ELam ((PVar "loc")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "ELoc") (EVar "loc")) (EVar "e"))))))))))))
 (DTypeSig false "parseExpr" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseExpr" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseAssign")) (ELam ((PVar "e")) (EApp (EVar "annotOpt") (EVar "e"))))) (EVar "pos")))))

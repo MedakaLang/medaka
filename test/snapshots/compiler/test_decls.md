@@ -1,5 +1,5 @@
 # META
-source_lines=207
+source_lines=200
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_decls.mdk — the `test "…"` phase: a file's declarations with
@@ -9,17 +9,17 @@ stages=DESUGAR,MARK
 -- A test pinned as an expected error of a compiled engine runs in a probe of its
 -- own, so its abort cannot end the batch.
 
-import frontend.ast.{Decl, Expr}
+import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
-import tools.doctest.{ExResult(..), Engine, engineName}
+import tools.doctest.{ExResult(..), Engine, TestRow(..), engineName}
 import tools.native_test_decls.{runNativeTests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
-import tools.probe_backend.{ProbeBackend, probeBackendOf}
+import tools.probe_backend.{ProbeBackend, ProbeSubject(..), probeBackendOf}
 import tools.eval_props.{EvalWorkerRows(..)}
 import tools.test_pins.{
   TargetPins, PinKind(..), TestExpectedFailure(..), TestPin, targetPin
 }
-import tools.test_runner.{collectTests}
+import tools.test_runner.{NamedTest(..), collectTests}
 import support.util.{filterList}
 import tools.test_options.{TestOptions}
 import tools.test_selection.{filterTestsByName, nativeRawTests, runsTests}
@@ -31,7 +31,7 @@ export
 rootTestsOf : Option String ->
   TestTarget ->
   List (String, List Decl) ->
-  List (String, Int, Expr)
+  List NamedTest
 rootTestsOf filterOpt target modsM =
   filterTestsByName
     filterOpt
@@ -74,27 +74,22 @@ testDeclsReportPinned : TestOptions ->
   TestTarget ->
   TargetPins ->
   EngineRows ->
-  <IO> List (Engine, String, Int, ExResult)
+  <IO> List (Engine, TestRow)
 testDeclsReportPinned options target pins rows
   | not (runsTests options target) = []
   | otherwise = flatMap rowsOf options.engines
   where
     rowsOf engine =
       map
-        (tagWithEngine engine)
+        (row => (engine, row))
         (testDeclsReportOn options target pins engine rows)
-
-tagWithEngine : Engine ->
-  (String, Int, ExResult) ->
-  (Engine, String, Int, ExResult)
-tagWithEngine e (name, line, result) = (e, name, line, result)
 
 testDeclsReportOn : TestOptions ->
   TestTarget ->
   TargetPins ->
   Engine ->
   EngineRows ->
-  <IO> List (String, Int, ExResult)
+  <IO> List TestRow
 testDeclsReportOn options target pins engine rows = match probeBackendOf engine
   None => workerTestRows rows.worker
   Some backend =>
@@ -108,7 +103,7 @@ compiledTestsReport : TestOptions ->
   Engine ->
   ProbeBackend ->
   Option NativeArmResults ->
-  <IO> List (String, Int, ExResult)
+  <IO> List TestRow
 compiledTestsReport options target pins engine backend merged =
   let tests = filterTestsByName options.filter (nativeRawTests target.source)
   let engineText = engineName engine
@@ -117,10 +112,9 @@ compiledTestsReport options target pins engine backend merged =
       nativeTestsWithPinnedErrors engineText pins tests ordinary pinned
     None =>
       let (ordinary, pinned) = nativeTestArms engine pins tests
-      let ordinaryResults =
-        runNativeTests backend target.path target.source ordinary
-      let pinnedResults =
-        map (t => runNativeTests backend target.path target.source [t]) pinned
+      let subject = ProbeSubject backend target.path target.source
+      let ordinaryResults = runNativeTests subject ordinary
+      let pinnedResults = map (t => runNativeTests subject [t]) pinned
       nativeTestsWithPinnedErrors
         engineText
         pins
@@ -128,9 +122,9 @@ compiledTestsReport options target pins engine backend merged =
         ordinaryResults
         pinnedResults
 
-notExpectedNativeError : String -> TargetPins -> (String, Int, Expr) -> Bool
-notExpectedNativeError engine pins (name, _, _) =
-  not (isExpectedNativeError engine pins name)
+notExpectedNativeError : String -> TargetPins -> NamedTest -> Bool
+notExpectedNativeError engine pins t =
+  not (isExpectedNativeError engine pins t.name)
 
 -- Is [name] pinned as an expected error of the engine named [engine]?
 isExpectedNativeError : String -> TargetPins -> String -> Bool
@@ -146,7 +140,7 @@ nativeTestArmsOf : TestOptions ->
   TestTarget ->
   TargetPins ->
   Engine ->
-  Option (List (String, Int, Expr), List (String, Int, Expr))
+  Option (List NamedTest, List NamedTest)
 nativeTestArmsOf options target pins engine =
   if runsTests options target then
     Some
@@ -162,69 +156,68 @@ nativeTestArmsOf options target pins engine =
 -- cannot end the batch.
 nativeTestArms : Engine ->
   TargetPins ->
-  List (String, Int, Expr) ->
-  (List (String, Int, Expr), List (String, Int, Expr))
+  List NamedTest ->
+  (List NamedTest, List NamedTest)
 nativeTestArms engine pins tests = (
   filterList (notExpectedNativeError (engineName engine) pins) tests,
-  filterList
-    ((name, _, _) => isExpectedNativeError (engineName engine) pins name)
-    tests,
+  filterList (t => isExpectedNativeError (engineName engine) pins t.name) tests,
 )
 
--- Recombine the batch's results and each pinned test's own by source tuple, so
+-- Recombine the batch's results and each pinned test's own in source order, so
 -- later ordinary tests cannot vanish behind the known abort and duplicate
 -- unpinned names stay ordered.
 nativeTestsWithPinnedErrors : String ->
   TargetPins ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   List ExResult ->
   List (List ExResult) ->
-  List (String, Int, ExResult)
+  List TestRow
 nativeTestsWithPinnedErrors engine pins xs0 ordinary0 pinned0 = go xs0 ordinary0 pinned0
   where
     go [] _ _ = []
-    go ((name, line, _) :: rest) ordinary pinned =
+    go ((NamedTest name line _) :: rest) ordinary pinned =
       if isExpectedNativeError engine pins name then match pinned
         [result] :: pinnedRest =>
-          (name, line, result) :: go rest ordinary pinnedRest
+          TestRow name line result :: go rest ordinary pinnedRest
         _ :: pinnedRest =>
-          (name, line, noSelectedResult engine) :: go rest ordinary pinnedRest
-        [] => (name, line, noSelectedResult engine) :: go rest ordinary []
+          TestRow name line (noSelectedResult engine)
+            :: go rest ordinary pinnedRest
+        [] => TestRow name line (noSelectedResult engine) :: go rest ordinary []
       else match ordinary
-        [] => (name, line, noSelectedResult engine) :: go rest [] pinned
+        [] => TestRow name line (noSelectedResult engine) :: go rest [] pinned
         result :: ordinaryRest =>
-          (name, line, result) :: go rest ordinaryRest pinned
+          TestRow name line result :: go rest ordinaryRest pinned
 
 noSelectedResult : String -> ExResult
 noSelectedResult engine =
   Errored "\{engine} test runner returned no selected result"
 
-workerTestRows : EvalWorkerRows -> List (String, Int, ExResult)
+workerTestRows : EvalWorkerRows -> List TestRow
 workerTestRows (EvalWorkerRows _ tests) = tests
 
 export
-testRowsForPins : List (Engine, String, Int, ExResult) ->
-  List (String, String, Int, ExResult)
+testRowsForPins : List (Engine, TestRow) -> List (String, String, Int, ExResult)
 testRowsForPins rows =
   map
-    ((engine, name, line, result) => (engineName engine, name, line, result))
+    ((engine, TestRow name line result) =>
+      (engineName engine, name, line, result))
     rows
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "Engine" false) (mem "engineName" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "Engine" false) (mem "TestRow" true) (mem "engineName" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "armResultsFor" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "probeBackendOf" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "probeBackendOf" false))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRows" true))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false) (mem "PinKind" true) (mem "TestExpectedFailure" true) (mem "TestPin" false) (mem "targetPin" false))))
-(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false))))
+(DUse false (UseGroup ("tools" "test_runner") ((mem "NamedTest" true) (mem "collectTests" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterTestsByName" false) (mem "nativeRawTests" false) (mem "runsTests" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "elaboratedRootProps" false))))
-(DTypeSig true "rootTestsOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))))
+(DTypeSig true "rootTestsOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "NamedTest"))))))
 (DFunDef false "rootTestsOf" ((PVar "filterOpt") (PVar "target") (PVar "modsM")) (EApp (EApp (EVar "filterTestsByName") (EVar "filterOpt")) (EApp (EVar "collectTests") (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EFieldAccess (EVar "target") "decls")))))
 (DTypeSig true "uncapableExternsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "uncapableExternsMsg" ((PVar "target") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": `test \"…\"` declarations reach "))) (EApp (EVar "$core.display") (EApp (EVar "externWord") (EVar "names")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "joinCommas") (EVar "names")))) (ELit (LString ", which `medaka test` does not provide under the interpreter, so no test was run; run them natively with `medaka test --native "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
@@ -235,46 +228,44 @@ testRowsForPins rows =
 (DFunDef false "joinCommas" ((PList)) (ELit (LString "")))
 (DFunDef false "joinCommas" ((PList (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "joinCommas" ((PCons (PVar "n") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, "))) (EApp (EVar "joinCommas") (EVar "rest"))))
-(DTypeSig true "testDeclsReportPinned" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))))))
-(DFunDef false "testDeclsReportPinned" ((PVar "options") (PVar "target") (PVar "pins") (PVar "rows")) (ELetGroup ((lgb "rowsOf" (clause ((PVar "engine")) (EApp (EApp (EVar "map") (EApp (EVar "tagWithEngine") (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportOn") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "rows")))))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "runsTests") (EVar "options")) (EVar "target"))) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EVar "flatMap") (EVar "rowsOf")) (EFieldAccess (EVar "options") "engines")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "tagWithEngine" (TyFun (TyCon "Engine") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")) (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
-(DFunDef false "tagWithEngine" ((PVar "e") (PTuple (PVar "name") (PVar "line") (PVar "result"))) (ETuple (EVar "e") (EVar "name") (EVar "line") (EVar "result")))
-(DTypeSig false "testDeclsReportOn" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult"))))))))))
+(DTypeSig true "testDeclsReportPinned" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "TestRow")))))))))
+(DFunDef false "testDeclsReportPinned" ((PVar "options") (PVar "target") (PVar "pins") (PVar "rows")) (ELetGroup ((lgb "rowsOf" (clause ((PVar "engine")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EVar "engine") (EVar "row")))) (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportOn") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "rows")))))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "runsTests") (EVar "options")) (EVar "target"))) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EVar "flatMap") (EVar "rowsOf")) (EFieldAccess (EVar "options") "engines")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "testDeclsReportOn" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "TestRow")))))))))
 (DFunDef false "testDeclsReportOn" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "rows")) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "workerTestRows") (EFieldAccess (EVar "rows") "worker"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compiledTestsReport") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "backend")) (EFieldAccess (EVar "rows") "merged")))))
-(DTypeSig false "compiledTestsReport" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))))))))
-(DFunDef false "compiledTestsReport" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "backend") (PVar "merged")) (EBlock (DoLet false false (PVar "tests") (EApp (EApp (EVar "filterTestsByName") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source")))) (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoExpr (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild PWild PWild (PVar "ordinary") (PVar "pinned"))) () (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engineText")) (EVar "pins")) (EVar "tests")) (EVar "ordinary")) (EVar "pinned"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "ordinary") (PVar "pinned")) (EApp (EApp (EApp (EVar "nativeTestArms") (EVar "engine")) (EVar "pins")) (EVar "tests"))) (DoLet false false (PVar "ordinaryResults") (EApp (EApp (EApp (EApp (EVar "runNativeTests") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EVar "ordinary"))) (DoLet false false (PVar "pinnedResults") (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "runNativeTests") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EListLit (EVar "t"))))) (EVar "pinned"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engineText")) (EVar "pins")) (EVar "tests")) (EVar "ordinaryResults")) (EVar "pinnedResults")))))))))
-(DTypeSig false "notExpectedNativeError" (TyFun (TyCon "String") (TyFun (TyCon "TargetPins") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")) (TyCon "Bool")))))
-(DFunDef false "notExpectedNativeError" ((PVar "engine") (PVar "pins") (PTuple (PVar "name") PWild PWild)) (EApp (EVar "not") (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EVar "pins")) (EVar "name"))))
+(DTypeSig false "compiledTestsReport" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "TestRow"))))))))))
+(DFunDef false "compiledTestsReport" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "backend") (PVar "merged")) (EBlock (DoLet false false (PVar "tests") (EApp (EApp (EVar "filterTestsByName") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source")))) (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoExpr (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild PWild PWild (PVar "ordinary") (PVar "pinned"))) () (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engineText")) (EVar "pins")) (EVar "tests")) (EVar "ordinary")) (EVar "pinned"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "ordinary") (PVar "pinned")) (EApp (EApp (EApp (EVar "nativeTestArms") (EVar "engine")) (EVar "pins")) (EVar "tests"))) (DoLet false false (PVar "subject") (EApp (EApp (EApp (EVar "ProbeSubject") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source"))) (DoLet false false (PVar "ordinaryResults") (EApp (EApp (EVar "runNativeTests") (EVar "subject")) (EVar "ordinary"))) (DoLet false false (PVar "pinnedResults") (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EApp (EVar "runNativeTests") (EVar "subject")) (EListLit (EVar "t"))))) (EVar "pinned"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engineText")) (EVar "pins")) (EVar "tests")) (EVar "ordinaryResults")) (EVar "pinnedResults")))))))))
+(DTypeSig false "notExpectedNativeError" (TyFun (TyCon "String") (TyFun (TyCon "TargetPins") (TyFun (TyCon "NamedTest") (TyCon "Bool")))))
+(DFunDef false "notExpectedNativeError" ((PVar "engine") (PVar "pins") (PVar "t")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EVar "pins")) (EFieldAccess (EVar "t") "name"))))
 (DTypeSig false "isExpectedNativeError" (TyFun (TyCon "String") (TyFun (TyCon "TargetPins") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "isExpectedNativeError" ((PVar "engine") (PVar "pins") (PVar "name")) (EMatch (EApp (EApp (EApp (EApp (EVar "targetPin") (EVar "pins")) (EVar "TestPin")) (EVar "name")) (EVar "engine")) (arm (PCon "Some" (PVar "pin")) () (EMatch (EFieldAccess (EVar "pin") "pinExpected") (arm (PCon "Some" (PCon "ExpectError" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig true "nativeTestArmsOf" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))))))
+(DTypeSig true "nativeTestArmsOf" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "NamedTest")))))))))
 (DFunDef false "nativeTestArmsOf" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine")) (EIf (EApp (EApp (EVar "runsTests") (EVar "options")) (EVar "target")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "nativeTestArms") (EVar "engine")) (EVar "pins")) (EApp (EApp (EVar "filterTestsByName") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source"))))) (EVar "None")))
-(DTypeSig false "nativeTestArms" (TyFun (TyCon "Engine") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))))
-(DFunDef false "nativeTestArms" ((PVar "engine") (PVar "pins") (PVar "tests")) (ETuple (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "notExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EVar "pins"))) (EVar "tests")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "name") PWild PWild)) (EApp (EApp (EApp (EVar "isExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EVar "pins")) (EVar "name")))) (EVar "tests"))))
-(DTypeSig false "nativeTestsWithPinnedErrors" (TyFun (TyCon "String") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyApp (TyCon "List") (TyCon "ExResult")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))))))
-(DFunDef false "nativeTestsWithPinnedErrors" ((PVar "engine") (PVar "pins") (PVar "xs0") (PVar "ordinary0") (PVar "pinned0")) (ELetGroup ((lgb "go" (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "line") PWild) (PVar "rest")) (PVar "ordinary") (PVar "pinned")) (EIf (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EVar "pins")) (EVar "name")) (EMatch (EVar "pinned") (arm (PCons (PList (PVar "result")) (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PCons PWild (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EListLit))))) (EMatch (EVar "ordinary") (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)) (EVar "pinned")))) (arm (PCons (PVar "result") (PVar "ordinaryRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinaryRest")) (EVar "pinned"))))))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "ordinary0")) (EVar "pinned0"))))
+(DTypeSig false "nativeTestArms" (TyFun (TyCon "Engine") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyTuple (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "NamedTest")))))))
+(DFunDef false "nativeTestArms" ((PVar "engine") (PVar "pins") (PVar "tests")) (ETuple (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "notExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EVar "pins"))) (EVar "tests")) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EApp (EApp (EVar "isExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EVar "pins")) (EFieldAccess (EVar "t") "name")))) (EVar "tests"))))
+(DTypeSig false "nativeTestsWithPinnedErrors" (TyFun (TyCon "String") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyFun (TyApp (TyCon "List") (TyCon "ExResult")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyCon "TestRow"))))))))
+(DFunDef false "nativeTestsWithPinnedErrors" ((PVar "engine") (PVar "pins") (PVar "xs0") (PVar "ordinary0") (PVar "pinned0")) (ELetGroup ((lgb "go" (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PCon "NamedTest" (PVar "name") (PVar "line") PWild) (PVar "rest")) (PVar "ordinary") (PVar "pinned")) (EIf (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EVar "pins")) (EVar "name")) (EMatch (EVar "pinned") (arm (PCons (PList (PVar "result")) (PVar "pinnedRest")) () (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PCons PWild (PVar "pinnedRest")) () (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PList) () (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EListLit))))) (EMatch (EVar "ordinary") (arm (PList) () (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)) (EVar "pinned")))) (arm (PCons (PVar "result") (PVar "ordinaryRest")) () (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinaryRest")) (EVar "pinned"))))))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "ordinary0")) (EVar "pinned0"))))
 (DTypeSig false "noSelectedResult" (TyFun (TyCon "String") (TyCon "ExResult")))
 (DFunDef false "noSelectedResult" ((PVar "engine")) (EApp (EVar "Errored") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "engine"))) (ELit (LString " test runner returned no selected result")))))
-(DTypeSig false "workerTestRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
+(DTypeSig false "workerTestRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "TestRow"))))
 (DFunDef false "workerTestRows" ((PCon "EvalWorkerRows" PWild (PVar "tests"))) (EVar "tests"))
-(DTypeSig true "testRowsForPins" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
-(DFunDef false "testRowsForPins" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "engine") (PVar "name") (PVar "line") (PVar "result"))) (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EVar "result")))) (EVar "rows")))
+(DTypeSig true "testRowsForPins" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "TestRow"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
+(DFunDef false "testRowsForPins" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "engine") (PCon "TestRow" (PVar "name") (PVar "line") (PVar "result")))) (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EVar "result")))) (EVar "rows")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "Engine" false) (mem "engineName" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "Engine" false) (mem "TestRow" true) (mem "engineName" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" true) (mem "armResultsFor" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "probeBackendOf" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "probeBackendOf" false))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRows" true))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false) (mem "PinKind" true) (mem "TestExpectedFailure" true) (mem "TestPin" false) (mem "targetPin" false))))
-(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false))))
+(DUse false (UseGroup ("tools" "test_runner") ((mem "NamedTest" true) (mem "collectTests" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "TestOptions" false))))
 (DUse false (UseGroup ("tools" "test_selection") ((mem "filterTestsByName" false) (mem "nativeRawTests" false) (mem "runsTests" false))))
 (DUse false (UseGroup ("tools" "test_trees") ((mem "EngineRows" false) (mem "elaboratedRootProps" false))))
-(DTypeSig true "rootTestsOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))))
+(DTypeSig true "rootTestsOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "NamedTest"))))))
 (DFunDef false "rootTestsOf" ((PVar "filterOpt") (PVar "target") (PVar "modsM")) (EApp (EApp (EVar "filterTestsByName") (EVar "filterOpt")) (EApp (EVar "collectTests") (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EFieldAccess (EVar "target") "decls")))))
 (DTypeSig true "uncapableExternsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "uncapableExternsMsg" ((PVar "target") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": `test \"…\"` declarations reach "))) (EApp (EVar "$core.display") (EApp (EVar "externWord") (EVar "names")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "joinCommas") (EVar "names")))) (ELit (LString ", which `medaka test` does not provide under the interpreter, so no test was run; run them natively with `medaka test --native "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString "`"))))
@@ -285,27 +276,25 @@ testRowsForPins rows =
 (DFunDef false "joinCommas" ((PList)) (ELit (LString "")))
 (DFunDef false "joinCommas" ((PList (PVar "n"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`"))))
 (DFunDef false "joinCommas" ((PCons (PVar "n") (PVar "rest"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`, "))) (EApp (EVar "joinCommas") (EVar "rest"))))
-(DTypeSig true "testDeclsReportPinned" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))))))
-(DFunDef false "testDeclsReportPinned" ((PVar "options") (PVar "target") (PVar "pins") (PVar "rows")) (ELetGroup ((lgb "rowsOf" (clause ((PVar "engine")) (EApp (EApp (EMethodRef "map") (EApp (EVar "tagWithEngine") (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportOn") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "rows")))))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "runsTests") (EVar "options")) (EVar "target"))) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EDictApp "flatMap") (EVar "rowsOf")) (EFieldAccess (EVar "options") "engines")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "tagWithEngine" (TyFun (TyCon "Engine") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")) (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
-(DFunDef false "tagWithEngine" ((PVar "e") (PTuple (PVar "name") (PVar "line") (PVar "result"))) (ETuple (EVar "e") (EVar "name") (EVar "line") (EVar "result")))
-(DTypeSig false "testDeclsReportOn" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult"))))))))))
+(DTypeSig true "testDeclsReportPinned" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "TestRow")))))))))
+(DFunDef false "testDeclsReportPinned" ((PVar "options") (PVar "target") (PVar "pins") (PVar "rows")) (ELetGroup ((lgb "rowsOf" (clause ((PVar "engine")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EVar "engine") (EVar "row")))) (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportOn") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "rows")))))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "runsTests") (EVar "options")) (EVar "target"))) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EDictApp "flatMap") (EVar "rowsOf")) (EFieldAccess (EVar "options") "engines")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "testDeclsReportOn" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "EngineRows") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "TestRow")))))))))
 (DFunDef false "testDeclsReportOn" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "rows")) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "workerTestRows") (EFieldAccess (EVar "rows") "worker"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compiledTestsReport") (EVar "options")) (EVar "target")) (EVar "pins")) (EVar "engine")) (EVar "backend")) (EFieldAccess (EVar "rows") "merged")))))
-(DTypeSig false "compiledTestsReport" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))))))))
-(DFunDef false "compiledTestsReport" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "backend") (PVar "merged")) (EBlock (DoLet false false (PVar "tests") (EApp (EApp (EVar "filterTestsByName") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source")))) (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoExpr (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild PWild PWild (PVar "ordinary") (PVar "pinned"))) () (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engineText")) (EVar "pins")) (EVar "tests")) (EVar "ordinary")) (EVar "pinned"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "ordinary") (PVar "pinned")) (EApp (EApp (EApp (EVar "nativeTestArms") (EVar "engine")) (EVar "pins")) (EVar "tests"))) (DoLet false false (PVar "ordinaryResults") (EApp (EApp (EApp (EApp (EVar "runNativeTests") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EVar "ordinary"))) (DoLet false false (PVar "pinnedResults") (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "runNativeTests") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source")) (EListLit (EVar "t"))))) (EVar "pinned"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engineText")) (EVar "pins")) (EVar "tests")) (EVar "ordinaryResults")) (EVar "pinnedResults")))))))))
-(DTypeSig false "notExpectedNativeError" (TyFun (TyCon "String") (TyFun (TyCon "TargetPins") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")) (TyCon "Bool")))))
-(DFunDef false "notExpectedNativeError" ((PVar "engine") (PVar "pins") (PTuple (PVar "name") PWild PWild)) (EApp (EVar "not") (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EVar "pins")) (EVar "name"))))
+(DTypeSig false "compiledTestsReport" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "TestRow"))))))))))
+(DFunDef false "compiledTestsReport" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine") (PVar "backend") (PVar "merged")) (EBlock (DoLet false false (PVar "tests") (EApp (EApp (EVar "filterTestsByName") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source")))) (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoExpr (EMatch (EApp (EApp (EVar "armResultsFor") (EVar "engine")) (EVar "merged")) (arm (PCon "Some" (PCon "NativeArmResults" PWild PWild PWild (PVar "ordinary") (PVar "pinned"))) () (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engineText")) (EVar "pins")) (EVar "tests")) (EVar "ordinary")) (EVar "pinned"))) (arm (PCon "None") () (EBlock (DoLet false false (PTuple (PVar "ordinary") (PVar "pinned")) (EApp (EApp (EApp (EVar "nativeTestArms") (EVar "engine")) (EVar "pins")) (EVar "tests"))) (DoLet false false (PVar "subject") (EApp (EApp (EApp (EVar "ProbeSubject") (EVar "backend")) (EFieldAccess (EVar "target") "path")) (EFieldAccess (EVar "target") "source"))) (DoLet false false (PVar "ordinaryResults") (EApp (EApp (EVar "runNativeTests") (EVar "subject")) (EVar "ordinary"))) (DoLet false false (PVar "pinnedResults") (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EApp (EVar "runNativeTests") (EVar "subject")) (EListLit (EVar "t"))))) (EVar "pinned"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engineText")) (EVar "pins")) (EVar "tests")) (EVar "ordinaryResults")) (EVar "pinnedResults")))))))))
+(DTypeSig false "notExpectedNativeError" (TyFun (TyCon "String") (TyFun (TyCon "TargetPins") (TyFun (TyCon "NamedTest") (TyCon "Bool")))))
+(DFunDef false "notExpectedNativeError" ((PVar "engine") (PVar "pins") (PVar "t")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EVar "pins")) (EFieldAccess (EVar "t") "name"))))
 (DTypeSig false "isExpectedNativeError" (TyFun (TyCon "String") (TyFun (TyCon "TargetPins") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "isExpectedNativeError" ((PVar "engine") (PVar "pins") (PVar "name")) (EMatch (EApp (EApp (EApp (EApp (EVar "targetPin") (EVar "pins")) (EVar "TestPin")) (EVar "name")) (EVar "engine")) (arm (PCon "Some" (PVar "pin")) () (EMatch (EFieldAccess (EVar "pin") "pinExpected") (arm (PCon "Some" (PCon "ExpectError" PWild)) () (EVar "True")) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig true "nativeTestArmsOf" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))))))
+(DTypeSig true "nativeTestArmsOf" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyFun (TyCon "TargetPins") (TyFun (TyCon "Engine") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "NamedTest")))))))))
 (DFunDef false "nativeTestArmsOf" ((PVar "options") (PVar "target") (PVar "pins") (PVar "engine")) (EIf (EApp (EApp (EVar "runsTests") (EVar "options")) (EVar "target")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "nativeTestArms") (EVar "engine")) (EVar "pins")) (EApp (EApp (EVar "filterTestsByName") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source"))))) (EVar "None")))
-(DTypeSig false "nativeTestArms" (TyFun (TyCon "Engine") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))))
-(DFunDef false "nativeTestArms" ((PVar "engine") (PVar "pins") (PVar "tests")) (ETuple (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "notExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EVar "pins"))) (EVar "tests")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "name") PWild PWild)) (EApp (EApp (EApp (EVar "isExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EVar "pins")) (EVar "name")))) (EVar "tests"))))
-(DTypeSig false "nativeTestsWithPinnedErrors" (TyFun (TyCon "String") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyApp (TyCon "List") (TyCon "ExResult")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))))))
-(DFunDef false "nativeTestsWithPinnedErrors" ((PVar "engine") (PVar "pins") (PVar "xs0") (PVar "ordinary0") (PVar "pinned0")) (ELetGroup ((lgb "go" (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "line") PWild) (PVar "rest")) (PVar "ordinary") (PVar "pinned")) (EIf (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EVar "pins")) (EVar "name")) (EMatch (EVar "pinned") (arm (PCons (PList (PVar "result")) (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PCons PWild (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EListLit))))) (EMatch (EVar "ordinary") (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)) (EVar "pinned")))) (arm (PCons (PVar "result") (PVar "ordinaryRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinaryRest")) (EVar "pinned"))))))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "ordinary0")) (EVar "pinned0"))))
+(DTypeSig false "nativeTestArms" (TyFun (TyCon "Engine") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyTuple (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "NamedTest")))))))
+(DFunDef false "nativeTestArms" ((PVar "engine") (PVar "pins") (PVar "tests")) (ETuple (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "notExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EVar "pins"))) (EVar "tests")) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EApp (EApp (EVar "isExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EVar "pins")) (EFieldAccess (EVar "t") "name")))) (EVar "tests"))))
+(DTypeSig false "nativeTestsWithPinnedErrors" (TyFun (TyCon "String") (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyFun (TyApp (TyCon "List") (TyCon "ExResult")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyCon "TestRow"))))))))
+(DFunDef false "nativeTestsWithPinnedErrors" ((PVar "engine") (PVar "pins") (PVar "xs0") (PVar "ordinary0") (PVar "pinned0")) (ELetGroup ((lgb "go" (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PCon "NamedTest" (PVar "name") (PVar "line") PWild) (PVar "rest")) (PVar "ordinary") (PVar "pinned")) (EIf (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EVar "pins")) (EVar "name")) (EMatch (EVar "pinned") (arm (PCons (PList (PVar "result")) (PVar "pinnedRest")) () (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PCons PWild (PVar "pinnedRest")) () (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PList) () (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EListLit))))) (EMatch (EVar "ordinary") (arm (PList) () (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)) (EVar "pinned")))) (arm (PCons (PVar "result") (PVar "ordinaryRest")) () (EBinOp "::" (EApp (EApp (EApp (EVar "TestRow") (EVar "name")) (EVar "line")) (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinaryRest")) (EVar "pinned"))))))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "ordinary0")) (EVar "pinned0"))))
 (DTypeSig false "noSelectedResult" (TyFun (TyCon "String") (TyCon "ExResult")))
 (DFunDef false "noSelectedResult" ((PVar "engine")) (EApp (EVar "Errored") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "engine"))) (ELit (LString " test runner returned no selected result")))))
-(DTypeSig false "workerTestRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
+(DTypeSig false "workerTestRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "TestRow"))))
 (DFunDef false "workerTestRows" ((PCon "EvalWorkerRows" PWild (PVar "tests"))) (EVar "tests"))
-(DTypeSig true "testRowsForPins" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
-(DFunDef false "testRowsForPins" ((PVar "rows")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "engine") (PVar "name") (PVar "line") (PVar "result"))) (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EVar "result")))) (EVar "rows")))
+(DTypeSig true "testRowsForPins" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "TestRow"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
+(DFunDef false "testRowsForPins" ((PVar "rows")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "engine") (PCon "TestRow" (PVar "name") (PVar "line") (PVar "result")))) (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EVar "result")))) (EVar "rows")))

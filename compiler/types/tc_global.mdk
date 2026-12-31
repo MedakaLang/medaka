@@ -9,84 +9,22 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_stamp`, `tc_module`.
 
+import types.tc_effects.{
+  DeclaredBy(..), DeclaredContract(..), EffectContract, beginEffectContract,
+  checkMethodEffVarRigidity, eagerIndexOnlyVars, finishEffectContract,
+  indexOnlyEffVars, launderEscapeFromLog, performSiteIn
+}
+import types.tc_term_env.{extendVars}
 import types.tc_scheme.{instantiateMethodTracked}
-import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import types.tc_decls_kinds.{
   kindScopeOf, ifaceTakes, KindScope, reportWrittenKinds, reportIfaceArity,
   recoveredScope
 }
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  PinWatch(..),
-  SigVars(..),
-  BuiltinClass(..),
-  CohSweep(..),
-  DeclaringBinder(..),
-  DynCtx(..),
-  WrittenContext(..),
-  GrantBinder(..),
-  HeadVarRoot(..),
-  ImplBodySite(..),
-  Kind(..),
-  MethodBodyCheck(..),
-  MethodBodyInstance(..),
-  MethodBodyKind(..),
-  MStep(..),
-  NumBoundary(..),
-  NumBoundaryDisposition(..),
-  NumGuard(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  MethodInstantiationSubst,
-  Provenance(..),
-  ScopedImplMethod(..),
-  SiteCtx(..),
-  TcEnv(..),
-  UObligation(..),
-  CeRow,
-  ClassEnv,
-  CohImpl(..),
-  CohScan(..),
-  GraphCtx,
-  ImplEnv,
-  ImplRow(..),
-  ModuleCtx,
-  PendingDictApp,
-  siteFor,
-  CeMethod(..),
-  MethodTy(..),
-}
-import types.tc_mono.{
-  allArrowEffs,
-  allConcreteHeads,
-  anyConcreteHead,
-  anyContainsI,
-  anyMember,
-  authCellsIn,
-  authvarIdOf,
-  authOrderIn,
-  authOrderRow,
-  cohEqMono,
-  cohCommonInstance,
-  cohOverlap,
-  cohPpPair,
-  containsI,
-  dedupI,
-  effvarIdOf,
-  hasDupI,
-  headVarRootOf,
-  instantiateNamedMonos,
-  isUnboundTvar,
-  matchOneSided,
-  monoRootIdSet,
-  monoTyvarId,
-  monoTyvarIds,
-  monoUnboundIds,
-  peelQual,
-  sigTvarIds,
-  tyAppSpine,
-  tyvarId,
-  tyVarNames,
+import types.tc_num_default.{finalizeNumBoundary, numConstrainedIds}
+import types.tc_solve.{
+  answeredOnlyByBindingHead, dictAppsSince, goalsMark, improveByUniqueImpl,
+  settleDeterminedReads, declaredHeadInstance, declaredRowHolds,
+  DeclaredHeadInstance(..), solvedOnWalk, uOblArgs
 }
 import types.tc_diag_text.{
   backticked, cohCrossModuleMsg, cohIncomparableHelp, cohUnrelatedMsg,
@@ -98,157 +36,110 @@ import types.tc_diag_text.{
   superContextUndeclaredMsg, undecidedPredicateMsg, undeclaredImplPredicateMsg,
   undeclaredImplPrerequisiteMsg, orphanImplMsg
 }
-import types.tc_state.{
-  callUOblsWindow,
-  currentScopeStore,
-  defaultReceiverOrdinal,
-  dynAtIfSome,
-  dynJudging,
-  envAtIfSome,
-  mctxAtIfSome,
-  wMark,
-  wPushAll,
-  wRestore,
-  wSnapshot,
-  wWindow,
+import types.tc_malformed_heads.{openedHead}
+import types.tc_signatures.{declareRigidVars}
+import types.tc_solve_check.{
+  holdDeferredGoals, withKnownSupers, registerImplRequires, requirePredicateSlot
 }
-import types.tc_env.{
-  aliasRow,
-  moduleReaches,
-  appliedKinds,
-  tabNameLookup,
-  builtinIfaceRef,
-  ceLookupAt,
-  ceMethodTyAt,
-  ceRequiredAt,
-  ceRowIfaceName,
-  ceRowLoc,
-  ceRowMethods,
-  ceRowsOwnedBy,
-  ceRowSupers,
-  ceRowTyparams,
-  ceSlotKindsAt,
-  kindOfParams,
-  declGradedScope,
-  kindIsIndex,
-  extendVars,
-  ieRowIface,
-  sameIfaceDecl,
-  ieRowInst,
-  ieRowLoc,
-  ieRowOrd,
-  ieRowsAll,
-  ieRowsOwnedBy,
-  ieRowTriple,
-  ieScopedFor,
-  ifaceTabKey,
-  instRefMid,
-  methodLevelConstraintVarNames,
-  openedHead,
-  removeAllS,
-  tyTabKey,
-  ieRowIfaceMatches,
+import types.tc_goals.{
+  MethodInstantiationSubst, Provenance(..), UObligation(..), PendingDictApp
+}
+import types.tc_types.{
+  PinWatch(..), DynCtx(..), SiteCtx(..), TcEnv(..), GraphCtx, ModuleCtx, siteFor
 }
 import types.tc_diag.{
-  erredDuring,
-  pushNamingIface,
-  pushTypeError,
-  pushTypeErrorAt,
-  pushTypeErrorOnceAt,
-  pushTypeErrorOncePerSite,
-  writtenIfaceHere,
+  erredDuring, pushNamingIface, pushTypeError, pushTypeErrorAt,
+  pushTypeErrorOnceAt, pushTypeErrorOncePerSite, writtenIfaceHere
 }
-import types.tc_unify.{
-  openScope, captureScope, closeScope, enterLevel, closeDeclared,
-  escapedVariables, exitLevel, freshTvMap, poisonVars, resolvePendingJoins,
-  rowInto, settlePatLitsDeclared, unifyInto
+import types.tc_unify_rows.{rowInto}
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_param_kinds.{
+  appliedKinds, kindOfParams, declGradedScope, kindIsIndex, kindsEq
 }
-import types.tc_decls_types.{
-  bindingForceFromAst, fromAstTypeE, kindsEq, refuseImplHeadRows,
-  reportMixedVariables, rowArgNamesIn, sigConstraintsOf
-}
-import types.tc_decls.{
-  declaredVarMonos,
-  implHeadScope,
-  methodSchemesPure,
-  sigToSchemeTvsIn,
-  signatureNames,
-  sigVarsForWith,
-  tyConNamesInTy,
-  SigScheme(..),
-}
-import types.tc_solve_givens.{
-  givenAnswers,
-  hasIndexOutside,
-  predicateSlotKnownArgs,
-  slotHasTypes,
-  knownPredicateSlot,
-  methodLevelPredicateSlots,
-  predicateSlotKnownSupers,
-  publishMethodPredGivens,
-  registerSlotPredGivens,
-}
-import types.tc_solve_entail.{
-  goalCandidates,
-  goalRows,
-  reqWalkEnter,
-  reqWalkStart,
-  superParamsOf,
-}
-import types.tc_solve.{
-  answeredOnlyByBindingHead,
-  dictAppsSince,
-  goalsMark,
-  improveByUniqueImpl,
-  settleDeterminedReads,
-  declaredHeadInstance,
-  declaredRowHolds,
-  DeclaredHeadInstance(..),
-  solvedOnWalk,
-  uOblArgs,
-}
-import types.tc_solve_check.{
-  callOblsWindow,
-  callPredOf,
-  checkWrittenContext,
-  finalizeNumBoundary,
-  gateRefutes,
-  goalResiduals,
-  holdDeferredGoals,
-  withKnownSupers,
-  numConstrainedIds,
-  oblPredOf,
-  registerImplRequires,
-  rejectUndeterminedVectors,
-  rejectWithheldAmbiguity,
-  reportUndeterminedNoImpl,
-  reqWalkReported,
-  requirePredicateSlot,
-}
-import types.tc_effects.{
-  DeclaredBy(..),
-  DeclaredContract(..),
-  EffectContract,
-  beginEffectContract,
-  checkMethodEffVarRigidity,
-  eagerIndexOnlyVars,
-  finishEffectContract,
-  indexOnlyEffVars,
-  launderEscapeFromLog,
-  performSiteIn,
+import types.tc_class_env.{
+  ceLookupAt, ceMethodTyAt, ceRequiredAt, ceRowIfaceName, ceRowLoc,
+  ceRowMethods, ceRowsOwnedBy, ceRowSupers, ceRowTyparams, ceSlotKindsAt
 }
 import types.tc_grants.{
-  markSourceless,
-  methodGrantOf,
-  ownTailIds,
-  recordClauseFileBound,
-  recordFileBound,
+  markSourceless, methodGrantOf, ownTailIds, recordClauseFileBound,
+  recordFileBound
 }
-import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
+import types.tc_infer.{inferBindingChecked}
+import types.tc_recording.{openScope, captureScope, closeScope}
+import types.tc_solve_entail.{
+  goalCandidates, goalRows, reqWalkEnter, reqWalkStart, superParamsOf
+}
+import types.tc_unify_into.{unifyInto}
+import types.tc_decl_envs.{
+  SigVars(..), BuiltinClass(..), Kind(..), CeRow, ClassEnv, ImplEnv,
+  ImplRow(..), CeMethod(..), MethodTy(..)
+}
 import types.tc_groups.{
   determineGoals, nestedRequireGoals, sccProtectedSignatureIds
 }
-import types.tc_infer.{declareRigidVars, inferBindingChecked, valueSpanLoc}
+import types.tc_method_env.{methodLevelConstraintVarNames}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), WrittenContext(..), NumBoundary(..),
+  NumBoundaryDisposition(..), NumGuard(..)
+}
+import types.tc_decls_types.{
+  bindingForceFromAst, fromAstTypeE, refuseImplHeadRows, reportMixedVariables,
+  rowArgNamesIn, sigConstraintsOf
+}
+import types.tc_state.{
+  callUOblsWindow, currentScopeStore, defaultReceiverOrdinal, dynAtIfSome,
+  dynJudging, envAtIfSome, mctxAtIfSome, wMark, wPushAll, wRestore, wSnapshot,
+  wWindow
+}
+import types.tc_goal_preds.{callOblsWindow, callPredOf, PredAt(..), oblPredOf}
+import types.tc_mono.{
+  allArrowEffs, allConcreteHeads, anyConcreteHead, anyContainsI, anyMember,
+  authCellsIn, authvarIdOf, authOrderIn, authOrderRow, cohEqMono,
+  cohCommonInstance, cohOverlap, cohPpPair, containsI, dedupI, effvarIdOf,
+  hasDupI, headVarRootOf, instantiateNamedMonos, isUnboundTvar, matchOneSided,
+  monoRootIdSet, monoTyvarId, monoTyvarIds, monoUnboundIds, peelQual,
+  sigTvarIds, tyAppSpine, tyvarId, tyVarNames
+}
+import types.tc_residual.{goalResiduals, reqWalkReported}
+import types.tc_bodies.{
+  ImplBodySite(..), MethodBodyCheck(..), MethodBodyInstance(..),
+  MethodBodyKind(..), ScopedImplMethod(..)
+}
+import types.tc_impl_env.{
+  ieRowIface, ieRowInst, ieRowLoc, ieRowOrd, ieRowsAll, ieRowsOwnedBy,
+  ieRowTriple, ieScopedFor, instRefMid, ieRowIfaceMatches
+}
+import types.tc_joins.{resolvePendingJoins}
+import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
+import types.tc_expr_shape.{valueSpanLoc}
+import types.tc_grant_state.{GrantBinder(..)}
+import types.tc_env.{
+  aliasRow, moduleReaches, tabNameLookup, builtinIfaceRef, sameIfaceDecl,
+  ifaceTabKey, removeAllS, tyTabKey
+}
+import types.tc_undetermined.{
+  rejectUndeterminedVectors, rejectWithheldAmbiguity, reportUndeterminedNoImpl
+}
+import types.tc_decls.{
+  declaredVarMonos, implHeadScope, ImplHeadVars(..), methodSchemesPure,
+  sigToSchemeTvsIn, signatureNames, sigVarsForWith, tyConNamesInTy,
+  SigScheme(..)
+}
+import types.tc_impl_match.{
+  CohSweep(..), HeadVarRoot(..), MStep(..), CohImpl(..), CohScan(..)
+}
+import types.tc_vars.{
+  enterLevel, closeDeclared, escapedVariables, freshTvMap, poisonVars
+}
+import types.tc_written_context.{checkWrittenContext, gateRefutes}
+import types.tc_deferred.{exitLevel, settlePatLitsDeclared}
+import types.tc_solve_givens.{
+  givenAnswers, hasIndexOutside, predicateSlotKnownArgs, slotHasTypes,
+  knownPredicateSlot, methodLevelPredicateSlots, predicateSlotKnownSupers,
+  publishMethodPredGivens, registerSlotPredGivens
+}
+import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
+import support.diag_codes.{DiagCode(..)}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
   implIfaceLoc,
@@ -603,17 +494,14 @@ numChannelRootSet obls channels =
 -- across args, e.g. `Conv a a`, is the SAME fresh tyvar — the oracle shares one
 -- tbl across the whole impl head; distinct impls get distinct ids).
 cohFreshTys : ModuleCtx -> List Ty -> List Mono
-cohFreshTys mctx tys = match implHeadMonos mctx tys
-  (_, _, heads) => heads
+cohFreshTys mctx tys = (implHeadMonos mctx tys).types
 
 -- An impl head's variables under their declared kinds: a name in an
 -- `Authority`-kinded slot (`impl Eq (Handle p)`) is an authority binder, as
 -- in a signature; every other bare name is a type variable.  One map is
 -- shared across the head's arguments, so a name reused across them is one
 -- variable.
-implHeadMonos : ModuleCtx ->
-  List Ty ->
-  (List (String, Mono), SigVars, List Mono)
+implHeadMonos : ModuleCtx -> List Ty -> ImplHeadVars
 implHeadMonos mctx tys =
   each (checkImplHeadIndices mctx) tys
   each (checkImplHeadQualifiers mctx) tys
@@ -823,18 +711,24 @@ cohScan sweep ranked impls fixed = go entries (cohIndexOf entries) IdMap.empty (
       | IdMap.has e.cePlace twins = go rest (cohIndexDrop e later) twins acc
       | otherwise =
         let after = cohIndexDrop e later
-        let (moreTwins, own) = cohScanInner sweep ranked e.ceImpl (cohCandidates
-          e
-          after) (
-          twins,
-          acc,
-        )
-        let (_, scanned) = cohScanInner sweep ranked e.ceImpl (cohCandidates
-          e
-          fixedIndex) (
-          IdMap.empty,
-          own,
-        )
+        let (moreTwins, own) = cohScanInner
+          sweep
+          ranked
+          e.ceImpl
+          (cohCandidates e after)
+          (
+            twins,
+            acc,
+          )
+        let (_, scanned) = cohScanInner
+          sweep
+          ranked
+          e.ceImpl
+          (cohCandidates e fixedIndex)
+          (
+            IdMap.empty,
+            own,
+          )
         go rest after moreTwins scanned
 
 -- An impl with what the index files it under: its place in the scan, its interface's
@@ -1286,7 +1180,7 @@ checkImplSuperContexts mctx declLocs ce cur ie (DImpl { iface, tys, reqs, implOr
           IfaceRef { irName = iface, irOrigin = o }
           implSource
           tys) =>
-      let (implTvMap, headSig, headMonos) = implHeadMonos mctx tys
+      let (ImplHeadVars implTvMap headSig headMonos) = implHeadMonos mctx tys
       let roots = implHeadTypeVarRoots implTvMap
       let headIds = omFromNames (map (p => intToString (snd p)) roots) omEmpty
       let declared = map (requirePredicateSlot mctx headSig implTvMap) reqs
@@ -1821,7 +1715,7 @@ inferUserImplBodies : TcEnv -> ClassEnv -> Int -> List Decl -> Unit
 inferUserImplBodies env ce cur decls =
   -- GROUND heads (#760/#777): infer their bodies and KEEP the obligations they record
   -- — a ground impl only calls methods on CONCRETE field types, so every obligation is
-  -- concrete and checkImplObligations either finds the impl or emits a genuine
+  -- concrete and `checkCallObligationsU` either finds the impl or emits a genuine
   -- `No impl of <iface> for <field>` reject.
   let impls = locatedImpls None decls
   inferImplBodies env ce cur (filterList (i => implHeadGround (snd i)) impls)
@@ -1894,20 +1788,17 @@ inferUserImplBodies env ce cur decls =
 -- `implHeadMonos` for the check of an impl's bodies.  A misapplied alias or constructor
 -- in the head has its own report, and says nothing of the type its writer meant, so the
 -- bodies are checked at any type there: it is an open variable no goal is reported on.
-implBodyHead : ModuleCtx ->
-  IfaceRef ->
-  List Ty ->
-  (List (String, Mono), SigVars, List Mono)
+implBodyHead : ModuleCtx -> IfaceRef -> List Ty -> ImplHeadVars
 implBodyHead mctx iface tys =
   let written = implHeadMonos mctx tys
   match openedHead mctx iface tys
     None => written
-    Some opened =>
+    Some openTys =>
       let names = flatMap tyVarNames tys
-      let (tvMap, headSig, headMonos) = implHeadScope mctx opened
-      let (own, unknown) = partition (b => contains (fst b) names) tvMap
+      let opened = implHeadScope mctx openTys
+      let (own, unknown) = partition (b => contains (fst b) names) opened.tvMap
       poisonVars mctx (flatMap (b => monoUnboundIds (snd b)) unknown)
-      (own, headSig, headMonos)
+      { opened | tvMap = own }
 
 -- The impls of [decls], each with the span a check in it that names no construct
 -- takes: the impl's interface name, or for an impl `deriving` generated (it has
@@ -1942,41 +1833,8 @@ inferOneImpl env ce cur x0 = go x0
     -- (module, name) pair.  Same construction as `implDeclFact`, from the same two fields.
     go (DImpl { iface, tys, reqs, methods, implOrigin, implSource, ... }) =
       let iref = IfaceRef { irName = iface, irOrigin = implOrigin }
-      match reqs
-        [] => inferPlainImpl env ce cur iref tys methods implSource
-        _ => inferRequiresImpl env ce cur iref tys reqs methods implSource
+      inferImpl env ce cur iref tys reqs methods implSource
     go _ = ()
-
--- D3a: a NON-`requires` impl body, inferred on every path (single elaboration mode)
--- so its ARG-position method occurrences (e.g. `display` of a String field inside a
--- `Display`/`Debug` impl — the 19 `display@String` sites) reach inferMethodAt and
--- get stamped.  Mirrors inferRequiresImpl's head-mono substitution but with no
--- requires to register (an unconstrained impl threads no element dict).
-inferPlainImpl : TcEnv ->
-  ClassEnv ->
-  Int ->
-  IfaceRef ->
-  List Ty ->
-  List ImplMethod ->
-  ImplSource ->
-  Unit
-inferPlainImpl env ce cur iface tys methods source =
-  -- The head's variables live at a level of their own, below the module's
-  -- bindings and above each body, so one that leaves the impl shows it.
-  enterLevel env.teDyn.dcModule ()
-  let (implTvMap, headSig, headMonos) =
-    implBodyHead env.teDyn.dcModule iface tys
-  let scopedMethods =
-    scopeImplMethods
-      env.teDyn.dcModule
-      iface
-      (captureScope env.teDyn.dcModule ())
-      methods
-  noteImplMethods env.teDyn.dcModule implTvMap tys source scopedMethods
-  inferImplMethods env ce cur iface implTvMap headSig headMonos [] scopedMethods
-  exitLevel env.teDyn.dcModule ()
-  checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
-  declareImplHead env.teDyn.dcModule implTvMap
 
 -- Once an impl's bodies are checked, its head's variables are its uses' to choose, and
 -- rigid in every instance-head matcher.
@@ -2004,7 +1862,8 @@ noteImplMethods mctx implTvMap tys source methods =
 -- inner method ref unifies its discriminating var to the head's `a`; infer each
 -- method body against the method type instantiated at the head; THEN register the
 -- requires as givens of each body's scope, the parameters `$dict_<method>_<slot>`.
-inferRequiresImpl : TcEnv ->
+-- An impl with no `requires` threads no such parameter.
+inferImpl : TcEnv ->
   ClassEnv ->
   Int ->
   IfaceRef ->
@@ -2013,39 +1872,23 @@ inferRequiresImpl : TcEnv ->
   List ImplMethod ->
   ImplSource ->
   Unit
-inferRequiresImpl env ce cur iface tys reqs methods source =
+inferImpl env ce cur iface tys reqs methods source =
+  -- The head's variables live at a level of their own, below the module's
+  -- bindings and above each body, so one that leaves the impl shows it.
   enterLevel env.teDyn.dcModule ()
-  let (implTvMap, headSig, headMonos) =
-    implBodyHead env.teDyn.dcModule iface tys
+  let head = implBodyHead env.teDyn.dcModule iface tys
   let scopedMethods =
     scopeImplMethods
       env.teDyn.dcModule
       iface
       (captureScope env.teDyn.dcModule ())
       methods
-  noteImplMethods env.teDyn.dcModule implTvMap tys source scopedMethods
-  inferImplMethods
-    env
-    ce
-    cur
-    iface
-    implTvMap
-    headSig
-    headMonos
-    reqs
-    scopedMethods
-  registerImplRequires
-    env.teDyn.dcModule
-    ce
-    cur
-    iface
-    headSig
-    implTvMap
-    reqs
-    scopedMethods
+  noteImplMethods env.teDyn.dcModule head.tvMap tys source scopedMethods
+  inferImplMethods env ce cur iface head reqs scopedMethods
+  registerImplRequires env.teDyn.dcModule ce cur iface head reqs scopedMethods
   exitLevel env.teDyn.dcModule ()
-  checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
-  declareImplHead env.teDyn.dcModule implTvMap
+  checkHeadVarsEscaped env.teDyn.dcModule iface head.tvMap head.vars
+  declareImplHead env.teDyn.dcModule head.tvMap
 
 scopeImplMethods : ModuleCtx ->
   IfaceRef ->
@@ -2072,48 +1915,43 @@ inferImplMethods : TcEnv ->
   ClassEnv ->
   Int ->
   IfaceRef ->
-  List (String, Mono) ->
-  SigVars ->
-  List Mono ->
+  ImplHeadVars ->
   List Require ->
   List ScopedImplMethod ->
   Unit
-inferImplMethods env ce cur iface implTvMap headSig headMonos reqs xs0 = go xs0
+inferImplMethods env ce cur iface head reqs xs0 = go xs0
   where
     go [] = ()
     go (m :: rest) =
-      inferImplMethod env ce cur iface implTvMap headSig headMonos reqs m
+      inferImplMethod env ce cur iface head reqs m
       go rest
 
 inferImplMethod : TcEnv ->
   ClassEnv ->
   Int ->
   IfaceRef ->
-  List (String, Mono) ->
-  SigVars ->
-  List Mono ->
+  ImplHeadVars ->
   List Require ->
   ScopedImplMethod ->
   Unit
-inferImplMethod env ce cur iface implTvMap headSig headMonos reqs scoped =
-  match scoped.simMethod
-    ImplMethod mname pats body => match ceMethodTyAt iface mname cur ce
-      None => ()
-      Some sig =>
-        inferMethodBody
-          env
-          iface
-          (ImplBody ImplBodySite {
-            ibImplTvMap = implTvMap,
-            ibHeadSig = headSig,
-            ibHeadMonos = headMonos,
-            ibRequires = reqs,
-            ibScope = scoped.simScope,
-          })
-          sig
-          mname
-          pats
-          body
+inferImplMethod env ce cur iface head reqs scoped = match scoped.simMethod
+  ImplMethod mname pats body => match ceMethodTyAt iface mname cur ce
+    None => ()
+    Some sig =>
+      inferMethodBody
+        env
+        iface
+        (ImplBody ImplBodySite {
+          ibImplTvMap = head.tvMap,
+          ibHeadSig = head.vars,
+          ibHeadMonos = head.types,
+          ibRequires = reqs,
+          ibScope = scoped.simScope,
+        })
+        sig
+        mname
+        pats
+        body
 
 -- The one method-body judgment: an impl method body, or an interface default
 -- body, checked against the method's declared signature [sig] (the interface
@@ -2491,8 +2329,7 @@ instantiateMethodBody : ModuleCtx ->
   List (String, List Kind) ->
   MethodBodyInstance
 -- An impl body: the interface params are the head monos, every other signature
--- variable is fresh.  The tv map is built explicitly (instead of
--- expectedMethodType, which hides it) so the method's OWN method-level constraint
+-- variable is fresh.  The tv map is built explicitly so the method's OWN method-level constraint
 -- vars (`Thenable m => …`) can be registered after the body.
 instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
   let baseMap = zip ifaceParams site.ibHeadMonos
@@ -3058,7 +2895,7 @@ checkImplHeadPrerequisites : ModuleCtx ->
   MethodBodyInstance ->
   Ty ->
   List UObligation ->
-  List (IfaceRef, List Mono, Option Loc) ->
+  List PredAt ->
   Unit
 checkImplHeadPrerequisites mctx subject iface site inst mty addedObls addedCallObls =
   match implHeadTypeVarRoots site.ibImplTvMap
@@ -3080,9 +2917,9 @@ checkImplHeadGoal : SiteCtx ->
   List (String, Int) ->
   OrdMap Unit ->
   List PredicateSlot ->
-  (IfaceRef, List Mono, Option Loc) ->
+  PredAt ->
   Unit
-checkImplHeadGoal sx subject roots methodIds givens (iface, ds, loc) =
+checkImplHeadGoal sx subject roots methodIds givens (PredAt { iface, args = ds, loc }) =
   let args = map normalize ds
   let rootIds = map snd roots
   if any (i => elem i rootIds) (flatMap monoUnboundIds args) then
@@ -3217,7 +3054,7 @@ reportImplHeadResidual mctx subject roots givens loc (iface, args) =
       (implGoalFixesHeadMsg subject pred fixed)
   else if isEmptyL
     (goalCandidates mctx omEmpty args (goalRows mctx iface args)) then
-    reportUndeterminedNoImpl mctx iface args loc
+    reportUndeterminedNoImpl mctx (PredAt iface args loc)
 
 methodLevelConstraintMonos : List String ->
   Ty ->
@@ -3242,12 +3079,12 @@ calleeNumObls mctx callN0 dictN0 =
     ++ numDictObls mctx.mcGraph (dictAppsSince mctx.mcGraph dictN0)
 
 -- #23 support: synthesize impl-obligation-shaped Num entries from a group's
--- pendingCallObligations / pendingDictApps deltas.  The Num constraint of an
+-- call obligations (`obls`) and dict applications.  The Num constraint of an
 -- ambiguous var reaching a group ONLY through a constrained-callee instantiation
--- (`main = println (app2 (==))`) is recorded on those refs, never on
--- pendingImplObligations, so group-level Num defaulting (defaultGroupNumWith /
+-- (`main = println (app2 (==))`) is recorded on those, never on
+-- `implObls`, so without these entries group-level Num defaulting (defaultGroupNumWith /
 -- groundNumVarsWith, which both reads candidate ids AND finds the live var to ground
--- from impl-shaped entries) never saw it — leaving an ungrounded var whose Num dict
+-- from impl-shaped entries) never sees it — leaving an ungrounded var whose Num dict
 -- route resolves RNone → a NULL dict word → build-time SIGTRAP (run is correct).
 -- Only field 0 (iface) and field 3 (the live operand mono) are read downstream;
 -- the rest mirror inferNumLitBare's placeholder shape.

@@ -1,0 +1,36 @@
+-- What a lint fix's replacement text keeps of the literals it replaces.
+
+import tools.literal_spelling.{respell}
+import test.{expectAll, expectEqual, expectNone}
+
+block : String
+block = "\"\"\"\none\ntwo\n\"\"\""
+
+test "a block string keeps its spelling when the code around it is rewritten" = expectAll
+  [
+    expectEqual
+      (Some "g (f \{block}) 1")
+      (respell "f \{block} |> h 1" "g (f \"one\\ntwo\\n\") 1"),
+    expectEqual
+      (Some "p r#\"a \"b\" c\"# \"plain\"")
+      (respell "q \"plain\" r#\"a \"b\" c\"#" "p \"a \\\"b\\\" c\" \"plain\""),
+  ]
+
+test "a repeated block string is restored at each place" =
+  expectEqual
+    (Some "(\{block}, \{block})")
+    (respell "f \{block} \{block}" "(\"one\\ntwo\\n\", \"one\\ntwo\\n\")")
+
+test "a rewrite that would put a block string inside another literal is refused" =
+  expectNone (respell "a ++ \{block}" "\"\\{a}one\\ntwo\\n\"")
+
+test "a rewrite that removes a block string, or has none, is left as it is" = expectAll
+  [
+    expectEqual (Some "x") (respell "const x \{block}" "x"),
+    expectEqual (Some "g \"a\"") (respell "f \"a\"" "g \"a\""),
+  ]
+
+test "a block that a rewrite chose is not written back as it was" =
+  expectEqual
+    (Some "f \"\"\"\n\\u{202E}a\n\"\"\"")
+    (respell "f \"\\u{202e}a\\n\"" "f \"\"\"\n\\u{202E}a\n\"\"\"")

@@ -3,8 +3,7 @@
 
 import backend.wasm_symbol_names as WN
 import backend.wasm_repr.{physicalType}
-import backend.wasm_demand.{Env, envEmpty}
-import backend.wasm_demand as WD
+import backend.wasm_scope.{envEmpty, paramEnv}
 import backend.trmc_analysis.{
   DispGroup(..), SelfRef(..), clauseArityOf, dispEntriesOf, dispGroupOf,
   dispMembersOf, dispRootOf, isTrmcFn, isTrmcImpl, methodSelf
@@ -144,10 +143,6 @@ emitImplGroup outer (ImplG method _ key arity clauses sym) =
     emitTrmcFnW prog sym sym self arity clauses
   else
     emitLoopFnW prog sym (synthWParams arity) clauses
-
--- the env of a function's plain parameters
-paramEnv : List Pat -> Env
-paramEnv = WD.paramEnv
 
 -- A function as a loop that builds its result front to back, where the plan found that
 -- its self-calls all lie under a constructor in tail position (`EmitPlan.trmc`).  A leaf

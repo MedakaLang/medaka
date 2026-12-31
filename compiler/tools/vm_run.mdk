@@ -1,3 +1,4 @@
+import types.tc_drive.{DriveOutputs}
 import support.path.{hostText, hostTextAt}
 import frontend.source_sites.{stampModulePaths}
 import backend.native_call_plan.{nativeCall}
@@ -7,7 +8,6 @@ import driver.main_autoprint.{
   autoPrintPinName, asyncMainPinName, isDriverPin
 }
 import types.typecheck.{checkedFfiExternTypeNamesModules}
-import types.tc_types.{DriveOutputs}
 import types.program_facts.{withCheckedExternSources}
 import types.capability_manifest.{EntryKey(..)}
 import types.symbol_origins.{SymbolOrigins}
@@ -238,14 +238,20 @@ bodiless d = d
 droppedBody : Expr
 droppedBody = ELit (LInt 0)
 
+-- A program whose `main` is a scalar: its object, the function to call, and the index of
+-- the result's representation in `valueKinds`.
+public export data ScalarProgram = ScalarProgram {
+  object : BytecodeObject,
+  entry : Int,
+  kind : Int,
+}
+
 export
-runScalarObject : (BytecodeObject, Int, Int) -> <IO> Result String String
+runScalarObject : ScalarProgram -> <IO> Result String String
 runScalarObject = runScalarWithArgs []
 
-runScalarWithArgs : List String ->
-  (BytecodeObject, Int, Int) ->
-  <IO> Result String String
-runScalarWithArgs arguments (object, entry, kind) = do
+runScalarWithArgs : List String -> ScalarProgram -> <IO> Result String String
+runScalarWithArgs arguments (ScalarProgram object entry kind) = do
   bytes <- runtimeObjectBytes object
   program <- vmLoadObject (B.lendByteBlockUnsafe bytes) arguments
   vmRunScalar program entry kind
@@ -900,7 +906,6 @@ linkedObject digest pkg stdlibRoot modules plan identity emitted = do
 -- under the root the program was lowered against (the path `medaka build`
 -- prints; the package names a file by `packageFileMark` and its path below
 -- the root), then each file the program adds to the package's.
-export
 linkedSiteFiles : String -> PackageIdentity -> IdentityPlan -> List SiteFile
 linkedSiteFiles stdlibRoot pkg plan =
   map
@@ -1000,7 +1005,6 @@ runPreparedReporting (Some spec) arguments prepared =
 -- initialisation order of every library module, so an unplaced module that
 -- precedes a placed one in it may be one the placed module reads: the whole
 -- list then takes the package's order.
-export
 needsInProgramOrder : List String -> List String -> List String -> List String
 needsInProgramOrder libs programOrder loaded =
   let wanted = names => filter (m => elem m libs && elem m loaded) names
@@ -1021,7 +1025,6 @@ public export data VmLinkPolicy =
   | LinkClosed
   deriving (Eq, Debug)
 
-export
 parseVmLinkPolicy : String -> Result String VmLinkPolicy
 parseVmLinkPolicy "" = Ok LinkAuto
 parseVmLinkPolicy "auto" = Ok LinkAuto
@@ -1030,14 +1033,12 @@ parseVmLinkPolicy "closed" = Ok LinkClosed
 parseVmLinkPolicy other =
   Err "MEDAKA_VM_LINK=\{other}: expected auto, require or closed"
 
-export
 vmLinkPolicy : Unit -> <IO> Result String VmLinkPolicy
 vmLinkPolicy _ = parseVmLinkPolicy (optionOr "" (getEnv "MEDAKA_VM_LINK"))
 
 -- Whether the package in this binary applies to the program: it was built from
 -- the stdlib sources the program is lowered from ([fingerprint]). `Err` names
 -- the reason it does not apply.
-export
 packageApplies : Option PackageInterface -> String -> Result String Unit
 packageApplies None _ = Err "this binary carries no package"
 packageApplies (Some pkg) fingerprint = refuseOtherSources pkg fingerprint
@@ -1078,7 +1079,6 @@ public export data LinkReport =
 -- The one line `MEDAKA_VM_LINK_REPORT` receives. A linked line ends with how
 -- the program was lowered: `lowered=user`, or `lowered=whole:<class>`, and
 -- then `drives=2` when the program was driven a second time.
-export
 linkReportLine : LinkReport -> String
 linkReportLine (ReportLinked counts) =
   linkReportCounts "linked" counts.linked counts.instances counts.libraryFrames

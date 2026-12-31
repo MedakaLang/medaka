@@ -39,7 +39,7 @@ import list.{head}
 import string.{lines}
 import support.stage_count.{forwardStageLines}
 import support.timer.{perfEnabled, now, emitPhase}
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import driver.package_graph.{entryDirOf}
 import support.path.{joinPath, canonicalOrSelf}
 import driver.front_gate.{GateAsk}
@@ -351,7 +351,7 @@ runBuildNativeRootsGo run builder =
 (DUse false (UseGroup ("string") ((mem "lines" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" false))))
@@ -395,7 +395,7 @@ runBuildNativeRootsGo run builder =
 (DUse false (UseGroup ("string") ((mem "lines" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" false))))

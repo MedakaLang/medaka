@@ -1,0 +1,55 @@
+-- Questions about Core shapes that the Wasm planner and the Wasm emitter both ask.
+
+import frontend.ast.{Pat(..)}
+import ir.core_ir.{CBind(..), CClause(..), CExpr(..), CStmt(..)}
+import backend.trmc_analysis.{armBody}
+import support.util.{anyList, fallthroughName}
+
+-- Top-level nullary values become globals; `main` remains the program entry.
+export
+isValBind : CBind -> Bool
+isValBind (CBind name [CClause [] _] _ _) = name /= "main"
+isValBind _ = False
+
+-- a fn binding needs clause-dispatch coalescing (W4) if it has >1 clause or any
+-- non-PVar/PWild parameter (an inner-match on the args).
+export
+multiOrPatternClauses : List CClause -> Bool
+multiOrPatternClauses [] = False
+multiOrPatternClauses [CClause pats _] =
+  anyList (p => not (isPlainParam p)) pats
+multiOrPatternClauses _ = True
+
+export
+isPlainParam : Pat -> Bool
+isPlainParam (PVar _ _ _) = True
+isPlainParam PWild = True
+isPlainParam _ = False
+
+export
+appHead : CExpr -> CExpr
+appHead (CApp f _ _) = appHead f
+appHead (CStatic e) = appHead e
+appHead e = e
+
+export
+exprHasFallthrough : CExpr -> Bool
+exprHasFallthrough (CVar x _) = x == fallthroughName
+exprHasFallthrough (CApp f args _) =
+  exprHasFallthrough f || anyList exprHasFallthrough args
+exprHasFallthrough (CIf c t f) =
+  exprHasFallthrough c || exprHasFallthrough t || exprHasFallthrough f
+exprHasFallthrough (CLet _ _ e1 e2) =
+  exprHasFallthrough e1 || exprHasFallthrough e2
+exprHasFallthrough (CLetGroup _ body) = exprHasFallthrough body
+exprHasFallthrough (CStatic e) = exprHasFallthrough e
+exprHasFallthrough (CBlock stmts) = anyList stmtHasFallthrough stmts
+exprHasFallthrough (CDecision scrut arms _) =
+  exprHasFallthrough scrut || anyList (a => exprHasFallthrough (armBody a)) arms
+exprHasFallthrough (CLit _ | CLam _ _ | CMatch _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _) =
+  False
+
+stmtHasFallthrough : CStmt -> Bool
+stmtHasFallthrough (CSExpr e) = exprHasFallthrough e
+stmtHasFallthrough (CSLet _ _ e) = exprHasFallthrough e
+stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e

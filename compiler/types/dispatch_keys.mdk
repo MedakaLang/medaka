@@ -108,19 +108,25 @@ tyMentions (TyRow _ tail _) params = anyList (v => contains v params) tail
 tyMentions (TyAuth _ _) _ = False
 
 -- ── the dispatch-position table ─────────────────────────────────────────────
--- One row per interface method: ((interface identity, interface, method), the
--- argument positions that carry the receiver).  The identity is read off
--- `ifaceOrigin`, so two modules' same-named interfaces are two rows.
---
+-- One row per interface method: which method of which interface, and the argument
+-- positions that carry the receiver.  The identity is read off `ifaceOrigin`, so two
+-- modules' same-named interfaces are two rows; it is `""` where no origin was stamped.
+public export data MethodPositions = MethodPositions {
+  ifaceId : String,
+  iface : String,
+  method : String,
+  positions : List Int,
+} deriving (Eq, Debug)
+
 -- The interpreter must not call this directly: its drivers get the table through
--- `eval.installDispatchTables`, which installs it together with the method reqCount
+-- `eval.dict_params.installDispatchTables`, which installs it together with the method reqCount
 -- tables `applyMethodDicts` reads (#315, #413).  Only the lowering, which reads no
 -- installed state, uses it bare.
 export
-buildIfaceDispatch : List Decl -> List ((String, String, String), List Int)
+buildIfaceDispatch : List Decl -> List MethodPositions
 buildIfaceDispatch prog = flatMap ifaceDispatchEntries prog
 
-ifaceDispatchEntries : Decl -> List ((String, String, String), List Int)
+ifaceDispatchEntries : Decl -> List MethodPositions
 -- An attribute on an `interface` must not delete its dispatch positions (#1037).
 ifaceDispatchEntries (DAttrib _ d) = ifaceDispatchEntries d
 ifaceDispatchEntries (DInterface { name = ifaceName, ifaceOrigin = o, typarams = typeParams, methods, ... }) =
@@ -133,11 +139,13 @@ ifaceMethodEntry : String ->
   String ->
   List String ->
   IfaceMethod ->
-  ((String, String, String), List Int)
-ifaceMethodEntry ifaceId ifaceName typeParams (IfaceMethod mname mty _ _) = (
-  (ifaceId, ifaceName, mname),
-  dispatchPositionsOf mty (receiverParam typeParams),
-)
+  MethodPositions
+ifaceMethodEntry ifaceId ifaceName typeParams (IfaceMethod mname mty _ _) = MethodPositions {
+  ifaceId = ifaceId,
+  iface = ifaceName,
+  method = mname,
+  positions = dispatchPositionsOf mty (receiverParam typeParams),
+}
 
 -- The receiver (dispatch) typaram is the FIRST interface param.  A multi-param
 -- interface (`FromEntries c e`) dispatches on `c`; a trailing element param `e` in

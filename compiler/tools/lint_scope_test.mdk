@@ -51,7 +51,10 @@ test "an interpolation hole is a use" =
 -- A doctest line is a comment: it makes no use, so a name only it mentions is
 -- unused.
 test "a doctest line makes no use" =
-  let s = buildScopes (parseLocated "-- > f 3\nf x = 1\n")
+  let s = buildScopes (parseLocated """
+    -- > f 3
+    f x = 1
+    """)
   expectEach [
     ("no uses", expectEqual 0 (listLen (allUses s))),
     (
@@ -84,7 +87,11 @@ test "an inner binder shadows the parameter and leaves it unused" =
   ]
 
 test "the alternatives of an or-pattern share one binder" =
-  let src = "h v = match v\n  A a => 0\n  B a | C a => a\n"
+  let src = """
+    h v = match v
+      A a => 0
+      B a | C a => a
+    """
   expectEach [
     ("use", expectEqual (Some ("a", BMatchArm, 3, 4)) (resolved src 3 15)),
     (
@@ -98,7 +105,10 @@ test "the alternatives of an or-pattern share one binder" =
   ]
 
 test "an as-pattern binds its name and its subpattern" =
-  let src = "h v = match v\n  t@(Some u) => t\n"
+  let src = """
+    h v = match v
+      t@(Some u) => t
+    """
   expectEach [
     ("t", expectEqual (Some ("t", BMatchArm, 2, 2)) (resolved src 2 16)),
     ("u is unused", expectEqual ["u"] (unusedNames src)),

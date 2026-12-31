@@ -1,5 +1,5 @@
 # META
-source_lines=215
+source_lines=214
 stages=DESUGAR,MARK
 # SOURCE
 {- | The program's own standard input and output as a byte channel, for
@@ -211,10 +211,9 @@ writeFrom offset (stdio@(Stdio token _ outFd)) bytes deadline cancelToken =
               turnWhen
                 (offset + n < B.length bytes)
                 (writeFrom (offset + n) stdio bytes deadline cancelToken)
-            Ok None => deferThen (park deadline cancelToken [
-              waitWrite outFd,
-            ]) (_ =>
-              writeFrom offset stdio bytes deadline cancelToken)
+            Ok None => deferThen
+              (park deadline cancelToken [waitWrite outFd])
+              (_ => writeFrom offset stdio bytes deadline cancelToken)
             Err err => deferPure (Err (decodeError err, offset))))
     identity
 # DESUGAR

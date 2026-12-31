@@ -1,0 +1,46 @@
+ambiguousImportTyvarId : Int
+atDepthOf : ModuleCtx -> List Mono -> (Unit -> a) -> a
+closeDeclared : ModuleCtx -> List (String, Mono) -> Unit
+closeVariables : ModuleCtx -> EffRow -> Mono -> Unit
+dropLiveVars : ModuleCtx -> List Int -> Unit
+enterLevel : ModuleCtx -> Unit -> Unit
+escapedVariables : ModuleCtx -> List (String, Mono) -> List String
+freeEffvars : ModuleCtx -> Mono -> List Int
+freeGenVars : Int -> Mono -> List Int
+freshAuthBinderRanged : ModuleCtx -> Bool -> (String, Param) -> (String, Ref Authvar)
+freshAuthvar : ModuleCtx -> Param -> Option String -> Ref Authvar
+freshAuthvarRanged : ModuleCtx -> Param -> Bool -> Option AuthBinder -> Ref Authvar
+freshEffMap : ModuleCtx -> List String -> List (String, Ref Effvar)
+freshEffvar : ModuleCtx -> Unit -> Ref Effvar
+freshEffvarAt : GraphCtx -> Int -> Ref Effvar
+freshInferenceEffvar : ModuleCtx -> Unit -> Ref Effvar
+freshTvMap : ModuleCtx -> List String -> List (String, Mono)
+freshVar : ModuleCtx -> Unit -> Mono
+freshVars : ModuleCtx -> Int -> List Mono
+generalizableEffvar : ModuleCtx -> Ref Effvar -> List Int
+isPoisoned : ModuleCtx -> Int -> Bool
+isRigidCell : ModuleCtx -> Ref Effvar -> Bool
+lowerAuthLevels : ModuleCtx -> Int -> Authority -> Unit
+lowerMembers : ModuleCtx -> Int -> List (Ref Effvar) -> Unit
+lowerOwnedRoot : ModuleCtx -> Int -> Mono -> Unit
+lowerRowLevels : ModuleCtx -> Int -> EffRow -> Unit
+lowerToCurrent : ModuleCtx -> Mono -> Unit
+lowerTyvarLevel : ModuleCtx -> Int -> Mono -> Unit
+loweredLevel : ModuleCtx -> Int -> Option String -> Int -> Int -> Int
+monoUnboundVarLevels : Mono -> List (Int, Int)
+newTyvarId : GraphCtx -> Unit -> Int
+occursAdjust : ModuleCtx -> Int -> Int -> Mono -> Unit
+occursAdjustUnbound : ModuleCtx -> Int -> Int -> Ref Tyvar -> Int -> Int -> Unit
+occursAdjustVar : ModuleCtx -> Int -> Int -> Ref Tyvar -> Unit
+openRow : ModuleCtx -> Unit -> EffRow
+optionOrFresh : ModuleCtx -> Option Mono -> Mono
+poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
+poisonVars : ModuleCtx -> List Int -> Unit
+raiseAuthvarLevel : Int -> Ref Authvar -> Unit
+refusedTvMap : ModuleCtx -> List String -> List (String, Mono)
+refusedVar : ModuleCtx -> Mono
+reportClosedVariable : ModuleCtx -> Int -> Option String -> Unit
+rowFreeEffvars : ModuleCtx -> EffRow -> List Int
+tyvarLevel : Ref Tyvar -> Int
+variableEscaped : Int -> Mono -> Bool
+withWrittenDomain : List (String, Option EffAtomTy) -> (String, Ref Authvar) -> (String, Ref Authvar)

@@ -7,7 +7,8 @@ import frontend.ast.{Decl(..), SiblingPair(..)}
 import list.{last}
 import string.{split}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import driver.loader.{siblingPairFor}
+import driver.load_records.{LoadedDecls(..), idAndPath}
+import driver.test_siblings.{siblingPairFor}
 import support.path.{canonicalOrSelf}
 import support.util.{joinNl, splitNl, anyList, filterList}
 import backend.llvm_symbols as LlvmSymbols
@@ -25,7 +26,7 @@ emitDiagExitCode = 3
 
 -- `MEDAKA_EMIT_WARNED=1` tells an emitter that the process that started it has
 -- written the warnings of this program's front end: an emission that is run
--- again with every body (`tools.emit_units.againWithBodies`) says them once.
+-- again with every body (`tools.emit_again.againWithBodies`) says them once.
 -- Errors are written all the same.
 export
 emitWarnedEnv : String
@@ -38,15 +39,18 @@ emitWarnedEnv = "MEDAKA_EMIT_WARNED"
 export
 siblingPairsAt : String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> List SiblingPair
 siblingPairsAt path roots mods = match last mods
   None => []
-  Some (entry, _, _) =>
+  Some entry =>
+    let files = map idAndPath mods
     flatMap
-      ((mid, own, _) =>
-        siblingPairFor roots mods mid (if mid == entry then path else own))
-      mods
+      ((mid, own) => siblingPairFor roots files mid (if mid == entry.modId then
+        path
+      else
+        own))
+      files
 
 -- The environment variable that hands an emitter child the real target path of a
 -- scratch build (see `siblingPairsAt`).
@@ -62,12 +66,13 @@ siblingTargetEnv = "MEDAKA_SIBLING_TARGET"
 export
 siblingPairsStanding : OrdMap String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> List SiblingPair
 siblingPairsStanding standIns roots mods =
+  let files = map idAndPath mods
   flatMap
-    ((mid, own, _) => siblingPairFor roots mods mid (standsForOr own standIns))
-    mods
+    ((mid, own) => siblingPairFor roots files mid (standsForOr own standIns))
+    files
 
 standsForOr : String -> OrdMap String -> <IO> String
 standsForOr own standIns =

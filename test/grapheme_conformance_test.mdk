@@ -49,9 +49,9 @@ caseText line = match split "#" line
   text :: _ => text
   [] => ""
 
-clustersAt : String -> List Int -> List String
-clustersAt text (lo :: hi :: rest) =
-  stringSlice lo hi text :: clustersAt text (hi :: rest)
+clustersAt : Array Char -> List Int -> List String
+clustersAt chars (lo :: hi :: rest) =
+  fromChars (map (i => chars[i]) [lo..hi]) :: clustersAt chars (hi :: rest)
 clustersAt _ _ = []
 
 row : Int -> List String -> (String, Expectation)
@@ -64,7 +64,9 @@ row number tokens =
       ("count", expectEqual (length expected - 1) (G.length text)),
       (
         "lazy clusters",
-        expectEqual (clustersAt text expected) (Seq.toList (G.toSeq text)),
+        expectEqual
+          (clustersAt (toChars text) expected)
+          (Seq.toList (G.toSeq text)),
       ),
     ],
   )

@@ -27,12 +27,10 @@ import support.path.{hostTextAt, canonicalOrSelf, parentDir}
 import string.{lines, stripPrefix, trim}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 
-export
 pinnedListPath : String
 pinnedListPath = "test/pinned_paths.txt"
 
 -- One repo-relative path per non-blank line.  The file has no comment syntax.
-export
 parsePinnedList : String -> List String
 parsePinnedList text = filter (/= "") (map trim (lines text))
 

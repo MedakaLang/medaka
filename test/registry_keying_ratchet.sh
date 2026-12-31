@@ -101,12 +101,16 @@ else
 fi
 TC="$ROOT/compiler/types/typecheck.mdk"
 # The IE and CE registry blocks, and the driver-state publishers, sit in the layer modules beside
-# typecheck.mdk: tc_env holds both blocks (the CE block ends in tc_state), tc_*.mdk hold the publishers.
-TCENV="$ROOT/compiler/types/tc_env.mdk"
-TCSTATE="$ROOT/compiler/types/tc_state.mdk"
+# typecheck.mdk: tc_impl_env holds the IE block and tc_class_env the CE block, tc_*.mdk hold the publishers.
+TCIE="$ROOT/compiler/types/tc_impl_env.mdk"
+TCCE="$ROOT/compiler/types/tc_class_env.mdk"
 TCT="$ROOT/compiler/types/tc_types.mdk"
+TCD="$ROOT/compiler/types/tc_decl_envs.mdk"
 EV="$ROOT/compiler/eval/eval.mdk"
 CIE="$ROOT/compiler/ir/core_ir_eval.mdk"
+# Every module of the tree evaluator, for a count that must find a writer wherever
+# it stands.
+EVS=$(find "$ROOT/compiler/eval" -name '*.mdk' ! -name '*_test.mdk' | sort)
 
 # ── shared helpers ──────────────────────────────────────────────────────────
 
@@ -370,12 +374,12 @@ driver_actual=$(sed -n '/^public export data GraphCtx = GraphCtx {$/,/^}$/p' "$T
   | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' \
   | LC_ALL=C sort)
 
-declenvs_actual=$(sed -n '/^public export data DeclEnvs = DeclEnvs {$/,/^}$/p' "$TCT" \
+declenvs_actual=$(sed -n '/^public export data DeclEnvs = DeclEnvs {$/,/^}$/p' "$TCD" \
   | strip_comments \
   | sed -E 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*:.*/\1/' \
   | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' \
   | LC_ALL=C sort)
-declenvmodule_actual=$(sed -n '/^public export data DeclEnvModule = DeclEnvModule {$/,/^}$/p' "$TCT" \
+declenvmodule_actual=$(sed -n '/^public export data DeclEnvModule = DeclEnvModule {$/,/^}$/p' "$TCD" \
   | strip_comments \
   | sed -E 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*:.*/\1/' \
   | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' \
@@ -648,19 +652,19 @@ root_wrapper_check "evalModulesRootEvalEnvFacts (eval.mdk)" "$root_eval_env_body
 # phantom fourth state builder anywhere else in either file. Uses the SAME binder
 # names (`disp`, `ctors`) the three real drivers use for installDispatchTables
 # / collectCtors, which also dodges the false collision with those two
-# functions' OWN one-line definitions elsewhere in eval.mdk (installDispatchTables
+# functions' OWN one-line definitions elsewhere in compiler/eval/ (installDispatchTables
 # allDecls = ...) that a bare-substring whole-file count would hit.
-total_ctortotype=$(grep -F -c 'ctorToTypeRef := buildCtorToType allDecls' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
-total_disp=$(grep -F -c 'let disp = installDispatchTables dispositions allDecls' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
-total_ctors=$(grep -F -c 'let ctors = collectCtors allDecls' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
-total_globalcells=$(grep -F -c 'let globalCells = map (n => (n, Ref VUnit)) globalNames' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
+total_ctortotype=$(grep -F -c 'ctorToTypeRef := buildCtorToType allDecls' $EVS "$CIE" | awk -F: '{s+=$2} END{print s+0}')
+total_disp=$(grep -F -c 'let disp = installDispatchTables dispositions allDecls' $EVS "$CIE" | awk -F: '{s+=$2} END{print s+0}')
+total_ctors=$(grep -F -c 'let ctors = collectCtors allDecls' $EVS "$CIE" | awk -F: '{s+=$2} END{print s+0}')
+total_globalcells=$(grep -F -c 'let globalCells = map (n => (n, Ref VUnit)) globalNames' $EVS "$CIE" | awk -F: '{s+=$2} END{print s+0}')
 
 for pair in "ctorToTypeRef seed:$total_ctortotype" "installDispatchTables call:$total_disp" "collectCtors call:$total_ctors" "globalCells construction:$total_globalcells"; do
   what="${pair%%:*}"
   cnt="${pair##*:}"
   if [ "$cnt" -ne 2 ]; then
     echo "FAIL: expected the $what to appear in EXACTLY 2 places across"
-    echo "  eval.mdk + core_ir_eval.mdk (the two known module-state builders), found $cnt."
+    echo "  compiler/eval/ + core_ir_eval.mdk (the two known module-state builders), found $cnt."
     echo "  Either a state builder is missing it (see the per-builder check above"
     echo "  for which one) or a FOURTH place now has it -- a phantom parallel"
     echo "  builder this ratchet was not told about. Add it to the frame_check"
@@ -670,7 +674,7 @@ for pair in "ctorToTypeRef seed:$total_ctortotype" "installDispatchTables call:$
 done
 echo "  ok: all 4 frame operations appear in exactly 2 places total (no phantom builder)"
 
-# ctorFieldOrdersRef is written by eval.mdk's installCtorFieldOrders alone, WHICH HAS
+# ctorFieldOrdersRef is written by constructors.mdk's installCtorFieldOrders alone, WHICH HAS
 # FOUR CALLERS, ONE PER DRIVER FAMILY. Three are in
 # core_ir_eval.mdk: cevalModules (the multi-module path) and the single-program
 # seam cevalMainOf / cevalOutputOf. The fourth is eval.mdk's
@@ -679,7 +683,7 @@ echo "  ok: all 4 frame operations appear in exactly 2 places total (no phantom 
 # their wrappers), which must therefore stay at 0 themselves: a second tree-walk
 # caller would be a phantom builder. Every caller seeds from the decl list the
 # driver evaluates, so a named-field constructor has ONE value shape per driver:
-# `recordCreateValue` (eval.mdk) builds the positional `VCon` in declaration
+# `recordCreateValue` (records.mdk) builds the positional `VCon` in declaration
 # order for a constructor the table holds, whether the program wrote a record
 # literal or a positional application; `VRecord` remains only for a constructor
 # the table does not hold. Field access, record update, variant update, record
@@ -709,8 +713,8 @@ cevalMainOf_body=$(body_of "$CIE" '^cevalMainOf facts decls prog =')
 cevalOutputOf_body=$(body_of "$CIE" '^cevalOutputOf facts decls prog =')
 cevalMainOf_cfo=$(printf '%s\n' "$cevalMainOf_body" | grep -Fc 'installCtorFieldOrders decls')
 cevalOutputOf_cfo=$(printf '%s\n' "$cevalOutputOf_body" | grep -Fc 'installCtorFieldOrders decls')
-total_cfo=$(grep -c '^  installCtorFieldOrders ' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
-writers_cfo=$(grep -F -c 'ctorFieldOrdersRef :=' "$EV" "$CIE" | awk -F: '{s+=$2} END{print s+0}')
+total_cfo=$(grep -c '^  installCtorFieldOrders ' $EVS "$CIE" | awk -F: '{s+=$2} END{print s+0}')
+writers_cfo=$(grep -F -c 'ctorFieldOrdersRef :=' $EVS "$CIE" | awk -F: '{s+=$2} END{print s+0}')
 if [ "$ceval_cfo" -ne 1 ] || [ "$withA_cfo" -ne 0 ] || [ "$root_builder_cfo" -ne 1 ] || \
    [ "$root_env_cfo" -ne 0 ] || [ "$root_eval_env_cfo" -ne 0 ] || \
    [ "$cevalMainOf_cfo" -ne 1 ] || [ "$cevalOutputOf_cfo" -ne 1 ] || [ "$total_cfo" -ne 4 ] || \
@@ -779,12 +783,12 @@ echo "  ok: ctorFieldOrdersRef has one writer per driver family (justified above
 #         that pattern copied.
 echo "checking #1112 A-3.4 IE namespace ratchet ..."
 
-ie_block=$(cat "$TCENV" "$TCSTATE" | sed -n '/IE-BLOCK-BEGIN/,/IE-BLOCK-END/p' | strip_comments)
+ie_block=$(sed -n '/IE-BLOCK-BEGIN/,/IE-BLOCK-END/p' "$TCIE" | strip_comments)
 ie_n=$(printf '%s\n' "$ie_block" | grep -c . || true)
 if [ "$ie_n" -eq 0 ]; then
   echo "FAIL: check 4 extracted ZERO lines for the IE block. Either the"
   echo "  'IE-BLOCK-BEGIN' / 'IE-BLOCK-END' banner comments in"
-  echo "  compiler/types/tc_env.mdk were moved, reworded or deleted, or this"
+  echo "  compiler/types/tc_impl_env.mdk were moved, reworded or deleted, or this"
   echo "  check just validated nothing. A zero-length IE block is a BROKEN"
   echo "  DELIMITER, never an empty answer. Restore the banners (or update this"
   echo "  range) -- do NOT treat a zero extraction as a pass."
@@ -849,12 +853,12 @@ echo "  ok: IE block is $ie_n line(s), no non-IE namespace mint, no default-arm 
 #      EMPTY                                                          -> FAIL
 echo "checking #1519 A-3.3 CE construction ratchet ..."
 
-ce_block=$(cat "$TCENV" "$TCSTATE" | sed -n '/CE-BLOCK-BEGIN/,/CE-BLOCK-END/p' | strip_comments)
+ce_block=$(sed -n '/CE-BLOCK-BEGIN/,/CE-BLOCK-END/p' "$TCCE" | strip_comments)
 ce_n=$(printf '%s\n' "$ce_block" | grep -c . || true)
 if [ "$ce_n" -eq 0 ]; then
   echo "FAIL: check 5 extracted ZERO lines for the CE block. Either the"
   echo "  'CE-BLOCK-BEGIN' / 'CE-BLOCK-END' banner comments in"
-  echo "  compiler/types/tc_env.mdk and tc_state.mdk were moved, reworded or deleted, or this"
+  echo "  compiler/types/tc_class_env.mdk were moved, reworded or deleted, or this"
   echo "  check just validated nothing. A zero-length CE block is a BROKEN"
   echo "  DELIMITER, never an empty answer. Restore the banners (or update this"
   echo "  range) -- do NOT treat a zero extraction as a pass."
@@ -1010,6 +1014,8 @@ check_parity_row() {
     exit 1
   fi
   stray=$(awk -v name="$name" -v lo="$preamble_lo" -v hi="$preamble_hi" '
+    /^import / { inimport = 1 }
+    inimport { if ($0 !~ /{[^}]*$/ && $0 !~ /^[ \t]/) inimport = 0; next }
     {
       if (index($0, name) == 0) next
       line = $0

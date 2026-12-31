@@ -4,11 +4,13 @@
 -- names slugify identically get GitHub's `-1` suffix on the later heading, and
 -- every link (index, Instances line) names the anchor of the heading it means.
 
+import frontend.ast.{Decl(..)}
+import frontend.parser.{parseWithPositions}
 import string.{countOccurrences, lines}
-import test.{expectAll, expectEqual, expectTextContainsAll}
+import test.{expectAll, expectEqual, expectNone, expectTextContainsAll}
 import tools.doc.{
   docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), PageKind(..),
-  expandBlockLines, renderIndex, renderInventory, renderModulePage
+  expandBlockLines, ppTyP, renderIndex, renderInventory, renderModulePage
 }
 
 -- `data HmacKey` at line 3, `hmacKey` at line 9: same slug `hmackey`.
@@ -230,7 +232,7 @@ test "a parse failure is reported with the file path" =
     None => expectEqual "a parse error" "no error"
 
 test "a parsing source reports no error" =
-  expectEqual None (docParseError "pkg/ok.mdk" "x = 1\n")
+  expectNone (docParseError "pkg/ok.mdk" "x = 1\n")
 
 -- A section heading renders only when an entry the page renders follows it
 -- before the next section or the end of the main run.
@@ -363,3 +365,20 @@ test "the index gives a type's constructors, by name where they are long" =
       ": `data Shape = Point | Polygon … | Circle …`\n",
     ]
     (renderIndex [page])
+
+-- The type of the one signature `src` declares, as a page prints it.
+signatureText : String -> String
+signatureText src = match fst (parseWithPositions src)
+  (DTypeSig _ _ ty _) :: _ => ppTyP 0 ty
+  _ => "no signature"
+
+test "a page keeps the parentheses of a qualified type that is an argument" = expectAll
+  [
+    expectEqual
+      "(root : String @FileRead*) -> <FileRead root> List (String @root)"
+      (signatureText
+        "f : (root : String @FileRead*) -> <FileRead root> List (String @root)\n"),
+    expectEqual
+      "(root : String @FileRead*) -> String @root"
+      (signatureText "f : (root : String @FileRead*) -> String @root\n"),
+  ]

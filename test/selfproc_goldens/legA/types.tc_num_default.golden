@@ -1,0 +1,37 @@
+absorbMeeting : Map Int Unit -> List (List Int) -> List (List Int) -> Bool -> (Map Int Unit, List (List Int), Bool)
+armNumGuard : GraphCtx -> NumGuard -> ArmedGuard
+boundaryOwner : NumBoundaryDisposition -> Int
+chosenByLocalUses : ModuleCtx -> NumBoundaryDisposition -> List Mono -> NumGuard -> List UObligation -> Map String Unit
+connectClosure : Map Int Unit -> List (List Int) -> Map Int Unit
+connectedIds : GraphCtx -> Map Int Unit -> List UObligation -> Map Int Unit
+connectedTiedIds : GraphCtx -> List Int -> List Mono -> List UObligation -> List Int
+defaultAmbiguousNumWith : DynCtx -> Option Int -> ArmedGuard -> Map Int (Mono, Option Loc) -> List Int -> Mono -> Unit
+defaultAtBoundary : DynCtx -> ArmedGuard -> NumBoundary -> Unit
+defaultBodyLocalNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Unit
+defaultEachMemberWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
+defaultGroupNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
+defaultKeepsGoalsSatisfiable : ModuleCtx -> ArmedGuard -> Int -> Bool
+defaultLiveNumRoots : ModuleCtx -> List Mono -> List UObligation -> Unit
+fileHolder : Int -> Map Int (List Int) -> Int -> Map Int (List Int)
+finalizeNumBoundary : DynCtx -> NumBoundary -> List Mono
+goalRestsOn : ModuleCtx -> UObligation -> Option (List (Ref Tyvar))
+goalSatisfiable : ModuleCtx -> Map String Unit -> UObligation -> List Mono -> Bool
+goalSatisfiableAfterDefault : ModuleCtx -> ArmedGuard -> Int -> UObligation -> Bool
+groundNumVarsWith : DynCtx -> Option Int -> ArmedGuard -> Map Int (Mono, Option Loc) -> List Int -> Unit
+groundOrWithhold : DynCtx -> ArmedGuard -> Int -> Mono -> Unit
+guardsDefaulting : GraphCtx -> UObligation -> Bool
+handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit
+handOffPartialVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Unit
+handedOffVars : Map Int (List Int) -> Int -> Map Int (List PartialJoin) -> Map Int Unit
+hasVectorArgs : GraphCtx -> UObligation -> Bool
+isUnboundVar : Int -> Mono -> Bool
+joinedVars : (Int -> List Int) -> Map Int Unit -> List Int -> List Int
+numConstrainedIds : List UObligation -> List Int
+numDefaultOwnerAllows : Option Int -> Mono -> Bool
+numGoalsByVar : List UObligation -> Map Int (Mono, Option Loc)
+numObligIds : UObligation -> List Int
+numOccurrence : UObligation -> Option Mono
+settleLocalBoundary : DynCtx -> (Int -> NumBoundaryDisposition) -> List Mono -> Int -> Int -> Unit
+tiedSurvivors : GraphCtx -> List Mono -> NumGuard -> Map String Unit -> Map String Unit
+uncarriedVars : ModuleCtx -> Int -> List Mono -> List UObligation -> Map Int Unit
+unprotectedNumCandidates : Map String Unit -> List UObligation -> List Int

@@ -121,7 +121,6 @@ exampleFunction ex =
 -- The entries of [source] that [text] names, each as a line that says which
 -- test the name stands for: what a diagnostic about a function written here
 -- needs beside it.
-export
 entriesNamedIn : TestsSource -> String -> List String
 entriesNamedIn source text =
   flatMap

@@ -3,10 +3,17 @@
 -- every field of the prelude's interface value, survives encode, render, parse
 -- and decode with its text, its rendering and its ids intact; malformed text
 -- is refused with its path.
-import types.tc_types.{StepKeys(..)}
+import types.tc_slots.{
+  PredicateSlot(..), PredicateSlotArgs(..), MethodPredicateSlot(..),
+  CDeclaredPrefix(..)
+}
+import types.tc_decl_envs.{
+  Kind(..), PublishedInvocationView(..), RecordInfo(..), BuiltinClasses(..)
+}
+import types.tc_drive.{StepKeys(..), DriveInputs}
 import test.{
-  expectErr, Expectation, expectEqual, expectEach, expectAll, expectAtLeast,
-  expectTextContainsAll, labelFail, fail
+  expectErr, Expectation, expectEqual, expectNone, expectEach, expectAll,
+  expectAtLeast, expectTextContainsAll, labelFail, fail
 }
 import list.{sort, indexed, take, drop}
 import map as M
@@ -18,9 +25,10 @@ import frontend.ast.{
 }
 import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import frontend.parser.{parse, parseLocated}
-import driver.loader.{
-  loadProgramFilesLocatedE, dropPathTriple, stdlibOwnership, loadErrorMessage
-}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.load_records.{idAndDecls}
+import driver.module_trust.{stdlibOwnership}
+import driver.load_error.{loadErrorMessage}
 import support.ordmap.{omKeys, omEmpty, omInsert}
 import support.sexp_value.{
   SExp(..), SexpError(..), renderSExp, parseSExp, expectAtom, atomInt, atomBool
@@ -63,15 +71,10 @@ import types.repr.{
 import types.effect_rows.{EffRow(..), Effvar(..), Atom, atomBuiltin, EffLabel}
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
-import types.tc_types.{
-  DriveInputs, Kind(..), PublishedInvocationView(..), RecordInfo(..),
-  PredicateSlot(..), PredicateSlotArgs(..), MethodPredicateSlot(..),
-  CDeclaredPrefix(..), BuiltinClasses(..)
-}
 import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   checkModulesChainReportFor, checkModulesEntryFullReportK, defaultDriveInputs,
-  driveInputsFor, entrySplit
+  ModDiags(..), driveInputsFor, entrySplit
 }
 
 readFixed : FixedRoot a -> SExp -> Result SexpError a
@@ -226,15 +229,15 @@ moduleIds prefix names =
 publishedRows : TcReport -> Result String (List (String, PubScheme))
 publishedRows r = match filter hasErrors r.trDiagnostics
   [] => Ok (r.trPartial.paCore ++ flatMap ownRows r.trDiagnostics)
-  bad => Err "modules with errors: \{map fst bad}"
+  bad => Err "modules with errors: \{map (row => row.modId) bad}"
 
 -- A module's rows, each named `<module>.<binding>`.
-ownRows : (String, (List (String, PubScheme), a, b)) -> List (String, PubScheme)
-ownRows (mid, (rows, _, _)) = map (row => ("\{mid}.\{fst row}", snd row)) rows
+ownRows : ModDiags -> List (String, PubScheme)
+ownRows (ModDiags { modId, schemes, ... }) =
+  map (row => ("\{modId}.\{fst row}", snd row)) schemes
 
-hasErrors : (String, (a, List b, c)) -> Bool
-hasErrors (_, (_, [], _)) = False
-hasErrors _ = True
+hasErrors : ModDiags -> Bool
+hasErrors row = not (isEmpty row.errors)
 
 -- A dotted path imported bare reads as an item of its first segment, so each
 -- module is imported under an alias of its own.
@@ -254,7 +257,7 @@ stdlibRows dir = do
   loaded <- mapErr
     loadErrorMessage
     (loadProgramFilesLocatedE (_ => None) entry roots)
-  let pairs = map dropPathTriple loaded
+  let pairs = map idAndDecls loaded
   let (flat, owned) = stdlibOwnership entry roots (underRoot "stdlib") pairs
   let (report, _) =
     checkModulesChainReportFor
@@ -285,9 +288,10 @@ flatRows inputs src = do
         (openWalk runtimeDecls coreDecls)
         "__user__"
         (desugar (parseLocated src)))
-  match entrySplit report
-    (_, rows, [], _) => Ok rows
-    (_, _, errs, _) => Err "the file has \{length errs} type error(s)"
+  match snd (entrySplit report)
+    ModDiags { schemes = rows, errors = [], ... } => Ok rows
+    ModDiags { errors = errs, ... } =>
+      Err "the file has \{length errs} type error(s)"
 
 -- A battery of synthetic signatures: user classes, binder domains,
 -- authority-indexed types, higher-kinded parameters, effect tails and joins,
@@ -1290,12 +1294,16 @@ fixtureLaws = [
       mpsRowIds = [7],
       mpsAuthIds = [9, 11],
     },
-  field "prefixes" (listSExp cDeclaredPrefixSExp) (listOfSExp
-    (nested cDeclaredPrefixOfSExp)) (map prefixView) [
-    CDPLen 2,
-    CDPUnknown,
-    CDPLen 0,
-  ],
+  field
+    "prefixes"
+    (listSExp cDeclaredPrefixSExp)
+    (listOfSExp (nested cDeclaredPrefixOfSExp))
+    (map prefixView)
+    [
+      CDPLen 2,
+      CDPUnknown,
+      CDPLen 0,
+    ],
   field
     "mixed classes"
     builtinClassesSExp
@@ -1308,11 +1316,15 @@ fixtureLaws = [
     (spellingPopOfSExp (nested recordInfoOfSExp))
     (popView recordView)
     collidedPop,
-  field "options" (listSExp (optionSExp SAtom)) (listOfSExp
-    (optionOfSExp expectAtom)) (map (o => debug o)) [
-    None,
-    Some "x",
-  ],
+  field
+    "options"
+    (listSExp (optionSExp SAtom))
+    (listOfSExp (optionOfSExp expectAtom))
+    (map (o => debug o))
+    [
+      None,
+      Some "x",
+    ],
   field
     "existentials"
     (intMapSExp unitSExp)
@@ -1787,7 +1799,7 @@ test "the digest hashes the file's bytes after the header line" =
             (map snd (toOption (readInterface good)))),
         labelFail
           "a changed body byte"
-          (expectEqual None (map snd (toOption (readInterface (good ++ " "))))),
+          (expectNone (map snd (toOption (readInterface (good ++ " "))))),
       ]
 
 failureOf : String -> Option (String, String)
@@ -2035,7 +2047,7 @@ test "the prelude's file round-trips with its key, joins and every row" =
                   ([[ioUnit]], pi),
                   ([[], [ioSet, ioUnit]], pi),
                 ]))),
-          labelFail "key" (expectEqual None (keysMatch fileKey back.ifKey)),
+          labelFail "key" (expectNone (keysMatch fileKey back.ifKey)),
           labelFail
             "sections"
             (expectEqual

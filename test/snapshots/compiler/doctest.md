@@ -1,5 +1,5 @@
 # META
-source_lines=805
+source_lines=811
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -86,6 +86,13 @@ public export data ExResult =
   | Fail String String String
   -- message, expected, actual
   | Errored String  -- message
+
+-- The outcome of one `test` or example, with its name and the line it is on.
+public export data TestRow = TestRow {
+  name : String,
+  line : Int,
+  result : ExResult,
+}
 
 -- [result] with what its test wrote to standard output ([out]) and standard
 -- error ([err]) under its message.  A pass carries neither: the report of a
@@ -531,7 +538,6 @@ rawSynth name ex = "\{name} () = \{exampleInput ex}"
 -- The parsed binder of example i is replaced by `synthBinderName i`, a name no
 -- module can declare, so no declaration of a module collides with an example or
 -- is read for it, by resolve or by the interpreter.
-export
 buildSynthResults : String ->
   List Decl ->
   List Example ->
@@ -835,6 +841,7 @@ isUse _ = False
 (DTypeSig false "severalLines" (TyFun (TyCon "Example") (TyCon "Bool")))
 (DFunDef false "severalLines" ((PVar "ex")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EVar "splitNl") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LInt 1))))
 (DData Public "ExResult" () ((variant "Pass" (ConPos (TyCon "String") (TyCon "String"))) (variant "Fail" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "Errored" (ConPos (TyCon "String")))) ())
+(DData Public "TestRow" () ((variant "TestRow" (ConNamed (field "name" (TyCon "String")) (field "line" (TyCon "Int")) (field "result" (TyCon "ExResult"))))) ())
 (DTypeSig true "withPrinted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ExResult") (TyCon "ExResult")))))
 (DFunDef false "withPrinted" (PWild PWild (PCon "Pass" (PVar "expected") (PVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))) (EVar "expected")) (EVar "actual")))
@@ -952,7 +959,7 @@ isUse _ = False
 (DFunDef false "synthSrcNamed" ((PVar "shown") (PVar "name") (PVar "ex")) (EMatch (EApp (EVar "exampleExpected") (EVar "ex")) (arm (PCon "Some" PWild) () (EIf (EApp (EVar "severalLines") (EVar "ex")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "rawSynth") (EApp (EVar "valueBinder") (EVar "name"))) (EVar "ex")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "valueBinder") (EVar "name")))) (ELit (LString " ())"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ")"))))) (arm (PCon "None") () (EApp (EApp (EVar "rawSynth") (EVar "name")) (EVar "ex")))))
 (DTypeSig false "rawSynth" (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyCon "String"))))
 (DFunDef false "rawSynth" ((PVar "name") (PVar "ex")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ""))))
-(DTypeSig true "buildSynthResults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DTypeSig false "buildSynthResults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "buildSynthResults" ((PVar "targetId") (PVar "targetDecls") (PVar "examples")) (ELetGroup ((lgb "aliases" (clause () (EApp (EVar "moduleAliases") (EVar "targetDecls")))) (lgb "rendering" (clause () (EApp (EVar "renderingOf") (EVar "targetId")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "synthOne") (EVar "targetId")) (EVar "targetDecls")) (EVar "aliases")) (EVar "rendering")) (EVar "i")) (EVar "ex")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "examples"))))
 (DTypeSig false "renderingOf" (TyFun (TyCon "String") (TyCon "Expr")))
 (DFunDef false "renderingOf" ((PVar "targetId")) (EIf (EBinOp "==" (EVar "targetId") (EVar "preludeModuleId")) (EApp (EVar "EVar") (ELit (LString "debug"))) (EIf (EVar "otherwise") (EApp (EVar "EVar") (EApp (EVar "preludeQualified") (ELit (LString "debug")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -1055,6 +1062,7 @@ isUse _ = False
 (DTypeSig false "severalLines" (TyFun (TyCon "Example") (TyCon "Bool")))
 (DFunDef false "severalLines" ((PVar "ex")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EVar "splitNl") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LInt 1))))
 (DData Public "ExResult" () ((variant "Pass" (ConPos (TyCon "String") (TyCon "String"))) (variant "Fail" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "Errored" (ConPos (TyCon "String")))) ())
+(DData Public "TestRow" () ((variant "TestRow" (ConNamed (field "name" (TyCon "String")) (field "line" (TyCon "Int")) (field "result" (TyCon "ExResult"))))) ())
 (DTypeSig true "withPrinted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ExResult") (TyCon "ExResult")))))
 (DFunDef false "withPrinted" (PWild PWild (PCon "Pass" (PVar "expected") (PVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))) (EVar "expected")) (EVar "actual")))
@@ -1172,7 +1180,7 @@ isUse _ = False
 (DFunDef false "synthSrcNamed" ((PVar "shown") (PVar "name") (PVar "ex")) (EMatch (EApp (EVar "exampleExpected") (EVar "ex")) (arm (PCon "Some" PWild) () (EIf (EApp (EVar "severalLines") (EVar "ex")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "rawSynth") (EApp (EVar "valueBinder") (EVar "name"))) (EVar "ex")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "valueBinder") (EVar "name")))) (ELit (LString " ())"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ")"))))) (arm (PCon "None") () (EApp (EApp (EVar "rawSynth") (EVar "name")) (EVar "ex")))))
 (DTypeSig false "rawSynth" (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyCon "String"))))
 (DFunDef false "rawSynth" ((PVar "name") (PVar "ex")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ""))))
-(DTypeSig true "buildSynthResults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
+(DTypeSig false "buildSynthResults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "buildSynthResults" ((PVar "targetId") (PVar "targetDecls") (PVar "examples")) (ELetGroup ((lgb "aliases" (clause () (EApp (EVar "moduleAliases") (EVar "targetDecls")))) (lgb "rendering" (clause () (EApp (EVar "renderingOf") (EVar "targetId")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "synthOne") (EVar "targetId")) (EVar "targetDecls")) (EVar "aliases")) (EVar "rendering")) (EVar "i")) (EVar "ex")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "examples"))))
 (DTypeSig false "renderingOf" (TyFun (TyCon "String") (TyCon "Expr")))
 (DFunDef false "renderingOf" ((PVar "targetId")) (EIf (EBinOp "==" (EVar "targetId") (EVar "preludeModuleId")) (EApp (EVar "EVar") (ELit (LString "debug"))) (EIf (EVar "otherwise") (EApp (EVar "EVar") (EApp (EVar "preludeQualified") (ELit (LString "debug")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))

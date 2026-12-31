@@ -33,7 +33,8 @@ import tools.agent_symbols.{
   unaccounted, allSymbols, hasIdentifier, othersWith
 }
 import tools.doc.{docsAbove}
-import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
+import tools.lsp_message.{fieldStr}
+import tools.lsp_placement.{mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{jRangeOfLoc}
 import tools.mcp_schema.{objectSchema, property}
 import tools.word_search.{WordMatch(..), isTypeQuery, queryTerms, searchWords}
@@ -375,9 +376,10 @@ atOf tool args = match (intField "col" args, nameOnLine args)
 nameOnLine : Json -> Option String
 nameOnLine args = match textField "symbol" args
   Some symbol => Some symbol
-  None => andThen (textField "name" args) (written => andThen (last
-    (split " " (trim written))) (w =>
-    last (split "." w)))
+  None => andThen
+    (textField "name" args)
+    (written =>
+      andThen (last (split " " (trim written))) (w => last (split "." w)))
 
 -- The place among [tokens], those of the line, that a name with a column means: the
 -- name's nearest to the column.  A name the line does not have stays a name, for the

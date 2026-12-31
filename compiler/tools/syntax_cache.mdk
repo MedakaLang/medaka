@@ -49,11 +49,6 @@ invalidateSyntax uri (cache@(SyntaxCache limits entries order source tokens)) =
         (source - s)
         (tokens - t)
 
-export
-syntaxCacheEntryLimit : SyntaxCache -> Int
-syntaxCacheEntryLimit (SyntaxCache (SyntaxCacheLimits count _ _ _) _ _ _ _) =
-  count
-
 syntaxCacheSize : SyntaxCache -> Int
 syntaxCacheSize (SyntaxCache _ entries _ _ _) = omSize entries
 

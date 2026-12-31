@@ -4,15 +4,27 @@
 -- by (`positionBindings`, `repeatedBindings`, `paramMonoOf`, `goalHeadCon`,
 -- `goalIsProjection`), and the identity word of an instance row (`rowRouteKey`).  The
 -- judgment `P |- pi ~> e` through one whole check, and the property that a goal's route
--- does not depend on the order its instances are declared in, are in `typecheck_test`.
+-- does not depend on the order its instances are declared in, are in `typecheck_instances_test`.
 
+import types.tc_types.{siteFor}
+import types.tc_solve_entail.{
+  enteredGoalKey, goalHeadCon, goalIsProjection, headScopeAt, paramMonoOf,
+  positionBindings, reqWalkEnter, reqWalkSeed, reqWalkStart, repeatedBindings,
+  routeWalkMemoized, rowRouteKey, stampOpRouteVal
+}
+import types.tc_decl_envs.{ImplRow(..), InstRef(..)}
+import types.tc_state.{probeGraphCtx}
 import types.tc_mono.{tconFrom, tconBuiltin}
+import types.tc_vars.{freshEffvar}
+import types.tc_walks.{HeadScope(..), ReqStep(..), ReqWalk}
+import types.tc_test_support_test.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
 import list.{head, reverse}
 import test.{
   Expectation,
   expectAll,
   expectFalse,
   expectEqual,
+  expectNone,
   expectNotEqual,
   expectSatisfies,
   expectTrue,
@@ -24,25 +36,9 @@ import types.evidence.{ScopeId(..)}
 import frontend.parser.{parse}
 import support.util.{allList, joinNl, splitOnChar}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
-import types.tc_solve_entail.{
-  enteredGoalKey, goalHeadCon, goalIsProjection, headScopeAt, paramMonoOf,
-  positionBindings, reqWalkEnter, reqWalkSeed, reqWalkStart, repeatedBindings,
-  routeWalkMemoized, rowRouteKey, stampOpRouteVal
-}
 import types.evidence_complete.{Inner(..), innerNone}
 import types.effect_rows.{EffRow(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
-import types.tc_test_support_test.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
-import types.tc_state.{probeGraphCtx}
-import types.tc_unify.{freshEffvar}
-import types.tc_types.{
-  HeadScope(..),
-  ImplRow(..),
-  InstRef(..),
-  ReqStep(..),
-  ReqWalk,
-  siteFor,
-}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -210,8 +206,7 @@ test "a head matches position by position and its bindings follow position order
         []))
 
 test "a head and a goal of different lengths do not match" =
-  expectEqual
-    None
+  expectNone
     (map
       (bs => map fst bs)
       (positionBindings (headsOf "x : a") [intM, intM] []))
@@ -307,8 +302,8 @@ test "a type parameter the head did not bind reads as a rigid variable of that n
   ]
 
 test "a goal is bucketed by the head of its first position" = expectAll [
-  expectEqual None (goalHeadCon []),
-  expectEqual None (goalHeadCon [varM 1]),
+  expectNone (goalHeadCon []),
+  expectNone (goalHeadCon [varM 1]),
   expectEqual (goalHeadCon [boxOf intM]) (goalHeadCon [boxOf (varM 2), intM]),
   expectSatisfies "a head" isSome (goalHeadCon [intM]),
 ]
@@ -349,7 +344,6 @@ test "ground builtin comparisons preserve solved scalar representations" =
                 (stampOpRouteVal
                   site
                   True
-                  "probe"
                   (ScopeId 0)
                   method
                   (tconBuiltin head)
@@ -378,7 +372,6 @@ test "noncomparison builtin routes retain their existing lowering" =
         (stampOpRouteVal
           site
           True
-          "probe"
           (ScopeId 0)
           "append"
           (tconBuiltin "String")
@@ -389,7 +382,6 @@ test "noncomparison builtin routes retain their existing lowering" =
         (stampOpRouteVal
           site
           False
-          "probe"
           (ScopeId 0)
           "negate"
           (tconBuiltin "Float")
@@ -411,7 +403,6 @@ test "a recorded walk gives a second destination the routes and the note of the 
       let routes =
         routeWalkMemoized
           { siteFor (fresh ()) | sxInner = Some noted }
-          ""
           (ScopeId 0)
           [boxOf intM]
           row
@@ -442,10 +433,15 @@ test "goals that differ only in a row the walk minted share their routes, and no
   let before2 = open ()
   let walk = reqWalkSeed mctx.mcGraph (ifaceOf "Sz") [boxOf intM]
   let builds = Ref 0
-  let walked row = routeWalkMemoized (siteFor mctx) "" (ScopeId 0) (arrowAt
-    row) (rowOf 0 "Sz" "x : Box a") walk (_ =>
-    builds := builds.value + 1
-    [RScalar "Int"])
+  let walked row = routeWalkMemoized
+    (siteFor mctx)
+    (ScopeId 0)
+    (arrowAt row)
+    (rowOf 0 "Sz" "x : Box a")
+    walk
+    (_ =>
+      builds := builds.value + 1
+      [RScalar "Int"])
   let built rows =
     let start = builds.value
     let routes = map walked rows

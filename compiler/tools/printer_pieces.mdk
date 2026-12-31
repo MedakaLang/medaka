@@ -1,0 +1,246 @@
+-- compiler/tools/printer_pieces.mdk — a run of layout units with the comments and blank lines
+-- between them: the elements of a literal, the statements of a block, the arms of a match.
+
+import frontend.ast.{Loc(..), Expr}
+import list.{sortBy}
+import support.util.{isEmptyL}
+import tools.printer_comments.{
+  PComment, pcLine, pcText, pcEndLine, commentBoundRef, declBoundRef, popBefore,
+  popTrailingAt, popDanglingBefore, noClaimRef, pendingWithin
+}
+import tools.printer_doc.{Doc(..), text, group, trailingCommaDoc, nest, concatD}
+import tools.printer_spans.{Span(..), spansOf, exprSpan, cmpPos, posLowerBound}
+
+-- A layout unit: its source span (start line, start column, end line, end
+-- column) and its doc builder.
+public export data Piece = Piece Int Int Int Int (Unit -> Doc)
+
+-- A rendered piece: whether a blank line precedes it, and its doc with any
+-- leading/trailing comments folded in.
+data PieceOut = PieceOut Bool Doc
+
+export
+pieceOutDoc : PieceOut -> Doc
+pieceOutDoc (PieceOut _ d) = d
+
+-- Render the pieces in order.  `sepAfter isLast` is glued right after each
+-- piece's doc, BEFORE its trailing comment (a comma must precede `-- note`).
+-- An expression-level sequence (elements, arguments, operands): a standalone
+-- comment after its LAST piece belongs to it only when indented STRICTLY
+-- deeper than its first piece — one at the same column documents the
+-- enclosing sequence's next unit (the next list element, say), whose first
+-- token shares that column.  In a literal whose closing bracket bounds its comments
+-- (`withinBrackets`) nothing follows its last piece, so there the column is enough.
+export
+pieceDocs : (Bool -> Doc) -> List Piece -> List PieceOut
+pieceDocs sepAfter ps =
+  let (bound, bracketed) = !declBoundRef
+  declBoundRef := (bound, False)
+  let deeper = if bracketed then 0 else 1
+  pieceDocsGo sepAfter (firstPieceCol ps + deeper) 0 ps
+
+-- A statement-level sequence (statements, arms, guards, methods, clauses):
+-- one line per piece, so a trailing standalone comment AT the pieces' column
+-- is still inside the sequence.
+export
+pieceDocsHard : List Piece -> List PieceOut
+pieceDocsHard ps =
+  bracketed False (_ => pieceDocsGo noSep (firstPieceCol ps) 0 ps)
+
+firstPieceCol : List Piece -> Int
+firstPieceCol ((Piece _ sc _ _ _) :: _) = sc
+firstPieceCol [] = 0
+
+-- `dangCol` is the column a standalone comment after the LAST piece must reach
+-- to belong to this sequence; a shallower one is left for the enclosing
+-- sequence's next unit.  Such a comment is claimed at all only when nothing
+-- follows this sequence in the declaration — otherwise the enclosing
+-- sequence's next unit takes it as its leading comment.
+pieceDocsGo : (Bool -> Doc) -> Int -> Int -> List Piece -> List PieceOut
+pieceDocsGo sepAfter dangCol prevEnd0 pieces = go prevEnd0 pieces
+  where
+    go _ [] = []
+    go prevEnd ((Piece s _sc en ec mk) :: rest) =
+      let isLast = isEmptyL rest
+      let bound = !commentBoundRef
+      let nextStart = match rest
+        (Piece s2 _ _ _ _) :: _ => if s2 > 0 then s2 else bound
+        [] => bound
+      let claim = not !noClaimRef
+      let leading = if claim && s > 0 then popBefore s else []
+      let firstLine = match leading
+        c :: _ => pcLine c
+        [] => s
+      let blankBefore = prevEnd > 0 && s > 0 && firstLine - prevEnd >= 2
+      let leadDoc = leadingCommentsDoc leading s
+      -- The trailing comment is claimed BEFORE the piece's own sub-documents are
+      -- built, so the OUTERMOST unit ending on that line owns it (an inner
+      -- operand would otherwise put it inside a closing bracket) — and only when
+      -- nothing else starts on that line after the piece, so the LAST unit on the
+      -- line owns it (a condition never takes its `then` branch's comment).
+      let trailing =
+        if claim && en > 0 && nextStart > en then popTrailingAt en ec else []
+      commentBoundRef := nextStart
+      let d = mk ()
+      commentBoundRef := bound
+      let trailDoc = concatD (map (c => LineComment (pcText c)) trailing)
+      let dangling =
+        if claim && isLast && s > 0 && nextStart == fst !declBoundRef then
+          popDanglingBefore nextStart dangCol
+        else
+          []
+      let dangDoc = concatD (map (c => Cat Hardline (text (pcText c))) dangling)
+      let out =
+        Cat leadDoc (Cat d (Cat (sepAfter isLast) (Cat trailDoc dangDoc)))
+      PieceOut blankBefore out :: go (if en > 0 then en else prevEnd) rest
+
+-- Leading comments, one per line, each followed by a preserved blank line when
+-- the source had one between it and what follows.
+export
+leadingCommentsDoc : List PComment -> Int -> Doc
+leadingCommentsDoc [] _ = Nil
+leadingCommentsDoc (c :: rest) s =
+  let nextLine = match rest
+    c2 :: _ => pcLine c2
+    [] => s
+  let gap = if nextLine - pcEndLine c >= 2 then BlankLine else Nil
+  Cat (text (pcText c)) (Cat gap (Cat Hardline (leadingCommentsDoc rest s)))
+
+export
+noSep : Bool -> Doc
+noSep _ = Nil
+
+-- A lone unit that starts its own line (a branch, a body): the same comment
+-- handling as a one-piece sequence.
+export
+soloDoc : Expr -> (Unit -> Doc) -> Doc
+soloDoc e mk = match exprSpan e
+  Span s sc en ec => joinLine (pieceDocs noSep [Piece s sc en ec mk])
+
+commaSep : Bool -> Doc
+commaSep isLast = if isLast then trailingCommaDoc else text ","
+
+-- Statements / arms: Hardline-separated, blank lines preserved.
+export
+joinHard : List PieceOut -> Doc
+joinHard [] = Nil
+joinHard ((PieceOut _ d) :: rest) = Cat d (joinHardRest rest)
+
+joinHardRest : List PieceOut -> Doc
+joinHardRest [] = Nil
+joinHardRest ((PieceOut blank d) :: rest) =
+  Cat
+    (if blank then BlankLine else Nil)
+    (Cat Hardline (Cat d (joinHardRest rest)))
+
+-- Elements: Line-separated (a space when flat, a newline when broken).
+export
+joinLine : List PieceOut -> Doc
+joinLine [] = Nil
+joinLine ((PieceOut _ d) :: rest) =
+  Cat d (concatD (map (p => Cat Line (pieceOutDoc p)) rest))
+
+-- Did any piece pick up a comment?  (Decides fill vs. explode.)
+export
+anyCommented : List Piece -> Bool
+anyCommented [] = False
+anyCommented ps =
+  let lo = (spansOf pieceSpan ps).startLine
+  lo > 0 && pendingWithin lo (!commentBoundRef - 1)
+
+pieceSpan : Piece -> Span
+pieceSpan (Piece s sc en ec _) = Span s sc en ec
+
+-- Are the lines being printed directly between brackets, where their indentation
+-- means nothing?  A block or a separator's body between them has lines of its own.
+export
+bracketedRef : Ref Bool
+bracketedRef = Ref False
+
+export
+bracketed : Bool -> (Unit -> a) -> a
+bracketed inside mk =
+  let saved = !bracketedRef
+  bracketedRef := inside
+  let made = mk ()
+  bracketedRef := saved
+  made
+
+-- `open item, item, … close`: one line when it fits; else one item per line
+-- with a trailing comma (`forced` = the source carried a trailing comma, which
+-- pins the exploded form).
+export
+delimitedPieces : String -> String -> Bool -> List Piece -> Doc
+delimitedPieces open_ close_ _ [] = Cat (text open_) (text close_)
+delimitedPieces open_ close_ forced ps =
+  let outs = bracketed True (_ => pieceDocs commaSep ps)
+  group
+    (Cat
+      (text open_)
+      (Cat
+        (nest (Cat (if forced then Hardline else Softline) (joinLine outs)))
+        (Cat Softline (text close_))))
+
+-- Like `delimitedPieces`, but the items PACK to the width when the literal does
+-- not fit (`[1, 2, 3, …` wrapped at 80).  No trailing comma in the packed form,
+-- so the author's choice between packed and one-per-line is exactly whether
+-- the source ends the list with a comma.
+export
+filledDocs : String -> String -> List Doc -> Doc
+filledDocs open_ close_ [] = Cat (text open_) (text close_)
+filledDocs open_ close_ items =
+  group
+    (Cat
+      (text open_)
+      (Cat
+        (nest (Cat Softline (Fill False (commaJoinFill items))))
+        (Cat Softline (text close_))))
+
+-- Glue a `,` onto every item but the last: the fill's SEPARATOR is whitespace
+-- only, so the comma has to travel with the item it follows.
+commaJoinFill : List Doc -> List Doc
+commaJoinFill [] = []
+commaJoinFill [d] = [d]
+commaJoinFill (d :: ds) = Cat d (text ",") :: commaJoinFill ds
+
+-- brace-delimited sequence with inner padding (`{ a = 1, b = 2 }`).
+export
+bracedPieces : String -> Bool -> List Piece -> Doc
+bracedPieces open_ _ [] = Cat (text open_) (text "}")
+bracedPieces open_ forced ps = bracedAfter (text open_) forced ps
+
+export
+bracedAfter : Doc -> Bool -> List Piece -> Doc
+bracedAfter openD forced ps =
+  let outs = bracketed True (_ => pieceDocs commaSep ps)
+  group
+    (Cat
+      openD
+      (Cat
+        (nest (Cat (if forced then Hardline else Line) (joinLine outs)))
+        (Cat Line (text "}"))))
+
+-- The places of the brackets that follow a trailing comma in the source, sorted.  A
+-- literal that ends at one is printed one element to a line.  `medaka fmt` sets them from
+-- what the parser recorded (`recordTrailingComma`).
+trailingCommasRef : Ref (Array (Int, Int))
+trailingCommasRef = Ref (arrayFromList [])
+
+export
+setTrailingCommas : List (Int, Int) -> Unit
+setTrailingCommas cs = trailingCommasRef := arrayFromList (sortBy cmpPos cs)
+
+-- Set while the hole of an interpolated string is printed: its text stays on the
+-- string's line, so no trailing comma explodes a literal there.
+export
+inHoleRef : Ref Bool
+inHoleRef = Ref False
+
+-- Does the literal at `loc` (its own ELoc) end with a source trailing comma?
+export
+literalForced : Option Loc -> Bool
+literalForced (Some (Loc _ _ _ el ec)) =
+  let arr = !trailingCommasRef
+  let i = posLowerBound arr el ec
+  not !inHoleRef && i < arrayLength arr && arr[i] == (el, ec)
+literalForced None = False

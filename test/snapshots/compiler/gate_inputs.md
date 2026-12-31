@@ -1,5 +1,5 @@
 # META
-source_lines=167
+source_lines=165
 stages=DESUGAR,MARK
 # SOURCE
 -- What a gate can be seen to read, compared with the `sources` and `corpus` of its row.
@@ -12,10 +12,8 @@ import tools.gate_explain.{
 }
 import tools.gate_reach.{isScopingPath}
 import support.path.{dirOf, joinPath}
-import driver.loader.{
-  entrySearchRoots,
-  moduleFileOf,
-}
+import driver.search_roots.{entrySearchRoots}
+import driver.import_spelling.{moduleFileOf}
 import io.{runCommandOk}
 import tools.gate_registry.{
   Gate,
@@ -176,7 +174,8 @@ probeImports root p = match readFile (joinPath root p)
 (DUse false (UseGroup ("tools" "gate_explain") ((mem "blastRadiusPrefixes" false) (mem "blastHit" false) (mem "sourceClaims" false) (mem "explainPathHits" false) (mem "pathHit" false) (mem "hitReasons" false) (mem "isMappedBy" false))))
 (DUse false (UseGroup ("tools" "gate_reach") ((mem "isScopingPath" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "entrySearchRoots" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "moduleFileOf" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false))))
 (DUse false (UseGroup ("tools" "gate_source") ((mem "importedModules" false) (mem "nativeRootMarkers" false) (mem "rootedPaths" false) (mem "shellRootMarkers" false) (mem "stripComments" false))))
@@ -221,7 +220,8 @@ probeImports root p = match readFile (joinPath root p)
 (DUse false (UseGroup ("tools" "gate_explain") ((mem "blastRadiusPrefixes" false) (mem "blastHit" false) (mem "sourceClaims" false) (mem "explainPathHits" false) (mem "pathHit" false) (mem "hitReasons" false) (mem "isMappedBy" false))))
 (DUse false (UseGroup ("tools" "gate_reach") ((mem "isScopingPath" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "entrySearchRoots" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "moduleFileOf" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("tools" "gate_registry") ((mem "Gate" false))))
 (DUse false (UseGroup ("tools" "gate_source") ((mem "importedModules" false) (mem "nativeRootMarkers" false) (mem "rootedPaths" false) (mem "shellRootMarkers" false) (mem "stripComments" false))))

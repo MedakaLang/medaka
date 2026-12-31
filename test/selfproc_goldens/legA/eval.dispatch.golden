@@ -1,0 +1,31 @@
+awaitsArgs : Value e -> Bool
+candIface : Value e -> String
+candIfaceKey : Value e -> (String, String)
+candKey : Value e -> String
+candOfIface : Bool -> String -> String -> Value e -> Bool
+checkArgTagDecidable : List (Value e) -> Value e -> Unit
+filterByTag : List (Value e) -> Value e -> List (Value e)
+filterByTagT : List (Value e) -> Option String -> List (Value e)
+forceThunks : Value e -> <e> Value e
+hasKey : String -> Value e -> Bool
+hasLaterSlot : Value e -> Bool
+ifaceRivalSeen : (String, String) -> List (String, String) -> Bool
+isClauseGroup : List (Value e) -> Bool
+isClosureClause : Value e -> Bool
+isDispatching : Value e -> Bool
+isLastParamClause : Value e -> Bool
+keepCand : String -> Value e -> Bool
+keepOrAll : List (Value e) -> List (Value e) -> List (Value e)
+matchesTag : String -> Value e -> Bool
+narrowMethod : Value e -> String -> <e> Value e
+narrowToIface : String -> Value e -> Value e
+oneOrMulti : List (Value e) -> Value e
+pickByKey : List (Value e) -> String -> <e> Value e
+reTag : String -> String -> List Int -> Int -> Value e -> Value e
+reportIfUndecidable : String -> List (Value e) -> Unit
+runtimeTypeTag : Value e -> Option String
+selectedImplBody : Value e -> Value e
+stripBody : Value e -> Value e -> <e> Value e
+stripResolved : Value e -> <e> Value e
+twoDistinctKeys : List (Value e) -> List (String, String) -> Bool
+undecidableCand : String -> Value e -> Bool

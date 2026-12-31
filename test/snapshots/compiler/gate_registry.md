@@ -1,5 +1,5 @@
 # META
-source_lines=581
+source_lines=578
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_registry.mdk — the gate registry that `medaka gate` (`gate_cmd.mdk`)
@@ -438,7 +438,6 @@ parseSelector tok = match selPrefix "name:" tok
 
 {- | Does a gate satisfy one selector?  Every field is glob-matched, so a
    literal value is an exact match and `area:back*` also works. -}
-export
 matchesSelector : Selector -> Gate -> Bool
 matchesSelector (SelName p) g = globMatch p g.name
 matchesSelector (SelArea p) g = globMatch p g.area
@@ -448,7 +447,6 @@ matchesSelector (SelTier p) g = anyTierMatch p g.tiers
 {- | Whether the glob of a `tier:` selector matches one of a gate's run tokens, or
    the tier part of one.  So `tier:nightly` selects every gate that runs nightly in
    any mode, and `tier:nightly/PERF_DEEP=1` that mode alone. -}
-export
 anyTierMatch : String -> List String -> Bool
 anyTierMatch _ [] = False
 anyTierMatch p (t :: ts)
@@ -476,7 +474,6 @@ tierPartOf tok = match splitOnChar '/' tok
 
    > modePartOf "merge"
    "" -}
-export
 modePartOf : String -> String
 modePartOf tok =
   let n = stringLength (tierPartOf tok)
@@ -630,17 +627,17 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DFunDef false "colonAt" ((PVar "arr") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "False") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar ":"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "colonAt") (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "parseSelector" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Selector"))))
 (DFunDef false "parseSelector" ((PVar "tok")) (EMatch (EApp (EApp (EVar "selPrefix") (ELit (LString "name:"))) (EVar "tok")) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "SelName") (EVar "v")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "selPrefix") (ELit (LString "area:"))) (EVar "tok")) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "SelArea") (EVar "v")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "selPrefix") (ELit (LString "project:"))) (EVar "tok")) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "SelProject") (EVar "v")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "selPrefix") (ELit (LString "tier:"))) (EVar "tok")) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "SelTier") (EVar "v")))) (arm (PCon "None") () (EIf (EApp (EVar "hasColon") (EVar "tok")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown selector field in '")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "' (expected name:, area:, project: or tier:)")))) (EApp (EVar "Ok") (EApp (EVar "SelName") (EVar "tok")))))))))))))
-(DTypeSig true "matchesSelector" (TyFun (TyCon "Selector") (TyFun (TyCon "Gate") (TyCon "Bool"))))
+(DTypeSig false "matchesSelector" (TyFun (TyCon "Selector") (TyFun (TyCon "Gate") (TyCon "Bool"))))
 (DFunDef false "matchesSelector" ((PCon "SelName" (PVar "p")) (PVar "g")) (EApp (EApp (EVar "globMatch") (EVar "p")) (EFieldAccess (EVar "g") "name")))
 (DFunDef false "matchesSelector" ((PCon "SelArea" (PVar "p")) (PVar "g")) (EApp (EApp (EVar "globMatch") (EVar "p")) (EFieldAccess (EVar "g") "area")))
 (DFunDef false "matchesSelector" ((PCon "SelProject" (PVar "p")) (PVar "g")) (EApp (EApp (EVar "globMatch") (EVar "p")) (EFieldAccess (EVar "g") "project")))
 (DFunDef false "matchesSelector" ((PCon "SelTier" (PVar "p")) (PVar "g")) (EApp (EApp (EVar "anyTierMatch") (EVar "p")) (EFieldAccess (EVar "g") "tiers")))
-(DTypeSig true "anyTierMatch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
+(DTypeSig false "anyTierMatch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "anyTierMatch" (PWild (PList)) (EVar "False"))
 (DFunDef false "anyTierMatch" ((PVar "p") (PCons (PVar "t") (PVar "ts"))) (EIf (EApp (EApp (EVar "globMatch") (EVar "p")) (EVar "t")) (EVar "True") (EIf (EApp (EApp (EVar "globMatch") (EVar "p")) (EApp (EVar "tierPartOf") (EVar "t"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "anyTierMatch") (EVar "p")) (EVar "ts")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "tierPartOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "tierPartOf" ((PVar "tok")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "tok")) (arm (PList) () (EVar "tok")) (arm (PCons (PVar "t") PWild) () (EVar "t"))))
-(DTypeSig true "modePartOf" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "modePartOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "modePartOf" ((PVar "tok")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EApp (EVar "tierPartOf") (EVar "tok")))) (DoExpr (EIf (EBinOp ">=" (EVar "n") (EApp (EVar "stringLength") (EVar "tok"))) (ELit (LString "")) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "tok"))) (EVar "tok"))))))
 (DTypeSig false "matchesAll" (TyFun (TyApp (TyCon "List") (TyCon "Selector")) (TyFun (TyCon "Gate") (TyCon "Bool"))))
 (DFunDef false "matchesAll" ((PVar "sels") (PVar "g")) (EApp (EApp (EVar "all") (ELam ((PVar "s")) (EApp (EApp (EVar "matchesSelector") (EVar "s")) (EVar "g")))) (EVar "sels")))
@@ -721,17 +718,17 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DFunDef false "colonAt" ((PVar "arr") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EVar "False") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar ":"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "colonAt") (EVar "arr")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "parseSelector" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Selector"))))
 (DFunDef false "parseSelector" ((PVar "tok")) (EMatch (EApp (EApp (EVar "selPrefix") (ELit (LString "name:"))) (EVar "tok")) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "SelName") (EVar "v")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "selPrefix") (ELit (LString "area:"))) (EVar "tok")) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "SelArea") (EVar "v")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "selPrefix") (ELit (LString "project:"))) (EVar "tok")) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "SelProject") (EVar "v")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "selPrefix") (ELit (LString "tier:"))) (EVar "tok")) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "SelTier") (EVar "v")))) (arm (PCon "None") () (EIf (EApp (EVar "hasColon") (EVar "tok")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown selector field in '")) (EApp (EVar "$core.display") (EVar "tok"))) (ELit (LString "' (expected name:, area:, project: or tier:)")))) (EApp (EVar "Ok") (EApp (EVar "SelName") (EVar "tok")))))))))))))
-(DTypeSig true "matchesSelector" (TyFun (TyCon "Selector") (TyFun (TyCon "Gate") (TyCon "Bool"))))
+(DTypeSig false "matchesSelector" (TyFun (TyCon "Selector") (TyFun (TyCon "Gate") (TyCon "Bool"))))
 (DFunDef false "matchesSelector" ((PCon "SelName" (PVar "p")) (PVar "g")) (EApp (EApp (EVar "globMatch") (EVar "p")) (EFieldAccess (EVar "g") "name")))
 (DFunDef false "matchesSelector" ((PCon "SelArea" (PVar "p")) (PVar "g")) (EApp (EApp (EVar "globMatch") (EVar "p")) (EFieldAccess (EVar "g") "area")))
 (DFunDef false "matchesSelector" ((PCon "SelProject" (PVar "p")) (PVar "g")) (EApp (EApp (EVar "globMatch") (EVar "p")) (EFieldAccess (EVar "g") "project")))
 (DFunDef false "matchesSelector" ((PCon "SelTier" (PVar "p")) (PVar "g")) (EApp (EApp (EVar "anyTierMatch") (EVar "p")) (EFieldAccess (EVar "g") "tiers")))
-(DTypeSig true "anyTierMatch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
+(DTypeSig false "anyTierMatch" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "anyTierMatch" (PWild (PList)) (EVar "False"))
 (DFunDef false "anyTierMatch" ((PVar "p") (PCons (PVar "t") (PVar "ts"))) (EIf (EApp (EApp (EVar "globMatch") (EVar "p")) (EVar "t")) (EVar "True") (EIf (EApp (EApp (EVar "globMatch") (EVar "p")) (EApp (EVar "tierPartOf") (EVar "t"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "anyTierMatch") (EVar "p")) (EVar "ts")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "tierPartOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "tierPartOf" ((PVar "tok")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "tok")) (arm (PList) () (EVar "tok")) (arm (PCons (PVar "t") PWild) () (EVar "t"))))
-(DTypeSig true "modePartOf" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "modePartOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "modePartOf" ((PVar "tok")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EApp (EVar "tierPartOf") (EVar "tok")))) (DoExpr (EIf (EBinOp ">=" (EVar "n") (EApp (EVar "stringLength") (EVar "tok"))) (ELit (LString "")) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "tok"))) (EVar "tok"))))))
 (DTypeSig false "matchesAll" (TyFun (TyApp (TyCon "List") (TyCon "Selector")) (TyFun (TyCon "Gate") (TyCon "Bool"))))
 (DFunDef false "matchesAll" ((PVar "sels") (PVar "g")) (EApp (EApp (EDictApp "all") (ELam ((PVar "s")) (EApp (EApp (EVar "matchesSelector") (EVar "s")) (EVar "g")))) (EVar "sels")))

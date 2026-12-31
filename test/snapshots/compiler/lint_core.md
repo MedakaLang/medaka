@@ -1,5 +1,5 @@
 # META
-source_lines=722
+source_lines=687
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_core.mdk — the lint framework's data types: `Finding`,
@@ -14,31 +14,15 @@ import tools.lint_scope.{FileScopes}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..), Diag(..)}
 import driver.diagnostic_value as DV
-import support.util.{listLen, filterList, lookupAssoc, anyList}
+import support.util.{lookupAssoc, anyList}
 export import support.memo.{Memo, memoGet, memoMap, memoNew, memoReady}
 import tools.lint_index.{
-  IndexRow(..),
-  RowKind(..),
-  Ns(..),
-  ProjectIndex,
-  Answer,
-  rowSig,
-  emptyProjectIndex,
-  mkProjectIndexWith,
-  mkProjectIndexRoots,
-  mkProjectIndexDeps,
-  indexFingerprint,
-  recording,
-  recordedAnswers,
-  answersHold,
-  stdlibRowsNamed,
-  stdlibValueNames,
-  stdlibHasValueModule,
-  withLocalModStates,
-  localModAsked,
-  localModOfKey,
+  IndexRow(..), RowKind(..), Ns(..), ProjectIndex, Answer, rowSig,
+  emptyProjectIndex, mkProjectIndexWith, mkProjectIndexDeps, indexFingerprint,
+  recording, recordedAnswers, answersHold, stdlibRowsNamed, stdlibValueNames,
+  stdlibHasValueModule, withLocalModStates, localModAsked, localModOfKey
 }
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import frontend.exhaust.{Oracle}
 import frontend.lexer.{Comment}
 
@@ -520,8 +504,7 @@ mkProjectRule m summarize evaluate = ProjectRule {
 -- test while answering `reverse` wrong.  Consumers must therefore say WHICH
 -- module they mean (`stdlibSigIn`) or handle every candidate
 -- (`stdlibEntriesOf`); there is deliberately no "the signature of X" accessor,
--- because for 55 names there is no such thing.  `stdlibAmbiguousNames` is that
--- set, derived — never a list written down here.
+-- because for 55 names there is no such thing.
 --
 -- A rule's `check` is PURE and reading the stdlib needs `<IO>`, so the index is
 -- never built inside a rule.  Each IO entry point builds it ONCE and passes it
@@ -559,16 +542,6 @@ mkStdlibIndex : String ->
   StdlibIndex
 mkStdlibIndex stdDigest projDigest stdlibRows projectRows =
   StdlibIndex (mkProjectIndexWith stdDigest projDigest stdlibRows projectRows)
-
--- The same over the project rows of each root, given as (canonical root, its
--- files' row digests, their rows) (`lint_index.mkProjectIndexRoots`).
-export
-mkStdlibIndexRoots : String ->
-  List IndexRow ->
-  List (String, List String, List IndexRow) ->
-  StdlibIndex
-mkStdlibIndexRoots stdDigest stdlibRows roots =
-  StdlibIndex (mkProjectIndexRoots stdDigest stdlibRows roots)
 
 -- The same with the projects the roots depend on
 -- (`lint_index.mkProjectIndexDeps`).
@@ -654,7 +627,7 @@ export
 stdlibSigIn : StdlibIndex -> String -> String -> Option Ty
 stdlibSigIn idx modName name = lookupAssoc modName (stdlibEntriesOf idx name)
 
--- …rendered.  `printer.ppTy` is the precedence type printer, so `list.reverse`
+-- …rendered.  `ppTy` is the precedence type printer, so `list.reverse`
 -- reads back as exactly the `List a -> List a` its source declares.
 export
 stdlibSigTextIn : StdlibIndex -> String -> String -> Option String
@@ -670,14 +643,6 @@ stdlibIndexNames (StdlibIndex ix) = stdlibValueNames ix
 export
 stdlibKnowsModule : StdlibIndex -> String -> Bool
 stdlibKnowsModule (StdlibIndex ix) modName = stdlibHasValueModule ix modName
-
--- The names declared by more than one stdlib module, sorted.  Exported because
--- it is the set every consumer has to have an answer for — a rule that treats a
--- stdlib name as having one signature is wrong for exactly these.
-export
-stdlibAmbiguousNames : StdlibIndex -> List String
-stdlibAmbiguousNames idx =
-  filterList (n => listLen (stdlibEntriesOf idx n) > 1) (stdlibIndexNames idx)
 
 -- THE one IO entry point.  Call it ONCE per process and thread the result: it
 -- parses the whole stdlib, which is cheap once and wasteful per file. Callers
@@ -732,10 +697,10 @@ public export data DupClause = DupClause {
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true) (mem "Diag" true))))
 (DUse false (UseAlias ("driver" "diagnostic_value") "DV"))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "lookupAssoc" false) (mem "anyList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "anyList" false))))
 (DUse true (UseGroup ("support" "memo") ((mem "Memo" false) (mem "memoGet" false) (mem "memoMap" false) (mem "memoNew" false) (mem "memoReady" false))))
-(DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "RowKind" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "Answer" false) (mem "rowSig" false) (mem "emptyProjectIndex" false) (mem "mkProjectIndexWith" false) (mem "mkProjectIndexRoots" false) (mem "mkProjectIndexDeps" false) (mem "indexFingerprint" false) (mem "recording" false) (mem "recordedAnswers" false) (mem "answersHold" false) (mem "stdlibRowsNamed" false) (mem "stdlibValueNames" false) (mem "stdlibHasValueModule" false) (mem "withLocalModStates" false) (mem "localModAsked" false) (mem "localModOfKey" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
+(DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "RowKind" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "Answer" false) (mem "rowSig" false) (mem "emptyProjectIndex" false) (mem "mkProjectIndexWith" false) (mem "mkProjectIndexDeps" false) (mem "indexFingerprint" false) (mem "recording" false) (mem "recordedAnswers" false) (mem "answersHold" false) (mem "stdlibRowsNamed" false) (mem "stdlibValueNames" false) (mem "stdlibHasValueModule" false) (mem "withLocalModStates" false) (mem "localModAsked" false) (mem "localModOfKey" false))))
+(DUse false (UseGroup ("tools" "printer_types") ((mem "ppTy" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false))))
 (DData Public "Finding" () ((variant "Finding" (ConNamed (field "rule" (TyCon "String")) (field "message" (TyCon "String")) (field "severity" (TyCon "Severity")) (field "loc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "fix" (TyApp (TyCon "Memo") (TyApp (TyCon "Option") (TyCon "Fix"))))))) ())
@@ -862,8 +827,6 @@ public export data DupClause = DupClause {
 (DFunDef false "emptyStdlibIndex" () (EApp (EVar "StdlibIndex") (EVar "emptyProjectIndex")))
 (DTypeSig true "mkStdlibIndex" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "StdlibIndex"))))))
 (DFunDef false "mkStdlibIndex" ((PVar "stdDigest") (PVar "projDigest") (PVar "stdlibRows") (PVar "projectRows")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EApp (EVar "mkProjectIndexWith") (EVar "stdDigest")) (EVar "projDigest")) (EVar "stdlibRows")) (EVar "projectRows"))))
-(DTypeSig true "mkStdlibIndexRoots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyCon "StdlibIndex")))))
-(DFunDef false "mkStdlibIndexRoots" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EVar "mkProjectIndexRoots") (EVar "stdDigest")) (EVar "stdlibRows")) (EVar "roots"))))
 (DTypeSig true "mkStdlibIndexDeps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (TyCon "StdlibIndex")))))))
 (DFunDef false "mkStdlibIndexDeps" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots") (PVar "depRoots") (PVar "deps")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EApp (EApp (EVar "mkProjectIndexDeps") (EVar "stdDigest")) (EVar "stdlibRows")) (EVar "roots")) (EVar "depRoots")) (EVar "deps"))))
 (DTypeSig true "stdlibIndexFingerprint" (TyFun (TyCon "StdlibIndex") (TyCon "String")))
@@ -894,8 +857,6 @@ public export data DupClause = DupClause {
 (DFunDef false "stdlibIndexNames" ((PCon "StdlibIndex" (PVar "ix"))) (EApp (EVar "stdlibValueNames") (EVar "ix")))
 (DTypeSig true "stdlibKnowsModule" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "stdlibKnowsModule" ((PCon "StdlibIndex" (PVar "ix")) (PVar "modName")) (EApp (EApp (EVar "stdlibHasValueModule") (EVar "ix")) (EVar "modName")))
-(DTypeSig true "stdlibAmbiguousNames" (TyFun (TyCon "StdlibIndex") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "stdlibAmbiguousNames" ((PVar "idx")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "stdlibEntriesOf") (EVar "idx")) (EVar "n"))) (ELit (LInt 1))))) (EApp (EVar "stdlibIndexNames") (EVar "idx"))))
 (DData Public "StdlibIndexError" () ((variant "StdlibIndexError" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "diagnostic" (TyCon "Diag"))))) ())
 (DData Public "DirScope" () ((variant "DScopeLine" (ConPos (TyCon "Int"))) (variant "DScopeSpan" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "DScopeFile" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "DirScope")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DScopeLine" (PVar "$der$a0")) (PCon "DScopeLine" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "DScopeSpan" (PVar "$der$a0") (PVar "$der$a1")) (PCon "DScopeSpan" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "DScopeFile") (PCon "DScopeFile")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -912,10 +873,10 @@ public export data DupClause = DupClause {
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true) (mem "Diag" true))))
 (DUse false (UseAlias ("driver" "diagnostic_value") "DV"))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "lookupAssoc" false) (mem "anyList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "anyList" false))))
 (DUse true (UseGroup ("support" "memo") ((mem "Memo" false) (mem "memoGet" false) (mem "memoMap" false) (mem "memoNew" false) (mem "memoReady" false))))
-(DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "RowKind" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "Answer" false) (mem "rowSig" false) (mem "emptyProjectIndex" false) (mem "mkProjectIndexWith" false) (mem "mkProjectIndexRoots" false) (mem "mkProjectIndexDeps" false) (mem "indexFingerprint" false) (mem "recording" false) (mem "recordedAnswers" false) (mem "answersHold" false) (mem "stdlibRowsNamed" false) (mem "stdlibValueNames" false) (mem "stdlibHasValueModule" false) (mem "withLocalModStates" false) (mem "localModAsked" false) (mem "localModOfKey" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
+(DUse false (UseGroup ("tools" "lint_index") ((mem "IndexRow" true) (mem "RowKind" true) (mem "Ns" true) (mem "ProjectIndex" false) (mem "Answer" false) (mem "rowSig" false) (mem "emptyProjectIndex" false) (mem "mkProjectIndexWith" false) (mem "mkProjectIndexDeps" false) (mem "indexFingerprint" false) (mem "recording" false) (mem "recordedAnswers" false) (mem "answersHold" false) (mem "stdlibRowsNamed" false) (mem "stdlibValueNames" false) (mem "stdlibHasValueModule" false) (mem "withLocalModStates" false) (mem "localModAsked" false) (mem "localModOfKey" false))))
+(DUse false (UseGroup ("tools" "printer_types") ((mem "ppTy" false))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "Oracle" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false))))
 (DData Public "Finding" () ((variant "Finding" (ConNamed (field "rule" (TyCon "String")) (field "message" (TyCon "String")) (field "severity" (TyCon "Severity")) (field "loc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "fix" (TyApp (TyCon "Memo") (TyApp (TyCon "Option") (TyCon "Fix"))))))) ())
@@ -1042,8 +1003,6 @@ public export data DupClause = DupClause {
 (DFunDef false "emptyStdlibIndex" () (EApp (EVar "StdlibIndex") (EVar "emptyProjectIndex")))
 (DTypeSig true "mkStdlibIndex" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyCon "StdlibIndex"))))))
 (DFunDef false "mkStdlibIndex" ((PVar "stdDigest") (PVar "projDigest") (PVar "stdlibRows") (PVar "projectRows")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EApp (EVar "mkProjectIndexWith") (EVar "stdDigest")) (EVar "projDigest")) (EVar "stdlibRows")) (EVar "projectRows"))))
-(DTypeSig true "mkStdlibIndexRoots" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyCon "StdlibIndex")))))
-(DFunDef false "mkStdlibIndexRoots" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EVar "mkProjectIndexRoots") (EVar "stdDigest")) (EVar "stdlibRows")) (EVar "roots"))))
 (DTypeSig true "mkStdlibIndexDeps" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IndexRow")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "IndexRow")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (TyCon "StdlibIndex")))))))
 (DFunDef false "mkStdlibIndexDeps" ((PVar "stdDigest") (PVar "stdlibRows") (PVar "roots") (PVar "depRoots") (PVar "deps")) (EApp (EVar "StdlibIndex") (EApp (EApp (EApp (EApp (EApp (EVar "mkProjectIndexDeps") (EVar "stdDigest")) (EVar "stdlibRows")) (EVar "roots")) (EVar "depRoots")) (EVar "deps"))))
 (DTypeSig true "stdlibIndexFingerprint" (TyFun (TyCon "StdlibIndex") (TyCon "String")))
@@ -1074,8 +1033,6 @@ public export data DupClause = DupClause {
 (DFunDef false "stdlibIndexNames" ((PCon "StdlibIndex" (PVar "ix"))) (EApp (EVar "stdlibValueNames") (EVar "ix")))
 (DTypeSig true "stdlibKnowsModule" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "stdlibKnowsModule" ((PCon "StdlibIndex" (PVar "ix")) (PVar "modName")) (EApp (EApp (EVar "stdlibHasValueModule") (EVar "ix")) (EVar "modName")))
-(DTypeSig true "stdlibAmbiguousNames" (TyFun (TyCon "StdlibIndex") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "stdlibAmbiguousNames" ((PVar "idx")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "stdlibEntriesOf") (EVar "idx")) (EVar "n"))) (ELit (LInt 1))))) (EApp (EVar "stdlibIndexNames") (EVar "idx"))))
 (DData Public "StdlibIndexError" () ((variant "StdlibIndexError" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "diagnostic" (TyCon "Diag"))))) ())
 (DData Public "DirScope" () ((variant "DScopeLine" (ConPos (TyCon "Int"))) (variant "DScopeSpan" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "DScopeFile" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "DirScope")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "DScopeLine" (PVar "$der$a0")) (PCon "DScopeLine" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "DScopeSpan" (PVar "$der$a0") (PVar "$der$a1")) (PCon "DScopeSpan" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "DScopeFile") (PCon "DScopeFile")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))

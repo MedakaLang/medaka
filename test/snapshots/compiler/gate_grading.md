@@ -1,17 +1,14 @@
 # META
-source_lines=730
+source_lines=727
 stages=DESUGAR,MARK
 # SOURCE
 -- Whether a native gate reads the exit code and output of every process it starts, judged
 -- from the text of the gate's module and of the modules it imports.
 
 import support.path.{hostTextAt, dirOf, joinPath}
-import driver.loader.{
-  entrySearchRoots,
-  findProjectRootOrSelf,
-  moduleFileOf,
-  readDeps,
-}
+import driver.search_roots.{entrySearchRoots, findProjectRootOrSelf}
+import driver.import_spelling.{moduleFileOf}
+import driver.project_manifest.{readDeps}
 import array.{sliceClamped}
 import int.{parse as parseInt}
 import list.{reverse}
@@ -735,7 +732,9 @@ nativeGradeViolations root gates = flatMap (nativeGradeErrors root) gates
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "joinPath" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "moduleFileOf" false) (mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("int") ((mem "parse" false "parseInt"))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
@@ -866,7 +865,9 @@ nativeGradeViolations root gates = flatMap (nativeGradeErrors root) gates
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "joinPath" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false) (mem "moduleFileOf" false) (mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "entrySearchRoots" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
 (DUse false (UseGroup ("int") ((mem "parse" false "parseInt"))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))

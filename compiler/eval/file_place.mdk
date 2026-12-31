@@ -101,7 +101,6 @@ appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 -- `mdk_path_text`: [p] as an absolute path by its text alone, over [cwd] when
 -- relative.  A `..` removes the name before it only while that name is one of
 -- [cwd]'s own; any other `..` stays.
-export
 pathText : String -> String -> Option String
 pathText cwd p =
   let own = if startsWith "/" p then [] else reverseL (pathComponents cwd)
@@ -140,7 +139,6 @@ textBeneath text root =
     None
 
 -- `mdk_text_names_directory`: the path ends in `/` or in the name `.`.
-export
 namesDirectory : String -> Bool
 namesDirectory p = endsWith "/" p || p == "." || endsWith "/." p
 

@@ -34,10 +34,12 @@ import driver.build_request.{
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
-import driver.loader.{isPreludeFile, targetEntryRoots}
+import driver.module_trust.{isPreludeFile}
+import driver.search_roots.{targetEntryRoots}
 import support.util.{joinNl, splitNl}
 import tools.probe_backend.{
-  ProbeBackend(..),
+  ProbeBackend,
+  ProbeSubject(..),
   buildProbe,
   probeBuildFailure,
   probeBuiltHow,
@@ -161,25 +163,19 @@ probedSource target tsrc
 -- The build environment (repo root, `medaka`, `CC`) is read here rather than
 -- taken as parameters, mirroring `medaka build`'s own `runBuildPlainCmd`.
 export
-runNativeDoctests : ProbeBackend ->
-  String ->
-  String ->
-  DoctestBatch ->
-  <IO> RunResult
-runNativeDoctests backend target tsrc batch =
+runNativeDoctests : ProbeSubject -> DoctestBatch -> <IO> RunResult
+runNativeDoctests subject batch =
   let DoctestBatch { examples, bindings } = batch
-  let rendered = nativeRendered backend target tsrc examples bindings
+  let rendered = nativeRendered subject examples bindings
   buildDetailsFrom rendered batch
 
 -- The engine's obligation as data: Err = one whole-file failure, Ok = one
 -- rendered actual per example (positionally aligned with `examples`).
-nativeRendered : ProbeBackend ->
-  String ->
-  String ->
+nativeRendered : ProbeSubject ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> Result String (List (Result String String))
-nativeRendered backend target tsrc examples synthResults =
+nativeRendered (subject@(ProbeSubject backend target tsrc)) examples synthResults =
   let probed = probedSource target tsrc
   match makeTempDir ()
     Err e =>
@@ -194,7 +190,12 @@ nativeRendered backend target tsrc examples synthResults =
       -- teardown, so the probe binary still exists while it runs.  Same shape as
       -- `build_cmd.mdk`'s `runBuildNative`.
       let rendered =
-        runInTmp backend target probed examples synthResults tmpDir nonce
+        runInTmp
+          { subject | source = probed }
+          examples
+          synthResults
+          tmpDir
+          nonce
       cleanupTempDir tmpDir
       rendered
 
@@ -217,15 +218,13 @@ nativeRendered backend target tsrc examples synthResults =
 scratchEntryName : String -> String
 scratchEntryName target = "dt_" ++ baseOf target
 
-runInTmp : ProbeBackend ->
-  String ->
-  String ->
+runInTmp : ProbeSubject ->
   List Example ->
   List (Result String (List Decl)) ->
   String ->
   String ->
   <IO> Result String (List (Result String String))
-runInTmp backend target tsrc examples synthResults tmpDir nonce =
+runInTmp (ProbeSubject backend target tsrc) examples synthResults tmpDir nonce =
   let probe = DoctestProbe {
     dpBackend = backend,
     dpTarget = target,
@@ -412,7 +411,6 @@ blameAt probe blames i rendered = match M.get i blames
 -- The example each line of a probe belongs to, by line number from 1: the
 -- lines from an example's binding up to the next binding or the first runner.
 -- [count] is the number of examples.
-export
 bindingLines : String -> Int -> List String -> M.Map Int Int
 bindingLines nonce count lines =
   -- An example of several lines has a binding for its value too.
@@ -450,7 +448,6 @@ firstWord line = match indexOf " " line
 -- The examples a failed build's [report] blames, each with its errors:
 -- [owners] is `bindingLines` of the probe written at [entry].  `None` when the
 -- report has no error, or one that does not stand in an example's binding.
-export
 exampleBlames : M.Map Int Int -> String -> String -> Option (M.Map Int String)
 exampleBlames owners entry report = match errorBlocks (splitNl report)
   [] => None

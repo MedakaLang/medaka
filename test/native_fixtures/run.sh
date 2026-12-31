@@ -369,6 +369,22 @@ spelt_tree() {
   done
   rm -rf "$1/kinds"
 }
+# walk_tree <dir>: three trees to walk (walk_root).  `ok` holds a link to a
+# file in it, `outf` a link to a file outside it, two levels down, and `outd`
+# a link to a directory outside it.  `absin` holds a link to a file in it,
+# written as an absolute path.
+walk_tree() {
+  mkdir -p "$1/ok/sub" "$1/outf/sub" "$1/outd" "$1/absin"
+  printf a > "$1/ok/a.txt"
+  printf b > "$1/ok/sub/b.txt"
+  ln -s ../a.txt "$1/ok/sub/inlink"
+  printf x > "$1/outf/x.txt"
+  ln -s ../../../secret.txt "$1/outf/sub/leak"
+  printf x > "$1/outd/x.txt"
+  ln -s ../../outdir/sub "$1/outd/away"
+  printf x > "$1/absin/x.txt"
+  ln -s "$1/absin/x.txt" "$1/absin/l"
+}
 confine_untouched() {
   for f in newsecret.txt new.txt pwned.txt x.txt outdir/stolen.txt outdir/sub/stolen.txt cfg/stolen.txt; do
     [ -e "$1/$f" ] && { echo "$f was created"; return; }
@@ -420,6 +436,7 @@ confine_case() {
     confine_tree "$tree"
     [ "$1" = long_place ] && long_tree "$tree/long"
     [ "$1" = spellings ] && spelt_tree "$tree/sp"
+    [ "$1" = walk_root ] && walk_tree "$tree/wk"
     case "$1" in dangling_*) dangling_tree "$tree/dl" ;; esac
     want="$3"
     case "$engine" in interp|wasm) want="${5:-$3}" ;; esac
@@ -1431,6 +1448,19 @@ write: Ok
 read back: Ok again
 make: Ok
 read made: Ok late" interp
+# A walk of a tree runs under the pattern of everything below its root, and the
+# paths it returns are read under that bound.  A link that leads out is an
+# entry the walk cannot examine; `walkTree` lists it and follows nothing.  So
+# is a link written as an absolute path, where it leads back into the tree.
+confine_case walk_root . "files: Ok [\"wk/ok/a.txt\", \"wk/ok/sub/b.txt\", \"wk/ok/sub/inlink\"]
+read: [\"a\", \"b\", \"a\"]
+entries: Ok [\"wk/ok/a.txt\", \"wk/ok/sub\", \"wk/ok/sub/b.txt\", \"wk/ok/sub/inlink\"]
+file link out: Err NotCapable Some \"wk/outf/sub/leak\"
+directory link out: Err NotCapable Some \"wk/outd/away\"
+entries, link out: Err NotCapable Some \"wk/outd/away\"
+lenient: [\"wk/outf/x.txt\"] [(NotCapable, Some \"wk/outf/sub/leak\")]
+tree: [(\"wk/outd/away\", SymbolicLink), (\"wk/outd/x.txt\", RegularFile)] []
+absolute link in: Err NotCapable Some \"wk/absin/l\"" interp
 # A `..` in a path's constant part is refused before any grant exists: a `..`
 # after a named component is never within a narrower bound, so a `data/*` bound
 # does not cover a write under `data/../`, and the program does not check.

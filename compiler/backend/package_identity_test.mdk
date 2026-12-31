@@ -1,3 +1,4 @@
+import types.tc_mark_test.{stampedUnits}
 import ir.core_ir.{
   CArm(..), CGuard(..), CTree(..), CTBranch(..), CHead(..), FailSite(..),
   CImplEntry(..), CImplBody(..), noImplSym, CallSite(..), CallMode(..)
@@ -17,14 +18,13 @@ import ir.core_ir.{
 import frontend.ast.{Loc(..), Lit(..), noBinderId, noDeclLoc}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
-import types.tc_mark_test.{stampedUnits}
 import types.private_mangle.{mangleUnits}
 import types.dispatch_keys.{buildCtorToType}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import list.{sort, reverse}
 import map.{entries}
 import test.{
-  expectAll, expectEqual, expectNotEqual, expectOkThen, expectTrue,
+  expectAll, expectEqual, expectNone, expectNotEqual, expectOkThen, expectTrue,
   expectTextContainsAll, fail
 }
 
@@ -272,10 +272,8 @@ test "an assignment takes no held id and keeps every held one" =
 
 test "a full range is exhausted" = expectAll [
   expectEqual 4 (length (assigned (1, 4) omEmpty (names 4))),
-  expectEqual None (map entries (assignIds (1, 4) omEmpty (names 5))),
-  expectEqual
-    None
-    (map entries (assignIds (1, 4) (omInsert "x" 1 omEmpty) (names 4))),
+  expectNone (map entries (assignIds (1, 4) omEmpty (names 5))),
+  expectNone (map entries (assignIds (1, 4) (omInsert "x" 1 omEmpty) (names 4))),
 ]
 
 test "adding a name with a free home leaves every other id unchanged" =

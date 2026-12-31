@@ -70,11 +70,25 @@ IDENT "readRawLiteral"
 COMMA
 IDENT "hashRun"
 COMMA
+IDENT "charAt"
+COMMA
+IDENT "identEnd"
+COMMA
 IDENT "copyCharRange"
 COMMA
 IDENT "dedentSegments"
 COMMA
 IDENT "dedentTripleInterp"
+RBRACE
+NEWLINE
+IMPORT
+IDENT "frontend"
+DOT
+IDENT "lex_number"
+DOT_LBRACE
+IDENT "readNumber"
+COMMA
+IDENT "missingWhole"
 RBRACE
 NEWLINE
 IMPORT
@@ -107,678 +121,7 @@ COMMA
 IDENT "isUpper"
 COMMA
 IDENT "isAlnum"
-COMMA
-IDENT "isHexDigit"
 RBRACE
-NEWLINE
-IMPORT
-IDENT "support"
-DOT
-IDENT "util"
-DOT_LBRACE
-IDENT "compareDecMag"
-COMMA
-IDENT "listLen"
-COMMA
-IDENT "anyList"
-RBRACE
-NEWLINE
-IMPORT
-IDENT "float"
-DOT_LBRACE
-IDENT "isFinite"
-RBRACE
-NEWLINE
-DATA
-UPPER "LexFrame"
-EQUAL
-UPPER "CodeFrame"
-PIPE
-UPPER "HoleFrame"
-UPPER "LiteralFlavor"
-UPPER "Int"
-UPPER "Int"
-UPPER "LexFrame"
-NEWLINE
-IDENT "at"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Char"
-NEWLINE
-IDENT "at"
-IDENT "src"
-IDENT "i"
-EQUAL
-IDENT "arrayGetUnsafe"
-IDENT "i"
-IDENT "src"
-NEWLINE
-IDENT "is2"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Char"
-ARROW
-UPPER "Char"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "a"
-IDENT "b"
-EQUAL
-IDENT "pos"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "pos"
-EQ_EQ
-IDENT "a"
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-IDENT "b"
-NEWLINE
-IDENT "is3"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Char"
-ARROW
-UPPER "Char"
-ARROW
-UPPER "Char"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "is3"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "a"
-IDENT "b"
-IDENT "c"
-EQUAL
-INDENT
-IDENT "pos"
-PLUS
-INT 2
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "pos"
-EQ_EQ
-IDENT "a"
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-IDENT "b"
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-EQ_EQ
-IDENT "c"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "collectNoUs"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "List"
-UPPER "Char"
-NEWLINE
-IDENT "collectNoUs"
-IDENT "src"
-IDENT "p0"
-IDENT "endp"
-EQUAL
-IDENT "go"
-IDENT "p0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-INDENT
-PIPE
-IDENT "p"
-GEQ
-IDENT "endp"
-EQUAL
-LBRACKET
-RBRACKET
-NEWLINE
-PIPE
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "_"
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "at"
-IDENT "src"
-IDENT "p"
-CONS
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "substrNoUs"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "String"
-NEWLINE
-IDENT "substrNoUs"
-IDENT "src"
-IDENT "start"
-IDENT "endp"
-EQUAL
-INDENT
-IDENT "stringFromChars"
-LPAREN
-IDENT "arrayFromList"
-LPAREN
-IDENT "collectNoUs"
-IDENT "src"
-IDENT "start"
-IDENT "endp"
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseIntFrom"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "parseIntFrom"
-IDENT "src"
-IDENT "p"
-IDENT "endp"
-IDENT "acc"
-EQUAL
-IDENT "magnitudeInt"
-LPAREN
-IDENT "parseIntNeg"
-IDENT "src"
-IDENT "p"
-IDENT "endp"
-IDENT "acc"
-RPAREN
-NEWLINE
-IDENT "parseIntNeg"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "parseIntNeg"
-IDENT "src"
-IDENT "p0"
-IDENT "endp"
-IDENT "acc0"
-EQUAL
-IDENT "go"
-IDENT "p0"
-IDENT "acc0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-IDENT "acc"
-INDENT
-PIPE
-IDENT "p"
-GEQ
-IDENT "endp"
-EQUAL
-IDENT "acc"
-NEWLINE
-PIPE
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "_"
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-IDENT "acc"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-LPAREN
-IDENT "acc"
-STAR
-INT 10
-MINUS
-LPAREN
-IDENT "charCode"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-MINUS
-INT 48
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "magnitudeInt"
-COLON
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "magnitudeInt"
-IDENT "neg"
-EQUAL
-IF
-IDENT "neg"
-EQ_EQ
-IDENT "intMinBound"
-THEN
-IDENT "neg"
-ELSE
-INT 0
-MINUS
-IDENT "neg"
-NEWLINE
-IDENT "intLitOverflows"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "intLitOverflows"
-IDENT "src"
-IDENT "start"
-IDENT "endp"
-EQUAL
-INDENT
-IDENT "compareDecMag"
-LPAREN
-IDENT "substrNoUs"
-IDENT "src"
-IDENT "start"
-IDENT "endp"
-RPAREN
-STRING "4611686018427387904"
-EQ_EQ
-UPPER "Gt"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "wideHalves"
-COLON
-UPPER "Int"
-ARROW
-UPPER "List"
-UPPER "Char"
-ARROW
-UPPER "Option"
-LPAREN
-UPPER "Int"
-COMMA
-UPPER "Int"
-RPAREN
-NEWLINE
-IDENT "wideHalves"
-IDENT "base"
-IDENT "digits"
-EQUAL
-IDENT "wideHalvesGo"
-IDENT "base"
-IDENT "digits"
-INT 0
-INT 0
-NEWLINE
-IDENT "wideHalvesGo"
-COLON
-UPPER "Int"
-ARROW
-UPPER "List"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Option"
-LPAREN
-UPPER "Int"
-COMMA
-UPPER "Int"
-RPAREN
-NEWLINE
-IDENT "wideHalvesGo"
-UNDERSCORE
-LBRACKET
-RBRACKET
-IDENT "hi"
-IDENT "lo"
-EQUAL
-UPPER "Some"
-LPAREN
-IDENT "hi"
-COMMA
-IDENT "lo"
-RPAREN
-NEWLINE
-IDENT "wideHalvesGo"
-IDENT "base"
-LPAREN
-IDENT "d"
-CONS
-IDENT "rest"
-RPAREN
-IDENT "hi"
-IDENT "lo"
-EQUAL
-INDENT
-LET
-IDENT "lo2"
-EQUAL
-IDENT "lo"
-STAR
-IDENT "base"
-PLUS
-IDENT "digitVal"
-IDENT "d"
-NEWLINE
-LET
-IDENT "hi2"
-EQUAL
-IDENT "hi"
-STAR
-IDENT "base"
-PLUS
-IDENT "lo2"
-SLASH
-INT 4294967296
-NEWLINE
-IF
-IDENT "hi2"
-GT
-INT 4294967295
-THEN
-INDENT
-UPPER "None"
-NEWLINE
-DEDENT
-ELSE
-INDENT
-IDENT "wideHalvesGo"
-IDENT "base"
-IDENT "rest"
-IDENT "hi2"
-LPAREN
-IDENT "lo2"
-MOD
-INT 4294967296
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "wideIntTok"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "List"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "wideIntTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-IDENT "e"
-IDENT "depth"
-IDENT "id"
-IDENT "digits"
-EQUAL
-INDENT
-MATCH
-IDENT "wideHalves"
-LPAREN
-IDENT "wideBase"
-IDENT "src"
-IDENT "pos"
-RPAREN
-IDENT "digits"
-INDENT
-UPPER "Some"
-LPAREN
-IDENT "hi"
-COMMA
-IDENT "lo"
-RPAREN
-FAT_ARROW
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-LPAREN
-UPPER "TWideInt"
-IDENT "hi"
-IDENT "lo"
-LPAREN
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-IDENT "e"
-RPAREN
-RPAREN
-IDENT "pos"
-IDENT "e"
-RPAREN
-IDENT "e"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-UPPER "None"
-FAT_ARROW
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-IDENT "e"
-UPPER "IntegerOverflow"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "wideBase"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "wideBase"
-IDENT "src"
-IDENT "pos"
-INDENT
-PIPE
-IDENT "at"
-IDENT "src"
-IDENT "pos"
-EQ_EQ
-CHAR "0"
-AND
-IDENT "pos"
-PLUS
-INT 1
-LT
-IDENT "arrayLength"
-IDENT "src"
-AND
-IDENT "radixKind"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-EQUAL
-IDENT "radixBase"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-INT 10
-NEWLINE
-DEDENT
 NEWLINE
 IDENT "keywordOrIdent"
 COLON
@@ -947,763 +290,6 @@ EQUAL
 UPPER "TIdent"
 IDENT "s"
 NEWLINE
-IDENT "scanOne"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanOne"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-INDENT
-PIPE
-IDENT "pos"
-GEQ
-IDENT "len"
-EQUAL
-UPPER "REnd"
-IDENT "len"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "scanAt"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "pos"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanAt"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanAt"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-IDENT "c"
-INDENT
-PIPE
-IDENT "isSpace"
-IDENT "c"
-EQUAL
-IDENT "scanOne"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-IDENT "depth"
-IDENT "id"
-NEWLINE
-PIPE
-IDENT "isNL"
-IDENT "c"
-OR
-IDENT "isCR"
-IDENT "c"
-EQUAL
-IDENT "handleNewline"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-PIPE
-IDENT "c"
-EQ_EQ
-CHAR "#"
-AND
-IDENT "pos"
-EQ_EQ
-INT 0
-AND
-IDENT "len"
-GT
-INT 1
-AND
-IDENT "at"
-IDENT "src"
-INT 1
-EQ_EQ
-CHAR "!"
-OR
-IDENT "c"
-EQ_EQ
-CHAR "-"
-AND
-IDENT "pos"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "-"
-EQUAL
-INDENT
-LET
-IDENT "e"
-EQUAL
-IDENT "skipLineComment"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-NEWLINE
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RComment"
-IDENT "pos"
-IDENT "e"
-RPAREN
-IDENT "e"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "c"
-EQ_EQ
-CHAR "{"
-AND
-IDENT "pos"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "-"
-EQUAL
-INDENT
-LET
-IDENT "e"
-EQUAL
-IDENT "skipBlockComment"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-INT 1
-NEWLINE
-IF
-IDENT "e"
-LT
-INT 0
-THEN
-INDENT
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-IDENT "len"
-UPPER "UnterminatedComment"
-NEWLINE
-DEDENT
-ELSE
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RComment"
-IDENT "pos"
-IDENT "e"
-RPAREN
-IDENT "e"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "isDigit"
-IDENT "c"
-EQUAL
-IDENT "scanNumber"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-PIPE
-IDENT "isQuote"
-IDENT "c"
-AND
-IDENT "isTripleAt"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-INDENT
-IDENT "scanLiteral"
-IDENT "ctx"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 3
-RPAREN
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TripleLiteral"
-UPPER "InitialLiteral"
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "isQuote"
-IDENT "c"
-EQUAL
-INDENT
-IDENT "scanLiteral"
-IDENT "ctx"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "PlainLiteral"
-UPPER "InitialLiteral"
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "isApos"
-IDENT "c"
-EQUAL
-IDENT "scanChar"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-PIPE
-IDENT "c"
-EQ_EQ
-CHAR "b"
-AND
-IDENT "opensByteLiteral"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-IDENT "scanByte"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-PIPE
-IDENT "c"
-EQ_EQ
-CHAR "r"
-AND
-IDENT "opensRawLiteral"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-INDENT
-IDENT "scanRawLiteral"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "isLower"
-IDENT "c"
-OR
-IDENT "c"
-EQ_EQ
-CHAR "_"
-EQUAL
-IDENT "scanLower"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-PIPE
-IDENT "isUpper"
-IDENT "c"
-EQUAL
-IDENT "scanUpper"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-PIPE
-IDENT "isBacktick"
-IDENT "c"
-EQUAL
-IDENT "scanBacktick"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-IDENT "c"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "skipLineComment"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "skipLineComment"
-IDENT "src"
-IDENT "len"
-IDENT "p0"
-EQUAL
-IDENT "go"
-IDENT "p0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-INDENT
-PIPE
-IDENT "p"
-GEQ
-IDENT "len"
-EQUAL
-IDENT "p"
-NEWLINE
-PIPE
-IDENT "isNL"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-OR
-IDENT "isCR"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-EQUAL
-IDENT "p"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "lexErrorTok"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "ParseDiagnosticKind"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "p"
-IDENT "end"
-IDENT "kind"
-EQUAL
-INDENT
-IDENT "ctx"
-DOT
-IDENT "cursorPos"
-COLONEQ
-IDENT "ctx"
-DOT
-IDENT "cursorLength"
-NEWLINE
-UPPER "RTok"
-LPAREN
-UPPER "TLexError"
-IDENT "kind"
-RPAREN
-IDENT "p"
-IDENT "end"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "skipBlockComment"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "skipBlockComment"
-IDENT "src"
-IDENT "len"
-IDENT "p0"
-IDENT "d0"
-EQUAL
-IDENT "go"
-IDENT "p0"
-IDENT "d0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-IDENT "d"
-INDENT
-PIPE
-IDENT "d"
-LEQ
-INT 0
-EQUAL
-IDENT "p"
-NEWLINE
-PIPE
-IDENT "p"
-GEQ
-IDENT "len"
-EQUAL
-INT 0
-MINUS
-INT 1
-NEWLINE
-PIPE
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "{"
-AND
-IDENT "p"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "-"
-EQUAL
-INDENT
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 2
-RPAREN
-LPAREN
-IDENT "d"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "-"
-AND
-IDENT "p"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "}"
-EQUAL
-INDENT
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 2
-RPAREN
-LPAREN
-IDENT "d"
-MINUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-IDENT "d"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "identEnd"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "identEnd"
-IDENT "src"
-IDENT "len"
-IDENT "p0"
-EQUAL
-IDENT "go"
-IDENT "p0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-INDENT
-PIPE
-IDENT "p"
-LT
-IDENT "len"
-AND
-IDENT "isAlnum"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "p"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanLower"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanLower"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-EQUAL
-INDENT
-LET
-IDENT "e"
-EQUAL
-IDENT "identEnd"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-LPAREN
-IDENT "identToken"
-IDENT "src"
-IDENT "pos"
-IDENT "e"
-RPAREN
-IDENT "pos"
-IDENT "e"
-RPAREN
-IDENT "e"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
 IDENT "identToken"
 COLON
 UPPER "Array"
@@ -1721,7 +307,7 @@ IDENT "pos"
 IDENT "e"
 INDENT
 PIPE
-IDENT "at"
+IDENT "charAt"
 IDENT "src"
 IDENT "pos"
 EQ_EQ
@@ -1796,7 +382,7 @@ INT 9
 AND
 IDENT "kwStart"
 LPAREN
-IDENT "at"
+IDENT "charAt"
 IDENT "src"
 IDENT "pos"
 RPAREN
@@ -1884,3402 +470,38 @@ UNDERSCORE
 EQUAL
 UPPER "False"
 NEWLINE
-IDENT "scanUpper"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
+DATA
 UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanUpper"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
 EQUAL
-INDENT
-LET
-IDENT "e"
-EQUAL
-IDENT "identEnd"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-LPAREN
-UPPER "TUpper"
-LPAREN
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-IDENT "e"
-RPAREN
-RPAREN
-IDENT "pos"
-IDENT "e"
-RPAREN
-IDENT "e"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanBacktick"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanBacktick"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-EQUAL
-INDENT
-LET
-IDENT "e"
-EQUAL
-IDENT "btClose"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-LET
-IDENT "end"
-EQUAL
-IDENT "min"
-LPAREN
-IDENT "e"
-PLUS
-INT 1
-RPAREN
-IDENT "len"
-NEWLINE
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-LPAREN
-UPPER "TBacktickIdent"
-LPAREN
-IDENT "copyCharRange"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-IDENT "e"
-RPAREN
-RPAREN
-IDENT "pos"
-IDENT "end"
-RPAREN
-IDENT "end"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "btClose"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "btClose"
-IDENT "src"
-IDENT "len"
-IDENT "p0"
-EQUAL
-IDENT "go"
-IDENT "p0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-INDENT
+UPPER "CodeFrame"
 PIPE
-IDENT "p"
-GEQ
-IDENT "len"
-EQUAL
-IDENT "p"
-NEWLINE
-PIPE
-IDENT "isBacktick"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-EQUAL
-IDENT "p"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "digitsEnd"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "digitsEnd"
-IDENT "src"
-IDENT "len"
-IDENT "p0"
-EQUAL
-IDENT "go"
-IDENT "p0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-INDENT
-PIPE
-IDENT "p"
-LT
-IDENT "len"
-AND
-LPAREN
-IDENT "isDigit"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-OR
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "_"
-RPAREN
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "p"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isRadixPrefix"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isRadixPrefix"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-INDENT
-IDENT "at"
-IDENT "src"
-IDENT "pos"
-EQ_EQ
-CHAR "0"
-AND
-IDENT "pos"
-PLUS
-INT 2
-LT
-IDENT "len"
-AND
-IDENT "radixKind"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-AND
-IDENT "isRadixDigit"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "radixKind"
-COLON
-UPPER "Char"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "radixKind"
-IDENT "k"
-EQUAL
-IDENT "k"
-EQ_EQ
-CHAR "x"
-OR
-IDENT "k"
-EQ_EQ
-CHAR "b"
-OR
-IDENT "k"
-EQ_EQ
-CHAR "o"
-NEWLINE
-IDENT "radixBase"
-COLON
-UPPER "Char"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "radixBase"
-CHAR "x"
-EQUAL
-INT 16
-NEWLINE
-IDENT "radixBase"
-CHAR "b"
-EQUAL
-INT 2
-NEWLINE
-IDENT "radixBase"
-UNDERSCORE
-EQUAL
-INT 8
-NEWLINE
-IDENT "isRadixDigit"
-COLON
-UPPER "Char"
-ARROW
-UPPER "Char"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isRadixDigit"
-CHAR "x"
-IDENT "c"
-EQUAL
-IDENT "isHexDigit"
-IDENT "c"
-NEWLINE
-IDENT "isRadixDigit"
-CHAR "b"
-IDENT "c"
-EQUAL
-IDENT "c"
-EQ_EQ
-CHAR "0"
-OR
-IDENT "c"
-EQ_EQ
-CHAR "1"
-NEWLINE
-IDENT "isRadixDigit"
-UNDERSCORE
-IDENT "c"
-EQUAL
-IDENT "c"
-GEQ
-CHAR "0"
-AND
-IDENT "c"
-LEQ
-CHAR "7"
-NEWLINE
-IDENT "digitVal"
-COLON
-UPPER "Char"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "digitVal"
-IDENT "c"
-INDENT
-PIPE
-IDENT "isDigit"
-IDENT "c"
-EQUAL
-IDENT "charCode"
-IDENT "c"
-MINUS
-INT 48
-NEWLINE
-PIPE
-IDENT "c"
-GEQ
-CHAR "a"
-AND
-IDENT "c"
-LEQ
-CHAR "f"
-EQUAL
-IDENT "charCode"
-IDENT "c"
-MINUS
-INT 87
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "charCode"
-IDENT "c"
-MINUS
-INT 55
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "radixEnd"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Char"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "radixEnd"
-IDENT "src"
-IDENT "len"
-IDENT "p0"
-IDENT "k"
-EQUAL
-IDENT "go"
-IDENT "p0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-INDENT
-PIPE
-IDENT "p"
-LT
-IDENT "len"
-AND
-LPAREN
-IDENT "isRadixDigit"
-IDENT "k"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-OR
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "_"
-RPAREN
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "p"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseRadix"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "parseRadix"
-IDENT "src"
-IDENT "p"
-IDENT "endp"
-IDENT "base"
-IDENT "acc"
-EQUAL
-INDENT
-IDENT "magnitudeInt"
-LPAREN
-IDENT "parseRadixNeg"
-IDENT "src"
-IDENT "p"
-IDENT "endp"
-IDENT "base"
-IDENT "acc"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "parseRadixNeg"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "parseRadixNeg"
-IDENT "src"
-IDENT "p0"
-IDENT "endp"
-IDENT "base"
-IDENT "acc0"
-EQUAL
-IDENT "go"
-IDENT "p0"
-IDENT "acc0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-IDENT "acc"
-INDENT
-PIPE
-IDENT "p"
-GEQ
-IDENT "endp"
-EQUAL
-IDENT "acc"
-NEWLINE
-PIPE
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "_"
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-IDENT "acc"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-LPAREN
-IDENT "acc"
-STAR
-IDENT "base"
-MINUS
-IDENT "digitVal"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "radixMaxLen"
-COLON
-UPPER "Char"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "radixMaxLen"
-CHAR "x"
-EQUAL
-INT 16
-NEWLINE
-IDENT "radixMaxLen"
-CHAR "b"
-EQUAL
-INT 63
-NEWLINE
-IDENT "radixMaxLen"
-UNDERSCORE
-EQUAL
-INT 21
-NEWLINE
-IDENT "radixMaxLead"
-COLON
-UPPER "Char"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "radixMaxLead"
-CHAR "b"
-EQUAL
-INT 1
-NEWLINE
-IDENT "radixMaxLead"
-UNDERSCORE
-EQUAL
-INT 4
-NEWLINE
-IDENT "sigRadixDigits"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "List"
-UPPER "Char"
-NEWLINE
-IDENT "sigRadixDigits"
-IDENT "src"
-IDENT "p0"
-IDENT "endp"
-EQUAL
-IDENT "go"
-IDENT "p0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-INDENT
-PIPE
-IDENT "p"
-GEQ
-IDENT "endp"
-EQUAL
-LBRACKET
-RBRACKET
-NEWLINE
-PIPE
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "_"
-OR
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "0"
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "collectNoUs"
-IDENT "src"
-IDENT "p"
-IDENT "endp"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "radixMagOverflows"
-COLON
-UPPER "List"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "radixMagOverflows"
-LBRACKET
-RBRACKET
-UNDERSCORE
-UNDERSCORE
-EQUAL
-UPPER "False"
-NEWLINE
-IDENT "radixMagOverflows"
-LPAREN
-IDENT "d"
-CONS
-IDENT "rest"
-RPAREN
-IDENT "maxLen"
-IDENT "maxLead"
-EQUAL
-INDENT
-LET
-IDENT "n"
-EQUAL
-INT 1
-PLUS
-IDENT "listLen"
-IDENT "rest"
-NEWLINE
-IDENT "n"
-GT
-IDENT "maxLen"
-OR
-IDENT "n"
-EQ_EQ
-IDENT "maxLen"
-AND
-LPAREN
-IDENT "digitVal"
-IDENT "d"
-GT
-IDENT "maxLead"
-OR
-IDENT "digitVal"
-IDENT "d"
-EQ_EQ
-IDENT "maxLead"
-AND
-IDENT "anyList"
-LPAREN
-NEQ
-CHAR "0"
-RPAREN
-IDENT "rest"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "radixLitOverflows"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Char"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "radixLitOverflows"
-IDENT "src"
-IDENT "start"
-IDENT "endp"
-IDENT "k"
-EQUAL
-INDENT
-IDENT "radixMagOverflows"
-LPAREN
-IDENT "sigRadixDigits"
-IDENT "src"
-IDENT "start"
-IDENT "endp"
-RPAREN
-LPAREN
-IDENT "radixMaxLen"
-IDENT "k"
-RPAREN
-LPAREN
-IDENT "radixMaxLead"
-IDENT "k"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanRadix"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanRadix"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-EQUAL
-INDENT
-LET
-IDENT "k"
-EQUAL
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-LET
-IDENT "e"
-EQUAL
-IDENT "radixEnd"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-IDENT "k"
-NEWLINE
-IDENT "radixTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "e"
-IDENT "k"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "radixTok"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "radixTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "_len"
-IDENT "pos"
-IDENT "e"
-IDENT "k"
-IDENT "depth"
-IDENT "id"
-INDENT
-PIPE
-IDENT "radixLitOverflows"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-IDENT "e"
-IDENT "k"
-EQUAL
-INDENT
-IDENT "wideIntTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-IDENT "e"
-IDENT "depth"
-IDENT "id"
-LPAREN
-IDENT "sigRadixDigits"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-IDENT "e"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-LPAREN
-UPPER "TInt"
-LPAREN
-IDENT "parseRadix"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-IDENT "e"
-LPAREN
-IDENT "radixBase"
-IDENT "k"
-RPAREN
-INT 0
-RPAREN
-LPAREN
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-IDENT "e"
-RPAREN
-RPAREN
-IDENT "pos"
-IDENT "e"
-RPAREN
-IDENT "e"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanNumber"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanNumber"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-INDENT
-PIPE
-IDENT "isRadixPrefix"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-AND
-IDENT "not"
-LPAREN
-IDENT "isGlued"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "numberEnd"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-RPAREN
-RPAREN
-EQUAL
-INDENT
-IDENT "scanRadix"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "isMalformedRadixPrefix"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-IDENT "malformedRadixTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-NEWLINE
-PIPE
-IDENT "isGlued"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "numberEnd"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-RPAREN
-EQUAL
-INDENT
-IDENT "gluedNumberTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-LPAREN
-IDENT "numberEnd"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "numFinish"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-LPAREN
-IDENT "digitsEnd"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-RPAREN
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "numberEnd"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "numberEnd"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-INDENT
-PIPE
-IDENT "isRadixPrefix"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-IDENT "radixEnd"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-INDENT
-LET
-IDENT "whole"
-EQUAL
-IDENT "digitsEnd"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-NEWLINE
-IDENT "expEnd"
-IDENT "src"
-IDENT "len"
-LPAREN
-IF
-IDENT "isFloatAt"
-IDENT "src"
-IDENT "len"
-IDENT "whole"
-THEN
-IDENT "digitsEnd"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "whole"
-PLUS
-INT 1
-RPAREN
-ELSE
-IDENT "whole"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isGlued"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isGlued"
-IDENT "src"
-IDENT "len"
-IDENT "e"
-EQUAL
-IDENT "e"
-LT
-IDENT "len"
-AND
-IDENT "isAlnum"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "e"
-RPAREN
-NEWLINE
-IDENT "gluedNumberTok"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "gluedNumberTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "e"
-EQUAL
-INDENT
-LET
-IDENT "end"
-EQUAL
-IDENT "identEnd"
-IDENT "src"
-IDENT "len"
-IDENT "e"
-NEWLINE
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-IDENT "end"
-LPAREN
-UPPER "GluedNumber"
-LPAREN
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-IDENT "e"
-RPAREN
-LPAREN
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "e"
-IDENT "end"
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isMalformedRadixPrefix"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isMalformedRadixPrefix"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-INDENT
-IDENT "at"
-IDENT "src"
-IDENT "pos"
-EQ_EQ
-CHAR "0"
-AND
-IDENT "pos"
-PLUS
-INT 2
-LT
-IDENT "len"
-AND
-IDENT "radixKind"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-EQ_EQ
-CHAR "_"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "malformedRadixTok"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "malformedRadixTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-INDENT
-LET
-IDENT "k"
-EQUAL
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-LET
-IDENT "e"
-EQUAL
-IDENT "radixEnd"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-IDENT "k"
-NEWLINE
-LET
-IDENT "bad"
-EQUAL
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-IDENT "e"
-NEWLINE
-LET
-IDENT "digits"
-EQUAL
-IDENT "stripLeadingUs"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-IDENT "e"
-NEWLINE
-IDENT "malformedRadixErr"
-IDENT "ctx"
-IDENT "pos"
-IDENT "bad"
-LPAREN
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-RPAREN
-IDENT "digits"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "stripLeadingUs"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "String"
-NEWLINE
-IDENT "stripLeadingUs"
-IDENT "src"
-IDENT "p0"
-IDENT "e"
-EQUAL
-IDENT "go"
-IDENT "p0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-INDENT
-PIPE
-IDENT "p"
-LT
-IDENT "e"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "_"
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "p"
-IDENT "e"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "malformedRadixErr"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "String"
-ARROW
-UPPER "String"
-ARROW
-UPPER "String"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "malformedRadixErr"
-IDENT "ctx"
-IDENT "pos"
-IDENT "bad"
-IDENT "prefix"
-IDENT "digits"
-EQUAL
-INDENT
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-LPAREN
-IDENT "pos"
-PLUS
-IDENT "stringLength"
-IDENT "bad"
-RPAREN
-LPAREN
-UPPER "MalformedRadix"
-IDENT "bad"
-IDENT "prefix"
-IDENT "digits"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isFloatAt"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isFloatAt"
-IDENT "src"
-IDENT "len"
-IDENT "e1"
-EQUAL
-INDENT
-IDENT "e1"
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "e1"
-EQ_EQ
-CHAR "."
-AND
-IDENT "e1"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "isDigit"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "e1"
-PLUS
-INT 1
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isExpMarker"
-COLON
-UPPER "Char"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isExpMarker"
-IDENT "c"
-EQUAL
-IDENT "c"
-EQ_EQ
-CHAR "e"
-OR
-IDENT "c"
-EQ_EQ
-CHAR "E"
-NEWLINE
-IDENT "expEnd"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "expEnd"
-IDENT "src"
-IDENT "len"
-IDENT "p"
-INDENT
-PIPE
-IDENT "p"
-LT
-IDENT "len"
-AND
-IDENT "isExpMarker"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-EQUAL
-INDENT
-LET
-IDENT "q"
-EQUAL
-INDENT
-IF
-IDENT "p"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "+"
-OR
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "-"
-RPAREN
-THEN
-INDENT
-IDENT "p"
-PLUS
-INT 2
-NEWLINE
-DEDENT
-ELSE
-INDENT
-IDENT "p"
-PLUS
-INT 1
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IF
-IDENT "q"
-LT
-IDENT "len"
-AND
-IDENT "isDigit"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "q"
-RPAREN
-THEN
-IDENT "digitsEnd"
-IDENT "src"
-IDENT "len"
-IDENT "q"
-ELSE
-IDENT "p"
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "p"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "numFinish"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "numFinish"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "e1"
-IDENT "depth"
-IDENT "id"
-INDENT
-PIPE
-IDENT "isFloatAt"
-IDENT "src"
-IDENT "len"
-IDENT "e1"
-EQUAL
-IDENT "floatTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "e1"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-PIPE
-IDENT "expEnd"
-IDENT "src"
-IDENT "len"
-IDENT "e1"
-GT
-IDENT "e1"
-EQUAL
-INDENT
-IDENT "floatTokEnd"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-LPAREN
-IDENT "expEnd"
-IDENT "src"
-IDENT "len"
-IDENT "e1"
-RPAREN
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "isMalformedExpDot"
-IDENT "src"
-IDENT "len"
-IDENT "e1"
-EQUAL
-IDENT "malformedExpDotTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "e1"
-NEWLINE
-PIPE
-IDENT "isMalformedTrailingDot"
-IDENT "src"
-IDENT "len"
-IDENT "e1"
-EQUAL
-IDENT "malformedTrailingDotTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-IDENT "e1"
-NEWLINE
-PIPE
-IDENT "intLitOverflows"
-IDENT "src"
-IDENT "pos"
-IDENT "e1"
-EQUAL
-INDENT
-IDENT "wideIntTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-IDENT "e1"
-IDENT "depth"
-IDENT "id"
-LPAREN
-IDENT "collectNoUs"
-IDENT "src"
-IDENT "pos"
-IDENT "e1"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-LPAREN
-UPPER "TInt"
-LPAREN
-IDENT "parseIntFrom"
-IDENT "src"
-IDENT "pos"
-IDENT "e1"
-INT 0
-RPAREN
-LPAREN
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-IDENT "e1"
-RPAREN
-RPAREN
-IDENT "pos"
-IDENT "e1"
-RPAREN
-IDENT "e1"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isMalformedExpDot"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isMalformedExpDot"
-IDENT "src"
-IDENT "len"
-IDENT "e1"
-EQUAL
-INDENT
-IDENT "e1"
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "e1"
-EQ_EQ
-CHAR "."
-AND
-IDENT "expEnd"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "e1"
-PLUS
-INT 1
-RPAREN
-GT
-IDENT "e1"
-PLUS
-INT 1
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "malformedExpDotTok"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "malformedExpDotTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "e1"
-EQUAL
-INDENT
-LET
-IDENT "expE"
-EQUAL
-IDENT "expEnd"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "e1"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-LET
-IDENT "bad"
-EQUAL
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-IDENT "expE"
-NEWLINE
-LET
-IDENT "good"
-EQUAL
-INDENT
-INTERP_OPEN ""
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-LPAREN
-IDENT "e1"
-PLUS
-INT 1
-RPAREN
-INTERP_MID "0"
-IDENT "copyCharRange"
-IDENT "src"
-LPAREN
-IDENT "e1"
-PLUS
-INT 1
-RPAREN
-IDENT "expE"
-INTERP_END ""
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-IDENT "expE"
-LPAREN
-UPPER "MalformedFloat"
-IDENT "bad"
-IDENT "good"
-UPPER "False"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isMalformedTrailingDot"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isMalformedTrailingDot"
-IDENT "src"
-IDENT "len"
-IDENT "e1"
-EQUAL
-INDENT
-IDENT "e1"
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "e1"
-EQ_EQ
-CHAR "."
-AND
-IDENT "not"
-LPAREN
-IDENT "dotContinuesAccess"
-IDENT "src"
-IDENT "len"
-IDENT "e1"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "dotContinuesAccess"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "dotContinuesAccess"
-IDENT "src"
-IDENT "len"
-IDENT "p"
-EQUAL
-INDENT
-IDENT "p"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-LPAREN
-IDENT "isLower"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-RPAREN
-OR
-IDENT "isUpper"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-RPAREN
-OR
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "_"
-OR
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "["
-OR
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "."
-OR
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "{"
-OR
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "*"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "malformedTrailingDotTok"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "malformedTrailingDotTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-IDENT "e1"
-EQUAL
-INDENT
-LET
-IDENT "bad"
-EQUAL
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-LPAREN
-IDENT "e1"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-LPAREN
-IDENT "e1"
-PLUS
-INT 1
-RPAREN
-LPAREN
-UPPER "MalformedFloat"
-IDENT "bad"
-LPAREN
-IDENT "bad"
-PLUSPLUS
-STRING "0"
-RPAREN
-UPPER "False"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "floatTok"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "floatTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "e1"
-IDENT "depth"
-IDENT "id"
-EQUAL
-INDENT
-LET
-IDENT "e2"
-EQUAL
-IDENT "digitsEnd"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "e1"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-IDENT "floatTokEnd"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-LPAREN
-IDENT "expEnd"
-IDENT "src"
-IDENT "len"
-IDENT "e2"
-RPAREN
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "floatTokEnd"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "floatTokEnd"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-IDENT "endp"
-IDENT "depth"
-IDENT "id"
-EQUAL
-INDENT
-LET
-IDENT "f"
-EQUAL
-IDENT "optionOr"
-FLOAT 0.0
-LPAREN
-IDENT "stringToFloat"
-LPAREN
-IDENT "substrNoUs"
-IDENT "src"
-IDENT "pos"
-IDENT "endp"
-RPAREN
-RPAREN
-NEWLINE
-IF
-IDENT "isFinite"
-IDENT "f"
-THEN
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-LPAREN
-UPPER "TFloat"
-IDENT "f"
-RPAREN
-IDENT "pos"
-IDENT "endp"
-RPAREN
-IDENT "endp"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-ELSE
-INDENT
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-IDENT "endp"
-UPPER "FloatOverflow"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isTripleAt"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isTripleAt"
-IDENT "src"
-IDENT "len"
-IDENT "p"
-EQUAL
-INDENT
-IDENT "p"
-PLUS
-INT 2
-LT
-IDENT "len"
-AND
-IDENT "isQuote"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-RPAREN
-AND
-IDENT "isQuote"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 2
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanLiteral"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "LiteralFlavor"
-ARROW
-NEWLINE
-UPPER "LiteralPart"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanLiteral"
-IDENT "ctx"
-IDENT "src"
-IDENT "p"
-IDENT "quote"
-IDENT "depth"
-IDENT "frame"
-IDENT "flavor"
-IDENT "part"
-EQUAL
-INDENT
-MATCH
-IDENT "readLiteral"
-IDENT "src"
-LPAREN
-UPPER "LiteralCursor"
-IDENT "p"
-IDENT "quote"
-IDENT "flavor"
-IDENT "part"
-UPPER "False"
-RPAREN
-INDENT
-UPPER "Err"
-LPAREN
-UPPER "LexError"
-IDENT "kind"
-IDENT "start"
-IDENT "end"
-RPAREN
-FAT_ARROW
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "start"
-IDENT "end"
-IDENT "kind"
-NEWLINE
-UPPER "Ok"
-LPAREN
-UPPER "LiteralRead"
-IDENT "s"
-IDENT "next"
-IDENT "stop"
-IDENT "leading"
-RPAREN
-FAT_ARROW
-MATCH
-IDENT "stop"
-INDENT
-UPPER "LiteralClose"
-FAT_ARROW
-INDENT
-LET
-IDENT "closeStart"
-EQUAL
-IF
-IDENT "not"
-LPAREN
-IDENT "isTriple"
-IDENT "flavor"
-RPAREN
-THEN
-IDENT "next"
-MINUS
-INT 1
-ELSE
-IDENT "next"
-MINUS
-INT 3
-NEWLINE
-LET
-IDENT "value"
-EQUAL
-INDENT
-IF
-IDENT "isTriple"
-IDENT "flavor"
-AND
-IDENT "not"
-LPAREN
-IDENT "isContinued"
-IDENT "part"
-RPAREN
-AND
-IDENT "leading"
-THEN
-INDENT
-IDENT "singleDedent"
-IDENT "s"
-NEWLINE
-DEDENT
-ELSE
-INDENT
-IDENT "s"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-LET
-IDENT "token"
-EQUAL
-INDENT
-IF
-IDENT "not"
-LPAREN
-IDENT "isContinued"
-IDENT "part"
-RPAREN
-THEN
-INDENT
-UPPER "RTok"
-LPAREN
-UPPER "TString"
-IDENT "value"
-RPAREN
-IDENT "quote"
-IDENT "next"
-NEWLINE
-DEDENT
-ELSE
-INDENT
-UPPER "RTok"
-LPAREN
-UPPER "TInterpEnd"
-IDENT "value"
-RPAREN
-IDENT "closeStart"
-IDENT "next"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "emitOne"
-IDENT "ctx"
-IDENT "token"
-IDENT "next"
-IDENT "depth"
-IDENT "frame"
-NEWLINE
-DEDENT
-NEWLINE
-UPPER "LiteralHole"
-FAT_ARROW
-INDENT
-LET
-IDENT "start"
-EQUAL
-IDENT "next"
-MINUS
-INT 2
-NEWLINE
-LET
-IDENT "token"
-EQUAL
-INDENT
-IF
-IDENT "isContinued"
-IDENT "part"
-THEN
-INDENT
-UPPER "RTok"
-LPAREN
-UPPER "TInterpMid"
-IDENT "s"
-RPAREN
-IDENT "start"
-IDENT "next"
-NEWLINE
-DEDENT
-ELSE
-IF
-IDENT "isTriple"
-IDENT "flavor"
-THEN
-INDENT
-UPPER "RTripleInterpOpen"
-IDENT "s"
-IDENT "quote"
-IDENT "next"
-NEWLINE
-DEDENT
-ELSE
-INDENT
-UPPER "RTok"
-LPAREN
-UPPER "TInterpOpen"
-IDENT "s"
-RPAREN
-IDENT "quote"
-IDENT "next"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "emitOne"
-IDENT "ctx"
-IDENT "token"
-IDENT "next"
-IDENT "depth"
-LPAREN
 UPPER "HoleFrame"
-IDENT "flavor"
-IDENT "quote"
-INT 1
-IDENT "frame"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleDedent"
-COLON
-UPPER "String"
-ARROW
-UPPER "String"
-NEWLINE
-IDENT "singleDedent"
-IDENT "s"
-EQUAL
-MATCH
-IDENT "dedentSegments"
-LBRACKET
-IDENT "s"
-RBRACKET
-INDENT
-LBRACKET
-IDENT "v"
-RBRACKET
-FAT_ARROW
-IDENT "v"
-NEWLINE
-UNDERSCORE
-FAT_ARROW
-IDENT "s"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanChar"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
+UPPER "LiteralFlavor"
 UPPER "Int"
-ARROW
 UPPER "Int"
-ARROW
 UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
 NEWLINE
-IDENT "scanChar"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-IDENT "depth"
-IDENT "frame"
-EQUAL
-MATCH
-IDENT "readCharacter"
-IDENT "src"
-IDENT "pos"
-INDENT
-UPPER "Err"
-LPAREN
-UPPER "LexError"
-IDENT "kind"
-IDENT "start"
-IDENT "end"
-RPAREN
-FAT_ARROW
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "start"
-IDENT "end"
-IDENT "kind"
-NEWLINE
-UPPER "Ok"
-LPAREN
-IDENT "s"
-COMMA
-IDENT "next"
-RPAREN
-FAT_ARROW
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-LPAREN
-UPPER "TChar"
-IDENT "s"
-RPAREN
-IDENT "pos"
-IDENT "next"
-RPAREN
-IDENT "next"
-IDENT "depth"
-IDENT "frame"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "opensByteLiteral"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "opensByteLiteral"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-INDENT
-IDENT "pos"
-PLUS
-INT 2
-LT
-IDENT "len"
-AND
-IDENT "isApos"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-AND
-IDENT "not"
-LPAREN
-IDENT "afterIdentChar"
-IDENT "src"
-IDENT "pos"
-RPAREN
-AND
-LPAREN
-IDENT "isBackslash"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-RPAREN
-OR
-IDENT "singleCharBody"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "opensRawLiteral"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "opensRawLiteral"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-INDENT
-LET
-IDENT "quote"
-EQUAL
-IDENT "pos"
-PLUS
-INT 1
-PLUS
-IDENT "hashRun"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-IDENT "quote"
-LT
-IDENT "len"
-AND
-IDENT "isQuote"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "quote"
-RPAREN
-AND
-IDENT "not"
-LPAREN
-IDENT "afterIdentChar"
-IDENT "src"
-IDENT "pos"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanRawLiteral"
-COLON
+DATA
 UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanRawLiteral"
-IDENT "ctx"
-IDENT "src"
-IDENT "pos"
-IDENT "depth"
-IDENT "frame"
 EQUAL
-MATCH
-IDENT "readRawLiteral"
-IDENT "src"
-IDENT "pos"
-INDENT
-UPPER "Ok"
-LPAREN
-IDENT "value"
-COMMA
-IDENT "next"
-RPAREN
-FAT_ARROW
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-LPAREN
-UPPER "TString"
-IDENT "value"
-RPAREN
-IDENT "pos"
-IDENT "next"
-RPAREN
-IDENT "next"
-IDENT "depth"
-IDENT "frame"
-NEWLINE
-DEDENT
-NEWLINE
-UPPER "Err"
-LPAREN
-UPPER "LexError"
-IDENT "kind"
-IDENT "start"
-IDENT "end"
-RPAREN
-FAT_ARROW
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "start"
-IDENT "end"
-IDENT "kind"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "afterIdentChar"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "afterIdentChar"
-IDENT "src"
-IDENT "pos"
-EQUAL
-IDENT "pos"
-GT
-INT 0
-AND
-IDENT "isAlnum"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-MINUS
-INT 1
-RPAREN
-RPAREN
-NEWLINE
-IDENT "singleCharBody"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "singleCharBody"
-IDENT "src"
-IDENT "len"
-IDENT "p"
-EQUAL
-INDENT
-IDENT "p"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "not"
-LPAREN
-IDENT "isApos"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-RPAREN
-AND
-IDENT "closesAfterMarks"
-IDENT "src"
-IDENT "len"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "closesAfterMarks"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "closesAfterMarks"
-IDENT "src"
-IDENT "len"
-IDENT "p0"
-EQUAL
-IDENT "go"
-IDENT "p0"
-INDENT
-WHERE
-INDENT
-IDENT "go"
-IDENT "p"
-INDENT
-PIPE
-IDENT "p"
-GEQ
-IDENT "len"
-EQUAL
-UPPER "False"
-NEWLINE
-PIPE
-IDENT "isApos"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-EQUAL
-UPPER "True"
-NEWLINE
-PIPE
-IDENT "isCombiningMark"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-UPPER "False"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isCombiningMark"
-COLON
-UPPER "Char"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isCombiningMark"
-IDENT "c"
-EQUAL
-IDENT "charCode"
-IDENT "c"
-GEQ
-INT 768
-AND
-IDENT "charCode"
-IDENT "c"
-LEQ
-INT 879
-NEWLINE
-IDENT "scanByte"
-COLON
 UPPER "ScanCursor"
-ARROW
+LBRACE
+IDENT "cursorSource"
+COLON
 UPPER "Array"
 UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanByte"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-EQUAL
-MATCH
-IDENT "readByteLiteral"
-IDENT "src"
-IDENT "pos"
-INDENT
-UPPER "Ok"
-LPAREN
-IDENT "value"
 COMMA
-IDENT "next"
-RPAREN
-FAT_ARROW
-INDENT
-IF
-IDENT "byteLiteralIsName"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "next"
-THEN
-INDENT
-LET
-IDENT "old"
-EQUAL
-IDENT "copyCharRange"
-IDENT "src"
-IDENT "pos"
-IDENT "next"
-NEWLINE
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-IDENT "next"
-LPAREN
-UPPER "ByteLikeIdent"
-IDENT "old"
-LPAREN
-IDENT "byteRename"
-IDENT "src"
-IDENT "pos"
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-ELSE
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-LPAREN
-UPPER "TByte"
-IDENT "value"
-RPAREN
-IDENT "pos"
-IDENT "next"
-RPAREN
-IDENT "next"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-UPPER "Err"
-LPAREN
-UPPER "LexError"
-IDENT "kind"
-IDENT "start"
-IDENT "end"
-RPAREN
-FAT_ARROW
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "start"
-IDENT "end"
-IDENT "kind"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "byteLiteralIsName"
+IDENT "cursorPos"
 COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
+UPPER "Ref"
 UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "byteLiteralIsName"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "next"
-EQUAL
-INDENT
-IDENT "next"
-LT
-IDENT "len"
-AND
-IDENT "isAlnum"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "next"
-RPAREN
-OR
-IDENT "atLineStart"
-IDENT "src"
-IDENT "pos"
-OR
-IDENT "afterBinderKeyword"
-IDENT "src"
-IDENT "pos"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "atLineStart"
+COMMA
+IDENT "cursorFrame"
 COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "atLineStart"
-IDENT "src"
-IDENT "pos"
-EQUAL
-IDENT "pos"
-EQ_EQ
-INT 0
-OR
-IDENT "isNL"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-MINUS
-INT 1
-RPAREN
-RPAREN
-NEWLINE
-IDENT "afterBinderKeyword"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "afterBinderKeyword"
-IDENT "src"
-IDENT "pos"
-EQUAL
-INDENT
-LET
-IDENT "e"
-EQUAL
-IDENT "skipBlanksBack"
-IDENT "src"
-LPAREN
-IDENT "pos"
-MINUS
-INT 1
-RPAREN
-NEWLINE
-IDENT "e"
-GEQ
-INT 2
-AND
-LPAREN
-IDENT "wordEndsAt"
-IDENT "src"
-IDENT "e"
-STRING "let"
-OR
-IDENT "wordEndsAt"
-IDENT "src"
-IDENT "e"
-STRING "rec"
-OR
-IDENT "wordEndsAt"
-IDENT "src"
-IDENT "e"
-STRING "mut"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "skipBlanksBack"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-NEWLINE
-IDENT "skipBlanksBack"
-IDENT "src"
-IDENT "p"
-INDENT
-PIPE
-IDENT "p"
-GEQ
-INT 0
-AND
-IDENT "isSp"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-EQUAL
-IDENT "skipBlanksBack"
-IDENT "src"
-LPAREN
-IDENT "p"
-MINUS
-INT 1
-RPAREN
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "p"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "wordEndsAt"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "String"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "wordEndsAt"
-IDENT "src"
-IDENT "e"
-IDENT "word"
-EQUAL
-INDENT
-IDENT "copyCharRange"
-IDENT "src"
-LPAREN
-IDENT "e"
-MINUS
-INT 2
-RPAREN
-LPAREN
-IDENT "e"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-IDENT "word"
-AND
-LPAREN
-IDENT "e"
-LT
-INT 3
-OR
-IDENT "not"
-LPAREN
-IDENT "isAlnum"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "e"
-MINUS
-INT 3
-RPAREN
-RPAREN
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "byteRename"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "String"
-NEWLINE
-IDENT "byteRename"
-IDENT "src"
-IDENT "pos"
-EQUAL
-INDENT
-LET
-IDENT "c"
-EQUAL
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-NEWLINE
-IF
-IDENT "isLower"
-IDENT "c"
-OR
-IDENT "isUpper"
-IDENT "c"
-OR
-IDENT "isDigit"
-IDENT "c"
-THEN
-STRING "b_"
-PLUSPLUS
-IDENT "charToStr"
-IDENT "c"
-ELSE
-STRING "b_byte"
-NEWLINE
-DEDENT
+UPPER "Ref"
+UPPER "LexFrame"
+COMMA
+RBRACE
 NEWLINE
 EXPORT
 NEWLINE
@@ -5331,24 +553,14 @@ NEWLINE
 IDENT "scanRawUndedentedChars"
 IDENT "src"
 EQUAL
-INDENT
-LET
-IDENT "len"
-EQUAL
-IDENT "arrayLength"
-IDENT "src"
-NEWLINE
-LET
-IDENT "cursor"
-EQUAL
+IDENT "scan"
 UPPER "ScanCursor"
 LBRACE
-IDENT "cursorPos"
+IDENT "cursorSource"
 EQUAL
-UPPER "Ref"
-INT 0
+IDENT "src"
 COMMA
-IDENT "cursorDepth"
+IDENT "cursorPos"
 EQUAL
 UPPER "Ref"
 INT 0
@@ -5358,28 +570,75 @@ EQUAL
 UPPER "Ref"
 UPPER "CodeFrame"
 COMMA
-IDENT "cursorLength"
-EQUAL
-IDENT "len"
-COMMA
 RBRACE
 NEWLINE
 IDENT "scan"
-IDENT "src"
-IDENT "len"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "List"
+UPPER "RawTok"
+NEWLINE
+IDENT "scan"
+IDENT "cursor"
+EQUAL
+MATCH
+IDENT "scanOne"
+IDENT "cursor"
+BANG
+IDENT "cursor"
+DOT
+IDENT "cursorPos"
+INDENT
+IDENT "end"
+AS_AT
+LPAREN
+UPPER "REnd"
+UNDERSCORE
+RPAREN
+FAT_ARROW
+LBRACKET
+IDENT "end"
+RBRACKET
+NEWLINE
+IDENT "token"
+FAT_ARROW
+IDENT "token"
+CONS
+IDENT "scan"
 IDENT "cursor"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "emit"
+IDENT "moveTo"
 COLON
 UPPER "ScanCursor"
 ARROW
 UPPER "Int"
 ARROW
-UPPER "Int"
+UPPER "RawTok"
 ARROW
-UPPER "LexFrame"
+UPPER "RawTok"
+NEWLINE
+IDENT "moveTo"
+IDENT "cursor"
+IDENT "next"
+IDENT "token"
+EQUAL
+INDENT
+IDENT "cursor"
+DOT
+IDENT "cursorPos"
+COLONEQ
+IDENT "next"
+NEWLINE
+IDENT "token"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "emit"
+COLON
+UPPER "ScanCursor"
 ARROW
 UPPER "Token"
 ARROW
@@ -5390,2129 +649,806 @@ ARROW
 UPPER "RawTok"
 NEWLINE
 IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-IDENT "tok"
-IDENT "length"
-IDENT "ddelta"
+IDENT "cursor"
+IDENT "token"
+IDENT "start"
+IDENT "end"
 EQUAL
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
+IDENT "moveTo"
+IDENT "cursor"
+IDENT "end"
 LPAREN
 UPPER "RTok"
-IDENT "tok"
-IDENT "pos"
-LPAREN
-IDENT "pos"
-PLUS
-IDENT "length"
+IDENT "token"
+IDENT "start"
+IDENT "end"
 RPAREN
-RPAREN
-LPAREN
-IDENT "pos"
-PLUS
-IDENT "length"
-RPAREN
-LPAREN
-IDENT "depth"
-PLUS
-IDENT "ddelta"
-RPAREN
-IDENT "id"
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanOp"
+IDENT "fail"
 COLON
 UPPER "ScanCursor"
 ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
+UPPER "LexError"
 ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "Char"
-ARROW
-NEWLINE
 UPPER "RawTok"
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "."
-EQUAL
-IDENT "scanDotOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "|"
-EQUAL
-IDENT "scanBarOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "="
-EQUAL
-IDENT "scanEqOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "<"
-EQUAL
-IDENT "scanLtOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR ">"
-EQUAL
-IDENT "scanGtOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR ":"
-EQUAL
-IDENT "scanColonOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "["
+IDENT "fail"
+IDENT "cursor"
+LPAREN
+UPPER "LexError"
+IDENT "kind"
+IDENT "start"
+IDENT "end"
+RPAREN
 EQUAL
 INDENT
-IDENT "scanTwoOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "["
-CHAR "|"
-UPPER "TLArray"
-INT 1
+IDENT "moveTo"
+IDENT "cursor"
+LPAREN
+IDENT "arrayLength"
+IDENT "cursor"
+DOT
+IDENT "cursorSource"
+RPAREN
+LPAREN
+UPPER "RTok"
+LPAREN
+UPPER "TLexError"
+IDENT "kind"
+RPAREN
+IDENT "start"
+IDENT "end"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "-"
-EQUAL
-INDENT
-IDENT "scanTwoOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "-"
-CHAR ">"
-UPPER "TArrow"
-INT 0
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "+"
-EQUAL
-INDENT
-IDENT "scanTwoOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "+"
-CHAR "+"
-UPPER "TPlusPlus"
-INT 0
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "!"
-EQUAL
-INDENT
-IDENT "scanTwoOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "!"
-CHAR "="
-UPPER "TBangEq"
-INT 0
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "/"
-EQUAL
-INDENT
-IDENT "scanTwoOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "/"
-CHAR "="
-UPPER "TNeq"
-INT 0
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "&"
-EQUAL
-INDENT
-IDENT "scanTwoOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "&"
-CHAR "&"
-UPPER "TAnd"
-INT 0
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-IDENT "c"
-EQUAL
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-IDENT "c"
-NEWLINE
-IDENT "scanTwoOp"
+IDENT "emitRead"
 COLON
 UPPER "ScanCursor"
 ARROW
 INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
 UPPER "Int"
 ARROW
 NEWLINE
-UPPER "Int"
+LPAREN
+IDENT "a"
 ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Char"
-ARROW
-NEWLINE
 UPPER "Token"
+RPAREN
 ARROW
 NEWLINE
+UPPER "Result"
+UPPER "LexError"
+LPAREN
+IDENT "a"
+COMMA
 UPPER "Int"
+RPAREN
 ARROW
 NEWLINE
 UPPER "RawTok"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "scanTwoOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-IDENT "c"
-IDENT "b"
-IDENT "tok"
-IDENT "ddelta"
+IDENT "emitRead"
+IDENT "cursor"
+IDENT "start"
+IDENT "token"
+LPAREN
+UPPER "Ok"
+LPAREN
+IDENT "value"
+COMMA
+IDENT "end"
+RPAREN
+RPAREN
 EQUAL
-INDENT
-IF
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "c"
-IDENT "b"
-THEN
 INDENT
 IDENT "emit"
-IDENT "ctx"
+IDENT "cursor"
+LPAREN
+IDENT "token"
+IDENT "value"
+RPAREN
+IDENT "start"
+IDENT "end"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "emitRead"
+IDENT "cursor"
+UNDERSCORE
+UNDERSCORE
+LPAREN
+UPPER "Err"
+IDENT "problem"
+RPAREN
+EQUAL
+IDENT "fail"
+IDENT "cursor"
+IDENT "problem"
+NEWLINE
+IDENT "scanOne"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "scanOne"
+IDENT "cursor"
 IDENT "pos"
-IDENT "depth"
-IDENT "id"
-IDENT "tok"
-INT 2
-IDENT "ddelta"
+EQUAL
+INDENT
+LET
+IDENT "src"
+EQUAL
+IDENT "cursor"
+DOT
+IDENT "cursorSource"
+NEWLINE
+IF
+IDENT "pos"
+GEQ
+IDENT "arrayLength"
+IDENT "src"
+THEN
+INDENT
+UPPER "REnd"
+LPAREN
+IDENT "arrayLength"
+IDENT "src"
+RPAREN
 NEWLINE
 DEDENT
 ELSE
 INDENT
-IDENT "singleOp"
-IDENT "ctx"
+IDENT "scanAt"
+IDENT "cursor"
 IDENT "src"
-IDENT "len"
 IDENT "pos"
-IDENT "depth"
-IDENT "id"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "pos"
+IDENT "src"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "scanAt"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "scanAt"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
 IDENT "c"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanDotOp"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanDotOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
 INDENT
 PIPE
-IDENT "is3"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "."
-CHAR "."
-CHAR "."
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TEllipsis"
-INT 3
-INT 0
-NEWLINE
-PIPE
-IDENT "is3"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "."
-CHAR "."
-CHAR "="
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TDotDotEq"
-INT 3
-INT 0
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "."
-CHAR "{"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TDotLBrace"
-INT 2
-INT 1
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "."
-CHAR "*"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TDotStar"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "."
-CHAR "."
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TDotDot"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "."
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanBarOp"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanBarOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-INDENT
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "|"
-CHAR "]"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TRArray"
-INT 2
-LPAREN
-INT 0
-MINUS
-INT 1
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "|"
-CHAR "|"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TOr"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "|"
-CHAR ">"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TPipeRight"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "|"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanEqOp"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanEqOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-INDENT
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "="
-CHAR ">"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TFatArrow"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "="
-CHAR "="
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TEqEq"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "="
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanLtOp"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanLtOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-INDENT
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "<"
-CHAR "-"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TLArrow"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "<"
-CHAR "="
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TLeq"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR "<"
-CHAR "<"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TLCompose"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "<"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanGtOp"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "scanGtOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-INDENT
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR ">"
-CHAR "="
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TGeq"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR ">"
-CHAR ">"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TRCompose"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR ">"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanColonOp"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "scanColonOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-INDENT
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR ":"
-CHAR ":"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TCons"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-CHAR ":"
-CHAR "="
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TColonEq"
-INT 2
-INT 0
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR ":"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "+"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TPlus"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "-"
-EQUAL
-INDENT
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-LPAREN
-IDENT "minusTok"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-RPAREN
-INT 1
-INT 0
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "*"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TStar"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "/"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TSlash"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "<"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TLt"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR ">"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TGt"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "="
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TEqual"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR ":"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TColon"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR ","
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TComma"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "."
-INDENT
-PIPE
-IDENT "isMalformedLeadingDot"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-IDENT "malformedLeadingDotTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TDot"
-INT 1
-INT 0
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "|"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TPipe"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "("
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TLParen"
-INT 1
-INT 1
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR ")"
-EQUAL
-INDENT
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TRParen"
-INT 1
-LPAREN
-INT 0
-MINUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "["
-EQUAL
-INDENT
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-LPAREN
-IDENT "bracketTok"
-IDENT "src"
-IDENT "pos"
-RPAREN
-INT 1
-INT 1
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "]"
-EQUAL
-INDENT
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TRBracket"
-INT 1
-LPAREN
-INT 0
-MINUS
-INT 1
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "{"
-EQUAL
-IDENT "openBrace"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "}"
-EQUAL
-IDENT "closeBrace"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "!"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TBang"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "%"
-EQUAL
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-UPPER "TMod"
-INT 1
-INT 0
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-CHAR "@"
-EQUAL
-INDENT
-IDENT "emit"
-IDENT "ctx"
-IDENT "pos"
-IDENT "depth"
-IDENT "id"
-LPAREN
-IDENT "atToken"
-IDENT "src"
-IDENT "pos"
-RPAREN
-INT 1
-INT 0
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "_depth"
-IDENT "_id"
-CHAR "\\"
-EQUAL
-INDENT
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-UPPER "HsLambda"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "_depth"
-IDENT "_id"
-CHAR "$"
-EQUAL
-INDENT
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-LPAREN
-IDENT "dollarProblem"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "_depth"
-IDENT "_id"
-CHAR "^"
-EQUAL
-INDENT
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-LPAREN
-UPPER "HsOperator"
-STRING "^"
-STRING "pow x y"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-IDENT "_depth"
-IDENT "_id"
-CHAR "?"
-INDENT
-PIPE
-IDENT "pos"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "?"
-EQUAL
-INDENT
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
-LPAREN
-IDENT "pos"
-PLUS
-INT 2
-RPAREN
-LPAREN
-UPPER "HsOperator"
-STRING "??"
-STRING "optionOr default x"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "singleOp"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "_depth"
-IDENT "_id"
+IDENT "isSpace"
 IDENT "c"
 EQUAL
-INDENT
-IDENT "lexErrorTok"
-IDENT "ctx"
-IDENT "pos"
+IDENT "scanOne"
+IDENT "cursor"
 LPAREN
 IDENT "pos"
 PLUS
 INT 1
 RPAREN
-LPAREN
-UPPER "UnexpectedCharacter"
-LPAREN
-IDENT "charToStr"
-IDENT "c"
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "dollarProblem"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "ParseDiagnosticKind"
-NEWLINE
-IDENT "dollarProblem"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-EQUAL
-INDENT
-IF
-IDENT "pos"
-GT
-INT 0
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-MINUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "<"
-AND
-IDENT "pos"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR ">"
-THEN
-INDENT
-UPPER "HsOperator"
-STRING "<$>"
-STRING "map f xs"
-NEWLINE
-DEDENT
-ELSE
-INDENT
-UPPER "HsDollar"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "bracketTok"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Token"
-NEWLINE
-IDENT "bracketTok"
-IDENT "src"
-IDENT "pos"
-INDENT
-PIPE
-IDENT "pos"
-GT
-INT 0
-AND
-IDENT "isExprEnd"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-MINUS
-INT 1
-RPAREN
-RPAREN
-EQUAL
-UPPER "TLBracketTight"
 NEWLINE
 PIPE
-IDENT "otherwise"
-EQUAL
-UPPER "TLBracket"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "isExprEnd"
-COLON
-UPPER "Char"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isExprEnd"
-IDENT "c"
-EQUAL
-IDENT "isAlnum"
+IDENT "isNL"
 IDENT "c"
 OR
+IDENT "isCR"
 IDENT "c"
-EQ_EQ
-CHAR ")"
-OR
-IDENT "c"
-EQ_EQ
-CHAR "]"
-OR
-IDENT "c"
-EQ_EQ
-CHAR "\""
-NEWLINE
-IDENT "isMalformedLeadingDot"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isMalformedLeadingDot"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
 EQUAL
-INDENT
-IDENT "pos"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "isDigit"
-LPAREN
-IDENT "at"
+IDENT "scanNewline"
+IDENT "cursor"
 IDENT "src"
-LPAREN
 IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-AND
-LPAREN
-IDENT "pos"
-EQ_EQ
-INT 0
-OR
-IDENT "not"
-LPAREN
-IDENT "isExprEnd"
-LPAREN
-IDENT "at"
+NEWLINE
+PIPE
+IDENT "isLower"
+IDENT "c"
+EQUAL
+IDENT "scanWord"
+IDENT "cursor"
 IDENT "src"
-LPAREN
 IDENT "pos"
-MINUS
-INT 1
-RPAREN
-RPAREN
-RPAREN
-RPAREN
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "malformedLeadingDotTok"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "malformedLeadingDotTok"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
+PIPE
+IDENT "isUpper"
+IDENT "c"
 EQUAL
 INDENT
 LET
-IDENT "d"
+IDENT "end"
 EQUAL
-IDENT "digitsEnd"
+IDENT "identEnd"
 IDENT "src"
-IDENT "len"
 LPAREN
 IDENT "pos"
 PLUS
 INT 1
 RPAREN
 NEWLINE
-LET
-IDENT "e"
-EQUAL
-IDENT "expEnd"
-IDENT "src"
-IDENT "len"
-IDENT "d"
-NEWLINE
-LET
-IDENT "bad"
-EQUAL
+IDENT "emit"
+IDENT "cursor"
+LPAREN
+UPPER "TUpper"
+LPAREN
 IDENT "copyCharRange"
 IDENT "src"
 IDENT "pos"
-IDENT "e"
-NEWLINE
-IDENT "lexErrorTok"
-IDENT "ctx"
+IDENT "end"
+RPAREN
+RPAREN
 IDENT "pos"
-IDENT "e"
-LPAREN
-UPPER "MalformedFloat"
-IDENT "bad"
-LPAREN
-STRING "0"
-PLUSPLUS
-IDENT "bad"
-RPAREN
-UPPER "True"
-RPAREN
+IDENT "end"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "atToken"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Token"
-NEWLINE
-IDENT "atToken"
-IDENT "src"
-IDENT "pos"
-INDENT
 PIPE
-IDENT "pos"
-LEQ
-INT 0
-EQUAL
-UPPER "TAt"
-NEWLINE
-PIPE
-IDENT "isAlnum"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-MINUS
-INT 1
-RPAREN
-RPAREN
-EQUAL
-UPPER "TAsAt"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-UPPER "TAt"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "minusTok"
-COLON
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Token"
-NEWLINE
-IDENT "minusTok"
-IDENT "src"
-IDENT "len"
-IDENT "pos"
-INDENT
-PIPE
-IDENT "pos"
-GT
-INT 0
-AND
-IDENT "pos"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "isSpace"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "pos"
-MINUS
-INT 1
-RPAREN
-RPAREN
-AND
 IDENT "isDigit"
+IDENT "c"
+EQUAL
+IDENT "emitRead"
+IDENT "cursor"
+IDENT "pos"
+IDENT "identity"
 LPAREN
-IDENT "at"
+IDENT "readNumber"
+IDENT "src"
+IDENT "pos"
+RPAREN
+NEWLINE
+PIPE
+IDENT "isQuote"
+IDENT "c"
+EQUAL
+IDENT "scanLiteral"
+IDENT "cursor"
+BANG
+IDENT "cursor"
+DOT
+IDENT "cursorFrame"
+LPAREN
+IDENT "openingLiteral"
+IDENT "src"
+IDENT "pos"
+RPAREN
+NEWLINE
+PIPE
+IDENT "isApos"
+IDENT "c"
+EQUAL
+IDENT "emitRead"
+IDENT "cursor"
+IDENT "pos"
+UPPER "TChar"
+LPAREN
+IDENT "readCharacter"
+IDENT "src"
+IDENT "pos"
+RPAREN
+NEWLINE
+PIPE
+IDENT "isBacktick"
+IDENT "c"
+EQUAL
+IDENT "scanBacktick"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+NEWLINE
+PIPE
+IDENT "c"
+EQ_EQ
+CHAR "_"
+EQUAL
+INDENT
+LET
+IDENT "end"
+EQUAL
+IDENT "identEnd"
 IDENT "src"
 LPAREN
 IDENT "pos"
 PLUS
 INT 1
 RPAREN
+NEWLINE
+IDENT "emit"
+IDENT "cursor"
+LPAREN
+IDENT "identToken"
+IDENT "src"
+IDENT "pos"
+IDENT "end"
 RPAREN
+IDENT "pos"
+IDENT "end"
+NEWLINE
+DEDENT
+NEWLINE
+PIPE
+IDENT "c"
+EQ_EQ
+CHAR "-"
+AND
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+EQ_EQ
+CHAR "-"
 EQUAL
-UPPER "TMinusTight"
+IDENT "scanLineComment"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+NEWLINE
+PIPE
+IDENT "c"
+EQ_EQ
+CHAR "#"
+AND
+IDENT "pos"
+EQ_EQ
+INT 0
+AND
+IDENT "charAt"
+IDENT "src"
+INT 1
+EQ_EQ
+CHAR "!"
+EQUAL
+IDENT "scanLineComment"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+NEWLINE
+PIPE
+IDENT "c"
+EQ_EQ
+CHAR "{"
+AND
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+EQ_EQ
+CHAR "-"
+EQUAL
+IDENT "scanBlockComment"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
 NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
-UPPER "TMinus"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "openBrace"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "openBrace"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-UPPER "CodeFrame"
-EQUAL
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-UPPER "TLBrace"
-IDENT "pos"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-LPAREN
-IDENT "depth"
-PLUS
-INT 1
-RPAREN
-UPPER "CodeFrame"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "openBrace"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-LPAREN
-UPPER "HoleFrame"
-IDENT "flavor"
-IDENT "opener"
-IDENT "braces"
-IDENT "outer"
-RPAREN
-EQUAL
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-UPPER "TLBrace"
-IDENT "pos"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-IDENT "depth"
-LPAREN
-UPPER "HoleFrame"
-IDENT "flavor"
-IDENT "opener"
-LPAREN
-IDENT "braces"
-PLUS
-INT 1
-RPAREN
-IDENT "outer"
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "closeBrace"
-COLON
-UPPER "ScanCursor"
-ARROW
-UPPER "Array"
-UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "LexFrame"
-ARROW
-UPPER "RawTok"
-NEWLINE
-IDENT "closeBrace"
-IDENT "ctx"
-IDENT "_src"
-IDENT "_len"
-IDENT "pos"
-IDENT "depth"
-UPPER "CodeFrame"
-EQUAL
-INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-UPPER "TRBrace"
-IDENT "pos"
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-LPAREN
-IDENT "depth"
-MINUS
-INT 1
-RPAREN
-UPPER "CodeFrame"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "closeBrace"
-IDENT "ctx"
+IDENT "scanOp"
+IDENT "cursor"
 IDENT "src"
-IDENT "_len"
 IDENT "pos"
-IDENT "depth"
-LPAREN
-UPPER "HoleFrame"
-IDENT "flavor"
-IDENT "opener"
-IDENT "braces"
-IDENT "outer"
-RPAREN
+IDENT "c"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "scanWord"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "scanWord"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
 INDENT
 PIPE
-IDENT "braces"
-GT
-INT 1
+IDENT "opensByteLiteral"
+IDENT "src"
+IDENT "pos"
+EQUAL
+IDENT "scanByte"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+NEWLINE
+PIPE
+IDENT "opensRawLiteral"
+IDENT "src"
+IDENT "pos"
 EQUAL
 INDENT
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RTok"
-UPPER "TRBrace"
+IDENT "emitRead"
+IDENT "cursor"
 IDENT "pos"
+UPPER "TString"
 LPAREN
+IDENT "readRawLiteral"
+IDENT "src"
 IDENT "pos"
-PLUS
-INT 1
-RPAREN
-RPAREN
-LPAREN
-IDENT "pos"
-PLUS
-INT 1
-RPAREN
-IDENT "depth"
-LPAREN
-UPPER "HoleFrame"
-IDENT "flavor"
-IDENT "opener"
-LPAREN
-IDENT "braces"
-MINUS
-INT 1
-RPAREN
-IDENT "outer"
 RPAREN
 NEWLINE
 DEDENT
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+INDENT
+LET
+IDENT "end"
+EQUAL
+IDENT "identEnd"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+IDENT "emit"
+IDENT "cursor"
+LPAREN
+IDENT "identToken"
+IDENT "src"
+IDENT "pos"
+IDENT "end"
+RPAREN
+IDENT "pos"
+IDENT "end"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "scanBacktick"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "scanBacktick"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+EQUAL
+INDENT
+LET
+IDENT "close"
+EQUAL
+IDENT "findFrom"
+IDENT "isBacktick"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+IDENT "emit"
+IDENT "cursor"
+LPAREN
+UPPER "TBacktickIdent"
+LPAREN
+IDENT "copyCharRange"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+IDENT "close"
+RPAREN
+RPAREN
+IDENT "pos"
+LPAREN
+IDENT "min"
+LPAREN
+IDENT "close"
+PLUS
+INT 1
+RPAREN
+LPAREN
+IDENT "arrayLength"
+IDENT "src"
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "findFrom"
+COLON
+LPAREN
+UPPER "Char"
+ARROW
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "findFrom"
+IDENT "wanted"
+IDENT "src"
+IDENT "p0"
+EQUAL
+IDENT "go"
+IDENT "p0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "p"
+INDENT
+PIPE
+IDENT "p"
+GEQ
+IDENT "arrayLength"
+IDENT "src"
+OR
+IDENT "wanted"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "p"
+IDENT "src"
+RPAREN
+EQUAL
+IDENT "p"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "go"
+LPAREN
+IDENT "p"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "scanLineComment"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "scanLineComment"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+EQUAL
+INDENT
+LET
+IDENT "end"
+EQUAL
+IDENT "findFrom"
+LPAREN
+IDENT "c"
+FAT_ARROW
+IDENT "isNL"
+IDENT "c"
+OR
+IDENT "isCR"
+IDENT "c"
+RPAREN
+IDENT "src"
+IDENT "pos"
+NEWLINE
+IDENT "moveTo"
+IDENT "cursor"
+IDENT "end"
+LPAREN
+UPPER "RComment"
+IDENT "pos"
+IDENT "end"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "scanBlockComment"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "scanBlockComment"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+EQUAL
+MATCH
+IDENT "blockCommentEnd"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 2
+RPAREN
+INDENT
+UPPER "Some"
+IDENT "end"
+FAT_ARROW
+IDENT "moveTo"
+IDENT "cursor"
+IDENT "end"
+LPAREN
+UPPER "RComment"
+IDENT "pos"
+IDENT "end"
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "fail"
+IDENT "cursor"
+LPAREN
+UPPER "LexError"
+UPPER "UnterminatedComment"
+IDENT "pos"
+LPAREN
+IDENT "arrayLength"
+IDENT "src"
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "blockCommentEnd"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Option"
+UPPER "Int"
+NEWLINE
+IDENT "blockCommentEnd"
+IDENT "src"
+IDENT "p0"
+EQUAL
+IDENT "go"
+IDENT "p0"
+INT 1
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "p"
+IDENT "depth"
+INDENT
+PIPE
+IDENT "depth"
+EQ_EQ
+INT 0
+EQUAL
+UPPER "Some"
+IDENT "p"
+NEWLINE
+PIPE
+IDENT "p"
+GEQ
+IDENT "arrayLength"
+IDENT "src"
+EQUAL
+UPPER "None"
 NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
 MATCH
-IDENT "flavor"
-INDENT
-UPPER "PlainLiteral"
-FAT_ARROW
-INDENT
-IDENT "scanLiteral"
-IDENT "ctx"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "p"
+IDENT "src"
+COMMA
+IDENT "charAt"
 IDENT "src"
 LPAREN
-IDENT "pos"
+IDENT "p"
 PLUS
 INT 1
 RPAREN
-IDENT "opener"
-IDENT "depth"
-IDENT "outer"
-UPPER "PlainLiteral"
-UPPER "ContinuedLiteral"
-NEWLINE
-DEDENT
-NEWLINE
-UPPER "TripleLiteral"
-FAT_ARROW
+RPAREN
 INDENT
-IDENT "scanLiteral"
-IDENT "ctx"
-IDENT "src"
 LPAREN
-IDENT "pos"
+CHAR "{"
+COMMA
+CHAR "-"
+RPAREN
+FAT_ARROW
+IDENT "go"
+LPAREN
+IDENT "p"
+PLUS
+INT 2
+RPAREN
+LPAREN
+IDENT "depth"
 PLUS
 INT 1
 RPAREN
-IDENT "opener"
+NEWLINE
+LPAREN
+CHAR "-"
+COMMA
+CHAR "}"
+RPAREN
+FAT_ARROW
+IDENT "go"
+LPAREN
+IDENT "p"
+PLUS
+INT 2
+RPAREN
+LPAREN
 IDENT "depth"
-IDENT "outer"
-UPPER "TripleLiteral"
-UPPER "ContinuedLiteral"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+UNDERSCORE
+FAT_ARROW
+IDENT "go"
+LPAREN
+IDENT "p"
+PLUS
+INT 1
+RPAREN
+IDENT "depth"
 NEWLINE
 DEDENT
 NEWLINE
@@ -7520,73 +1456,89 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "handleNewline"
+DEDENT
+NEWLINE
+IDENT "scanNewline"
 COLON
 UPPER "ScanCursor"
 ARROW
-INDENT
 UPPER "Array"
 UPPER "Char"
 ARROW
-NEWLINE
 UPPER "Int"
 ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
 UPPER "RawTok"
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "handleNewline"
-IDENT "ctx"
+IDENT "scanNewline"
+IDENT "cursor"
 IDENT "src"
-IDENT "len"
 IDENT "pos"
-IDENT "depth"
-IDENT "id"
 EQUAL
 INDENT
 LET
 LPAREN
 IDENT "indent"
 COMMA
-IDENT "np"
+IDENT "next"
 RPAREN
 EQUAL
-IDENT "consumeNl"
+IDENT "nextLine"
 IDENT "src"
-IDENT "len"
 IDENT "pos"
-INT 0
 NEWLINE
-IDENT "afterNl"
-IDENT "ctx"
+IF
+IDENT "startsComment"
 IDENT "src"
-IDENT "len"
-IDENT "np"
-IDENT "depth"
-IDENT "id"
+IDENT "next"
+THEN
+INDENT
+IDENT "scanOne"
+IDENT "cursor"
+IDENT "next"
+NEWLINE
+DEDENT
+ELSE
+MATCH
+IDENT "leadingOp"
+IDENT "src"
+IDENT "next"
+INDENT
+UPPER "Some"
+LPAREN
+IDENT "token"
+COMMA
+IDENT "width"
+RPAREN
+FAT_ARROW
+IDENT "emit"
+IDENT "cursor"
+IDENT "token"
+IDENT "next"
+LPAREN
+IDENT "next"
+PLUS
+IDENT "width"
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "moveTo"
+IDENT "cursor"
+IDENT "next"
+LPAREN
+UPPER "RNewline"
 IDENT "indent"
 IDENT "pos"
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "consumeNl"
+DEDENT
+NEWLINE
+IDENT "nextLine"
 COLON
 UPPER "Array"
 UPPER "Char"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
@@ -7596,15 +1548,13 @@ COMMA
 UPPER "Int"
 RPAREN
 NEWLINE
-IDENT "consumeNl"
+IDENT "nextLine"
 IDENT "src"
-IDENT "len"
 IDENT "p0"
-IDENT "indent0"
 EQUAL
 IDENT "go"
 IDENT "p0"
-IDENT "indent0"
+INT 0
 INDENT
 WHERE
 INDENT
@@ -7615,7 +1565,8 @@ INDENT
 PIPE
 IDENT "p"
 GEQ
-IDENT "len"
+IDENT "arrayLength"
+IDENT "src"
 EQUAL
 LPAREN
 INT 0
@@ -7624,61 +1575,30 @@ IDENT "p"
 RPAREN
 NEWLINE
 PIPE
-IDENT "isCR"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-AND
-IDENT "p"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-IDENT "isNL"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-RPAREN
+IDENT "otherwise"
 EQUAL
-IDENT "go"
-LPAREN
+IDENT "goAt"
 IDENT "p"
-PLUS
-INT 2
+IDENT "indent"
+LPAREN
+IDENT "arrayGetUnsafe"
+IDENT "p"
+IDENT "src"
 RPAREN
-INT 0
 NEWLINE
+DEDENT
+NEWLINE
+IDENT "goAt"
+IDENT "p"
+IDENT "indent"
+IDENT "c"
+INDENT
 PIPE
 IDENT "isNL"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
-EQUAL
-IDENT "go"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-INT 0
-NEWLINE
-PIPE
+IDENT "c"
+OR
 IDENT "isCR"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
+IDENT "c"
 EQUAL
 IDENT "go"
 LPAREN
@@ -7690,11 +1610,7 @@ INT 0
 NEWLINE
 PIPE
 IDENT "isSp"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
+IDENT "c"
 EQUAL
 IDENT "go"
 LPAREN
@@ -7710,11 +1626,7 @@ RPAREN
 NEWLINE
 PIPE
 IDENT "isTab"
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-RPAREN
+IDENT "c"
 EQUAL
 IDENT "go"
 LPAREN
@@ -7749,134 +1661,21 @@ DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "afterNl"
-COLON
-UPPER "ScanCursor"
-ARROW
-INDENT
-UPPER "Array"
-UPPER "Char"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "LexFrame"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "RawTok"
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "afterNl"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-IDENT "depth"
-IDENT "id"
-IDENT "indent"
-IDENT "nlPos"
-INDENT
-PIPE
-IDENT "nextIsComment"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-EQUAL
-IDENT "scanOne"
-IDENT "ctx"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
-MATCH
-IDENT "leadingOp"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-INDENT
-UPPER "Some"
-LPAREN
-IDENT "tok"
-COMMA
-IDENT "n"
-RPAREN
-FAT_ARROW
-IDENT "emit"
-IDENT "ctx"
-IDENT "np"
-IDENT "depth"
-IDENT "id"
-IDENT "tok"
-IDENT "n"
-INT 0
-NEWLINE
-UPPER "None"
-FAT_ARROW
-IDENT "emitOne"
-IDENT "ctx"
-LPAREN
-UPPER "RNewline"
-IDENT "indent"
-IDENT "nlPos"
-RPAREN
-IDENT "np"
-IDENT "depth"
-IDENT "id"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "nextIsComment"
+IDENT "startsComment"
 COLON
 UPPER "Array"
 UPPER "Char"
-ARROW
-UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "nextIsComment"
+IDENT "startsComment"
 IDENT "src"
-IDENT "len"
 IDENT "p"
 EQUAL
 INDENT
-IDENT "p"
-PLUS
-INT 1
-LT
-IDENT "len"
-AND
-LPAREN
-IDENT "at"
-IDENT "src"
-IDENT "p"
-EQ_EQ
-CHAR "-"
-AND
-IDENT "at"
+IDENT "charAt"
 IDENT "src"
 LPAREN
 IDENT "p"
@@ -7885,22 +1684,19 @@ INT 1
 RPAREN
 EQ_EQ
 CHAR "-"
+AND
+LPAREN
+IDENT "charAt"
+IDENT "src"
+IDENT "p"
+EQ_EQ
+CHAR "-"
 OR
-IDENT "at"
+IDENT "charAt"
 IDENT "src"
 IDENT "p"
 EQ_EQ
 CHAR "{"
-AND
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "p"
-PLUS
-INT 1
-RPAREN
-EQ_EQ
-CHAR "-"
 RPAREN
 NEWLINE
 DEDENT
@@ -7909,8 +1705,6 @@ IDENT "leadingOp"
 COLON
 UPPER "Array"
 UPPER "Char"
-ARROW
-UPPER "Int"
 ARROW
 UPPER "Int"
 ARROW
@@ -7923,242 +1717,58 @@ RPAREN
 NEWLINE
 IDENT "leadingOp"
 IDENT "src"
-IDENT "len"
-IDENT "np"
+IDENT "p"
+EQUAL
 INDENT
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "|"
-CHAR ">"
+LET
+IDENT "c"
 EQUAL
-UPPER "Some"
+IDENT "charAt"
+IDENT "src"
+IDENT "p"
+NEWLINE
+LET
+IDENT "next"
+EQUAL
+IDENT "charAt"
+IDENT "src"
 LPAREN
-UPPER "TPipeRight"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR ">"
-CHAR ">"
-EQUAL
-UPPER "Some"
-LPAREN
-UPPER "TRCompose"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "<"
-CHAR "<"
-EQUAL
-UPPER "Some"
-LPAREN
-UPPER "TLCompose"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "<"
-CHAR "="
-EQUAL
-UPPER "Some"
-LPAREN
-UPPER "TLeq"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR ">"
-CHAR "="
-EQUAL
-UPPER "Some"
-LPAREN
-UPPER "TGeq"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "&"
-CHAR "&"
-EQUAL
-UPPER "Some"
-LPAREN
-UPPER "TAnd"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "|"
-CHAR "|"
-EQUAL
-UPPER "Some"
-LPAREN
-UPPER "TOr"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "+"
-CHAR "+"
-EQUAL
-UPPER "Some"
-LPAREN
-UPPER "TPlusPlus"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR ":"
-CHAR ":"
-EQUAL
-UPPER "Some"
-LPAREN
-UPPER "TCons"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "="
-CHAR "="
-EQUAL
-UPPER "Some"
-LPAREN
-UPPER "TEqEq"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "/"
-CHAR "="
-EQUAL
-UPPER "Some"
-LPAREN
-UPPER "TNeq"
-COMMA
-INT 2
-RPAREN
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "<"
-CHAR "-"
-EQUAL
-UPPER "None"
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "-"
-CHAR ">"
-EQUAL
-UPPER "None"
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "-"
-CHAR "-"
-EQUAL
-UPPER "None"
-NEWLINE
-PIPE
-IDENT "is2"
-IDENT "src"
-IDENT "len"
-IDENT "np"
-CHAR "-"
-CHAR "}"
-EQUAL
-UPPER "None"
-NEWLINE
-PIPE
-IDENT "np"
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "np"
-EQ_EQ
-CHAR "-"
-AND
-IDENT "np"
+IDENT "p"
 PLUS
 INT 1
-LT
-IDENT "len"
-AND
+RPAREN
+NEWLINE
+MATCH
+IDENT "pairOp"
+IDENT "c"
+IDENT "next"
+INDENT
+UPPER "Some"
+IDENT "token"
+FAT_ARROW
+IF
+IDENT "continuesLine"
+IDENT "token"
+THEN
+UPPER "Some"
+LPAREN
+IDENT "token"
+COMMA
+INT 2
+RPAREN
+ELSE
+UPPER "None"
+NEWLINE
+UPPER "None"
+FAT_ARROW
+MATCH
+IDENT "c"
+INDENT
+CHAR "-"
+IF
 IDENT "isSp"
-LPAREN
-IDENT "at"
-IDENT "src"
-LPAREN
-IDENT "np"
-PLUS
-INT 1
-RPAREN
-RPAREN
-EQUAL
+IDENT "next"
+FAT_ARROW
 UPPER "Some"
 LPAREN
 UPPER "TMinus"
@@ -8166,17 +1776,8 @@ COMMA
 INT 1
 RPAREN
 NEWLINE
-PIPE
-IDENT "np"
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "np"
-EQ_EQ
 CHAR "+"
-EQUAL
+FAT_ARROW
 UPPER "Some"
 LPAREN
 UPPER "TPlus"
@@ -8184,17 +1785,8 @@ COMMA
 INT 1
 RPAREN
 NEWLINE
-PIPE
-IDENT "np"
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "np"
-EQ_EQ
 CHAR "*"
-EQUAL
+FAT_ARROW
 UPPER "Some"
 LPAREN
 UPPER "TStar"
@@ -8202,17 +1794,8 @@ COMMA
 INT 1
 RPAREN
 NEWLINE
-PIPE
-IDENT "np"
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "np"
-EQ_EQ
 CHAR "/"
-EQUAL
+FAT_ARROW
 UPPER "Some"
 LPAREN
 UPPER "TSlash"
@@ -8220,17 +1803,8 @@ COMMA
 INT 1
 RPAREN
 NEWLINE
-PIPE
-IDENT "np"
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "np"
-EQ_EQ
 CHAR "%"
-EQUAL
+FAT_ARROW
 UPPER "Some"
 LPAREN
 UPPER "TMod"
@@ -8238,17 +1812,8 @@ COMMA
 INT 1
 RPAREN
 NEWLINE
-PIPE
-IDENT "np"
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "np"
-EQ_EQ
 CHAR "<"
-EQUAL
+FAT_ARROW
 UPPER "Some"
 LPAREN
 UPPER "TLt"
@@ -8256,17 +1821,8 @@ COMMA
 INT 1
 RPAREN
 NEWLINE
-PIPE
-IDENT "np"
-LT
-IDENT "len"
-AND
-IDENT "at"
-IDENT "src"
-IDENT "np"
-EQ_EQ
 CHAR ">"
-EQUAL
+FAT_ARROW
 UPPER "Some"
 LPAREN
 UPPER "TGt"
@@ -8274,174 +1830,2010 @@ COMMA
 INT 1
 RPAREN
 NEWLINE
-PIPE
-IDENT "otherwise"
-EQUAL
+UNDERSCORE
+FAT_ARROW
 UPPER "None"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "isTriple"
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "continuesLine"
 COLON
-UPPER "LiteralFlavor"
+UPPER "Token"
 ARROW
 UPPER "Bool"
 NEWLINE
-IDENT "isTriple"
-UPPER "TripleLiteral"
+IDENT "continuesLine"
+UPPER "TPipeRight"
 EQUAL
 UPPER "True"
 NEWLINE
-IDENT "isTriple"
+IDENT "continuesLine"
+UPPER "TRCompose"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "continuesLine"
+UPPER "TLCompose"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "continuesLine"
+UPPER "TLeq"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "continuesLine"
+UPPER "TGeq"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "continuesLine"
+UPPER "TAnd"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "continuesLine"
+UPPER "TOr"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "continuesLine"
+UPPER "TPlusPlus"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "continuesLine"
+UPPER "TCons"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "continuesLine"
+UPPER "TEqEq"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "continuesLine"
+UPPER "TNeq"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "continuesLine"
 UNDERSCORE
 EQUAL
 UPPER "False"
 NEWLINE
-IDENT "isContinued"
-COLON
-UPPER "LiteralPart"
-ARROW
-UPPER "Bool"
-NEWLINE
-IDENT "isContinued"
-UPPER "ContinuedLiteral"
-EQUAL
-UPPER "True"
-NEWLINE
-IDENT "isContinued"
-UNDERSCORE
-EQUAL
-UPPER "False"
-NEWLINE
-DATA
-UPPER "ScanCursor"
-EQUAL
-UPPER "ScanCursor"
-LBRACE
-IDENT "cursorPos"
-COLON
-UPPER "Ref"
-UPPER "Int"
-COMMA
-IDENT "cursorDepth"
-COLON
-UPPER "Ref"
-UPPER "Int"
-COMMA
-IDENT "cursorFrame"
-COLON
-UPPER "Ref"
-UPPER "LexFrame"
-COMMA
-IDENT "cursorLength"
-COLON
-UPPER "Int"
-COMMA
-RBRACE
-NEWLINE
-IDENT "scan"
+IDENT "openingLiteral"
 COLON
 UPPER "Array"
 UPPER "Char"
 ARROW
 UPPER "Int"
 ARROW
-UPPER "ScanCursor"
-ARROW
-UPPER "List"
-UPPER "RawTok"
+UPPER "LiteralCursor"
 NEWLINE
-IDENT "scan"
+IDENT "openingLiteral"
 IDENT "src"
-IDENT "len"
-IDENT "cursor"
+IDENT "quote"
 EQUAL
 INDENT
-MATCH
+IF
+IDENT "isQuote"
 LPAREN
-IDENT "scanOne"
-IDENT "cursor"
+IDENT "charAt"
 IDENT "src"
-IDENT "len"
-BANG
-IDENT "cursor"
-DOT
-IDENT "cursorPos"
-BANG
-IDENT "cursor"
-DOT
-IDENT "cursorDepth"
-BANG
-IDENT "cursor"
-DOT
-IDENT "cursorFrame"
+LPAREN
+IDENT "quote"
+PLUS
+INT 1
 RPAREN
+RPAREN
+AND
+IDENT "isQuote"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "quote"
+PLUS
+INT 2
+RPAREN
+RPAREN
+THEN
 INDENT
-IDENT "end"
-AS_AT
+UPPER "LiteralCursor"
 LPAREN
-UPPER "REnd"
-UNDERSCORE
+IDENT "quote"
+PLUS
+INT 3
 RPAREN
-FAT_ARROW
-LBRACKET
-IDENT "end"
-RBRACKET
+IDENT "quote"
+UPPER "TripleLiteral"
+UPPER "InitialLiteral"
+UPPER "False"
 NEWLINE
-IDENT "token"
-FAT_ARROW
-IDENT "token"
-CONS
-IDENT "scan"
-IDENT "src"
-IDENT "len"
-IDENT "cursor"
+DEDENT
+ELSE
+INDENT
+UPPER "LiteralCursor"
+LPAREN
+IDENT "quote"
+PLUS
+INT 1
+RPAREN
+IDENT "quote"
+UPPER "PlainLiteral"
+UPPER "InitialLiteral"
+UPPER "False"
 NEWLINE
 DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "emitOne"
+IDENT "scanLiteral"
 COLON
 UPPER "ScanCursor"
 ARROW
-UPPER "RawTok"
-ARROW
-UPPER "Int"
-ARROW
-UPPER "Int"
-ARROW
 UPPER "LexFrame"
 ARROW
+UPPER "LiteralCursor"
+ARROW
 UPPER "RawTok"
 NEWLINE
-IDENT "emitOne"
+IDENT "scanLiteral"
 IDENT "cursor"
-IDENT "token"
-IDENT "next"
-IDENT "depth"
-IDENT "frame"
+IDENT "outer"
+IDENT "at"
 EQUAL
+MATCH
+IDENT "readLiteral"
+IDENT "cursor"
+DOT
+IDENT "cursorSource"
+IDENT "at"
 INDENT
+UPPER "Err"
+IDENT "problem"
+FAT_ARROW
+IDENT "fail"
 IDENT "cursor"
-DOT
-IDENT "cursorPos"
-COLONEQ
+IDENT "problem"
+NEWLINE
+UPPER "Ok"
+LPAREN
+UPPER "LiteralRead"
+IDENT "text"
 IDENT "next"
-NEWLINE
-IDENT "cursor"
-DOT
-IDENT "cursorDepth"
-COLONEQ
-IDENT "depth"
-NEWLINE
+UPPER "LiteralClose"
+IDENT "leading"
+RPAREN
+FAT_ARROW
+INDENT
 IDENT "cursor"
 DOT
 IDENT "cursorFrame"
 COLONEQ
-IDENT "frame"
+IDENT "outer"
 NEWLINE
+IDENT "moveTo"
+IDENT "cursor"
+IDENT "next"
+LPAREN
+IDENT "closedLiteral"
+IDENT "at"
+IDENT "text"
+IDENT "next"
+IDENT "leading"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+UPPER "Ok"
+LPAREN
+UPPER "LiteralRead"
+IDENT "text"
+IDENT "next"
+UPPER "LiteralHole"
+UNDERSCORE
+RPAREN
+FAT_ARROW
+INDENT
+IDENT "cursor"
+DOT
+IDENT "cursorFrame"
+COLONEQ
+UPPER "HoleFrame"
+IDENT "at"
+DOT
+IDENT "literalFlavor"
+IDENT "at"
+DOT
+IDENT "literalQuoteOpen"
+INT 1
+IDENT "outer"
+NEWLINE
+IDENT "moveTo"
+IDENT "cursor"
+IDENT "next"
+LPAREN
+IDENT "openedHole"
+IDENT "at"
+IDENT "text"
+IDENT "next"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "closedLiteral"
+COLON
+UPPER "LiteralCursor"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "closedLiteral"
+IDENT "at"
+IDENT "text"
+IDENT "next"
+IDENT "leading"
+EQUAL
+MATCH
+LPAREN
+IDENT "at"
+DOT
+IDENT "literalPart"
+COMMA
+IDENT "at"
+DOT
+IDENT "literalFlavor"
+RPAREN
+INDENT
+LPAREN
+UPPER "InitialLiteral"
+COMMA
+UPPER "TripleLiteral"
+RPAREN
+IF
+IDENT "leading"
+FAT_ARROW
+INDENT
+UPPER "RTok"
+LPAREN
+UPPER "TString"
+LPAREN
+IDENT "dedentOne"
+IDENT "text"
+RPAREN
+RPAREN
+IDENT "at"
+DOT
+IDENT "literalQuoteOpen"
+IDENT "next"
+NEWLINE
+DEDENT
+NEWLINE
+LPAREN
+UPPER "InitialLiteral"
+COMMA
+UNDERSCORE
+RPAREN
+FAT_ARROW
+UPPER "RTok"
+LPAREN
+UPPER "TString"
+IDENT "text"
+RPAREN
+IDENT "at"
+DOT
+IDENT "literalQuoteOpen"
+IDENT "next"
+NEWLINE
+LPAREN
+UPPER "ContinuedLiteral"
+COMMA
+UPPER "PlainLiteral"
+RPAREN
+FAT_ARROW
+UPPER "RTok"
+LPAREN
+UPPER "TInterpEnd"
+IDENT "text"
+RPAREN
+LPAREN
+IDENT "next"
+MINUS
+INT 1
+RPAREN
+IDENT "next"
+NEWLINE
+LPAREN
+UPPER "ContinuedLiteral"
+COMMA
+UPPER "TripleLiteral"
+RPAREN
+FAT_ARROW
+UPPER "RTok"
+LPAREN
+UPPER "TInterpEnd"
+IDENT "text"
+RPAREN
+LPAREN
+IDENT "next"
+MINUS
+INT 3
+RPAREN
+IDENT "next"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "openedHole"
+COLON
+UPPER "LiteralCursor"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "openedHole"
+IDENT "at"
+IDENT "text"
+IDENT "next"
+EQUAL
+MATCH
+LPAREN
+IDENT "at"
+DOT
+IDENT "literalPart"
+COMMA
+IDENT "at"
+DOT
+IDENT "literalFlavor"
+RPAREN
+INDENT
+LPAREN
+UPPER "InitialLiteral"
+COMMA
+UPPER "PlainLiteral"
+RPAREN
+FAT_ARROW
+INDENT
+UPPER "RTok"
+LPAREN
+UPPER "TInterpOpen"
+IDENT "text"
+RPAREN
+IDENT "at"
+DOT
+IDENT "literalQuoteOpen"
+IDENT "next"
+NEWLINE
+DEDENT
+NEWLINE
+LPAREN
+UPPER "InitialLiteral"
+COMMA
+UPPER "TripleLiteral"
+RPAREN
+FAT_ARROW
+INDENT
+UPPER "RTripleInterpOpen"
+IDENT "text"
+IDENT "at"
+DOT
+IDENT "literalQuoteOpen"
+IDENT "next"
+NEWLINE
+DEDENT
+NEWLINE
+LPAREN
+UPPER "ContinuedLiteral"
+COMMA
+UNDERSCORE
+RPAREN
+FAT_ARROW
+UPPER "RTok"
+LPAREN
+UPPER "TInterpMid"
+IDENT "text"
+RPAREN
+LPAREN
+IDENT "next"
+MINUS
+INT 2
+RPAREN
+IDENT "next"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "dedentOne"
+COLON
+UPPER "String"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "dedentOne"
+IDENT "s"
+EQUAL
+MATCH
+IDENT "dedentSegments"
+LBRACKET
+IDENT "s"
+RBRACKET
+INDENT
+LBRACKET
+IDENT "v"
+RBRACKET
+FAT_ARROW
+IDENT "v"
+NEWLINE
+UNDERSCORE
+FAT_ARROW
+IDENT "s"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "openBrace"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "openBrace"
+IDENT "cursor"
+IDENT "pos"
+EQUAL
+INDENT
+MATCH
+BANG
+IDENT "cursor"
+DOT
+IDENT "cursorFrame"
+INDENT
+UPPER "CodeFrame"
+FAT_ARROW
+LPAREN
+RPAREN
+NEWLINE
+UPPER "HoleFrame"
+IDENT "flavor"
+IDENT "quote"
+IDENT "braces"
+IDENT "outer"
+FAT_ARROW
+INDENT
+IDENT "cursor"
+DOT
+IDENT "cursorFrame"
+COLONEQ
+UPPER "HoleFrame"
+IDENT "flavor"
+IDENT "quote"
+LPAREN
+IDENT "braces"
+PLUS
+INT 1
+RPAREN
+IDENT "outer"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "emit"
+IDENT "cursor"
+UPPER "TLBrace"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "closeBrace"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "closeBrace"
+IDENT "cursor"
+IDENT "pos"
+EQUAL
+MATCH
+BANG
+IDENT "cursor"
+DOT
+IDENT "cursorFrame"
+INDENT
+UPPER "CodeFrame"
+FAT_ARROW
+IDENT "emit"
+IDENT "cursor"
+UPPER "TRBrace"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+UPPER "HoleFrame"
+IDENT "flavor"
+IDENT "quote"
+INT 1
+IDENT "outer"
+FAT_ARROW
+INDENT
+IDENT "scanLiteral"
+IDENT "cursor"
+IDENT "outer"
+LPAREN
+UPPER "LiteralCursor"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+IDENT "quote"
+IDENT "flavor"
+UPPER "ContinuedLiteral"
+UPPER "False"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+UPPER "HoleFrame"
+IDENT "flavor"
+IDENT "quote"
+IDENT "braces"
+IDENT "outer"
+FAT_ARROW
+INDENT
+IDENT "cursor"
+DOT
+IDENT "cursorFrame"
+COLONEQ
+UPPER "HoleFrame"
+IDENT "flavor"
+IDENT "quote"
+LPAREN
+IDENT "braces"
+MINUS
+INT 1
+RPAREN
+IDENT "outer"
+NEWLINE
+IDENT "emit"
+IDENT "cursor"
+UPPER "TRBrace"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "opensByteLiteral"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "opensByteLiteral"
+IDENT "src"
+IDENT "pos"
+EQUAL
+INDENT
+IDENT "charAt"
+IDENT "src"
+IDENT "pos"
+EQ_EQ
+CHAR "b"
+AND
+IDENT "isApos"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+RPAREN
+AND
+IDENT "pos"
+PLUS
+INT 2
+LT
+IDENT "arrayLength"
+IDENT "src"
+AND
+IDENT "not"
+LPAREN
+IDENT "afterIdentChar"
+IDENT "src"
+IDENT "pos"
+RPAREN
+AND
+LPAREN
+IDENT "isBackslash"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 2
+RPAREN
+RPAREN
+OR
+IDENT "singleCharBody"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 2
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "singleCharBody"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "singleCharBody"
+IDENT "src"
+IDENT "p"
+EQUAL
+INDENT
+IDENT "not"
+LPAREN
+IDENT "isApos"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+IDENT "p"
+RPAREN
+RPAREN
+AND
+IDENT "isApos"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "findFrom"
+LPAREN
+IDENT "not"
+LCOMPOSE
+IDENT "isCombiningMark"
+RPAREN
+IDENT "src"
+LPAREN
+IDENT "p"
+PLUS
+INT 1
+RPAREN
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "isCombiningMark"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isCombiningMark"
+IDENT "c"
+EQUAL
+IDENT "charCode"
+IDENT "c"
+GEQ
+INT 768
+AND
+IDENT "charCode"
+IDENT "c"
+LEQ
+INT 879
+NEWLINE
+IDENT "opensRawLiteral"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "opensRawLiteral"
+IDENT "src"
+IDENT "pos"
+EQUAL
+INDENT
+IDENT "charAt"
+IDENT "src"
+IDENT "pos"
+EQ_EQ
+CHAR "r"
+AND
+IDENT "isQuote"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+PLUS
+IDENT "hashRun"
+IDENT "src"
+LPAREN
+IDENT "arrayLength"
+IDENT "src"
+RPAREN
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+RPAREN
+RPAREN
+AND
+IDENT "not"
+LPAREN
+IDENT "afterIdentChar"
+IDENT "src"
+IDENT "pos"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "afterIdentChar"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "afterIdentChar"
+IDENT "src"
+IDENT "pos"
+EQUAL
+IDENT "pos"
+GT
+INT 0
+AND
+IDENT "isAlnum"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+MINUS
+INT 1
+RPAREN
+RPAREN
+NEWLINE
+IDENT "scanByte"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "scanByte"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+EQUAL
+MATCH
+IDENT "readByteLiteral"
+IDENT "src"
+IDENT "pos"
+INDENT
+UPPER "Ok"
+LPAREN
+UNDERSCORE
+COMMA
+IDENT "next"
+RPAREN
+IF
+IDENT "byteLiteralIsName"
+IDENT "src"
+IDENT "pos"
+IDENT "next"
+FAT_ARROW
+INDENT
+LET
+IDENT "old"
+EQUAL
+IDENT "copyCharRange"
+IDENT "src"
+IDENT "pos"
+IDENT "next"
+NEWLINE
+IDENT "fail"
+IDENT "cursor"
+LPAREN
+UPPER "LexError"
+LPAREN
+UPPER "ByteLikeIdent"
+IDENT "old"
+LPAREN
+IDENT "byteRename"
+IDENT "src"
+IDENT "pos"
+RPAREN
+RPAREN
+IDENT "pos"
+IDENT "next"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "read"
+FAT_ARROW
+IDENT "emitRead"
+IDENT "cursor"
+IDENT "pos"
+UPPER "TByte"
+IDENT "read"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "byteLiteralIsName"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "byteLiteralIsName"
+IDENT "src"
+IDENT "pos"
+IDENT "next"
+EQUAL
+INDENT
+IDENT "isAlnum"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+IDENT "next"
+RPAREN
+OR
+IDENT "atLineStart"
+IDENT "src"
+IDENT "pos"
+OR
+IDENT "afterBinderKeyword"
+IDENT "src"
+IDENT "pos"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "atLineStart"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "atLineStart"
+IDENT "src"
+IDENT "pos"
+EQUAL
+IDENT "pos"
+EQ_EQ
+INT 0
+OR
+IDENT "isNL"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+MINUS
+INT 1
+RPAREN
+RPAREN
+NEWLINE
+IDENT "afterBinderKeyword"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "afterBinderKeyword"
+IDENT "src"
+IDENT "pos"
+EQUAL
+INDENT
+LET
+IDENT "end"
+EQUAL
+IDENT "blanksStart"
+IDENT "src"
+IDENT "pos"
+NEWLINE
+IDENT "wordEndsAt"
+IDENT "src"
+IDENT "end"
+STRING "let"
+OR
+IDENT "wordEndsAt"
+IDENT "src"
+IDENT "end"
+STRING "rec"
+OR
+IDENT "wordEndsAt"
+IDENT "src"
+IDENT "end"
+STRING "mut"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "blanksStart"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+IDENT "blanksStart"
+IDENT "src"
+IDENT "p"
+INDENT
+PIPE
+IDENT "p"
+GT
+INT 0
+AND
+IDENT "isSp"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "p"
+MINUS
+INT 1
+RPAREN
+RPAREN
+EQUAL
+IDENT "blanksStart"
+IDENT "src"
+LPAREN
+IDENT "p"
+MINUS
+INT 1
+RPAREN
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "p"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "wordEndsAt"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "wordEndsAt"
+IDENT "src"
+IDENT "end"
+IDENT "word"
+EQUAL
+INDENT
+IDENT "end"
+GEQ
+INT 3
+AND
+IDENT "copyCharRange"
+IDENT "src"
+LPAREN
+IDENT "end"
+MINUS
+INT 3
+RPAREN
+IDENT "end"
+EQ_EQ
+IDENT "word"
+AND
+IDENT "not"
+LPAREN
+IDENT "afterIdentChar"
+IDENT "src"
+LPAREN
+IDENT "end"
+MINUS
+INT 3
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "byteRename"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "String"
+NEWLINE
+IDENT "byteRename"
+IDENT "src"
+IDENT "pos"
+EQUAL
+INDENT
+LET
+IDENT "c"
+EQUAL
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 2
+RPAREN
+NEWLINE
+IF
+IDENT "isLower"
+IDENT "c"
+OR
+IDENT "isUpper"
+IDENT "c"
+OR
+IDENT "isDigit"
+IDENT "c"
+THEN
+STRING "b_"
+PLUSPLUS
+IDENT "charToStr"
+IDENT "c"
+ELSE
+STRING "b_byte"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "scanOp"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "scanOp"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+IDENT "c"
+EQUAL
+MATCH
+IDENT "pairOp"
+IDENT "c"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+RPAREN
+INDENT
+UPPER "Some"
+UPPER "TDotDot"
+FAT_ARROW
+MATCH
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 2
+RPAREN
+INDENT
+CHAR "."
+FAT_ARROW
+IDENT "emit"
+IDENT "cursor"
+UPPER "TEllipsis"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 3
+RPAREN
+NEWLINE
+CHAR "="
+FAT_ARROW
+IDENT "emit"
+IDENT "cursor"
+UPPER "TDotDotEq"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 3
+RPAREN
+NEWLINE
+UNDERSCORE
+FAT_ARROW
+IDENT "emit"
+IDENT "cursor"
+UPPER "TDotDot"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 2
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+UPPER "Some"
 IDENT "token"
+FAT_ARROW
+IDENT "emit"
+IDENT "cursor"
+IDENT "token"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 2
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "scanSingle"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+IDENT "c"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "pairOp"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "Option"
+UPPER "Token"
+NEWLINE
+IDENT "pairOp"
+CHAR "-"
+CHAR ">"
+EQUAL
+UPPER "Some"
+UPPER "TArrow"
+NEWLINE
+IDENT "pairOp"
+CHAR "="
+CHAR ">"
+EQUAL
+UPPER "Some"
+UPPER "TFatArrow"
+NEWLINE
+IDENT "pairOp"
+CHAR "="
+CHAR "="
+EQUAL
+UPPER "Some"
+UPPER "TEqEq"
+NEWLINE
+IDENT "pairOp"
+CHAR "|"
+CHAR ">"
+EQUAL
+UPPER "Some"
+UPPER "TPipeRight"
+NEWLINE
+IDENT "pairOp"
+CHAR "|"
+CHAR "|"
+EQUAL
+UPPER "Some"
+UPPER "TOr"
+NEWLINE
+IDENT "pairOp"
+CHAR "|"
+CHAR "]"
+EQUAL
+UPPER "Some"
+UPPER "TRArray"
+NEWLINE
+IDENT "pairOp"
+CHAR "["
+CHAR "|"
+EQUAL
+UPPER "Some"
+UPPER "TLArray"
+NEWLINE
+IDENT "pairOp"
+CHAR "<"
+CHAR "-"
+EQUAL
+UPPER "Some"
+UPPER "TLArrow"
+NEWLINE
+IDENT "pairOp"
+CHAR "<"
+CHAR "="
+EQUAL
+UPPER "Some"
+UPPER "TLeq"
+NEWLINE
+IDENT "pairOp"
+CHAR "<"
+CHAR "<"
+EQUAL
+UPPER "Some"
+UPPER "TLCompose"
+NEWLINE
+IDENT "pairOp"
+CHAR ">"
+CHAR "="
+EQUAL
+UPPER "Some"
+UPPER "TGeq"
+NEWLINE
+IDENT "pairOp"
+CHAR ">"
+CHAR ">"
+EQUAL
+UPPER "Some"
+UPPER "TRCompose"
+NEWLINE
+IDENT "pairOp"
+CHAR ":"
+CHAR ":"
+EQUAL
+UPPER "Some"
+UPPER "TCons"
+NEWLINE
+IDENT "pairOp"
+CHAR ":"
+CHAR "="
+EQUAL
+UPPER "Some"
+UPPER "TColonEq"
+NEWLINE
+IDENT "pairOp"
+CHAR "+"
+CHAR "+"
+EQUAL
+UPPER "Some"
+UPPER "TPlusPlus"
+NEWLINE
+IDENT "pairOp"
+CHAR "/"
+CHAR "="
+EQUAL
+UPPER "Some"
+UPPER "TNeq"
+NEWLINE
+IDENT "pairOp"
+CHAR "&"
+CHAR "&"
+EQUAL
+UPPER "Some"
+UPPER "TAnd"
+NEWLINE
+IDENT "pairOp"
+CHAR "."
+CHAR "."
+EQUAL
+UPPER "Some"
+UPPER "TDotDot"
+NEWLINE
+IDENT "pairOp"
+CHAR "."
+CHAR "{"
+EQUAL
+UPPER "Some"
+UPPER "TDotLBrace"
+NEWLINE
+IDENT "pairOp"
+CHAR "."
+CHAR "*"
+EQUAL
+UPPER "Some"
+UPPER "TDotStar"
+NEWLINE
+IDENT "pairOp"
+CHAR "!"
+CHAR "="
+EQUAL
+UPPER "Some"
+UPPER "TBangEq"
+NEWLINE
+IDENT "pairOp"
+UNDERSCORE
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "scanSingle"
+COLON
+UPPER "ScanCursor"
+ARROW
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "RawTok"
+NEWLINE
+IDENT "scanSingle"
+IDENT "cursor"
+UNDERSCORE
+IDENT "pos"
+CHAR "{"
+EQUAL
+IDENT "openBrace"
+IDENT "cursor"
+IDENT "pos"
+NEWLINE
+IDENT "scanSingle"
+IDENT "cursor"
+UNDERSCORE
+IDENT "pos"
+CHAR "}"
+EQUAL
+IDENT "closeBrace"
+IDENT "cursor"
+IDENT "pos"
+NEWLINE
+IDENT "scanSingle"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+CHAR "."
+INDENT
+PIPE
+IDENT "isBareFraction"
+IDENT "src"
+IDENT "pos"
+EQUAL
+IDENT "fail"
+IDENT "cursor"
+LPAREN
+IDENT "missingWhole"
+IDENT "src"
+IDENT "pos"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "scanSingle"
+IDENT "cursor"
+IDENT "src"
+IDENT "pos"
+IDENT "c"
+EQUAL
+MATCH
+IDENT "singleOp"
+IDENT "src"
+IDENT "pos"
+IDENT "c"
+INDENT
+UPPER "Some"
+IDENT "token"
+FAT_ARROW
+IDENT "emit"
+IDENT "cursor"
+IDENT "token"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+UPPER "None"
+FAT_ARROW
+IDENT "fail"
+IDENT "cursor"
+LPAREN
+IDENT "notAnOperator"
+IDENT "src"
+IDENT "pos"
+IDENT "c"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "singleOp"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "Option"
+UPPER "Token"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "("
+EQUAL
+UPPER "Some"
+UPPER "TLParen"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR ")"
+EQUAL
+UPPER "Some"
+UPPER "TRParen"
+NEWLINE
+IDENT "singleOp"
+IDENT "src"
+IDENT "pos"
+CHAR "["
+EQUAL
+UPPER "Some"
+LPAREN
+IDENT "bracketTok"
+IDENT "src"
+IDENT "pos"
+RPAREN
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "]"
+EQUAL
+UPPER "Some"
+UPPER "TRBracket"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR ","
+EQUAL
+UPPER "Some"
+UPPER "TComma"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "."
+EQUAL
+UPPER "Some"
+UPPER "TDot"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR ":"
+EQUAL
+UPPER "Some"
+UPPER "TColon"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "="
+EQUAL
+UPPER "Some"
+UPPER "TEqual"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "|"
+EQUAL
+UPPER "Some"
+UPPER "TPipe"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "+"
+EQUAL
+UPPER "Some"
+UPPER "TPlus"
+NEWLINE
+IDENT "singleOp"
+IDENT "src"
+IDENT "pos"
+CHAR "-"
+EQUAL
+UPPER "Some"
+LPAREN
+IDENT "minusTok"
+IDENT "src"
+IDENT "pos"
+RPAREN
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "*"
+EQUAL
+UPPER "Some"
+UPPER "TStar"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "/"
+EQUAL
+UPPER "Some"
+UPPER "TSlash"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "%"
+EQUAL
+UPPER "Some"
+UPPER "TMod"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "<"
+EQUAL
+UPPER "Some"
+UPPER "TLt"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR ">"
+EQUAL
+UPPER "Some"
+UPPER "TGt"
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+CHAR "!"
+EQUAL
+UPPER "Some"
+UPPER "TBang"
+NEWLINE
+IDENT "singleOp"
+IDENT "src"
+IDENT "pos"
+CHAR "@"
+EQUAL
+UPPER "Some"
+LPAREN
+IDENT "atToken"
+IDENT "src"
+IDENT "pos"
+RPAREN
+NEWLINE
+IDENT "singleOp"
+UNDERSCORE
+UNDERSCORE
+UNDERSCORE
+EQUAL
+UPPER "None"
+NEWLINE
+IDENT "bracketTok"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Token"
+NEWLINE
+IDENT "bracketTok"
+IDENT "src"
+IDENT "pos"
+INDENT
+PIPE
+IDENT "afterExpr"
+IDENT "src"
+IDENT "pos"
+EQUAL
+UPPER "TLBracketTight"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+UPPER "TLBracket"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "atToken"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Token"
+NEWLINE
+IDENT "atToken"
+IDENT "src"
+IDENT "pos"
+INDENT
+PIPE
+IDENT "afterIdentChar"
+IDENT "src"
+IDENT "pos"
+EQUAL
+UPPER "TAsAt"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+UPPER "TAt"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "minusTok"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Token"
+NEWLINE
+IDENT "minusTok"
+IDENT "src"
+IDENT "pos"
+INDENT
+PIPE
+IDENT "pos"
+GT
+INT 0
+AND
+IDENT "isSpace"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+MINUS
+INT 1
+RPAREN
+RPAREN
+AND
+IDENT "isDigit"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+RPAREN
+EQUAL
+UPPER "TMinusTight"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+UPPER "TMinus"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "isBareFraction"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "isBareFraction"
+IDENT "src"
+IDENT "pos"
+EQUAL
+INDENT
+IDENT "isDigit"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+RPAREN
+AND
+IDENT "not"
+LPAREN
+IDENT "afterExpr"
+IDENT "src"
+IDENT "pos"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "afterExpr"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "afterExpr"
+IDENT "src"
+IDENT "pos"
+EQUAL
+IDENT "pos"
+GT
+INT 0
+AND
+IDENT "endsExpr"
+LPAREN
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+MINUS
+INT 1
+RPAREN
+RPAREN
+NEWLINE
+IDENT "endsExpr"
+COLON
+UPPER "Char"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "endsExpr"
+IDENT "c"
+EQUAL
+IDENT "isAlnum"
+IDENT "c"
+OR
+IDENT "c"
+EQ_EQ
+CHAR ")"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "]"
+OR
+IDENT "c"
+EQ_EQ
+CHAR "\""
+NEWLINE
+IDENT "notAnOperator"
+COLON
+UPPER "Array"
+UPPER "Char"
+ARROW
+UPPER "Int"
+ARROW
+UPPER "Char"
+ARROW
+UPPER "LexError"
+NEWLINE
+IDENT "notAnOperator"
+UNDERSCORE
+IDENT "pos"
+CHAR "\\"
+EQUAL
+UPPER "LexError"
+UPPER "HsLambda"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+IDENT "notAnOperator"
+IDENT "src"
+IDENT "pos"
+CHAR "$"
+INDENT
+PIPE
+IDENT "pos"
+GT
+INT 0
+AND
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+MINUS
+INT 1
+RPAREN
+EQ_EQ
+CHAR "<"
+AND
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+EQ_EQ
+CHAR ">"
+EQUAL
+INDENT
+UPPER "LexError"
+LPAREN
+UPPER "HsOperator"
+STRING "<$>"
+STRING "map f xs"
+RPAREN
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "notAnOperator"
+UNDERSCORE
+IDENT "pos"
+CHAR "$"
+EQUAL
+UPPER "LexError"
+UPPER "HsDollar"
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+IDENT "notAnOperator"
+UNDERSCORE
+IDENT "pos"
+CHAR "^"
+EQUAL
+UPPER "LexError"
+LPAREN
+UPPER "HsOperator"
+STRING "^"
+STRING "pow x y"
+RPAREN
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+NEWLINE
+IDENT "notAnOperator"
+IDENT "src"
+IDENT "pos"
+CHAR "?"
+INDENT
+PIPE
+IDENT "charAt"
+IDENT "src"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
+EQ_EQ
+CHAR "?"
+EQUAL
+INDENT
+UPPER "LexError"
+LPAREN
+UPPER "HsOperator"
+STRING "??"
+STRING "optionOr default x"
+RPAREN
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 2
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "notAnOperator"
+UNDERSCORE
+IDENT "pos"
+IDENT "c"
+EQUAL
+INDENT
+UPPER "LexError"
+LPAREN
+UPPER "UnexpectedCharacter"
+LPAREN
+IDENT "charToStr"
+IDENT "c"
+RPAREN
+RPAREN
+IDENT "pos"
+LPAREN
+IDENT "pos"
+PLUS
+INT 1
+RPAREN
 NEWLINE
 DEDENT
 NEWLINE

@@ -87,7 +87,7 @@ import backend.extern_catalog.{
   fileBoundHostKeys,
   wasmHostKeys,
 }
-import backend.wasm_demand.{hostImportSigOf}
+import backend.wasm_host_imports.{hostImportSigOf}
 import fs.{makeDirAll}
 import list.{span}
 import string.{
@@ -964,7 +964,7 @@ writeCells dir = do
 -- on the profile's column).  The coherence test below asks that predicate
 -- about each gap cell under a granted label.  A catalog row's cell exists only
 -- because the same row is `NotProvided` on that column, so for a catalog row
--- the test checks only that `core_validate.profileColumn` reads the column
+-- the test checks only that `emit_target.profileColumn` reads the column
 -- `profileBackend` names; it can fire on a row the catalog does not hold, as
 -- its red twin shows.  That the check refuses every real row on every profile
 -- is pinned per (profile, row) pair by `compiler/tools/target_check_test.mdk`.

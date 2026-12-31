@@ -50,9 +50,8 @@ probeIsExe path = match runCommand "test" ["-x", path]
   Ok (code, _, _) => code == 0
 
 missingProbes : List (String, String) -> <Exec> List String
-missingProbes [] = []
-missingProbes ((name, path) :: rest) =
-  if probeIsExe path then missingProbes rest else name :: missingProbes rest
+missingProbes probes =
+  filterMap ((name, path) => if probeIsExe path then None else Some name) probes
 
 wantsLlvm : List String -> Bool
 wantsLlvm need = match filter (== "llvm_emit_typed_main") need
@@ -92,9 +91,9 @@ buildWasm need =
     Ok (0, "", "")
 
 buildAll : List String -> <Exec, IO> Result String Unit
-buildAll need = match exitOk "llvm_emit_typed_main build" (buildLlvm need)
-  Err e => Err e
-  Ok _ => exitOk "wasm probe build" (buildWasm need)
+buildAll need = do
+  _ <- exitOk "llvm_emit_typed_main build" (buildLlvm need)
+  exitOk "wasm probe build" (buildWasm need)
 
 -- The last 20 lines of the census output, as the old script's `tail -20 census.log`.
 tailLines : Int -> List String -> List String
@@ -126,7 +125,7 @@ summaryRows rows = expectAll [
   expectNoFindings
     "DIFF rows (the backends TMC different function sets)"
     (Ok (filter isDiff rows)),
-  corpusFloor (length (filter isRow rows)),
+  corpusFloor (count isRow rows),
 ]
 
 summary : String -> <IO, FileRead> Expectation

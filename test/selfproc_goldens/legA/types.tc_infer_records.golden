@@ -6,8 +6,8 @@ checkMissingFields : ModuleCtx -> String -> List String -> Map String Unit -> Un
 checkRepeatedFields : ModuleCtx -> String -> List FieldAssign -> Unit
 ctorFieldConflict : ModuleCtx -> HeadKey -> String -> String -> Option CtorFieldConflict
 ctorFieldConflictHere : ModuleCtx -> Mono -> String -> RecordInfo -> String -> Option CtorFieldConflict
-ctorFieldSlot : ModuleCtx -> HeadKey -> String -> String -> Option (String, Int, RecordInfo)
-ctorFieldSlots : ModuleCtx -> HeadKey -> String -> List String -> List (String, Int, RecordInfo)
+ctorFieldSlot : ModuleCtx -> HeadKey -> String -> String -> Option CtorFieldSlot
+ctorFieldSlots : ModuleCtx -> HeadKey -> String -> List String -> List CtorFieldSlot
 ctorOracleKeyOf : Option HeadKey -> Option TabKey
 ctorRecordFromCompanion : ModuleCtx -> HeadKey -> String -> Option RecordInfo
 ctorRecordOfType : ModuleCtx -> HeadKey -> String -> Option RecordInfo
@@ -31,8 +31,8 @@ fieldTypeSame : Mono -> Mono -> Bool
 fieldsHiddenHere : ModuleCtx -> String -> String -> Bool
 firstCtorSiblingWithholding : ModuleCtx -> HeadKey -> String -> String -> List String -> Option String
 firstFieldName : List FieldAssign -> Option String
-firstSlotDisagreement : List (String, Int, RecordInfo) -> Option CtorFieldConflict
-firstTypeDisagreement : GraphCtx -> String -> List (String, Int, RecordInfo) -> Option CtorFieldConflict
+firstSlotDisagreement : List CtorFieldSlot -> Option CtorFieldConflict
+firstTypeDisagreement : GraphCtx -> String -> List CtorFieldSlot -> Option CtorFieldConflict
 inferFieldOfRecord : DynCtx -> Mono -> String -> RecordInfo -> String -> Mono
 instantiateRecordAt : ModuleCtx -> (Int -> Option (Ref Authvar) -> Authority) -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordPacking : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
@@ -50,7 +50,7 @@ ownerDeclMatches : ModuleCtx -> Ident -> List String -> List (String, RecordInfo
 ownerDeclOfReceiver : ModuleCtx -> Mono -> String -> List String -> Option (String, RecordInfo)
 ownerQualifiedHead : String -> String -> String
 pairRecordByName : ModuleCtx -> String -> Option (String, RecordInfo)
-paramRenaming : Mono -> Mono -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority)) -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority))
+paramRenaming : Mono -> Mono -> MethodInstantiationSubst -> MethodInstantiationSubst
 pushCtorFieldConflict : ModuleCtx -> String -> String -> CtorFieldConflict -> Unit
 pushUndeclaredField : ModuleCtx -> String -> Mono -> Unit
 pushUnknownFieldMaybeSuggest : ModuleCtx -> String -> String -> List String -> Unit
@@ -66,18 +66,18 @@ recordForReceiverIdent : ModuleCtx -> Mono -> String -> Option RecordInfo
 recordOfOtherType : Mono -> RecordInfo -> Bool
 recordUpdateWellTyped : ModuleCtx -> Mono -> String -> RecordInfo -> String -> Unit
 refuseUnknownField : ModuleCtx -> String -> Option (String, RecordInfo)
-renameParam : Mono -> Mono -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority)) -> (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority))
+renameParam : Mono -> Mono -> MethodInstantiationSubst -> MethodInstantiationSubst
 resolveFieldByOwners : ModuleCtx -> Mono -> String -> Option (String, RecordInfo)
 resolveFieldOwnersNarrowed : ModuleCtx -> Mono -> String -> List String -> Option (String, RecordInfo)
 resolveFieldRecord : ModuleCtx -> Mono -> String -> Option (String, RecordInfo)
 resolveFieldUnknownReceiver : ModuleCtx -> String -> List String -> Option (String, RecordInfo)
 sameSpelledRecord : Mono -> (String, RecordInfo) -> Bool
 sharedAuthority : ModuleCtx -> Int -> Option (Ref Authvar) -> Authority
-slotOtherThan : Int -> List (String, Int, RecordInfo) -> Option (String, Int)
+slotOtherThan : Int -> List CtorFieldSlot -> Option (String, Int)
 stampedRecordHead : String -> RecordInfo -> String
 substRecordField : GraphCtx -> RecordSubst -> Mono -> Mono
 suggestField : String -> List String -> Option String
-typeOtherThan : GraphCtx -> String -> String -> RecordInfo -> Mono -> List (String, Int, RecordInfo) -> Option CtorFieldConflict
+typeOtherThan : GraphCtx -> String -> String -> RecordInfo -> Mono -> List CtorFieldSlot -> Option CtorFieldConflict
 unknownFieldFresh : ModuleCtx -> String -> String -> List String -> Mono
 unknownRecordFresh : ModuleCtx -> String -> Mono
 updateAuthority : ModuleCtx -> String -> List (String, Mono) -> List String -> Int -> Option (Ref Authvar) -> (Authority, Authority)

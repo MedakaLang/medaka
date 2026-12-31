@@ -5,7 +5,7 @@
 -- or `Result`'s (`Err e | Ok a` -- 1 and 1), declared in a file that writes no
 -- `impl` for it.  Such a type re-declares a prelude shape while getting none of
 -- the prelude's combinators, so every consumer hand-rolls `map`/`andThen`/
--- `orElse`/`withDefault` at each use site.
+-- `orElse`/`optionOr` at each use site.
 --
 -- Both conjuncts are SYNTACTIC, because the linter has no type environment: the
 -- arity signature read off `dataCtors`, and the absence of a `DImpl` in the SAME

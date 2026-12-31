@@ -2,6 +2,7 @@
    modules, elaborated the way `package_main` hands a package its modules.
    Imported by the `package_build` and `vm_run` test siblings, so a change to
    the graph moves both. -}
+import types.tc_drive.{Driven(..)}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarIn}
 import frontend.ast.{Decl}
@@ -72,7 +73,7 @@ elaborateLibraries : List (String, String) ->
 elaborateLibraries sources = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   let runtime = desugar (parse rsrc)
-  let (elab, _, outputs) =
+  let Driven { made = elab, outputs, ... } =
     elaborateModulesWithReport
       (driveInputsFor None False [])
       False

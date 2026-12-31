@@ -19,6 +19,9 @@ import types.annotate as Annotate
 import frontend.resolve as Resolve
 import frontend.exhaust as Exhaust
 import driver.loader as Loader
+import driver.import_spelling as ImportSpelling
+import driver.test_siblings as TestSiblings
+import driver.module_trust as ModuleTrust
 import types.repr as Repr
 import types.scopes as Scopes
 import types.program_facts as ProgramFacts

@@ -44,12 +44,12 @@ test "closed reach retains whole instances and follows unused slot dependencies"
       ])
 
 test "closed reach follows both callers, captured witnesses, supers and prerequisites" =
-  let inherited = RProj (instanceRoute
-    "Derived"
-    [instanceRoute "Req" [] []]
-    [instanceRoute "Base" [] []]) [
-    0,
-  ]
+  let inherited = RProj
+    (instanceRoute
+      "Derived"
+      [instanceRoute "Req" [] []]
+      [instanceRoute "Base" [] []])
+    [0]
   expectEqual
     (["main", "generic"], ["Int", "Float", "Derived", "Req", "Base"])
     (selected

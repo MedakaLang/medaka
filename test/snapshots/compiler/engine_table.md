@@ -45,7 +45,7 @@ import types.runtime_abi_types.{CallableShape}
 import map as M
 import frontend.ast.{Decl(..), ExternDecl(..), Ty(..), externDecls}
 import frontend.parser.{parse}
-import eval.eval.{externBindings, ioExternBindings, testCapableExterns}
+import eval.externs.{externBindings, ioExternBindings, testCapableExterns}
 import set as S
 import support.util.{fallthroughName, sentinelExternName}
 import string.{unlines}
@@ -373,7 +373,7 @@ renderEngineTable rows =
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "externDecls" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "externBindings" false) (mem "ioExternBindings" false) (mem "testCapableExterns" false))))
+(DUse false (UseGroup ("eval" "externs") ((mem "externBindings" false) (mem "ioExternBindings" false) (mem "testCapableExterns" false))))
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false) (mem "sentinelExternName" false))))
 (DUse false (UseGroup ("string") ((mem "unlines" false))))
@@ -456,7 +456,7 @@ renderEngineTable rows =
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true) (mem "externDecls" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "externBindings" false) (mem "ioExternBindings" false) (mem "testCapableExterns" false))))
+(DUse false (UseGroup ("eval" "externs") ((mem "externBindings" false) (mem "ioExternBindings" false) (mem "testCapableExterns" false))))
 (DUse false (UseAlias ("set") "S"))
 (DUse false (UseGroup ("support" "util") ((mem "fallthroughName" false) (mem "sentinelExternName" false))))
 (DUse false (UseGroup ("string") ((mem "unlines" false))))

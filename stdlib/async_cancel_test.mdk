@@ -38,7 +38,7 @@ import async.channel.{Channel}
 import async.scope.{Scope, scope}
 import async.task.{join}
 import list.{reverse, sort, take}
-import test.{expectAll, expectEqual, expectTrue}
+import test.{expectAll, expectEqual, expectNone, expectTrue}
 import time.duration.{hours, millis}
 
 -- Held in other test files too, for the reason `idle` below is.
@@ -266,7 +266,7 @@ test "a task that waits in a loop on the event that cancels it is cancelled all 
       (scope (owner => defer
         setAfter owner 3 quit
         until (waitEvent quit) (ticks quit 0)))
-  expectEqual None answer
+  expectNone answer
 
 spin : Unit -> Async e Int
 spin _ = deferThen yield (_ => spin ())
@@ -278,7 +278,7 @@ test "a task that only yields ends at a yield once it is cancelled" =
       (scope (owner => defer
         setAfter owner 6 stop
         until (waitEvent stop) (spin ())))
-  expectEqual None answer
+  expectNone answer
 
 -- ── the next operation that can wait ───────────────────────────────────────
 
@@ -330,7 +330,7 @@ cutLoop loop =
       until (waitEvent stop) loop))
 
 test "two cancelled tasks that serve each other's waits both end" =
-  expectEqual None (cutLoop (scope (owner => pipeline owner 20000)))
+  expectNone (cutLoop (scope (owner => pipeline owner 20000)))
 
 test "a cancelled task whose waits are served at once ends at the next one all the same" =
   expectEqual
@@ -1007,10 +1007,9 @@ test "the finalizers of a cancelled task follow one another with no other task i
       (scope (owner => defer
         Scope.spawn
           owner
-          (deferThen (awaitAny [waitEvent stop]) (_ => deferThen (note
-            log
-            "other 1") (_ =>
-            note log "other 2")))
+          (deferThen
+            (awaitAny [waitEvent stop])
+            (_ => deferThen (note log "other 1") (_ => note log "other 2")))
         setAfter owner 5 stop
         until (waitEvent stop) (threeDeep log)))
   expectEqual

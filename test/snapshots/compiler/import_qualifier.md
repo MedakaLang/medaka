@@ -1,5 +1,5 @@
 # META
-source_lines=395
+source_lines=394
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/import_qualifier.mdk — the qualifier an import binds.
@@ -135,7 +135,6 @@ aliasOf (UseAlias _ a) = Some a
 aliasOf _ = None
 
 -- The qualifiers the top-level imports of [prog] derive and bind.
-export
 derivedQualifiers : List Decl -> List String
 derivedQualifiers prog =
   let paths = filterMap importPathOf prog
@@ -430,7 +429,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig false "aliasOf" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "aliasOf" ((PCon "UseAlias" PWild (PVar "a"))) (EApp (EVar "Some") (EVar "a")))
 (DFunDef false "aliasOf" (PWild) (EVar "None"))
-(DTypeSig true "derivedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "derivedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "derivedQualifiers" ((PVar "prog")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "filterMap") (EVar "importPathOf")) (EVar "prog"))) (DoExpr (EApp (EApp (EVar "filterMap") (EApp (EVar "boundQualifier") (EVar "paths"))) (EVar "paths")))))
 (DTypeSig true "bindUsedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "bindUsedQualifiers" ((PVar "prog")) (EApp (EApp (EVar "bindQualifiersUsedBy") (EVar "prog")) (EVar "prog")))
@@ -574,7 +573,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig false "aliasOf" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "aliasOf" ((PCon "UseAlias" PWild (PVar "a"))) (EApp (EVar "Some") (EVar "a")))
 (DFunDef false "aliasOf" (PWild) (EVar "None"))
-(DTypeSig true "derivedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "derivedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "derivedQualifiers" ((PVar "prog")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EMethodRef "filterMap") (EVar "importPathOf")) (EVar "prog"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "boundQualifier") (EVar "paths"))) (EVar "paths")))))
 (DTypeSig true "bindUsedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "bindUsedQualifiers" ((PVar "prog")) (EApp (EApp (EVar "bindQualifiersUsedBy") (EVar "prog")) (EVar "prog")))

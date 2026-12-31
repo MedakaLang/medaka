@@ -97,7 +97,6 @@ noteIn cell key answer = match !cell
     cell := Some table
 
 -- [route] has children, so a reader that descends into it does so once.
-export
 isBranch : Route -> Bool
 isBranch (RKey _ _ [] []) = False
 isBranch (RKey _ _ _ _) = True

@@ -2,6 +2,7 @@
 -- handed on as their heads, served from files or from the check store, and what is kept
 -- there once the front end has run.
 
+import types.tc_drive.{DriveInputs(..)}
 import driver.diagnostics.{
   ChainSteps(..), CheckDump, Diag, FrontInput(..), FrontOutput(..),
   FrontPolicy(..), FrontProgram(..), StoredModules(..), checkFrontDrive,
@@ -13,12 +14,13 @@ import driver.interface_files.{
   PartLoad(..), PreludeInputs, headedAmong, headsBefore, partialPaths,
   servedFromHeads, servedHeadsUnlessProfile
 }
-import driver.loader.{loadedSourceDigest, loadedSourceOf}
+import driver.load_records.{
+  LoadedDecls(..), idAndPath, loadedSourceDigest, loadedSourceOf
+}
 import driver.module_store.{
   CheckPending(..), Found(..), ModuleStore, ObservedAsk(..), keepHeads,
   persistBodies, persistChecked, savedObserved, seedCheckStore
 }
-import frontend.ast.{Decl}
 import frontend.resolve_trust.{TrustClasses}
 import frontend.visibility.{useModuleIds}
 import list.{last}
@@ -28,7 +30,6 @@ import support.ordmap.{
 import support.util.{dedup, initList}
 import types.publish.{TcDiag}
 import types.serve_policy.{ServedLibraries}
-import types.tc_types.{DriveInputs(..)}
 
 -- The front end of a planned check, which keeps what it finds of each module before
 -- the entry when it has a store.
@@ -83,7 +84,7 @@ public export data PlannedCheck = PlannedCheck {
 -- when the check has one; and what the check keeps in that store beside the
 -- facts of the modules it checked, given their raw-tree rows.
 public export data CheckPlan = CheckPlan {
-  ckLoaded : List (String, String, List Decl),
+  ckLoaded : List LoadedDecls,
   ckProgram : FrontProgram,
   ckServed : ServedLibraries,
   ckStored : StoredModules,
@@ -99,8 +100,8 @@ export
 librariesPlan : DriveInputs ->
   ServedLibraries ->
   PartLoad ->
-  ((String -> Bool) -> List (String, String, List Decl) -> <IO> List (String, String, List Decl)) ->
-  List (String, String, List Decl) ->
+  ((String -> Bool) -> List LoadedDecls -> <IO> List LoadedDecls) ->
+  List LoadedDecls ->
   <IO> CheckPlan
 librariesPlan inputs served parts again first =
   let asServed whole =
@@ -148,14 +149,14 @@ public export data StoreAsk = StoreAsk {
 -- checker claims their C symbols as it reads them.
 export
 storePlan : StoreAsk ->
-  ((String -> Bool) -> List (String, String, List Decl) -> <IO> List (String, String, List Decl)) ->
-  List (String, String, List Decl) ->
+  ((String -> Bool) -> List LoadedDecls -> <IO> List LoadedDecls) ->
+  List LoadedDecls ->
   <IO> CheckPlan
 storePlan ask again first =
   let inputs = ask.saInputs
   let named = ask.saNamed
-  let loadedIds = omFromNames (map ((mid, _, _) => mid) first) omEmpty
-  let askOf (mid, path, decls) =
+  let loadedIds = omFromNames (map (m => m.modId) first) omEmpty
+  let askOf (LoadedDecls { modId = mid, path, decls }) =
     map
       (src => ObservedAsk {
         oaModule = mid,
@@ -171,7 +172,7 @@ storePlan ask again first =
     ask.saStore
     (flatMap
       (m => match m
-        (mid, path, _) if omHasKey path !ask.saMissed
+        LoadedDecls { modId = mid, path, ... } if omHasKey path !ask.saMissed
           && not (omHasKey mid named)
           && not (omHasKey mid inputs.diStdlibOwned) => match (
           loadedSourceOf path,
@@ -185,7 +186,7 @@ storePlan ask again first =
   let digests =
     filterMap
       (m => match m
-        (mid, path, _) if omHasKey path stored
+        LoadedDecls { modId = mid, path, ... } if omHasKey path stored
           && not (omHasKey mid named) => Some (
           path,
           mid,
@@ -216,9 +217,7 @@ storePlan ask again first =
       again (path => not (omHasKey path undigested)) first
   let inPartIds loaded =
     let part = inPart ()
-    filterMap
-      ((mid, path, _) => if omHasKey path part then Some mid else None)
-      loaded
+    filterMap (m => if omHasKey m.path part then Some m.modId else None) loaded
   let program = frontProgramOf second (inPartIds second)
   let pending = match program
     FrontGraph loaded pairs =>
@@ -245,14 +244,14 @@ storePlan ask again first =
   let unserved =
     omFromNames
       (filterMap
-          ((mid, path, _) =>
-            if omHasKey path part && not (omHasKey mid headed) then
-              Some path
+          (m =>
+            if omHasKey m.path part && not (omHasKey m.modId headed) then
+              Some m.path
             else
               None)
           (initList second)
         ++ (match last second
-          Some (_, path, _) if omHasKey path part => [path]
+          Some m if omHasKey m.path part => [m.path]
           _ => []))
       omEmpty
   let third =
@@ -263,9 +262,9 @@ storePlan ask again first =
   let read = inPart ()
   let cut =
     filterMap
-      ((mid, path, _) =>
-        if omHasKey mid headed && not (omHasKey path read) then
-          Some mid
+      (m =>
+        if omHasKey m.modId headed && not (omHasKey m.path read) then
+          Some m.modId
         else
           None)
       (initList third)
@@ -275,11 +274,13 @@ storePlan ask again first =
   -- these trees until it did.
   let asks =
     filterMap
-      (m => match m
-        (mid, path, _) if not (omHasKey path read)
-          && not (omHasKey mid named)
-          && not (omHasKey mid inputs.diStdlibOwned) => askOf m
-        _ => None)
+      (m =>
+        if not (omHasKey m.path read)
+          && not (omHasKey m.modId named)
+          && not (omHasKey m.modId inputs.diStdlibOwned) then
+          askOf m
+        else
+          None)
       (initList third)
   CheckPlan {
     ckLoaded = loaded,
@@ -302,14 +303,14 @@ storePlan ask again first =
 -- recorded for it ([errs]).  None for a module the report holds an error of
 -- that neither [errs] nor its raw-tree rows give: a store's file of the module
 -- would not print that one again (`module_store.persistChecked`).
-checkedRows : List (String, String, List Decl) ->
+checkedRows : List LoadedDecls ->
   List (String, List Diag) ->
   String ->
   List TcDiag ->
   Option Found
 checkedRows mods buckets =
   let byFile = omFromPairs buckets omEmpty
-  let files = omFromPairs (map ((mid, file, _) => (mid, file)) mods) omEmpty
+  let files = omFromPairs (map idAndPath mods) omEmpty
   mid errs => do
     file <- omLookup mid files
     let diags = optionOr [] (omLookup file byFile)

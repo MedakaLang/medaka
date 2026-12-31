@@ -13,173 +13,92 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_effects.{scopeRolesOf}
+import types.tc_term_env.{
+  envAlphaLets, extendLocalVar, lookupCtorIdent, seedAlphaLets
+}
 import types.tc_scheme.{generalizeBindingDeclared, quantifiesNothing}
 import types.tc_decls_kinds.{writtenTypeRecovers}
-import support.diag_codes.{DiagCode(..)}
-import list.{findMap, indexed, mapWithIndex, sortBy, zip, lookup}
-import types.tc_types.{
-  dynFor,
-  OblProjection(..),
-  GoalReach(..),
-  BindingRole(..),
-  BuiltinClass(..),
-  Predicate(..),
-  Provenance(..),
-  RecDictApp(..),
-  UObligation(..),
-  ConstraintReg,
-  DeclEnvModule,
-  DynCtx,
-  GoalPayload(..),
-  GoalWindow,
-  GraphCtx,
-  HeldWrittenGoal(..),
-  ImplRow(..),
-  InstRef(..),
-  ModuleCtx,
-  Obligation,
-  ReqStep(..),
-  ReqWalk,
-  ScopedMember,
-  SigVars,
-  SiteKind(..),
-  siteFor,
-  TcEnv,
-  ReqStep(..),
-}
-import types.tc_mono.{
-  authCellsIn,
-  boundedCells,
-  boundsOf,
-  oncePerVars,
-  boundTyvarIds,
-  cohApply,
-  containsI,
-  declaredOblArgId,
-  declaredOblArgOk,
-  dedupI,
-  hasDupI,
-  headsUnifier,
-  isUnboundTvar,
-  monoUnboundIds,
-  monoVarCells,
-  monoVectorClosed,
-  oblArgKey,
-  patVarsListTc,
-  patVarsTc,
-  propParamNamesTc,
-  schemeIds,
-  schemeMono,
-  sigCellsOf,
-  sigTvarIds,
-  tyvarId,
-  tyVarNames,
-  unrigidSig,
-  idSetInsertAll,
+import types.tc_num_default.{handOffPartialVars, joinedVars, uncarriedVars}
+import types.tc_solve.{
+  determineByUniqueInstance, equateGoalIndices, goalsMark,
+  determinePrerequisite, goalVarsAllHeld, goalWindowOf, posedByLocalUses,
+  goalsSince, isLocalAbsName, localSourceName, methodReturnArgs,
+  recDictAppEntry, reqToObligation, uOblArgs, noteWalkGoalFollowed,
+  walkGoalFollowed
 }
 import types.tc_diag_text.{
-  annotTooGeneralMsg,
-  openedGoalMsg,
-  groundedSigVarMsg,
-  letRecNonFunctionMsg,
-  localCyclicValueMsg,
-  escapedSigVarsMsg,
-  contextOverExpansiveMsg,
-  mainContextMsg,
-  sigOverExpansiveMsg,
-  sigTooGeneralMsg,
-  siblingSharedSigVarMsg,
+  annotTooGeneralMsg, openedGoalMsg, groundedSigVarMsg, letRecNonFunctionMsg,
+  localCyclicValueMsg, escapedSigVarsMsg, contextOverExpansiveMsg,
+  mainContextMsg, sigOverExpansiveMsg, sigTooGeneralMsg, siblingSharedSigVarMsg
 }
-import types.tc_state.{mctxAtIfSome, wLive}
-import types.tc_env.{
-  builtinIfaceRef,
-  ceLookupAt,
-  ceRowOrd,
-  envAlphaLets,
-  extendLocalVar,
-  foldFunClauses,
-  funClausePair,
-  ieRowIface,
-  ieRowInst,
-  ieRowOrd,
-  ieRowTys,
-  ieRowsOwnedBy,
-  ifaceTabKey,
-  implMethodNameTc,
-  lookupCtorIdent,
-  namesToSet,
-  originMethodName,
-  seedAlphaLets,
+import types.tc_goals.{
+  OblProjection(..), Predicate(..), Provenance(..), RecDictApp(..),
+  UObligation(..), GoalPayload(..), Obligation, SiteKind(..)
 }
+import types.tc_types.{dynFor, DynCtx, GraphCtx, ModuleCtx, siteFor, TcEnv}
 import types.tc_diag.{
   boundaryOwnsOpen, ppTypeHere, pushTypeError, pushTypeErrorAt,
   pushTypeErrorOnceAt
 }
-import types.route_key.{ifaceWordOf}
-import types.effect_authority.{
-  authvarId, authvarLevel, authvarName, isClosedLevel, unboundAuthvar,
-  Authority(..), Authvar
-}
-import types.tc_unify.{
-  isPoisoned, dropLiveVars, escapedVariables, freeGenVars, poisonVars,
-  lowerAuthLevels, monoUnboundVarLevels, lowerRowLevels, lowerToCurrent,
-  unifyInto, wantAuthorityWith
-}
-import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
-import types.tc_decls.{constraintNameMonos}
-import types.tc_solve_givens.{
-  goalGivenAt, lookupPredicateSlots, predicateSlotKnownArgs
-}
-import types.tc_scope.{methodIfaceHere}
+import types.tc_init.{InitViolation(..), localCycles}
+import types.tc_class_env.{ceLookupAt, ceRowOrd}
+import types.tc_grants.{clausesAt, clausesOf, evOrdinal}
 import types.tc_solve_entail.{
-  determinedGoalInstance,
-  freshRowHeadsTvs,
-  openRowReqMatch,
-  goalCandidates,
-  goalIsProjection,
-  goalReach,
-  goalRows,
-  occurrenceParamMonos,
-  rowHeadMatches,
-  selectedRowReqMatch,
-  reqWalkEnter,
-  reqWalkSeed,
+  determinedGoalInstance, freshRowHeadsTvs, openRowReqMatch, goalCandidates,
+  goalIsProjection, goalReach, goalRows, occurrenceParamMonos, rowHeadMatches,
+  selectedRowReqMatch, reqWalkEnter, reqWalkSeed
 }
-import types.tc_solve.{
-  determineByUniqueInstance,
-  equateGoalIndices,
-  determinePrerequisite,
-  goalVarsAllHeld,
-  goalWindowOf,
-  posedByLocalUses,
-  goalsSince,
-  isLocalAbsName,
-  localSourceName,
-  methodReturnArgs,
-  recDictAppEntry,
-  reqToObligation,
-  uOblArgs,
-  noteWalkGoalFollowed,
-  walkGoalFollowed,
+import types.tc_unify_into.{unifyInto}
+import types.tc_decl_envs.{
+  BuiltinClass(..), DeclEnvModule, ImplRow(..), InstRef(..), SigVars
 }
-import types.tc_solve_check.{
-  goalPredsOver,
-  handOffPartialVars,
-  joinedVars,
-  predsLeftOver,
-  residualBoundPreds,
-  uncarriedVars,
-  undeterminedGoalExempt,
-  prerequisiteOnWalk,
+import types.tc_method_env.{originMethodName}
+import types.tc_boundary_goals.{GoalWindow, HeldWrittenGoal(..)}
+import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
+import types.tc_state.{mctxAtIfSome, wLive, wMark}
+import types.tc_goal_preds.{goalPredsOver, oblPredAt, PredAt(..)}
+import types.tc_mono.{
+  authCellsIn, boundedCells, boundsOf, oncePerVars, boundTyvarIds, cohApply,
+  containsI, declaredOblArgId, declaredOblArgOk, dedupI, hasDupI, headsUnifier,
+  isUnboundTvar, monoUnboundIds, monoVarCells, monoVectorClosed, oblArgKey,
+  patVarsListTc, patVarsTc, propParamNamesTc, schemeIds, schemeMono, sigCellsOf,
+  sigTvarIds, tyvarId, tyVarNames, unrigidSig, idSetInsertAll
+}
+import types.tc_residual.{
+  predsLeftOver, ResidualPred(..), residualBoundPreds, prerequisiteOnWalk
+}
+import types.tc_bodies.{BindingRole(..), ConstraintReg, ScopedMember}
+import types.tc_scope.{methodIfaceHere}
+import types.tc_impl_env.{
+  ieRowIface, ieRowInst, ieRowOrd, ieRowTys, ieRowsOwnedBy, implMethodNameTc
 }
 import types.tc_carried.{
   alikeComponents, anchoredComponents, joinAlike, openGoals, openTypeIds,
   quantifyCarriedIndices, suppliedByContext, AlikeComponents(..), ScopeTypes(..)
 }
-import types.tc_effects.{scopeRolesOf}
-import types.tc_grants.{clausesAt, clausesOf, evOrdinal}
-import types.tc_init.{InitViolation(..), localCycles}
+import types.tc_unify_authority.{wantAuthorityWith}
 import types.tc_occurrence.{ctorHeadShaped, isSyntacticValue, valueReferences}
+import types.tc_env.{
+  builtinIfaceRef, foldFunClauses, funClausePair, ifaceTabKey, namesToSet
+}
+import types.tc_undetermined.{undeterminedGoalExempt}
+import types.tc_decls.{constraintNameMonos}
+import types.tc_vars.{
+  isPoisoned, dropLiveVars, escapedVariables, freeGenVars, poisonVars,
+  lowerAuthLevels, monoUnboundVarLevels, lowerRowLevels, lowerToCurrent
+}
+import types.tc_walks.{GoalReach(..), ReqStep(..), ReqWalk}
+import types.tc_solve_givens.{
+  goalGivenAt, lookupPredicateSlots, predicateSlotKnownArgs
+}
+import support.diag_codes.{DiagCode(..)}
+import list.{findMap, indexed, mapWithIndex, sortBy, zip, lookup}
+import types.route_key.{ifaceWordOf}
+import types.effect_authority.{
+  authvarId, authvarLevel, authvarName, isClosedLevel, unboundAuthvar,
+  Authority(..), Authvar
+}
 import frontend.ast.{
   constraintTakesSlot, Arm(..), BinderId(..), Constraint(..), Decl(..),
   DoStmt(..), Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
@@ -315,6 +234,14 @@ public export data GoalMarks = GoalMarks {
   gmGoals : Int,
   gmObls : Int,
   gmCalls : Int,
+}
+
+export
+goalMarks : ModuleCtx -> GoalMarks
+goalMarks mctx = GoalMarks {
+  gmGoals = goalsMark mctx.mcGraph (),
+  gmObls = wMark mctx.mcCells.implObls,
+  gmCalls = wMark mctx.mcCells.obls,
 }
 
 -- What makes a binding evaluate once something its uses would share: the form of its
@@ -1123,8 +1050,7 @@ judgeLetBind env marks (evaluated, (bind@(LetBind name clauses _ bid), (_, sch))
     localIsValue env marks name bid mono [evaluated] (zeroParamBodies clauses),
   )
 
--- WS-2: α scope-seed — single-clause zero-param bindings only (mirror α's
--- alphaCollectBinds rule); a multi-clause / parameterized binding is not a
+-- WS-2: α scope-seed — single-clause zero-param bindings only; a multi-clause / parameterized binding is not a
 -- known prefix.
 bindGeneralized : TcEnv -> LetBind -> Scheme -> TcEnv
 bindGeneralized env (LetBind name clauses _ _) sch =
@@ -1723,10 +1649,8 @@ depGraphMap names grouped =
   buildAdj names (namesToSet names omEmpty) grouped omEmpty
 
 -- defs grouped by name ONCE (name -> its clauses, in defs order), so `depsOf`
--- does an O(log n) lookup instead of re-scanning all defs per name (was
--- O(names·defs)). Built by prepend (O(1)); `clausesOf` reverses on read to
--- restore defs order — so the per-name clause list is identical to the old
--- `clausesFor name defs`, keeping dep lists / SCC order / output byte-identical.
+-- does an O(log n) lookup instead of re-scanning all defs per name. Built by
+-- prepend (O(1)); `clausesOf` reverses on read to restore defs order.
 export
 groupClauses : List (String, (List Pat, Expr)) -> OrdMap (List (List Pat, Expr))
 groupClauses defs = groupClausesGo defs omEmpty
@@ -1856,7 +1780,7 @@ constraintVarArgMonos mctx argLists sigVars tvMap =
   map (tys => map (fromAstTypeE mctx sigVars tvMap) tys) argLists
 
 -- generalize each member's (sig-and-body-unified) placeholder.  A signature was
--- already unified into the placeholder by preunifySigs, so generalizing the
+-- already unified into the placeholder by `preunifySigsEx`, so generalizing the
 -- result respects it AND any further specialization the body forces (e.g.
 -- sum : t a -> a with body `fold (+) 0` reports a Int -> Int, not the raw sig).
 -- Value restriction (DICT-SEMANTICS §4.1 G2): generalize a member only if it is
@@ -2247,7 +2171,7 @@ sigVarFixedBy fixed ((vname, mono) :: rest) = match normalize mono
 -- #11 soundness (ALWAYS-ON): for each generalized member, record the deferred impl
 -- obligations it quantifies over — an addedObls entry whose discriminating mono is a
 -- TVar among the member's scheme ids becomes (iface, that id).  A signed member's
--- declared `=>` constraints come from its sig instead (registered via funConstraints);
+-- declared `=>` constraints come from its sig instead (registered in funPredicateSlotsRef);
 -- but recording the inferred obligation list here too is harmless (a satisfiable
 -- concrete instantiation passes; an unsatisfiable one SHOULD error).  Runs on every
 -- path (NOT gated on dictEligibleSetRef), so the plain check path catches the hole.
@@ -2279,7 +2203,7 @@ registerSchemeObligations : ModuleCtx ->
   OrdMap Int ->
   List ConstraintReg ->
   List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, List Mono, Option Loc) ->
+  List PredAt ->
   List UObligation ->
   List (String, Scheme) ->
   Unit
@@ -2298,7 +2222,7 @@ registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls schemes 
 -- The goal is refused where it was posed.
 export
 refuseOpenedContext : ModuleCtx ->
-  List (IfaceRef, List Mono, Option Loc) ->
+  List PredAt ->
   List UObligation ->
   List VecObl ->
   Unit
@@ -2313,16 +2237,17 @@ refuseOpenedContext mctx callObls addedObls context =
         (IdMap.values (namedBy (flatMap (o => o.voArgs) context)))
     let goals =
       callObls
-        ++ map
-          (o => (o.pred.iface, uOblArgs mctx.mcGraph o, o.loc))
-          (if isEmptyL opened then [] else addedObls)
+        ++ map (oblPredAt mctx.mcGraph) (if isEmptyL opened then
+          []
+        else
+          addedObls)
     each
       (cell =>
         let posed =
           findMap
-            ((_, args, loc) =>
-              if IdMap.has (authvarId cell) (namedBy args) then
-                Some loc
+            (p =>
+              if IdMap.has (authvarId cell) (namedBy p.args) then
+                Some p.loc
               else
                 None)
             goals
@@ -2391,14 +2316,14 @@ schemeContext mctx regs sigTvMaps contextOver m sch =
 -- error is reported, and an importer that posed it would report it again.
 export
 inferredContext : ModuleCtx ->
-  List (IfaceRef, List Mono, Option Loc) ->
+  List PredAt ->
   List UObligation ->
   List Int ->
   List VecObl
 inferredContext mctx callObls addedObls =
   let predsOver = goalPredsOver mctx callObls addedObls
-  let isRefused (_, args, _) =
-    anyList (isPoisoned mctx) (flatMap monoUnboundIds args)
+  let isRefused p =
+    anyList (isPoisoned mctx) (flatMap monoUnboundIds (p : PredAt).args)
   boundIds =>
     dedupVecObls
       (flatMap
@@ -2492,7 +2417,6 @@ declaredOblMixed mctx boundIds ifref sigVars tvMap args =
 -- the monos a predicate's arguments resolve to under a tyvar-name -> mono map, in
 -- declaration order; None if ANY argument is not a plain tyvar or is absent from the
 -- map (a partial vector is a DIFFERENT predicate, so the whole thing is dropped).
--- Shared by the declared-context sourcing and recordSigConstraintArgs.
 constraintArgMonos : List Ty -> List (String, Mono) -> Option (List Mono)
 constraintArgMonos [] _ = Some []
 constraintArgMonos (a :: rest) tvMap = do
@@ -2543,15 +2467,10 @@ vecOblKey o =
 -- by §3 entailment (`residualVecObls`), and the residual that reduction leaves over this
 -- scheme's own quantified vars is deferred here.  Dropping it outright would sever
 -- `nest x = tagOf (Wrap x)` from its `Tag a` (DICT-SEMANTICS §4 `gen` / §4.2 OD2).
-vecOblOfPred : ModuleCtx ->
-  Bool ->
-  List Int ->
-  (IfaceRef, List Mono, Option Loc) ->
-  List VecObl
-vecOblOfPred mctx generalizing boundIds (iface, ds, loc) =
-  match boundTyvarIds boundIds ds
-    Some ids => [VecObl { voIface = iface, voIds = ids, voArgs = [] }]
-    None => residualVecObls mctx generalizing boundIds iface ds loc
+vecOblOfPred : ModuleCtx -> Bool -> List Int -> PredAt -> List VecObl
+vecOblOfPred mctx generalizing boundIds p = match boundTyvarIds boundIds p.args
+  Some ids => [VecObl { voIface = p.iface, voIds = ids, voArgs = [] }]
+  None => residualVecObls mctx generalizing boundIds p
 
 -- ── #1549: residual reduction at `gen` ──────────────────────────────────────
 -- DICT-SEMANTICS §4 `gen` makes a binding's principal context `P'` = "the predicates
@@ -2590,17 +2509,11 @@ vecOblOfPred mctx generalizing boundIds (iface, ds, loc) =
 -- So hand the reduction a context whose `sxSite` is the obligation's OWN snapshotted span,
 -- as `checkNestedReqs` does; a walk outside a drain gets no site and the selector falls
 -- back rather than inheriting a stale span.
-residualVecObls : ModuleCtx ->
-  Bool ->
-  List Int ->
-  IfaceRef ->
-  List Mono ->
-  Option Loc ->
-  List VecObl
-residualVecObls mctx generalizing boundIds iface ds loc =
+residualVecObls : ModuleCtx -> Bool -> List Int -> PredAt -> List VecObl
+residualVecObls mctx generalizing boundIds goal =
   map
     keepBoundResidual
-    (residualBoundPreds (siteFor mctx) generalizing boundIds iface ds loc)
+    (residualBoundPreds (siteFor mctx) generalizing boundIds goal)
 
 -- `voArgs` is the ids-only `[]` for an all-bare residual and the whole vector for a
 -- mixed one: the same split `declaredOblOne` makes between its own arm and
@@ -2609,11 +2522,14 @@ residualVecObls mctx generalizing boundIds iface ds loc =
 -- have always seen from the declared channel.  Every residual that reached a `VecObl`
 -- before this change is all-bare by construction (it came through `boundTyvarIds`), so
 -- its entry is byte-identical; the mixed entries are the ones #1905 adds.
--- The argument vector the DICT channel consumes (the constraint-args table) is the third
--- component of the triple and is unaffected by this projection.
-keepBoundResidual : (IfaceRef, List Int, List Mono) -> VecObl
-keepBoundResidual (iface, ids, args) =
-  VecObl { voIface = iface, voIds = ids, voArgs = residualOblArgs ids args }
+-- The argument vector the DICT channel consumes (the constraint-args table) is the
+-- predicate's own [args] and is unaffected by this projection.
+keepBoundResidual : ResidualPred -> VecObl
+keepBoundResidual p = VecObl {
+  voIface = p.iface,
+  voIds = p.ids,
+  voArgs = residualOblArgs p.ids p.args,
+}
 
 -- #1937: the test is not `listLen ids == listLen args`.  `declaredOblArgId` contributes
 -- one id per bound leaf, so a STRUCTURED argument makes equal lengths not mean

@@ -1,7 +1,10 @@
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
 -- schema, the check it observes, and its answer as JSON and as text.  What a position
 -- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
-import driver.diagnostics.{CheckDrive(..), Diag(..), diagIsError, eachPlace}
+import types.tc_dispatch_evidence.{dispatchTrace}
+import driver.diagnostics.{
+  CheckDrive(..), FileDiags(..), Diag(..), diagIsError, eachPlace
+}
 import driver.diag_json.{cjFileEntry}
 import tools.mcp_summary.{intField}
 import driver.interface_files.{PreludeInputs(..)}
@@ -27,7 +30,8 @@ import tools.agent_explain.{
   Answer(..), Failure(..), Finding(..), Observation(..), Place(..), Verdict(..),
   explainAll, explainAt
 }
-import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
+import tools.lsp_message.{fieldStr}
+import tools.lsp_placement.{mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{locToLspRange}
 import tools.mcp_schema.{objectSchema, property}
 import tools.target_gate.{entryTargetRefusal}
@@ -37,7 +41,6 @@ import types.dispatch_evidence.{
   ModuleDispatches(..), NoEvidenceReason(..), Owner(..), Premise(..),
   SitePlace(..), SiteUse(..), goalText
 }
-import types.tc_dispatch_evidence.{dispatchTrace}
 
 -- ── the call ─────────────────────────────────────────────────────────────────
 
@@ -209,17 +212,15 @@ check prelude file =
   -- reports the file at fault alone, which can be one the entry imports.
   let (text, errors, others) = match found
     CjRendered rendered => ("", [], renderedErrors file rendered)
-    CjParts key triples =>
-      let errorsOf = (_, _, diags) => filter diagIsError diags
-      let (own, rest) = partition ((path, _, _) => path == key) triples
+    CjParts key reported =>
+      let errorsOf at = filter diagIsError at.diags
+      let (own, rest) = partition (at => at.path == key) reported
       (
-        join "" (map ((_, src, _) => src) (take 1 own)),
+        join "" (map (at => at.source) (take 1 own)),
         flatMap errorsOf own,
         flatMap
-          ((path, _, diags) =>
-            map
-              (errorRow (Some path))
-              (flatMap eachPlace (filter diagIsError diags)))
+          (at =>
+            map (errorRow (Some at.path)) (flatMap eachPlace (errorsOf at)))
           rest,
       )
   -- `medaka check` judges a program with no error by its target, and so does this.

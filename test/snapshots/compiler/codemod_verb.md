@@ -13,7 +13,7 @@ import support.replace_file.{rewriteSource}
 import list.{uniqueOn}
 import frontend.ast.{Decl(..)}
 import frontend.parser.{parseWithPositions}
-import driver.loader.{readSourceE}
+import driver.source_read.{readSourceE}
 import driver.front_gate.{ppParseError}
 import tools.codemod.{
   findCodemod, codemodMk, codemodWarnDecls, codemodListing, codemodSource,
@@ -177,7 +177,7 @@ emitCodemodWarns warnFn file src =
 (DUse false (UseGroup ("list") ((mem "uniqueOn" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositions" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readSourceE" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSourceE" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "ppParseError" false))))
 (DUse false (UseGroup ("tools" "codemod") ((mem "findCodemod" false) (mem "codemodMk" false) (mem "codemodWarnDecls" false) (mem "codemodListing" false) (mem "codemodSource" false) (mem "CodeMode" true) (mem "splitCodemodArgv" false) (mem "CodemodFault" true))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "lintTargetExists" false) (mem "expandLintTarget" false))))
@@ -207,7 +207,7 @@ emitCodemodWarns warnFn file src =
 (DUse false (UseGroup ("list") ((mem "uniqueOn" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositions" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readSourceE" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSourceE" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "ppParseError" false))))
 (DUse false (UseGroup ("tools" "codemod") ((mem "findCodemod" false) (mem "codemodMk" false) (mem "codemodWarnDecls" false) (mem "codemodListing" false) (mem "codemodSource" false) (mem "CodeMode" true) (mem "splitCodemodArgv" false) (mem "CodemodFault" true))))
 (DUse false (UseGroup ("support" "cli_targets") ((mem "lintTargetExists" false) (mem "expandLintTarget" false))))

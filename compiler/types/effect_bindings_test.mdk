@@ -1,6 +1,6 @@
 -- Binding effects are observed through production group inference, not a
 -- synthetic row helper. No standard library is needed by these tiny programs.
-import types.tc_types.{StepKeys(..)}
+import types.tc_drive.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{expectAll, expectEach, expectEqual, expectNotEqual, expectTrue}
 import frontend.ast.{Loc(..)}
@@ -12,7 +12,7 @@ import frontend.resolve.{
 import frontend.resolve_error_text.{resErrorCode}
 import types.typecheck.{
   defaultDriveInputs, checkOneDiags, checkOneSchemeFullK,
-  checkModulesDiagsChain, ModDiags, TcDiag(..), tcCode, tcMsg
+  checkModulesDiagsChain, ModDiags(..), TcDiag(..), tcCode, tcMsg
 }
 import types.repr.{Scheme(..), ppScheme}
 import types.effect_rows.{effrowLabels, rowFlat}
@@ -959,7 +959,7 @@ diagCodeTexts diags =
   filter (/= "T-TOPLEVEL-EFFECT") (map (d => codeText (tcCode d)) diags)
 
 moduleDiagCodes : ModDiags -> List String
-moduleDiagCodes (_, (_, errors, _)) = diagCodeTexts errors
+moduleDiagCodes (ModDiags { errors, ... }) = diagCodeTexts errors
 
 moduleErrorDiags : String -> String -> List TcDiag
 moduleErrorDiags provider entry =
@@ -975,7 +975,7 @@ moduleErrorDiags provider entry =
   flatMap moduleErrorsIn results
 
 moduleErrorsIn : ModDiags -> List TcDiag
-moduleErrorsIn (_, (_, errors, _)) = errors
+moduleErrorsIn (ModDiags { errors, ... }) = errors
 
 diagSpan : TcDiag -> (Int, Int, Int, Int)
 diagSpan (TcDiag _ _ (Some (Loc _ startLine startCol endLine endCol)) _ _ _ _) =
@@ -1084,20 +1084,20 @@ test "a method nothing binds in a resolve-rejected module is an unbound-name dia
   -- `import m.{I}` binds the interface, not its method `pick` (L2): resolve
   -- rejects the bare `pick`, and the drive answers it as it answers a value
   -- nothing binds (`T-UNBOUND`).
-  let resolved = resolveGraph (openWalk
-    []
-    (desugar (parseLocated effectPrelude))) [
-    ("method", desugar (parseLocated aliasPickMethod)),
-    (
-      "entry",
-      desugar
-        (parseLocated
-          """import method.{AliasPick}
+  let resolved = resolveGraph
+    (openWalk [] (desugar (parseLocated effectPrelude)))
+    [
+      ("method", desugar (parseLocated aliasPickMethod)),
+      (
+        "entry",
+        desugar
+          (parseLocated
+            """import method.{AliasPick}
 main : Int
 main = pick 1 "x"
 """),
-    ),
-  ]
+      ),
+    ]
   let diags =
     flatMap
       moduleErrorsIn
@@ -2862,7 +2862,10 @@ test "an unsigned function's callback takes the row its uses bound it by" =
       []
       (errorsFor
         (group "Bool -> (Unit -> Unit) -> Unit"
-          ++ "quiet : Unit -> Unit\nquiet _ = plain True (_ => ())\n")),
+          ++ """
+            quiet : Unit -> Unit
+            quiet _ = plain True (_ => ())
+            """)),
   ]
 
 test "a callback's bound refuses a louder callback wherever it arrives" = expectAll
@@ -3060,7 +3063,10 @@ test "an inner function does not generalize an authority the enclosing scope's r
     ]
 
 test "a clause's effects are held to the row on its last parameter's arrow" =
-  let clocked = "effect Tick\nextern tick : Unit -> <Tick> Unit\n"
+  let clocked = """
+    effect Tick
+    extern tick : Unit -> <Tick> Unit
+    """
   let signed = "\{clocked}f : Unit -> <Tick> Unit -> <Audit> Unit\n"
   expectAll
     [
@@ -3085,11 +3091,17 @@ test "a clause's effects are held to the row on its last parameter's arrow" =
       expectEqual
         ["performs <Audit> where only <> is allowed"]
         (messagesFor
-          "f : Unit -> <Audit> Unit -> Unit\nf _ _ = emitAudit ()\n"),
+          """
+          f : Unit -> <Audit> Unit -> Unit
+          f _ _ = emitAudit ()
+          """),
       -- The signature declares the label, on another arrow.
       expectEqual
         [None]
-        (helpsFor "f : Unit -> <Audit> Unit -> Unit\nf _ _ = emitAudit ()\n"),
+        (helpsFor """
+          f : Unit -> <Audit> Unit -> Unit
+          f _ _ = emitAudit ()
+          """),
       -- An alias on the result spine is read through.
       expectEqual
         []

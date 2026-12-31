@@ -7,10 +7,34 @@
 -- module record, group record and tables it reads; none reaches the inference recursion.  The
 -- fixtures shared with the effect tests are read from `tc_effects_test`.
 
-import test.{
-  expectAll, expectEach, expectEqual, expectFalse, expectTrue, fail, pass
+import types.tc_effects.{beginEffectSummaryScope}
+import types.tc_unify.{unify}
+import types.tc_types.{GraphCtx, GroupCtx(..), ModuleCtx(..)}
+import types.tc_slots.{MethodPredicateTemplate(..), MethodSchemeRow(..)}
+import types.tc_grants.{
+  appSpineArgCount, clausesAt, clausesOf, evOrdinal, fileBoundSite,
+  fileValueKey, finishFileValueScope, settleModuleFileBounds, authGrantOrder,
+  grantOccOf, grantOrder, isTailGrantId, ownTailIds, tailGrantId,
+  tailGrantPairs, hasFileBoundValue, markSourceless, recordCallFileBound,
+  recordClauseFileBound, recordFileBound, recordForcedBound, recordGrantOcc,
+  recordCompositionFileBound, recordInstanceFileBound, recordMethodGrants,
+  recordTopGrants, recordValueFileBound, refuseUnplacedFileBounds,
+  registerLocalGrants
 }
+import types.tc_state.{probeGraphCtx}
 import types.tc_mono.{rowSame}
+import types.tc_grant_state.{GrantOcc(..), MethodGrant(..)}
+import types.tc_vars.{freshVar}
+import types.tc_test_support_test.{
+  codesOf, ifaceOf, intM, placeholderMarkSets, scoped
+}
+import types.tc_effects_test.{
+  arrowOver, here, narrowRead, signatureOf, topRead, twoGrantScheme
+}
+import test.{
+  expectAll, expectEach, expectEqual, expectNone, expectFalse, expectTrue, fail,
+  pass
+}
 import frontend.ast.{
   EvId(..),
   Expr(..),
@@ -31,60 +55,6 @@ import types.effect_rows.{
   Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomBuiltin, effvarId, rowFlat
 }
 import types.repr.{AuthResidual(..), IfaceRef(..), Mono(..), Scheme(..)}
-import types.tc_state.{probeGraphCtx}
-import types.tc_test_support_test.{
-  codesOf, ifaceOf, intM, placeholderMarkSets, scoped
-}
-import types.tc_types.{
-  GrantOcc(..),
-  GraphCtx,
-  GroupCtx(..),
-  MethodGrant(..),
-  MethodPredicateTemplate(..),
-  MethodSchemeRow(..),
-  ModuleCtx(..),
-}
-import types.tc_effects.{beginEffectSummaryScope}
-import types.tc_unify.{freshVar, unify}
-import types.tc_grants.{
-  appSpineArgCount,
-  clausesAt,
-  clausesOf,
-  evOrdinal,
-  fileBoundSite,
-  fileValueKey,
-  finishFileValueScope,
-  settleModuleFileBounds,
-  authGrantOrder,
-  grantOccOf,
-  grantOrder,
-  isTailGrantId,
-  ownTailIds,
-  tailGrantId,
-  tailGrantPairs,
-  hasFileBoundValue,
-  markSourceless,
-  recordCallFileBound,
-  recordClauseFileBound,
-  recordFileBound,
-  recordForcedBound,
-  recordGrantOcc,
-  recordCompositionFileBound,
-  recordInstanceFileBound,
-  recordMethodGrants,
-  recordTopGrants,
-  recordValueFileBound,
-  refuseUnplacedFileBounds,
-  registerLocalGrants,
-}
-import types.tc_effects_test.{
-  arrowOver,
-  here,
-  narrowRead,
-  signatureOf,
-  topRead,
-  twoGrantScheme,
-}
 
 -- ── small projections ─────────────────────────────────────────────────────
 
@@ -155,9 +125,7 @@ test "a use of a source binding records the instantiation of each grant in grant
     expectEqual
       (Some ("f", ["const", "join"]))
       (map (o => (o.goCallee, cellKinds o)) (grantOccOf m.mcGraph ev)),
-    expectEqual
-      None
-      (map (o => o.goCallee) (grantOccOf m.mcGraph (EvId "probe" 4))),
+    expectNone (map (o => o.goCallee) (grantOccOf m.mcGraph (EvId "probe" 4))),
   ]
 
 -- (Int -> <e830> Int) -> <FileRead "config/", FileWrite | e830> Int -> <e831> Int,
@@ -234,7 +202,7 @@ test "a use whose scheme quantifies no authority records nothing" =
   let m = scoped ()
   let ev = EvId "probe" 5
   recordGrantOcc m "f" ev (twoGrantScheme []) [] []
-  expectEqual None (map (o => o.goCallee) (grantOccOf m.mcGraph ev))
+  expectNone (map (o => o.goCallee) (grantOccOf m.mcGraph ev))
 
 test "an authority variable marked sourceless is in the graph's sourceless table" =
   let gctx = probeGraphCtx ()
@@ -243,7 +211,7 @@ test "an authority variable marked sourceless is in the graph's sourceless table
   expectAll [
     expectEqual (Some ()) (get 4 table),
     expectEqual (Some ()) (get 9 table),
-    expectEqual None (get 5 table),
+    expectNone (get 5 table),
   ]
 
 -- ── file-bound values ─────────────────────────────────────────────────────
@@ -270,10 +238,9 @@ test "an expression whose first location is the unlocated parse's placeholder ha
   let placeholder = Loc "" 1 0 1 0
   let atPlaceholder = ELoc placeholder (EVar "f")
   expectAll [
-    expectEqual None (fileValueKey "m" atPlaceholder),
-    expectEqual None (fileValueKey "m" (EApp atPlaceholder (EVar "x"))),
-    expectEqual
-      None
+    expectNone (fileValueKey "m" atPlaceholder),
+    expectNone (fileValueKey "m" (EApp atPlaceholder (EVar "x"))),
+    expectNone
       (fileValueKey "m" (EApp atPlaceholder (ELoc placeholder (EVar "x")))),
   ]
 
@@ -289,7 +256,7 @@ test "a value's key names its module, its first span, the depth of that span and
   let call = EApp located (EVar "x")
   let piped = EBinOp "|>" located (EVar "f") (OpPlace noDeclLoc (EvId "m" 1))
   expectAll [
-    expectEqual None (fileValueKey "m" (EVar "x")),
+    expectNone (fileValueKey "m" (EVar "x")),
     expectEqual (Some "1:m:m.mdk:3:1:3:9:0:loc") (fileValueKey "m" located),
     expectEqual (Some "1:m:m.mdk:3:1:3:9:1:app") (fileValueKey "m" call),
     expectEqual (Some "1:n:m.mdk:3:1:3:9:1:app") (fileValueKey "n" call),
@@ -691,7 +658,7 @@ test "a method that no longer quantifies an authority loses its recorded grants"
     readRow "read : a -> Int -> Int" (twoGrantScheme [1, 2]),
   ]
   recordMethodGrants gctx [readRow "read : a -> Int -> Int" (twoGrantScheme [])]
-  expectEqual None (readGrants gctx)
+  expectNone (readGrants gctx)
 
 bodyOf : Scheme -> Mono
 bodyOf (Forall _ _ _ _ _ body) = body
@@ -737,14 +704,14 @@ test "a generalized top-level member that quantifies authorities records them un
     omEmpty
   expectAll [
     expectEqual (Some [2, 1]) (topIdsOf gctx "m|f"),
-    expectEqual None (topIdsOf gctx "m|g"),
-    expectEqual None (topIdsOf gctx "n|f"),
+    expectNone (topIdsOf gctx "m|g"),
+    expectNone (topIdsOf gctx "n|f"),
   ]
 
 test "a graph whose driver installed no mark sets records no top-level grants" =
   let gctx = probeGraphCtx ()
   recordTopGrants gctx "m" [("f", twoGrantScheme [1, 2])] omEmpty
-  expectEqual None (topIdsOf gctx "m|f")
+  expectNone (topIdsOf gctx "m|f")
 
 test "a generalized local records its authorities in grant order, and one that quantifies none has no row" =
   let gctx = probeGraphCtx ()

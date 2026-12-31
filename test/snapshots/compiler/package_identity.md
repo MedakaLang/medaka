@@ -1,5 +1,5 @@
 # META
-source_lines=500
+source_lines=499
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc(..), Lit(..)}
@@ -204,7 +204,6 @@ homeSlot (lo, hi) name = lo + posMod (hashName name) (hi - lo + 1)
 -- adding a name leaves the object code naming the others unchanged: each name
 -- takes the first free id at or after its `homeSlot`, wrapping, in the order of
 -- (home, name). The result depends on [held] and the set of names only.
-export
 assignIds : (Int, Int) -> OrdMap Int -> List String -> Option (OrdMap Int)
 assignIds (lo, hi) held names =
   let used =
@@ -605,7 +604,7 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 (DFunDef false "fileSlots" ((PVar "high")) (EIf (EBinOp ">=" (EVar "high") (EVar "packageFileBase")) (ETuple (EBinOp "+" (EVar "packageFileBase") (ELit (LInt 1))) (EBinOp "-" (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteFileBits")) (ELit (LInt 1)))) (ETuple (ELit (LInt 1)) (EBinOp "-" (EVar "packageFileBase") (ELit (LInt 1))))))
 (DTypeSig true "homeSlot" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "homeSlot" ((PTuple (PVar "lo") (PVar "hi")) (PVar "name")) (EBinOp "+" (EVar "lo") (EApp (EApp (EVar "posMod") (EApp (EVar "hashName") (EVar "name"))) (EBinOp "+" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 1))))))
-(DTypeSig true "assignIds" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "Int")))))))
+(DTypeSig false "assignIds" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "Int")))))))
 (DFunDef false "assignIds" ((PTuple (PVar "lo") (PVar "hi")) (PVar "held") (PVar "names")) (EBlock (DoLet false false (PVar "used") (EApp (EVar "fromList") (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "snd") (EVar "row")) (ELit LUnit)))) (EApp (EApp (EVar "filter") (EApp (EVar "inSlots") (ETuple (EVar "lo") (EVar "hi")))) (EApp (EVar "entries") (EVar "held")))))) (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "held"))))) (EVar "names"))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "length") (EVar "fresh")) (EBinOp "-" (EBinOp "+" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 1))) (EApp (EVar "size") (EVar "used")))) (EVar "None") (EBlock (DoLet false false (PVar "homed") (EApp (EApp (EVar "map") (ELam ((PVar "name")) (ETuple (EApp (EApp (EVar "homeSlot") (ETuple (EVar "lo") (EVar "hi"))) (EVar "name")) (EVar "name")))) (EVar "fresh"))) (DoExpr (EApp (EVar "Some") (EApp (EVar "fst") (EApp (EApp (EApp (EVar "fold") (EApp (EVar "placeName") (ETuple (EVar "lo") (EVar "hi")))) (ETuple (EVar "held") (EVar "used"))) (EApp (EVar "sort") (EVar "homed")))))))))))
 (DTypeSig false "inSlots" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "Bool"))))
 (DFunDef false "inSlots" ((PTuple (PVar "lo") (PVar "hi")) (PTuple PWild (PVar "n"))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (EVar "lo")) (EBinOp "<=" (EVar "n") (EVar "hi"))))
@@ -758,7 +757,7 @@ packageRangeRows sites = map fst (sortOn snd (entries sites))
 (DFunDef false "fileSlots" ((PVar "high")) (EIf (EBinOp ">=" (EVar "high") (EVar "packageFileBase")) (ETuple (EBinOp "+" (EVar "packageFileBase") (ELit (LInt 1))) (EBinOp "-" (EApp (EApp (EVar "shiftLeft") (ELit (LInt 1))) (EVar "siteFileBits")) (ELit (LInt 1)))) (ETuple (ELit (LInt 1)) (EBinOp "-" (EVar "packageFileBase") (ELit (LInt 1))))))
 (DTypeSig true "homeSlot" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "homeSlot" ((PTuple (PVar "lo") (PVar "hi")) (PVar "name")) (EBinOp "+" (EVar "lo") (EApp (EApp (EVar "posMod") (EApp (EVar "hashName") (EVar "name"))) (EBinOp "+" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 1))))))
-(DTypeSig true "assignIds" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "Int")))))))
+(DTypeSig false "assignIds" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "OrdMap") (TyCon "Int")))))))
 (DFunDef false "assignIds" ((PTuple (PVar "lo") (PVar "hi")) (PVar "held") (PVar "names")) (EBlock (DoLet false false (PVar "used") (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "snd") (EVar "row")) (ELit LUnit)))) (EApp (EApp (EMethodRef "filter") (EApp (EVar "inSlots") (ETuple (EVar "lo") (EVar "hi")))) (EApp (EVar "entries") (EVar "held")))))) (DoLet false false (PVar "fresh") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "name")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "held"))))) (EVar "names"))) (DoExpr (EIf (EBinOp ">" (EApp (EMethodRef "length") (EVar "fresh")) (EBinOp "-" (EBinOp "+" (EBinOp "-" (EVar "hi") (EVar "lo")) (ELit (LInt 1))) (EApp (EVar "size") (EVar "used")))) (EVar "None") (EBlock (DoLet false false (PVar "homed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "name")) (ETuple (EApp (EApp (EVar "homeSlot") (ETuple (EVar "lo") (EVar "hi"))) (EVar "name")) (EVar "name")))) (EVar "fresh"))) (DoExpr (EApp (EVar "Some") (EApp (EVar "fst") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "placeName") (ETuple (EVar "lo") (EVar "hi")))) (ETuple (EVar "held") (EVar "used"))) (EApp (EVar "sort") (EVar "homed")))))))))))
 (DTypeSig false "inSlots" (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "Bool"))))
 (DFunDef false "inSlots" ((PTuple (PVar "lo") (PVar "hi")) (PTuple PWild (PVar "n"))) (EBinOp "&&" (EBinOp ">=" (EVar "n") (EVar "lo")) (EBinOp "<=" (EVar "n") (EVar "hi"))))

@@ -72,7 +72,6 @@ entryArityRow ent =
   (entryArityKey (implEntryMethodName ent) (entryKey ent), entryValueArity ent)
 
 -- the parameters an entry or binding takes after its leading dictionaries
-export
 valueArity : List Pat -> Int
 valueArity pats = listLen pats - leadingDictParams pats
 

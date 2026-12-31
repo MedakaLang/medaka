@@ -1,0 +1,405 @@
+-- Tests of `types.tc_class_env`: the rows `ClassEnv` holds, their visibility at an ordinal,
+-- and the parameter kinds each carries.
+
+import types.tc_diag_text.{kindName}
+import types.tc_types.{GraphCtx}
+import types.tc_class_env.{
+  buildClassEnvGo, ceLookupAt, ceLookupGraph, ceRowIfaceName, ceRowOrd,
+  ceRowsOwnedBy, ceRowsVisibleAt, classEnvFinish, ceRowIface, ceRowMethodNames,
+  ceRowMethods, ceRowParamKinds, ceRowSupers, ceRowTyparams
+}
+import types.tc_decl_envs.{ClassEnv, DeclEnvModule(..), CeMethod(..), CeRow(..)}
+import types.tc_state.{emptyClassEnv, probeGraphCtx}
+import types.tc_env.{ifaceTabKey}
+import types.tc_decls.{declEnvModule}
+import list.{sort}
+import test.{expectAll, expectEqual, expectTrue}
+import frontend.ast.{
+  Decl(..), IfaceMethod(..), Ty(..), TyConOrigin(..), tyConBuiltin, KindAnn(..),
+  Super(..)
+}
+import types.registry.{RegKey, regKeyOfTab}
+import support.ordmap.{omEmpty}
+import support.util.{listLen}
+import types.repr.{ppTy}
+
+-- `interface Same a` with the given method names, declared in module [m].
+sameIfaceIn : String -> List String -> Decl
+sameIfaceIn m names = DInterface {
+  pub = True,
+  def = False,
+  name = "Same",
+  typarams = ["a"],
+  typaramKinds = [None],
+  supers = [],
+  methods =
+    map
+      (n =>
+        IfaceMethod n (TyFun (TyVar "a") (tyConBuiltin "Int" None)) None None)
+      names,
+  ifaceOrigin = OriginModule m,
+  ifaceNameLoc = None,
+}
+
+buildClassEnv : GraphCtx -> List DeclEnvModule -> ClassEnv
+buildClassEnv g mods =
+  classEnvFinish (buildClassEnvGo g [] omEmpty mods emptyClassEnv)
+
+classEnv : Unit -> ClassEnv
+classEnv _ =
+  let g = probeGraphCtx ()
+  buildClassEnv g [
+    declEnvModule g 0 "amod" [sameIfaceIn "amod" ["foo"]],
+    declEnvModule g 1 "zmod" [sameIfaceIn "zmod" ["bar", "baz"]],
+  ]
+
+-- The class-table key of interface [name] declared in module [m].
+ifaceKeyIn : String -> String -> RegKey
+ifaceKeyIn m name = regKeyOfTab (ifaceTabKey (OriginModule m) name)
+
+sameKey : String -> RegKey
+sameKey m = ifaceKeyIn m "Same"
+
+test "two same-spelled interfaces in two modules are two class rows, found by identity" =
+  let env = classEnv ()
+  let amod = ceLookupGraph (sameKey "amod") env
+  let zmod = ceLookupGraph (sameKey "zmod") env
+  expectAll [
+    expectEqual (Some 0) (map ceRowOrd amod),
+    expectEqual (Some 1) (map ceRowOrd zmod),
+    expectEqual (Some "Same") (map ceRowIfaceName amod),
+    expectTrue (isNone (ceLookupGraph (sameKey "nomod") env)),
+  ]
+
+-- Class lookup, unlike candidacy, is scoped by the ordinal prefix: a row is seen at its
+-- own ordinal and every later one, never earlier.
+test "a class row is visible from its ordinal onward and not before" =
+  let env = classEnv ()
+  expectAll [
+    expectEqual (Some 0) (map ceRowOrd (ceLookupAt (sameKey "amod") 0 env)),
+    expectEqual (Some 0) (map ceRowOrd (ceLookupAt (sameKey "amod") 1 env)),
+    expectTrue (isNone (ceLookupAt (sameKey "zmod") 0 env)),
+    expectEqual (Some 1) (map ceRowOrd (ceLookupAt (sameKey "zmod") 1 env)),
+  ]
+
+test "the visible class rows are the ordinal prefix and the owned rows are one module's" =
+  let env = classEnv ()
+  expectAll [
+    expectEqual [0] (map ceRowOrd (ceRowsVisibleAt 0 env)),
+    expectEqual [0, 1] (sort (map ceRowOrd (ceRowsVisibleAt 1 env))),
+    expectEqual 0 (length (ceRowsVisibleAt (0 - 1) env)),
+    expectEqual [1] (map ceRowOrd (ceRowsOwnedBy 1 env)),
+  ]
+
+-- 1. WHOLE-GRAPH POPULATION: two rows, build order.
+test "the class environment holds both rows" =
+  expectEqual 2 (listLen (ceProbeEnv (probeGraphCtx ())).ceRows)
+
+-- 1b. ROW ORDER, asserted directly — not merely implied by the identity-keyed
+--     lookups below.  Mirrors `IE`'s own row-order test
+--     (`map (r => instRefMid (ieRowInst r)) ieProbeEnv.ieRows`), which this
+--     unit's corpus otherwise mirrors everywhere except here.  Deleting
+--     `classEnvFinish`'s `reverseL` leaves every OTHER test in this block
+--     green (they all look up by identity, never by position) and is caught
+--     ONLY by this one.
+test "class environment rows keep module order" =
+  expectEqual
+    ["amod", "zmod"]
+    (map ceRowOriginTag (ceProbeEnv (probeGraphCtx ())).ceRows)
+
+-- 2. the interface half is A SCOPE — amod's identity-keyed lookup returns
+--    amod's OWN row (method "foo"), never zmod's (method "bar").  Under a
+--    bare-name key this would read ["bar"] for BOTH modules, since zmod is
+--    registered last.
+test "the interface half of the class environment is a scope per module" = expectAll
+  [
+    expectEqual
+      ["foo"]
+      (ceRowMethodNamesAt "amod" 1 (ceProbeEnv (probeGraphCtx ()))),
+    expectEqual
+      ["bar"]
+      (ceRowMethodNamesAt "zmod" 1 (ceProbeEnv (probeGraphCtx ()))),
+  ]
+
+-- 2b. The written type itself, and not just the method's name.
+--     `foo : a -> Int`, `bar : a -> String`; a mutation that
+--     replaced either with a bogus constant type is caught here, not by the
+--     name-only assertions above.
+test "class environment rows carry each method's raw type" = expectAll [
+  expectEqual
+    ["a -> Int"]
+    (ceRowMethodTysAt "amod" 1 (ceProbeEnv (probeGraphCtx ()))),
+  expectEqual
+    ["a -> String"]
+    (ceRowMethodTysAt "zmod" 1 (ceProbeEnv (probeGraphCtx ()))),
+]
+
+-- 3. TABLE SCOPE — the ordinal, applied through `declEnvVisibleAt` and
+--    nothing else.  At ordinal 0 only amod is visible; zmod's row (declared
+--    at ordinal 1) is not yet in scope.  `CE` keeps its ordinal filter, so these two lines are a LIVE assertion of a live rule.  The `IE` block's item 3 asserts the OPPOSITE property for the
+--    same shape — that is the split, visible as two tests that disagree on
+--    purpose.
+test "class environment rows are filtered by the reading ordinal" = expectAll [
+  expectEqual [] (ceRowMethodNamesAt "zmod" 0 (ceProbeEnv (probeGraphCtx ()))),
+  expectEqual
+    ["bar"]
+    (ceRowMethodNamesAt "zmod" 1 (ceProbeEnv (probeGraphCtx ()))),
+]
+
+-- 4. TYPARAMS and SUPERS are carried unelaborated, per-row, per-module (not
+--    shared or collapsed either) — `superParams`/`superOrigin` too, not only
+--    `superHead`: `ceSuperEq`'s params are `["a"]` and its origin is the
+--    PRELUDE (`OriginModule "core"`), both distinct from the enclosing
+--    interface's own module — a mutation that garbled either would not be
+--    caught by `ceRowSuperHeadsAt` alone.
+test "class environment rows carry typarams and supers per row" = expectAll [
+  expectEqual ["a"] (ceRowTyparamsAt "amod" 1 (ceProbeEnv (probeGraphCtx ()))),
+  expectEqual
+    ["Eq"]
+    (ceRowSuperHeadsAt "zmod" 1 (ceProbeEnv (probeGraphCtx ()))),
+  expectEqual
+    ["a"]
+    (ceRowSuperParamsAt "zmod" 1 (ceProbeEnv (probeGraphCtx ()))),
+  expectEqual
+    "core"
+    (ceRowSuperOriginAt "zmod" 1 (ceProbeEnv (probeGraphCtx ()))),
+  expectEqual "Same" (ceRowIfaceNameAt "zmod" 1 (ceProbeEnv (probeGraphCtx ()))),
+]
+
+-- 5. graded kind inference, positional with the typarams (here `["f"]`):
+--    slot 0 (f's first argument, `e`) is `KRow`; slot 1 (`a`) is `KType`.
+test "graded kind inference is positional with the typarams" =
+  expectEqual
+    [["Effect", "Type"]]
+    (ceRowParamKindNamesAt ceGradedKey 0 (ceGradedEnv (probeGraphCtx ())))
+
+-- 6. ungraded kind inference: `f`'s one applied slot is `KType`, present and
+--    correct — not dropped, not defaulted to empty.
+test "ungraded kind inference keeps the one applied slot" =
+  expectEqual
+    [["Type"]]
+    (ceRowParamKindNamesAt ceFunctorKey 0 (ceFunctorEnv (probeGraphCtx ())))
+
+-- ── tests — a discriminating two-module, same-spelled-interface corpus ───
+-- Mirrors `IE`'s `ieProbeEnv` shape deliberately: `AGENTS.md` demands a program
+-- -global table's key be PROVEN scoped, and the proof is the adversarial case —
+-- two unrelated modules declaring the SAME-SPELLED interface `Same`, each with
+-- DIFFERENT content, so a bare-name (last-write-wins) construction would
+-- collapse them and every assertion below would read the WRONG module's
+-- content.  Every assertion here is fail-capable in that direction.
+ceMethodFoo : IfaceMethod
+ceMethodFoo =
+  IfaceMethod "foo" (TyFun (TyVar "a") (tyConBuiltin "Int" None)) None None
+
+ceMethodBar : IfaceMethod
+ceMethodBar =
+  IfaceMethod "bar" (TyFun (TyVar "a") (tyConBuiltin "String" None)) None None
+
+ceSuperEq : Super
+ceSuperEq = Super {
+  superHead = "Eq",
+  superParams = ["a"],
+  superOrigin = OriginModule "core",
+  superLoc = None,
+}
+
+ceSameDeclIn : String -> List IfaceMethod -> Decl
+ceSameDeclIn m methods = DInterface {
+  pub = True,
+  def = False,
+  name = "Same",
+  typarams = ["a"],
+  typaramKinds = [None],
+  supers = [ceSuperEq],
+  methods = methods,
+  ifaceOrigin = OriginModule m,
+  ifaceNameLoc = None,
+}
+
+-- ordinal 0 = amod, ordinal 1 = zmod; no import edge between them, exactly as
+-- `ieProbeEnv` needs none — the point of the shape is that identity alone,
+-- not any resolve-level relationship, keeps the two rows apart.
+ceProbeEnv : GraphCtx -> ClassEnv
+ceProbeEnv gctx = buildClassEnv gctx [
+  declEnvModule gctx 0 "amod" [ceSameDeclIn "amod" [ceMethodFoo]],
+  declEnvModule gctx 1 "zmod" [ceSameDeclIn "zmod" [ceMethodBar]],
+]
+
+ceProbeKey : String -> RegKey
+ceProbeKey m = regKeyOfTab (ifaceTabKey (OriginModule m) "Same")
+
+-- Observes the raw `Ty` itself, via the existing renderer (`ppTy`) rather than
+-- a bespoke one: a mutation
+-- that replaced every method's `Ty` with a bogus constant while leaving names
+-- correct would be invisible to `ceRowMethodNames` alone and must not be
+-- invisible here too.
+ceMethodTyStr : CeMethod -> String
+ceMethodTyStr m = ppTy m.cmType
+
+ceSuperHead : Super -> String
+ceSuperHead (Super { superHead = h, ... }) = h
+
+-- The module id, for a ROW rather than a lookup result — the row-ORDER
+-- assertion below needs the identity of EACH row in `ceRows`, not a
+-- single keyed lookup, exactly as `instRefMid`/`ieRowInst` give `IE`'s
+-- tests the same thing.  The non-module arms never occur on a `CeRow`
+-- built from a real `DInterface` (its `ifaceOrigin` is threaded straight
+-- from the decl, and this corpus stamps every fixture
+-- `OriginModule _`).
+--
+-- NAMED, NOT A WILDCARD — this tree's documented convention for a closed
+-- sum like `TyConOrigin`, not a style preference of this block's.
+-- The resolver (`resolve_*.mdk`) and `originPhrase` (`effect_rows.mdk`, pinned in
+-- origin-unresolved allow-list below) all enumerate `TyConOrigin`'s three
+-- inhabitants explicitly *"so a fourth inhabitant is made to show up"* at
+-- every match, rather than being silently absorbed by a wildcard — a
+-- wildcard here would still be TOTAL, but totality is not what the
+-- convention is protecting; DISCOVERABILITY of a future fourth constructor
+-- is.  The tree already answers the wildcard question the other way in five
+-- places, so a wildcard here would settle it unilaterally.  Per the
+-- documented remedy those five sites use, these two eliminator arms are
+-- listed in `test/typecheck_compiler_source.sh`'s origin-unresolved allow-list
+-- rather than the ratchet's grep being widened.
+ceRowOriginTag : CeRow -> String
+ceRowOriginTag r = match (ceRowIface r).irOrigin
+  OriginModule m => m
+  OriginBuiltin => "<builtin>"
+  OriginUnresolved => "<unresolved>"
+
+-- lookup-and-project in one call, so each assertion below stays one
+-- expression.
+ceRowMethodNamesAt : String -> Int -> ClassEnv -> List String
+ceRowMethodNamesAt m cur env = match ceLookupAt (ceProbeKey m) cur env
+  None => []
+  Some r => ceRowMethodNames r
+
+ceRowMethodTysAt : String -> Int -> ClassEnv -> List String
+ceRowMethodTysAt m cur env = match ceLookupAt (ceProbeKey m) cur env
+  None => []
+  Some r => map ceMethodTyStr (ceRowMethods r)
+
+ceRowTyparamsAt : String -> Int -> ClassEnv -> List String
+ceRowTyparamsAt m cur env = match ceLookupAt (ceProbeKey m) cur env
+  None => []
+  Some r => ceRowTyparams r
+
+ceRowSuperHeadsAt : String -> Int -> ClassEnv -> List String
+ceRowSuperHeadsAt m cur env = match ceLookupAt (ceProbeKey m) cur env
+  None => []
+  Some r => map ceSuperHead (ceRowSupers r)
+
+-- `superParams`/`superOrigin` are asserted SEPARATELY from `superHead` above
+-- (rather than folded into one combined string) so a mutation to any one of
+-- the three `Super` fields fails a test naming that field, not a
+-- catch-all — same discipline as the per-field `ceRow*At` accessors.
+ceSuperParams : Super -> List String
+ceSuperParams (Super { superParams = ps, ... }) = ps
+
+-- NAMED, NOT A WILDCARD — same convention, same reason, as `ceRowOriginTag`
+-- above; see its comment. Both eliminator arms are pinned in
+-- the origin-unresolved allow-list alongside `ceRowOriginTag`'s.
+ceSuperOrigin : Super -> String
+ceSuperOrigin (Super { superOrigin = (OriginModule m), ... }) = m
+ceSuperOrigin (Super { superOrigin = OriginBuiltin, ... }) = "<builtin>"
+ceSuperOrigin (Super { superOrigin = OriginUnresolved, ... }) = "<unresolved>"
+
+ceRowSuperParamsAt : String -> Int -> ClassEnv -> List String
+ceRowSuperParamsAt m cur env = match ceLookupAt (ceProbeKey m) cur env
+  None => []
+  Some r => flatMap ceSuperParams (ceRowSupers r)
+
+ceRowSuperOriginAt : String -> Int -> ClassEnv -> String
+ceRowSuperOriginAt m cur env = match ceLookupAt (ceProbeKey m) cur env
+  None => ""
+  Some r => match ceRowSupers r
+    [] => ""
+    s :: _ => ceSuperOrigin s
+
+ceRowIfaceNameAt : String -> Int -> ClassEnv -> String
+ceRowIfaceNameAt m cur env = match ceLookupAt (ceProbeKey m) cur env
+  None => ""
+  Some r => (ceRowIface r).irName
+
+-- One row's param-kind signature, rendered through `kindName` (the EXISTING
+-- `Kind -> String` total function, `:1904` — reused rather than shadowed by a
+-- test-only shortener) — takes a bare `RegKey` + ordinal rather than a
+-- module id, so it serves both the `ceProbeEnv` corpus below (via `ceProbeKey`)
+-- and the graded/ungraded fixtures further down, whose identities are minted
+-- directly rather than through `ceProbeKey`.
+ceRowParamKindNamesAt : RegKey -> Int -> ClassEnv -> List (List String)
+ceRowParamKindNamesAt key cur env = match ceLookupAt key cur env
+  None => []
+  Some r => map (ks => map kindName ks) (ceRowParamKinds r)
+
+-- ── a graded fixture: KRow inference must match `ifaceParamKindsOf` ──────────
+-- `run : f e a -> <e> a` — typaram `f`'s slot-0 argument is the bare tyvar
+-- `e`, which the SAME signature's return type also uses in an effect-tail
+-- position (`<e> a`), so slot 0 must infer `KRow` and slot 1 (`a`, never a
+-- tail) must infer `KType`.  The class env's kind rows are the production answer, so these tests grade
+-- that computation directly.
+ceGradedMethod : IfaceMethod
+ceGradedMethod =
+  IfaceMethod
+    "run"
+    (TyFun
+      (TyApp (TyApp (TyVar "f") (TyVar "e")) (TyVar "a"))
+      (TyEffect [] ["e"] (TyVar "a")))
+    None
+    None
+
+ceGradedIface : Decl
+ceGradedIface = DInterface {
+  pub = True,
+  def = False,
+  name = "Async",
+  typarams = ["f"],
+  typaramKinds = [Some (KindArrow KindEffect (KindArrow KindType KindType))],
+  supers = [],
+  methods = [ceGradedMethod],
+  ifaceOrigin = OriginModule "gmod",
+  ifaceNameLoc = None,
+}
+
+ceGradedEnv : GraphCtx -> ClassEnv
+ceGradedEnv gctx =
+  buildClassEnv gctx [declEnvModule gctx 0 "gmod" [ceGradedIface]]
+
+ceGradedKey : RegKey
+ceGradedKey = regKeyOfTab (ifaceTabKey (OriginModule "gmod") "Async")
+
+-- ── an UNGRADED fixture: every slot is still RECORDED ("EVERY slot is recorded,
+-- graded or not"; `checkGradedImplTys`' `kindIsIndex` guard, not the table, is what
+-- filters).  The class env's kind rows are the production answer, so dropping
+-- non-`KRow` rows would shift every later slot's index and mis-judge a graded impl
+-- head.  `fmap : f a -> f a` applies `f` but never puts its argument in an
+-- effect-tail position anywhere in the signature, so slot 0 must infer
+-- `KType`, not be DROPPED from the row.  A mutation deleting non-`KRow` rows
+-- leaves the graded test above untouched (its one slot IS `KRow`) and is
+-- invisible without a fixture whose only slot is NOT.
+ceFunctorMethod : IfaceMethod
+ceFunctorMethod =
+  IfaceMethod
+    "fmap"
+    (TyFun (TyApp (TyVar "f") (TyVar "a")) (TyApp (TyVar "f") (TyVar "a")))
+    None
+    None
+
+ceFunctorIface : Decl
+ceFunctorIface = DInterface {
+  pub = True,
+  def = False,
+  name = "Functor",
+  typarams = ["f"],
+  typaramKinds = [None],
+  supers = [],
+  methods = [ceFunctorMethod],
+  ifaceOrigin = OriginModule "fmod",
+  ifaceNameLoc = None,
+}
+
+ceFunctorEnv : GraphCtx -> ClassEnv
+ceFunctorEnv gctx =
+  buildClassEnv gctx [declEnvModule gctx 0 "fmod" [ceFunctorIface]]
+
+ceFunctorKey : RegKey
+ceFunctorKey = regKeyOfTab (ifaceTabKey (OriginModule "fmod") "Functor")

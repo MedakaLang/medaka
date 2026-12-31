@@ -1,5 +1,5 @@
 # META
-source_lines=272
+source_lines=271
 stages=DESUGAR,MARK
 # SOURCE
 -- Dispatch evidence as a graph (`Route`, `frontend/ast.mdk`).
@@ -101,7 +101,6 @@ noteIn cell key answer = match !cell
     cell := Some table
 
 -- [route] has children, so a reader that descends into it does so once.
-export
 isBranch : Route -> Bool
 isBranch (RKey _ _ [] []) = False
 isBranch (RKey _ _ _ _) = True
@@ -308,7 +307,7 @@ noteRead (RoutesRead routes count) route =
 (DFunDef false "lookupIn" ((PVar "cell") (PVar "key")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "cell"))) (ELam ((PVar "table")) (EApp (EApp (EVar "get") (EVar "key")) (EVar "table")))))
 (DTypeSig false "noteIn" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "a")))) (TyFun (TyVar "k") (TyFun (TyVar "a") (TyCon "Unit"))))))
 (DFunDef false "noteIn" ((PVar "cell") (PVar "key") (PVar "answer")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "table")) () (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EVar "answer")) (EVar "table"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "table") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EVar "answer")) (EVar "table"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "table"))))))))
-(DTypeSig true "isBranch" (TyFun (TyCon "Route") (TyCon "Bool")))
+(DTypeSig false "isBranch" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "isBranch" ((PCon "RKey" PWild PWild (PList) (PList))) (EVar "False"))
 (DFunDef false "isBranch" ((PCon "RKey" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isBranch" (PWild) (EVar "False"))
@@ -390,7 +389,7 @@ noteRead (RoutesRead routes count) route =
 (DFunDef false "lookupIn" ((PVar "cell") (PVar "key")) (EApp (EApp (EVar "$core.andThen") (EUnOp "!" (EVar "cell"))) (ELam ((PVar "table")) (EApp (EApp (EVar "get") (EVar "key")) (EVar "table")))))
 (DTypeSig false "noteIn" (TyConstrained ((cstr "Eq" (TyVar "k")) (cstr "Hashable" (TyVar "k"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyVar "k")) (TyVar "a")))) (TyFun (TyVar "k") (TyFun (TyVar "a") (TyCon "Unit"))))))
 (DFunDef false "noteIn" ((PVar "cell") (PVar "key") (PVar "answer")) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "table")) () (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EVar "answer")) (EVar "table"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "table") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "key")) (EVar "answer")) (EVar "table"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "table"))))))))
-(DTypeSig true "isBranch" (TyFun (TyCon "Route") (TyCon "Bool")))
+(DTypeSig false "isBranch" (TyFun (TyCon "Route") (TyCon "Bool")))
 (DFunDef false "isBranch" ((PCon "RKey" PWild PWild (PList) (PList))) (EVar "False"))
 (DFunDef false "isBranch" ((PCon "RKey" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isBranch" (PWild) (EVar "False"))

@@ -23,13 +23,12 @@ corpus () = underRoot "test/error_quality_fixtures"
 {- Top-level `.mdk` fixtures: one level under the corpus root, never the
    multi-module subdirectories (`eval/xmod*/`), which the baseline never graded. -}
 fixtures : Unit -> <IO, FileRead> Result String (List String)
-fixtures () = match fixtureFiles (corpus ())
-  Err e => Err e
-  Ok paths =>
-    let own = p => endsWith ".mdk" p && dirname (dirname p) == corpus ()
-    match sort (filter own paths)
-      [] => Err "no top-level error-quality fixtures"
-      found => Ok found
+fixtures () = do
+  paths <- fixtureFiles (corpus ())
+  let own = p => endsWith ".mdk" p && dirname (dirname p) == corpus ()
+  match sort (filter own paths)
+    [] => Err "no top-level error-quality fixtures"
+    found => Ok found
 
 subcommandFor : String -> String
 subcommandFor stage =

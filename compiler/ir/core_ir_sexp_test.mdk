@@ -1,3 +1,4 @@
+import types.tc_drive.{Driven(..)}
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
 import support.ordmap.{omEmpty, omInsert}
 import types.program_facts.{withSymbolOrigins}
@@ -55,12 +56,10 @@ import ir.core_ir_sexp_parse.{parseCProgram}
 import ir.dce.{dceFilter}
 import backend.core_validate.{validateBinderStamps}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
-import driver.loader.{
-  dropPathTriple,
-  loadErrorMessage,
-  loadProgramFilesLocatedE,
-  stdlibOwnership,
-}
+import driver.load_records.{idAndDecls}
+import driver.load_error.{loadErrorMessage}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.module_trust.{stdlibOwnership}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{elaborateModulesWithReport, driveInputsFor}
 import frontend.desugar.{desugarIn}
@@ -566,10 +565,10 @@ loweredEntry runtimeDecls coreDecls entry roots =
   match loadProgramFilesLocatedE (_ => None) entry roots
     Err e => Err (loadErrorMessage e)
     Ok mods =>
-      let pairs = map dropPathTriple mods
+      let pairs = map idAndDecls mods
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership entry roots (underRoot "stdlib") pairs
-      let (elab, _, outputs) =
+      let Driven { made = elab, outputs, ... } =
         elaborateModulesWithReport
           (driveInputsFor None flatStdlib ownedStdlib)
           False
@@ -885,11 +884,14 @@ memoOriginRoundTrip () = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   csrc <- readFile (underRoot "stdlib/core.mdk")
   let dir = underRoot "test/llvm_fixtures_typed"
-  prog <- loweredEntry (desugar (parse rsrc)) (desugar
-    (parse csrc)) "\{dir}/disp_single.mdk" [
-    dir,
-    underRoot "stdlib",
-  ]
+  prog <- loweredEntry
+    (desugar (parse rsrc))
+    (desugar (parse csrc))
+    "\{dir}/disp_single.mdk"
+    [
+      dir,
+      underRoot "stdlib",
+    ]
   let text = cprogramToSexp prog
   Ok
     (expectAll [
@@ -909,11 +911,14 @@ loweredImplOwners () = do
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   csrc <- readFile (underRoot "stdlib/core.mdk")
   let dir = underRoot "test/llvm_fixtures_typed"
-  prog <- loweredEntry (desugar (parse rsrc)) (desugar
-    (parse csrc)) "\{dir}/disp_single.mdk" [
-    dir,
-    underRoot "stdlib",
-  ]
+  prog <- loweredEntry
+    (desugar (parse rsrc))
+    (desugar (parse csrc))
+    "\{dir}/disp_single.mdk"
+    [
+      dir,
+      underRoot "stdlib",
+    ]
   let (CProgram _ _ _ impls _ facts) = prog
   let defaults =
     filter

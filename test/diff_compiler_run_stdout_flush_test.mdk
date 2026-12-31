@@ -1,22 +1,21 @@
 {- | Gate for the "run drops stdout on panic" regression over
    `test/run_stdout_flush_fixtures` (#40, #2848).
 
-   `medaka run` used to buffer a program's stdout in an in-language
-   `Ref String` and write it out with one final `putStr` after `main`
-   returned normally. Medaka panics are not catchable, so a panicking
-   program's already-printed output was silently discarded. That defeated the
-   standard probe for "did this failing program actually execute" — put a
-   `println` sentinel before the suspect expression and look for it — because
-   the sentinel was invisible whether the program ran or not, and the exit
-   code was 1 either way. #40 was nearly closed as not reproducible on
-   exactly that basis. The fix arms a flush from `run`'s own driver, hands
+   A `medaka run` that buffers a program's stdout in an in-language
+   `Ref String` and writes it out with one final `putStr` after `main` returns
+   silently discards a panicking program's already-printed output, because
+   Medaka panics are not catchable. That defeats the standard probe for "did
+   this failing program actually execute" — put a `println`
+   sentinel before the suspect expression and look for it — because
+   the sentinel is invisible whether the program ran or not, and the exit
+   code is 1 either way. So `run` arms a flush from its own driver, hands
    the runtime each non-empty printed chunk, and flushes the chunks from
    every abort path in `runtime/medaka_rt.c` before that path prints its own
    diagnostic.
 
    A compiled binary has the same bug in libc's shape: `println` writes
    through buffered stdout, which every coded abort gets flushed for free by
-   `exit()`, but the fault handler must use `_exit()` — `fflush` is not
+   `exit()`, but the fault handler must use `_exit()` — fflush is not
    async-signal-safe — which skips it. `stack_overflow_build` pins that half.
 
    Every fixture but `panic_after_empty_chunk` prints the literal line
@@ -55,10 +54,11 @@ import compiler_cli_test_support.{
   checkRunBuildAll,
   fatalOutcomeSweep,
   rosterAgreement,
+  freshDirFor,
 }
 import io.{runVerb}
-import list.{somes, zipWith}
-import string.{contains, trim}
+import list.{zipWith}
+import string.{contains}
 import test.{
   Expectation,
   expectAll,
@@ -187,7 +187,7 @@ gradeOrderRow (name, _, code) (Ok a) = (
 
 -- Every row's program written first, then all of them run side by side.
 orderExpectations : String -> <Exec, FileWrite, IO> List (String, Expectation)
-orderExpectations dir = match somes (map (orderWriteFailure dir) orderRows)
+orderExpectations dir = match filterMap (orderWriteFailure dir) orderRows
   [] =>
     zipWith
       gradeOrderRow
@@ -195,21 +195,17 @@ orderExpectations dir = match somes (map (orderWriteFailure dir) orderRows)
       (checkRunBuildAll (map (orderPaths dir) orderRows))
   unwritten => unwritten
 
--- A directory of this test's own.  Not a value wrapping `test_process.scratchDir`:
--- that would be one directory for the whole process, which a sweep removes when
--- it finishes.
-orderDir : Unit -> <Exec> Result String String
-orderDir _ = match runVerb "mktemp" ["-d"]
-  Err e => Err e
-  Ok (0, out, _) => Ok (trim out)
-  Ok (code, _, err) => Err "mktemp -d exited \{intToString code}: \{err}"
-
+-- Each block takes a directory of its own from `freshDirFor`, not
+-- `test_process.scratchDir`: that is one directory for the whole process, which
+-- a sweep removes when it finishes.
 test "run and build+exec print text and writeStdout in program order on every exit" =
-  match orderDir ()
+  match freshDirFor ()
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let result = expectEach (orderExpectations dir)
-      let _ = runVerb "rm" ["-rf", dir]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (runVerb "rm" ["-rf", dir])
       result
 
 -- # Order against the other streams
@@ -371,7 +367,11 @@ goneScript =
 -- `yes` ends when `head` leaves and says nothing on standard error.
 pipelineSource : String
 pipelineSource =
-  "main = match runCommand \"sh\" [\"-c\", \"yes | head -1\"]\n  Ok (code, out, err) => putStr \"code=\\{code} out=\\{out}err=[\\{err}]\\n\"\n  Err e => putStr \"failed: \\{e}\\n\"\n"
+  """
+  main = match runCommand "sh" ["-c", "yes | head -1"]
+    Ok (code, out, err) => putStr "code=\\{code} out=\\{out}err=[\\{err}]\\n"
+    Err e => putStr "failed: \\{e}\\n"
+  """
 
 pipelineScript : String
 pipelineScript = "\"$3\"; echo \"bin=$?\" >&2"
@@ -437,7 +437,10 @@ streamExpectations dir =
       (
         "empty input",
         expectEqual
-          (Ok ("[||]\n[||]\n", "run=0\nbin=0\n"))
+          (Ok ("[||]\n[||]\n", """
+            run=0
+            bin=0
+            """))
           (streamRun
             dir
             "empty_input"
@@ -454,11 +457,13 @@ streamExpectations dir =
     ++ map (seenExpectation dir) seenRows
 
 test "run and build+exec hand standard output over before another stream, a read, a sleep and a child, and report a failed write" =
-  match orderDir ()
+  match freshDirFor ()
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let result = expectEach (streamExpectations dir)
-      let _ = runVerb "rm" ["-rf", dir]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (runVerb "rm" ["-rf", dir])
       result
 
 -- # A standard stream that is closed from the start
@@ -502,7 +507,7 @@ done
 """
 
 test "text printed on a stream closed from the start never lands in a file the program opened" =
-  match orderDir ()
+  match freshDirFor ()
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let seen code = "bin=\{code}\nrow 1\nrow 2\n(0, \"out\\n\", \"err\\n\")\n"
@@ -570,9 +575,11 @@ stderrBytesExpectation dir (name, statements, hex) = (
 )
 
 test "run and build+exec write writeStderr' bytes unchanged and after the text printed before them" =
-  match orderDir ()
+  match freshDirFor ()
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let result = expectEach (map (stderrBytesExpectation dir) stderrBytesRows)
-      let _ = runVerb "rm" ["-rf", dir]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (runVerb "rm" ["-rf", dir])
       result

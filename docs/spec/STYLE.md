@@ -252,8 +252,8 @@ go [] acc = acc
 go (x :: xs) acc = go xs (x :: acc)
 ```
 
-The formatter enforces this (`compiler/tools/printer.mdk`, `printBinOp` and
-`printPat`); there is no operand-dependent spacing anywhere in the printer.
+The formatter enforces this (`compiler/tools/printer_expr.mdk`, `printBinOp`, and
+`printPat` in `printer_patterns.mdk`); there is no operand-dependent spacing anywhere in the printer.
 
 ## 10. `export` sits on its own line above a value's type signature
 

@@ -20,7 +20,9 @@ import frontend.route.{
   sharedRoutes,
   writtenNumber,
 }
-import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
+import test.{
+  expectAll, expectEqual, expectNone, expectFalse, expectNotEqual, expectTrue
+}
 
 idOf : Route -> String
 idOf (RKey (RouteId n) _ _ _) = n
@@ -113,9 +115,7 @@ test "a rewrite reaches the leaves and keeps the sharing" =
   let renamed = mapRoute rename (ladder (RDict "d") 60)
   expectAll [
     expectEqual (idOf (ladder (RDict "e") 60)) (idOf renamed),
-    expectEqual
-      None
-      (map idOf (rewriteRoute (const None) (ladder (RDict "d") 60))),
+    expectNone (map idOf (rewriteRoute (const None) (ladder (RDict "d") 60))),
     expectEqual
       (Some "")
       (map idOf (rewriteRoute (const None) (instanceRoute "leaf" [] []))),
@@ -148,10 +148,10 @@ test "a writer and a reader number the nodes alike" =
   let _ = noteRead read first
   let _ = noteRead read second
   expectAll [
-    expectEqual None before,
+    expectNone before,
     expectEqual [Some 0, Some 1] (map (writtenNumber written) [first, second]),
     expectEqual
       [Some (idOf first), Some (idOf second), None]
       (map (n => map idOf (readBack read n)) [0, 1, 2]),
-    expectEqual None (writtenNumber written (instanceRoute "leaf" [] [])),
+    expectNone (writtenNumber written (instanceRoute "leaf" [] [])),
   ]

@@ -18,6 +18,8 @@
    under the key of its import closure. Its companion `.mdke` holds the marked
    declarations and evidence needed by elaboration. -}
 
+import types.tc_state.{interfaceHighWater}
+import types.tc_drive.{StepKeys(..)}
 import support.path.{hostText, hostTextAt, dirOf, baseName, joinPath}
 import args.{
   Args, ArgSpec, FlagSpec, spec, switch, valueList, withStrictDash, parse, flag,
@@ -45,10 +47,9 @@ import driver.diagnostics.{
 }
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.diag_text.{ppDiagCliSrc}
-import driver.loader.{
-  isPreludeFile, loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust,
-  dropPathTriple
-}
+import driver.module_trust.{isPreludeFile, stdlibOwnership, projectTrust}
+import driver.loader.{loadProgramFilesLocatedNotesE}
+import driver.load_records.{idAndDecls}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parser.{parseLocated}
 import support.ordmap.{
@@ -68,7 +69,6 @@ import types.module_interface_sexp.{
   isModuleFile, readModuleFileKeyWith
 }
 import types.module_tree_sexp.{treeFileCodec, treeFileTag, treePayloadOf}
-import types.tc_state.{interfaceHighWater}
 import types.interface_sexp.{
   PreludeInterfaceFile(..), InterfaceSection(..), encodeInterface,
   readInterface, readInterfaceGated, renderFault, mergeSections
@@ -87,7 +87,6 @@ import types.prelude_interface.{
 }
 import types.publish.{ppPubScheme}
 import types.target_profile.{TargetProfile, lookupProfile, selectedProfile}
-import types.tc_types.{StepKeys(..)}
 import types.typecheck.{elaborateModulesChainReport}
 
 -- ── help ────────────────────────────────────────────────────────────────────
@@ -250,7 +249,8 @@ driveCore inputs =
     _ => []
   (errors, trivial)
 
--- `buildInterfaceFile` over prelude texts already read.
+-- The interface file of the prelude [modulePath] names, from its two texts, checked
+-- under [targets] (profile names; none means the default targets).
 buildInterfaceFileFrom : String ->
   String ->
   String ->
@@ -411,7 +411,7 @@ probeDiagnostics inputs probe =
           exports
           (openQuery (freshLoad (_ => None) entry roots rt core)))
     Ok (mods, _) =>
-      let pairs = map dropPathTriple mods
+      let pairs = map idAndDecls mods
       let (flat, owned) = stdlibOwnership entry roots inputs.pnStdlibDir pairs
       let chain = chainKeyOf entry roots
       let record =
@@ -1001,7 +1001,6 @@ showDeclsFile path = match readFile path
       putStrLn (joinNl (showDeclsLines (framedDigestOf text) key pd))
 
 -- The header and counts of an elaborated-trees file; [digest] is the file's own.
-export
 showElabLines : String -> InterfaceKey -> PreludeElab -> List String
 showElabLines digest key pe =
   showHeaderLines

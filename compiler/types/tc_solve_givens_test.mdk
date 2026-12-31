@@ -4,14 +4,32 @@
 -- the route a binder stamps.
 -- One property: adding a given never removes a goal a given already answered.  Each test
 -- mints its own graph record.  The rejections and acceptances a signature's givens
--- produce through one whole check are in `typecheck_test`.
+-- produce through one whole check are in `typecheck_instances_test`.
 
+import types.tc_types.{GraphCtx, ModuleCtx(..)}
+import types.tc_slots.{
+  GivenEntry(..), GivenProvenance(..), PredicateSlot(..), PredicateSlotArgs(..)
+}
+import types.tc_boundary_goals.{StatedContext(..)}
+import types.tc_state.{currentScopeStore, dictParamName, probeGraphCtx}
 import types.tc_mono.{tconBuiltin, tconFrom}
+import types.tc_slot_tables.{predicateSlotIndexOf}
+import types.tc_solve_givens.{
+  givenAnswers, givenRoute, givensOnChain, givenFor, predicateSlotKnownArgs,
+  goalGivenAt, predicateSlotIds, predicateSlotIdsAt, predicateSupers,
+  projectedGivenOf, pushGiven, registerSlotPredGivens, contextVectorsAt,
+  slotsGivenWithin, slotStates, stateContext
+}
+import types.tc_mono_test.{MTy(..), genClosed}
+import types.tc_module_test.{prepared}
+import types.tc_unify_test.{boundedString}
+import types.tc_test_support_test.{boolM, fresh, ifaceOf, intM, varM}
 import list.{reverse, sort}
 import test.{
   expectAll,
   expectEach,
   expectEqual,
+  expectNone,
   expectFalse,
   expectTrue,
 }
@@ -20,33 +38,6 @@ import types.effect_rows.{pureRow}
 import types.evidence.{ScopeId}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
 import types.scopes.{ScopeOwner(..), binderAt, freshScope}
-import types.tc_mono_test.{MTy(..), genClosed}
-import types.tc_module_test.{prepared}
-import types.tc_unify_test.{boundedString}
-import types.tc_solve_givens.{
-  givenAnswers,
-  givenRoute,
-  givensOnChain,
-  givenFor,
-  predicateSlotKnownArgs,
-  goalGivenAt,
-  predicateSlotIds,
-  predicateSlotIdsAt,
-  predicateSupers,
-  projectedGivenOf,
-  pushGiven,
-  registerSlotPredGivens,
-  contextVectorsAt,
-  slotsGivenWithin,
-  slotStates,
-  stateContext,
-}
-import types.tc_state.{currentScopeStore, dictParamName, probeGraphCtx}
-import types.tc_test_support_test.{boolM, fresh, ifaceOf, intM, varM}
-import types.tc_types.{
-  predicateSlotIndexOf, GivenEntry(..), GivenProvenance(..), GraphCtx,
-  ModuleCtx(..), PredicateSlot(..), PredicateSlotArgs(..), StatedContext(..)
-}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -309,15 +300,11 @@ test "givenFor answers with the given built at the goal's vector" =
     ),
     (
       "sibling scope",
-      expectEqual
-        None
-        (map length (givenVectorAt gctx (ifaceOf "A") [intM] other)),
+      expectNone (map length (givenVectorAt gctx (ifaceOf "A") [intM] other)),
     ),
     (
       "other args",
-      expectEqual
-        None
-        (map length (givenVectorAt gctx (ifaceOf "A") [boolM] outer)),
+      expectNone (map length (givenVectorAt gctx (ifaceOf "A") [boolM] outer)),
     ),
     (
       "goalGivenAt is the same answer",
@@ -350,7 +337,7 @@ test "of two givens at two authorities the goal's own answers it, whichever came
       expectEqual (Some (map ppMono plain)) (heldTo [plain, bounded] plain),
       expectEqual (Some (map ppMono plain)) (heldTo [bounded, plain] plain),
       -- a given at another authority is another predicate
-      expectEqual None (heldTo [plain] [boundedString "b.com/*"]),
+      expectNone (heldTo [plain] [boundedString "b.com/*"]),
     ]
 
 test "a stated context is read inside its scope before its givens are registered" =
@@ -413,8 +400,7 @@ test "projectedGivenOf finds the projection recorded under a binder and path, no
     expectEqual
       (Some "Base")
       (map (g => g.geSlot.psIface.irName) (projectedGivenOf gctx parent [0])),
-    expectEqual
-      None
+    expectNone
       (map (g => g.geSlot.psIface.irName) (projectedGivenOf gctx parent [1])),
   ]
 

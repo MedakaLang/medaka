@@ -1,5 +1,5 @@
 # META
-source_lines=214
+source_lines=211
 stages=DESUGAR,MARK
 # SOURCE
 -- Unit objects: the object code of the units of a unit build, kept from one
@@ -45,7 +45,6 @@ public export data UnitObjects = UnitObjects {
 
 -- How many compilers run at once: `MEDAKA_CODEGEN_JOBS`, four unless it is a
 -- number above zero.
-export
 unitObjectJobs : Unit -> <IO> Int
 unitObjectJobs () = match stringToInt (envOr "MEDAKA_CODEGEN_JOBS" "")
   Some n if n > 0 => n
@@ -53,7 +52,6 @@ unitObjectJobs () = match stringToInt (envOr "MEDAKA_CODEGEN_JOBS" "")
 
 -- Whether [name] is the name a unit store gives a unit's IR: a SHA-256 in hex
 -- and `.ll`.
-export
 isStoredUnit : String -> Bool
 isStoredUnit name =
   endsWith ".ll" name
@@ -66,7 +64,6 @@ isHexDigit c = c >= '0' && c <= '9' || c >= 'a' && c <= 'f'
 -- The directory of the store at [store] that holds the objects [cc] makes
 -- under [flags].  The compiler's own version is in its name, so another
 -- compiler, or other flags, never read these.
-export
 unitObjectDir : String -> String -> List String -> <IO> Result String String
 unitObjectDir store cc flags = do
   version <- ccVersionText cc
@@ -230,13 +227,13 @@ sweepUnitObjects objects =
 (DUse false (UseGroup ("string") ((mem "endsWith" false))))
 (DUse false (UseAlias ("string") "S"))
 (DData Public "UnitObjects" () ((variant "UnitObjects" (ConNamed (field "uoInputs" (TyApp (TyCon "List") (TyCon "String"))) (field "uoCompiled" (TyCon "Int")) (field "uoReused" (TyCon "Int")) (field "uoDamaged" (TyCon "Int"))))) ())
-(DTypeSig true "unitObjectJobs" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Int"))))
+(DTypeSig false "unitObjectJobs" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Int"))))
 (DFunDef false "unitObjectJobs" ((PLit LUnit)) (EMatch (EApp (EVar "stringToInt") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_CODEGEN_JOBS"))) (ELit (LString "")))) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EVar "n")) (arm PWild () (ELit (LInt 4)))))
-(DTypeSig true "isStoredUnit" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isStoredUnit" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isStoredUnit" ((PVar "name")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".ll"))) (EVar "name")) (EBinOp "==" (EApp (EVar "stringLength") (EVar "name")) (ELit (LInt 67)))) (EApp (EApp (EVar "all") (EVar "isHexDigit")) (EApp (EVar "S.toChars") (EApp (EVar "chopExt") (EVar "name"))))))
 (DTypeSig false "isHexDigit" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isHexDigit" ((PVar "c")) (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "a"))) (EBinOp "<=" (EVar "c") (ELit (LChar "f"))))))
-(DTypeSig true "unitObjectDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DTypeSig false "unitObjectDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "unitObjectDir" ((PVar "store") (PVar "cc") (PVar "flags")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ccVersionText") (EVar "cc"))) (ELam ((PVar "version")) (ELet false (PVar "key") (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EApp (EVar "encodeUtf8") (EApp (EVar "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags")))))) (EApp (EVar "Ok") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "store")) (ELit (LString "objects")))) (EApp (EApp (EVar "S.take") (ELit (LInt 24))) (EVar "key"))))))))
 (DTypeSig false "objectPath" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "objectPath" ((PVar "cc") (PVar "flags") (PVar "path")) (EIf (EApp (EVar "isStoredUnit") (EApp (EVar "baseOf") (EVar "path"))) (EMatch (ETuple (EApp (EApp (EApp (EVar "unitObjectDir") (EApp (EVar "dirOf") (EVar "path"))) (EVar "cc")) (EVar "flags")) (EApp (EVar "statFile") (EVar "path"))) (arm (PTuple (PCon "Ok" (PVar "dir")) (PCon "Ok" (PTuple (PVar "size") PWild (PCon "True") PWild))) () (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "chopExt") (EApp (EVar "baseOf") (EVar "path"))))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "size")))) (ELit (LString ".o")))))) (arm PWild () (EVar "None"))) (EVar "None")))
@@ -265,13 +262,13 @@ sweepUnitObjects objects =
 (DUse false (UseGroup ("string") ((mem "endsWith" false))))
 (DUse false (UseAlias ("string") "S"))
 (DData Public "UnitObjects" () ((variant "UnitObjects" (ConNamed (field "uoInputs" (TyApp (TyCon "List") (TyCon "String"))) (field "uoCompiled" (TyCon "Int")) (field "uoReused" (TyCon "Int")) (field "uoDamaged" (TyCon "Int"))))) ())
-(DTypeSig true "unitObjectJobs" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Int"))))
+(DTypeSig false "unitObjectJobs" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Int"))))
 (DFunDef false "unitObjectJobs" ((PLit LUnit)) (EMatch (EApp (EVar "stringToInt") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_CODEGEN_JOBS"))) (ELit (LString "")))) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">" (EVar "n") (ELit (LInt 0))))) (EVar "n")) (arm PWild () (ELit (LInt 4)))))
-(DTypeSig true "isStoredUnit" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isStoredUnit" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isStoredUnit" ((PVar "name")) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "endsWith") (ELit (LString ".ll"))) (EVar "name")) (EBinOp "==" (EApp (EVar "stringLength") (EVar "name")) (ELit (LInt 67)))) (EApp (EApp (EDictApp "all") (EVar "isHexDigit")) (EApp (EVar "S.toChars") (EApp (EVar "chopExt") (EVar "name"))))))
 (DTypeSig false "isHexDigit" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isHexDigit" ((PVar "c")) (EBinOp "||" (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "a"))) (EBinOp "<=" (EVar "c") (ELit (LChar "f"))))))
-(DTypeSig true "unitObjectDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DTypeSig false "unitObjectDir" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "unitObjectDir" ((PVar "store") (PVar "cc") (PVar "flags")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ccVersionText") (EVar "cc"))) (ELam ((PVar "version")) (ELet false (PVar "key") (EApp (EVar "Hex.encode") (EApp (EVar "Sha256Fast.digest") (EApp (EVar "encodeUtf8") (EApp (EMethodRef "debug") (ETuple (EVar "cc") (EVar "version") (EVar "flags")))))) (EApp (EVar "Ok") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "joinPath") (EVar "store")) (ELit (LString "objects")))) (EApp (EApp (EVar "S.take") (ELit (LInt 24))) (EVar "key"))))))))
 (DTypeSig false "objectPath" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "objectPath" ((PVar "cc") (PVar "flags") (PVar "path")) (EIf (EApp (EVar "isStoredUnit") (EApp (EVar "baseOf") (EVar "path"))) (EMatch (ETuple (EApp (EApp (EApp (EVar "unitObjectDir") (EApp (EVar "dirOf") (EVar "path"))) (EVar "cc")) (EVar "flags")) (EApp (EVar "statFile") (EVar "path"))) (arm (PTuple (PCon "Ok" (PVar "dir")) (PCon "Ok" (PTuple (PVar "size") PWild (PCon "True") PWild))) () (EApp (EVar "Some") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "chopExt") (EApp (EVar "baseOf") (EVar "path"))))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "size")))) (ELit (LString ".o")))))) (arm PWild () (EVar "None"))) (EVar "None")))

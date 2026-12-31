@@ -287,9 +287,8 @@ compiler/tools/prop_runner_test.mdk"
 # same sprint. A filename entry granted on "nothing calls this file" cannot survive
 # the file acquiring callers, so the exemption is pinned to its four actual lines
 # the way the typecheck family's is.
-# `types/tc_env_test.mdk` holds the impl-environment probe corpus (the `ieByHead` immunity
-# probe row carries an unresolved impl origin) that used to sit in `tc_env.mdk` beside the
-# doctests it served; the fixture is a test input and the file feeds no pipeline stage.
+# `types/tc_impl_env_test.mdk` holds the impl-environment probe corpus (the `ieByHead` immunity
+# probe row carries an unresolved impl origin); the fixture is a test input and the file feeds no pipeline stage.
 # The scope and typecheck sibling tests observe unresolved default-owner origins
 # in total matches. Their sole eliminator lines are pinned below; this grants no
 # new constructor mint.
@@ -320,7 +319,7 @@ originun_allowed="compiler/backend/bc_emit_pattern_test.mdk
 compiler/backend/package_identity_sexp_test.mdk
 compiler/backend/wasm_fn_values_test.mdk
 compiler/entries/fuzz_gen_main.mdk
-compiler/eval/eval_test.mdk
+compiler/eval/patterns_test.mdk
 compiler/frontend/ast.mdk
 compiler/frontend/ast_codec.mdk
 compiler/frontend/ast_codec_test.mdk
@@ -354,9 +353,10 @@ compiler/types/interface_sexp.mdk
 compiler/types/prelude_elab_test.mdk
 compiler/types/route_key.mdk
 compiler/types/scopes_test.mdk
+compiler/types/tc_class_env_test.mdk
 compiler/types/tc_decls_types.mdk
 compiler/types/tc_dispatch_evidence.mdk
-compiler/types/tc_env_test.mdk
+compiler/types/tc_impl_env_test.mdk
 compiler/types/tc_mono.mdk
 compiler/types/tc_solve.mdk
 compiler/types/tc_stamp.mdk
@@ -386,7 +386,7 @@ echo "  ok: $(printf '%s\n' "$tyconun_actual" | grep -c .) pre-resolve producer 
 # The remedy is a record UPDATE (`DData { d | dataCtors = … }`), which is what every
 # rebuild site in the tree now uses.
 #
-# ⚠️ `tools/printer.mdk` IS on this list, and it is the one entry that is not
+# ⚠️ `tools/printer_decl.mdk` IS on this list, and it is the one entry that is not
 # pre-resolve. `printNamedFieldData`'s fallback arm builds a throwaway `DData` purely
 # to reach `printDecl`'s arm, and every renderer STRIPS decl identity the way `ELoc`
 # is stripped — so the origin of that node is unobservable by construction, and the
@@ -398,7 +398,7 @@ declun_allowed="compiler/entries/fuzz_gen_main.mdk
 compiler/frontend/ast.mdk
 compiler/frontend/parse_decls.mdk
 compiler/ir/dce_test.mdk
-compiler/tools/printer.mdk"
+compiler/tools/printer_decl.mdk"
 declun_actual=$(ratchet_producer_files 'dDataUnresolved|dTypeAliasUnresolved|dNewtypeUnresolved|dInterfaceUnresolved')
 if [ "$declun_actual" != "$declun_allowed" ]; then
   echo "FAIL: the #1110 decl-layer unresolved-producer set changed."
@@ -481,17 +481,17 @@ if [ "$originun_actual" != "$originun_allowed" ]; then
 fi
 echo "  ok: $(printf '%s\n' "$originun_actual" | grep -c .) OriginUnresolved constructor site(s)"
 
-# The sibling test mints no unresolved sentinel and observes none.
-tctest_originun_actual=$(grep -w 'OriginUnresolved' "$ROOT/compiler/types/typecheck_test.mdk" \
+# The tests of the entry mint no unresolved sentinel and observe none.
+tctest_originun_actual=$(grep -hw 'OriginUnresolved' "$ROOT"/compiler/types/typecheck_*test.mdk \
   | sed 's/^[[:space:]]*//' \
   | grep -vE '^--' \
   | LC_ALL=C sort)
 if [ -n "$tctest_originun_actual" ]; then
-  echo "FAIL: compiler/types/typecheck_test.mdk names OriginUnresolved; no sentinel mint."
+  echo "FAIL: a compiler/types/typecheck_*test.mdk names OriginUnresolved; no sentinel mint."
   printf '%s\n' "$tctest_originun_actual" | sed 's/^/    /'
   exit 1
 fi
-echo "  ok: typecheck_test.mdk names no OriginUnresolved"
+echo "  ok: typecheck_*test.mdk name no OriginUnresolved"
 
 # The extracted scope service has its own total default-origin observer.
 scopetest_originun_allowed='OriginUnresolved =>'
@@ -595,7 +595,7 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # ⚠️ ARCH B-2.1-a3 (Stage B sprint) ADDED ONE LINE, AND IT IS THE FIRST ENTRY ON THIS
 # LIST THAT *CONSTRUCTS* — stated plainly because that is a stronger claim than every
 # entry above it. `implOrigin = OriginUnresolved,` is inside `ieLooseImplIn`, a
-# TEST FIXTURE in `compiler/types/tc_env_test.mdk` (grep `ieLooseImplIn`), not a production
+# TEST FIXTURE in `compiler/types/tc_impl_env_test.mdk` (grep `ieLooseImplIn`), not a production
 # mint: the #1519 entries above have `OriginUnresolved` on the LEFT of an eliminator
 # arm, whereas this one puts it on the right.
 #
@@ -829,7 +829,7 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     two bare heads. It words a mismatch that `unify` has already refused (the whole
 #     types, not an argument pair) and decides nothing about acceptance.
 #   `TCon "Expectation" (OriginModule "test") => True`  — `isTestExpectation`
-#     (`compiler/types/tc_infer.mdk`): a discarded value of the stdlib `test`
+#     (`compiler/types/tc_discard.mdk`): a discarded value of the stdlib `test`
 #     module's type is answered with `expectAll`. It READS the origin against a
 #     literal, as `mainIsAsyncNow` does, so a program's own `Expectation` keeps the
 #     general help; it only chooses the wording of an error already raised.
@@ -1001,17 +1001,20 @@ echo "  ok: $prim_n distinct tconBuiltin head(s), all in resolve's primitiveType
 # whole argument vector.  The lookups keyed by a type variable, by (variable, interface) or
 # by the interface alone are retired below, with the type-variable registry they read.
 predicate_slot_src="$ROOT/compiler/types/typecheck.mdk"
-tc_types_src="$ROOT/compiler/types/tc_types.mdk"
-eval_src="$ROOT/compiler/eval/eval.mdk"
-tc_env_src="$ROOT/compiler/types/tc_env.mdk"
+eval_src="$ROOT/compiler/eval/dict_params.mdk"
+tc_term_env_src="$ROOT/compiler/types/tc_term_env.mdk"
+tc_class_env_src="$ROOT/compiler/types/tc_class_env.mdk"
 tc_trace_sink_src="$ROOT/compiler/types/tc_solve_test_support_test.mdk"
 # Absence anchors read every declaration of the former single file: typecheck.mdk plus the tc_*.mdk layer modules.
 tc_union_src="$RESULTS/tc_union.mdk"
 cat "$predicate_slot_src" "$ROOT"/compiler/types/tc_*.mdk > "$tc_union_src"
+# The typechecker's data declarations: the state records of tc_types and the data modules beside it.
+tc_types_src="$RESULTS/tc_data.mdk"
+cat $ROOT/compiler/types/tc_decl_envs.mdk $ROOT/compiler/types/tc_slots.mdk $ROOT/compiler/types/tc_slot_tables.mdk $ROOT/compiler/types/tc_goals.mdk $ROOT/compiler/types/tc_boundary_goals.mdk $ROOT/compiler/types/tc_walks.mdk $ROOT/compiler/types/tc_grant_state.mdk $ROOT/compiler/types/tc_mark_sets.mdk $ROOT/compiler/types/tc_trace.mdk $ROOT/compiler/types/tc_bindings.mdk $ROOT/compiler/types/tc_bodies.mdk $ROOT/compiler/types/tc_held.mdk $ROOT/compiler/types/tc_impl_match.mdk $ROOT/compiler/types/tc_types.mdk $ROOT/compiler/types/tc_drive.mdk > "$tc_types_src"
 # The predicate-slot pins read typecheck.mdk, the declaration layer and the solver layer together: rows of the
 # former single file that moved to tc_decls or a tc_solve_* module stay pinned by the same text.
 predicate_slot_rows_src="$RESULTS/predicate_slot_rows.mdk"
-predicate_slot_row_files="$predicate_slot_src $ROOT/compiler/types/tc_decls.mdk $ROOT/compiler/types/tc_solve_givens.mdk $ROOT/compiler/types/tc_solve_entail.mdk $ROOT/compiler/types/tc_solve.mdk $ROOT/compiler/types/tc_solve_check.mdk $ROOT/compiler/types/tc_shadow.mdk $ROOT/compiler/types/tc_grants.mdk $ROOT/compiler/types/tc_carried.mdk $ROOT/compiler/types/tc_effects.mdk $ROOT/compiler/types/tc_occurrence.mdk $ROOT/compiler/types/tc_mark.mdk $ROOT/compiler/types/tc_groups.mdk $ROOT/compiler/types/tc_pat.mdk $ROOT/compiler/types/tc_infer_records.mdk $ROOT/compiler/types/tc_infer.mdk $ROOT/compiler/types/tc_elab.mdk $ROOT/compiler/types/tc_global.mdk $ROOT/compiler/types/tc_stamp.mdk $ROOT/compiler/types/tc_module.mdk"
+predicate_slot_row_files="$predicate_slot_src $ROOT/compiler/types/tc_decls.mdk $ROOT/compiler/types/tc_solve_givens.mdk $ROOT/compiler/types/tc_solve_entail.mdk $ROOT/compiler/types/tc_solve.mdk $ROOT/compiler/types/tc_solve_check.mdk $ROOT/compiler/types/tc_shadow.mdk $ROOT/compiler/types/tc_grants.mdk $ROOT/compiler/types/tc_carried.mdk $ROOT/compiler/types/tc_effects.mdk $ROOT/compiler/types/tc_occurrence.mdk $ROOT/compiler/types/tc_mark.mdk $ROOT/compiler/types/tc_groups.mdk $ROOT/compiler/types/tc_pat.mdk $ROOT/compiler/types/tc_infer_records.mdk $ROOT/compiler/types/tc_application.mdk $ROOT/compiler/types/tc_operators.mdk $ROOT/compiler/types/tc_value_slots.mdk $ROOT/compiler/types/tc_infer_names.mdk $ROOT/compiler/types/tc_signatures.mdk $ROOT/compiler/types/tc_local_binding.mdk $ROOT/compiler/types/tc_match_checks.mdk $ROOT/compiler/types/tc_literal_ranges.mdk $ROOT/compiler/types/tc_discard.mdk $ROOT/compiler/types/tc_infer.mdk $ROOT/compiler/types/tc_elab.mdk $ROOT/compiler/types/tc_global.mdk $ROOT/compiler/types/tc_stamp.mdk $ROOT/compiler/types/tc_module.mdk $ROOT/compiler/types/tc_goal_preds.mdk $ROOT/compiler/types/tc_residual.mdk $ROOT/compiler/types/tc_ambiguity.mdk $ROOT/compiler/types/tc_num_default.mdk $ROOT/compiler/types/tc_undetermined.mdk $ROOT/compiler/types/tc_written_context.mdk"
 cat $predicate_slot_row_files > "$predicate_slot_rows_src"
 # The method-return trace publisher lives in tc_solve_test.mdk; its rows are sliced like the layer's but stay out of the concatenated source above.
 predicate_slot_row_files="$predicate_slot_row_files $ROOT/compiler/types/tc_solve_test.mdk"
@@ -1064,7 +1067,7 @@ gctx.crossRun.crossModuleMethodPredicateSlotsQualRef
 methodDictArityOf : ModuleCtx -> String -> Int
 resolveMethodDicts : SiteCtx -> List PendingMethodDict -> Unit
 pending.pmdRoutesRef :=
-slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
+slotRoute : SiteCtx -> ScopeId -> PredicateSlot -> Route
 realizeRecDictApps : SiteCtx -> List RecDictApp -> Unit'
 
 printf '%s\n' "$predicate_slot_required" | while IFS= read -r required; do
@@ -1092,7 +1095,7 @@ require_signature_scope() {
     exit 1
   fi
 }
-require_signature_flat 'registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int -> List Require -> Unit'
+require_signature_flat 'registerReqSlots : ModuleCtx -> ScopeId -> ImplHeadVars -> Int -> List Require -> Unit'
 require_signature_flat 'recordCallObligations : ModuleCtx -> List CSlot -> List Mono -> List (List Mono) -> Unit'
 require_signature_flat 'dedupPredicateSlots : List PredicateSlot -> List PredicateSlot'
 require_signature_flat 'pushGiven : GraphCtx -> GivenProvenance -> PredicateSlot -> EvidenceBinderId -> Unit'
@@ -1144,7 +1147,7 @@ printf '%s\n' "$method_row_required" | while IFS= read -r required; do
   fi
 done || exit 1
 
-if ! grep -Fq 'legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)' "$tc_env_src"; then
+if ! grep -Fq 'legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)' "$tc_term_env_src"; then
   echo "FAIL: #2549 method-row preparation is missing required source: legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)"
   exit 1
 fi
@@ -1236,15 +1239,15 @@ done || exit 1
 # part of the contract.
 predicate_slot_flat="$(tr '\n' ' ' < "$predicate_slot_rows_src" | tr -s ' ')"
 # Full signatures of the route producers; fmt wraps them, so they are matched flattened.
-route_producer_sigs='slotRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
-stampOpRouteVal : SiteCtx -> Bool -> String -> ScopeId -> String -> Mono -> String -> Route'
+route_producer_sigs='slotRoutes : SiteCtx -> ScopeId -> List PredicateSlot -> List Route
+stampOpRouteVal : SiteCtx -> Bool -> ScopeId -> String -> Mono -> String -> Route'
 printf '%s\n' "$route_producer_sigs" | while IFS= read -r required; do
   if ! printf '%s\n' "$predicate_slot_flat" | grep -Fq "$required"; then
     echo "FAIL: #1318 predicate-slot producer authority is missing required source: $required"
     exit 1
   fi
 done || exit 1
-numeric_predicate_expr_required='_ => tagRef := numericReturnRoute route routes
+numeric_predicate_expr_required='stampRoute site (numericReturnRoute route routes)
 let split = binopRouteSplit route'
 printf '%s\n' "$numeric_predicate_expr_required" | while IFS= read -r required; do
   if ! printf '%s\n' "$predicate_slot_flat" | grep -Fq "$required"; then
@@ -1267,7 +1270,7 @@ numeric_return_inst_body="$(sed -n '/^entailInst .*EKNumReturn/,/^entailInst .*E
 numeric_return_inst_required='  let goals = predicate.predicateArguments
   match ieSelectRowByIface sx env predicate.predicateInterface goals
       let route = instanceRoute (rowRouteKey row) []
-      let routes = implDictRoutesForRow sx encl useScope goals row'
+      let routes = implDictRoutesForRow sx useScope goals row'
 printf '%s\n' "$numeric_return_inst_required" | while IFS= read -r required; do
   if ! printf '%s\n' "$numeric_return_inst_body" | grep -Fq "$required"; then
     echo "FAIL: numeric return instance arm is missing required source: $required"
@@ -1380,7 +1383,7 @@ require_typecheck_arm uOblArgs callOblsWindow 'OpExactReturn request => optionOr
 require_typecheck_arm checkCallObligationsU noteNumericObligationChecked 'let occs = uOblArgs mctx.mcGraph o'
 require_typecheck_arm recordSite recordNumLitSite 'Some request => SKExactReturn implRef request'
 require_typecheck_arm recordSite recordNumLitSite 'Some request => optionOr ev request.mrrGoalEv'
-require_typecheck_arm recordSite recordNumLitSite '      siteEv)'
+require_typecheck_arm recordSite recordNumLitSite '      peEv = siteEv,'
 require_typecheck_arm_flat recordSite recordNumLitSite 'recordMethodDictsFromSlots env.teDyn.dcModule node row.msrMethodSlots methodRef innerRef subst _ =>'
 require_typecheck_arm recordMethodLevelSlotsOwned recordInstantiatedMethodLevelSlots 'instantiateMethodPredicateSlots mctx.mcGraph row.msrMethodSlots subst'
 
@@ -1414,16 +1417,17 @@ if printf '%s\n' "$ordinary_return_complete_check" | grep -Fq 'checkOneCallOblig
 fi
 # The absent-formals and non-return projections are the licensed legacy arms.
 ordinary_return_legacy_check="$(printf '%s\n' "$ordinary_return_check_body" | sed -n '/      None =>/,/    _ =>/p' | tr '\n' ' ' | tr -s ' ')"
-if ! printf '%s\n' "$ordinary_return_legacy_check" | grep -Fq 'checkOneCallObligation mctx deferNonGround univ iface occs loc o.uoScope'; then
+if ! printf '%s\n' "$ordinary_return_legacy_check" | grep -Fq 'checkOneCallObligation mctx deferNonGround univ (PredAt iface occs loc) o.uoScope'; then
   echo "FAIL: absent-formals ordinary return no longer retains the legacy checker"
   exit 1
 fi
 
 ordinary_return_stamp_body="$(slice_rows resolveExactReturnSite resolveNumLitSite; slice_rows exactReturnRoutes numericReturnRoute)"
 ordinary_return_stamp_required='      let resolution = solveExactReturnOnce sx request
-        exactReturnRoutes sx name encl scope (omHasKey name rpNames) resolution
-exactReturnRoutes sx name encl scope isReturnPosition resolution = match (
-    methodReturnEvidenceRoutes sx encl scope prerequisites,'
+        exactReturnRoutes
+          resolution
+exactReturnRoutes sx name scope isReturnPosition resolution = match (
+    methodReturnEvidenceRoutes sx scope prerequisites,'
 printf '%s\n' "$ordinary_return_stamp_required" | while IFS= read -r required; do
   if ! printf '%s\n' "$ordinary_return_stamp_body" | grep -Fq "$required"; then
     echo "FAIL: ordinary return route adapter is missing required source: $required"
@@ -1454,10 +1458,11 @@ fi
 # Arithmetic with a prelude Num declaration carries that exact predicate through
 # its single route goal. The scalar-only recorder remains only as the fallback
 # inside recordBinopGoals for prelude-free arithmetic.
-numeric_operator_required='  recordBinopGoals at.teDyn.dcModule ev op dref lt
+numeric_operator_required='  recordBinopGoals
+    opOperand = lt,
 goalOfKind _mctx _ _ (EKPredicateOp _ predicate) = Some predicate
-entailInst sx name m encl useScope _ (EKPredicateOp _ predicate) =
-  (stampPredicateOpRouteVal sx encl useScope name m predicate, [])'
+entailInst sx name m useScope _ (EKPredicateOp _ predicate) =
+  (stampPredicateOpRouteVal sx useScope name m predicate, [])'
 printf '%s\n' "$numeric_operator_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$predicate_slot_rows_src"; then
     echo "FAIL: exact numeric operator predicate transport is missing: $required"
@@ -1491,15 +1496,15 @@ fi
 # `settleLocalBoundary` before it closes the effect scope, and says only what becomes of
 # its numeric variables.  A recursive `let` does so in `inferRecursiveValue`.
 local_boundaries='inferRecursiveValue sourceBindingArity NumBoundaryOwnedMember
-blockLet inferRecordCreate NumBoundaryOwnedMember
-inferLetSimple inferLetBody NumBoundaryOwnedMember
+inferLetVar bindLetPattern NumBoundaryOwnedMember
+inferLetPattern inferIf NumBoundaryOwnedMember
 processLetGroup inferLetBinds NumBoundaryOwnedGroup'
 printf '%s\n' "$local_boundaries" | while read -r reader next disposition; do
   require_typecheck_arm_flat "$reader" "$next" "finishValueEffectsKeeping env.teDyn $disposition"
 done || exit 1
-for reader in 'blockLet inferRecordCreate' 'inferLetSimple inferLetBody' \
+for reader in 'inferLetVar bindLetPattern' 'inferLetPattern inferIf' \
   'processLetGroup inferLetBinds' 'blockRecLet blockLet'; do
-  require_typecheck_arm ${reader% *} ${reader#* } 'exitLevel env.teDyn.dcModule ()'
+  require_typecheck_arm ${reader% *} ${reader#* } 'exitLevel mctx ()'
 done
 require_typecheck_arm blockRecLet blockLet 'inferRecursiveValue env x'
 # An inline recursive `let` is a block's, so it needs no level or summary scope of its own.
@@ -1555,14 +1560,15 @@ if [ "$numeric_boundary_actual" -ne "$numeric_boundary_expected" ]; then
   exit 1
 fi
 
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'NumBoundaryOwnedMember owner => Some owner'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'NumBoundaryOwnedGroup owner => Some owner'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'NumBoundaryOwnedScc _ => None'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'NumBoundaryOwnedScc owner => Some owner'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'NumBoundaryOwnedMethodBody owner => Some owner'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'let ambiguityOwner = match boundary.nbDisposition'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'boundaryOwner (NumBoundaryOwnedMember owner) = owner'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'boundaryOwner (NumBoundaryOwnedGroup owner) = owner'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'boundaryOwner (NumBoundaryOwnedScc owner) = owner'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'boundaryOwner (NumBoundaryOwnedMethodBody owner) = owner'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith '(boundaryOwner boundary.nbDisposition)'
 require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'registerAmbiguousConstraintsOwnedBy'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'None => ()'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'defaultGroupNumWith dyn None guard'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'defaultEachMemberWith dyn None guard'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'defaultBodyLocalNumWith dyn (Some owner) guard'
 require_typecheck_arm numDefaultOwnerAllows groundNumVarsWith 'numDefaultOwnerAllows (Some level) m = match normalize m'
 require_typecheck_arm numDefaultOwnerAllows groundNumVarsWith 'Unbound _ owner => owner == level'
 require_typecheck_arm numDefaultOwnerAllows groundNumVarsWith 'numDefaultOwnerAllows None _ = True'
@@ -1585,7 +1591,7 @@ ce_method_env_required='ceMethodTyAt : IfaceRef ->
   row <- ceLookupAt key cur ce
     ceMethodTyIn (ceRowTyparams row) mname (ceRowMethods row)'
 printf '%s\n' "$ce_method_env_required" | while IFS= read -r required; do
-  if ! grep -Fq "$required" "$tc_env_src"; then
+  if ! grep -Fq "$required" "$tc_class_env_src"; then
     echo "FAIL: impl-body ClassEnv lookup is missing required source: $required"
     exit 1
   fi
@@ -1621,7 +1627,7 @@ eval_req_count_retired='methodDeclArities
 ifaceMethodArity
 implMethodReqCountEntry arities'
 printf '%s\n' "$eval_req_count_retired" | while IFS= read -r retired; do
-  if grep -Fq "$retired" "$eval_src"; then
+  if grep -Fq "$retired" "$ROOT"/compiler/eval/*.mdk; then
     echo "FAIL: retired eval method requires-count authority remains: $retired"
     exit 1
   fi
@@ -1660,12 +1666,12 @@ done || exit 1
 
 # An operator's goal is its class at its operand, answered as any other goal is, so its
 # route keeps the scope the site was recorded in.
-operator_owner_required='argImplDictRoutesForEncl sx encl useScope dictName tag subject goals
-entailInst sx name m encl useScope tag (EKOp isBinop) =
-(stampOpRouteVal sx isBinop encl useScope name m tag, [])'
+operator_owner_required='argImplDictRoutes sx useScope dictName subject goals
+entailInst sx name m useScope tag (EKOp isBinop) =
+(stampOpRouteVal sx isBinop useScope name m tag, [])'
 printf '%s\n' "$operator_owner_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$predicate_slot_rows_src"; then
-    echo "FAIL: operator route dropped its evidence owner: $required"
+    echo "FAIL: operator route dropped its scope: $required"
     exit 1
   fi
 done || exit 1
@@ -1680,7 +1686,7 @@ fi
 # annotation (`statedAsWritten`) and the exact return's published-given check
 # (`methodReturnResolutionValid`).
 predicate_relation_uses=$(grep -wF 'slotStates' "$predicate_slot_rows_src" \
-  | grep -cvE '^[[:space:]]*--|slotStates( :|,)')
+  | grep -cvE '^[[:space:]]*--|slotStates( :|,)|, slotStates$')
 if [ "$predicate_relation_uses" -ne 7 ]; then
   echo "FAIL: #1318 shared goal/given relation must serve its six readers plus its definition (got $predicate_relation_uses)"
   exit 1

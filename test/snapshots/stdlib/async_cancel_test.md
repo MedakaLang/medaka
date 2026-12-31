@@ -1,5 +1,5 @@
 # META
-source_lines=1778
+source_lines=1777
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for cancellation in `stdlib/async.mdk`: `until`, `timeout`, `bracket`,
@@ -42,7 +42,7 @@ import async.channel.{Channel}
 import async.scope.{Scope, scope}
 import async.task.{join}
 import list.{reverse, sort, take}
-import test.{expectAll, expectEqual, expectTrue}
+import test.{expectAll, expectEqual, expectNone, expectTrue}
 import time.duration.{hours, millis}
 
 -- Held in other test files too, for the reason `idle` below is.
@@ -270,7 +270,7 @@ test "a task that waits in a loop on the event that cancels it is cancelled all 
       (scope (owner => defer
         setAfter owner 3 quit
         until (waitEvent quit) (ticks quit 0)))
-  expectEqual None answer
+  expectNone answer
 
 spin : Unit -> Async e Int
 spin _ = deferThen yield (_ => spin ())
@@ -282,7 +282,7 @@ test "a task that only yields ends at a yield once it is cancelled" =
       (scope (owner => defer
         setAfter owner 6 stop
         until (waitEvent stop) (spin ())))
-  expectEqual None answer
+  expectNone answer
 
 -- ── the next operation that can wait ───────────────────────────────────────
 
@@ -334,7 +334,7 @@ cutLoop loop =
       until (waitEvent stop) loop))
 
 test "two cancelled tasks that serve each other's waits both end" =
-  expectEqual None (cutLoop (scope (owner => pipeline owner 20000)))
+  expectNone (cutLoop (scope (owner => pipeline owner 20000)))
 
 test "a cancelled task whose waits are served at once ends at the next one all the same" =
   expectEqual
@@ -1011,10 +1011,9 @@ test "the finalizers of a cancelled task follow one another with no other task i
       (scope (owner => defer
         Scope.spawn
           owner
-          (deferThen (awaitAny [waitEvent stop]) (_ => deferThen (note
-            log
-            "other 1") (_ =>
-            note log "other 2")))
+          (deferThen
+            (awaitAny [waitEvent stop])
+            (_ => deferThen (note log "other 1") (_ => note log "other 2")))
         setAfter owner 5 stop
         until (waitEvent stop) (threeDeep log)))
   expectEqual
@@ -1789,7 +1788,7 @@ test "an await whose task ends in the step its limit is reached is cut, and the 
 (DUse false (UseAlias ("async" "scope") "Scope"))
 (DUse false (UseGroup ("async" "task") ((mem "join" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sort" false) (mem "take" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectTrue" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "hours" false) (mem "millis" false))))
 (DTypeSig false "note" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "note" ((PVar "log") (PVar "s")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (EVar "s") (EUnOp "!" (EVar "log")))))))
@@ -1836,10 +1835,10 @@ test "an await whose task ends in the step its limit is reached is cut, and the 
 (DTest false "a task woken in the step it is cancelled in with nothing handed to it ends at that wait" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (EApp (EVar "handOff") (EVar "False"))))
 (DTypeSig false "ticks" (TyFun (TyCon "Event") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int")))))
 (DFunDef false "ticks" ((PVar "quit") (PVar "n")) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 1000))) (EApp (EVar "deferPure") (EVar "n")) (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "quit"))))) (ELam (PWild) (EApp (EApp (EVar "ticks") (EVar "quit")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))))
-(DTest false "a task that waits in a loop on the event that cancels it is cancelled all the same" (EBlock (DoLet false false (PVar "quit") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "answer") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "setAfter") (EVar "owner")) (ELit (LInt 3))) (EVar "quit"))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "quit"))) (EApp (EApp (EVar "ticks") (EVar "quit")) (ELit (LInt 0)))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "None")) (EVar "answer")))))
+(DTest false "a task that waits in a loop on the event that cancels it is cancelled all the same" (EBlock (DoLet false false (PVar "quit") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "answer") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "setAfter") (EVar "owner")) (ELit (LInt 3))) (EVar "quit"))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "quit"))) (EApp (EApp (EVar "ticks") (EVar "quit")) (ELit (LInt 0)))))))))) (DoExpr (EApp (EVar "expectNone") (EVar "answer")))))
 (DTypeSig false "spin" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int"))))
 (DFunDef false "spin" (PWild) (EApp (EApp (EVar "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "spin") (ELit LUnit)))))
-(DTest false "a task that only yields ends at a yield once it is cancelled" (EBlock (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "answer") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "setAfter") (EVar "owner")) (ELit (LInt 6))) (EVar "stop"))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "spin") (ELit LUnit))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "None")) (EVar "answer")))))
+(DTest false "a task that only yields ends at a yield once it is cancelled" (EBlock (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "answer") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "setAfter") (EVar "owner")) (ELit (LInt 6))) (EVar "stop"))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "spin") (ELit LUnit))))))))) (DoExpr (EApp (EVar "expectNone") (EVar "answer")))))
 (DTypeSig false "produce" (TyFun (TyApp (TyCon "Channel") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "produce" ((PVar "ch") (PVar "most")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp ">" (EVar "k") (EVar "most")) (EApp (EVar "deferPure") (ELit LUnit)) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "Channel.send") (EVar "ch")) (EVar "k"))) (ELam (PWild) (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "go") (ELit (LInt 1)))))
 (DTypeSig false "consume" (TyFun (TyApp (TyCon "Channel") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int")))))
@@ -1850,7 +1849,7 @@ test "an await whose task ends in the step its limit is reached is cut, and the 
 (DFunDef false "repeated" ((PVar "most") (PVar "step")) (ELetGroup ((lgb "go" (clause ((PVar "ran")) (EIf (EBinOp ">=" (EVar "ran") (EVar "most")) (EApp (EVar "deferPure") (EVar "ran")) (EApp (EApp (EVar "deferThen") (EVar "step")) (ELam (PWild) (EApp (EVar "go") (EBinOp "+" (EVar "ran") (ELit (LInt 1)))))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "cutLoop" (TyFun (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "cutLoop" ((PVar "loop")) (EBlock (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "setAfter") (EVar "owner")) (ELit (LInt 20))) (EVar "stop"))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EVar "loop"))))))))))
-(DTest false "two cancelled tasks that serve each other's waits both end" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "cutLoop") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "pipeline") (EVar "owner")) (ELit (LInt 20000))))))))
+(DTest false "two cancelled tasks that serve each other's waits both end" (EApp (EVar "expectNone") (EApp (EVar "cutLoop") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "pipeline") (EVar "owner")) (ELit (LInt 20000))))))))
 (DTest false "a cancelled task whose waits are served at once ends at the next one all the same" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "None") (EVar "None") (EVar "None"))) (EListLit (EApp (EVar "cutLoop") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "repeated") (ELit (LInt 20000))) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EVar "deferPure") (ELit (LInt 1))))) (EVar "await")))))) (EApp (EVar "cutLoop") (EApp (EApp (EVar "repeated") (ELit (LInt 20000))) (EApp (EVar "concurrent") (EListLit (EApp (EVar "deferPure") (ELit (LInt 1))) (EApp (EVar "deferPure") (ELit (LInt 2))))))) (EApp (EVar "cutLoop") (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 1)))) (ELam ((PVar "sem")) (EApp (EApp (EVar "repeated") (ELit (LInt 20000))) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EVar "deferPure") (ELit (LInt 1)))))))))))
 (DTypeSig false "cancelledBefore" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "cancelledBefore" ((PVar "operation")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 6)))) (ELam (PWild) (EVar "operation")))))))))
@@ -2076,7 +2075,7 @@ test "an await whose task ends in the step its limit is reached is cut, and the 
 (DUse false (UseAlias ("async" "scope") "Scope"))
 (DUse false (UseGroup ("async" "task") ((mem "join" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sort" false) (mem "take" false))))
-(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectTrue" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectTrue" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "hours" false) (mem "millis" false))))
 (DTypeSig false "note" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "note" ((PVar "log") (PVar "s")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (EVar "s") (EUnOp "!" (EVar "log")))))))
@@ -2123,10 +2122,10 @@ test "an await whose task ends in the step its limit is reached is cut, and the 
 (DTest false "a task woken in the step it is cancelled in with nothing handed to it ends at that wait" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (EApp (EVar "handOff") (EVar "False"))))
 (DTypeSig false "ticks" (TyFun (TyCon "Event") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int")))))
 (DFunDef false "ticks" ((PVar "quit") (PVar "n")) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 1000))) (EApp (EMethodRef "deferPure") (EVar "n")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "quit"))))) (ELam (PWild) (EApp (EApp (EVar "ticks") (EVar "quit")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))))))
-(DTest false "a task that waits in a loop on the event that cancels it is cancelled all the same" (EBlock (DoLet false false (PVar "quit") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "answer") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "setAfter") (EVar "owner")) (ELit (LInt 3))) (EVar "quit"))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "quit"))) (EApp (EApp (EVar "ticks") (EVar "quit")) (ELit (LInt 0)))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "None")) (EVar "answer")))))
+(DTest false "a task that waits in a loop on the event that cancels it is cancelled all the same" (EBlock (DoLet false false (PVar "quit") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "answer") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "setAfter") (EVar "owner")) (ELit (LInt 3))) (EVar "quit"))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "quit"))) (EApp (EApp (EVar "ticks") (EVar "quit")) (ELit (LInt 0)))))))))) (DoExpr (EApp (EVar "expectNone") (EVar "answer")))))
 (DTypeSig false "spin" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int"))))
 (DFunDef false "spin" (PWild) (EApp (EApp (EMethodRef "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "spin") (ELit LUnit)))))
-(DTest false "a task that only yields ends at a yield once it is cancelled" (EBlock (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "answer") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "setAfter") (EVar "owner")) (ELit (LInt 6))) (EVar "stop"))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "spin") (ELit LUnit))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "None")) (EVar "answer")))))
+(DTest false "a task that only yields ends at a yield once it is cancelled" (EBlock (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "answer") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "setAfter") (EVar "owner")) (ELit (LInt 6))) (EVar "stop"))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "spin") (ELit LUnit))))))))) (DoExpr (EApp (EVar "expectNone") (EVar "answer")))))
 (DTypeSig false "produce" (TyFun (TyApp (TyCon "Channel") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "produce" ((PVar "ch") (PVar "most")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp ">" (EVar "k") (EVar "most")) (EApp (EMethodRef "deferPure") (ELit LUnit)) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "Channel.send") (EVar "ch")) (EVar "k"))) (ELam (PWild) (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "go") (ELit (LInt 1)))))
 (DTypeSig false "consume" (TyFun (TyApp (TyCon "Channel") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int")))))
@@ -2137,7 +2136,7 @@ test "an await whose task ends in the step its limit is reached is cut, and the 
 (DFunDef false "repeated" ((PVar "most") (PVar "step")) (ELetGroup ((lgb "go" (clause ((PVar "ran")) (EIf (EBinOp ">=" (EVar "ran") (EVar "most")) (EApp (EMethodRef "deferPure") (EVar "ran")) (EApp (EApp (EMethodRef "deferThen") (EVar "step")) (ELam (PWild) (EApp (EVar "go") (EBinOp "+" (EVar "ran") (ELit (LInt 1)))))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "cutLoop" (TyFun (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "cutLoop" ((PVar "loop")) (EBlock (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "setAfter") (EVar "owner")) (ELit (LInt 20))) (EVar "stop"))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EVar "loop"))))))))))
-(DTest false "two cancelled tasks that serve each other's waits both end" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "cutLoop") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "pipeline") (EVar "owner")) (ELit (LInt 20000))))))))
+(DTest false "two cancelled tasks that serve each other's waits both end" (EApp (EVar "expectNone") (EApp (EVar "cutLoop") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "pipeline") (EVar "owner")) (ELit (LInt 20000))))))))
 (DTest false "a cancelled task whose waits are served at once ends at the next one all the same" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "None") (EVar "None") (EVar "None"))) (EListLit (EApp (EVar "cutLoop") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "repeated") (ELit (LInt 20000))) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EMethodRef "deferPure") (ELit (LInt 1))))) (EVar "await")))))) (EApp (EVar "cutLoop") (EApp (EApp (EVar "repeated") (ELit (LInt 20000))) (EApp (EVar "concurrent") (EListLit (EApp (EMethodRef "deferPure") (ELit (LInt 1))) (EApp (EMethodRef "deferPure") (ELit (LInt 2))))))) (EApp (EVar "cutLoop") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 1)))) (ELam ((PVar "sem")) (EApp (EApp (EVar "repeated") (ELit (LInt 20000))) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EMethodRef "deferPure") (ELit (LInt 1)))))))))))
 (DTypeSig false "cancelledBefore" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "cancelledBefore" ((PVar "operation")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 6)))) (ELam (PWild) (EVar "operation")))))))))

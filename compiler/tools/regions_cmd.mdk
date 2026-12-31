@@ -166,7 +166,6 @@ public export data Limits = Limits {
 -- the program's memory that the collector would have freed inside it.  A call
 -- that allocates under a kibibyte frees less than its region's entry and exit
 -- cost.
-export
 limitsFor : Int -> Limits
 limitsFor heap = Limits {
   lmBudget = max (heap / 8) (1024 * 1024),
@@ -204,14 +203,12 @@ censusRow line = do
 
 -- The sites of the census [report], in its order.  A report is one
 -- program's (`profileRun`), so a site has one line.
-export
 censusRows : String -> List CensusRow
 censusRows report = filterMap censusRow (splitLines report)
 
 -- `regions-program: allocated N, heap H`: the bytes the program allocated
 -- and the most its collector's heap held; `None` when [report] has no such
 -- line.
-export
 programCounts : String -> Option (Int, Int)
 programCounts report =
   let line text = do
@@ -222,7 +219,6 @@ programCounts report =
 
 -- `regions-site <site>: regions N, arena bytes A (largest L), copied out C,
 -- close T s, alone I, skipped K`: each site's line of a run with regions.
-export
 siteExits : String -> OrdMap SiteExit
 siteExits report =
   let line text = do
@@ -259,14 +255,12 @@ allocatesWithin limits r =
 
 -- The sites of [rows] a region may be tried at: those that allocate within
 -- the limits and were never entered again inside a call of themselves.
-export
 eligibleSites : Limits -> List CensusRow -> List CensusRow
 eligibleSites limits rows =
   filter ((r : CensusRow) => allocatesWithin limits r && r.crDeepest <= 1) rows
 
 -- The sites of [rows] that allocate within the limits and are left out for
 -- having been entered again inside a call of themselves.
-export
 reenteredSites : Limits -> List CensusRow -> List CensusRow
 reenteredSites limits rows =
   filter ((r : CensusRow) => allocatesWithin limits r && r.crDeepest > 1) rows
@@ -275,7 +269,6 @@ reenteredSites limits rows =
 -- for a site whose regions held the floor or more each and the share or more
 -- of the program's [allocated] bytes together; `None` for any other, where a
 -- region frees too little to open.
-export
 copiedShare : Limits -> Int -> SiteExit -> Option Int
 copiedShare limits allocated e =
   if e.seRegions > 0
@@ -288,7 +281,6 @@ copiedShare limits allocated e =
 -- The sites of [rows] whose regions held enough and copied out the survival
 -- share or less of it, by the counts [exits] of a run with regions at all of
 -- them.
-export
 candidateSites : Limits ->
   Int ->
   OrdMap SiteExit ->
@@ -307,7 +299,6 @@ candidateSites limits allocated exits rows =
 -- census [rows], taken with the candidates listed, allocated the share or
 -- more of the [allocated] bytes of the program outside every other; the one
 -- that allocated most first.
-export
 chosenSites : Limits -> Int -> OrdMap Unit -> List CensusRow -> List CensusRow
 chosenSites limits allocated candidates rows =
   reverse
@@ -324,7 +315,6 @@ chosenSites limits allocated candidates rows =
 -- at all of them: those whose own regions held the floor or more each and the
 -- share or more of the program's [allocated] bytes together, and copied out
 -- the survival share or less of what they held.
-export
 keptSites : Limits -> Int -> OrdMap SiteExit -> List CensusRow -> List CensusRow
 keptSites limits allocated exits chosen =
   filter
@@ -340,7 +330,6 @@ keptSites limits allocated exits chosen =
 -- The chosen site [r] as the placement records it, with what its regions
 -- held and copied out by [exits], the counts of a run with regions at the
 -- placement's sites.
-export
 placedSite : OrdMap SiteExit -> CensusRow -> PlacedSite
 placedSite exits r =
   let (held, copied) = match omLookup r.crSite exits
@@ -367,7 +356,6 @@ namesLimit = 120000
 
 -- The rows of [rows] that allocated most, as many as have names of [limit]
 -- bytes together.
-export
 sitesWithin : Int -> List CensusRow -> List CensusRow
 sitesWithin limit rows =
   let largestFirst =
@@ -729,7 +717,6 @@ settledSites listed inside opened limits allocated candidates =
   settle 1 candidates None
 
 -- The lines the verb prints of [found], whose placement went to [path].
-export
 profileLines : Profile -> String -> List String
 profileLines found path =
   let p = found.pfPlacement

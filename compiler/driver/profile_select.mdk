@@ -7,20 +7,17 @@ import support.path.{hostTextAt, canonicalOrSelf}
 import support.manifest.{readManifestText}
 import types.target_profile.{TargetProfile, selectProfile, selectedProfile}
 import driver.manifest_keys.{KeyFault(..), targetOf}
-import driver.loader.{
-  DerivedProject(..),
-  LoadError(..),
-  PackageNotes(..),
-  findProjectRoot,
-  projectRootFrom,
+import driver.search_roots.{
+  DerivedProject(..), findProjectRoot, projectRootFrom
 }
+import driver.load_error.{LoadError(..)}
+import driver.package_fault_text.{PackageNotes(..)}
 import driver.package_graph.{PackageError(..), entryDirOf, manifestPath}
 
 -- The `medaka.toml` of the project holding `entry`, whose package is found from
 -- `entryDirOf` over the stdlib directory [stdlibDir].  The walk-up starts from
 -- that directory's absolute path: a relative entry's directory is `.`, whose
 -- parent is itself.
-export
 manifestPathOf : String -> String -> <IO> Option String
 manifestPathOf stdlibDir entry =
   entryDirOf stdlibDir entry
@@ -35,7 +32,6 @@ manifestPathOf stdlibDir entry =
 -- verb that loads.  The graph also judges `[target]`, beside every other
 -- fault of the manifest, so a verb does not report this `Err`: it selects no
 -- profile and its load reports the manifest.
-export
 manifestProfileOf : String ->
   String ->
   <IO> Result LoadError (Option TargetProfile)
@@ -84,7 +80,6 @@ selectProjectProfile None stdlibDir entry =
 -- `entry`, or no profile when it cannot be read.  A long-lived process calls
 -- this once per analysis, so a failed selection must not leave the previous
 -- project's profile behind.
-export
 carryProjectProfile : Option String ->
   String ->
   String ->

@@ -68,7 +68,10 @@ test "names in signatures and bodies" = expectEach [
 ]
 
 test "a text that does not parse has places" = expectEach [
-  ("a type begun", expectEqual ["H", "X"] (at PlaceType "f : H.X\ng = 1\n")),
+  ("a type begun", expectEqual ["H", "X"] (at PlaceType """
+    f : H.X
+    g = 1
+    """)),
   (
     "an argument begun",
     expectEqual ["g", "f", "H", "X", "h"] (at PlaceValue "g = f (H.X\nh = 1\n"),

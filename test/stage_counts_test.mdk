@@ -2,18 +2,18 @@
    run of `check`, `check --json`, `run`, `build`, `test` and `lint`.
 
    Each probe spawns the built `medaka` with MEDAKA_STAGE_COUNTS=1 and reads
-   the `[stage]` lines `stageDump` (compiler/support/stage_count.mdk) writes to
+   the `[stage]` lines stageDump (compiler/support/stage_count.mdk) writes to
    stderr. A row is `<probe>.<key>` and its count. A stage that runs a second
    time raises its count and fails the golden, and a count may fall only by
    rewriting `test/arch_goldens/stage_counts.golden` with `ARCH_PINS_WRITE=1`.
 
-   `build` runs its front end and typecheck in the `medaka_emitter` child
+   `build` runs its front end and typecheck in the medaka_emitter child
    (compiler/entries/llvm_emit_modules_main.mdk), which counts and dumps its own
    stages; the parent forwards that stderr, and the `build_*` rows are the SUM
    by key of both processes' `[stage]` lines.
 
    `probeRows` pins a probe that must exit 0; `probeRowsExit` names the exit
-   code it must meet. Every process exit goes through `stageExit`
+   code it must meet. Every process exit goes through stageExit
    (compiler/support/stage_count.mdk), so an error exit prints its counts too.
 
    The `lsp.` rows each feed one `medaka lsp` process a framed transcript
@@ -27,7 +27,7 @@
    counts whole-graph typecheck drives. Every count here is a pinned value that
    may only fall, and only by re-capturing with `ARCH_PINS_WRITE=1`; the issue
    that owns a duplicate drive is named beside its probe. Counts above 1 for
-   `desugar`, `parse.prescan` and `exhaust.oracle` are pinned values, not a
+   desugar, `parse.prescan` and `exhaust.oracle` are pinned values, not a
    claim that they are the minimum. The lint probe builds a cold stdlib index
    and indexes its isolated project, so it reads every source under `stdlib/`
    once; its rows for the stages that read one (`perStdlibSource`) are written
@@ -216,7 +216,7 @@ lspRows : String ->
   <Exec, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> (List String, Expectation)
 lspRows dir name want msgs =
   let req = "\{dir}/\{name}.req"
-  let _ = writeFile req (stringConcat (map frame msgs))
+  let written = writeFile req (stringConcat (map frame msgs))
   let spawned = boundedVerbSeconds (spawnTimeoutSeconds * 3) "sh" [
     "-c",
     "MEDAKA_STAGE_COUNTS=1 \{medakaBin ()} lsp < \{req}",
@@ -224,6 +224,7 @@ lspRows dir name want msgs =
   let (code, out, err) = spawnResult spawned
   let rows = rowsOf "lsp.\{name}" code err
   let clean = expectAll [
+    wrote req written,
     expectFalse (contains "[stage]" out),
     if contains want out then
       pass
@@ -233,10 +234,13 @@ lspRows dir name want msgs =
   ]
   (rows, clean)
 
+-- A probe's input file must have been written, or its counts grade nothing.
+wrote : String -> Result String Unit -> Expectation
+wrote _ (Ok _) = pass
+wrote path (Err e) = fail "could not write \{path}: \{e}"
+
 readText : String -> <FileRead> String
-readText path = match readFile path
-  Ok t => t
-  Err _ => ""
+readText path = resultOr "" (readFile path)
 
 uriOf : String -> <Env "MEDAKA_ROOT"> String
 uriOf rel = "file://\{fixture rel}"
@@ -328,7 +332,7 @@ replRows : String ->
   <Exec, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> (List String, Expectation)
 replRows probe engine dir =
   let inp = "\{dir}/\{probe}.in"
-  let _ = writeFile inp "1 + 2\n"
+  let written = writeFile inp "1 + 2\n"
   let spawned = boundedVerbSeconds (spawnTimeoutSeconds * 3) "sh" [
     "-c",
     "MEDAKA_STAGE_COUNTS=1 \{medakaBin ()} repl --engine \{engine} < \{inp}",
@@ -336,6 +340,7 @@ replRows probe engine dir =
   let (code, out, err) = spawnResult spawned
   let rows = rowsOf probe code err
   let clean = expectAll [
+    wrote inp written,
     expectFalse (contains "[stage]" out),
     if code == 0 then pass else fail "\{probe} exited \{code}: \{err}",
   ]
@@ -517,7 +522,7 @@ preludeInterfaceFresh core =
     fail
       "stdlib/core.mdki, core.mdke or core.mdkd is not fresh (\{trim out}); run `make medaka`"
 
--- Each command exit prints the stage dump through `stageExit`.
+-- Each command exit prints the stage dump through stageExit.
 test "stage_counts: no raw exit in the drivers" = expectAll [
   rawExitsIn "compiler/driver/medaka_cli.mdk",
   rawExitsIn "compiler/driver/cli_args.mdk",
@@ -640,12 +645,14 @@ v\{i} = 1
 
 -- Writes modules [i], [i + 1], ... of the [n]-module chain beside the entry.
 writeChain : String -> Int -> Int -> <FileWrite> Result String Unit
-writeChain dir n i =
-  if i >= n then
-    writeFile "\{dir}/main.mdk" chainEntry
-  else match writeFile "\{dir}/m\{i}.mdk" (chainModuleSrc n i)
-    Err e => Err e
-    Ok _ => writeChain dir n (i + 1)
+writeChain dir n first = go first
+  where
+    go i =
+      if i >= n then
+        writeFile "\{dir}/main.mdk" chainEntry
+      else match writeFile "\{dir}/m\{i}.mdk" (chainModuleSrc n i)
+        Err e => Err e
+        Ok _ => go (i + 1)
 
 chainEntry : String
 chainEntry = """import m1.{v1}

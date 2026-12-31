@@ -192,11 +192,10 @@ test "an oracle with no sample is priced at the stated default, not zero" =
           "oracles 40.0s (1 built)",
         ]
         head)
-    (packRun (packReg [("g1", "a", "")] [("a", False)]) (packBase
-      [("g1", 100)]
-      [("ox", 30, 4), ("oy", 40, 4), ("oz", 50, 4)]) [
-      ("g1", ["unsampled"]),
-    ])
+    (packRun
+      (packReg [("g1", "a", "")] [("a", False)])
+      (packBase [("g1", 100)] [("ox", 30, 4), ("oy", 40, 4), ("oz", 50, 4)])
+      [("g1", ["unsampled"])])
 
 -- gp reads the Wasm oracle but needs no arm, so it takes the plain row and
 -- pays no Wasm build there; gw needs the arm and pays it on w.
@@ -209,14 +208,17 @@ test "the Wasm oracle is charged only on a wasm_arm row" =
           "w             1 gates    190.0s   jobs*1  = fixed 20.0s + wasm 70.0s",
         ]
         head)
-    (packRun (packReg
-      [("gp", "p", ""), ("gw", "w", "\"wasm-tools\"")]
-      [("p", False), ("w", True)]) (packBase
-      [("gp", 100), ("gw", 100)]
-      [("ox", 30, 4), ("wasm_emit_modules_main", 70, 1)]) [
-      ("gp", ["wasm_emit_modules_main"]),
-      ("gw", []),
-    ])
+    (packRun
+      (packReg
+        [("gp", "p", ""), ("gw", "w", "\"wasm-tools\"")]
+        [("p", False), ("w", True)])
+      (packBase
+        [("gp", 100), ("gw", 100)]
+        [("ox", 30, 4), ("wasm_emit_modules_main", 70, 1)])
+      [
+        ("gp", ["wasm_emit_modules_main"]),
+        ("gw", []),
+      ])
 
 -- One row: 20 fixed + 70 Wasm + LPT of {30, 20, 10} over 2 build workers
 -- (30 | 20+10, so 30) + 100+10 serially = 230, inside the pole/floor budget
@@ -229,19 +231,20 @@ test "a row's predicted load is fixed + wasm + oracle makespan + gate makespan" 
           "w             2 gates    230.0s   jobs*1  = fixed 20.0s + wasm 70.0s + oracles 30.0s (3 built) + gates 110.0s",
         ]
         head)
-    (packRun (packReg
-      [("g1", "w", "\"wasm-tools\""), ("g2", "w", "")]
-      [("w", True)]) (packBase
-      [("g1", 100), ("g2", 10)]
+    (packRun
+      (packReg [("g1", "w", "\"wasm-tools\""), ("g2", "w", "")] [("w", True)])
+      (packBase
+        [("g1", 100), ("g2", 10)]
+        [
+          ("ox", 30, 2),
+          ("oy", 20, 2),
+          ("oz", 10, 2),
+          ("wasm_emit_modules_main", 70, 1),
+        ])
       [
-        ("ox", 30, 2),
-        ("oy", 20, 2),
-        ("oz", 10, 2),
-        ("wasm_emit_modules_main", 70, 1),
-      ]) [
-      ("g1", ["ox", "oy"]),
-      ("g2", ["oz"]),
-    ])
+        ("g1", ["ox", "oy"]),
+        ("g2", ["oz"]),
+      ])
 
 -- ── the multicall oracle (#3965) ────────────────────────────────────────────
 --
@@ -427,11 +430,10 @@ jobWallBaseG n runExtra =
   "{\"schema\": \"gate-cost-baseline/1\", \"runs\": [{\"key\": \"9:1:a\", \"runId\": \"9\", \"runAttempt\": \"1\", \"shard\": \"a\", \"event\": \"push\", \"sha\": \"s\", \"ref\": \"r\", \"date\": \"d\", \"jobs\": 1, \"parallel\": true, \"rowElapsedMs\": 90000, \"gates\": \{intToString n}\{runExtra}}], \"gates\": [{\"name\": \"g1\", \"medianMs\": 100000, \"samples\": 1, \"ms\": [100000]}]}"
 
 jobWallRun : String -> Result String (String, String)
-jobWallRun runExtra = packRun (packReg
-  [("g1", "a", "")]
-  [("a", False)]) (jobWallBase runExtra) [
-  ("g1", []),
-]
+jobWallRun runExtra = packRun
+  (packReg [("g1", "a", "")] [("a", False)])
+  (jobWallBase runExtra)
+  [("g1", [])]
 
 test "a measured job wall is graded: predicted, measured, signed %, verdict" =
   expectOkThen
@@ -476,8 +478,7 @@ test "a job wall recorded for a different gate set is not gradeable, never withi
           "0 within, 0 outside, 1 not gradeable of 1 rows",
         ]
         head)
-    (packRun (packReg [("g1", "a", "")] [("a", False)]) (jobWallBaseG
-      3
-      ", \"jobWallMs\": 95000") [
-      ("g1", []),
-    ])
+    (packRun
+      (packReg [("g1", "a", "")] [("a", False)])
+      (jobWallBaseG 3 ", \"jobWallMs\": 95000")
+      [("g1", [])])

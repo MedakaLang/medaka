@@ -26,7 +26,7 @@
 -- `tools/probe_transcript.mdk`).
 
 import support.path.{hostText, joinPath, baseOf}
-import frontend.ast.{Decl(..), Expr, Pat(..), noDeclLoc, noBinderId}
+import frontend.ast.{Decl(..), Pat(..), noDeclLoc, noBinderId}
 import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import driver.build_request.{
   probeBuildPaths, BuildOptions(..), BuildPaths(..), probeBuildOptions
@@ -43,13 +43,15 @@ import tools.probe_group.{
   memberOffer,
   offerHolds,
 }
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import support.util.{joinNl, listLen, splitNl, startsWith}
 import list.{get, reverse}
 import string.{trimAscii}
 import tools.doctest.{ExResult(..), withPrinted}
+import tools.test_runner.{NamedTest(..)}
 import tools.probe_backend.{
   ProbeBackend,
+  ProbeSubject(..),
   buildProbe,
   probeBuildFailure,
   probeLabel,
@@ -113,7 +115,7 @@ fieldTag i f = "\{intToString i}.\{f}"
 
 -- Every tag this engine's probe prints, in the order it prints them — the
 -- sequence `tagsInOrder` holds the transcript to.
-expectedTags : Int -> List (String, Int, Expr) -> List String
+expectedTags : Int -> List NamedTest -> List String
 expectedTags _ [] = [endTag]
 expectedTags i (_ :: rest) =
   [
@@ -126,33 +128,25 @@ expectedTags i (_ :: rest) =
     ++ expectedTags (i + 1) rest
 
 -- ── entry point ─────────────────────────────────────────────────────────────
--- `tests` is `(name, line, RAW body)` in the same order and after the same
+-- `tests` holds RAW bodies, in the same order and after the same
 -- `--filter` the interpreter arm applies, so index `i` here is the same test
 -- the driver names at index `i`.  The result is one `ExResult` per test,
 -- positionally aligned.  A target that cannot build reports the BUILD's own
 -- error on every test, which is loud by construction.
 export
-runNativeTests : ProbeBackend ->
-  String ->
-  String ->
-  List (String, Int, Expr) ->
-  <IO> List ExResult
-runNativeTests backend target tsrc tests =
-  match nativeRendered backend target tsrc tests
-    Err reason => map (_ => Errored reason) tests
-    Ok results => results
+runNativeTests : ProbeSubject -> List NamedTest -> <IO> List ExResult
+runNativeTests subject tests = match nativeRendered subject tests
+  Err reason => map (_ => Errored reason) tests
+  Ok results => results
 
-nativeRendered : ProbeBackend ->
-  String ->
-  String ->
-  List (String, Int, Expr) ->
+nativeRendered : ProbeSubject ->
+  List NamedTest ->
   <IO> Result String (List ExResult)
-nativeRendered backend target tsrc tests =
-  match heldOffer backend target tsrc tests
-    Some offer => match runInGroup backend target tsrc tests offer
-      Ok results if allPassed results => Ok results
-      _ => renderedAlone backend target tsrc tests
-    None => renderedAlone backend target tsrc tests
+nativeRendered subject tests = match heldOffer subject tests
+  Some offer => match runInGroup subject tests offer
+    Ok results if allPassed results => Ok results
+    _ => renderedAlone subject tests
+  None => renderedAlone subject tests
 
 -- A group's run stands only when every test passed in it.  The members of a
 -- group start in one process, so what one member's top-level bindings do to
@@ -169,12 +163,8 @@ allPassed _ = False
 -- byte, the member these tests make.  A file that changed after the group was
 -- planned, a selection of its tests, or another backend has no offer and
 -- builds its own probe.
-heldOffer : ProbeBackend ->
-  String ->
-  String ->
-  List (String, Int, Expr) ->
-  <IO> Option GroupOffer
-heldOffer backend target tsrc tests = do
+heldOffer : ProbeSubject -> List NamedTest -> <IO> Option GroupOffer
+heldOffer (ProbeSubject backend target tsrc) tests = do
   offer <- memberOffer (probeLabel backend) target
   let member = groupMemberSource offer.goNonce offer.goMember tsrc tests
   if offerHolds offer member then Some offer else None
@@ -183,23 +173,16 @@ heldOffer backend target tsrc tests = do
 -- target alone when [tests] is empty.  The group's build is strict, so a held
 -- member typechecks as the target's own probe would.
 export
-testsHeldByGroup : ProbeBackend ->
-  String ->
-  String ->
-  List (String, Int, Expr) ->
-  <IO> Bool
-testsHeldByGroup backend target tsrc tests =
-  isSome (heldOffer backend target tsrc tests)
+testsHeldByGroup : ProbeSubject -> List NamedTest -> <IO> Bool
+testsHeldByGroup subject tests = isSome (heldOffer subject tests)
 
 -- [tests] run as the member of the group probe [offer] names: the run a probe
 -- built alone gets, with the member's number ahead of the program arguments.
-runInGroup : ProbeBackend ->
-  String ->
-  String ->
-  List (String, Int, Expr) ->
+runInGroup : ProbeSubject ->
+  List NamedTest ->
   GroupOffer ->
   <IO> Result String (List ExResult)
-runInGroup backend target tsrc tests offer =
+runInGroup (ProbeSubject backend target tsrc) tests offer =
   let nonce = offer.goNonce
   let section = testSection nonce 0 tests
   let splice = spliceAfter section.secImports tsrc
@@ -212,25 +195,24 @@ runInGroup backend target tsrc tests offer =
     tests
     nonce
 
-renderedAlone : ProbeBackend ->
-  String ->
-  String ->
-  List (String, Int, Expr) ->
+renderedAlone : ProbeSubject ->
+  List NamedTest ->
   <IO> Result String (List ExResult)
-renderedAlone backend target tsrc tests = match makeTempDir ()
-  Err e =>
-    Err
-      "\{probeLabel backend} test runner: could not create a scratch directory: \{e}"
-  Ok tmpDir =>
-    -- The nonce is drawn HERE, before the probe source is written, so it
-    -- reaches `runInTmp` in time to land in the generated code the target's
-    -- own (already-fixed) source cannot see or influence.
-    let nonce = freshProbeNonce (mintNonce ()) testProbePrefixes tsrc
-    -- `results` is bound (and so fully forced — Medaka is strict) BEFORE the
-    -- teardown, so the probe binary still exists while it runs.
-    let results = runInTmp backend target tsrc tests tmpDir nonce
-    cleanupTempDir tmpDir
-    results
+renderedAlone (subject@(ProbeSubject backend _ tsrc)) tests =
+  match makeTempDir ()
+    Err e =>
+      Err
+        "\{probeLabel backend} test runner: could not create a scratch directory: \{e}"
+    Ok tmpDir =>
+      -- The nonce is drawn HERE, before the probe source is written, so it
+      -- reaches `runInTmp` in time to land in the generated code the target's
+      -- own (already-fixed) source cannot see or influence.
+      let nonce = freshProbeNonce (mintNonce ()) testProbePrefixes tsrc
+      -- `results` is bound (and so fully forced — Medaka is strict) BEFORE the
+      -- teardown, so the probe binary still exists while it runs.
+      let results = runInTmp subject tests tmpDir nonce
+      cleanupTempDir tmpDir
+      results
 
 -- ── the scratch project ─────────────────────────────────────────────────────
 -- The copy's internal externs are not judged here: `medaka test` judged them
@@ -244,14 +226,12 @@ renderedAlone backend target tsrc tests = match makeTempDir ()
 scratchEntryName : String -> String
 scratchEntryName target = "ts_" ++ baseOf target
 
-runInTmp : ProbeBackend ->
-  String ->
-  String ->
-  List (String, Int, Expr) ->
+runInTmp : ProbeSubject ->
+  List NamedTest ->
   String ->
   String ->
   <IO> Result String (List ExResult)
-runInTmp backend target tsrc tests tmpDir nonce =
+runInTmp (ProbeSubject backend target tsrc) tests tmpDir nonce =
   let entryPath = joinPath tmpDir (scratchEntryName target)
   let section = testSection nonce 0 tests
   let outPath = joinPath tmpDir "ts_probe"
@@ -292,7 +272,7 @@ buildAndRun : ProbeBackend ->
   String ->
   String ->
   String ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   String ->
   <IO> Result String (List ExResult)
 buildAndRun backend splice target entryPath outPath tmpDir tests nonce =
@@ -322,7 +302,7 @@ runBuilt : ProbeBackend ->
   String ->
   BuildPaths ->
   List String ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   String ->
   <IO> Result String (List ExResult)
 runBuilt backend splice target paths selector tests nonce =
@@ -344,7 +324,7 @@ runBuilt backend splice target paths selector tests nonce =
 testsEnded : ProbeBackend ->
   String ->
   Int ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   (Int, String, String) ->
   Result String (List ExResult, Option Int)
 testsEnded backend nonce first tests (code, out, errOut) =
@@ -383,7 +363,7 @@ export
 testResultsResumed : ProbeBackend ->
   String ->
   Int ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   (Int, String, String) ->
   ProbeRun ->
   <IO> List ExResult
@@ -435,11 +415,7 @@ probeSource tsrc section =
 -- position in the member is the position it has in the probe built alone.
 -- With no test there is no probe to write: the member is the target alone.
 export
-groupMemberSource : String ->
-  Int ->
-  String ->
-  List (String, Int, Expr) ->
-  String
+groupMemberSource : String -> Int -> String -> List NamedTest -> String
 groupMemberSource _ _ tsrc [] = joinNl (withTarget [] tsrc)
 groupMemberSource nonce member tsrc tests =
   let section = testSection nonce 0 tests
@@ -461,7 +437,7 @@ groupMemberSource nonce member tsrc tests =
 -- transcript.  Tests are numbered from `first`, so two sections of one probe
 -- never bind the same name.
 export
-testSection : String -> Int -> List (String, Int, Expr) -> Section
+testSection : String -> Int -> List NamedTest -> Section
 testSection nonce first tests = Section {
   secPrefix = noncedPrefix sentinelBase nonce,
   secImports = [
@@ -508,14 +484,14 @@ runnerName nonce i = "__tsr_\{probeNameNonce nonce}_\{intToString i}__"
 -- probe before ANY sentinel was printed and the whole file would report as one
 -- undifferentiated abort.  Under a parameter the body is evaluated where it is called — inside `main`, in test
 -- order — which is what gives the abort rule its per-test attribution.
-testBindings : String -> Int -> List (String, Int, Expr) -> List String
+testBindings : String -> Int -> List NamedTest -> List String
 testBindings nonce i tests = fst (testBindingsAt nonce i 0 tests)
 
 -- Where, in a probe whose test section's declarations start on probe line
 -- [start], each test's reprinted body runs: the regions `probeNamed` names a
 -- position in by the test's own line.
 export
-testRegions : String -> Int -> List (String, Int, Expr) -> Int -> List Region
+testRegions : String -> Int -> List NamedTest -> Int -> List Region
 testRegions nonce first tests start =
   snd (testBindingsAt nonce first start tests)
 
@@ -524,10 +500,10 @@ testRegions nonce first tests start =
 testBindingsAt : String ->
   Int ->
   Int ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   (List String, List Region)
 testBindingsAt _ _ _ [] = ([], [])
-testBindingsAt nonce i at ((_, line, body) :: rest) =
+testBindingsAt nonce i at ((NamedTest _ line body) :: rest) =
   let binding =
     declToString
       (DFunDef False (bindingName nonce i) [PWild] body noDeclLoc noBinderId)
@@ -644,11 +620,11 @@ renderAll : ProbeBackend ->
   Streams ->
   Abort ->
   Int ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   List ExResult
 renderAll backend (streams@(Streams chunks _)) abort first tests =
   let culprit = andThen (endedIn chunks first tests) (j =>
-    map ((name, _, _) => name) (get (j - first) tests))
+    map (t => t.name) (get (j - first) tests))
   renderFrom backend streams abort culprit first tests
 
 -- The index of the test the run ended in: the one that started and left its
@@ -664,7 +640,7 @@ renderFrom : ProbeBackend ->
   Abort ->
   Option String ->
   Int ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   List ExResult
 renderFrom backend streams abort culprit i0 xs0 = go i0 xs0
   where

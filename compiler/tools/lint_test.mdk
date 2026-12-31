@@ -31,92 +31,46 @@
 -- target line does this).
 
 import test.{
-  expectSatisfies, Expectation, expectEqual, expectFalse, expectTrue,
-  expectEach, expectNotEqual, fail
+  expectSatisfies, Expectation, expectEqual, expectNone, expectFalse,
+  expectTrue, expectEach, expectNotEqual, fail
 }
 import tools.lint_index.{Answer(..)}
 import tools.lint_cache.{
-  LintEntry(..),
-  entryFindings,
-  ShardLoad(..),
-  decodeEntry,
-  encodeEntry,
+  LintEntry(..), entryFindings, ShardLoad(..), decodeEntry, encodeEntry
 }
 import string.{replaceFirst, lines, concat as concatStr}
 import list.{take}
 import support.util.{anyList, listLen, sortUniqS}
-import driver.diagnostics.{Diag(..), Severity(..), diagIdText}
+import driver.diagnostics.{FileDiags(..), Diag(..), Severity(..), diagIdText}
 import frontend.ast.{Loc(..)}
 import test_process.{underRoot}
 import tools.lint.{
-  StdlibIndex,
-  Applicability(..),
-  FixRun(..),
-  allProjectRules,
-  allRuleNames,
-  applyFixes,
-  applySuppressions,
-  buildStdlibIndexResult,
-  projectRuleMetaProblems,
-  emptyStdlibIndex,
-  fixSource,
-  FixPlace(..),
-  noPlace,
-  lintParseSource,
-  lintProgram,
-  lintProgramFacts,
-  mergeProjectIntoTriples,
-  mkFileFacts,
-  projectWildMods,
-  selectRules,
+  StdlibIndex, Applicability(..), FixRun(..), allProjectRules, allRuleNames,
+  applyFixes, applySuppressions, buildStdlibIndexResult,
+  projectRuleMetaProblems, emptyStdlibIndex, fixSource, FixPlace(..), noPlace,
+  lintParseSource, lintProgram, lintProgramFacts, mergeProjectIntoTriples,
+  mkFileFacts, projectWildMods, selectRules
 }
 import tools.lint_walk.{
-  runProjectRulesOver,
-  runVisitors,
-  sourceHasWildImport,
-  stdlibIndexNeeded,
-  wildIndexNeeded,
+  runProjectRulesOver, runVisitors, sourceHasWildImport, stdlibIndexNeeded,
+  wildIndexNeeded
 }
 import tools.lint_shared.{declLocList, replaceSpan}
 import tools.lint_fix.{Binding(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import tools.lint_core.{
-  Category(..),
-  Ctx(..),
-  DirScope(..),
-  Directive(..),
-  ProjectRule,
-  Finding(..),
-  Fixability(..),
-  Ratchet(..),
-  RuleMeta(..),
-  Scope(..),
-  Summary(..),
-  Visitor(..),
-  mkProjectRule,
-  noFix,
+  Category(..), Ctx(..), DirScope(..), Directive(..), ProjectRule, Finding(..),
+  Fixability(..), Ratchet(..), RuleMeta(..), Scope(..), Summary(..),
+  Visitor(..), mkProjectRule, noFix
 }
 import tools.lint_cmd.{
-  allRuleRows,
-  dropQuadParse,
-  lintCacheCtx,
-  explainRule,
-  dropInactiveInternalProject,
-  inactiveInternalRuleUse,
-  internalActiveFor,
-  internalDisabledFor,
-  internalRuleNames,
-  lintFilesToDiagTriples,
-  RuleRow,
-  renderRuleRowsNames,
-  rulesPageMarkdown,
-  selectRuleRows,
-  LintRun(..),
-  lintFilesToDiagQuads,
-  lintRunOf,
-  projectJsonFindings,
+  allRuleRows, dropQuadParse, lintCacheCtx, explainRule,
+  dropInactiveInternalProject, inactiveInternalRuleUse, internalActiveFor,
+  internalDisabledFor, internalRuleNames, lintFilesToDiagTriples, RuleRow,
+  renderRuleRowsNames, rulesPageMarkdown, selectRuleRows, LintRun(..),
+  lintFilesToDiagQuads, lintRunOf, projectJsonFindings
 }
-import tools.mcp.{lintPathsToDiagQuads, projectMcpFindings}
+import tools.mcp_lint.{lintPathsToDiagQuads, projectMcpFindings}
 
 -- The two-file duplicate pair the multi-clause blind spot (#2651) fixed —
 -- stepA/stepB are each one function split across two clauses, so neither
@@ -133,30 +87,30 @@ fixtureFiles = [
 diagCode : Diag -> String
 diagCode (Diag _ code _ _ _ _ _) = diagIdText code
 
-tripleDiags : (String, String, List Diag) -> List Diag
-tripleDiags (_, _, diags) = diags
+tripleDiags : FileDiags -> List Diag
+tripleDiags file = file.diags
 
-diagCodesOf : List (String, String, List Diag) -> List String
+diagCodesOf : List FileDiags -> List String
 diagCodesOf triples = map diagCode (flatMap tripleDiags triples)
 
-hasDupRuleDiag : List (String, String, List Diag) -> Expectation
+hasDupRuleDiag : List FileDiags -> Expectation
 hasDupRuleDiag triples =
   expectSatisfies
     "diagnostic codes including rule-duplicate-body"
     (any (== "rule-duplicate-body"))
     (diagCodesOf triples)
 
-lacksDupRuleDiag : List (String, String, List Diag) -> Expectation
+lacksDupRuleDiag : List FileDiags -> Expectation
 lacksDupRuleDiag triples =
   expectEqual [] (filter (== "rule-duplicate-body") (diagCodesOf triples))
 
 -- (path, code, message) keys, sorted — a set representation two triple lists
 -- can be compared by, independent of file/rule ordering.
-tripleKeys : List (String, String, List Diag) -> List String
+tripleKeys : List FileDiags -> List String
 tripleKeys triples = sortUniqS (flatMap tripleKeysOne triples)
 
-tripleKeysOne : (String, String, List Diag) -> List String
-tripleKeysOne (path, _, diags) = map (diagKeyOf path) diags
+tripleKeysOne : FileDiags -> List String
+tripleKeysOne file = map (diagKeyOf file.path) file.diags
 
 diagKeyOf : String -> Diag -> String
 diagKeyOf path (Diag _ code msg _ _ _ _) = "\{path}::\{diagIdText code}::\{msg}"
@@ -312,31 +266,24 @@ test "lint cache rejects pre-sexp format and mismatched identity" =
     ),
     (
       "json shard",
-      expectEqual None (loadedPath (decodeEntry "s" "k" noAnswers "p" "h" old)),
+      expectNone (loadedPath (decodeEntry "s" "k" noAnswers "p" "h" old)),
     ),
     (
       "other version",
-      expectEqual
-        None
+      expectNone
         (loadedPath (decodeEntry "s" "k" noAnswers "p" "h" nextVersion)),
     ),
     (
       "other content",
-      expectEqual
-        None
-        (loadedPath (decodeEntry "s" "k" noAnswers "p" "other" shard)),
+      expectNone (loadedPath (decodeEntry "s" "k" noAnswers "p" "other" shard)),
     ),
     (
       "other stamp",
-      expectEqual
-        None
-        (loadedPath (decodeEntry "other" "k" noAnswers "p" "h" shard)),
+      expectNone (loadedPath (decodeEntry "other" "k" noAnswers "p" "h" shard)),
     ),
     (
       "other path",
-      expectEqual
-        None
-        (loadedPath (decodeEntry "s" "k" noAnswers "other" "h" shard)),
+      expectNone (loadedPath (decodeEntry "s" "k" noAnswers "other" "h" shard)),
     ),
     (
       "other index key",
@@ -346,15 +293,13 @@ test "lint cache rejects pre-sexp format and mismatched identity" =
     ),
     (
       "truncated",
-      expectEqual
-        None
+      expectNone
         (loadedPath
           (decodeEntry "s" "k" noAnswers "p" "h" (stringSlice 0 40 shard))),
     ),
     (
       "trailing text",
-      expectEqual
-        None
+      expectNone
         (loadedPath (decodeEntry "s" "k" noAnswers "p" "h" (shard ++ " x"))),
     ),
   ]
@@ -473,7 +418,7 @@ test "a re-keyed shard hits through the key against the same index" =
 
 test "a shard from before answers were stored is a miss" =
   let old = "(3 \"s\" \"p\" \"h\" \"k\" () () () ())"
-  expectEqual None (loadedPath (decodeEntry "s" "k" (_ => True) "p" "h" old))
+  expectNone (loadedPath (decodeEntry "s" "k" (_ => True) "p" "h" old))
 
 -- ── 4. the generated rules page ─────────────────────────────────────────────
 -- `docs/ops/LINT-RULES.md` is `medaka lint --list-rules --markdown`.  A rule's
@@ -521,7 +466,7 @@ test "the registry rows are the distinct registered rule names and filters parti
         Some ns => elem "rule-duplicate-body" ns
         None => False),
     ),
-    ("bad value", expectEqual None (names (Some "nope") None None)),
+    ("bad value", expectNone (names (Some "nope") None None)),
   ]
 
 test "--explain names a known rule and rejects an unknown one" = expectEach [
@@ -598,16 +543,14 @@ verbFixtures = [
   "test/lint_fix_fixtures/test_verb_foreign_wildcard.mdk",
 ]
 
-reportsTestVerbRule : List (String, String, List Diag) ->
-  String ->
-  (String, Expectation)
+reportsTestVerbRule : List FileDiags -> String -> (String, Expectation)
 reportsTestVerbRule triples path = (
   path,
   expectTrue (anyList isTestVerbDiag (flatMap (diagsOfFile path) triples)),
 )
 
-diagsOfFile : String -> (String, String, List Diag) -> List Diag
-diagsOfFile path (p, _, diags) = if p == path then diags else []
+diagsOfFile : String -> FileDiags -> List Diag
+diagsOfFile path file = if file.path == path then file.diags else []
 
 isTestVerbDiag : Diag -> Bool
 isTestVerbDiag d =
@@ -625,10 +568,8 @@ test "internal rules are off unless a manifest or --internal turns them on" = ex
       expectEqual [] (internalDisabledFor True "stdlib/list.mdk"),
     ),
     (
-      "no manifest",
-      expectEqual
-        internalRuleNames
-        (internalDisabledFor False "stdlib/list.mdk"),
+      "no manifest, under this repository's settings file",
+      expectEqual [] (internalDisabledFor False "stdlib/list.mdk"),
     ),
     (
       "[lint] internal = true",
@@ -796,16 +737,11 @@ test "a second project rule is evaluated over its own summaries and keeps --cach
     ),
     (
       "both rules' summaries survive a shard round trip",
-      expectEqual (Some
-        entry.summaries) (match (decodeEntry
-        "s"
-        "k"
-        noAnswers
-        "p"
-        "h"
-        (encodeEntry "s" entry))
-        ShardHit e => Some e.summaries
-        _ => None),
+      expectEqual
+        (Some entry.summaries)
+        (match decodeEntry "s" "k" noAnswers "p" "h" (encodeEntry "s" entry)
+          ShardHit e => Some e.summaries
+          _ => None),
     ),
     (
       "the cache is on whatever the roster holds",
@@ -826,7 +762,7 @@ test "an internal cross-file rule's findings are dropped where internal is off" 
           (dropInactiveInternalProject
             [probeRule Internal Gated]
             False
-            [probeFindingIn "stdlib/list.mdk"])),
+            [probeFindingIn "test/lint_internal_fixtures/no_key/a.mdk"])),
     ),
     (
       "a project with [lint] internal = true",
@@ -871,7 +807,7 @@ test "an internal cross-file rule's findings are dropped where internal is off" 
             [probeRule Internal Gated]
             False
             [
-              probeFindingIn "stdlib/list.mdk",
+              probeFindingIn "test/lint_internal_fixtures/no_key/a.mdk",
               probeFindingIn "compiler/tools/lint.mdk",
             ])),
     ),
@@ -909,18 +845,19 @@ test "naming an internal rule where internal is off is reported" = expectEach [
         (inactiveInternalRuleUse
           False
           ["rule-match-on-param"]
-          ["stdlib/list.mdk"])),
+          ["test/lint_internal_fixtures/no_key/a.mdk"])),
   ),
   (
     "the flag",
-    expectEqual
-      None
-      (inactiveInternalRuleUse True ["rule-match-on-param"] ["stdlib/list.mdk"]),
+    expectNone
+      (inactiveInternalRuleUse
+        True
+        ["rule-match-on-param"]
+        ["test/lint_internal_fixtures/no_key/a.mdk"]),
   ),
   (
     "an active project",
-    expectEqual
-      None
+    expectNone
       (inactiveInternalRuleUse
         False
         ["rule-match-on-param"]
@@ -928,9 +865,11 @@ test "naming an internal rule where internal is off is reported" = expectEach [
   ),
   (
     "a universal rule",
-    expectEqual
-      None
-      (inactiveInternalRuleUse False ["rule-not-eq"] ["stdlib/list.mdk"]),
+    expectNone
+      (inactiveInternalRuleUse
+        False
+        ["rule-not-eq"]
+        ["test/lint_internal_fixtures/no_key/a.mdk"]),
   ),
 ]
 
@@ -1357,7 +1296,10 @@ test "a directive above the signature stops at the first clause line" = expectEa
         (eagerIn [
           headerDirective,
           headerSig,
-          "f k xs =\n  optionOr (fresh k) (lookup k xs)\n",
+          """
+          f k xs =
+            optionOr (fresh k) (lookup k xs)
+          """,
         ]),
     ),
     (
@@ -1417,25 +1359,41 @@ test "a directive with no reason does not silence rule-directive-reason" = expec
       expectEqual
         [(1, 0), (4, 0)]
         (directiveFindings
-          "-- lint-disable-file rule-directive-reason\nexport\nfoo : Int -> Int\n-- lint-disable-next-line rule-clone-type\nfoo x = x + 1\n"),
+          """
+          -- lint-disable-file rule-directive-reason
+          export
+          foo : Int -> Int
+          -- lint-disable-next-line rule-clone-type
+          foo x = x + 1
+          """),
     ),
     (
       "file scope, naming no rule",
-      expectEqual [(1, 0)] (directiveFindings "-- lint-disable-file\nfoo = 1\n"),
+      expectEqual [(1, 0)] (directiveFindings """
+        -- lint-disable-file
+        foo = 1
+        """),
     ),
     (
       "next line",
       expectEqual
         [(1, 0), (2, 0)]
         (directiveFindings
-          "-- lint-disable-next-line rule-directive-reason\n-- lint-disable-next-line rule-clone-type\nfoo = 1\n"),
+          """
+          -- lint-disable-next-line rule-directive-reason
+          -- lint-disable-next-line rule-clone-type
+          foo = 1
+          """),
     ),
     (
       "own line",
       expectEqual
         [(1, 0)]
         (directiveFindings
-          "-- lint-disable-line rule-directive-reason\nfoo = 1\n"),
+          """
+          -- lint-disable-line rule-directive-reason
+          foo = 1
+          """),
     ),
   ]
 
@@ -1443,7 +1401,13 @@ test "a directive that states its reason silences rule-directive-reason" =
   expectEqual
     []
     (directiveFindings
-      "-- Generated file: the generator writes the directives below.\n-- lint-disable-file rule-directive-reason\n\n-- lint-disable-next-line rule-clone-type\nfoo = 1\n")
+      """
+      -- Generated file: the generator writes the directives below.
+      -- lint-disable-file rule-directive-reason
+
+      -- lint-disable-next-line rule-clone-type
+      foo = 1
+      """)
 
 test "a directive with no reason still silences the other rules it names" =
   expectEqual

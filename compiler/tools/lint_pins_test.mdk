@@ -56,39 +56,91 @@ test "without a signature, a fix that drops the type of a parameter is unsafe" =
       "f x = \"a\\{x}b\\{debug x}\"\n",
     unsafely
       toMap
-      "f o = match o\n  None => None\n  Some x => Some (x + 1)\n"
+      """
+      f o = match o
+        None => None
+        Some x => Some (x + 1)
+      """
       "f o = map (x => x + 1) o\n",
     unsafely
       twice
-      "import list.{reverse}\nf x = reverse (reverse x)\n"
-      "import list.{reverse}\nf x = x\n",
+      """
+      import list.{reverse}
+      f x = reverse (reverse x)
+      """
+      """
+      import list.{reverse}
+      f x = x
+      """,
     unsafely
       pipeline
-      "import list.{somes}\nf x = somes (map debug x)\n"
-      "import list.{somes}\nf x = filterMap debug x\n",
+      """
+      import list.{somes}
+      f x = somes (map debug x)
+      """
+      """
+      import list.{somes}
+      f x = filterMap debug x
+      """,
   ]
 
 test "under a signature the same fixes are safe" = expectEach [
   safely
     bool
-    "f : Bool -> Bool\nf x = if x then True else False\n"
-    "f : Bool -> Bool\nf x = x\n",
+    """
+    f : Bool -> Bool
+    f x = if x then True else False
+    """
+    """
+    f : Bool -> Bool
+    f x = x
+    """,
   safely
     interp
-    "f : String -> String\nf x = \"a\" ++ x ++ \"b\" ++ x\n"
-    "f : String -> String\nf x = \"a\\{x}b\\{x}\"\n",
+    """
+    f : String -> String
+    f x = "a" ++ x ++ "b" ++ x
+    """
+    """
+    f : String -> String
+    f x = "a\\{x}b\\{x}"
+    """,
   safely
     toMap
-    "f : Option Int -> Option Int\nf o = match o\n  None => None\n  Some x => Some (x + 1)\n"
-    "f : Option Int -> Option Int\nf o = map (x => x + 1) o\n",
+    """
+    f : Option Int -> Option Int
+    f o = match o
+      None => None
+      Some x => Some (x + 1)
+    """
+    """
+    f : Option Int -> Option Int
+    f o = map (x => x + 1) o
+    """,
   safely
     twice
-    "import list.{reverse}\nf : List Int -> List Int\nf x = reverse (reverse x)\n"
-    "import list.{reverse}\nf : List Int -> List Int\nf x = x\n",
+    """
+    import list.{reverse}
+    f : List Int -> List Int
+    f x = reverse (reverse x)
+    """
+    """
+    import list.{reverse}
+    f : List Int -> List Int
+    f x = x
+    """,
   safely
     pipeline
-    "import list.*\nf : List Int -> List Int\nf x = somes (map Some x)\n"
-    "import list.*\nf : List Int -> List Int\nf x = filterMap Some x\n",
+    """
+    import list.*
+    f : List Int -> List Int
+    f x = somes (map Some x)
+    """
+    """
+    import list.*
+    f : List Int -> List Int
+    f x = filterMap Some x
+    """,
 ]
 
 -- Nothing calls a test, and a method's type is its interface's.
@@ -100,14 +152,24 @@ test "a test, a method and an operand that says its own type need no signature" 
       "test \"t\" = expectTrue (p 1)\n",
     safely
       bool
-      "impl Same Int where\n  same x = isZero x == True\n"
-      "impl Same Int where\n  same x = isZero x\n",
+      """
+      impl Same Int where
+        same x = isZero x == True
+      """
+      """
+      impl Same Int where
+        same x = isZero x
+      """,
     safely bool "f x = if x < 1 then True else False\n" "f x = x < 1\n",
     safely bool "f x = isSome x == True\n" "f x = isSome x\n",
     safely bool "f x = x == False\n" "f x = not x\n",
     safely
       toMap
-      "f o = match Some o\n  None => None\n  Some x => Some (x + 1)\n"
+      """
+      f o = match Some o
+        None => None
+        Some x => Some (x + 1)
+      """
       "f o = map (x => x + 1) (Some o)\n",
     safely
       interp
@@ -118,26 +180,55 @@ test "a test, a method and an operand that says its own type need no signature" 
 -- The signature of `f` says nothing of the type of `def`, whose caller chooses it, nor
 -- of the parameter of a local function without a signature.
 test "under a signature a value of any type and a local parameter are still open" =
-  let own = "interface Def a where\n  def : a\n\nf : Int -> Bool\n"
+  let own = """
+    interface Def a where
+      def : a
+
+    f : Int -> Bool
+    """
   expectEach [
     unsafely bool "\{own}f n = def == True\n" "\{own}f n = def\n",
     unsafely
       bool
-      "f : Bool -> Bool\nf b = go b\n  where\n    go x = x == True\n"
-      "f : Bool -> Bool\nf b = go b\n  where\n    go x = x\n",
+      """
+      f : Bool -> Bool
+      f b = go b
+        where
+          go x = x == True
+      """
+      """
+      f : Bool -> Bool
+      f b = go b
+        where
+          go x = x
+      """,
     unsafely
       interp
-      "f : Int -> String\nf n = \"a\" ++ intToString (fromInt n) ++ \"b\" ++ debug n\n"
-      "f : Int -> String\nf n = \"a\\{fromInt n}b\\{debug n}\"\n",
+      """
+      f : Int -> String
+      f n = "a" ++ intToString (fromInt n) ++ "b" ++ debug n
+      """
+      """
+      f : Int -> String
+      f n = "a\\{fromInt n}b\\{debug n}"
+      """,
   ]
 
 -- Another module's `reverse` need not undo itself, and neither need the project's own
 -- `list`.
 test "the reverse of another module is left alone" =
   let text =
-    "import text.{reverse}\nf : Int -> Int\nf x = reverse (reverse x)\n"
+    """
+    import text.{reverse}
+    f : Int -> Int
+    f x = reverse (reverse x)
+    """
   let list =
-    "import list.{reverse}\nf : Int -> Int\nf x = reverse (reverse x)\n"
+    """
+    import list.{reverse}
+    f : Int -> Int
+    f x = reverse (reverse x)
+    """
   expectAll [
     expectEqual (Ok text) (fixedBy twice Unsafe text),
     match indexForRules [twice]
@@ -162,24 +253,48 @@ test "the reverse of another module is left alone" =
 test "one run leaves nothing that a second would fix" =
   safely
       "rule-match-on-param"
-      "f : Int -> Int -> Int\nf a b = match b\n  0 => a\n  _ => match a\n    0 => b\n    _ => a + b\n"
-      "f : Int -> Int -> Int\nf a 0 = a\nf 0 b = b\nf a b = a + b\n"
+      """
+      f : Int -> Int -> Int
+      f a b = match b
+        0 => a
+        _ => match a
+          0 => b
+          _ => a + b
+      """
+      """
+      f : Int -> Int -> Int
+      f a 0 = a
+      f 0 b = b
+      f a b = a + b
+      """
     |> snd
 
 test "a comparison under expectTrue is rewritten only where unsafe fixes are asked for" =
   unsafely
       "rule-test-equal-in-true"
-      "import test.{expectTrue}\ntest \"t\" = expectTrue (a == b)\n"
-      "import test.{expectTrue, expectEqual}\ntest \"t\" = expectEqual a b\n"
+      """
+      import test.{expectTrue}
+      test "t" = expectTrue (a == b)
+      """
+      """
+      import test.{expectTrue, expectEqual}
+      test "t" = expectEqual a b
+      """
     |> snd
 
 -- `expectEqual True` becomes `expectTrue`, whose comparison another rule then reads.
 test "a fix that gives another rule its shape is followed up in the same run" =
   let both = ["rule-test-bool-literal-equal", "rule-test-equal-in-true"]
-  let src = "import test.*\ntest \"t\" = expectEqual True (a == b)\n"
+  let src = """
+    import test.*
+    test "t" = expectEqual True (a == b)
+    """
   match indexForRules both
     Err why => fail why
     Ok idx =>
       expectEqual
-        (Ok ("import test.*\ntest \"t\" = expectEqual a b\n", 2))
+        (Ok ("""
+          import test.*
+          test "t" = expectEqual a b
+          """, 2))
         (map runParts (fixSource idx Unsafe both [] noPlace "t.mdk" src))

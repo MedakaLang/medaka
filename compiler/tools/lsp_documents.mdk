@@ -1,0 +1,325 @@
+-- compiler/tools/lsp_documents.mdk — what the language server holds between messages: the
+-- text of each open document (`Docs`), what its last publish kept, the syntax and the
+-- repaired text made from it, and the source and parse caches a project load reads.
+
+import driver.diagnostics.{GraphId}
+import driver.interface_files.{FactReceipt}
+import driver.load_records.{clearLoadedSourceRecords}
+import driver.import_edges.{namesPrelude}
+import driver.pass_cache.{clearProjectPassEntries}
+import frontend.ast.{Decl(..)}
+import frontend.parse_result.{parsedDecls, parsedPositions}
+import frontend.parser.{
+  ParseError, parseLocatedResult, parseWithPositionsOpt, Positions
+}
+import frontend.syntax_source.{syntaxStructural}
+import json.{Json}
+import list.{lookup}
+import support.ordmap.{
+  OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
+}
+import support.path.{canonicalOrSelf}
+import support.util.{startsWith}
+import tools.agent_symbols.{Session, newSession}
+import tools.lsp_actions.{KeptLint}
+import tools.lsp_client.{Client, plainClient}
+import tools.lsp_env.{HoverEnv}
+import tools.lsp_message.{requestUri}
+import tools.lsp_placement.{ledgerKey, documentKey, openNames, openDocumentAt}
+import tools.lsp_publish.{notUnder, Ledger, emptyLedger}
+import tools.snapshot_syntax.{
+  PreparedSyntax, parseSnapshotSyntax, prepareSnapshotSyntaxWithCheckedDecls,
+  defaultParseOptions, snapshotSyntaxSource
+}
+import tools.source_repair.{namesText, repairedText}
+import tools.source_snapshot.{
+  SourceSnapshot, SourceRevision(..), SnapshotId(..), makeSnapshot
+}
+import tools.syntax_cache.{
+  SyntaxCache, emptySyntaxCache, defaultSyntaxCacheLimits, lookupSyntax,
+  insertSyntax, invalidateSyntax
+}
+import types.publish.{PartialAnalysis}
+
+-- The session's state.  A session has a handful of documents open, so what is kept by URI
+-- is an association list, the most recently edited document first.
+public export data Docs = Docs {
+  dcTexts : List (String, String),
+  -- what every owner last published, so that a diagnostic that has gone is cleared
+  dcLedger : Ledger,
+  -- what each document's last publish kept for requests to answer from
+  dcKept : List (String, Kept),
+  -- the version its client gave each text
+  dcVersions : List (String, Option Int),
+  -- the server's own number of each text, and the next one: no two texts share one
+  dcGenerations : List (String, Int),
+  dcNextGeneration : Int,
+  dcSyntax : SyntaxCache,
+  -- the interface files the session's drives read; `None` keeps none
+  dcFiles : Option (Ref (OrdMap FactReceipt)),
+  dcLint : Option KeptLint,
+  dcSymbols : Session,
+  -- each document's text with what does not parse left out, beside the text it was made of
+  dcRepaired : Ref (OrdMap (String, String)),
+  dcClient : Client,
+}
+
+-- What the last publish of a buffer kept, with the buffer source it analyzed.
+-- A single-document publish keeps the env its drive gave.  A project publish
+-- keeps the entry's analysis and the identity of the graph its load read; a
+-- request answers from it only while a fresh load reads the same graph, so a
+-- sibling edited in another buffer or on disk makes it a miss.
+public export data Kept =
+  | KeptOne String HoverEnv
+  | KeptGraph String GraphId PartialAnalysis
+
+export
+emptyDocs : Docs
+emptyDocs = docsWithFiles None
+
+export
+docsWithFiles : Option (Ref (OrdMap FactReceipt)) -> Docs
+docsWithFiles files = Docs {
+  dcTexts = [],
+  dcLedger = emptyLedger,
+  dcKept = [],
+  dcVersions = [],
+  dcGenerations = [],
+  dcNextGeneration = 0,
+  dcSyntax = emptySyntaxCache defaultSyntaxCacheLimits,
+  dcFiles = files,
+  dcLint = None,
+  dcSymbols = newSession (),
+  dcRepaired = Ref omEmpty,
+  dcClient = plainClient,
+}
+
+-- The text of the document open under [uri], as its client last sent it.
+export
+docsGet : String -> Docs -> Option String
+docsGet uri docs = lookup uri docs.dcTexts
+
+export
+docsPut : String -> String -> Docs -> Docs
+docsPut uri src docs = { docs |
+  dcTexts = (uri, src) :: notUnder uri docs.dcTexts,
+  dcGenerations =
+    (uri, docs.dcNextGeneration) :: notUnder uri docs.dcGenerations,
+  dcNextGeneration = docs.dcNextGeneration + 1,
+  dcSyntax = invalidateSyntax uri docs.dcSyntax,
+}
+
+-- [docs] with nothing held for the document [uri].  The ledger is not the document's
+-- alone, and stays.
+export
+docsRemove : String -> Docs -> Docs
+docsRemove uri docs = { docs |
+  dcTexts = notUnder uri docs.dcTexts,
+  dcKept = notUnder uri docs.dcKept,
+  dcVersions = notUnder uri docs.dcVersions,
+  dcGenerations = notUnder uri docs.dcGenerations,
+  dcSyntax = invalidateSyntax uri docs.dcSyntax,
+}
+
+-- Replace what `uri`'s publish kept; `None` drops the previous entry.
+export
+docsKeep : String -> Option Kept -> Docs -> Docs
+docsKeep uri kept docs =
+  let rest = notUnder uri docs.dcKept
+  { docs | dcKept = option rest (k => (uri, k) :: rest) kept }
+
+export
+docsKept : String -> Docs -> Option Kept
+docsKept uri docs = lookup uri docs.dcKept
+
+export
+docsVersion : String -> Docs -> Option Int
+docsVersion uri docs = optionOr None (lookup uri docs.dcVersions)
+
+export
+docsSetVersion : String -> Option Int -> Docs -> Docs
+docsSetVersion uri version docs =
+  { docs | dcVersions = (uri, version) :: notUnder uri docs.dcVersions }
+
+export
+docsSnapshot : String -> Docs -> Option SourceSnapshot
+docsSnapshot uri docs = do
+  generation <- lookup uri docs.dcGenerations
+  map (makeSnapshot uri (docsVersion uri docs) generation) (docsGet uri docs)
+
+export
+docsRevision : String -> Docs -> Option SourceRevision
+docsRevision uri docs = do
+  generation <- lookup uri docs.dcGenerations
+  text <- docsGet uri docs
+  Some (SourceRevision uri (docsVersion uri docs) generation text)
+
+-- The syntax held of the document's present text, if it is.
+export
+docsPrepared : String -> Docs -> Option PreparedSyntax
+docsPrepared uri docs = do
+  (SourceRevision _ version generation _) <- docsRevision uri docs
+  lookupSyntax
+    (SnapshotId uri generation)
+    version
+    defaultParseOptions
+    docs.dcSyntax
+
+-- [docs] holding the syntax of the document [uri], and that syntax.
+export
+docsPrepareResult : String -> Docs -> (Docs, Option PreparedSyntax)
+docsPrepareResult uri docs = match (
+  docsPrepared uri docs,
+  docsRevision uri docs,
+)
+  (Some prepared, _) => (docs, Some prepared)
+  (_, None) => (docs, None)
+  (None, Some (revision@(SourceRevision _ _ _ text))) =>
+    let prepared = match omLookup text !projectParseCache
+      Some decls =>
+        prepareSnapshotSyntaxWithCheckedDecls defaultParseOptions revision decls
+      None => parseSnapshotSyntax revision
+    (
+      { docs |
+        dcSyntax = insertSyntax defaultParseOptions prepared docs.dcSyntax,
+      },
+      Some prepared,
+    )
+
+structuralParsed : PreparedSyntax -> Option (List Decl, Positions)
+structuralParsed prepared = do
+  syntax <- snapshotSyntaxSource prepared
+  parsed <- syntaxStructural syntax
+  Some (parsedDecls parsed, parsedPositions parsed)
+
+-- The parse of [src], the text of the document open under [uri]: the prepared one
+-- when it is held.
+export
+docsParsed : String -> String -> Docs -> Option (List Decl, Positions)
+docsParsed uri src docs = match docsPrepared uri docs
+  Some prepared if docsGet uri docs == Some src => parsedOr src prepared
+  _ => parseWithPositionsOpt src
+
+-- The parse [prepared] holds of [src], or a new one when the text was over the limits
+-- it is prepared under.
+parsedOr : String -> PreparedSyntax -> Option (List Decl, Positions)
+parsedOr src prepared = match snapshotSyntaxSource prepared
+  Some _ => structuralParsed prepared
+  None => parseWithPositionsOpt src
+
+-- [ask] of the text [text] for the document [uri], which holds another when the text
+-- was made for the question.  Such a text is no source to fall back on later.
+export
+readAs : String -> String -> Docs -> (String -> Docs -> <IO> a) -> <IO> a
+readAs uri text docs ask =
+  if docsGet uri docs == Some text then
+    ask text docs
+  else
+    let held = !projectCache
+    let answer = ask text (docsPut uri text docs)
+    projectCache := held
+    answer
+
+-- The last text of each file that parsed, by path: a load reads it for a file that does
+-- not parse now.
+export
+projectCache : Ref (List (String, String))
+projectCache = Ref []
+
+-- The located declarations of a source, by the source.  Every load of the session reads
+-- it, for diagnostics and for requests alike, so a keystroke parses the edited document
+-- and not the modules it imports.  A load leaves in it only what it read.
+export
+projectParseCache : Ref (OrdMap (List Decl))
+projectParseCache = Ref omEmpty
+
+-- Keep the last-good source of each file a document is open for.  The load
+-- names a file by its own path, which may spell it other than the URI does,
+-- so both sides are compared by ledger key.
+export
+retainOpenProjectSources : Docs -> <FileRead> Unit
+retainOpenProjectSources docs =
+  let openKeys =
+    omFromNames (map ((uri, _) => documentKey uri) docs.dcTexts) omEmpty
+  projectCache :=
+    filter ((path, _) => omHasKey (ledgerKey path) openKeys) !projectCache
+
+export
+clearSessionSourceOwners : Unit -> Unit
+clearSessionSourceOwners () =
+  clearLoadedSourceRecords ()
+  clearProjectPassEntries ()
+
+-- The declarations of a buffer, from the parse memo when it has them.  A buffer with
+-- imports is put in the memo for the load that comes next, which narrows it to the
+-- graph; one without is not, since no load would take it out.
+export
+bufferDecls : String -> Result ParseError (List Decl)
+bufferDecls src = match omLookup src !projectParseCache
+  Some decls => Ok decls
+  None =>
+    let parsed = parseLocatedResult src
+    match parsed
+      Ok decls if anyImport decls =>
+        projectParseCache := omInsert src decls !projectParseCache
+      _ => ()
+    parsed
+
+-- Whether a buffer imports a module other than `core`, and so is checked with its project.
+export
+anyImport : List Decl -> Bool
+anyImport [] = False
+anyImport ((DUse _ path _) :: rest) = not (namesPrelude path) || anyImport rest
+anyImport ((DAttrib _ d) :: rest) = anyImport (d :: rest)
+anyImport (_ :: rest) = anyImport rest
+
+export
+openNamesOf : String -> Docs -> <FileRead> List (String, String)
+openNamesOf own docs = openNames own docs.dcTexts
+
+-- The open buffer of the file at [path], by the open document [opens] names it
+-- by.  A path under [stdlibDir] is read from disk without a lookup when no
+-- open document's file is under it.
+export
+openReader : String ->
+  List (String, String) ->
+  Docs ->
+  <FileRead> (String -> <FileRead> Option String)
+openReader stdlibDir opens docs =
+  let stdlibRoot = "\{canonicalOrSelf stdlibDir}/"
+  let stdlibOpen = any ((key, _) => startsWith stdlibRoot key) opens
+  path =>
+    if not stdlibOpen && startsWith "\{stdlibDir}/" path then
+      None
+    else match openDocumentAt opens path
+      (_, Some uri) => docsGet uri docs
+      (_, None) => None
+
+-- The text of the document open under [uri] to look names up in, without what does not
+-- parse of it.
+export
+docsRepaired : String -> Docs -> Option String
+docsRepaired uri docs =
+  map
+    (src => match omLookup uri !docs.dcRepaired
+      Some (held, repaired) if held == src => repaired
+      _ =>
+        let repaired = match bufferDecls src
+          Ok _ => src
+          Err _ => namesText src
+        docs.dcRepaired := omInsert uri (src, repaired) !docs.dcRepaired
+        repaired)
+    (docsGet uri docs)
+
+export
+repairedSource : String -> String
+repairedSource src = match bufferDecls src
+  Ok _ => src
+  Err _ => repairedText src
+
+-- [docs] with the syntax of the document [params] names prepared.
+export
+preparedFor : Json -> Docs -> Docs
+preparedFor params docs = match requestUri params
+  Some uri => fst (docsPrepareResult uri docs)
+  None => docs

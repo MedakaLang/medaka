@@ -48,7 +48,11 @@ test "each test, property and example that parses is a function" =
 -- `medaka test` reads an example that has a result line between brackets, so
 -- a tuple written without them is an example it runs.
 test "an example the test run reads between brackets is a function" =
-  match written "-- > 1, 2\n-- (1, 2)\nmain = 1\n"
+  match written """
+    -- > 1, 2
+    -- (1, 2)
+    main = 1
+    """
     Err e => fail e
     Ok tests => expectAll [
       expectEqual

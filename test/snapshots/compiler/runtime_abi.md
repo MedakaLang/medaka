@@ -1,5 +1,5 @@
 # META
-source_lines=83
+source_lines=82
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Decl(..), ExternDecl(..), Ty(..)}
@@ -17,7 +17,6 @@ export
 runtimeAbi : String -> Option CallableShape
 runtimeAbi name = omLookup name runtimeAbiIndex
 
-export
 signatureHeads : Ty -> (List String, String)
 signatureHeads (TyConstrained _ t) = signatureHeads t
 signatureHeads (TyEffect _ _ t) = signatureHeads t
@@ -98,7 +97,7 @@ renderRow (name, s) =
 (DFunDef false "runtimeAbiIndex" () (EApp (EApp (EVar "omFromPairs") (EVar "runtimeAbiRows")) (EVar "omEmpty")))
 (DTypeSig true "runtimeAbi" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CallableShape"))))
 (DFunDef false "runtimeAbi" ((PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "runtimeAbiIndex")))
-(DTypeSig true "signatureHeads" (TyFun (TyCon "Ty") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DTypeSig false "signatureHeads" (TyFun (TyCon "Ty") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "signatureHeads" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "signatureHeads") (EVar "t")))
 (DFunDef false "signatureHeads" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "signatureHeads") (EVar "t")))
 (DFunDef false "signatureHeads" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "signatureHeads") (EVar "t")))
@@ -142,7 +141,7 @@ renderRow (name, s) =
 (DFunDef false "runtimeAbiIndex" () (EApp (EApp (EVar "omFromPairs") (EVar "runtimeAbiRows")) (EVar "omEmpty")))
 (DTypeSig true "runtimeAbi" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CallableShape"))))
 (DFunDef false "runtimeAbi" ((PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "runtimeAbiIndex")))
-(DTypeSig true "signatureHeads" (TyFun (TyCon "Ty") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DTypeSig false "signatureHeads" (TyFun (TyCon "Ty") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "signatureHeads" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "signatureHeads") (EVar "t")))
 (DFunDef false "signatureHeads" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "signatureHeads") (EVar "t")))
 (DFunDef false "signatureHeads" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "signatureHeads") (EVar "t")))

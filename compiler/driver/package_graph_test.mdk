@@ -8,7 +8,8 @@
 -- repository root, where `medaka test` runs.
 
 import test.{
-  Expectation(..), expectEach, expectEqual, expectTextContainsAll, fail
+  Expectation(..), expectEach, expectEqual, expectNone, expectTextContainsAll,
+  fail
 }
 import driver.package_graph.{
   DepChange(..),
@@ -888,8 +889,7 @@ test "a declared name is checked against the root package's top-level entries" =
     ),
     (
       "elsewhere",
-      expectEqual
-        None
+      expectNone
         (shadowedBy
           omEmpty
           "\{rootname}/alpha"

@@ -132,18 +132,15 @@ test "launch transfers an owner and observes direct child exit" =
 
 -- Starts `/bin/true` and waits for it: whether it ran and exited with 0.
 startAndWait : Deadline -> Async <Clock, Exec "/bin/true" | e> Bool
-startAndWait deadline = deferThen (startUntil
-  "/bin/true"
-  options
-  deadline
-  CancelToken.never) (outcome => match outcome
-  Ok (Started p) => deferThen (waitUntil
-    p
-    deadline
-    CancelToken.never) (exited => liftIO (_ => match (exited, dispose p)
-    (Ok (ChildExited (Exited 0)), Ok _) => True
-    _ => False))
-  _ => deferPure False)
+startAndWait deadline = deferThen
+  (startUntil "/bin/true" options deadline CancelToken.never)
+  (outcome => match outcome
+    Ok (Started p) => deferThen
+      (waitUntil p deadline CancelToken.never)
+      (exited => liftIO (_ => match (exited, dispose p)
+        (Ok (ChildExited (Exited 0)), Ok _) => True
+        _ => False))
+    _ => deferPure False)
 
 test "more tasks than the launch queue holds all start their program" =
   let deadline = run (Deadline.after (millis 20000))
@@ -199,10 +196,12 @@ test "cancellation wakes a parked read" =
   let result = match started
     Ok (Started p) =>
       let token = run (CancelToken.new ())
-      let reading = scope (owner => deferThen (Scope.spawn
-        owner
-        (deferThen (sleep (millis 20)) (_ => CancelToken.cancel token))) (_ =>
-        readUntil p ChildStdout 100 deadline token))
+      let reading = scope
+        (owner => deferThen
+          (Scope.spawn
+            owner
+            (deferThen (sleep (millis 20)) (_ => CancelToken.cancel token)))
+          (_ => readUntil p ChildStdout 100 deadline token))
       let read = run reading
       let closed = closeStdin p
       let exited = run (waitUntil p deadline CancelToken.never)
@@ -244,10 +243,12 @@ test "backpressured cancellation retains its committed prefix" =
     Ok (Started p) =>
       let token = run (CancelToken.new ())
       let bytes = encodeUtf8 (repeat 1000000 "x")
-      let writing = scope (owner => deferThen (Scope.spawn
-        owner
-        (deferThen (sleep (millis 100)) (_ => CancelToken.cancel token))) (_ =>
-        writeUntil p bytes deadline token))
+      let writing = scope
+        (owner => deferThen
+          (Scope.spawn
+            owner
+            (deferThen (sleep (millis 100)) (_ => CancelToken.cancel token)))
+          (_ => writeUntil p bytes deadline token))
       let written = run writing
       let closed = closeStdin p
       let observed =
@@ -284,10 +285,9 @@ test "continuous writable progress yields to cancellation" =
       let token = run (CancelToken.new ())
       let bytes = encodeUtf8 (repeat 10000000 "x")
       let cancelTask = deferThen (yieldSteps 30) (_ => CancelToken.cancel token)
-      let writing = scope (owner => deferThen (Scope.spawn
-        owner
-        cancelTask) (_ =>
-        writeUntil p bytes deadline token))
+      let writing = scope
+        (owner => deferThen (Scope.spawn owner cancelTask) (_ =>
+          writeUntil p bytes deadline token))
       let written = run writing
       let closed = closeStdin p
       let exited = run (waitUntil p deadline CancelToken.never)
@@ -370,36 +370,34 @@ test "a backpressured worker does not prevent another worker or status progress"
       let progress = Ref False
       let status = Ref False
       let offset = Ref 0
-      let writing = deferThen (writeUntil
-        a
-        (encodeUtf8 (repeat 1000000 "x"))
-        deadline
-        token) (outcome => liftIO (_ => match outcome
-        Ok (WriteCancelled n) => offset := n
-        _ => ()))
-      let concurrent = scope (owner => deferThen (Scope.spawn
-        owner
-        writing) (_ => deferThen (Scope.spawn
-        owner
-        (deferThen (sleep (millis 20)) (_ => liftIO (_ =>
-          status := True)))) (_ => deferThen (writeUntil
-        b
-        (encodeUtf8 "ready")
-        deadline
-        CancelToken.never) (sent => deferThen (readUntil
-        b
-        ChildStdout
-        100
-        deadline
-        CancelToken.never) (received => deferThen (sleep
-        (millis 100)) (_ => deferThen (liftIO (_ =>
-        progress :=
-          !status
-            && (match (sent, received)
-              (Ok (Written 5), Ok (Read bytes)) =>
-                decodeUtf8 bytes == Some "ready"
-              _ => False))) (_ =>
-        CancelToken.cancel token)))))))
+      let writing = deferThen
+        (writeUntil a (encodeUtf8 (repeat 1000000 "x")) deadline token)
+        (outcome => liftIO (_ => match outcome
+          Ok (WriteCancelled n) => offset := n
+          _ => ()))
+      let concurrent = scope
+        (owner => deferThen
+          (Scope.spawn owner writing)
+          (_ => deferThen
+            (Scope.spawn
+              owner
+              (deferThen (sleep (millis 20)) (_ => liftIO (_ =>
+                status := True))))
+            (_ => deferThen
+              (writeUntil b (encodeUtf8 "ready") deadline CancelToken.never)
+              (sent => deferThen
+                (readUntil b ChildStdout 100 deadline CancelToken.never)
+                (received => deferThen
+                  (sleep (millis 100))
+                  (_ => deferThen
+                    (liftIO (_ =>
+                      progress :=
+                        !status
+                          && (match (sent, received)
+                            (Ok (Written 5), Ok (Read bytes)) =>
+                              decodeUtf8 bytes == Some "ready"
+                            _ => False)))
+                    (_ => CancelToken.cancel token)))))))
       run concurrent
       let closedA = closeStdin a
       let closedB = closeStdin b
@@ -568,9 +566,11 @@ drainShell script limit ms prepare =
     Ok (Started p) =>
       let drained =
         run
-          (scope (owner => deferThen (CancelToken.new
-            ()) (token => deferThen (Scope.spawn owner (prepare token)) (_ =>
-            drainUntil p ChildStdout limit deadline token))))
+          (scope
+            (owner => deferThen
+              (CancelToken.new ())
+              (token => deferThen (Scope.spawn owner (prepare token)) (_ =>
+                drainUntil p ChildStdout limit deadline token))))
       let later = run (Deadline.after (millis 2000))
       bestEffort
         "the child is killed only to clean up"
@@ -593,13 +593,16 @@ cancelledLaunch dir turns =
   }
   let outcome =
     run
-      (scope (owner => deferThen (Scope.spawn
-        owner
-        (deferThen (yieldSteps turns) (_ => liftIO (_ =>
-          setEventInPlace stop)))) (_ =>
-        until
-          (waitEvent stop)
-          (startUntil "/bin/sh" opts deadline CancelToken.never))))
+      (scope
+        (owner => deferThen
+          (Scope.spawn
+            owner
+            (deferThen (yieldSteps turns) (_ => liftIO (_ =>
+              setEventInPlace stop))))
+          (_ =>
+            until
+              (waitEvent stop)
+              (startUntil "/bin/sh" opts deadline CancelToken.never))))
   match outcome
     None => Ok "cancelled"
     Some (Ok (Started p)) => match (
@@ -759,25 +762,22 @@ test "draining both streams in tasks of their own collects a child that fills bo
   let token = CancelToken.never
   let collected = match run (startUntil "/bin/sh" opts deadline token)
     Ok (Started p) =>
-      let run = scope (owner => deferThen (Scope.spawnTask
-        owner
-        (drainUntil
-          p
-          ChildStdout
-          None
-          deadline
-          token)) (outTask => deferThen (Scope.spawnTask
-        owner
-        (drainUntil
-          p
-          ChildStderr
-          None
-          deadline
-          token)) (errTask => deferThen (waitUntil
-        p
-        deadline
-        token) (ended => deferThen (await outTask) (out => deferThen (await
-        errTask) (err => deferPure (ended, out, err)))))))
+      let run = scope
+        (owner => deferThen
+          (Scope.spawnTask owner (drainUntil p ChildStdout None deadline token))
+          (outTask => deferThen
+            (Scope.spawnTask
+              owner
+              (drainUntil p ChildStderr None deadline token))
+            (errTask => deferThen
+              (waitUntil p deadline token)
+              (ended => deferThen
+                (await outTask)
+                (out => deferThen (await errTask) (err => deferPure (
+                  ended,
+                  out,
+                  err,
+                )))))))
       let answer = Async.run run
       bestEffort "the child is already collected" (dispose p)
       match answer

@@ -1,5 +1,5 @@
 # META
-source_lines=113
+source_lines=112
 stages=DESUGAR,MARK
 # SOURCE
 import backend.extern_catalog.{
@@ -91,7 +91,6 @@ checkInlineOwners index (name :: rest) = match M.get name index
 -- The VM shares the native value ABI. Its runtime extern column derives from
 -- native catalog rows; the eval column deliberately lacks native facilities.
 -- This is an emission plan, not evidence that the VM dispatcher implements it.
-export
 buildVmExterns : List ExternRow ->
   List OpcodeRow ->
   Result VmExternFault (M.Map String VmLowering)
@@ -141,7 +140,7 @@ vmExtern name = do
 (DTypeSig false "checkInlineOwners" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyCon "Unit")))))
 (DFunDef false "checkInlineOwners" (PWild (PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "checkInlineOwners" ((PVar "index") (PCons (PVar "name") (PVar "rest"))) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "index")) (arm (PCon "Some" (PCon "VmOpcode" PWild)) () (EApp (EApp (EVar "checkInlineOwners") (EVar "index")) (EVar "rest"))) (arm PWild () (EApp (EVar "Err") (EApp (EVar "UnknownInline") (EVar "name"))))))
-(DTypeSig true "buildVmExterns" (TyFun (TyApp (TyCon "List") (TyCon "ExternRow")) (TyFun (TyApp (TyCon "List") (TyCon "OpcodeRow")) (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering"))))))
+(DTypeSig false "buildVmExterns" (TyFun (TyApp (TyCon "List") (TyCon "ExternRow")) (TyFun (TyApp (TyCon "List") (TyCon "OpcodeRow")) (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering"))))))
 (DFunDef false "buildVmExterns" ((PVar "rows") (PVar "instructions")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "indexInline") (EVar "instructions"))) (ELam ((PVar "opcodes")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkOrdinals") (EVar "instructions"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexRows") (EVar "opcodes")) (EVar "rows"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkInlineOwners") (EVar "index")) (EApp (EVar "M.keys") (EVar "opcodes")))) (ELam (PWild) (EApp (EVar "Ok") (EVar "index")))))))))))
 (DTypeSig false "vmExternIndex" (TyApp (TyCon "Memo") (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering")))))
 (DFunDef false "vmExternIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "buildVmExterns") (EVar "catalogRows")) (EVar "opcodeRows")))))
@@ -173,7 +172,7 @@ vmExtern name = do
 (DTypeSig false "checkInlineOwners" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyCon "Unit")))))
 (DFunDef false "checkInlineOwners" (PWild (PList)) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "checkInlineOwners" ((PVar "index") (PCons (PVar "name") (PVar "rest"))) (EMatch (EApp (EApp (EVar "M.get") (EVar "name")) (EMethodRef "index")) (arm (PCon "Some" (PCon "VmOpcode" PWild)) () (EApp (EApp (EVar "checkInlineOwners") (EMethodRef "index")) (EVar "rest"))) (arm PWild () (EApp (EVar "Err") (EApp (EVar "UnknownInline") (EVar "name"))))))
-(DTypeSig true "buildVmExterns" (TyFun (TyApp (TyCon "List") (TyCon "ExternRow")) (TyFun (TyApp (TyCon "List") (TyCon "OpcodeRow")) (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering"))))))
+(DTypeSig false "buildVmExterns" (TyFun (TyApp (TyCon "List") (TyCon "ExternRow")) (TyFun (TyApp (TyCon "List") (TyCon "OpcodeRow")) (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering"))))))
 (DFunDef false "buildVmExterns" ((PVar "rows") (PVar "instructions")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "indexInline") (EVar "instructions"))) (ELam ((PVar "opcodes")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "checkOrdinals") (EVar "instructions"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexRows") (EVar "opcodes")) (EVar "rows"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "checkInlineOwners") (EMethodRef "index")) (EApp (EVar "M.keys") (EVar "opcodes")))) (ELam (PWild) (EApp (EVar "Ok") (EMethodRef "index")))))))))))
 (DTypeSig false "vmExternIndex" (TyApp (TyCon "Memo") (TyApp (TyApp (TyCon "Result") (TyCon "VmExternFault")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "VmLowering")))))
 (DFunDef false "vmExternIndex" () (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "buildVmExterns") (EVar "catalogRows")) (EVar "opcodeRows")))))

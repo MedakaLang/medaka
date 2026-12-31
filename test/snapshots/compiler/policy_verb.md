@@ -1,11 +1,12 @@
 # META
-source_lines=456
+source_lines=455
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka check-policy` and `medaka manifest`: the verbs that read an entry's inferred
 -- effect row, over the one load and analysis both answer from.  The verdict and the
 -- manifest text are `tools/check_policy.mdk`.
 
+import types.tc_drive.{DriveInputs(..)}
 import support.diag_codes.{DiagCode(..)}
 import driver.cli_args.{requireArgs}
 import tools.run_cmd.{readPolicyFile, remarkJudged}
@@ -33,10 +34,12 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{parseTargetResult, targetExamples}
 import tools.test_manifest.{testsRefusal, testsSource}
-import driver.loader.{
-  loadProgramFilesLocatedE, heldSourceOverride, readKeptTarget,
-  targetSearchRoots, dropPathTriple, modIdToPath, heldTrust, stdlibOwnership
-}
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.entry_file.{heldSourceOverride}
+import driver.source_read.{readKeptTarget}
+import driver.search_roots.{targetSearchRoots}
+import driver.module_trust.{heldTrust, stdlibOwnership}
 import driver.front_gate.{loadFailureText}
 import driver.diagnostics.{
   frontEnd, FrontProgram(..), FrontInput(..), FrontPolicy(..), siblingPairsOf
@@ -44,14 +47,14 @@ import driver.diagnostics.{
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.diag_text.{readFileSafe, ppDiagBuckets}
 import driver.diag_report.{
-  joinedOrNone, readDiagSrc, renderTripleErrors, residualOrGeneric
+  joinedOrNone, readDiagSrc, renderFileErrors, residualOrGeneric
 }
 import driver.main_shape.{mainEntryError, ppMainEntryError}
 import types.publish.{tcCode}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
 import driver.main_autoprint.{executedMainInputs, valueMainCandidate}
-import eval.eval.{currentEvalFile, modulePathMap}
+import eval.eval.{modulePathMap}
+import eval.abort.{currentEvalFile}
 import tools.test_options.{Report(..)}
 import tools.run_policy.{absoluteIn, manifestRemarks}
 import tools.check_policy.{
@@ -229,16 +232,12 @@ analyzeTarget : String ->
   String ->
   EntryAsked ->
   <IO> Result String EntryAnalysis
-analyzeTarget verb target entry = andThen (analyzeEntries
-  verb
-  target
-  entry.enProfile
-  [entry.enFn]
-  (src =>
-    src)) (analysis =>
-  match entryRowRefusal entry.enFn target !modulePathMap analysis.eaTarget
-    Some refusal => Err refusal
-    None => Ok analysis)
+analyzeTarget verb target entry = andThen
+  (analyzeEntries verb target entry.enProfile [entry.enFn] (src => src))
+  (analysis =>
+    match entryRowRefusal entry.enFn target !modulePathMap analysis.eaTarget
+      Some refusal => Err refusal
+      None => Ok analysis)
 
 -- `analyzeTarget` for the functions [fns] of the target as [rewritten] gives
 -- its text: the file as it is, or with functions written after it that the
@@ -288,13 +287,13 @@ analyzeLoaded : PreludeInputs ->
   List String ->
   String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> Result String EntryAnalysis
 analyzeLoaded prelude target roots stdlibDir fns modsWithPath =
   let rsrc = prelude.pnRuntimeSrc
   let csrc = prelude.pnCoreSrc
-  let mods = map dropPathTriple modsWithPath
-  let pathMap = map modIdToPath modsWithPath
+  let mods = map idAndDecls modsWithPath
+  let pathMap = map idAndPath modsWithPath
   -- A sample run that fails names the file of the module it failed in.
   modulePathMap := pathMap
   let (trusted, classes) = heldTrust target roots stdlibDir mods
@@ -335,7 +334,7 @@ analyzeLoaded prelude target roots stdlibDir fns modsWithPath =
     None => Err (ppDiagBuckets front.foDiags)
     Some analysis =>
       let residual = analysis.eaElab.erResidual
-      let errors = flatMap renderTripleErrors (map readDiagSrc front.foDiags)
+      let errors = flatMap renderFileErrors (map readDiagSrc front.foDiags)
       match joinedOrNone errors
         Some errText => Err errText
         None =>
@@ -408,9 +407,9 @@ printTestsManifest target profile =
     Ok decls =>
       let tests = testsSource tsrc decls (targetExamples tsrc)
       let fns = map (e => e.teName) tests.tsEntries
-      let analysed = andThen (analyzeEntries "manifest" target profile fns (_ =>
-        tests.tsSource)) (analysis =>
-        runTestsManifest analysis fns)
+      let analysed = andThen
+        (analyzeEntries "manifest" target profile fns (_ => tests.tsSource))
+        (analysis => runTestsManifest analysis fns)
       match analysed
         Ok toml =>
           putStr toml
@@ -460,6 +459,7 @@ remarkManifest target toml =
     (manifestRemarks absolute (Some target) toml)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "cli_args") ((mem "requireArgs" false))))
 (DUse false (UseGroup ("tools" "run_cmd") ((mem "readPolicyFile" false) (mem "remarkJudged" false))))
@@ -482,18 +482,23 @@ remarkManifest target toml =
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parseTargetResult" false) (mem "targetExamples" false))))
 (DUse false (UseGroup ("tools" "test_manifest") ((mem "testsRefusal" false) (mem "testsSource" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "heldSourceOverride" false) (mem "readKeptTarget" false) (mem "targetSearchRoots" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "heldTrust" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "heldSourceOverride" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "heldTrust" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "loadFailureText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "frontEnd" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "readFileSafe" false) (mem "ppDiagBuckets" false))))
-(DUse false (UseGroup ("driver" "diag_report") ((mem "joinedOrNone" false) (mem "readDiagSrc" false) (mem "renderTripleErrors" false) (mem "residualOrGeneric" false))))
+(DUse false (UseGroup ("driver" "diag_report") ((mem "joinedOrNone" false) (mem "readDiagSrc" false) (mem "renderFileErrors" false) (mem "residualOrGeneric" false))))
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainEntryError" false) (mem "ppMainEntryError" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcCode" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false) (mem "valueMainCandidate" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "currentEvalFile" false) (mem "modulePathMap" false))))
+(DUse false (UseGroup ("eval" "eval") ((mem "modulePathMap" false))))
+(DUse false (UseGroup ("eval" "abort") ((mem "currentEvalFile" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "absoluteIn" false) (mem "manifestRemarks" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "runCheckPolicy" false) (mem "PolicyAsked" true) (mem "PolicyOutcome" true) (mem "Sample" true) (mem "sampleReport" false) (mem "sampleRunEnv" false) (mem "samplePolicyEnv" false) (mem "askedPolicy" false) (mem "runManifest" false) (mem "runTestsManifest" false) (mem "analyzeProgramReport" false) (mem "EntryAnalysis" true))))
@@ -519,8 +524,8 @@ remarkManifest target toml =
 (DTypeSig false "entryInputs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "DriveInputs") (TyCon "DriveInputs")))))
 (DFunDef false "entryInputs" ((PList (PLit (LString "main"))) (PVar "modsD") (PVar "inputs")) (EApp (EApp (EApp (EVar "executedMainInputs") (EVar "inputs")) (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString "async"))) (fa "binding" (ELit (LString "runMain")))))) (EVar "modsD")))
 (DFunDef false "entryInputs" (PWild PWild (PVar "inputs")) (EVar "inputs"))
-(DTypeSig false "analyzeLoaded" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryAnalysis"))))))))))
-(DFunDef false "analyzeLoaded" ((PVar "prelude") (PVar "target") (PVar "roots") (PVar "stdlibDir") (PVar "fns") (PVar "modsWithPath")) (EBlock (DoLet false false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "mods") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "modsWithPath"))) (DoLet false false (PVar "pathMap") (EApp (EApp (EVar "map") (EVar "modIdToPath")) (EVar "modsWithPath"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "modulePathMap")) (EVar "pathMap"))) (DoLet false false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "heldTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false PWild (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreD") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "modsD") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "ds"))) (ETuple (EVar "mid") (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "ds"))))) (EVar "mods"))) (DoExpr (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude"))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "roots"))) (ELam ((PVar "d")) (EApp (EApp (EApp (EApp (EVar "analyzeProgramReport") (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "coreD")) (EVar "modsD"))) (EVar "None")) (EFieldAccess (EVar "d") "fdResolved")))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EApp (EApp (EApp (EVar "entryInputs") (EVar "fns")) (EVar "modsD")) (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "flatStdlib")) (EVar "ownedStdlib")) ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath"))) (fa "diManifestRequests" (EApp (EApp (EVar "map") (ELam ((PVar "fn")) (EApp (EApp (EVar "EntryOverPrelude") (EVar "fn")) (EVar "HostInvocation")))) (EVar "fns"))) (fa "diPreludeKey" (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc")))))))) (fa "fiAllowInternal" (EVar "False")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EVar "NeverDriveRejected")) (fa "fiProgram" (EApp (EApp (EVar "FrontGraph") (EVar "modsWithPath")) (EVar "modsD"))))))) (DoExpr (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))) (arm (PCon "Some" (PVar "analysis")) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoLet false false (PVar "errors") (EApp (EApp (EVar "flatMap") (EVar "renderTripleErrors")) (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EFieldAccess (EVar "front") "foDiags")))) (DoExpr (EMatch (EApp (EVar "joinedOrNone") (EVar "errors")) (arm (PCon "Some" (PVar "errText")) () (EApp (EVar "Err") (EVar "errText"))) (arm (PCon "None") () (EIf (EApp (EVar "isNone") (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trChecked")) (EMatch (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trResidual") (arm (PAs "missing" (PCons PWild PWild)) ((GBool (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "tcCode") (EApp (EVar "snd") (EVar "p"))) (EVar "TManifestEntry")))) (EVar "missing")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "', '"))) (EVar "fns")))) (ELit (LString "' entry found"))))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual"))))) (EApp (EVar "Ok") (EVar "analysis"))))))))))))
+(DTypeSig false "analyzeLoaded" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryAnalysis"))))))))))
+(DFunDef false "analyzeLoaded" ((PVar "prelude") (PVar "target") (PVar "roots") (PVar "stdlibDir") (PVar "fns") (PVar "modsWithPath")) (EBlock (DoLet false false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "mods") (EApp (EApp (EVar "map") (EVar "idAndDecls")) (EVar "modsWithPath"))) (DoLet false false (PVar "pathMap") (EApp (EApp (EVar "map") (EVar "idAndPath")) (EVar "modsWithPath"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "modulePathMap")) (EVar "pathMap"))) (DoLet false false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "heldTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false PWild (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreD") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "modsD") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "ds"))) (ETuple (EVar "mid") (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "ds"))))) (EVar "mods"))) (DoExpr (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude"))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "roots"))) (ELam ((PVar "d")) (EApp (EApp (EApp (EApp (EVar "analyzeProgramReport") (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "coreD")) (EVar "modsD"))) (EVar "None")) (EFieldAccess (EVar "d") "fdResolved")))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EApp (EApp (EApp (EVar "entryInputs") (EVar "fns")) (EVar "modsD")) (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "flatStdlib")) (EVar "ownedStdlib")) ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath"))) (fa "diManifestRequests" (EApp (EApp (EVar "map") (ELam ((PVar "fn")) (EApp (EApp (EVar "EntryOverPrelude") (EVar "fn")) (EVar "HostInvocation")))) (EVar "fns"))) (fa "diPreludeKey" (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc")))))))) (fa "fiAllowInternal" (EVar "False")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EVar "NeverDriveRejected")) (fa "fiProgram" (EApp (EApp (EVar "FrontGraph") (EVar "modsWithPath")) (EVar "modsD"))))))) (DoExpr (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))) (arm (PCon "Some" (PVar "analysis")) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoLet false false (PVar "errors") (EApp (EApp (EVar "flatMap") (EVar "renderFileErrors")) (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EFieldAccess (EVar "front") "foDiags")))) (DoExpr (EMatch (EApp (EVar "joinedOrNone") (EVar "errors")) (arm (PCon "Some" (PVar "errText")) () (EApp (EVar "Err") (EVar "errText"))) (arm (PCon "None") () (EIf (EApp (EVar "isNone") (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trChecked")) (EMatch (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trResidual") (arm (PAs "missing" (PCons PWild PWild)) ((GBool (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "tcCode") (EApp (EVar "snd") (EVar "p"))) (EVar "TManifestEntry")))) (EVar "missing")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "', '"))) (EVar "fns")))) (ELit (LString "' entry found"))))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual"))))) (EApp (EVar "Ok") (EVar "analysis"))))))))))))
 (DTypeSig false "manifestArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "manifestArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "manifest"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--fn")))) (ELit (LString "NAME"))) (ELit (LString "the function whose effect row is emitted"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--tests")))) (ELit (LString "emit what the file's tests perform between them"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--target")))) (ELit (LString "NAME"))) (ELit (LString "target profile the row is read under")))))))
 (DTypeSig true "runManifestCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -533,6 +538,7 @@ remarkManifest target toml =
 (DFunDef false "remarkManifest" ((PVar "target") (PVar "toml")) (EBlock (DoLet false false (PVar "absolute") (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Ok" (PVar "cwd")) () (EApp (EVar "absoluteIn") (EVar "cwd"))) (arm (PCon "Err" PWild) () (ELam ((PVar "path")) (EVar "path"))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "remark")) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "note: ")) (EApp (EVar "$core.display") (EVar "remark"))) (ELit (LString "")))))) (EApp (EApp (EApp (EVar "manifestRemarks") (EVar "absolute")) (EApp (EVar "Some") (EVar "target"))) (EVar "toml"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "cli_args") ((mem "requireArgs" false))))
 (DUse false (UseGroup ("tools" "run_cmd") ((mem "readPolicyFile" false) (mem "remarkJudged" false))))
@@ -555,18 +561,23 @@ remarkManifest target toml =
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parseTargetResult" false) (mem "targetExamples" false))))
 (DUse false (UseGroup ("tools" "test_manifest") ((mem "testsRefusal" false) (mem "testsSource" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "heldSourceOverride" false) (mem "readKeptTarget" false) (mem "targetSearchRoots" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "heldTrust" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "heldSourceOverride" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "heldTrust" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "loadFailureText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "frontEnd" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "readFileSafe" false) (mem "ppDiagBuckets" false))))
-(DUse false (UseGroup ("driver" "diag_report") ((mem "joinedOrNone" false) (mem "readDiagSrc" false) (mem "renderTripleErrors" false) (mem "residualOrGeneric" false))))
+(DUse false (UseGroup ("driver" "diag_report") ((mem "joinedOrNone" false) (mem "readDiagSrc" false) (mem "renderFileErrors" false) (mem "residualOrGeneric" false))))
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainEntryError" false) (mem "ppMainEntryError" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "tcCode" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false) (mem "valueMainCandidate" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "currentEvalFile" false) (mem "modulePathMap" false))))
+(DUse false (UseGroup ("eval" "eval") ((mem "modulePathMap" false))))
+(DUse false (UseGroup ("eval" "abort") ((mem "currentEvalFile" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "absoluteIn" false) (mem "manifestRemarks" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "runCheckPolicy" false) (mem "PolicyAsked" true) (mem "PolicyOutcome" true) (mem "Sample" true) (mem "sampleReport" false) (mem "sampleRunEnv" false) (mem "samplePolicyEnv" false) (mem "askedPolicy" false) (mem "runManifest" false) (mem "runTestsManifest" false) (mem "analyzeProgramReport" false) (mem "EntryAnalysis" true))))
@@ -592,8 +603,8 @@ remarkManifest target toml =
 (DTypeSig false "entryInputs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "DriveInputs") (TyCon "DriveInputs")))))
 (DFunDef false "entryInputs" ((PList (PLit (LString "main"))) (PVar "modsD") (PVar "inputs")) (EApp (EApp (EApp (EVar "executedMainInputs") (EVar "inputs")) (ERecordCreate "EntryKey" ((fa "moduleId" (ELit (LString "async"))) (fa "binding" (ELit (LString "runMain")))))) (EVar "modsD")))
 (DFunDef false "entryInputs" (PWild PWild (PVar "inputs")) (EVar "inputs"))
-(DTypeSig false "analyzeLoaded" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryAnalysis"))))))))))
-(DFunDef false "analyzeLoaded" ((PVar "prelude") (PVar "target") (PVar "roots") (PVar "stdlibDir") (PVar "fns") (PVar "modsWithPath")) (EBlock (DoLet false false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "mods") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "modsWithPath"))) (DoLet false false (PVar "pathMap") (EApp (EApp (EMethodRef "map") (EVar "modIdToPath")) (EVar "modsWithPath"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "modulePathMap")) (EVar "pathMap"))) (DoLet false false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "heldTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false PWild (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreD") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "modsD") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "ds"))) (ETuple (EVar "mid") (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "ds"))))) (EVar "mods"))) (DoExpr (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude"))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "roots"))) (ELam ((PVar "d")) (EApp (EApp (EApp (EApp (EVar "analyzeProgramReport") (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "coreD")) (EVar "modsD"))) (EVar "None")) (EFieldAccess (EVar "d") "fdResolved")))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EApp (EApp (EApp (EVar "entryInputs") (EVar "fns")) (EVar "modsD")) (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "flatStdlib")) (EVar "ownedStdlib")) ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath"))) (fa "diManifestRequests" (EApp (EApp (EMethodRef "map") (ELam ((PVar "fn")) (EApp (EApp (EVar "EntryOverPrelude") (EVar "fn")) (EVar "HostInvocation")))) (EVar "fns"))) (fa "diPreludeKey" (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc")))))))) (fa "fiAllowInternal" (EVar "False")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EVar "NeverDriveRejected")) (fa "fiProgram" (EApp (EApp (EVar "FrontGraph") (EVar "modsWithPath")) (EVar "modsD"))))))) (DoExpr (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))) (arm (PCon "Some" (PVar "analysis")) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoLet false false (PVar "errors") (EApp (EApp (EDictApp "flatMap") (EVar "renderTripleErrors")) (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EFieldAccess (EVar "front") "foDiags")))) (DoExpr (EMatch (EApp (EVar "joinedOrNone") (EVar "errors")) (arm (PCon "Some" (PVar "errText")) () (EApp (EVar "Err") (EVar "errText"))) (arm (PCon "None") () (EIf (EApp (EVar "isNone") (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trChecked")) (EMatch (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trResidual") (arm (PAs "missing" (PCons PWild PWild)) ((GBool (EApp (EApp (EDictApp "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "tcCode") (EApp (EVar "snd") (EVar "p"))) (EVar "TManifestEntry")))) (EVar "missing")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "', '"))) (EVar "fns")))) (ELit (LString "' entry found"))))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual"))))) (EApp (EVar "Ok") (EVar "analysis"))))))))))))
+(DTypeSig false "analyzeLoaded" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryAnalysis"))))))))))
+(DFunDef false "analyzeLoaded" ((PVar "prelude") (PVar "target") (PVar "roots") (PVar "stdlibDir") (PVar "fns") (PVar "modsWithPath")) (EBlock (DoLet false false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (DoLet false false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc")) (DoLet false false (PVar "mods") (EApp (EApp (EMethodRef "map") (EVar "idAndDecls")) (EVar "modsWithPath"))) (DoLet false false (PVar "pathMap") (EApp (EApp (EMethodRef "map") (EVar "idAndPath")) (EVar "modsWithPath"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "modulePathMap")) (EVar "pathMap"))) (DoLet false false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "heldTrust") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false (PTuple (PVar "flatStdlib") (PVar "ownedStdlib")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "target")) (EVar "roots")) (EVar "stdlibDir")) (EVar "mods"))) (DoLet false false PWild (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (DoLet false false (PVar "coreD") (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (DoLet false false (PVar "modsD") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "ds"))) (ETuple (EVar "mid") (EApp (EApp (EVar "desugarIn") (EVar "mid")) (EVar "ds"))))) (EVar "mods"))) (DoExpr (EApp (EApp (EVar "takeShippedPrelude") (EVar "unstaged")) (EVar "prelude"))) (DoLet false false (PVar "front") (EApp (EApp (EApp (EVar "frontEnd") (EApp (EVar "stdlibExportsReader") (EVar "roots"))) (ELam ((PVar "d")) (EApp (EApp (EApp (EApp (EVar "analyzeProgramReport") (EFieldAccess (EVar "d") "fdInputs")) (EApp (EApp (EVar "valueMainCandidate") (EVar "coreD")) (EVar "modsD"))) (EVar "None")) (EFieldAccess (EVar "d") "fdResolved")))) (ERecordCreate "FrontInput" ((fa "fiInputs" (EApp (EApp (EApp (EVar "entryInputs") (EVar "fns")) (EVar "modsD")) (ERecordUpdate (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "flatStdlib")) (EVar "ownedStdlib")) ((fa "diSibling" (EApp (EApp (EVar "siblingPairsOf") (EVar "roots")) (EVar "modsWithPath"))) (fa "diManifestRequests" (EApp (EApp (EMethodRef "map") (ELam ((PVar "fn")) (EApp (EApp (EVar "EntryOverPrelude") (EVar "fn")) (EVar "HostInvocation")))) (EVar "fns"))) (fa "diPreludeKey" (EApp (EVar "Some") (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc")))))))) (fa "fiAllowInternal" (EVar "False")) (fa "fiTrusted" (EVar "trusted")) (fa "fiClasses" (EVar "classes")) (fa "fiRuntimeSrc" (EVar "rsrc")) (fa "fiCoreSrc" (EVar "csrc")) (fa "fiPolicy" (EVar "NeverDriveRejected")) (fa "fiProgram" (EApp (EApp (EVar "FrontGraph") (EVar "modsWithPath")) (EVar "modsD"))))))) (DoExpr (EMatch (EFieldAccess (EVar "front") "foDriven") (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "ppDiagBuckets") (EFieldAccess (EVar "front") "foDiags")))) (arm (PCon "Some" (PVar "analysis")) () (EBlock (DoLet false false (PVar "residual") (EFieldAccess (EFieldAccess (EVar "analysis") "eaElab") "erResidual")) (DoLet false false (PVar "errors") (EApp (EApp (EDictApp "flatMap") (EVar "renderFileErrors")) (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EFieldAccess (EVar "front") "foDiags")))) (DoExpr (EMatch (EApp (EVar "joinedOrNone") (EVar "errors")) (arm (PCon "Some" (PVar "errText")) () (EApp (EVar "Err") (EVar "errText"))) (arm (PCon "None") () (EIf (EApp (EVar "isNone") (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trChecked")) (EMatch (EFieldAccess (EFieldAccess (EVar "front") "foReport") "trResidual") (arm (PAs "missing" (PCons PWild PWild)) ((GBool (EApp (EApp (EDictApp "all") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "tcCode") (EApp (EVar "snd") (EVar "p"))) (EVar "TManifestEntry")))) (EVar "missing")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "no '")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "', '"))) (EVar "fns")))) (ELit (LString "' entry found"))))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "residualOrGeneric") (EVar "pathMap")) (EVar "target")) (EVar "residual"))))) (EApp (EVar "Ok") (EVar "analysis"))))))))))))
 (DTypeSig false "manifestArgSpec" (TyCon "ArgSpec"))
 (DFunDef false "manifestArgSpec" () (EApp (EVar "withStrictDash") (EApp (EApp (EVar "spec") (ELit (LString "manifest"))) (EListLit (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--fn")))) (ELit (LString "NAME"))) (ELit (LString "the function whose effect row is emitted"))) (EApp (EApp (EVar "switch") (EListLit (ELit (LString "--tests")))) (ELit (LString "emit what the file's tests perform between them"))) (EApp (EApp (EApp (EVar "value") (EListLit (ELit (LString "--target")))) (ELit (LString "NAME"))) (ELit (LString "target profile the row is read under")))))))
 (DTypeSig true "runManifestCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))

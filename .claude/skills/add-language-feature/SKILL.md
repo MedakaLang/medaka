@@ -14,7 +14,7 @@ When you emit **Medaka** code in examples/tests, use multi-arg lambda form
 
 ## Stage checklist
 
-1. **Lex** — `compiler/frontend/lex_scan.mdk`, `lex_literal.mdk` and `lex_token.mdk`. New keyword/operator/token? Add the
+1. **Lex** — `compiler/frontend/lex_scan.mdk`, `lex_number.mdk`, `lex_literal.mdk` and `lex_token.mdk`. New keyword/operator/token? Add the
    rule. The lexer is indentation-sensitive (INDENT/DEDENT/NEWLINE); be careful
    with layout-significant tokens.
 2. **Parse** — `compiler/frontend/parser.mdk` (hand-written recursive-descent).
@@ -33,7 +33,7 @@ When you emit **Medaka** code in examples/tests, use multi-arg lambda form
    `Expr` constructor must get an arm in every exhaustive match over `Expr` in
    the pipeline: `compiler/tools/printer.mdk`, `compiler/frontend/resolve.mdk`,
    `compiler/frontend/desugar.mdk`, `compiler/frontend/marker.mdk`,
-   `compiler/types/tc_*.mdk`, `compiler/eval/eval.mdk`,
+   `compiler/types/tc_*.mdk`, `compiler/eval/expr.mdk`,
    `compiler/tools/lsp.mdk`, **and `compiler/ir/core_ir_lower.mdk`** (see step 8 —
    without it the construct runs but does not *build*). Let the compiler's
    non-exhaustive warnings guide you.
@@ -53,7 +53,7 @@ When you emit **Medaka** code in examples/tests, use multi-arg lambda form
    because a fix routed here (cross-cutting) would otherwise miss a skill-scoped gate. Infer/check
    types (HM + interfaces + effects). If the construct introduces match arms, update
    exhaustiveness — `checkMatchExhaustive` / `checkMatchRedundant`, whose call sites
-   (`grep -n 'checkMatchExhaustive\|checkMatchRedundant' compiler/types/tc_infer.mdk`
+   (`grep -n 'checkMatchExhaustive\|checkMatchRedundant' compiler/types/tc_match_checks.mdk`
    — derive them, line numbers here rot) call *into*
    `compiler/frontend/exhaust.mdk` (`buildOracle` / `useful` / `usefulWitness`);
    exhaust is not a standalone stage. Per-node `infer`/`check` arms are shared, but
@@ -79,7 +79,7 @@ When you emit **Medaka** code in examples/tests, use multi-arg lambda form
    - **Errors from desugar.** Desugar is upstream of typecheck and cannot depend
      on typecheck. To report a user-facing error from a lowering, use the
      diagnostics accumulator directly (see `compiler/driver/diagnostics.mdk`).
-7. **Eval** — `compiler/eval/eval.mdk`. Add evaluation for any node that
+7. **Eval** — `compiler/eval/expr.mdk`. Add evaluation for any node that
    survives desugaring. ⚠️ **This is where a construct ships half-done.** After
    this step `medaka run` works and `medaka build` does not. Keep going.
 8. **Core IR + BOTH backends** — the step that gets skipped, and the most

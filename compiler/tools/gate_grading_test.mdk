@@ -104,7 +104,11 @@ test "code after a triple-quoted program is still checked, at its own line" =
       (violations
         [("test", Elsewhere)]
         (programInStringSrc
-          ++ "runAll x = runVerb \"medaka\" [x]\n\ntest \"one row\" = runAll \"y\"\n")))
+          ++ """
+            runAll x = runVerb "medaka" [x]
+
+            test "one row" = runAll "y"
+            """)))
 
 -- ── a helper that spawns and grades nothing ──────────────────────────────────
 

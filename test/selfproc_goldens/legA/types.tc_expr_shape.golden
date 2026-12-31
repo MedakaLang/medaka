@@ -1,0 +1,19 @@
+appArgExpr : Expr -> Option Expr
+appCalleeExpr : Expr -> Option Expr
+appSpineExpr : Expr -> (Expr, List Expr)
+appSpineExprGo : Expr -> List Expr -> (Expr, List Expr)
+baseName : Expr -> Option String
+buildsValue : Expr -> Bool
+calleeName : TcEnv -> Expr -> Option String
+endsIn : (Expr -> Bool) -> Expr -> Bool
+endsInLambda : Expr -> Bool
+isLambda : Expr -> Bool
+isOmittedElse : Expr -> Bool
+lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
+occurrenceName : Expr -> Option String
+patIsVar : Pat -> Bool
+plainAppHead : Expr -> Bool
+sourceBindingArity : Expr -> Int
+stmtSpanLoc : DoStmt -> Option Loc
+valueSpanLoc : Expr -> Option Loc
+writtenName : String -> Option String

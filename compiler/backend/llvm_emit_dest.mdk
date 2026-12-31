@@ -5,13 +5,12 @@ import backend.llvm_emit_cells.{allocCellOf}
 import backend.llvm_emit_sigs.{definedArity, isKnownFn, canonFnName}
 import backend.llvm_emit_state.{Emit}
 import backend.llvm_emit_text.{freshReg, emit}
-import backend.trmc_analysis.{dispSpineParts}
+import backend.trmc_analysis.{FnHooks(..), dispSpineParts}
 import frontend.ast.{Addr(..), Route}
 import ir.core_ir.{CExpr(..)}
 import support.symbol_encoding.{encodeComponent}
 import support.util.{contains, listLen}
 
-export
 gDispIsFn : Emit -> String -> Bool
 gDispIsFn e n = isKnownFn e n
 
@@ -82,9 +81,12 @@ gDispSpine : Emit ->
   CExpr ->
   Option (List CExpr, String, List Route, List CExpr)
 gDispSpine e members ex =
-  dispSpineParts
-    (n => canonFnName e n)
-    (n => gDispIsFn e n)
-    (n => gDispFnArity e n)
-    (f => contains f members)
-    ex
+  dispSpineParts (gDispHooks e) (f => contains f members) ex
+
+export
+gDispHooks : Emit -> FnHooks
+gDispHooks e = FnHooks {
+  canonical = canonFnName e,
+  isFn = gDispIsFn e,
+  arityOf = gDispFnArity e,
+}

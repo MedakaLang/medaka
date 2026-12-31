@@ -793,7 +793,10 @@ test "a removed directory behind another link of /proc, and a removed program, h
       "-c",
       "cp /bin/echo prog; exec 7<prog; rm prog; mkdir gone; cd gone; rmdir ../gone; exec \"$0\"",
     ]
-    "a removed directory behind another process link: no real path\na removed program on a descriptor: no real path\n"
+    """
+    a removed directory behind another process link: no real path
+    a removed program on a descriptor: no real path
+    """
 
 test "the system call filter holds what a built program starts" =
   expectBuilt

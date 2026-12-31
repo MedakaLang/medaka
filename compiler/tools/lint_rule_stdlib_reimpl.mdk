@@ -2,9 +2,8 @@
 
 import frontend.ast.{
   Loc(..), Ty(..), EffAtomTy(..), Constraint(..), Pat(..), UsePath(..),
-  Expr(..), Decl(..)
+  Expr(..), Decl(..), isImport
 }
-import frontend.observed_decls.{isImport}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{anyList, filterList, startsWith, endsWith, isEmptyL}

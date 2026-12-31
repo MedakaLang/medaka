@@ -45,6 +45,7 @@ declEnvDeclFieldOwners : List Decl -> Map String (List String) -> Map String (Li
 declEnvDeclOwnerModules : String -> List Decl -> Map String (List String) -> Map String (List String)
 declEnvDefinerIndex : Map String (List (String, (String, String))) -> Map String (List (String, List String)) -> List DeclEnvModule -> (Map String (List (String, (String, String))), Map String (List (String, List String)))
 declEnvImportIndex : List DeclEnvModule -> Map String (List String) -> Map String (List String)
+declEnvModule : GraphCtx -> Int -> String -> List Decl -> DeclEnvModule
 declEnvModulesFrom : GraphCtx -> Int -> List (String, List Decl) -> List DeclEnvModule
 declEnvOrdIndex : Map String Int -> List DeclEnvModule -> Map String Int
 declEnvOverlayIndex : List DeclEnvModule -> Map String (List OverlayHit)
@@ -79,7 +80,7 @@ groupDefinerPairs : Map String (List (String, String)) -> List (String, (String,
 hasEffectParam : Decl -> Bool
 headAnnotTy : ModuleCtx -> Ty -> Mono
 ifaceMethodSchemeRows : ModuleCtx -> List Decl -> List MethodSchemeRow
-implHeadScope : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
+implHeadScope : ModuleCtx -> List Ty -> ImplHeadVars
 importerDefiners : GraphCtx -> String -> String -> List (String, (String, String))
 inferParamRowAtoms : GraphCtx -> List (TabKey, List Polarity) -> List String -> List (Option KindAnn) -> List Variant -> List (Option (List Atom))
 installMethodPredicateSlots : ModuleCtx -> String -> List MethodPredicateSlot -> Unit

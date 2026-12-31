@@ -2,8 +2,8 @@
 -- reports with its text and its span, and that a rejected written type causes no second error
 -- and hides none.  The cases are whole programs, checked by the drive.
 
+import types.tc_drive.{StepKeys(..)}
 import frontend.ast.{Loc(..)}
-import types.tc_types.{StepKeys(..)}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail,
   expectLessThan
@@ -19,7 +19,7 @@ import types.typecheck.{
   tcCode,
   tcMsg,
 }
-import types.publish.{TcDiag, tcLoc}
+import types.publish.{ModDiags(..), TcDiag, tcLoc}
 import support.util.{joinNl, listLen}
 
 -- ── written-type kinds ────────────────────────────────────────────────────
@@ -49,7 +49,7 @@ checkedErrors src =
 moduleErrors : String -> List (String, String) -> List (String, String, String)
 moduleErrors core modules =
   flatMap
-    ((mid, (_, errors, _)) =>
+    ((ModDiags { modId = mid, errors, ... }) =>
       map (e => (mid, codeText (tcCode e), tcMsg e)) errors)
     (checkModulesDiagsChain
       defaultDriveInputs

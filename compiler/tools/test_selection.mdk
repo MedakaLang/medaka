@@ -3,7 +3,7 @@
 -- phases asked for, and each property's seed and case count under the target's
 -- known-red pins.
 
-import frontend.ast.{Decl(..), Expr}
+import frontend.ast.{Decl(..)}
 import tools.target_parse.{TestTarget, targetExamples, targetNotRun, targetRaw}
 import tools.doctest.{Example, Engine, NotRun(..), engineName, exampleInput}
 import tools.prop_runner.{
@@ -14,7 +14,7 @@ import tools.test_pins.{
   validatePinNames
 }
 import tools.test_pins_io.{loadPinContext}
-import tools.test_runner.{collectTests, hasTests}
+import tools.test_runner.{NamedTest(..), collectTests, hasTests}
 import support.util.{filterList, listLen}
 import tools.test_options.{PhaseScope(..), TestOptions}
 
@@ -83,18 +83,16 @@ notRunLines (Some sub) target =
 -- already carry their dictionary argument.  Both lists come from the same
 -- source through the same `--filter`, so index `i` names the same test in each.
 export
-nativeRawTests : String -> List (String, Int, Expr)
+nativeRawTests : String -> List NamedTest
 nativeRawTests tsrc = collectTests (targetRaw tsrc)
 
 -- `medaka test --filter <substring>` (#2295): keep only `test "…"` decls whose
 -- name contains the substring.
 export
-filterTestsByName : Option String ->
-  List (String, Int, Expr) ->
-  List (String, Int, Expr)
+filterTestsByName : Option String -> List NamedTest -> List NamedTest
 filterTestsByName None tests = tests
 filterTestsByName (Some sub) tests =
-  filterList ((name, _, _) => substringMatch sub name) tests
+  filterList (t => substringMatch sub t.name) tests
 
 -- Whether this run evaluates the target's `test "…"` decls.
 export

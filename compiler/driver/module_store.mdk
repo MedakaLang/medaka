@@ -20,6 +20,8 @@
 -- sees one writer's whole file, and a pair from two writers fails the digest the
 -- trees file holds of its interface.
 
+import types.tc_state.{interfaceHighWater}
+import types.tc_drive.{StepKeys(..)}
 import string as S
 import list.{sortBy, take}
 import support.path.{cacheRootOf, dirOf, joinPath}
@@ -29,9 +31,8 @@ import support.ordmap.{
 }
 import support.util.{joinNl, joinWith}
 import support.stage_count.{stageBump}
-import driver.loader.{
-  LoadedDecls, ModuleParser, loadedSourceDigest, loadedSourceOf
-}
+import driver.load_records.{LoadedDecls(..), loadedSourceDigest, loadedSourceOf}
+import driver.loader.{ModuleParser}
 import frontend.visibility.{useModuleIds}
 import driver.prelude_write.{elaborateCore}
 import support.replace_file.{writeAllAtomically}
@@ -73,14 +74,11 @@ import types.prelude_interface.{
 }
 import support.sexp_value.{SExp(..), renderSExp}
 import types.target_profile.{selectedProfile}
-import types.tc_state.{interfaceHighWater}
 import types.publish.{TcDiag}
-import types.tc_types.{StepKeys(..)}
 import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
 
 -- ── the store ────────────────────────────────────────────────────────────────
 
-export
 moduleStoreEnv : String
 moduleStoreEnv = "MEDAKA_MODULE_STORE"
 
@@ -100,7 +98,6 @@ public export data ModuleStore = ModuleStore {
 -- What the environment's value [named] asks of a binary whose build fingerprint
 -- is [compiler]: no store when unset or empty, and none for an unstamped binary,
 -- whose files could not be told from another unstamped compiler's.
-export
 storeAsked : Option String -> String -> Result String (Option ModuleStore)
 storeAsked named compiler = storeNamedBy moduleStoreEnv named compiler
 
@@ -130,7 +127,6 @@ moduleStoreOfEnv () =
 -- The path the stored files of the module keyed [key] hang off, spelled as a
 -- source path so that its `.mdki` and `.mdke` are named as the files beside a
 -- source are.
-export
 storedModulePath : ModuleStore -> FileKey -> String
 storedModulePath store key =
   joinPath
@@ -138,7 +134,6 @@ storedModulePath store key =
     "\{key.fkModule}.mdk"
 
 -- The file of the parse of a source of digest [digest].
-export
 storedDeclsPath : ModuleStore -> String -> String
 storedDeclsPath store digest =
   let name = keyDigest (moduleDeclsKey "" digest store.stCompiler)
@@ -449,7 +444,7 @@ storeCutsOff () = getEnv storeCutoffEnv == Some "1"
 
 -- The ids of the modules [loaded] holds.
 amongOf : List LoadedDecls -> OrdMap Unit
-amongOf loaded = omFromNames (map ((mid, _, _) => mid) loaded) omEmpty
+amongOf loaded = omFromNames (map (m => m.modId) loaded) omEmpty
 
 -- What an emitter's store keeps the digest of a module under: its id, its
 -- source's digest, the ids its imports are loaded under and whether its test
@@ -476,16 +471,17 @@ savedObservedOf : ModuleStore ->
   OrdMap Unit ->
   LoadedDecls ->
   <IO> Option String
-savedObservedOf store inputs among (mid, path, decls) = do
-  src <- loadedSourceOf path
-  savedObserved
-    store
-    inputs
-    (emitterAsk
-      among
-      mid
-      (loadedSourceDigest path src)
-      (dedup (useModuleIds decls)))
+savedObservedOf store inputs among (LoadedDecls { modId = mid, path, decls }) =
+  do
+    src <- loadedSourceOf path
+    savedObserved
+      store
+      inputs
+      (emitterAsk
+        among
+        mid
+        (loadedSourceDigest path src)
+        (dedup (useModuleIds decls)))
 
 -- [pending] without the modules and the parses of the files under the
 -- directory [under], a path that ends in `/`.  The scratch modules of a
@@ -628,7 +624,6 @@ checkStoreOffEnv = "MEDAKA_NO_CHECK_STORE"
 -- `MEDAKA_CHECK_STORE` holds [named] and the cache directory is [root]: the
 -- directory named, else `check` under an absolute [root], else none.  A binary
 -- with no name has none, as with `storeAsked`.
-export
 checkStoreAsked : Option String ->
   Option String ->
   String ->
@@ -700,7 +695,6 @@ checkMaker baked = makerOf checkMadeBy baked
 
 -- [owned] says whether the stdlib owns the module (`DriveInputs.diStdlibOwned`),
 -- which its key does not: the same text is checked otherwise as a program's.
-export
 checkedModulePath : ModuleStore -> Bool -> FileKey -> String
 checkedModulePath store owned key =
   let named = if owned then "stdlib\n\{fileKeyText key}" else fileKeyText key
@@ -936,7 +930,6 @@ trimChecked : Int -> String -> <IO> Unit
 trimChecked limit dir = trimVersions versionAge limit dir
 
 -- `trimChecked`, a version's age read by [age] of its directory.
-export
 trimVersions : (String -> <IO> Float) -> Int -> String -> <IO> Unit
 trimVersions age limit dir = match listDir dir
   Err _ => ()
@@ -971,7 +964,6 @@ removeVersions dir (name :: rest) =
 
 -- The modules of [graph] (each with its imports, imports first) that [clean]
 -- holds of and each of whose imports in [graph] is one of them.
-export
 soundModules : (String -> Bool) -> List (String, List String) -> OrdMap Unit
 soundModules clean graph =
   let among = omFromPairs (map ((mid, _) => (mid, ())) graph) omEmpty
@@ -988,7 +980,6 @@ soundModules clean graph =
 -- The modules of [graph] a store keeps, [found] being what the check's report
 -- says of each: those with no error at or below them, and those with errors of
 -- their own over imports that have none.
-export
 keptModules : (String -> Option Found) ->
   List (String, List String) ->
   OrdMap Unit
@@ -1060,8 +1051,7 @@ persistFacts said join recorded pending found writable (m, key, base) = match (
         -- The store's one reader steps over the schemes of the module's row and
         -- its binder rows and reads each as empty
         -- (`module_interface_sexp.factsSectionReader`), so the file holds neither.
-        let (mid, (_, errs, warns)) = mi.miRow
-        let read = { mi | miRow = (mid, ([], errs, warns)), miBinders = [] }
+        let read = { mi | miRow = { mi.miRow | schemes = [] }, miBinders = [] }
         let sections = [ModuleSection { msJoins = [join], msInterface = read }]
         let high = max (highWaterOfSections sections) (interfaceHighWater ())
         let facts =
@@ -1080,9 +1070,7 @@ persistFacts said join recorded pending found writable (m, key, base) = match (
 
 -- The error rows of the check that recorded [mi].
 interfaceErrors : ModuleInterface -> List TcDiag
-interfaceErrors mi =
-  let (_, (_, errs, _)) = mi.miRow
-  errs
+interfaceErrors mi = mi.miRow.errors
 
 persistParse : ModuleStore -> Bool -> ParsedMiss -> <IO> Bool
 persistParse store writable (ParsedMiss file digest decls) = storeWrite

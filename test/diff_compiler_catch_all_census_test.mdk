@@ -12,7 +12,7 @@
    in compiler/frontend/ast.mdk has a runner row in test/decl_runner.ledger, and
    no runner row is an unfilled TODO.
 
-   DOES NOT PROVE: that a listed site is justified (the ledger records a human
+   Does not prove: that a listed site is justified (the ledger records a human
    decision); that the clause-shape text census finds every catch-all (it is not
    a type checker); that a DECL_RUNNERS entry names the consumer that really
    executes the constructor. Regenerate after a deliberate change with
@@ -43,10 +43,85 @@ import string.{
 }
 import char.{isSpace, isUpperAscii, isLowerAscii, isAlphaNumAscii}
 import int
-import list.{unique, sort, sortBy, takeWhile, dropWhile}
+import list.{reverse, unique, sort, sortBy, takeWhile, dropWhile}
+
+-- The files whose catch-all arms are counted; `SRCS` of test/catch_all_census.py is the same list.
+censused : List String
+censused = [
+  "compiler/types/typecheck.mdk",
+  "compiler/types/tc_mono.mdk",
+  "compiler/types/tc_state.mdk",
+  "compiler/types/tc_env.mdk",
+  "compiler/types/tc_param_kinds.mdk",
+  "compiler/types/tc_class_env.mdk",
+  "compiler/types/tc_impl_env.mdk",
+  "compiler/types/tc_malformed_heads.mdk",
+  "compiler/types/tc_method_env.mdk",
+  "compiler/types/tc_term_env.mdk",
+  "compiler/types/tc_diag_text.mdk",
+  "compiler/types/tc_diag.mdk",
+  "compiler/types/tc_scope.mdk",
+  "compiler/types/tc_vars.mdk",
+  "compiler/types/tc_recording.mdk",
+  "compiler/types/tc_whole_labels.mdk",
+  "compiler/types/tc_authority_report.mdk",
+  "compiler/types/tc_mismatch.mdk",
+  "compiler/types/tc_slot_variance.mdk",
+  "compiler/types/tc_unify_authority.mdk",
+  "compiler/types/tc_unify_rows.mdk",
+  "compiler/types/tc_unify.mdk",
+  "compiler/types/tc_joins.mdk",
+  "compiler/types/tc_unify_into.mdk",
+  "compiler/types/tc_deferred.mdk",
+  "compiler/types/tc_scheme.mdk",
+  "compiler/types/tc_decls_variance.mdk",
+  "compiler/types/tc_decls_alias.mdk",
+  "compiler/types/tc_decls_kinds.mdk",
+  "compiler/types/tc_decls_types.mdk",
+  "compiler/types/tc_decls.mdk",
+  "compiler/types/tc_foreign.mdk",
+  "compiler/types/tc_solve_givens.mdk",
+  "compiler/types/tc_solve_entail.mdk",
+  "compiler/types/tc_solve.mdk",
+  "compiler/types/tc_goal_preds.mdk",
+  "compiler/types/tc_residual.mdk",
+  "compiler/types/tc_ambiguity.mdk",
+  "compiler/types/tc_num_default.mdk",
+  "compiler/types/tc_undetermined.mdk",
+  "compiler/types/tc_written_context.mdk",
+  "compiler/types/tc_solve_check.mdk",
+  "compiler/types/tc_shadow.mdk",
+  "compiler/types/tc_grants.mdk",
+  "compiler/types/tc_carried.mdk",
+  "compiler/types/tc_effects.mdk",
+  "compiler/types/tc_occurrence.mdk",
+  "compiler/types/tc_mark.mdk",
+  "compiler/types/tc_groups.mdk",
+  "compiler/types/tc_pat.mdk",
+  "compiler/types/tc_infer_records.mdk",
+  "compiler/types/tc_expr_shape.mdk",
+  "compiler/types/tc_match_checks.mdk",
+  "compiler/types/tc_literal_ranges.mdk",
+  "compiler/types/tc_discard.mdk",
+  "compiler/types/tc_value_slots.mdk",
+  "compiler/types/tc_application.mdk",
+  "compiler/types/tc_operators.mdk",
+  "compiler/types/tc_infer_names.mdk",
+  "compiler/types/tc_signatures.mdk",
+  "compiler/types/tc_local_binding.mdk",
+  "compiler/types/tc_infer.mdk",
+  "compiler/types/tc_elab.mdk",
+  "compiler/types/tc_global.mdk",
+  "compiler/types/tc_stamp.mdk",
+  "compiler/types/tc_imports.mdk",
+  "compiler/types/tc_module.mdk",
+  "compiler/types/repr.mdk",
+  "compiler/types/chain_key.mdk",
+  "compiler/types/evidence_coverage.mdk",
+]
 
 -- Read every subject file once. Result is (ast, the censused sources joined,
--- site ledger, decl ledger). The source list matches SRCS in test/catch_all_census.py.
+-- site ledger, decl ledger).
 loadAllCell : Ref (Option (Result String (String, String, String, String)))
 loadAllCell = Ref None
 
@@ -56,56 +131,19 @@ loadAll () = match !loadAllCell
   None =>
     let v = do
       astText <- readFile (underRoot "compiler/frontend/ast.mdk")
-      tc <- readFile (underRoot "compiler/types/typecheck.mdk")
-      tcMono <- readFile (underRoot "compiler/types/tc_mono.mdk")
-      tcState <- readFile (underRoot "compiler/types/tc_state.mdk")
-      tcEnv <- readFile (underRoot "compiler/types/tc_env.mdk")
-      tcDiagText <- readFile (underRoot "compiler/types/tc_diag_text.mdk")
-      tcDiag <- readFile (underRoot "compiler/types/tc_diag.mdk")
-      tcScope <- readFile (underRoot "compiler/types/tc_scope.mdk")
-      tcUnify <- readFile (underRoot "compiler/types/tc_unify.mdk")
-      tcScheme <- readFile (underRoot "compiler/types/tc_scheme.mdk")
-      tcDeclsVariance <- readFile
-        (underRoot "compiler/types/tc_decls_variance.mdk")
-      tcDeclsAlias <- readFile (underRoot "compiler/types/tc_decls_alias.mdk")
-      tcDeclsKinds <- readFile (underRoot "compiler/types/tc_decls_kinds.mdk")
-      tcDeclsTypes <- readFile (underRoot "compiler/types/tc_decls_types.mdk")
-      tcDecls <- readFile (underRoot "compiler/types/tc_decls.mdk")
-      tcForeign <- readFile (underRoot "compiler/types/tc_foreign.mdk")
-      tcSolveGivens <- readFile (underRoot "compiler/types/tc_solve_givens.mdk")
-      tcSolveEntail <- readFile (underRoot "compiler/types/tc_solve_entail.mdk")
-      tcSolve <- readFile (underRoot "compiler/types/tc_solve.mdk")
-      tcSolveCheck <- readFile (underRoot "compiler/types/tc_solve_check.mdk")
-      tcShadow <- readFile (underRoot "compiler/types/tc_shadow.mdk")
-      tcGrants <- readFile (underRoot "compiler/types/tc_grants.mdk")
-      tcCarried <- readFile (underRoot "compiler/types/tc_carried.mdk")
-      tcEffects <- readFile (underRoot "compiler/types/tc_effects.mdk")
-      tcOccurrence <- readFile (underRoot "compiler/types/tc_occurrence.mdk")
-      tcMark <- readFile (underRoot "compiler/types/tc_mark.mdk")
-      tcGroups <- readFile (underRoot "compiler/types/tc_groups.mdk")
-      tcPat <- readFile (underRoot "compiler/types/tc_pat.mdk")
-      tcInferRecords <- readFile
-        (underRoot "compiler/types/tc_infer_records.mdk")
-      tcInfer <- readFile (underRoot "compiler/types/tc_infer.mdk")
-      tcElab <- readFile (underRoot "compiler/types/tc_elab.mdk")
-      tcGlobal <- readFile (underRoot "compiler/types/tc_global.mdk")
-      tcStamp <- readFile (underRoot "compiler/types/tc_stamp.mdk")
-      tcImports <- readFile (underRoot "compiler/types/tc_imports.mdk")
-      tcModule <- readFile (underRoot "compiler/types/tc_module.mdk")
-      rp <- readFile (underRoot "compiler/types/repr.mdk")
-      ck <- readFile (underRoot "compiler/types/chain_key.mdk")
-      ec <- readFile (underRoot "compiler/types/evidence_coverage.mdk")
+      sources <- traverse (p => readFile (underRoot p)) censused
       siteLedger <- readFile (underRoot "test/catch_all_census.ledger")
       declLedger <- readFile (underRoot "test/decl_runner.ledger")
       Ok (
         astText,
-        "\{tc}\n\{tcMono}\n\{tcState}\n\{tcEnv}\n\{tcDiagText}\n\{tcDiag}\n\{tcScope}\n\{tcUnify}\n\{tcScheme}\n\{tcDeclsVariance}\n\{tcDeclsAlias}\n\{tcDeclsKinds}\n\{tcDeclsTypes}\n\{tcDecls}\n\{tcForeign}\n\{tcSolveGivens}\n\{tcSolveEntail}\n\{tcSolve}\n\{tcSolveCheck}\n\{tcShadow}\n\{tcGrants}\n\{tcCarried}\n\{tcEffects}\n\{tcOccurrence}\n\{tcMark}\n\{tcGroups}\n\{tcPat}\n\{tcInferRecords}\n\{tcInfer}\n\{tcElab}\n\{tcGlobal}\n\{tcStamp}\n\{tcImports}\n\{tcModule}\n\{rp}\n\{ck}\n\{ec}",
+        join "\n" sources,
         siteLedger,
         declLedger,
       )
     loadAllCell := Some v
     v
 
+-- The sources of the `tc_*` modules named, one after another.
 siteCheck : Unit -> <IO, FileRead> Expectation
 siteCheck () = match loadAll ()
   Err e => fail "catch_all_census: could not read the census subject: \{e}"
@@ -313,7 +351,7 @@ clauseGroup r =
   if hasGap r then Some (groupPrefix r) else if tailOk r then Some [] else None
 
 hasGap : List Char -> Bool
-hasGap r = startsSpace r && length (dropWhile isSpace r) > 0
+hasGap r = startsSpace r && not (isEmpty (dropWhile isSpace r))
 
 groupPrefix : List Char -> List Char
 groupPrefix r = takeWhile isSpace r ++ firstThen (dropWhile isSpace r)
@@ -352,21 +390,22 @@ splitTop : String -> List String
 splitTop s = topParts 0 [] [] (toList (toChars s))
 
 topParts : Int -> List Char -> List String -> List Char -> List String
-topParts depth cur acc [] = flushTop cur acc
+topParts _depth cur acc [] = reverse (flushTop cur acc)
 topParts depth cur acc (c :: rest) =
   if isSpace c && depth == 0 then
     topParts (depth + bracketDelta c) [] (flushTop cur acc) rest
   else
-    topParts (depth + bracketDelta c) (cur ++ [c]) acc rest
+    topParts (depth + bracketDelta c) (c :: cur) acc rest
 
+-- `cur` holds the characters of the part in progress, last first.
 flushTop : List Char -> List String -> List String
-flushTop cur acc = if length cur == 0 then acc else acc ++ [fromChars cur]
+flushTop cur acc = if isEmpty cur then acc else fromChars (reverse cur) :: acc
 
 -- split_tuple: a parenthesised, top-level comma split with more than one part.
 tupleParts : String -> Option (List String)
 tupleParts s =
   if startsWith "(" s && endsWith ")" s then
-    keepTuple (commaParts (innerChars s))
+    keepTuple (commaParts (stripEnds s))
   else
     None
 
@@ -377,15 +416,15 @@ commaParts : List Char -> List String
 commaParts cs = commaGo 0 [] [] cs
 
 commaGo : Int -> List Char -> List String -> List Char -> List String
-commaGo depth cur acc [] = acc ++ [trim (fromChars cur)]
+commaGo _depth cur acc [] = reverse (trim (fromChars (reverse cur)) :: acc)
 commaGo depth cur acc (c :: rest) =
   if c == ',' && depth == 0 then
-    commaGo depth [] (acc ++ [trim (fromChars cur)]) rest
+    commaGo depth [] (trim (fromChars (reverse cur)) :: acc) rest
   else
-    commaGo (depth + bracketDelta c) (cur ++ [c]) acc rest
+    commaGo (depth + bracketDelta c) (c :: cur) acc rest
 
-innerChars : String -> List Char
-innerChars s = initChars (tailChars (toList (toChars s)))
+stripEnds : String -> List Char
+stripEnds s = initChars (tailChars (toList (toChars s)))
 
 tailChars : List Char -> List Char
 tailChars [] = []
@@ -393,7 +432,7 @@ tailChars (_ :: rest) = rest
 
 initChars : List Char -> List Char
 initChars [] = []
-initChars [x] = []
+initChars [_x] = []
 initChars (x :: rest) = x :: initChars rest
 
 -- head_of: the constructor head, "_" for a wildcard/variable, None otherwise.
@@ -412,7 +451,7 @@ afterFirst sep p = match split sep p
 unwrapParens : String -> String
 unwrapParens p =
   if startsWith "(" p && endsWith ")" p && isNone (tupleParts p) then
-    unwrapParens (trim (fromChars (innerChars p)))
+    unwrapParens (trim (fromChars (stripEnds p)))
   else
     p
 
@@ -422,7 +461,7 @@ classifyHead p = if p == "_" || isVarName p then Some "_" else upperName p
 isVarName : String -> Bool
 isVarName p =
   startsLower (toList (toChars p))
-    && length (dropWhile isNameChar (toList (toChars p))) == 0
+    && isEmpty (dropWhile isNameChar (toList (toChars p)))
 
 -- Positions: (param index, tuple index or -1, head). Tuple params expand per component.
 positionsOf : List String -> List (Int, Int, Option String)
@@ -437,7 +476,7 @@ paramPos : Int ->
   Option (List String) ->
   List (Int, Int, Option String)
 paramPos i p None = [(i, 0 - 1, headOf p)]
-paramPos i p (Some comps) = compPos i 0 comps
+paramPos i _p (Some comps) = compPos i 0 comps
 
 compPos : Int -> Int -> List String -> List (Int, Int, Option String)
 compPos _ _ [] = []
@@ -455,7 +494,7 @@ collect : Option String ->
   List (String, List (List String)) ->
   List (String, List (List String))
 collect _ [] acc = acc
-collect prev (IReset :: rest) acc = collect None rest acc
+collect _prev (IReset :: rest) acc = collect None rest acc
 collect prev ((IClause n ps) :: rest) acc =
   if isPrev prev n then
     collect (Some n) rest (addClause acc ps)
@@ -535,9 +574,11 @@ rowsOf : List String ->
   List String ->
   List (String, List (List String)) ->
   List String
-rowsOf _ _ [] = []
-rowsOf exprs decls ((name, clauses) :: rest) =
-  keepRow (multiRow exprs decls name clauses) (rowsOf exprs decls rest)
+rowsOf exprs decls groups = go groups
+  where
+    go [] = []
+    go ((name, clauses) :: rest) =
+      keepRow (multiRow exprs decls name clauses) (go rest)
 
 multiRow : List String ->
   List String ->
@@ -568,8 +609,7 @@ clauseTriples ci (ps :: rest) =
 tagClause : Int ->
   List (Int, Int, Option String) ->
   List (Int, Int, Int, Option String)
-tagClause _ [] = []
-tagClause ci ((i, j, h) :: rest) = (i, j, ci, h) :: tagClause ci rest
+tagClause ci positions = map ((i, j, h) => (i, j, ci, h)) positions
 
 keysOf : List (Int, Int, Int, Option String) -> List (Int, Int)
 keysOf ts = unique (map keyOfT ts)
@@ -595,11 +635,11 @@ firstSite : String ->
   List (Int, Int, Int, Option String) ->
   List (Int, Int) ->
   Option String
-firstSite _ _ _ _ _ [] = None
-firstSite name lastIdx exprs decls triples (k :: rest) =
-  orElse
-    (keySite name lastIdx exprs decls (headsAt k triples))
-    (firstSite name lastIdx exprs decls triples rest)
+firstSite name lastIdx exprs decls triples keys = go keys
+  where
+    go [] = None
+    go (k :: rest) =
+      orElse (keySite name lastIdx exprs decls (headsAt k triples)) (go rest)
 
 orElse : Option String -> Option String -> Option String
 orElse None alt = alt
@@ -625,7 +665,7 @@ siteFor : String ->
   Option String
 siteFor _ _ _ _ [] _ _ = None
 siteFor name lastIdx hs named (s :: more) exprs decls =
-  if length more == 0 then
+  if isEmpty more then
     sumSite name lastIdx hs named s (sumCtors s exprs decls)
   else
     None
@@ -648,7 +688,7 @@ sitePick : String ->
   List String ->
   Option String
 sitePick name s lastIdx hs namedIn total =
-  if length namedIn == 0 then
+  if isEmpty namedIn then
     None
   else if not (lastWild lastIdx hs) then
     None
@@ -660,9 +700,7 @@ sitePick name s lastIdx hs namedIn total =
 
 -- The final clause must be a catch-all at this position.
 lastWild : Int -> List (Int, Option String) -> Bool
-lastWild _ [] = False
-lastWild lastIdx ((ci, h) :: rest) =
-  if ci == lastIdx && isWildHead h then True else lastWild lastIdx rest
+lastWild lastIdx heads = any ((ci, h) => ci == lastIdx && isWildHead h) heads
 
 isWildHead : Option String -> Bool
 isWildHead None = False
@@ -685,9 +723,10 @@ ownersOf : List String -> List String -> List String -> List String
 ownersOf exprs decls named = unique (ownerList exprs decls named)
 
 ownerList : List String -> List String -> List String -> List String
-ownerList _ _ [] = []
-ownerList exprs decls (c :: rest) =
-  keepOwner (ownerOf exprs decls c) (ownerList exprs decls rest)
+ownerList exprs decls cs = go cs
+  where
+    go [] = []
+    go (c :: rest) = keepOwner (ownerOf exprs decls c) (go rest)
 
 keepOwner : Option String -> List String -> List String
 keepOwner None rest = rest

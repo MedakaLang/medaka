@@ -20,7 +20,7 @@ import frontend.desugar.{desugar, desugarPrelude}
 import types.annotate.{annotateProgram}
 import ir.core_ir_eval.{cevalModulesOutputFacts}
 import types.program_facts.{emptyFacts}
-import eval.eval.{ffiExternNamesRef}
+import eval.env.{ffiExternNamesRef}
 import support.util.{isEmptyL, isNonEmptyL}
 import entries.entry_support.{rootsOrDefault, loadModulesLocated}
 

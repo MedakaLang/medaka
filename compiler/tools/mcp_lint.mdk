@@ -1,0 +1,91 @@
+-- compiler/tools/mcp_lint.mdk — the style findings a check is asked for: those of some
+-- files, as `medaka lint --json` makes them.
+
+import driver.diag_json.{cjAllToJson}
+import driver.diagnostic_value.{FileDiags(..)}
+import json.{Json}
+import tools.lint.{
+  Finding, LintedSource, mergeProjectIntoTriples, splitLintNames,
+  StdlibIndexError(..), indexForRun, StdlibIndex
+}
+import tools.lint_cmd.{
+  lintFilesToDiagQuads, lintRunOf, projectJsonFindings, dropQuadParse
+}
+import tools.lsp_message.{fieldStr}
+import tools.mcp_reply.{
+  ReplyBody(..), ToolReply, succeeded, failed, toolArgError, cannotReadFile,
+  firstUnreadable
+}
+import tools.mcp_schema.{pathsArg}
+
+-- A comma-separated list of rule names, split as the flags of `medaka lint` are; empty
+-- when it was not given.
+lintNameListArg : String -> Json -> List String
+lintNameListArg key args = match fieldStr key args
+  None => []
+  Some "" => []
+  Some s => splitLintNames s
+
+-- The findings of each of [paths], with its parse for the project rules.  [idx], the
+-- index of the standard library, is built once for a request: it parses that library.
+export
+lintPathsToDiagQuads : StdlibIndex ->
+  List String ->
+  List String ->
+  List String ->
+  List String ->
+  <IO> List LintedSource
+lintPathsToDiagQuads idx disable only deny paths =
+  lintFilesToDiagQuads (lintRunOf idx disable only deny) paths
+
+-- The project rules' findings of a request, as `medaka lint --json` makes them.
+export
+projectMcpFindings : StdlibIndex ->
+  List String ->
+  List String ->
+  List String ->
+  List LintedSource ->
+  <IO> List Finding
+projectMcpFindings idx disable only deny =
+  projectJsonFindings (lintRunOf idx disable only deny)
+
+-- The answer to `lint`: the document `medaka lint --json` prints, project rules
+-- included.  [paths] is what those rules run over, so each of their findings has its
+-- file there.
+export
+runLintTool : Json -> <IO> ToolReply
+runLintTool args = match pathsArg args
+  None =>
+    toolArgError
+      "medaka_check: missing or invalid argument — require 'paths' (array of strings)"
+  Some paths => match firstUnreadable paths
+    Some (path, e) => cannotReadFile "medaka_check" path e
+    None => lintReadable paths args
+
+lintReadable : List String -> Json -> <IO> ToolReply
+lintReadable paths args =
+  let disable = lintNameListArg "disable" args
+  let only = lintNameListArg "only" args
+  let deny = lintNameListArg "deny" args
+  -- at most once per REQUEST, not per path (see lintPathsToDiagQuads) — and
+  -- not at all when no index reader is active for these paths (see
+  -- `indexForRun`).
+  let indexResult = indexForRun False only disable paths
+  match indexResult
+    Err faults =>
+      failed
+        (DiagnosticFiles
+          (cjAllToJson
+            (map
+              ((StdlibIndexError { path, source, diagnostic }) => FileDiags {
+                path = path,
+                source = source,
+                diags = [diagnostic],
+              })
+              faults)))
+    Ok idx =>
+      let quads = lintPathsToDiagQuads idx disable only deny paths
+      let perFile = map dropQuadParse quads
+      let cross = projectMcpFindings idx disable only deny quads
+      let merged = mergeProjectIntoTriples cross perFile
+      succeeded (DiagnosticFiles (cjAllToJson merged))

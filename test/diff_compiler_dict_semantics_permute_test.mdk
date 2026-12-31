@@ -26,7 +26,7 @@
    PROVES: declaration order decides neither acceptance, the reject code, the
    runtime stdout, nor the built binary's stdout, over the corpus; import order
    over the admitted-set fixtures decides neither acceptance nor any stdout.
-   DOES NOT PROVE: order-freedom on any axis this permuter does not move -- in
+   Does not prove: order-freedom on any axis this permuter does not move -- in
    particular the predicate order inside a signature or `requires` clause
    (#1177), which is not permuted, and import order outside the admitted-set
    directories. Nor that any answer is the right one (Section 1 pins values).
@@ -48,8 +48,8 @@ import compiler_cli_test_support.{
 }
 import fs.{fixtureFiles}
 import io.{runVerb}
-import list.{chunks, dropWhile, unique, somes, takeWhile}
-import string.{contains, endsWith, lines, replaceAll, split, startsWith, trim}
+import list.{chunks, reverse, dropWhile, unique, takeWhile}
+import string.{contains, endsWith, lines, replaceAll, split, startsWith}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, fail, pass
 }
@@ -89,45 +89,22 @@ topChunksBy tag (l :: rest) =
   (tag l, l :: takeWhile isBody rest) :: topChunksBy tag (dropWhile isBody rest)
 
 bodiesOf : String -> List (String, List String) -> List (List String)
-bodiesOf _ [] = []
-bodiesOf iface ((ifc, ls) :: rest) =
-  if ifc == iface then ls :: bodiesOf iface rest else bodiesOf iface rest
+bodiesOf iface chunks =
+  filterMap ((ifc, ls) => if ifc == iface then Some ls else None) chunks
 
 -- Slot k of the tagged chunks receives the body of tagged chunk n-1-k.
 placeAll : String ->
   List (List String) ->
   List (String, List String) ->
   List (String, List String)
-placeAll _ _ [] = []
-placeAll iface pending ((ifc, ls) :: rest) =
-  if ifc /= iface then
-    (ifc, ls) :: placeAll iface pending rest
-  else
-    placeTagged iface pending ifc ls rest
-
-placeTagged : String ->
-  List (List String) ->
-  String ->
-  List String ->
-  List (String, List String) ->
-  List (String, List String)
-placeTagged iface (p :: ps) ifc _ rest = (ifc, p) :: placeAll iface ps rest
-placeTagged iface [] ifc ls rest = (ifc, ls) :: placeAll iface [] rest
-
-revList : List a -> List a
-revList xs = revAcc xs []
-
-revAcc : List a -> List a -> List a
-revAcc [] acc = acc
-revAcc (x :: rest) acc = revAcc rest (x :: acc)
-
-flatten : List (String, List String) -> List String
-flatten [] = []
-flatten ((_, ls) :: rest) = ls ++ flatten rest
-
-endEach : String -> List String -> String
-endEach _ [] = ""
-endEach sep (l :: rest) = l ++ sep ++ endEach sep rest
+placeAll iface bodies chunks = go bodies chunks
+  where
+    go _ [] = []
+    go pending ((ifc, ls) :: rest)
+      | ifc /= iface = (ifc, ls) :: go pending rest
+      | otherwise = match pending
+        p :: ps => (ifc, p) :: go ps rest
+        [] => (ifc, ls) :: go [] rest
 
 joinSemi : List String -> String
 joinSemi [] = ""
@@ -139,7 +116,9 @@ permuteText iface text = permuteChunks iface (topChunks (lines text))
 
 permuteChunks : String -> List (String, List String) -> String
 permuteChunks iface cs =
-  endEach "\n" (flatten (placeAll iface (revList (bodiesOf iface cs)) cs))
+  foldMap
+    (++ "\n")
+    (flatMap snd (placeAll iface (reverse (bodiesOf iface cs)) cs))
 
 -- A top-level `import` or `export import` line, tagged so its chunk is moved
 -- as one.
@@ -152,7 +131,7 @@ importTag l =
     ""
 
 importCount : String -> Int
-importCount text = length (filter (l => importTag l == "import") (lines text))
+importCount text = count (l => importTag l == "import") (lines text)
 
 permuteImports : String -> String
 permuteImports text =
@@ -165,7 +144,7 @@ qualifying text = qualifyingIn (lines text)
 qualifyingIn : List String -> List String
 qualifyingIn ls =
   filter
-    (n => length (filter (l => implIface l == n) ls) >= 2)
+    (n => count (l => implIface l == n) ls >= 2)
     (unique (filter (/= "") (map implIface ls)))
 
 pairsIn : String -> List String -> <FileRead> Result String (List Pair)
@@ -217,9 +196,9 @@ filePart r = match split "/" r
 
 dirPairs : List (String, String) -> String -> List Pair
 dirPairs texts d =
-  let files = somes (map (inDir d) texts)
-  let reordered = somes (map reorderedFile files)
-  map (f => ImportPair d f reordered) (somes (map entryName files))
+  let files = filterMap (inDir d) texts
+  let reordered = filterMap reorderedFile files
+  map (f => ImportPair d f reordered) (filterMap entryName files)
 
 inDir : String -> (String, String) -> Option (String, String)
 inDir d (r, t) = if dirPart r == d then Some (filePart r, t) else None
@@ -293,9 +272,12 @@ runReasons oc oo pc po =
       "run exit code diverges under permutation: orig=\{intToString oc} perm=\{intToString pc} (order changed whether the program runs at all)",
     ]
 
--- oOk / pOk: build exited 0 AND produced an executable.
-buildReasons : Int -> Int -> Bool -> Bool -> String -> String -> List String
-buildReasons ob pb oOk pOk oo po =
+-- One ordering's build: its exit code, whether it exited 0 and produced an
+-- executable, and what that executable printed.
+data Built = Built { builtExit : Int, builtOk : Bool, builtOut : String }
+
+buildReasons : Built -> Built -> List String
+buildReasons (Built ob oOk oo) (Built pb pOk po) =
   if launchFail ob || launchFail pb then
     ["build could not launch (exit \{intToString ob}/\{intToString pb})"]
   else if oOk && pOk then
@@ -516,15 +498,17 @@ finishBins : TestRec ->
   Result String String ->
   Result String String ->
   Result Expectation Expectation
-finishBins t (Err e) _ = Err (fail "could not run a built binary: \{e}")
-finishBins t (Ok oo) (Err e) = Err (fail "could not run a built binary: \{e}")
+finishBins _t (Err e) _ = Err (fail "could not run a built binary: \{e}")
+finishBins _t (Ok _oo) (Err e) = Err (fail "could not run a built binary: \{e}")
 finishBins t (Ok oo) (Ok po) =
   let b = t.testBuild
   let rs = b.buildRun
   let oOk = b.buildOb == 0 && t.testOxc == 0
   let pOk = b.buildPb == 0 && t.testPxc == 0
   let runRs = runReasons rs.runOrc rs.runOro rs.runPrc rs.runPro
-  Ok (outcome (runRs ++ buildReasons b.buildOb b.buildPb oOk pOk oo po))
+  Ok
+    (outcome
+      (runRs ++ buildReasons (Built b.buildOb oOk oo) (Built b.buildPb pOk po)))
 
 -- The five stages of one batch of rows, each stage run over every row still
 -- standing. A stage's spawns run as one batch, so a group's `check`s all
@@ -613,7 +597,7 @@ groupRows bin fixDir pairs =
   let dirs = map freshDirFor pairs
   let prepared = prepAll fixDir pairs dirs
   let settled = runGroup bin prepared
-  let _ = map (d => runVerb "rm" ["-rf", d]) (somes (map okDir dirs))
+  let _ = map (d => runVerb "rm" ["-rf", d]) (filterMap okDir dirs)
   labelGrades (map rowLabel pairs) settled
 
 groupedRows : String ->

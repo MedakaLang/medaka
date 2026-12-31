@@ -11,7 +11,7 @@ import frontend.parser.{
 }
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import support.source_index.{indexSource}
-import test.{Expectation, expectEqual, expectEach, expectAll, fail}
+import test.{Expectation, expectEqual, expectNone, expectEach, expectAll, fail}
 
 spanText : Loc -> (Int, Int, Int, Int)
 spanText (Loc _ sl sc el ec) = (sl, sc, el, ec)
@@ -73,7 +73,7 @@ test "generic wording cannot impersonate a specialized diagnostic or edit" =
   expectAll [
     expectEqual "P-PARSE" (codeText (diagnosticCode diagnostic)),
     expectEqual [] (map editText (diagnosticEdits diagnostic)),
-    expectEqual None (diagnosticHelp diagnostic),
+    expectNone (diagnosticHelp diagnostic),
   ]
 
 test "differently worded typed cases retain the same code and edit rule" =

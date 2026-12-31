@@ -1,10 +1,9 @@
 {- | The eval and Core IR value sweeps over the fixture corpora, as one
    runner over a table of rows.
 
-   Eighteen shell gates used to do this, one script per (oracle, corpus)
-   pair, each a near-copy of the same loop: spawn an oracle over every
-   fixture in a corpus, strip the native runtime's trailing `()`, and diff
-   the result against a committed golden. The pairs are the data; the loop is
+   Every row is one loop: spawn an oracle over every fixture in a corpus,
+   strip the native runtime's trailing `()`, and diff the result against a
+   committed golden. The pairs are the data; the loop is
    not. The rows here name them:
 
    | oracle | corpus | what it proves |
@@ -21,7 +20,7 @@
    | `core_ir_typed_main` | `eval_typed_fixtures` | Core IR's typed `CMethod`/`RKey` dispatch |
    | `eval_typed_batch` | `eval_typed_fixtures` | batched == per-process |
    | `eval_dict_batch` | `eval_dict_fixtures` | batched == per-process, dict-passed dispatch |
-   | `eval_modules_main` | `eval_modules_fixtures` | the loader-driven untyped `evalModules` |
+   | `eval_modules_main` | `eval_modules_fixtures` | the loader-driven untyped evalModulesWith |
    | `core_ir_modules_main` | `eval_modules_fixtures` | the same corpus through per-module Core IR frames |
    | `eval_typed_modules_main` | `eval_typed_modules_fixtures` | route-stamped dispatch the untyped path cannot resolve |
 
@@ -88,8 +87,7 @@ import string.{contains, endsWith, join, lines, split, startsWith, unlines}
 import regex.{escape, compileOrPanic, isFullMatch}
 import test.{Expectation, fail, pass}
 import test_process.{
-  boundedVerb, medakaBin, medakaRoot, scratchDir, spawnTimeoutSeconds,
-  withScratchDir
+  boundedVerb, medakaRoot, scratchDir, spawnTimeoutSeconds, withScratchDir
 }
 
 {- | What one fixture of a row's corpus IS, and where its expected value
@@ -312,13 +310,12 @@ entriesOf r =
    `test/run_check_agreement_fixtures/accept_higher_order_list_defaults.mdk`
    holds its value on the typed engines. -}
 flatEntries : Row -> String -> <FileRead> Result String (List String)
-flatEntries r dir = match fixtureFiles dir
-  Err e => Err e
-  Ok paths =>
-    let own = p => endsWith ".mdk" p && dirname p == dir && isGraded r p
-    match sort (filter own paths)
-      [] => Err "no top-level .mdk fixtures"
-      fixtures => Ok fixtures
+flatEntries r dir = do
+  paths <- fixtureFiles dir
+  let own = p => endsWith ".mdk" p && dirname p == dir && isGraded r p
+  match sort (filter own paths)
+    [] => Err "no top-level .mdk fixtures"
+    fixtures => Ok fixtures
 
 isGraded : Row -> String -> Bool
 isGraded r p = match r.shape
@@ -332,23 +329,23 @@ isGraded r p = match r.shape
    skip: the retired scripts printed `skip <name>` and went on, so a fixture
    whose entry was renamed away stopped being graded and nothing said so. -}
 dirEntries : String -> String -> <FileRead> Result String (List String)
-dirEntries dir spec = match fixtureDirs dir
-  Err e => Err e
-  Ok dirs => entriesIn spec (sort dirs) []
+dirEntries dir spec = do
+  dirs <- fixtureDirs dir
+  entriesIn spec (sort dirs) []
 
 entriesIn : String ->
   List String ->
   List String ->
   <FileRead> Result String (List String)
 entriesIn _ [] acc = Ok (reverse acc)
-entriesIn spec (d :: rest) acc = match entryIn spec d
-  Err e => Err e
-  Ok p => entriesIn spec rest (p :: acc)
+entriesIn spec (d :: rest) acc = do
+  p <- entryIn spec d
+  entriesIn spec rest (p :: acc)
 
 entryIn : String -> String -> <FileRead> Result String String
-entryIn spec d = match listDir d
-  Err e => Err e
-  Ok names => match sort (filter (matchesSpec spec) names)
+entryIn spec d = do
+  names <- listDir d
+  match sort (filter (matchesSpec spec) names)
     [] => Err "\{basename d}: no entry file matching \{debug spec}"
     n :: _ => Ok "\{d}/\{n}"
 
@@ -456,8 +453,8 @@ noEvalGolden = [
    `binaryRanClean` asserts of a built binary: a process that printed the
    right bytes on its way out of a panic has not passed. Named distinctly
    from `probe_runner.processFailure` (not a re-export of it) because this
-   one additionally drains `expectedPanics` above — a row that used to
-   panic and now runs clean fails here rather than passing silently. -}
+   one additionally drains `expectedPanics` above — a row listed as
+   panicking that runs clean fails here rather than passing silently. -}
 processFailurePinned : String -> String -> Int -> String -> Option String
 processFailurePinned oracle unit code err =
   let clean = code == 0 && not (contains "E-PANIC" err)
@@ -528,7 +525,7 @@ valueFailure r path actual =
    twelve retired scripts had, and the reference the `_batch` rows are
    compared against. -}
 perFixture : Row -> List String -> <Exec, FileRead, IO> List String
-perFixture r paths = somes (map (oneFixture r) paths)
+perFixture r paths = filterMap (oneFixture r) paths
 
 oneFixture : Row -> String -> <Exec, FileRead, IO> Option String
 oneFixture r path =
@@ -565,7 +562,7 @@ batchedRow r paths =
       let all = chompNewlines (stripUnitAutoPrint out)
       let section =
         p => chompNewlines (batchSection "===SELFHOST-FIX=== " p all)
-      let values = somes (map (p => valueFailure r p (section p)) paths)
+      let values = filterMap (p => valueFailure r p (section p)) paths
       match processFailurePinned r.oracle r.corpus code err
         Some m => m :: values
         None => values
@@ -606,7 +603,7 @@ test "every eval and Core IR oracle reproduces its corpus's goldens" =
    What they pin: a user-declared `<FFI "c">` extern that is REACHED must stop
    both engines with the same deliberate message.  Both are driven through
    their oracle entries, which run no target check: `medaka run` refuses the
-   program at check before either engine starts (`run_refuses_ffi` in
+   program at check before either engine starts (run_refuses_ffi in
    `test/target_fixtures_test.mdk`).  And the mutable classifier
    that decides "reached" must be reset between two fixtures sharing one
    process — an unreachable extern in the first must leave no trace on the
@@ -638,7 +635,7 @@ wallNeedles = [
   "cannot make a foreign C call",
 ]
 
-{- | Runs `cmd` under `MEDAKA_STRICT=1`, so a `medaka` built from older
+{- | Runs `cmd` under `MEDAKA_STRICT=1`, so a medaka built from older
    source than the tree fails loudly rather than answering.
 
    `boundedInTree` already pins `MEDAKA_ROOT` and `MEDAKA_EMITTER` and takes
@@ -707,11 +704,10 @@ ffiScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
 ffiScratch () = match !ffiScratchCell
   Some v => v
   None =>
-    let v = match scratchDir ()
-      Err e => Err e
-      Ok root =>
-        let dir = "\{root}/ffi"
-        map (() => dir) (mapErr display (makeDirAll dir))
+    let v = do
+      root <- scratchDir ()
+      let dir = "\{root}/ffi"
+      map (() => dir) (mapErr display (makeDirAll dir))
     ffiScratchCell := Some v
     v
 
@@ -739,7 +735,9 @@ ffiEngineWall () = match ffiScratch ()
             ["\{medakaRoot ()}/\{coreMod}", reached, scratch],
           expectStateReset scratch,
         ]
-        let _ = runVerb "rm" ["-rf", scratch]
+        bestEffort
+          "scratch cleanup, after the verdict is computed"
+          (runVerb "rm" ["-rf", scratch])
         match findings
           [] => pass
           fs =>
@@ -759,11 +757,21 @@ rejectedPrograms : List (String, String, String)
 rejectedPrograms = [
   (
     "main_used",
-    "import a.{main as amain}\n\nsame = amain == amain\n\nmain = println same\n",
+    """
+    import a.{main as amain}
+
+    same = amain == amain
+
+    main = println same
+    """,
     "`main`",
   ),
   ("type_error", "main = println (1 + \"x\")\n", "String"),
-  ("unbound", "main = println 1\n\nf x = missing\n", "`missing`"),
+  ("unbound", """
+    main = println 1
+
+    f x = missing
+    """, "`missing`"),
 ]
 
 typedModulesOracle : String
@@ -786,6 +794,6 @@ refusal scratch (name, src, needle) =
           "\{name}: expected exit 1 and \{needle} on stderr, got exit \{intToString code}: \{debug (out, err)}"
 
 test "the typed oracle refuses a program check rejects, and does not run it" = withScratchDir
-  (dir => match somes (map (refusal dir) rejectedPrograms)
+  (dir => match filterMap (refusal dir) rejectedPrograms
     [] => pass
     fs => fail (unlines fs))

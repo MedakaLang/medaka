@@ -1,0 +1,11 @@
+boolSeeds : List (String, Value e)
+collectCtors : List Decl -> List (String, Value e)
+ctorEntry : Variant -> (String, Value e)
+ctorFieldOrdersRef : Ref (Map String (List String))
+ctorToTypeRef : Ref (List (String, String))
+ctorsOfDecl : Decl -> List (String, Value e)
+installCtorFieldOrders : List Decl -> Unit
+makeCtor : String -> Int -> Value e
+makeCtorGo : String -> Int -> List (Value e) -> Value e
+namedCtorFields : String -> List (Value e) -> Option (List (String, Value e))
+payloadArity : ConPayload -> Int

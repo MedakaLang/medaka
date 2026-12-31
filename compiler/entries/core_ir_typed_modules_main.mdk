@@ -16,13 +16,13 @@
 -- module drivers have to agree, and a difference between the two programs' output
 -- is then a difference between the drivers.
 
+import types.tc_drive.{DriveInputs}
 import frontend.ast.{Decl}
 import frontend.parser.{parseLocated}
 import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{openWalk, resolveGraph}
 import ir.core_ir_eval.{cevalModulesOutputFacts}
 import types.program_facts.{factsOfElab}
-import types.tc_types.{DriveInputs}
 import entries.entry_support.{
   elaborateAccepted, failWith, usageModules, loadModulesLocated, rootsOrDefault,
   desugarPair, loadedInputs

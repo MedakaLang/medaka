@@ -909,11 +909,12 @@ test "a test module's unbound name is refused with `medaka check`'s import remed
     ),
     (
       "accumulator-append: a tracked fixture that never imports `expectEqual`",
-      nameErrorOnBoth (underRoot
-        "test/lint_rule_fixtures/accumulator-append.mdk") [
-        "unbound variable `expectEqual`",
-        "help: add `import test.{expectEqual}`",
-      ],
+      nameErrorOnBoth
+        (underRoot "test/lint_rule_fixtures/accumulator-append.mdk")
+        [
+          "unbound variable `expectEqual`",
+          "help: add `import test.{expectEqual}`",
+        ],
     ),
   ])
 
@@ -1701,7 +1702,11 @@ test "a compiled run of a clean test file is judged by `medaka check` over the c
       without <- timedTest ["MEDAKA_NO_CHECK_STORE=1"] target
       _ <- writeFile
         "\{dir}/stored/lib.mdk"
-        "export\ntwice : Int -> Int\ntwice n = n + \"n\"\n"
+        """
+        export
+        twice : Int -> Int
+        twice n = n + "n"
+        """
       broken <- timedTest store target
       Ok (first, again, without, broken)
     match ran

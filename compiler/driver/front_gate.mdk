@@ -23,8 +23,8 @@ import frontend.resolve.{
 }
 import frontend.resolve_trust.{TrustClasses(..)}
 import driver.diagnostics.{
-  Diag, TextJudge, emitOverrideNotes, guardedFrontWalk, siblingPairsOf,
-  loadErrorDiags, ppResolveErrorsByFile, surfaceErrors
+  FileDiags(..), Diag, TextJudge, emitOverrideNotes, guardedFrontWalk,
+  siblingPairsOf, loadErrorDiags, ppResolveErrorsByFile, surfaceErrors
 }
 import driver.stdlib_exports.{hintResErrorPairs, stdlibExportsReader}
 import driver.diag_text.{
@@ -37,19 +37,16 @@ import driver.check_json.{
   CheckJson(..), cjGraphParts, cjLoadFailure, cjSingleParts,
   cjWithOverrideNotes, ppCheckJson
 }
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
+import driver.load_error.{LoadError(..)}
 import driver.loader.{
-  LoadError(..),
-  ModuleParser,
-  loadProgramFilesUsing,
-  OverrideNote,
-  dropPathTriple,
-  targetSearchRoots,
-  loadProgramFilesLocatedE,
-  loadProgramFilesLocatedNotesE,
-  modIdToPath,
-  projectTrust,
-  readSource,
+  ModuleParser, loadProgramFilesUsing, loadProgramFilesLocatedE,
+  loadProgramFilesLocatedNotesE
 }
+import driver.override_notes.{OverrideNote}
+import driver.search_roots.{targetSearchRoots}
+import driver.module_trust.{projectTrust}
+import driver.source_read.{readSource}
 import support.util.{joinNl, splitLast}
 import support.stage_count.{stageExit}
 import tools.target_check.{foldTargetDiags}
@@ -82,8 +79,8 @@ loadFailureTextBy : TextJudge ->
   LoadError ->
   <IO> String
 loadFailureTextBy judge stdlibDir tsrc target lerr =
-  let (file, src, ds) = loadFailureDiags judge stdlibDir tsrc target lerr
-  ppDiagsOrBare src file ds
+  let failed = loadFailureDiags judge stdlibDir tsrc target lerr
+  ppDiagsOrBare failed.source failed.path failed.diags
 
 -- The same failure as the diagnostics a `--json` envelope carries, with the file it
 -- belongs to and that file's source.
@@ -93,14 +90,18 @@ loadFailureDiags : TextJudge ->
   String ->
   String ->
   LoadError ->
-  <IO> (String, String, List Diag)
+  <IO> FileDiags
 loadFailureDiags judge stdlibDir tsrc target lerr = match (
   lerr,
   parseResult tsrc,
 )
   (LoadParseFailed _ _ _, _) =>
     loadErrorDiags judge (Some stdlibDir) tsrc target lerr
-  (_, Err e) => (target, tsrc, errorsBeside (judge target) target tsrc e)
+  (_, Err e) => FileDiags {
+    path = target,
+    source = tsrc,
+    diags = errorsBeside (judge target) target tsrc e,
+  }
   _ => loadErrorDiags judge (Some stdlibDir) tsrc target lerr
 
 -- The text of the parse error [e] of [target], for a verb that parses its target
@@ -124,12 +125,10 @@ entryParseErrorText stdlibDir tsrc target roots e =
 -- and keep the ungated driver.  Not an argv flag, because the emitter reads
 -- every argument after the entry as a search root.  The value carries
 -- `--allow-internal`.
-export
 frontGateEnv : String
 frontGateEnv = "MEDAKA_FRONT_GATE"
 
 -- The `env` assignment that asks the child for the gate.
-export
 frontGateAssignment : Bool -> String
 frontGateAssignment True = "\{frontGateEnv}=allow-internal"
 frontGateAssignment False = "\{frontGateEnv}=1"
@@ -149,7 +148,7 @@ frontGateOfEnv _ = match getEnv frontGateEnv
 -- reads), so the program is loaded, parsed, desugared and resolved once.
 public export data FrontGraph = FrontGraph {
   fgRoots : List String,
-  fgMods : List (String, String, List Decl),
+  fgMods : List LoadedDecls,
   fgResolved : ResolvedProgram,
 }
 
@@ -191,7 +190,7 @@ frontGateUsing parser allowInternal stdlibDir rsrc csrc entry =
     Err lerr => Err (loadRefusal stdlibDir entry lerr)
     Ok (mods, notes) =>
       emitOverrideNotes notes
-      let pairs = map dropPathTriple mods
+      let pairs = map idAndDecls mods
       let (trusted, classes) = projectTrust entry roots stdlibDir pairs
       let resolved =
         gateResolve allowInternal trusted classes rsrc csrc roots mods
@@ -215,9 +214,9 @@ gateResolve : Bool ->
   String ->
   String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> ResolvedProgram
-gateResolve allowInternal trusted classes rsrc csrc _ [(mid, _, raw)] =
+gateResolve allowInternal trusted classes rsrc csrc _ [LoadedDecls { modId = mid, decls = raw, ... }] =
   let walk = guardedFrontWalk allowInternal trusted classes [] rsrc csrc
   resolveFile walk mid (desugarIn mid raw)
 gateResolve allowInternal trusted classes rsrc csrc roots mods =
@@ -229,7 +228,7 @@ gateResolve allowInternal trusted classes rsrc csrc roots mods =
       (siblingPairsOf roots mods)
       rsrc
       csrc
-  resolveGraph walk (map ((mid, _, p) => (mid, desugarIn mid p)) mods)
+  resolveGraph walk (map (m => (m.modId, desugarIn m.modId m.decls)) mods)
 
 -- A failed load of [entry].  The entry is read here, not before the load, so a
 -- valid entry is read once; an entry the loader could not read fails
@@ -246,10 +245,10 @@ loadRefusal stdlibDir entry lerr = match readSource entry
 export
 resolveRefusal : List String ->
   String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   ResolvedProgram ->
   <IO> Option String
-resolveRefusal roots entry [(_, _, raw)] resolved =
+resolveRefusal roots entry [LoadedDecls { decls = raw, ... }] resolved =
   let errs =
     surfaceErrors (stdlibExportsReader roots) raw (resolvedErrors resolved)
   match errs
@@ -262,7 +261,7 @@ resolveRefusal roots _ mods resolved =
     ppResolveErrorsByFile
       (hintResErrorPairs
         (stdlibExportsReader roots)
-        (resolvedErrorsByFile (map modIdToPath mods) resolved))
+        (resolvedErrorsByFile (map idAndPath mods) resolved))
   if text == "" then None else Some text
 
 -- A program `build` cannot start: a function-shaped `main` or none at all in
@@ -293,14 +292,12 @@ public export data GateAsk = GateAsk {
   askDiagJson : Bool,
 }
 
-export
 diagJsonEnv : String
 diagJsonEnv = "MEDAKA_DIAG_JSON"
 
 -- The acknowledgement file: the child writes it once the gate has run and
 -- delivered its verdict, so a parent that asked for the gate can tell a child
 -- that ran it from an older emitter that ignores `frontGateEnv`.
-export
 gateAckEnv : String
 gateAckEnv = "MEDAKA_FRONT_GATE_ACK"
 
@@ -365,7 +362,7 @@ export
 frontGateJson : Bool ->
   String ->
   String ->
-  <IO> Result CheckJson (List (String, String, List Decl), JsonFront)
+  <IO> Result CheckJson (List LoadedDecls, JsonFront)
 frontGateJson allowInternal stdlibDir entry =
   let roots = targetSearchRoots stdlibDir entry
   match loadProgramFilesLocatedNotesE (_ => None) entry roots
@@ -378,7 +375,7 @@ frontGateJson allowInternal stdlibDir entry =
           stdlibDir
           lerr)
     Ok (mods, notes) =>
-      let pairs = map dropPathTriple mods
+      let pairs = map idAndDecls mods
       let (trusted, classes) = projectTrust entry roots stdlibDir pairs
       Ok (
         mods,
@@ -400,7 +397,7 @@ frontGateJson allowInternal stdlibDir entry =
 -- files must be spelled as the envelope spells them (`jsonFrontKey`).
 export
 frontJsonVerdict : JsonFront ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List (String, List Diag) ->
   List Diag ->
   <IO> Result CheckJson CheckJson
@@ -413,8 +410,8 @@ frontJsonVerdict front mods buckets refusal =
     Some refused => Err refused
     None => match (refusal, cj)
       ([], _) => Ok cj
-      (ds, CjParts key triples) =>
-        Err (CjParts key (foldTargetDiags key (readFileSafe key) ds triples))
+      (ds, CjParts key files) =>
+        Err (CjParts key (foldTargetDiags key (readFileSafe key) ds files))
       _ => Ok cj
 
 -- `check --json`'s envelope over the front end's buckets, and whether it holds
@@ -422,10 +419,10 @@ frontJsonVerdict front mods buckets refusal =
 -- multi-module one.
 export
 jsonEnvelope : JsonFront ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List (String, List Diag) ->
   <IO> (CheckJson, Bool)
-jsonEnvelope front [(_, _, raw)] buckets =
+jsonEnvelope front [LoadedDecls { decls = raw, ... }] buckets =
   let (cj, hasErr) =
     cjSingleParts
       front.jfEntry
@@ -435,29 +432,25 @@ jsonEnvelope front [(_, _, raw)] buckets =
   (cjWithOverrideNotes front.jfNotes cj, hasErr)
 jsonEnvelope front mods buckets =
   let (cj, hasErr) =
-    cjGraphParts
-      front.jfEntry
-      front.jfStdlibDir
-      (map dropPathTriple mods)
-      buckets
+    cjGraphParts front.jfEntry front.jfStdlibDir (map idAndDecls mods) buckets
   (cjWithOverrideNotes front.jfNotes cj, hasErr)
 
 -- A loaded module's file as the `--json` envelope spells it: the entry's
 -- spelling for a single module, else relative to the root a graph's envelope
 -- strips (`cjGraphParts`).
 export
-jsonFrontKey : JsonFront -> List (String, String, List Decl) -> String -> String
+jsonFrontKey : JsonFront -> List LoadedDecls -> String -> String
 jsonFrontKey front [_] _ = front.jfEntry
 jsonFrontKey front _ path = relDiagPath (dirOf front.jfStdlibDir) path
 
 -- The `main` refusal as its own envelope against the entry's spelling.
-mainRefusalJson : String ->
-  List (String, String, List Decl) ->
-  <IO> Option CheckJson
+mainRefusalJson : String -> List LoadedDecls -> <IO> Option CheckJson
 mainRefusalJson entry mods = do
-  (_, (_, _, decls)) <- splitLast mods
+  (_, LoadedDecls { decls, ... }) <- splitLast mods
   map
-    (d => CjParts entry [(entry, readFileSafe entry, [d])])
+    (d => CjParts entry [
+      FileDiags { path = entry, source = readFileSafe entry, diags = [d] },
+    ])
     (mainEntryError decls)
 
 -- The child's write: the key line, then the envelope.  A file it cannot write

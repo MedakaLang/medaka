@@ -1,0 +1,280 @@
+-- compiler/tools/lint_changed.mdk — `medaka lint --changed`: the findings a change
+-- added, and no others.
+--
+-- Each changed file is linted as it is and as the commit has it, and a finding of the
+-- first that the second has too is dropped.  Two findings are the same one when the
+-- rule and the text of the line agree and the message says nothing new, so code that
+-- only moved adds nothing, and a line the change rewrote counts as added.  The rules
+-- that compare files (`allProjectRules`) are asked twice as well, over every file of
+-- the tree the change is in, once with the changed files as they are and once as they
+-- were; there the file stands for the line.
+
+import array.{fromList, get as arrayGet}
+import driver.search_roots.{findProjectRoot}
+import driver.source_read.{readVerbTarget}
+import driver.diag_text.{ppDiagCliSrc}
+import driver.diagnostics.{Severity(..)}
+import driver.parse_failures.{parseFailureDiags}
+import frontend.ast.{Loc(..)}
+import frontend.parser.{ParseError}
+import hash_map.{HashMap, get, insertInPlace, new}
+import list.{partition, sortOn, take, unique}
+import string.{split, trim}
+import support.path.{canonicalOrSelf, dirOf}
+import support.util.{contains, gitAsksOnly, joinWith, listLen, splitNl}
+import tools.lint.{
+  Finding(..), ProjectRule(..), allProjectRules, isFindingError,
+  projectRuleSelected
+}
+import tools.lint_baseline.{Overrun(..), baselineKeyOf}
+import tools.lint_cache.{LintEntry(..), storeEntries}
+import tools.lint_cmd.{
+  LintRun(..), Overruns(..), entryOfFile, fileDisabledFor, holdsGated,
+  locFileOf, printFindings, projectFindings, ratcheted,
+  reportBaselineViolations, reportProjectFindings, reportedFindings
+}
+import tools.lint_settings.{
+  LintSettings(..), settingsFile, settingsLeavingOut, settingsOf
+}
+import tools.mcp_changed.{changedFiles, sourcesUnder}
+
+-- The `.mdk` files under the working directory that differ from the commit
+-- [ctSince] or that git does not track: those to lint, and those a settings file
+-- leaves outside.
+public export data ChangedTargets = ChangedTargets {
+  ctSince : String,
+  ctLinted : List String,
+  ctOutside : List String,
+}
+
+export
+changedTargets : String -> <IO> Result String ChangedTargets
+changedTargets since = do
+  files <- changedFiles "." since
+  let (outside, linted) = partition isLeftOut files
+  Ok ChangedTargets { ctSince = since, ctLinted = linted, ctOutside = outside }
+
+isLeftOut : String -> <IO> Bool
+isLeftOut path = isSome (settingsLeavingOut path)
+
+-- One changed file as it is and as the commit has it, where each could be read and
+-- parsed, and whether an error was reported for it.
+data Compared = Compared {
+  now : Option LintEntry,
+  before : Option LintEntry,
+  addedCount : Int,
+  hasError : Bool,
+}
+
+-- Prints what the change added and a line that counts it.  Whether any of it is an
+-- error.
+export
+lintChanged : LintRun -> Option (String, String) -> ChangedTargets -> <IO> Bool
+lintChanged run cacheCtx targets =
+  let compared = map (compareFile run cacheCtx targets.ctSince) targets.ctLinted
+  let (around, crossing) =
+    if projectRuleSelected run.lrOnly run.lrDisable then
+      addedBetweenFiles run cacheCtx targets.ctLinted compared
+    else
+      ([], [])
+  let crossError = reportProjectFindings crossing
+  match cacheCtx
+    Some (cacheDir, stamp) =>
+      storeEntries cacheDir stamp (filterMap (c => c.now) compared ++ around)
+    None => ()
+  let added = sum (map (c => c.addedCount) compared) + listLen crossing
+  putStrLn (summaryLine targets added)
+  crossError || any (c => c.hasError) compared
+
+summaryLine : ChangedTargets -> Int -> String
+summaryLine targets added =
+  let files = listLen targets.ctLinted
+  let linted =
+    "\{intToString files} changed file(s) linted against \{targets.ctSince}: \{intToString added} finding(s) added"
+  match targets.ctOutside
+    [] => linted
+    outside =>
+      let more = listLen outside - mostNamed
+      let named = joinWith ", " (take mostNamed outside)
+      let rest = if more > 0 then " and \{intToString more} more" else ""
+      "\{linted}\nnot linted, since \{settingsFile} leaves them outside: \{named}\{rest}"
+
+mostNamed : Int
+mostNamed = 5
+
+-- ── one file ────────────────────────────────────────────────────────────────
+
+compareFile : LintRun ->
+  Option (String, String) ->
+  String ->
+  String ->
+  <IO> Compared
+compareFile run cacheCtx since path = match readVerbTarget "lint" path
+  Err why =>
+    ePutStrLn why
+    unread
+  Ok src => match entryAsAsked run cacheCtx path src
+    Err e =>
+      each
+        (d => ePutStrLn (ppDiagCliSrc src path d))
+        (parseFailureDiags path src e)
+      unread
+    Ok now =>
+      let forFile =
+        { run | lrDisable = run.lrDisable ++ fileDisabledFor run path }
+      let old = textAt since path
+      let before =
+        andThen old (text => toOption (entryAsAsked run None path text))
+      let (found, overruns) =
+        ratcheted forFile path (reportedFindings forFile now)
+      let earlier = option [] (reportedFindings forFile) before
+      let added =
+        addedFindings
+          (lineTextOf src)
+          (lineTextOf (optionOr "" old))
+          found
+          earlier
+      let rules = map ruleOf added
+      reportBaselineViolations
+        overruns.key
+        (filter (over => contains over.rule rules) overruns.found)
+      printFindings True path src added
+      Compared {
+        now = Some now,
+        before = before,
+        addedCount = listLen added,
+        hasError = any isFindingError added,
+      }
+
+unread : Compared
+unread = Compared { now = None, before = None, addedCount = 0, hasError = True }
+
+entryAsAsked : LintRun ->
+  Option (String, String) ->
+  String ->
+  String ->
+  <IO> Result ParseError LintEntry
+entryAsAsked run cacheCtx path src =
+  entryOfFile
+    run.lrIndex
+    cacheCtx
+    run.lrDisable
+    run.lrOnly
+    (projectRuleSelected run.lrOnly run.lrDisable)
+    path
+    src
+
+-- The text of [path] in the commit [since], or `None` for a file it does not have.
+textAt : String -> String -> <IO> Option String
+textAt since path =
+  let asked = gitAsksOnly ++ ["cat-file", "blob", "\{since}:./\{path}"]
+  match runCommand "git" asked
+    Ok (0, text, _) => Some text
+    _ => None
+
+lineTextOf : String -> Finding -> String
+lineTextOf src =
+  let lines = fromList (splitNl src)
+  f => match f.loc
+    Some (Loc _ line _ _ _) => trim (optionOr "" (arrayGet (line - 1) lines))
+    None => ""
+
+ruleOf : Finding -> String
+ruleOf f = f.rule
+
+-- ── between files ───────────────────────────────────────────────────────────
+
+-- The entries of the unchanged files around the change, and the findings of the
+-- project rules that it added.
+addedBetweenFiles : LintRun ->
+  Option (String, String) ->
+  List String ->
+  List Compared ->
+  <IO> (List LintEntry, List Finding)
+addedBetweenFiles run cacheCtx changed compared =
+  let around = filterMap (entryAround run cacheCtx) (unchangedAround changed)
+  let found = projectFindings run (filterMap (c => c.now) compared ++ around)
+  let earlier =
+    projectFindings run (filterMap (c => c.before) compared ++ around)
+  let added = addedFindings fileOf fileOf found earlier
+  (around, map (heldToGate run) added)
+
+heldToGate : LintRun -> Finding -> <IO> Finding
+heldToGate run f =
+  if holdsGated run (fileOf f) then { f | severity = SevError } else f
+
+fileOf : Finding -> String
+fileOf f = locFileOf f.loc
+
+-- The files that git lists in the trees the [changed] files are in, without those
+-- files and those a settings file leaves outside.  A file's tree is what its settings
+-- file holds, else its project; a file with neither is compared with no other.
+unchangedAround : List String -> <IO> List String
+unchangedAround changed =
+  let cwd = canonicalOrSelf "."
+  let isChanged = new ()
+  each (path => insertInPlace (canonicalOrSelf path) () isChanged) changed
+  let listed root = resultOr [] (sourcesUnder root)
+  unique (filterMap treeOf changed)
+    |> flatMap listed
+    |> filter (path => isNone (get path isChanged) && not (isLeftOut path))
+    |> map (baselineKeyOf cwd)
+
+treeOf : String -> <IO> Option String
+treeOf path = match settingsOf path
+  Ok (Some settings) => Some settings.lsRoot
+  _ => findProjectRoot (dirOf (canonicalOrSelf path))
+
+-- An unchanged file's summaries, and with a cache every finding of it, which the
+-- cache holds with them.  A file that cannot be read or parsed has none.
+entryAround : LintRun ->
+  Option (String, String) ->
+  String ->
+  <IO> Option LintEntry
+entryAround run cacheCtx path = match readFile path
+  Err _ => None
+  Ok src =>
+    let only =
+      filter (n => isEmpty run.lrOnly || contains n run.lrOnly) projectRuleNames
+    toOption (entryOfFile run.lrIndex cacheCtx run.lrDisable only True path src)
+
+projectRuleNames : List String
+projectRuleNames = map ((r : ProjectRule) => r.name) allProjectRules
+
+-- ── what was added ──────────────────────────────────────────────────────────
+
+-- The findings of [after] that none of [before] accounts for.  One accounts for one:
+-- it has the rule and the place, given by [placeAfter] and [placeBefore], and every
+-- word of the message, so a group of copies that lost a member is not a new group.
+addedFindings : (Finding -> String) ->
+  (Finding -> String) ->
+  List Finding ->
+  List Finding ->
+  List Finding
+addedFindings placeAfter placeBefore after before =
+  let left = new ()
+  let keyBy place f = "\{f.rule}\t\{place f}"
+  each
+    (f =>
+      let key = keyBy placeBefore f
+      insertInPlace key (wordsOf f :: optionOr [] (get key left)) left)
+    before
+  filter (f => not (accountedFor (keyBy placeAfter f) (wordsOf f) left)) after
+
+-- Takes the shortest message that has the [words] out of those [left] under [key].
+accountedFor : String ->
+  List String ->
+  HashMap String (List (List String)) ->
+  Bool
+accountedFor key words left =
+  let messages = sortOn listLen (optionOr [] (get key left))
+  let (having, others) =
+    partition (m => all (word => contains word m) words) messages
+  match having
+    [] => False
+    _ :: rest =>
+      insertInPlace key (rest ++ others) left
+      True
+
+wordsOf : Finding -> List String
+wordsOf f = filter (/= "") (flatMap (split ",") (split " " f.message))

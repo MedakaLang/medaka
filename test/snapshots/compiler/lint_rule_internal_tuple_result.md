@@ -1,5 +1,5 @@
 # META
-source_lines=120
+source_lines=110
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-tuple-result: two or more top-level signatures of a module return the same tuple of three or more fields. Return a record.
@@ -9,20 +9,10 @@ import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import list.{groupBy, head, sortOn, take, unique}
 import support.util.{endsWith, joinWith}
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import tools.lint_core.{
-  Category(..),
-  FileFacts(..),
-  Finding(..),
-  Fixability(..),
-  Ratchet(..),
-  Rule,
-  RuleMeta(..),
-  Scope(..),
-  StdlibIndex,
-  factDeclLocs,
-  mkRule,
-  noFix,
+  Category(..), FileFacts(..), Finding(..), Fixability(..), Ratchet(..), Rule,
+  RuleMeta(..), Scope(..), StdlibIndex, factDeclLocs, mkRule, noFix
 }
 import tools.lint_shared.{ruleNameTupleResult}
 
@@ -129,7 +119,7 @@ tupleFinding _ = []
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("list") ((mem "groupBy" false) (mem "head" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinWith" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
+(DUse false (UseGroup ("tools" "printer_types") ((mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factDeclLocs" false) (mem "mkRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameTupleResult" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
@@ -169,7 +159,7 @@ tupleFinding _ = []
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("list") ((mem "groupBy" false) (mem "head" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "joinWith" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
+(DUse false (UseGroup ("tools" "printer_types") ((mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "lint_core") ((mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factDeclLocs" false) (mem "mkRule" false) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameTupleResult" false))))
 (DTypeSig true "rule" (TyCon "Rule"))

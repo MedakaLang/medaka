@@ -1,5 +1,5 @@
 # META
-source_lines=370
+source_lines=358
 stages=DESUGAR,MARK
 # SOURCE
 -- The multi-module LLVM emitter as a program: the body of
@@ -15,6 +15,7 @@ stages=DESUGAR,MARK
 -- functions never share a symbol.  Elaboration's own tables are keyed by the
 -- author's spellings.
 
+import types.tc_drive.{DriveOutputs}
 import support.symbol_encoding.{encodePair}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.extern_source.{externSourceHeadRows}
@@ -22,8 +23,7 @@ import frontend.ast.{externDecls}
 import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{Decl(..), SiblingPair(..)}
-import types.tc_types.{DriveOutputs}
-import ir.core_ir.{CProgram(..), CBind(..)}
+import ir.core_ir.{CProgram(..), CBind(..), ImplPin}
 import ir.core_pass.{PassConfig}
 import ir.instance_symbols.{ifaceImplHeadTable}
 import ir.core_ir_lower.{lowerProgramEmitChecked}
@@ -43,6 +43,7 @@ import backend.llvm_emit_impls.{preludeImplSymbols}
 import ir.dce.{dceFilter, valueRoots}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emitter_stamp.{sayEmitterStamp}
+import driver.load_records.{LoadedDecls(..), idAndDecls}
 import entries.entry_support.{
   driveEmitLocatedFirst,
   failWith,
@@ -61,23 +62,14 @@ import support.util.{filterList}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import driver.main_autoprint.{autoPrintPinName}
 import tools.package_build.{buildPackageAt}
-import tools.emit_units.{
-  PartPlan,
-  againUnserved,
-  attemptPart,
-  bodiesWanted,
-  emitPart,
-  emitRecorded,
-  emitUnits,
-  loadedDigests,
-  nothingChanged,
-  partEntryText,
-  partUnserved,
-  partWithout,
-  partPlanOf,
-  standsIn,
-  unitStoreOfEnv,
+import tools.part_plan.{
+  PartPlan, nothingChanged, partEntryText, partWithout, partPlanOf
 }
+import tools.emit_again.{againUnserved}
+import tools.part_emit.{attemptPart, emitPart, emitRecorded, partUnserved}
+import tools.unit_bodies.{bodiesWanted}
+import tools.emit_units.{emitUnits}
+import tools.unit_store.{loadedDigests, standsIn, unitStoreOfEnv}
 import support.stage_count.{stageCountInit, stageDump}
 import types.program_facts.{ProgramFacts(..)}
 import driver.confine_profile.{confineEmitEnv, programProfile}
@@ -107,14 +99,14 @@ emitModulesProgram () = driveEmitLocatedFirst emitFirst emitTail
 -- When it is not so emitted the whole of it is driven, without the bodies of
 -- the modules `withoutBodiesOf` names.
 emitFirst : (String, String) ->
-  List (String, String, List Decl) ->
-  (PartAsk -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO, FFI "c"> Unit) -> <IO, FFI "c"> Unit) ->
+  List LoadedDecls ->
+  (PartAsk -> (List LoadedDecls -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO, FFI "c"> Unit) -> <IO, FFI "c"> Unit) ->
   <IO, FFI "c"> FirstLook
 emitFirst texts mods part =
   let dir = optionOr "." (getEnv "MEDAKA_UNIT_DIR")
   -- A scratch program of `medaka test` leaves no record: its own modules have
   -- no key.  So it has no part to emit from, and is forecast from the record
-  -- the tree was handed (`tools.emit_units.handedRecord`).
+  -- the tree was handed (`tools.program_record.handedRecord`).
   let plan =
     if standsIn () then
       None
@@ -151,12 +143,10 @@ emitFirst texts mods part =
     }
 
 -- The modules of [mods] the drive of the whole program need not hold the
--- bodies of (`tools.emit_units.bodiesWanted`), said on standard error when
+-- bodies of (`tools.unit_bodies.bodiesWanted`), said on standard error when
 -- there are any.  The emission of a test's probe says so only under
 -- `MEDAKA_PERF`: a test run prints nothing else of its probe's build.
-withoutBodiesOf : (String, String) ->
-  List (String, String, List Decl) ->
-  <IO> OrdMap Unit
+withoutBodiesOf : (String, String) -> List LoadedDecls -> <IO> OrdMap Unit
 withoutBodiesOf texts mods =
   let forecast =
     bodiesWanted
@@ -169,9 +159,7 @@ withoutBodiesOf texts mods =
     None => omEmpty
     Some wanted =>
       let without =
-        filter
-          (mid => not (omHasKey mid wanted))
-          (map ((mid, _, _) => mid) mods)
+        filter (mid => not (omHasKey mid wanted)) (map (m => m.modId) mods)
       if not (standsIn ()) || perfEnabled () then
         ePutStrLn
           "units: \{debug (length without)} of \{debug (length mods)} modules are handed on without their bodies: the store holds their units"
@@ -181,7 +169,7 @@ withoutBodiesOf texts mods =
 -- record.
 partTail : String ->
   PartPlan ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   ManifestRequirement ->
   DriveOutputs ->
   ProgramFacts ->
@@ -229,7 +217,7 @@ emitHalfOfEnv () = match getEnv "MEDAKA_EMIT_HALF"
 preludeSymsOf : PassConfig ->
   ProgramFacts ->
   List Decl ->
-  (List String, List (String, String, String))
+  (List String, List ImplPin)
 preludeSymsOf config facts coreD = match preludeProgram config facts coreD
   CProgram groups _ _ impls _ _ => (
     filterList (/= encodePair "core" autoPrintPinName) (map cbindNameOf groups),
@@ -246,7 +234,7 @@ cbindNameOf (CBind n _ _ _) = n
 -- Install the emitter side tables and emit, from an already elaborated program.
 -- [mods] is the loader's (module, path, decls), whose paths name each module's
 -- trap sites.
-emitTail : List (String, String, List Decl) ->
+emitTail : List LoadedDecls ->
   ManifestRequirement ->
   DriveOutputs ->
   ProgramFacts ->
@@ -268,7 +256,7 @@ emitTail mods requirement outputs facts runtimeDecls coreD modules1 =
         facts
         (srcNameFromArgs (args ()))
         (siteFilesOf mods)
-        (map ((mid, _, decls) => (mid, decls)) mods)
+        (map idAndDecls mods)
         (("core", coreD) :: stampSiteFiles mods modules1)
     _ => emitWhole mods requirement profile facts runtimeDecls coreD modules1
 
@@ -286,7 +274,7 @@ profileAsked requirement outputs = match getEnv confineEmitEnv
       None
   _ => None
 
-emitWhole : List (String, String, List Decl) ->
+emitWhole : List LoadedDecls ->
   ManifestRequirement ->
   Option String ->
   ProgramFacts ->
@@ -374,6 +362,7 @@ packageMain () = match args ()
   _ => failWith "usage: <runtime.mdk> <core.mdk> <stdlib-root>"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "externSourceHeadRows" false))))
@@ -381,8 +370,7 @@ packageMain () = match args ()
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "SiblingPair" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "ImplPin" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" false))))
 (DUse false (UseGroup ("ir" "instance_symbols") ((mem "ifaceImplHeadTable" false))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false))))
@@ -395,13 +383,19 @@ packageMain () = match args ()
 (DUse false (UseGroup ("ir" "dce") ((mem "dceFilter" false) (mem "valueRoots" false))))
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "emitter_stamp") ((mem "sayEmitterStamp" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
 (DUse false (UseGroup ("entries" "entry_support") ((mem "driveEmitLocatedFirst" false) (mem "failWith" false) (mem "passConfigOfEnv" false) (mem "emitAuditOfEnv" false) (mem "lowerForEmit" false) (mem "stampSiteFiles" false) (mem "siteFilesOf" false) (mem "emitPreludeSources" false) (mem "EmitHeads" true) (mem "FirstLook" true) (mem "PartAsk" true))))
 (DUse false (UseGroup ("support" "timer") ((mem "statsEnabled" false) (mem "emitStats" false) (mem "perfEnabled" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "autoPrintPinName" false))))
 (DUse false (UseGroup ("tools" "package_build") ((mem "buildPackageAt" false))))
-(DUse false (UseGroup ("tools" "emit_units") ((mem "PartPlan" false) (mem "againUnserved" false) (mem "attemptPart" false) (mem "bodiesWanted" false) (mem "emitPart" false) (mem "emitRecorded" false) (mem "emitUnits" false) (mem "loadedDigests" false) (mem "nothingChanged" false) (mem "partEntryText" false) (mem "partUnserved" false) (mem "partWithout" false) (mem "partPlanOf" false) (mem "standsIn" false) (mem "unitStoreOfEnv" false))))
+(DUse false (UseGroup ("tools" "part_plan") ((mem "PartPlan" false) (mem "nothingChanged" false) (mem "partEntryText" false) (mem "partWithout" false) (mem "partPlanOf" false))))
+(DUse false (UseGroup ("tools" "emit_again") ((mem "againUnserved" false))))
+(DUse false (UseGroup ("tools" "part_emit") ((mem "attemptPart" false) (mem "emitPart" false) (mem "emitRecorded" false) (mem "partUnserved" false))))
+(DUse false (UseGroup ("tools" "unit_bodies") ((mem "bodiesWanted" false))))
+(DUse false (UseGroup ("tools" "emit_units") ((mem "emitUnits" false))))
+(DUse false (UseGroup ("tools" "unit_store") ((mem "loadedDigests" false) (mem "standsIn" false) (mem "unitStoreOfEnv" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageCountInit" false) (mem "stageDump" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
 (DUse false (UseGroup ("driver" "confine_profile") ((mem "confineEmitEnv" false) (mem "programProfile" false))))
@@ -409,33 +403,34 @@ packageMain () = match args ()
 (DFunDef false "runEmitter" ((PLit LUnit)) (EBlock (DoExpr (EApp (EVar "stageCountInit") (ELit LUnit))) (DoExpr (EApp (EVar "sayEmitterStamp") (ELit LUnit))) (DoExpr (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMIT_HALF"))) (arm (PCon "Some" (PLit (LString "package"))) () (EApp (EVar "packageMain") (ELit LUnit))) (arm PWild () (EApp (EVar "emitModulesProgram") (ELit LUnit))))) (DoExpr (EApp (EVar "stageDump") (ELit LUnit)))))
 (DTypeSig true "emitModulesProgram" (TyFun (TyCon "Unit") (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))
 (DFunDef false "emitModulesProgram" ((PLit LUnit)) (EApp (EApp (EVar "driveEmitLocatedFirst") (EVar "emitFirst")) (EVar "emitTail")))
-(DTypeSig false "emitFirst" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "PartAsk") (TyFun (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "FirstLook"))))))
+(DTypeSig false "emitFirst" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyFun (TyCon "PartAsk") (TyFun (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "FirstLook"))))))
 (DFunDef false "emitFirst" ((PVar "texts") (PVar "mods") (PVar "part")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_UNIT_DIR"))))) (DoLet false false (PVar "plan") (EIf (EApp (EVar "standsIn") (ELit LUnit)) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EVar "partPlanOf") (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "Some") (EVar "texts"))) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit)))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EVar "mods")))) (DoLet false false (PVar "emitted") (EMatch (EVar "plan") (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "found")) ((GBool (EApp (EVar "nothingChanged") (EVar "found")))) (EBlock (DoExpr (EApp (EApp (EVar "emitRecorded") (EVar "dir")) (EVar "found"))) (DoExpr (EVar "True")))) (arm (PCon "Some" (PVar "found")) () (EApp (EApp (EApp (EVar "attemptPart") (EVar "dir")) (EVar "found")) (ELam ((PVar "wider")) (EApp (EApp (EVar "part") (ERecordCreate "PartAsk" ((fa "paEntry" (EApp (EVar "partEntryText") (EVar "wider"))) (fa "paHeads" (ERecordCreate "EmitHeads" ((fa "ehWithout" (EApp (EApp (EVar "partWithout") (EVar "wider")) (EVar "mods"))) (fa "ehCaptured" (EListLit)) (fa "ehAgain" (EApp (EVar "partUnserved") (EVar "dir"))))))))) (EApp (EApp (EVar "partTail") (EVar "dir")) (EVar "wider")))))))) (DoExpr (EIf (EVar "emitted") (EVar "EmittedAlready") (EApp (EVar "DriveWhole") (ERecordCreate "EmitHeads" ((fa "ehWithout" (EApp (EApp (EVar "withoutBodiesOf") (EVar "texts")) (EVar "mods"))) (fa "ehCaptured" (EListLit)) (fa "ehAgain" (EVar "againUnserved")))))))))
-(DTypeSig false "withoutBodiesOf" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
-(DFunDef false "withoutBodiesOf" ((PVar "texts") (PVar "mods")) (EBlock (DoLet false false (PVar "forecast") (EApp (EApp (EApp (EApp (EApp (EVar "bodiesWanted") (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "Some") (EVar "texts"))) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit)))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EVar "mods"))) (DoExpr (EMatch (EVar "forecast") (arm (PCon "None") () (EVar "omEmpty")) (arm (PCon "Some" (PVar "wanted")) () (EBlock (DoLet false false (PVar "without") (EApp (EApp (EVar "filter") (ELam ((PVar "mid")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "wanted"))))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EVar "standsIn") (ELit LUnit))) (EApp (EVar "perfEnabled") (ELit LUnit))) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "units: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "length") (EVar "without"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "length") (EVar "mods"))))) (ELit (LString " modules are handed on without their bodies: the store holds their units")))) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "omFromNames") (EVar "without")) (EVar "omEmpty")))))))))
-(DTypeSig false "partTail" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))))))
+(DTypeSig false "withoutBodiesOf" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
+(DFunDef false "withoutBodiesOf" ((PVar "texts") (PVar "mods")) (EBlock (DoLet false false (PVar "forecast") (EApp (EApp (EApp (EApp (EApp (EVar "bodiesWanted") (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "Some") (EVar "texts"))) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit)))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EVar "mods"))) (DoExpr (EMatch (EVar "forecast") (arm (PCon "None") () (EVar "omEmpty")) (arm (PCon "Some" (PVar "wanted")) () (EBlock (DoLet false false (PVar "without") (EApp (EApp (EVar "filter") (ELam ((PVar "mid")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "wanted"))))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "modId"))) (EVar "mods")))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EVar "standsIn") (ELit LUnit))) (EApp (EVar "perfEnabled") (ELit LUnit))) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "units: ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "length") (EVar "without"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EApp (EVar "length") (EVar "mods"))))) (ELit (LString " modules are handed on without their bodies: the store holds their units")))) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "omFromNames") (EVar "without")) (EVar "omEmpty")))))))))
+(DTypeSig false "partTail" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))))))
 (DFunDef false "partTail" ((PVar "dir") (PVar "plan") (PVar "mods") PWild PWild (PVar "facts") (PVar "runtimeDecls") (PVar "coreD") (PVar "modules1")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitPart") (EVar "dir")) (EVar "plan")) (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EVar "facts")) (EApp (EApp (EVar "loadedDigests") (EApp (EVar "emitPreludeSources") (ELit LUnit))) (EVar "mods"))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreD")) (EApp (EApp (EVar "stampSiteFiles") (EVar "mods")) (EVar "modules1")))))
 (DTypeSig false "srcNameFromArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "srcNameFromArgs" ((PCons PWild (PCons PWild (PCons (PVar "entry") PWild)))) (EVar "entry"))
 (DFunDef false "srcNameFromArgs" (PWild) (ELit (LString "")))
 (DTypeSig false "emitHalfOfEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Int"))))
 (DFunDef false "emitHalfOfEnv" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMIT_HALF"))) (arm (PCon "Some" (PLit (LString "prelude"))) () (ELit (LInt 1))) (arm (PCon "Some" (PLit (LString "program"))) () (ELit (LInt 2))) (arm PWild () (ELit (LInt 0)))))
-(DTypeSig false "preludeSymsOf" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))))
+(DTypeSig false "preludeSymsOf" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ImplPin")))))))
 (DFunDef false "preludeSymsOf" ((PVar "config") (PVar "facts") (PVar "coreD")) (EMatch (EApp (EApp (EApp (EVar "preludeProgram") (EVar "config")) (EVar "facts")) (EVar "coreD")) (arm (PCon "CProgram" (PVar "groups") PWild PWild (PVar "impls") PWild PWild) () (ETuple (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "autoPrintPinName"))))) (EApp (EApp (EVar "map") (EVar "cbindNameOf")) (EVar "groups"))) (EApp (EApp (EVar "preludeImplSymbols") (EApp (EVar "ifaceImplHeadTable") (EVar "coreD"))) (EVar "impls"))))))
 (DTypeSig false "preludeProgram" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram")))))
 (DFunDef false "preludeProgram" ((PVar "config") (PVar "facts") (PVar "coreD")) (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitChecked") (EVar "config")) (EVar "facts")) (EListLit)) (EVar "coreD")))
 (DTypeSig false "cbindNameOf" (TyFun (TyCon "CBind") (TyCon "String")))
 (DFunDef false "cbindNameOf" ((PCon "CBind" (PVar "n") PWild PWild PWild)) (EVar "n"))
-(DTypeSig false "emitTail" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))))
-(DFunDef false "emitTail" ((PVar "mods") (PVar "requirement") (PVar "outputs") (PVar "facts") (PVar "runtimeDecls") (PVar "coreD") (PVar "modules1")) (EBlock (DoLet false false (PVar "profile") (EApp (EApp (EVar "profileAsked") (EVar "requirement")) (EVar "outputs"))) (DoExpr (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMIT_UNITS"))) (arm (PCon "Some" (PLit (LString "1"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitUnits") (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_UNIT_DIR"))))) (EApp (EApp (EVar "unitStoreOfEnv") (EApp (EVar "emitPreludeSources") (ELit LUnit))) (EVar "mods"))) (EVar "requirement")) (EVar "profile")) (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EVar "facts")) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit)))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EVar "decls")))) (EVar "mods"))) (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreD")) (EApp (EApp (EVar "stampSiteFiles") (EVar "mods")) (EVar "modules1"))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitWhole") (EVar "mods")) (EVar "requirement")) (EVar "profile")) (EVar "facts")) (EVar "runtimeDecls")) (EVar "coreD")) (EVar "modules1")))))))
+(DTypeSig false "emitTail" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))))
+(DFunDef false "emitTail" ((PVar "mods") (PVar "requirement") (PVar "outputs") (PVar "facts") (PVar "runtimeDecls") (PVar "coreD") (PVar "modules1")) (EBlock (DoLet false false (PVar "profile") (EApp (EApp (EVar "profileAsked") (EVar "requirement")) (EVar "outputs"))) (DoExpr (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMIT_UNITS"))) (arm (PCon "Some" (PLit (LString "1"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitUnits") (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_UNIT_DIR"))))) (EApp (EApp (EVar "unitStoreOfEnv") (EApp (EVar "emitPreludeSources") (ELit LUnit))) (EVar "mods"))) (EVar "requirement")) (EVar "profile")) (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EVar "facts")) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit)))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EApp (EApp (EVar "map") (EVar "idAndDecls")) (EVar "mods"))) (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreD")) (EApp (EApp (EVar "stampSiteFiles") (EVar "mods")) (EVar "modules1"))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitWhole") (EVar "mods")) (EVar "requirement")) (EVar "profile")) (EVar "facts")) (EVar "runtimeDecls")) (EVar "coreD")) (EVar "modules1")))))))
 (DTypeSig false "profileAsked" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "profileAsked" ((PVar "requirement") (PVar "outputs")) (EMatch (EApp (EVar "getEnv") (EVar "confineEmitEnv")) (arm (PCon "Some" (PLit (LString "1"))) ((GBool (EBinOp "/=" (EApp (EVar "emitHalfOfEnv") (ELit LUnit)) (ELit (LInt 1))))) (EMatch (EApp (EApp (EVar "programProfile") (EVar "requirement")) (EVar "outputs")) (arm (PCon "Some" (PVar "profile")) () (EApp (EVar "Some") (EVar "profile"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: ")) (EApp (EVar "$core.display") (EVar "confineEmitEnv"))) (ELit (LString " is set and the program has no checked manifest of `main`"))))) (DoExpr (EVar "None")))))) (arm PWild () (EVar "None"))))
-(DTypeSig false "emitWhole" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ManifestRequirement") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "Unit"))))))))))
+(DTypeSig false "emitWhole" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "Unit"))))))))))
 (DFunDef false "emitWhole" ((PVar "mods") (PVar "requirement") (PVar "profile") (PVar "facts") (PVar "runtimeDecls") (PVar "coreD") (PVar "modules1")) (EBlock (DoLet false false (PVar "half") (EApp (EVar "emitHalfOfEnv") (ELit LUnit))) (DoLet false false (PVar "modules2") (EApp (EApp (EVar "stampSiteFiles") (EVar "mods")) (EVar "modules1"))) (DoLet false false (PVar "allDecls0") (EBinOp "++" (EVar "coreD") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules2")))) (DoLet false false (PVar "allDecls") (EIf (EBinOp "==" (EVar "half") (ELit (LInt 0))) (EApp (EVar "dceFilter") (EVar "allDecls0")) (EVar "allDecls0"))) (DoLet false false (PVar "envConfig") (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (DoLet false false (PVar "config") (ERecordUpdate (EVar "envConfig") ((fa "wholeProgram" (EBinOp "==" (EVar "half") (ELit (LInt 0)))) (fa "closedRoots" (EIf (EBinOp "==" (EVar "half") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "::" (ELit (LString "main")) (EApp (EVar "valueRoots") (EVar "allDecls0")))) (EVar "None")))))) (DoLet false false (PTuple (PVar "preludeBinds") (PVar "preludeImpls")) (EIf (EBinOp "==" (EVar "half") (ELit (LInt 2))) (EApp (EApp (EApp (EVar "preludeSymsOf") (EVar "config")) (EVar "facts")) (EVar "coreD")) (ETuple (EListLit) (EListLit)))) (DoLet false false PWild (EApp (EVar "validateFfiExternTypeNames") (EApp (EVar "externSourceHeadRows") (EApp (EApp (EVar "optionOr") (EListLit)) (EFieldAccess (EVar "facts") "pfExternSources"))))) (DoLet false false (PVar "base") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EIf (EBinOp "==" (EVar "half") (ELit (LInt 1))) (EVar "RawUnchecked") (EVar "requirement"))) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EApp (EVar "ctorFieldTypeNames") (EVar "allDecls"))) (EVar "half")) (EVar "preludeBinds")) (EVar "preludeImpls")) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit))))) (DoLet false false (PVar "input") (EApp (EApp (EVar "withSelfChecks") (EApp (EVar "emitAuditOfEnv") (ELit LUnit))) (EApp (EApp (EVar "withNoInlineFns") (EApp (EVar "noInlineFnNames") (EVar "allDecls"))) (EApp (EApp (EVar "withProgramProfile") (EVar "profile")) (EVar "base"))))) (DoLet false false (PVar "statsOn") (EApp (EVar "statsEnabled") (ELit LUnit))) (DoLet false false (PVar "cp") (EApp (EApp (EApp (EApp (EVar "lowerForEmit") (EVar "config")) (EVar "facts")) (EVar "preludeImpls")) (EVar "allDecls"))) (DoLet false false (PVar "domain") (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (DoLet false false (PVar "plan") (EIf (EBinOp "==" (EVar "half") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "LlvmBackend")) (EVar "domain")) (EVar "cp")) (EMatch (EApp (EApp (EVar "planPackageIdentity") (ELit (LString "prelude"))) (EApp (EApp (EApp (EVar "preludeProgram") (EVar "config")) (EVar "facts")) (EVar "coreD"))) (arm (PCon "Ok" (PVar "package")) () (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "LlvmBackend")) (EVar "domain")) (EVar "package")) (EVar "cp"))) (arm (PCon "Err" PWild) () (EApp (EVar "panic") (ELit (LString "invalid prelude identity"))))))) (DoExpr (EIf (EVar "statsOn") (EMatch (EApp (EApp (EApp (EVar "emitProgramWithStats") (EVar "input")) (EVar "plan")) (EVar "cp")) (arm (PCon "Ok" (PTuple (PVar "text") (PVar "stats"))) () (EBlock (DoExpr (EApp (EApp (EVar "emitStats") (EVar "statsOn")) (EVar "stats"))) (DoExpr (EApp (EVar "putStr") (EVar "text"))))) (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EVar "refuseLlvmSymbolDefects") (ELit (LString ""))) (EVar "defects")))) (EMatch (EApp (EApp (EApp (EVar "emitProgram") (EVar "input")) (EVar "plan")) (EVar "cp")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "putStr") (EVar "text"))) (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EVar "refuseLlvmSymbolDefects") (ELit (LString ""))) (EVar "defects"))))))))
 (DTypeSig false "packageMain" (TyFun (TyCon "Unit") (TyEffect ("IO" "FileRead") None (TyCon "Unit"))))
 (DFunDef false "packageMain" ((PLit LUnit)) (EMatch (EApp (EVar "args") (ELit LUnit)) (arm (PList (PVar "runtimeP") (PVar "coreP") (PVar "stdlibRoot")) () (EMatch (EApp (EApp (EApp (EVar "buildPackageAt") (EVar "runtimeP")) (EVar "coreP")) (EVar "stdlibRoot")) (arm (PCon "Ok" (PVar "artifact")) () (EApp (EVar "putStr") (EFieldAccess (EVar "artifact") "nativeText"))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "failWith") (EVar "reason"))))) (arm PWild () (EApp (EVar "failWith") (ELit (LString "usage: <runtime.mdk> <core.mdk> <stdlib-root>"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "externSourceHeadRows" false))))
@@ -443,8 +438,7 @@ packageMain () = match args ()
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "SiblingPair" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "ImplPin" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" false))))
 (DUse false (UseGroup ("ir" "instance_symbols") ((mem "ifaceImplHeadTable" false))))
 (DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false))))
@@ -457,13 +451,19 @@ packageMain () = match args ()
 (DUse false (UseGroup ("ir" "dce") ((mem "dceFilter" false) (mem "valueRoots" false))))
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "emitter_stamp") ((mem "sayEmitterStamp" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
 (DUse false (UseGroup ("entries" "entry_support") ((mem "driveEmitLocatedFirst" false) (mem "failWith" false) (mem "passConfigOfEnv" false) (mem "emitAuditOfEnv" false) (mem "lowerForEmit" false) (mem "stampSiteFiles" false) (mem "siteFilesOf" false) (mem "emitPreludeSources" false) (mem "EmitHeads" true) (mem "FirstLook" true) (mem "PartAsk" true))))
 (DUse false (UseGroup ("support" "timer") ((mem "statsEnabled" false) (mem "emitStats" false) (mem "perfEnabled" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "autoPrintPinName" false))))
 (DUse false (UseGroup ("tools" "package_build") ((mem "buildPackageAt" false))))
-(DUse false (UseGroup ("tools" "emit_units") ((mem "PartPlan" false) (mem "againUnserved" false) (mem "attemptPart" false) (mem "bodiesWanted" false) (mem "emitPart" false) (mem "emitRecorded" false) (mem "emitUnits" false) (mem "loadedDigests" false) (mem "nothingChanged" false) (mem "partEntryText" false) (mem "partUnserved" false) (mem "partWithout" false) (mem "partPlanOf" false) (mem "standsIn" false) (mem "unitStoreOfEnv" false))))
+(DUse false (UseGroup ("tools" "part_plan") ((mem "PartPlan" false) (mem "nothingChanged" false) (mem "partEntryText" false) (mem "partWithout" false) (mem "partPlanOf" false))))
+(DUse false (UseGroup ("tools" "emit_again") ((mem "againUnserved" false))))
+(DUse false (UseGroup ("tools" "part_emit") ((mem "attemptPart" false) (mem "emitPart" false) (mem "emitRecorded" false) (mem "partUnserved" false))))
+(DUse false (UseGroup ("tools" "unit_bodies") ((mem "bodiesWanted" false))))
+(DUse false (UseGroup ("tools" "emit_units") ((mem "emitUnits" false))))
+(DUse false (UseGroup ("tools" "unit_store") ((mem "loadedDigests" false) (mem "standsIn" false) (mem "unitStoreOfEnv" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageCountInit" false) (mem "stageDump" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
 (DUse false (UseGroup ("driver" "confine_profile") ((mem "confineEmitEnv" false) (mem "programProfile" false))))
@@ -471,28 +471,28 @@ packageMain () = match args ()
 (DFunDef false "runEmitter" ((PLit LUnit)) (EBlock (DoExpr (EApp (EVar "stageCountInit") (ELit LUnit))) (DoExpr (EApp (EVar "sayEmitterStamp") (ELit LUnit))) (DoExpr (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMIT_HALF"))) (arm (PCon "Some" (PLit (LString "package"))) () (EApp (EVar "packageMain") (ELit LUnit))) (arm PWild () (EApp (EVar "emitModulesProgram") (ELit LUnit))))) (DoExpr (EApp (EVar "stageDump") (ELit LUnit)))))
 (DTypeSig true "emitModulesProgram" (TyFun (TyCon "Unit") (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))
 (DFunDef false "emitModulesProgram" ((PLit LUnit)) (EApp (EApp (EVar "driveEmitLocatedFirst") (EVar "emitFirst")) (EVar "emitTail")))
-(DTypeSig false "emitFirst" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyFun (TyCon "PartAsk") (TyFun (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "FirstLook"))))))
+(DTypeSig false "emitFirst" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyFun (TyCon "PartAsk") (TyFun (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "FirstLook"))))))
 (DFunDef false "emitFirst" ((PVar "texts") (PVar "mods") (PVar "part")) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_UNIT_DIR"))))) (DoLet false false (PVar "plan") (EIf (EApp (EVar "standsIn") (ELit LUnit)) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EVar "partPlanOf") (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "Some") (EVar "texts"))) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit)))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EVar "mods")))) (DoLet false false (PVar "emitted") (EMatch (EVar "plan") (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "found")) ((GBool (EApp (EVar "nothingChanged") (EVar "found")))) (EBlock (DoExpr (EApp (EApp (EVar "emitRecorded") (EVar "dir")) (EVar "found"))) (DoExpr (EVar "True")))) (arm (PCon "Some" (PVar "found")) () (EApp (EApp (EApp (EVar "attemptPart") (EVar "dir")) (EVar "found")) (ELam ((PVar "wider")) (EApp (EApp (EVar "part") (ERecordCreate "PartAsk" ((fa "paEntry" (EApp (EVar "partEntryText") (EVar "wider"))) (fa "paHeads" (ERecordCreate "EmitHeads" ((fa "ehWithout" (EApp (EApp (EVar "partWithout") (EVar "wider")) (EVar "mods"))) (fa "ehCaptured" (EListLit)) (fa "ehAgain" (EApp (EVar "partUnserved") (EVar "dir"))))))))) (EApp (EApp (EVar "partTail") (EVar "dir")) (EVar "wider")))))))) (DoExpr (EIf (EVar "emitted") (EVar "EmittedAlready") (EApp (EVar "DriveWhole") (ERecordCreate "EmitHeads" ((fa "ehWithout" (EApp (EApp (EVar "withoutBodiesOf") (EVar "texts")) (EVar "mods"))) (fa "ehCaptured" (EListLit)) (fa "ehAgain" (EVar "againUnserved")))))))))
-(DTypeSig false "withoutBodiesOf" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
-(DFunDef false "withoutBodiesOf" ((PVar "texts") (PVar "mods")) (EBlock (DoLet false false (PVar "forecast") (EApp (EApp (EApp (EApp (EApp (EVar "bodiesWanted") (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "Some") (EVar "texts"))) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit)))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EVar "mods"))) (DoExpr (EMatch (EVar "forecast") (arm (PCon "None") () (EVar "omEmpty")) (arm (PCon "Some" (PVar "wanted")) () (EBlock (DoLet false false (PVar "without") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "mid")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "wanted"))))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild PWild)) (EVar "mid"))) (EVar "mods")))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EVar "standsIn") (ELit LUnit))) (EApp (EVar "perfEnabled") (ELit LUnit))) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "units: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EMethodRef "length") (EVar "without"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EMethodRef "length") (EVar "mods"))))) (ELit (LString " modules are handed on without their bodies: the store holds their units")))) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "omFromNames") (EVar "without")) (EVar "omEmpty")))))))))
-(DTypeSig false "partTail" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))))))
+(DTypeSig false "withoutBodiesOf" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
+(DFunDef false "withoutBodiesOf" ((PVar "texts") (PVar "mods")) (EBlock (DoLet false false (PVar "forecast") (EApp (EApp (EApp (EApp (EApp (EVar "bodiesWanted") (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "Some") (EVar "texts"))) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit)))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EVar "mods"))) (DoExpr (EMatch (EVar "forecast") (arm (PCon "None") () (EVar "omEmpty")) (arm (PCon "Some" (PVar "wanted")) () (EBlock (DoLet false false (PVar "without") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "mid")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "wanted"))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "modId"))) (EVar "mods")))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EVar "standsIn") (ELit LUnit))) (EApp (EVar "perfEnabled") (ELit LUnit))) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "units: ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EMethodRef "length") (EVar "without"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EApp (EMethodRef "length") (EVar "mods"))))) (ELit (LString " modules are handed on without their bodies: the store holds their units")))) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "omFromNames") (EVar "without")) (EVar "omEmpty")))))))))
+(DTypeSig false "partTail" (TyFun (TyCon "String") (TyFun (TyCon "PartPlan") (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))))))
 (DFunDef false "partTail" ((PVar "dir") (PVar "plan") (PVar "mods") PWild PWild (PVar "facts") (PVar "runtimeDecls") (PVar "coreD") (PVar "modules1")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitPart") (EVar "dir")) (EVar "plan")) (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EVar "facts")) (EApp (EApp (EVar "loadedDigests") (EApp (EVar "emitPreludeSources") (ELit LUnit))) (EVar "mods"))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreD")) (EApp (EApp (EVar "stampSiteFiles") (EVar "mods")) (EVar "modules1")))))
 (DTypeSig false "srcNameFromArgs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "srcNameFromArgs" ((PCons PWild (PCons PWild (PCons (PVar "entry") PWild)))) (EVar "entry"))
 (DFunDef false "srcNameFromArgs" (PWild) (ELit (LString "")))
 (DTypeSig false "emitHalfOfEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Int"))))
 (DFunDef false "emitHalfOfEnv" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMIT_HALF"))) (arm (PCon "Some" (PLit (LString "prelude"))) () (ELit (LInt 1))) (arm (PCon "Some" (PLit (LString "program"))) () (ELit (LInt 2))) (arm PWild () (ELit (LInt 0)))))
-(DTypeSig false "preludeSymsOf" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))))
+(DTypeSig false "preludeSymsOf" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ImplPin")))))))
 (DFunDef false "preludeSymsOf" ((PVar "config") (PVar "facts") (PVar "coreD")) (EMatch (EApp (EApp (EApp (EVar "preludeProgram") (EVar "config")) (EVar "facts")) (EVar "coreD")) (arm (PCon "CProgram" (PVar "groups") PWild PWild (PVar "impls") PWild PWild) () (ETuple (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EApp (EApp (EVar "encodePair") (ELit (LString "core"))) (EVar "autoPrintPinName"))))) (EApp (EApp (EMethodRef "map") (EVar "cbindNameOf")) (EVar "groups"))) (EApp (EApp (EVar "preludeImplSymbols") (EApp (EVar "ifaceImplHeadTable") (EVar "coreD"))) (EVar "impls"))))))
 (DTypeSig false "preludeProgram" (TyFun (TyCon "PassConfig") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CProgram")))))
 (DFunDef false "preludeProgram" ((PVar "config") (PVar "facts") (PVar "coreD")) (EApp (EApp (EApp (EApp (EVar "lowerProgramEmitChecked") (EVar "config")) (EVar "facts")) (EListLit)) (EVar "coreD")))
 (DTypeSig false "cbindNameOf" (TyFun (TyCon "CBind") (TyCon "String")))
 (DFunDef false "cbindNameOf" ((PCon "CBind" (PVar "n") PWild PWild PWild)) (EVar "n"))
-(DTypeSig false "emitTail" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))))
-(DFunDef false "emitTail" ((PVar "mods") (PVar "requirement") (PVar "outputs") (PVar "facts") (PVar "runtimeDecls") (PVar "coreD") (PVar "modules1")) (EBlock (DoLet false false (PVar "profile") (EApp (EApp (EVar "profileAsked") (EVar "requirement")) (EVar "outputs"))) (DoExpr (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMIT_UNITS"))) (arm (PCon "Some" (PLit (LString "1"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitUnits") (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_UNIT_DIR"))))) (EApp (EApp (EVar "unitStoreOfEnv") (EApp (EVar "emitPreludeSources") (ELit LUnit))) (EVar "mods"))) (EVar "requirement")) (EVar "profile")) (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EVar "facts")) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit)))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild (PVar "decls"))) (ETuple (EVar "mid") (EVar "decls")))) (EVar "mods"))) (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreD")) (EApp (EApp (EVar "stampSiteFiles") (EVar "mods")) (EVar "modules1"))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitWhole") (EVar "mods")) (EVar "requirement")) (EVar "profile")) (EVar "facts")) (EVar "runtimeDecls")) (EVar "coreD")) (EVar "modules1")))))))
+(DTypeSig false "emitTail" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO" (atom "FFI" "c")) None (TyCon "Unit"))))))))))
+(DFunDef false "emitTail" ((PVar "mods") (PVar "requirement") (PVar "outputs") (PVar "facts") (PVar "runtimeDecls") (PVar "coreD") (PVar "modules1")) (EBlock (DoLet false false (PVar "profile") (EApp (EApp (EVar "profileAsked") (EVar "requirement")) (EVar "outputs"))) (DoExpr (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_EMIT_UNITS"))) (arm (PCon "Some" (PLit (LString "1"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitUnits") (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EVar "getEnv") (ELit (LString "MEDAKA_UNIT_DIR"))))) (EApp (EApp (EVar "unitStoreOfEnv") (EApp (EVar "emitPreludeSources") (ELit LUnit))) (EVar "mods"))) (EVar "requirement")) (EVar "profile")) (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EVar "facts")) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit)))) (EApp (EVar "siteFilesOf") (EVar "mods"))) (EApp (EApp (EMethodRef "map") (EVar "idAndDecls")) (EVar "mods"))) (EBinOp "::" (ETuple (ELit (LString "core")) (EVar "coreD")) (EApp (EApp (EVar "stampSiteFiles") (EVar "mods")) (EVar "modules1"))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitWhole") (EVar "mods")) (EVar "requirement")) (EVar "profile")) (EVar "facts")) (EVar "runtimeDecls")) (EVar "coreD")) (EVar "modules1")))))))
 (DTypeSig false "profileAsked" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "profileAsked" ((PVar "requirement") (PVar "outputs")) (EMatch (EApp (EVar "getEnv") (EVar "confineEmitEnv")) (arm (PCon "Some" (PLit (LString "1"))) ((GBool (EBinOp "/=" (EApp (EVar "emitHalfOfEnv") (ELit LUnit)) (ELit (LInt 1))))) (EMatch (EApp (EApp (EVar "programProfile") (EVar "requirement")) (EVar "outputs")) (arm (PCon "Some" (PVar "profile")) () (EApp (EVar "Some") (EVar "profile"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EVar "failWith") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: ")) (EApp (EVar "$core.display") (EVar "confineEmitEnv"))) (ELit (LString " is set and the program has no checked manifest of `main`"))))) (DoExpr (EVar "None")))))) (arm PWild () (EVar "None"))))
-(DTypeSig false "emitWhole" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ManifestRequirement") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "Unit"))))))))))
+(DTypeSig false "emitWhole" (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyFun (TyCon "ManifestRequirement") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "Unit"))))))))))
 (DFunDef false "emitWhole" ((PVar "mods") (PVar "requirement") (PVar "profile") (PVar "facts") (PVar "runtimeDecls") (PVar "coreD") (PVar "modules1")) (EBlock (DoLet false false (PVar "half") (EApp (EVar "emitHalfOfEnv") (ELit LUnit))) (DoLet false false (PVar "modules2") (EApp (EApp (EVar "stampSiteFiles") (EVar "mods")) (EVar "modules1"))) (DoLet false false (PVar "allDecls0") (EBinOp "++" (EVar "coreD") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules2")))) (DoLet false false (PVar "allDecls") (EIf (EBinOp "==" (EVar "half") (ELit (LInt 0))) (EApp (EVar "dceFilter") (EVar "allDecls0")) (EVar "allDecls0"))) (DoLet false false (PVar "envConfig") (EApp (EVar "passConfigOfEnv") (ELit LUnit))) (DoLet false false (PVar "config") (ERecordUpdate (EVar "envConfig") ((fa "wholeProgram" (EBinOp "==" (EVar "half") (ELit (LInt 0)))) (fa "closedRoots" (EIf (EBinOp "==" (EVar "half") (ELit (LInt 0))) (EApp (EVar "Some") (EBinOp "::" (ELit (LString "main")) (EApp (EVar "valueRoots") (EVar "allDecls0")))) (EVar "None")))))) (DoLet false false (PTuple (PVar "preludeBinds") (PVar "preludeImpls")) (EIf (EBinOp "==" (EVar "half") (ELit (LInt 2))) (EApp (EApp (EApp (EVar "preludeSymsOf") (EVar "config")) (EVar "facts")) (EVar "coreD")) (ETuple (EListLit) (EListLit)))) (DoLet false false PWild (EApp (EVar "validateFfiExternTypeNames") (EApp (EVar "externSourceHeadRows") (EApp (EApp (EVar "optionOr") (EListLit)) (EFieldAccess (EVar "facts") "pfExternSources"))))) (DoLet false false (PVar "base") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EIf (EBinOp "==" (EVar "half") (ELit (LInt 1))) (EVar "RawUnchecked") (EVar "requirement"))) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EApp (EVar "ctorFieldTypeNames") (EVar "allDecls"))) (EVar "half")) (EVar "preludeBinds")) (EVar "preludeImpls")) (EApp (EVar "srcNameFromArgs") (EApp (EVar "args") (ELit LUnit))))) (DoLet false false (PVar "input") (EApp (EApp (EVar "withSelfChecks") (EApp (EVar "emitAuditOfEnv") (ELit LUnit))) (EApp (EApp (EVar "withNoInlineFns") (EApp (EVar "noInlineFnNames") (EVar "allDecls"))) (EApp (EApp (EVar "withProgramProfile") (EVar "profile")) (EVar "base"))))) (DoLet false false (PVar "statsOn") (EApp (EVar "statsEnabled") (ELit LUnit))) (DoLet false false (PVar "cp") (EApp (EApp (EApp (EApp (EVar "lowerForEmit") (EVar "config")) (EVar "facts")) (EVar "preludeImpls")) (EVar "allDecls"))) (DoLet false false (PVar "domain") (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (DoLet false false (PVar "plan") (EIf (EBinOp "==" (EVar "half") (ELit (LInt 0))) (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "LlvmBackend")) (EVar "domain")) (EVar "cp")) (EMatch (EApp (EApp (EVar "planPackageIdentity") (ELit (LString "prelude"))) (EApp (EApp (EApp (EVar "preludeProgram") (EVar "config")) (EVar "facts")) (EVar "coreD"))) (arm (PCon "Ok" (PVar "package")) () (EApp (EApp (EApp (EApp (EVar "buildEmitPlanWithIdentity") (EVar "LlvmBackend")) (EVar "domain")) (EVar "package")) (EVar "cp"))) (arm (PCon "Err" PWild) () (EApp (EVar "panic") (ELit (LString "invalid prelude identity"))))))) (DoExpr (EIf (EVar "statsOn") (EMatch (EApp (EApp (EApp (EVar "emitProgramWithStats") (EVar "input")) (EVar "plan")) (EVar "cp")) (arm (PCon "Ok" (PTuple (PVar "text") (PVar "stats"))) () (EBlock (DoExpr (EApp (EApp (EVar "emitStats") (EVar "statsOn")) (EVar "stats"))) (DoExpr (EApp (EVar "putStr") (EVar "text"))))) (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EVar "refuseLlvmSymbolDefects") (ELit (LString ""))) (EVar "defects")))) (EMatch (EApp (EApp (EApp (EVar "emitProgram") (EVar "input")) (EVar "plan")) (EVar "cp")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "putStr") (EVar "text"))) (arm (PCon "Err" (PVar "defects")) () (EApp (EApp (EVar "refuseLlvmSymbolDefects") (ELit (LString ""))) (EVar "defects"))))))))
 (DTypeSig false "packageMain" (TyFun (TyCon "Unit") (TyEffect ("IO" "FileRead") None (TyCon "Unit"))))
 (DFunDef false "packageMain" ((PLit LUnit)) (EMatch (EApp (EVar "args") (ELit LUnit)) (arm (PList (PVar "runtimeP") (PVar "coreP") (PVar "stdlibRoot")) () (EMatch (EApp (EApp (EApp (EVar "buildPackageAt") (EVar "runtimeP")) (EVar "coreP")) (EVar "stdlibRoot")) (arm (PCon "Ok" (PVar "artifact")) () (EApp (EVar "putStr") (EFieldAccess (EVar "artifact") "nativeText"))) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "failWith") (EVar "reason"))))) (arm PWild () (EApp (EVar "failWith") (ELit (LString "usage: <runtime.mdk> <core.mdk> <stdlib-root>"))))))

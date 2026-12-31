@@ -1,5 +1,5 @@
 # META
-source_lines=329
+source_lines=314
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_shadow: the standalone value a method-spelled name denotes, the declared-constraint
@@ -13,45 +13,30 @@ stages=DESUGAR,MARK
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import list.{lookup}
+import types.tc_term_env.{hasImportDefiner, lookupStandaloneValue}
 import types.tc_scheme.{
   qualConstraintDecl, clampPrefix, predicateSlotCSlots, predicateSlotArgs
 }
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  funConstraintDeclaredFor,
-  AdmittedAnswer(..),
-  CDeclared(..),
-  CDeclaredPrefix(..),
-  CSlot(..),
-  EvCell,
-  GraphCtx,
-  ImplEnv,
-  MethodTrackedInstantiation,
-  ModuleCtx,
-  TcEnv(..),
-  ValueScheme,
-  siteFor,
-  MethodEntry(..),
-}
-import types.tc_mono.{nthFunDomain, substMono}
-import types.tc_diag_text.{ambiguousShadowHelp, shadowIfaceLabel}
-import types.tc_env.{
-  hasImportDefiner,
-  lookupIdxById,
-  lookupStandaloneValue,
-  methodRowIface,
-}
-import types.publish.{Behind(..), Clash(..), TcDiag(..), frozenClash}
-import types.tc_diag.{pushTypeErrorHelpFixAt, recordOncePerBinding}
-import types.tc_scope.{
-  ifaceSortKey,
-  methodAdmittedHere,
-  methodEntryHere,
-  methodVisibleHere,
-}
-import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve.{admittedSelection}
+import types.tc_diag_text.{ambiguousShadowHelp, shadowIfaceLabel}
+import types.tc_goals.{EvCell, MethodTrackedInstantiation}
+import types.tc_types.{
+  funConstraintDeclaredFor, GraphCtx, ModuleCtx, TcEnv(..), siteFor
+}
+import types.tc_diag.{pushTypeErrorHelpFixAt, recordOncePerBinding}
+import types.tc_slots.{CDeclared(..), CDeclaredPrefix(..), CSlot(..)}
+import types.tc_decl_envs.{ImplEnv, MethodEntry(..)}
+import types.tc_method_env.{lookupIdxById, methodRowIface}
+import types.tc_mono.{nthFunDomain, substMono}
+import types.tc_scope.{
+  ifaceSortKey, methodAdmittedHere, methodEntryHere, methodVisibleHere
+}
+import types.tc_bindings.{ValueScheme}
+import types.tc_walks.{AdmittedAnswer(..)}
+import types.tc_solve_givens.{lookupPredicateSlots}
+import list.{lookup}
+import support.diag_codes.{DiagCode(..)}
+import types.publish.{Behind(..), Clash(..), TcDiag(..), frozenClash}
 import frontend.ast.{EvId(..), Loc(..), orElseLoc}
 import types.repr.{IfaceRef(..), Mono(..), ppMono}
 import support.util.{
@@ -146,9 +131,9 @@ declaredConstraintFor mctx name = match qualConstraintDecl mctx name
   -- #739: source-exact fallback.  An EXPLICITLY-imported name (present in
   -- currentImportDefinersRef) whose (import-source, name) qual entry is ABSENT is
   -- genuinely UNCONSTRAINED in its source module — every module's constrained fns ARE
-  -- attributed into crossModuleFunConstraintsQualRef when it is processed, so a MISS for a
+  -- attributed into `crossModuleFunPredicateSlotsQualRef` when it is processed, so a MISS for a
   -- known import means "no constraint", not "look elsewhere".  Do NOT fall back to the
-  -- bare-name funConstraintsRef here: on the emit path that table is JOINTLY seeded across
+  -- bare-name funPredicateSlotsRef here: on the emit path that table is JOINTLY seeded across
   -- every module (aliasConstraintEntries), so a DIFFERENT module's same-named CONSTRAINED
   -- fn (`p.f : Display a => …`) would be misattributed to this unconstrained callee
   -- (`q.f`), and per-module tyvarCounter reset makes its constraint id collide with a fresh
@@ -333,19 +318,25 @@ pushUnroutableAdmitted mctx name ifs sel loc =
     None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "hasImportDefiner" false) (mem "lookupStandaloneValue" false))))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "qualConstraintDecl" false) (mem "clampPrefix" false) (mem "predicateSlotCSlots" false) (mem "predicateSlotArgs" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousShadowHelp" false) (mem "shadowIfaceLabel" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "EvCell" false) (mem "MethodTrackedInstantiation" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "funConstraintDeclaredFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" true) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "recordOncePerBinding" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "ImplEnv" false) (mem "MethodEntry" true))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "lookupIdxById" false) (mem "methodRowIface" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "nthFunDomain" false) (mem "substMono" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "ifaceSortKey" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodVisibleHere" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ValueScheme" false))))
+(DUse false (UseGroup ("types" "tc_walks") ((mem "AdmittedAnswer" true))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false))))
 (DUse false (UseAlias ("list") "List"))
-(DUse false (UseGroup ("types" "tc_scheme") ((mem "qualConstraintDecl" false) (mem "clampPrefix" false) (mem "predicateSlotCSlots" false) (mem "predicateSlotArgs" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "funConstraintDeclaredFor" false) (mem "AdmittedAnswer" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "EvCell" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "TcEnv" true) (mem "ValueScheme" false) (mem "siteFor" false) (mem "MethodEntry" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "nthFunDomain" false) (mem "substMono" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousShadowHelp" false) (mem "shadowIfaceLabel" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "hasImportDefiner" false) (mem "lookupIdxById" false) (mem "lookupStandaloneValue" false) (mem "methodRowIface" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "frozenClash" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "recordOncePerBinding" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "ifaceSortKey" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodVisibleHere" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" true) (mem "Loc" true) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "ppMono" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false))))
@@ -389,19 +380,25 @@ pushUnroutableAdmitted mctx name ifs sel loc =
 (DFunDef false "pushUnroutableAdmitted" ((PVar "mctx") (PVar "name") (PVar "ifs") (PVar "sel") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushTypeErrorHelpFixAt") (EVar "mctx")) (EVar "TAmbiguousMethod")) (EVar "loc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` names a method of more than one interface here ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " and "))) (EApp (EApp (EVar "map") (EVar "shadowIfaceLabel")) (EVar "ifs"))))) (ELit (LString "); the one this use selects, `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "sel") "irName"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`, has method-level constraints, and a use of a name that more than one interface declares cannot supply their dictionaries; bring only one of those interfaces into scope")))) (EVar "ambiguousShadowHelp")) (EVar "None")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "hasImportDefiner" false) (mem "lookupStandaloneValue" false))))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "qualConstraintDecl" false) (mem "clampPrefix" false) (mem "predicateSlotCSlots" false) (mem "predicateSlotArgs" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousShadowHelp" false) (mem "shadowIfaceLabel" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "EvCell" false) (mem "MethodTrackedInstantiation" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "funConstraintDeclaredFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" true) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "recordOncePerBinding" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "ImplEnv" false) (mem "MethodEntry" true))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "lookupIdxById" false) (mem "methodRowIface" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "nthFunDomain" false) (mem "substMono" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "ifaceSortKey" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodVisibleHere" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ValueScheme" false))))
+(DUse false (UseGroup ("types" "tc_walks") ((mem "AdmittedAnswer" true))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
 (DUse false (UseGroup ("list") ((mem "lookup" false))))
 (DUse false (UseAlias ("list") "List"))
-(DUse false (UseGroup ("types" "tc_scheme") ((mem "qualConstraintDecl" false) (mem "clampPrefix" false) (mem "predicateSlotCSlots" false) (mem "predicateSlotArgs" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "funConstraintDeclaredFor" false) (mem "AdmittedAnswer" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "CSlot" true) (mem "EvCell" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "TcEnv" true) (mem "ValueScheme" false) (mem "siteFor" false) (mem "MethodEntry" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "nthFunDomain" false) (mem "substMono" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousShadowHelp" false) (mem "shadowIfaceLabel" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "hasImportDefiner" false) (mem "lookupIdxById" false) (mem "lookupStandaloneValue" false) (mem "methodRowIface" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "Behind" true) (mem "Clash" true) (mem "TcDiag" true) (mem "frozenClash" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorHelpFixAt" false) (mem "recordOncePerBinding" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "ifaceSortKey" false) (mem "methodAdmittedHere" false) (mem "methodEntryHere" false) (mem "methodVisibleHere" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "admittedSelection" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvId" true) (mem "Loc" true) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "ppMono" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false))))

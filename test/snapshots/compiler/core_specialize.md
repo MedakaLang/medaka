@@ -1,5 +1,5 @@
 # META
-source_lines=543
+source_lines=542
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..), Route(..)}
@@ -94,7 +94,6 @@ specializeDictionaries = specializeWith defaultSpecializeBudget
 
 -- Selection is bounded and sees only original calls, never newly made workers.
 -- The prelude's original bodies and impl bodies remain program-independent.
-export
 specializeWith : SpecializeBudget -> List String -> CProgram -> CProgram
 specializeWith budget excluded prog =
   fst (specializeRun False budget excluded prog)
@@ -564,7 +563,7 @@ workerSite _ _ _ _ e = e
 (DData Private "Selection" () ((variant "Selection" (ConNamed (field "workers" (TyApp (TyCon "List") (TyCon "CBind"))) (field "names" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "sources" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "counts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "usedWorkers" (TyCon "Int")) (field "usedExpressions" (TyCon "Int")) (field "reporting" (TyCon "Bool")) (field "decisions" (TyApp (TyCon "List") (TyCon "SpecializeDecision"))) (field "tag" (TyCon "String"))))) ())
 (DTypeSig true "specializeDictionaries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "specializeDictionaries" () (EApp (EVar "specializeWith") (EVar "defaultSpecializeBudget")))
-(DTypeSig true "specializeWith" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
+(DTypeSig false "specializeWith" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "specializeWith" ((PVar "budget") (PVar "excluded") (PVar "prog")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "specializeRun") (EVar "False")) (EVar "budget")) (EVar "excluded")) (EVar "prog"))))
 (DTypeSig true "specializeWithReport" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyTuple (TyCon "CProgram") (TyCon "String"))))))
 (DFunDef false "specializeWithReport" ((PVar "budget") (PVar "excluded") (PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "state")) (EApp (EApp (EApp (EApp (EVar "specializeRun") (EVar "True")) (EVar "budget")) (EVar "excluded")) (EVar "prog"))) (DoExpr (ETuple (EVar "out") (EApp (EApp (EApp (EApp (EVar "renderSpecializeReport") (EListLit (EFieldAccess (EVar "budget") "maxBodyExpressions") (EFieldAccess (EVar "budget") "maxWorkersPerFunction") (EFieldAccess (EVar "budget") "maxWorkers") (EFieldAccess (EVar "budget") "maxAddedExpressions"))) (EFieldAccess (EVar "state") "usedWorkers")) (EFieldAccess (EVar "state") "usedExpressions")) (EApp (EVar "reverse") (EFieldAccess (EVar "state") "decisions")))))))
@@ -652,7 +651,7 @@ workerSite _ _ _ _ e = e
 (DData Private "Selection" () ((variant "Selection" (ConNamed (field "workers" (TyApp (TyCon "List") (TyCon "CBind"))) (field "names" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "sources" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "counts" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "usedWorkers" (TyCon "Int")) (field "usedExpressions" (TyCon "Int")) (field "reporting" (TyCon "Bool")) (field "decisions" (TyApp (TyCon "List") (TyCon "SpecializeDecision"))) (field "tag" (TyCon "String"))))) ())
 (DTypeSig true "specializeDictionaries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
 (DFunDef false "specializeDictionaries" () (EApp (EVar "specializeWith") (EVar "defaultSpecializeBudget")))
-(DTypeSig true "specializeWith" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
+(DTypeSig false "specializeWith" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
 (DFunDef false "specializeWith" ((PVar "budget") (PVar "excluded") (PVar "prog")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "specializeRun") (EVar "False")) (EVar "budget")) (EVar "excluded")) (EVar "prog"))))
 (DTypeSig true "specializeWithReport" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyTuple (TyCon "CProgram") (TyCon "String"))))))
 (DFunDef false "specializeWithReport" ((PVar "budget") (PVar "excluded") (PVar "prog")) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "state")) (EApp (EApp (EApp (EApp (EVar "specializeRun") (EVar "True")) (EVar "budget")) (EVar "excluded")) (EVar "prog"))) (DoExpr (ETuple (EVar "out") (EApp (EApp (EApp (EApp (EVar "renderSpecializeReport") (EListLit (EFieldAccess (EVar "budget") "maxBodyExpressions") (EFieldAccess (EVar "budget") "maxWorkersPerFunction") (EFieldAccess (EVar "budget") "maxWorkers") (EFieldAccess (EVar "budget") "maxAddedExpressions"))) (EFieldAccess (EVar "state") "usedWorkers")) (EFieldAccess (EVar "state") "usedExpressions")) (EApp (EVar "reverse") (EFieldAccess (EVar "state") "decisions")))))))

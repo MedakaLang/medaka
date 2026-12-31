@@ -19,7 +19,7 @@ import compiler_cli_test_support.{
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
   expectEqualText, expectFalse, expectSatisfies, expectTextContainsAll, fail,
-  labelFail, pass
+  labelFail, pass, expectTrue
 }
 import fs.{makeDirAll}
 import env
@@ -176,9 +176,9 @@ silentLink : String ->
 silentLink work mode =
   let cc = "\{work}/silentcc"
   let out = "\{work}/out.\{mode}"
-  match silentSetup work cc
-    Err e => Err e
-    Ok _ => match boundedInTree 600 "env" [
+  do
+    _ <- silentSetup work cc
+    match boundedInTree 600 "env" [
       "CC=\{cc}",
       "FAKECC_LINK=\{mode}",
       "MEDAKA_NO_OBJ_CACHE=1",
@@ -197,11 +197,11 @@ test "build_cmd: a link that reports success and leaves no program fails the bui
     Err e => fail e
     Ok (code, text, present) => expectAll [
       expectEqual 1 code,
-      expectEqual False present,
+      expectFalse present,
       expectTextContainsAll
         ["error: linking", "exited 0 and left no program at", "out.missing"]
         text,
-      expectEqual False (contains "built " text),
+      expectFalse (contains "built " text),
     ])
 
 test "build_cmd: a link that reports success and leaves an empty file fails the build" = withScratchDir
@@ -212,7 +212,7 @@ test "build_cmd: a link that reports success and leaves an empty file fails the 
       expectTextContainsAll
         ["error: linking", "exited 0 and left", "out.empty empty (0 bytes)"]
         text,
-      expectEqual False (contains "built " text),
+      expectFalse (contains "built " text),
     ])
 
 test "build_cmd: each top-level fixture builds natively and matches its golden" = withScratchDir
@@ -580,7 +580,11 @@ unreadLib last =
   "export\nf : Int -> Int\nf x = x + 1\n\ntable : Array Char\ntable = stringToChars \"unreadtable\"\n\nzero : Int\nzero = 0\n\n\{last}\n"
 
 unreadMain : String
-unreadMain = "import lib.{f}\n\nmain = println (f 41)\n"
+unreadMain = """
+  import lib.{f}
+
+  main = println (f 41)
+  """
 
 unreadBuilds : String ->
   String ->
@@ -1154,8 +1158,19 @@ edits = [
     (Some 1),
   Edit
     "a new private function that a small body the importer calls calls"
-    "export\nplain : Int -> Int\nplain n = if n > 9 then n - 9 else n\n"
-    "spare : Int -> Int\nspare n = n + 2\n\nexport\nplain : Int -> Int\nplain n = if n > 9 then n - 9 else spare n - 2\n"
+    """
+    export
+    plain : Int -> Int
+    plain n = if n > 9 then n - 9 else n
+    """
+    """
+    spare : Int -> Int
+    spare n = n + 2
+
+    export
+    plain : Int -> Int
+    plain n = if n > 9 then n - 9 else spare n - 2
+    """
     baseOutput
     (Some 2),
   -- `later` is small, so `shapes` hands on its body, which names its local
@@ -1815,7 +1830,7 @@ test "a probe the builder emits is forecast from the record its tree was handed"
           "with every body held"
           (expectAll [
             expectTextContainsAll ["2 passed"] whole,
-            expectEqual False (contains "without their bodies" whole),
+            expectFalse (contains "without their bodies" whole),
           ]),
         labelFail
           "a body the subject keeps is read as it now stands"
@@ -2223,10 +2238,12 @@ recordRows : String ->
   Int ->
   List RecordEdit ->
   <Exec, IO, FileRead, FileWrite> List (String, Expectation)
-recordRows _ _ _ [] = []
-recordRows work subject n ((edit@(RecordEdit label _ _ _)) :: rest) =
-  let row = recordRow work subject n edit
-  (label, row) :: recordRows work subject (n + 1) rest
+recordRows work subject first edits = go first edits
+  where
+    go _ [] = []
+    go n ((edit@(RecordEdit label _ _ _)) :: rest) =
+      let row = recordRow work subject n edit
+      (label, row) :: go (n + 1) rest
 
 test "unit emit: an emission from the record leaves what an emission of the whole leaves" = withScratchDir
   (work => match writeTree work [
@@ -2365,7 +2382,11 @@ test "unit emit: a unit is lowered again when an extern it calls is declared oth
       ("roots.mdk", rootSrc),
       (
         "main.mdk",
-        "import roots.{rootText}\n\nmain = println (rootText 2.0)\n",
+        """
+        import roots.{rootText}
+
+        main = println (rootText 2.0)
+        """,
       ),
       ("runtime.mdk", catalog),
     ]
@@ -2943,12 +2964,13 @@ afterEdit work tree edited = do
 afterImport : String ->
   List (String, String) ->
   <Exec, IO, FileRead, FileWrite> Result String (Emitted, Emitted)
-afterImport work tree = afterEdit work (("leaf.mdk", leafSrc)
-  :: ("spare.mdk", spareSrc)
-  :: tree) (
-  "leaf.mdk",
-  leafImporting,
-)
+afterImport work tree = afterEdit
+  work
+  (("leaf.mdk", leafSrc) :: ("spare.mdk", spareSrc) :: tree)
+  (
+    "leaf.mdk",
+    leafImporting,
+  )
 
 sawSpare : List (String, String)
 sawSpare = [
@@ -3571,8 +3593,7 @@ lostRow work jobs =
         labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
         labelFail
           "emitted again"
-          (expectEqual
-            True
+          (expectTrue
             (contains "the program is emitted again with every body" err)),
         labelFail "the entry's IR" (expectEqual allOut out),
         labelFail "the manifest" (expectEqual allListed listed),
@@ -3669,10 +3690,7 @@ test "unit emit: an emission that reads the heads of the modules the store holds
             "neither is emitted again"
             (expectEqual
               (False, False)
-              (
-                contains "emitted again" err,
-                contains "emitted again" allErr,
-              )),
+              (contains "emitted again" err, contains "emitted again" allErr)),
           labelFail "the entry's IR" (expectEqual allOut out),
           labelFail "the manifest" (expectEqual allListed listed),
           labelFail
@@ -3680,8 +3698,7 @@ test "unit emit: an emission that reads the heads of the modules the store holds
             (expectEqual (saidOf allErr) (saidOf err)),
           labelFail
             "the warning of a module read as its heads"
-            (expectEqual
-              True
+            (expectTrue
               (contains "nums.mdk:12:12: guards may not be exhaustive" err)),
           labelFail "the units" (sameUnits heads whole listed),
         ])
@@ -3709,8 +3726,7 @@ test "unit emit: a module read as its heads that the module store does not serve
           labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
           labelFail
             "emitted again"
-            (expectEqual
-              True
+            (expectTrue
               (contains
                 "units: the module store does not serve boxes, which was handed on as its heads; the program is emitted again with every body"
                 err)),
@@ -3811,8 +3827,7 @@ test "unit emit: a part that reads a module as its heads which the module store 
           labelFail "the exit statuses" (expectEqual (0, 0) (code, allCode)),
           labelFail
             "emitted again"
-            (expectEqual
-              True
+            (expectTrue
               (contains
                 "units: the module store does not serve boxes, which was handed on as its heads; the program is emitted again with every body"
                 err)),
@@ -3897,12 +3912,10 @@ test "unit emit: a stored module that comes to share a C symbol is read whole, a
         (expectEqual (allCode, True) (code, code /= 0)),
       labelFail
         "the refusal"
-        (expectEqual
-          True
-          (contains "binds the C symbol `abs` as `Int -> Int`" err)),
+        (expectTrue (contains "binds the C symbol `abs` as `Int -> Int`" err)),
       labelFail
         "no module is read as its heads"
-        (expectEqual False (contains "emit.heads" err)),
+        (expectFalse (contains "emit.heads" err)),
       labelFail "the entry's IR" (expectEqual allOut out),
       labelFail "the diagnostics" (expectEqual (saidOf allErr) (saidOf err)),
     ])
@@ -4207,7 +4220,11 @@ test "regions writes a placement beside the entry or where -o says, and none whe
     let fileText path = resultOr "(no file)" (readFile path)
     let files = [
       ("prog.mdk", sitedProgramSrc),
-      ("fails.mdk", "main =\n  println \"before\"\n  exit 3\n"),
+      ("fails.mdk", """
+        main =
+          println "before"
+          exit 3
+        """),
     ]
     match writeTree w files
       Err e => fail e

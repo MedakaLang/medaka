@@ -1,0 +1,12 @@
+entryDirectory : String -> Option String
+entryFileFrom : String -> List String -> String -> <IO> String
+entryFileOf : List String -> String -> <IO> String
+entryUnder : String -> String -> Bool
+entryUnderRoots : List String -> String -> <IO> Option (String, String)
+fileUnderRoots : List String -> String -> <IO> Option (String, String)
+heldSourceOverride : String -> String -> String -> Option String
+readStdinProgram : Unit -> <Stdin> Result String String
+stdinEntry : String
+stdinReadOverride : String -> String -> Option String
+textEntry : String
+typedFile : String -> String

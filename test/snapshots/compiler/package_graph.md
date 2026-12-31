@@ -1,5 +1,5 @@
 # META
-source_lines=2142
+source_lines=2141
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -1493,7 +1493,6 @@ packageGraphOf : String ->
 packageGraphOf entry roots = snd (judgePackageGraph entry roots)
 
 -- `packageGraphOf` beside what the judgement read, on either outcome.
-export
 judgePackageGraph : String ->
   List String ->
   <IO> (GraphReading, Result (List PackageError) PackageGraph)
@@ -2441,7 +2440,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DImpl true "Debug" ((TyCon "GraphReading")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "GraphReading" ((rf "grManifests" (PVar "$der$a0")) (rf "grRootFaults" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "GraphReading {")) (ELit (LString " grManifests = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", grRootFaults = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
 (DTypeSig true "packageGraphOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))))
 (DFunDef false "packageGraphOf" ((PVar "entry") (PVar "roots")) (EApp (EVar "snd") (EApp (EApp (EVar "judgePackageGraph") (EVar "entry")) (EVar "roots"))))
-(DTypeSig true "judgePackageGraph" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph")))))))
+(DTypeSig false "judgePackageGraph" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph")))))))
 (DFunDef false "judgePackageGraph" ((PVar "entry") (PVar "roots")) (EApp (EApp (EApp (EVar "judgePackageGraphBy") (EVar "findManifestDir")) (EVar "entry")) (EVar "roots")))
 (DTypeSig true "judgePackageGraphBy" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))))))
 (DFunDef false "judgePackageGraphBy" ((PVar "findRoot") (PVar "entry") (PVar "roots")) (EApp (EVar "decide") (EApp (EApp (EApp (EVar "readFacts") (EVar "findRoot")) (EVar "entry")) (EVar "roots"))))
@@ -2866,7 +2865,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DImpl true "Debug" ((TyCon "GraphReading")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "GraphReading" ((rf "grManifests" (PVar "$der$a0")) (rf "grRootFaults" (PVar "$der$a1"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "GraphReading {")) (ELit (LString " grManifests = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", grRootFaults = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString " }"))))))))
 (DTypeSig true "packageGraphOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))))
 (DFunDef false "packageGraphOf" ((PVar "entry") (PVar "roots")) (EApp (EVar "snd") (EApp (EApp (EVar "judgePackageGraph") (EVar "entry")) (EVar "roots"))))
-(DTypeSig true "judgePackageGraph" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph")))))))
+(DTypeSig false "judgePackageGraph" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph")))))))
 (DFunDef false "judgePackageGraph" ((PVar "entry") (PVar "roots")) (EApp (EApp (EApp (EVar "judgePackageGraphBy") (EVar "findManifestDir")) (EVar "entry")) (EVar "roots")))
 (DTypeSig true "judgePackageGraphBy" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyTuple (TyCon "GraphReading") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "PackageError"))) (TyCon "PackageGraph"))))))))
 (DFunDef false "judgePackageGraphBy" ((PVar "findRoot") (PVar "entry") (PVar "roots")) (EApp (EVar "decide") (EApp (EApp (EApp (EVar "readFacts") (EVar "findRoot")) (EVar "entry")) (EVar "roots"))))

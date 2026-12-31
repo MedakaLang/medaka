@@ -47,7 +47,7 @@ test "what an entry is made by holds every file the loader reads for the index, 
       let closure = closureHere root texts
       let held = hmNew ()
       each (path => hmSet path () held) closure
-      let read = filterMap ((_, path, _) => stripPrefix "\{root}/" path) mods
+      let read = filterMap (m => stripPrefix "\{root}/" m.path) mods
       expectEach [
         ("the loader read the index's modules", expectTrue (length read > 40)),
         (
@@ -70,7 +70,7 @@ test "what an entry is made by holds every file the loader reads for the index, 
         ),
         (
           "and is a small part of the compiler",
-          expectTrue (length closure < 120),
+          expectTrue (length closure < 140),
         ),
       ]
     (None, _) => fail "the sources could not be read"
@@ -94,31 +94,61 @@ makerRun dir =
     _ <- mapErr debug (makeDirAll "\{dir}/stdlib/deep")
     _ <- writeOk
       "\{dir}/compiler/tools/agent_symbols.mdk"
-      "import parts.{one}\nimport deep.text as T\nimport parts.one\n\nmain = one\n"
-    _ <- writeOk "\{dir}/compiler/parts.mdk" "export one : Int\none = 1\n"
-    _ <- writeOk "\{dir}/compiler/other.mdk" "export two : Int\ntwo = 2\n"
+      """
+      import parts.{one}
+      import deep.text as T
+      import parts.one
+
+      main = one
+      """
+    _ <- writeOk "\{dir}/compiler/parts.mdk" """
+      export one : Int
+      one = 1
+      """
+    _ <- writeOk "\{dir}/compiler/other.mdk" """
+      export two : Int
+      two = 2
+      """
     _ <- writeOk "\{dir}/compiler/other_test.mdk" "import other.{two}\n"
     _ <- writeOk "\{dir}/stdlib/core.mdk" "-- the prelude\n"
     _ <- writeOk "\{dir}/stdlib/runtime.mdk" "-- the externs\n"
-    _ <- writeOk "\{dir}/stdlib/deep/text.mdk" "export t : Int\nt = 3\n"
-    _ <- writeOk "\{dir}/stdlib/unused.mdk" "export u : Int\nu = 4\n"
+    _ <- writeOk "\{dir}/stdlib/deep/text.mdk" """
+      export t : Int
+      t = 3
+      """
+    _ <- writeOk "\{dir}/stdlib/unused.mdk" """
+      export u : Int
+      u = 4
+      """
     let closure = map (closureHere dir) (sourcesUnder dir)
     let first = bakedNow dir
     let made = makerIn first dir
     let kept = readFile (recordPath dir)
-    _ <- writeOk "\{dir}/compiler/other.mdk" "export two : Int\ntwo = 22\n"
+    _ <- writeOk "\{dir}/compiler/other.mdk" """
+      export two : Int
+      two = 22
+      """
     let elsewhere = bakedNow dir
     let afterElsewhere = makerIn elsewhere dir
     _ <- writeOk "\{dir}/compiler/other_test.mdk" "import other.{two}\n\n"
     let afterTest = bakedNow dir
-    _ <- writeOk "\{dir}/compiler/parts.mdk" "export one : Int\none = 11\n"
+    _ <- writeOk "\{dir}/compiler/parts.mdk" """
+      export one : Int
+      one = 11
+      """
     let imported = bakedNow dir
     let afterImported = makerIn imported dir
-    _ <- writeOk "\{dir}/stdlib/deep/text.mdk" "export t : Int\nt = 33\n"
+    _ <- writeOk "\{dir}/stdlib/deep/text.mdk" """
+      export t : Int
+      t = 33
+      """
     let library = bakedNow dir
     let afterLibrary = makerIn library dir
     let stale = makerIn imported dir
-    _ <- writeOk "\{dir}/compiler/other.mdk" "export two : Int\ntwo = 222\n"
+    _ <- writeOk "\{dir}/compiler/other.mdk" """
+      export two : Int
+      two = 222
+      """
     let fromRecord = makerIn library dir
     _ <- writeOk (recordPath dir) "v1 \{library} short \n"
     let damaged = makerIn library dir

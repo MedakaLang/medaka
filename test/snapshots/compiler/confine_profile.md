@@ -1,5 +1,5 @@
 # META
-source_lines=97
+source_lines=96
 stages=DESUGAR,MARK
 # SOURCE
 -- The profile a built program hands to the kernel before its `main` runs
@@ -10,6 +10,7 @@ stages=DESUGAR,MARK
 -- (docs/design/HOST-AUTHORITY-DESIGN.md, rule 2).  `medaka manifest` prints
 -- that row for a policy to grant, and prints a path that climbs (`../x/*`) as
 -- the whole label; the profile keeps the element.
+import types.tc_drive.{DriveOutputs}
 import frontend.ast.{TyConOrigin(..)}
 import types.capability_manifest.{
   CapabilityManifest(..),
@@ -22,7 +23,6 @@ import types.capability_manifest.{
   lookupManifest,
 }
 import types.effect_domain.{Param(..), canonParam}
-import types.tc_types.{DriveOutputs}
 import string.{byteLength, contains, join}
 
 -- The variable `medaka build` sets for its emitter child when the binary is
@@ -53,7 +53,6 @@ programProfile (CheckedEntry entry protocol) outputs =
 -- element the runtime would not read back as one line: the profile may be
 -- wider than the checked row and never narrower.  A label of the program's
 -- own is no host label, whatever it is called.
-export
 manifestProfile : CapabilityManifest -> String
 manifestProfile manifest =
   let host = filter (atom => isBuiltin atom.origin) manifest.atoms
@@ -100,17 +99,17 @@ authorityElements (FrozenJoin parts) =
 authorityElements (FrozenVar _) = None
 authorityElements (FrozenProduct _) = None
 # DESUGAR
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "InvocationProtocol" true) (mem "ManifestLookup" true) (mem "ManifestRequest" true) (mem "ManifestRequirement" true) (mem "lookupManifest" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("string") ((mem "byteLength" false) (mem "contains" false) (mem "join" false))))
 (DTypeSig true "confineEmitEnv" (TyCon "String"))
 (DFunDef false "confineEmitEnv" () (ELit (LString "MEDAKA_EMIT_CONFINE")))
 (DTypeSig true "programProfile" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "programProfile" ((PCon "RawUnchecked") PWild) (EVar "None"))
 (DFunDef false "programProfile" ((PCon "CheckedEntry" (PVar "entry") (PVar "protocol")) (PVar "outputs")) (EBlock (DoLet false false (PVar "request") (ERecordCreate "ManifestRequest" ((fa "entry" (EVar "entry")) (fa "protocol" (EVar "protocol"))))) (DoExpr (EMatch (ETuple (EVar "protocol") (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests"))) (arm (PTuple (PCon "ExecutedMain") (PCon "Published" (PVar "manifest"))) () (EApp (EVar "Some") (EApp (EVar "manifestProfile") (EVar "manifest")))) (arm PWild () (EVar "None"))))))
-(DTypeSig true "manifestProfile" (TyFun (TyCon "CapabilityManifest") (TyCon "String")))
+(DTypeSig false "manifestProfile" (TyFun (TyCon "CapabilityManifest") (TyCon "String")))
 (DFunDef false "manifestProfile" ((PVar "manifest")) (EBlock (DoLet false false (PVar "host") (EApp (EApp (EVar "filter") (ELam ((PVar "atom")) (EApp (EVar "isBuiltin") (EFieldAccess (EVar "atom") "origin")))) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false true (PVar "performs") (ELam ((PVar "label")) (EApp (EApp (EVar "any") (ELam ((PVar "atom")) (EBinOp "==" (EFieldAccess (EVar "atom") "label") (EVar "label")))) (EVar "host")))) (DoLet false true (PVar "fileLines") (ELam ((PVar "whole")) (ELam ((PVar "one")) (ELam ((PVar "label")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "labelLines") (EVar "whole")) (EVar "one"))) (EApp (EApp (EVar "filter") (ELam ((PVar "atom")) (EBinOp "==" (EFieldAccess (EVar "atom") "label") (EVar "label")))) (EVar "host"))))))) (DoLet false true (PVar "flag") (ELam ((PVar "line")) (ELam ((PVar "label")) (EIf (EApp (EVar "performs") (EVar "label")) (EListLit (EVar "line")) (EListLit))))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "R"))) (ELit (LString "r"))) (ELit (LString "FileRead"))) (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "W"))) (ELit (LString "w"))) (ELit (LString "FileWrite")))) (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "X"))) (ELit (LString "x"))) (ELit (LString "Exec")))) (EApp (EApp (EVar "flag") (ELit (LString "N"))) (ELit (LString "Net")))) (EApp (EApp (EVar "flag") (ELit (LString "L"))) (ELit (LString "FileLink")))) (EApp (EApp (EVar "flag") (ELit (LString "F"))) (ELit (LString "FFI"))))))))
 (DTypeSig false "isBuiltin" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isBuiltin" ((PCon "OriginBuiltin")) (EVar "True"))
@@ -125,17 +124,17 @@ authorityElements (FrozenProduct _) = None
 (DFunDef false "authorityElements" ((PCon "FrozenVar" PWild)) (EVar "None"))
 (DFunDef false "authorityElements" ((PCon "FrozenProduct" PWild)) (EVar "None"))
 # MARK
+(DUse false (UseGroup ("types" "tc_drive") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "CapabilityManifest" true) (mem "FrozenAtom" true) (mem "FrozenAuthority" true) (mem "InvocationProtocol" true) (mem "ManifestLookup" true) (mem "ManifestRequest" true) (mem "ManifestRequirement" true) (mem "lookupManifest" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" false))))
 (DUse false (UseGroup ("string") ((mem "byteLength" false) (mem "contains" false) (mem "join" false))))
 (DTypeSig true "confineEmitEnv" (TyCon "String"))
 (DFunDef false "confineEmitEnv" () (ELit (LString "MEDAKA_EMIT_CONFINE")))
 (DTypeSig true "programProfile" (TyFun (TyCon "ManifestRequirement") (TyFun (TyCon "DriveOutputs") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "programProfile" ((PCon "RawUnchecked") PWild) (EVar "None"))
 (DFunDef false "programProfile" ((PCon "CheckedEntry" (PVar "entry") (PVar "protocol")) (PVar "outputs")) (EBlock (DoLet false false (PVar "request") (ERecordCreate "ManifestRequest" ((fa "entry" (EVar "entry")) (fa "protocol" (EVar "protocol"))))) (DoExpr (EMatch (ETuple (EVar "protocol") (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EVar "outputs") "doManifestRequests")) (EFieldAccess (EVar "outputs") "doManifests"))) (arm (PTuple (PCon "ExecutedMain") (PCon "Published" (PVar "manifest"))) () (EApp (EVar "Some") (EApp (EVar "manifestProfile") (EVar "manifest")))) (arm PWild () (EVar "None"))))))
-(DTypeSig true "manifestProfile" (TyFun (TyCon "CapabilityManifest") (TyCon "String")))
+(DTypeSig false "manifestProfile" (TyFun (TyCon "CapabilityManifest") (TyCon "String")))
 (DFunDef false "manifestProfile" ((PVar "manifest")) (EBlock (DoLet false false (PVar "host") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "atom")) (EApp (EVar "isBuiltin") (EFieldAccess (EVar "atom") "origin")))) (EFieldAccess (EVar "manifest") "atoms"))) (DoLet false true (PVar "performs") (ELam ((PVar "label")) (EApp (EApp (EDictApp "any") (ELam ((PVar "atom")) (EBinOp "==" (EFieldAccess (EVar "atom") "label") (EVar "label")))) (EVar "host")))) (DoLet false true (PVar "fileLines") (ELam ((PVar "whole")) (ELam ((PVar "one")) (ELam ((PVar "label")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "labelLines") (EVar "whole")) (EVar "one"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "atom")) (EBinOp "==" (EFieldAccess (EVar "atom") "label") (EVar "label")))) (EVar "host"))))))) (DoLet false true (PVar "flag") (ELam ((PVar "line")) (ELam ((PVar "label")) (EIf (EApp (EVar "performs") (EVar "label")) (EListLit (EVar "line")) (EListLit))))) (DoExpr (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "R"))) (ELit (LString "r"))) (ELit (LString "FileRead"))) (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "W"))) (ELit (LString "w"))) (ELit (LString "FileWrite")))) (EApp (EApp (EApp (EVar "fileLines") (ELit (LString "X"))) (ELit (LString "x"))) (ELit (LString "Exec")))) (EApp (EApp (EVar "flag") (ELit (LString "N"))) (ELit (LString "Net")))) (EApp (EApp (EVar "flag") (ELit (LString "L"))) (ELit (LString "FileLink")))) (EApp (EApp (EVar "flag") (ELit (LString "F"))) (ELit (LString "FFI"))))))))
 (DTypeSig false "isBuiltin" (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))
 (DFunDef false "isBuiltin" ((PCon "OriginBuiltin")) (EVar "True"))

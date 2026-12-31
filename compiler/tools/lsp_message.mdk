@@ -1,0 +1,179 @@
+-- compiler/tools/lsp_message.mdk — the JSON-RPC messages of `medaka lsp`: their framing on
+-- stdin and stdout, the envelopes of an answer, the fields a request is read by, which
+-- waiting messages take another back, and the session log.
+
+import array.{get as arrayAt}
+import int as Int
+import json.{Json(..), jObject, render, parse, get, asString}
+import regex.{Regex, compileOrPanic, find}
+import string.{stripCR}
+import support.util.{utf8Len}
+
+-- params.textDocument.uri for a request.
+export
+requestUri : Json -> Option String
+requestUri params = fieldStr "uri" (fieldOr "textDocument" params)
+
+-- The session log is append-only.  A message is logged as received before it is handled
+-- and `handled` is logged after, each line durable before the next step, so a `recv` with
+-- no `handled` below it is the message a panic was in.
+logFilePath : Unit -> <IO> String
+logFilePath _ = match getEnv "MEDAKA_LSP_LOG"
+  Some v => if v == "" then "/tmp/medaka-lsp.log" else v
+  None => "/tmp/medaka-lsp.log"
+
+export
+logLine : String -> <IO> Unit
+logLine s =
+  let ts = wallTimeSec ()
+  bestEffort
+    "the log is diagnostic only; a failed append must not take the language server down"
+    (appendFile
+      (logFilePath ())
+      (stringConcat [floatToString ts, " ", s, "\n"]))
+
+-- Write a JSON value as a JSON-RPC packet to stdout, and flush it: buffered stdout would
+-- strand the answer.  `Content-Length` counts the bytes of the body, not its characters.
+export
+writeMessage : Json -> <IO> Unit
+writeMessage j =
+  let body = render j
+  let n = utf8Len body
+  let header = stringConcat ["Content-Length: ", intToString n, "\r\n\r\n"]
+  putStr header
+  putStr body
+  flushStdout ()
+
+-- A JSON-RPC response envelope: { jsonrpc, id, result }.
+export
+responseMsg : Json -> Json -> Json
+responseMsg idJson result =
+  jObject [("jsonrpc", JString "2.0"), ("id", idJson), ("result", result)]
+
+-- A JSON-RPC error response: { jsonrpc, id, error: { code, message } }.
+export
+errorMsg : Json -> Int -> String -> Json
+errorMsg idJson code message = jObject [
+  ("jsonrpc", JString "2.0"),
+  ("id", idJson),
+  ("error", jObject [("code", JInt code), ("message", JString message)]),
+]
+
+-- A JSON-RPC notification envelope: { jsonrpc, method, params }.
+export
+notificationMsg : String -> Json -> Json
+notificationMsg meth params = jObject [
+  ("jsonrpc", JString "2.0"),
+  ("method", JString meth),
+  ("params", params),
+]
+
+-- The byte length of the next message, from its header lines up to the blank line that
+-- ends them; None at the end of the input.
+readHeaders : Int -> <IO> Option Int
+readHeaders lenAcc = match readLineOpt ()
+  None => None
+  Some raw =>
+    let line = stripCR raw
+    if line == "" then
+      Some lenAcc
+    else
+      let lenAcc2 = optionOr lenAcc (parseContentLength line)
+      readHeaders lenAcc2
+
+-- The header that gives the length.  Not anchored at its end: text after the digits is
+-- passed over.
+contentLengthRe : Regex
+contentLengthRe = compileOrPanic "^Content-Length: *([0-9]+)"
+
+parseContentLength : String -> Option Int
+parseContentLength line = do
+  m <- find contentLengthRe line
+  match m.groups
+    [Some g] => Int.parse g.text
+    _ => None
+
+-- The `.text` of the LAST element of a contentChanges JArray (Full sync).
+export
+lastChangeText : Json -> Option String
+lastChangeText (JArray arr)
+  | arrayLength arr == 0 = None
+  | otherwise = fieldStr "text" (arrayGetUnsafe (arrayLength arr - 1) arr)
+lastChangeText _ = None
+
+-- json field accessors specialized to the shapes we read.
+export
+fieldOr : String -> Json -> Json
+fieldOr key j = optionOr JNull (get key j)
+
+export
+fieldStr : String -> Json -> Option String
+fieldStr key j = do
+  v <- get key j
+  asString v
+
+export
+methodOf : Json -> Option String
+methodOf msg = fieldStr "method" msg
+
+-- The body of the next message with what it parses to, or None at the end of the input
+-- and at a message it cuts short.
+readMessage : Unit -> <IO> Option (String, Result String Json)
+readMessage _ = do
+  length <- readHeaders 0
+  body <- readExactly length
+  let _ = logLine (stringConcat ["recv ", body])
+  Some (body, parse body)
+
+-- Whether more input has come: what a buffer of the C library holds is not seen.
+inputWaiting : Unit -> <IO> Bool
+inputWaiting _ = match ioPoll [|0|] [|1|] 0
+  Ok ready => arrayAt 0 ready /= Some 0
+  Err _ => False
+
+-- The document a message gives a whole new text.
+export
+changedDocument : Result String Json -> Option String
+changedDocument (Err _) = None
+changedDocument (Ok msg) =
+  if methodOf msg /= Some "textDocument/didChange" then
+    None
+  else do
+    params <- get "params" msg
+    _ <- lastChangeText (fieldOr "contentChanges" params)
+    requestUri params
+
+-- The messages that have come, or the next one when [wait] and none has.  None is the
+-- end of the input.
+export
+waitingMessages : Bool -> <IO> List (String, Result String Json)
+waitingMessages wait =
+  if wait || inputWaiting () then match readMessage ()
+    None => []
+    Some message => message :: waitingMessages False
+  else
+    []
+
+-- Whether a message is a request that one of [later] takes back, or takes one back.
+export
+takenBack : List (String, Result String Json) -> Result String Json -> Bool
+takenBack later =
+  let ids = filterMap (cancelledId << snd) later
+  message => match requestIdOf message
+    Some id => elem id ids
+    None => isSome (cancelledId message)
+
+export
+requestIdOf : Result String Json -> Option Json
+requestIdOf message = do
+  request <- toOption message
+  _ <- methodOf request
+  get "id" request
+
+cancelledId : Result String Json -> Option Json
+cancelledId message = do
+  notice <- toOption message
+  if methodOf notice == Some "$/cancelRequest" then
+    get "id" (fieldOr "params" notice)
+  else
+    None

@@ -2,6 +2,8 @@
 -- answers DICT sections 3, 4 and 6 give.  An expected line reads
 -- `<owner>: <use>: <goal> <- <evidence>`.
 
+import types.tc_dispatch_evidence.{dispatchTrace}
+import types.tc_solve_test_support_test.{dispatchSites, traced}
 import frontend.ast.{
   EvEntry(..), EvId(..), EvTable, EvVal(..), ImplSource(..), Loc(..), Route(..)
 }
@@ -17,9 +19,7 @@ import types.dispatch_evidence.{
   InstanceFacts(..), InterfaceId(..), MethodBody(..), NoEvidenceReason(..),
   Owner(..), Premise(..), SitePlace(..), SiteUse(..), goalText
 }
-import types.tc_dispatch_evidence.{dispatchTrace}
-import types.tc_solve_test_support_test.{dispatchSites, traced}
-import types.publish.{CheckedProgram(..), TcReport(..)}
+import types.publish.{ModDiags(..), CheckedProgram(..), TcReport(..)}
 import types.typecheck.{checkModulesEntryFullReportK, entrySplit, tcCode}
 
 prelude : String
@@ -84,7 +84,7 @@ observe before source =
         (map
           ((name, text) => (name, desugar (parseLocated text)))
           (before ++ [("m", source)])))
-  let (_, _, errors, _) = entrySplit report
+  let (_, ModDiags { errors, ... }) = entrySplit report
   Observed {
     obCodes = map (d => codeText (tcCode d)) errors,
     obSites = dispatchSites record,

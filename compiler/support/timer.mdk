@@ -103,7 +103,6 @@ statsEnabled () = isSome (getEnv "MEDAKA_STATS")
 
 -- Emit one named table cardinality to stderr. No-op when on = False.
 -- Format: [stats] <label>\t<count>
-export
 emitStat : Bool -> String -> Int -> <IO> Unit
 emitStat False _ _ = ()
 emitStat True label count =

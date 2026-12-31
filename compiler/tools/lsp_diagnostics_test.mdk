@@ -1,4 +1,6 @@
-import tools.lsp_diagnostics.{diagnosticJsonOr, parseDiagnosticActions}
+import tools.lsp_diagnostics.{
+  diagsToJson, diagnosticJsonOr, parseDiagnosticActions
+}
 import tools.syntax_queries.{jRange}
 import support.source_index.{indexSource}
 import tools.source_snapshot.{makeSnapshot}
@@ -7,7 +9,7 @@ import frontend.parse_diagnostic.{
   ParseDiagnostic(..), ParseEdit(..), EditApplicability(..),
   ParseDiagnosticKind(..)
 }
-import test.{expectEach, expectEqual}
+import test.{expectEach, expectEqual, expectNone}
 import json.{Json(..), jObject, jArray, get}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 import driver.diagnostic_value.{
@@ -145,8 +147,8 @@ test "adapter selects the first machine edit" =
             (path, (sl, sc), (el, ec), replacement))
           fix
   expectEach [
-    ("no edit", expectEqual None (selected [])),
-    ("human only", expectEqual None (selected [human])),
+    ("no edit", expectNone (selected [])),
+    ("human only", expectNone (selected [human])),
     (
       "first machine",
       expectEqual
@@ -217,7 +219,7 @@ test "a fix whose location does not fit its text is omitted, the diagnostic stay
     ),
     (
       "single edit past the end",
-      expectEqual None (fixOf (diagnostic (Some (Fix past "x")))),
+      expectNone (fixOf (diagnostic (Some (Fix past "x")))),
     ),
     (
       "fitting multi edit",
@@ -239,8 +241,7 @@ test "a fix whose location does not fit its text is omitted, the diagnostic stay
     ),
     (
       "multi edit with one edit past the end",
-      expectEqual
-        None
+      expectNone
         (fixOf (diagnostic (Some (FixEdits "safe" [(fits, "x"), (past, "y")])))),
     ),
     (
@@ -299,3 +300,29 @@ test "a diagnostic's help follows its message in the message editors show, and k
               Alone))),
     ),
   ]
+
+lineRange : Int -> Int -> Int -> Json
+lineRange line from to =
+  let at n = jObject [("line", JInt line), ("character", JInt n)]
+  jObject [("start", at from), ("end", at to)]
+
+test "every place of a mistake is marked in the editor, each with its own fix" =
+  let at from = Loc "a.mdk" 1 from 1 (from + 4)
+  let unbound from places =
+    Diag
+      SevError
+      (LintRule "r")
+      "unbound"
+      (Some (at from))
+      None
+      (Some (Fix (at from) "rate"))
+      places
+  let folded = unbound 4 (AlsoAt ", and again on this line" [unbound 11 Alone])
+  let shown d =
+    (get "range" d, andThen (get "fix" d) (get "range"), get "message" d)
+  let marked from =
+    let range = Some (lineRange 0 from (from + 4))
+    (range, range, Some (JString "unbound"))
+  expectEqual
+    [marked 4, marked 11]
+    (map shown (diagsToJson "x = rato + rato\n" [folded]))

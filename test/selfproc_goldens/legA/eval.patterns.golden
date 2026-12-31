@@ -1,0 +1,10 @@
+charUpper : String -> String -> Bool -> Bool
+inCharRange : String -> String -> String -> Bool -> Bool
+inIntRange : Int -> Int -> Int -> Bool -> Bool
+matchAs : String -> Pat -> Value e -> Option (List (String, Value e))
+matchCons : Pat -> Pat -> Value e -> List (Value e) -> Option (List (String, Value e))
+matchPat : Pat -> Value e -> Option (List (String, Value e))
+matchPats : List Pat -> List (Value e) -> Option (List (String, Value e))
+matchRecField : String -> Option Pat -> Value e -> List RecPatField -> List (String, Value e) -> Option (List (String, Value e))
+matchRecFields : List RecPatField -> List (String, Value e) -> Option (List (String, Value e))
+orderBinds : List String -> List (String, Value e) -> List (String, Value e)

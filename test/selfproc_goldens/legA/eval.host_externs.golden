@@ -1,0 +1,32 @@
+pAllocBytes : Value e -> <e> Value e
+pAllocBytesIO : Value e -> <IO | e> Value e
+pArgs : Value e -> Value e
+pBuildCommit : Value e -> Value e
+pBuildDate : Value e -> Value e
+pBuildFingerprint : Value e -> Value e
+pBuildTarget : Value e -> Value e
+pCpuCount : Value e -> <Env | e> Value e
+pCurrentDir : Value e -> <Env | e> Value e
+pEnvironment : Value e -> <Env | e> Value e
+pExecutablePath : Value e -> <Env | e> Value e
+pGetEnv : Value e -> <Env | e> Value e
+pHostName : Value e -> <Env | e> Value e
+pIsTerminalFd : Value e -> <e> Value e
+pMonotonicSec : Value e -> <e> Value e
+pMonotonicSecIO : Value e -> <Clock | e> Value e
+pOsEntropyBytes : Value e -> <Rand | e> Value e
+pProcessId : Value e -> <Env | e> Value e
+pReadAll : Value e -> <Stdin | e> Value e
+pReadAllBytes : Value e -> <Stdin | e> Value e
+pReadExactly : Value e -> <Stdin | e> Value e
+pReadLine : Value e -> <Stdin | e> Value e
+pReadLineOpt : Value e -> <Stdin | e> Value e
+pRegionEnter : Value e -> <e> Value e
+pRegionLeave : Value e -> Value e -> <e> Value e
+pSleepMs : Value e -> <e> Value e
+pSleepMsIO : Value e -> <Clock | e> Value e
+pTerminalHeightFd : Value e -> <e> Value e
+pTerminalWidthFd : Value e -> <e> Value e
+pWallTimeSec : Value e -> <e> Value e
+pWallTimeSecIO : Value e -> <Clock | e> Value e
+progArgsRef : Ref (List String)

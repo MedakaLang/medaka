@@ -106,11 +106,14 @@ test "VM declared file bounds reject symlink escapes and keep modes separate" = 
                   Ok _ => "unexpected success"
                   Err reason => reason
                 """
-              runVmModules (underRoot "stdlib/runtime.mdk") (underRoot
-                "stdlib/core.mdk") (dir ++ "/entry.mdk") [
-                dir,
-                underRoot "stdlib",
-              ]
+              runVmModules
+                (underRoot "stdlib/runtime.mdk")
+                (underRoot "stdlib/core.mdk")
+                (dir ++ "/entry.mdk")
+                [
+                  dir,
+                  underRoot "stdlib",
+                ]
             expectAll [
               expectEach [
                 ("direct read", fileAuthorityDenied readResult),
@@ -365,7 +368,11 @@ test "VM native character and string leaves preserve Unicode and option results"
       (execute runtime core [
         (
           "sample",
-          "main = match charFromCode 128031\n  Some c => charCode c\n  None => 0\n",
+          """
+          main = match charFromCode 128031
+            Some c => charCode c
+            None => 0
+          """,
         ),
       ]),
     expectEqual
@@ -389,7 +396,11 @@ test "VM native character and string leaves preserve Unicode and option results"
       (execute runtime core [
         (
           "sample",
-          "main = match stringToInt \"42\"\n  Some n => n\n  None => 0\n",
+          """
+          main = match stringToInt "42"
+            Some n => n
+            None => 0
+          """,
         ),
       ]),
     expectEqual
@@ -397,7 +408,11 @@ test "VM native character and string leaves preserve Unicode and option results"
       (execute runtime core [
         (
           "sample",
-          "main = match stringIndexOf \"é\" \"Aé🐟\"\n  Some n => n\n  None => -1\n",
+          """
+          main = match stringIndexOf "é" "Aé🐟"
+            Some n => n
+            None => -1
+          """,
         ),
       ]),
   ])
@@ -420,7 +435,11 @@ main = match join [1, 2] [3, 4]
     expectEqual
       (Ok 42)
       (execute runtime core [
-        ("sample", "main = match [] ++ [42] ++ []\n  x :: _ => x\n  [] => 0\n"),
+        ("sample", """
+          main = match [] ++ [42] ++ []
+            x :: _ => x
+            [] => 0
+          """),
       ]),
     expectEqual
       (Ok 5)

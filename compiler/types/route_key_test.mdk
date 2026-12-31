@@ -6,7 +6,7 @@
 -- that panics with the `Err` text.
 
 import frontend.route.{instanceRoute}
-import test.{expectEqual, expectAll}
+import test.{expectEqual, expectNone, expectAll}
 import types.route_key.{
   evDictRoutesIn,
   evIndexEntries,
@@ -131,7 +131,7 @@ test "a published literal site answers its float and route" =
   expectAll [
     expectEqual (Some 2.0) (fst hit),
     expectEqual "none" (routeShape (snd hit)),
-    expectEqual None (fst other),
+    expectNone (fst other),
     expectEqual "scalar Float" (routeShape (snd other)),
   ]
 
@@ -140,7 +140,7 @@ test "an unminted literal site answers no float and no route" =
   let idx = evIndexOf [EvEntry (EvId "m" 3) (EvLit (Some 2.0) RNone)]
   let r = evSiteLitIn idx unminted
   expectAll [
-    expectEqual None (fst r),
+    expectNone (fst r),
     expectEqual "none" (routeShape (snd r)),
   ]
 

@@ -1,7 +1,7 @@
 {- | Bytes census ratchet (CI, epic #3134). Replaces diff_compiler_bytes_census.sh,
    which wrapped `sh test/bytes_census.sh --check test/bytes_census_baseline.toml`.
 
-   WHAT IT PROVES: for every file enrolled in test/bytes_census_baseline.toml,
+   What it proves: for every file enrolled in test/bytes_census_baseline.toml,
    the literal "Array Int" position count has not risen above that file's pinned
    count; a baselined file that no longer exists is a failure; a baseline row
    whose count is not an integer is a failure; a baseline file that is not
@@ -9,7 +9,7 @@
    row count must stay at least 59 (today's exact count), so an empty or
    broken baseline parser cannot pass with "nothing checked".
 
-   WHAT IT DOES NOT PROVE: that a file's count is CORRECT, or that every
+   What it does not prove: that a file's count is CORRECT, or that every
    byte-sequence use of Array Int in the tree has been found. The census counts
    text positions of the literal "Array Int", not semantics, and only enrolled
    files are checked at all (a file with no row is unconstrained by design).

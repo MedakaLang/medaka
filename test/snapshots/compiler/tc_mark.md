@@ -1,5 +1,5 @@
 # META
-source_lines=1297
+source_lines=1264
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -17,46 +17,28 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.tc_types.{
-  GraphCtx(..),
-  MarkSets(..),
-  SiteCell(..),
-  ArgRw(..),
-  MarkCtx(..),
-  ModuleCtx(..),
-  ModuleMarking(..),
-  PreludeMarkFacts,
-  RecDictApp(..),
-  ScopedMember(..),
-  TcEnv(..),
-  ModuleSeed(..),
-  ScopeClass(..),
-  ScopeAnswers(..),
-  AliasKeyBinding(..),
-  driveScopeAnswers,
+import types.tc_mark_sets.{
+  MarkSets(..), ArgRw(..), MarkCtx(..), ModuleMarking(..), PreludeMarkFacts,
+  ScopeClass(..), ScopeAnswers(..), AliasKeyBinding(..), driveScopeAnswers
 }
-import types.tc_mono.{
-  headTySpineNode,
-  patVarsListTc,
-  patVarsTc,
-  propParamNamesTc,
-}
-import types.tc_env.{
-  declTopFnNames,
-  funDefs,
-  ifaceExportsIndex,
-  namesToSet,
-  allIfaceMethodNames,
-}
-import types.tc_scope.{
-  aliasMethodSpellings,
-  nameableIfaceMethodSet,
-}
-import types.tc_solve.{
-  isLocalAbsName,
-  returnPosMethodNames,
-}
+import types.tc_solve.{isLocalAbsName, returnPosMethodNames}
+import types.tc_foreign.{declExternNames}
+import types.tc_goals.{SiteCell(..), RecDictApp(..)}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..), TcEnv(..)}
 import types.tc_grants.{clausesOf, evOrdinal, grantNameIn}
+import types.tc_method_env.{ifaceExportsIndex, allIfaceMethodNames}
+import types.tc_mono.{
+  headTySpineNode, patVarsListTc, patVarsTc, propParamNamesTc
+}
+import types.tc_bodies.{ScopedMember(..)}
+import types.tc_scope.{aliasMethodSpellings, nameableIfaceMethodSet}
+import types.tc_occurrence.{
+  argDispatchIndicesById, argDispatchIndices, ctorHeadShaped, freshEvId,
+  indexWithSlot, isGrantOnlyEv, isSyntacticValue, methodConstraintNames,
+  mintMethodCellRaw, pushRecDictAppGoal
+}
+import types.tc_env.{declTopFnNames, funDefs, namesToSet}
+import types.tc_bindings.{ModuleSeed(..)}
 import frontend.ast.{
   OpPlace(..),
   Loc,
@@ -137,21 +119,6 @@ import frontend.name_scope.{
   occurrenceBinding,
   spellingNs,
   spellingsIn,
-}
-import types.tc_foreign.{
-  declExternNames,
-}
-import types.tc_occurrence.{
-  argDispatchIndicesById,
-  argDispatchIndices,
-  ctorHeadShaped,
-  freshEvId,
-  indexWithSlot,
-  isGrantOnlyEv,
-  isSyntacticValue,
-  methodConstraintNames,
-  mintMethodCellRaw,
-  pushRecDictAppGoal,
 }
 
 -- Mint the cells for one `EMethodAt` node and return the id the node carries.
@@ -1301,12 +1268,19 @@ finishModuleMarking mm env grouped prog =
     (rebuildGroupDecls grouped prog)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "MarkSets" true) (mem "SiteCell" true) (mem "ArgRw" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "RecDictApp" true) (mem "ScopedMember" true) (mem "TcEnv" true) (mem "ModuleSeed" true) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true) (mem "driveScopeAnswers" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "headTySpineNode" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "declTopFnNames" false) (mem "funDefs" false) (mem "ifaceExportsIndex" false) (mem "namesToSet" false) (mem "allIfaceMethodNames" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "aliasMethodSpellings" false) (mem "nameableIfaceMethodSet" false))))
+(DUse false (UseGroup ("types" "tc_mark_sets") ((mem "MarkSets" true) (mem "ArgRw" true) (mem "MarkCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true) (mem "driveScopeAnswers" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "isLocalAbsName" false) (mem "returnPosMethodNames" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "SiteCell" true) (mem "RecDictApp" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "TcEnv" true))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesOf" false) (mem "evOrdinal" false) (mem "grantNameIn" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "ifaceExportsIndex" false) (mem "allIfaceMethodNames" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "headTySpineNode" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "ScopedMember" true))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "aliasMethodSpellings" false) (mem "nameableIfaceMethodSet" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "isSyntacticValue" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "declTopFnNames" false) (mem "funDefs" false) (mem "namesToSet" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleSeed" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Loc" false) (mem "noDeclLoc" false) (mem "NameRef" true) (mem "Section" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "UsePath" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginBuiltin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omFromPairs" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "OrdMap" false) (mem "omSize" false))))
@@ -1319,8 +1293,6 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedCore" false) (mem "resolvedCoreScope" false) (mem "resolvedPreludeScope" false) (mem "resolvedRuntime" false) (mem "resolvedScopes" false))))
 (DUse false (UseGroup ("frontend" "resolve_builtins") ((mem "primitiveConstructors" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "declaredNames" false) (mem "declaredValueSets" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "spellingNs" false) (mem "spellingsIn" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "isSyntacticValue" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
 (DFunDef false "mintMethodCell" ((PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EVar "mintMethodCellRaw") (EVar "mctx")) (ELit (LString ""))) (EVar "None")) (EVar "RNone")) (EListLit)))
 (DTypeSig false "mintOpSite" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Loc") (TyFun (TyCon "Unit") (TyCon "EvId")))))
@@ -1546,12 +1518,19 @@ finishModuleMarking mm env grouped prog =
 (DFunDef false "finishModuleMarking" ((PVar "mm") (PVar "env") (PVar "grouped") (PVar "prog")) (EApp (EApp (EApp (EApp (EApp (EVar "markTailDecls") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EFieldAccess (EVar "mm") "mmCtx")) (EFieldAccess (EFieldAccess (EVar "mm") "mmDictSet") "value")) (EApp (EVar "grantNameIn") (EVar "env"))) (EApp (EApp (EVar "rebuildGroupDecls") (EVar "grouped")) (EVar "prog"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "MarkSets" true) (mem "SiteCell" true) (mem "ArgRw" true) (mem "MarkCtx" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "RecDictApp" true) (mem "ScopedMember" true) (mem "TcEnv" true) (mem "ModuleSeed" true) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true) (mem "driveScopeAnswers" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "headTySpineNode" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "declTopFnNames" false) (mem "funDefs" false) (mem "ifaceExportsIndex" false) (mem "namesToSet" false) (mem "allIfaceMethodNames" false))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "aliasMethodSpellings" false) (mem "nameableIfaceMethodSet" false))))
+(DUse false (UseGroup ("types" "tc_mark_sets") ((mem "MarkSets" true) (mem "ArgRw" true) (mem "MarkCtx" true) (mem "ModuleMarking" true) (mem "PreludeMarkFacts" false) (mem "ScopeClass" true) (mem "ScopeAnswers" true) (mem "AliasKeyBinding" true) (mem "driveScopeAnswers" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "isLocalAbsName" false) (mem "returnPosMethodNames" false))))
+(DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "SiteCell" true) (mem "RecDictApp" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "GraphCtx" true) (mem "ModuleCtx" true) (mem "TcEnv" true))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesOf" false) (mem "evOrdinal" false) (mem "grantNameIn" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "ifaceExportsIndex" false) (mem "allIfaceMethodNames" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "headTySpineNode" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "ScopedMember" true))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "aliasMethodSpellings" false) (mem "nameableIfaceMethodSet" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "isSyntacticValue" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "declTopFnNames" false) (mem "funDefs" false) (mem "namesToSet" false))))
+(DUse false (UseGroup ("types" "tc_bindings") ((mem "ModuleSeed" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Loc" false) (mem "noDeclLoc" false) (mem "NameRef" true) (mem "Section" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "UsePath" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginBuiltin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omFromPairs" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "OrdMap" false) (mem "omSize" false))))
@@ -1564,8 +1543,6 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedCore" false) (mem "resolvedCoreScope" false) (mem "resolvedPreludeScope" false) (mem "resolvedRuntime" false) (mem "resolvedScopes" false))))
 (DUse false (UseGroup ("frontend" "resolve_builtins") ((mem "primitiveConstructors" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "declaredNames" false) (mem "declaredValueSets" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "spellingNs" false) (mem "spellingsIn" false))))
-(DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "isSyntacticValue" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
 (DFunDef false "mintMethodCell" ((PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EVar "mintMethodCellRaw") (EVar "mctx")) (ELit (LString ""))) (EVar "None")) (EVar "RNone")) (EListLit)))
 (DTypeSig false "mintOpSite" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Loc") (TyFun (TyCon "Unit") (TyCon "EvId")))))

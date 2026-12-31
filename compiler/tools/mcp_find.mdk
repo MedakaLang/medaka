@@ -1,0 +1,229 @@
+-- compiler/tools/mcp_find.mdk — the MCP tool `medaka_find`: which of its answers the
+-- arguments ask for, the outline of a file, and the parses kept for the next one.
+
+import driver.interface_files.{PreludeInputs}
+import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import frontend.recovery_result.{
+  SourceExtent(..), InvalidReason(..), RecoveryStop(..),
+  RecoveryCompleteness(..), invalidExtent, invalidReason, invalidRegions,
+  recoveredDiagnostics, recoveredCompleteness
+}
+import frontend.syntax_source.{syntaxSourceText}
+import json.{Json(..), jObject, jArray, get}
+import list.{take, lookup}
+import support.source_index.{
+  SourceIndex, offsetToUtf16Position, sourceEndUtf16Position
+}
+import tools.agent_rename.{wordMentions}
+import tools.agent_symbols.{Session, newSession}
+import tools.lsp_diagnostics.{diagnosticJsonOr}
+import tools.lsp_message.{fieldStr}
+import tools.lsp_placement.{uriOfPath}
+import tools.mcp_edits.{defaultLimit}
+import tools.mcp_navigation.{
+  asksForSearch, definitionReply, fileUsesReply, implementationsReply,
+  referencesReply, searchReply
+}
+import tools.mcp_reply.{
+  ReplyBody(..), ToolReply, succeeded, toolArgError, cannotReadFile
+}
+import tools.rename_check.{fieldReaders}
+import tools.snapshot_syntax.{
+  PreparedSyntax, parseSnapshotSyntax, snapshotSyntaxResult,
+  snapshotSyntaxSnapshot, snapshotSyntaxSource, defaultParseOptions
+}
+import tools.source_snapshot.{
+  SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
+}
+import tools.syntax_cache.{
+  SyntaxCache, emptySyntaxCache, defaultSyntaxCacheLimits, lookupSyntax,
+  insertSyntax
+}
+import tools.syntax_queries.{symbolsFromRecovered, jPosition}
+
+navigated : (Json -> ReplyBody) -> Result String Json -> ToolReply
+navigated body (Ok json) = succeeded (body json)
+navigated _ (Err message) = toolArgError message
+
+-- medaka_find: a name's declaration and uses, declarations by a part of their name,
+-- or a file's outline.
+export
+findReply : Ref McpState -> PreludeInputs -> Json -> <IO> ToolReply
+findReply state toolchain args =
+  let stdlibDir = toolchain.pnStdlibDir
+  let session = (!state).msSymbols
+  let isGiven key = match get key args
+    None | Some JNull | Some (JString "") => False
+    Some _ => True
+  if not (any isGiven ["name", "line", "handle"]) then
+    if isGiven "file"
+      && fieldStr "what" args
+        == Some "uses" then match fileUsesReply session stdlibDir args
+      Ok (text, doc) => succeeded (Worded text doc)
+      Err why => toolArgError why
+    else if isGiven "query" || isGiven "file" then
+      runSymbolsCached state stdlibDir args
+    else
+      toolArgError
+        "medaka_find: give a `name`, a `query`, or a `file` to outline"
+  else match optionOr "uses" (fieldStr "what" args)
+    "uses" =>
+      navigated
+        ReferencesAnswer
+        (referencesReply
+          (snap => fieldReaders toolchain snap defaultLimit)
+          wordMentions
+          session
+          stdlibDir
+          args)
+    "definition" =>
+      navigated DefinitionAnswer (definitionReply session stdlibDir args)
+    "impls" =>
+      navigated
+        ImplementationsAnswer
+        (implementationsReply session stdlibDir args)
+    other =>
+      toolArgError
+        "medaka_find: `what` is \"uses\", \"definition\" or \"impls\", not \"\{other}\""
+
+-- What outlives one call: the syntax of the last files outlined, with the number each
+-- one's text was given, and the session of the symbol index.
+public export data McpState = McpState {
+  msSyntax : SyntaxCache,
+  msGenerations : List (String, Int),
+  msNextGeneration : Int,
+  msSymbols : Session,
+}
+
+export
+newMcpState : Unit -> McpState
+newMcpState () = McpState {
+  msSyntax = emptySyntaxCache defaultSyntaxCacheLimits,
+  msGenerations = [],
+  msNextGeneration = 0,
+  msSymbols = newSession (),
+}
+
+-- The syntax of [src], the text of the file at [path], with its revision: the one kept
+-- of the file while its text is the same, else a new parse, which is then kept.
+mcpPrepared : Ref McpState ->
+  String ->
+  String ->
+  <IO> (SourceRevision, PreparedSyntax)
+mcpPrepared state path src =
+  let uri = uriOfPath path
+  let held = !state
+  let found = do
+    generation <- lookup uri held.msGenerations
+    prepared <- lookupSyntax
+      (SnapshotId uri generation)
+      None
+      defaultParseOptions
+      held.msSyntax
+    syntax <- snapshotSyntaxSource prepared
+    if syntaxSourceText syntax == src then Some (generation, prepared) else None
+  match found
+    Some (generation, prepared) =>
+      (SourceRevision uri None generation src, prepared)
+    None =>
+      let revision = SourceRevision uri None held.msNextGeneration src
+      let prepared = parseSnapshotSyntax revision
+      let others = filter ((key, _) => key /= uri) held.msGenerations
+      state := { held |
+        msSyntax = insertSyntax defaultParseOptions prepared held.msSyntax,
+        msGenerations = take 4 ((uri, held.msNextGeneration) :: others),
+        msNextGeneration = held.msNextGeneration + 1,
+      }
+      (revision, prepared)
+
+reasonName : InvalidReason -> String
+reasonName InvalidDeclaration = "invalidDeclaration"
+reasonName TerminalLexError = "terminalLexError"
+reasonName UnclosedDelimiter = "unclosedDelimiter"
+reasonName MismatchedDelimiter = "mismatchedDelimiter"
+reasonName UntrustedBoundary = "untrustedBoundary"
+reasonName RecoveryBudget = "recoveryBudget"
+
+stopName : RecoveryStop -> String
+stopName ReachedEnd = "reachedEnd"
+stopName StoppedLexically = "stoppedLexically"
+stopName StoppedDelimiter = "stoppedDelimiter"
+stopName StoppedBoundary = "stoppedBoundary"
+stopName ExhaustedBudget = "exhaustedBudget"
+
+regionPosition : SourceIndex -> Int -> Json
+regionPosition index off = match offsetToUtf16Position index off
+  Some (line, col) => jPosition line col
+  None => JNull
+
+symbolsResult : String ->
+  String ->
+  SourceRevision ->
+  PreparedSyntax ->
+  ToolReply
+symbolsResult path src revision syntax =
+  let result = snapshotSyntaxResult syntax
+  let (completeness, stop) = match recoveredCompleteness result
+    Complete => ("complete", JNull)
+    Partial why => ("partial", JString (stopName why))
+  let (regions, diagnostics) = match snapshotSyntaxSnapshot syntax
+    None =>
+      let (line, col) = sourceEndUtf16Position src
+      (
+        [
+          jObject [
+            ("start", jObject [("line", JInt 0), ("character", JInt 0)]),
+            ("end", jObject [("line", JInt line), ("character", JInt col)]),
+            ("reason", JString "recoveryBudget"),
+          ],
+        ],
+        [],
+      )
+    Some (SourceSnapshot _ _ _ _ index) => (
+      map
+        (region => match invalidExtent region
+          SourceExtent start end => jObject [
+            ("start", regionPosition index start),
+            ("end", regionPosition index end),
+            ("reason", JString (reasonName (invalidReason region))),
+          ])
+        (invalidRegions result),
+      map
+        (d => diagnosticJsonOr index JNull (parseDiagnosticToDiag path d))
+        (recoveredDiagnostics result),
+    )
+  let parse = [
+    (
+      "origin",
+      jObject [
+        ("uri", JString (uriOfPath path)),
+        ("version", JNull),
+        ("generation", JInt 0),
+      ],
+    ),
+    ("completeness", JString completeness),
+    ("stop", stop),
+    ("invalidRegions", jArray regions),
+    ("diagnostics", jArray diagnostics),
+  ]
+  match symbolsFromRecovered revision syntax
+    Err _ => toolArgError "medaka_find: snapshot mismatch"
+    Ok symbols => succeeded (Outline symbols parse)
+
+runSymbolsCached : Ref McpState -> String -> Json -> <IO> ToolReply
+runSymbolsCached state stdlibDir args =
+  if asksForSearch args then
+    navigated SearchAnswer (searchReply (!state).msSymbols stdlibDir args)
+  else
+    outlineFile state args
+
+outlineFile : Ref McpState -> Json -> <IO> ToolReply
+outlineFile state args = match fieldStr "file" args
+  None =>
+    toolArgError
+      "medaka_find: missing or invalid argument — require 'file' (string), or 'query' (string) to search the project"
+  Some path => match readFile path
+    Err e => cannotReadFile "medaka_find" path e
+    Ok src =>
+      let (revision, prepared) = mcpPrepared state path src
+      symbolsResult path src revision prepared

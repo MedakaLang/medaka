@@ -44,7 +44,7 @@ import support.stage_count.{stageCountInit, stageDump, stageExit}
 import driver.source_stamp.{BuildSources(..)}
 import args.{ArgSpec, Args(..), spec, oneOf, lastValue, unknownFlagMessage}
 import frontend.desugar_cache.{desugaredPrelude}
-import driver.loader.{EntryTrust}
+import driver.module_trust.{EntryTrust}
 import tools.test_options.{testHelpText, Report(..)}
 import tools.probe_transcript.{PolicySource(..)}
 import tools.repl.{initSession, judgeReplProject, replLoop}
@@ -395,7 +395,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "oneOf" false) (mem "lastValue" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "EntryTrust" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "testHelpText" false) (mem "Report" true))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "PolicySource" true))))
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))
@@ -496,7 +496,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "oneOf" false) (mem "lastValue" false) (mem "unknownFlagMessage" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "EntryTrust" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "testHelpText" false) (mem "Report" true))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "PolicySource" true))))
 (DUse false (UseGroup ("tools" "repl") ((mem "initSession" false) (mem "judgeReplProject" false) (mem "replLoop" false))))

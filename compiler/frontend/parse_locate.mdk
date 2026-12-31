@@ -4,6 +4,17 @@ import frontend.parse_diagnostic.{
 }
 import support.source_index.{SourceIndex}
 
+-- A source and its tokens, from which the place of a failure is read.  [offs] holds
+-- each token's start offset; [index] and [ends], the end offsets, are built only for
+-- an error.
+public export data LexedText = LexedText {
+  src : String,
+  index : Unit -> SourceIndex,
+  toks : Array Token,
+  offs : Array Int,
+  ends : Unit -> Array Int,
+}
+
 offsetAt : Array Int -> Int -> Int -> Int
 offsetAt offs srcLen i
   | i < arrayLength offs = arrayGetUnsafe i offs
@@ -43,15 +54,14 @@ lastTextEnd toks ends from = go from
 -- A failure at the end of the input is located just after the program's last token:
 -- the line a trailing line break or a comment leaves below it holds no fault.
 export
-locateTokenDiagnostic : (Unit -> SourceIndex) ->
-  Array Token ->
-  Array Int ->
-  Array Int ->
-  Int ->
+locateTokenDiagnostic : LexedText ->
   ParseDiagnosticKind ->
   Int ->
   ParseDiagnostic
-locateTokenDiagnostic index toks offs ends srcLen kind pos =
+locateTokenDiagnostic text kind pos =
+  let LexedText { toks, offs, ... } = text
+  let srcLen = stringLength text.src
+  let ends = text.ends ()
   let (start, end) = match endOfText toks ends pos
     Some at => (at, at)
     None =>
@@ -60,4 +70,4 @@ locateTokenDiagnostic index toks offs ends srcLen kind pos =
         (start, srcLen)
       else
         (start, max start (offsetAt ends srcLen pos))
-  locateParseProblem (index ()) start end kind
+  locateParseProblem (text.index ()) start end kind

@@ -1,0 +1,130 @@
+-- Runtime dictionaries: the one a route denotes, the super or `requires` dictionary
+-- inside another, and the method a route selects.
+
+import eval.dispatch.{narrowMethod}
+import eval.env.{lookupEnv}
+import eval.value.{Value(..), EvalEnv}
+import frontend.ast.{Route(..)}
+import frontend.route.{routeMemo, RouteMemo, routeOnce}
+import list.{drop, take}
+
+-- The instance word a route selects by, `""` for a route that selects nothing.
+routeTag : EvalEnv (Value e) -> Route -> <e> String
+routeTag _ RNone = ""
+routeTag _ (RKey _ key _ _) = key
+routeTag env (RDict d | RDictFwd d) = dictWord (lookupEnv env d)
+routeTag env (route@(RProj _ _)) = dictWord (dictOfRoute env route)
+routeTag _ (RScalar _) = scalarRoute ()
+
+dictWord : Value e -> String
+dictWord (VDict key _ _) = key
+dictWord _ = ""
+
+-- `RScalar` tags a binary operator with its operands' scalar type for the backends.
+scalarRoute : Unit -> a
+scalarRoute _ =
+  panic "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"
+
+-- The dictionary a route denotes: `RKey` builds one, its `requires` and its supers
+-- with it; `RDict` and `RDictFwd` pass on the enclosing function's parameter; `RProj`
+-- reads a super (or, past the supers, a `requires` dictionary) out of the dictionary
+-- its inner route denotes.  `RNone` is no dictionary.  The completeness judgment
+-- rejects such a slot in every program it reads (T-UNROUTED-DISPATCH, #3715), and
+-- a doctest example its injected elaboration rejects is reported without being
+-- forced (`renderOneExample`, tools/test_doctests.mdk).  A tree no judgment read (a
+-- check-rejected file's `test` blocks and props, which run untyped) can still
+-- reach here, and the slot stops evaluation rather than standing in.
+export
+dictOfRoute : EvalEnv (Value e) -> Route -> <e> Value e
+dictOfRoute env (route@(RKey _ _ _ _)) = builtDict env (routeMemo ()) route
+dictOfRoute env (RDict d | RDictFwd d) = match lookupEnv env d
+  dict@(VDict _ _ _) => dict
+  _ => VDict "" [] []
+dictOfRoute env (RProj r path) = projectDict (dictOfRoute env r) path
+dictOfRoute _ RNone =
+  panic
+    "an unrouted dictionary slot reached evaluation: the program does not type-check (T-UNROUTED-DISPATCH, #3715)"
+dictOfRoute _ (RScalar _) = scalarRoute ()
+
+-- The dictionary [route] builds, one value for each node of the route.
+builtDict : EvalEnv (Value e) -> RouteMemo (Value e) -> Route -> <e> Value e
+builtDict env built (route@(RKey _ _ _ _)) = routeOnce built build route
+  where
+    build (RKey _ key reqs sups) =
+      VDict
+        key
+        (map (builtDict env built) reqs)
+        (map (builtDict env built) sups)
+    build other = dictOfRoute env other
+builtDict env _ route = dictOfRoute env route
+
+-- the super dictionary at [path] (direct-super indices, outermost first)
+projectDict : Value e -> List Int -> Value e
+projectDict d [] = d
+projectDict (VDict _ reqs sups) (i :: rest) = match drop i (sups ++ reqs)
+  s :: _ => projectDict s rest
+  [] => panic "dictionary projection past its fields"
+projectDict _ _ = panic "dictionary projection of a non-dictionary"
+
+-- A method narrowed by its route, and the `requires` dictionaries of the dictionary
+-- that selected the impl, which the impl's method takes before its own arguments.  At
+-- `debug (List (List a))` the inner dictionary carries the one for `a` this way.
+--
+-- `RNone` leaves the value to be dispatched by its argument's tag: only an occurrence
+-- with no interface word comes here with it (`requireMethodRoute`), and that one
+-- denotes a standalone.
+export
+methodAtNarrow : EvalEnv (Value e) ->
+  Value e ->
+  Route ->
+  <e> (Value e, List (Value e))
+methodAtNarrow _ v RNone = (v, [])
+methodAtNarrow _ v (RKey _ key _ _) = (narrowMethod v key, [])
+methodAtNarrow env v (RDict d | RDictFwd d) = narrowedByDict v (lookupEnv env d)
+methodAtNarrow env v (route@(RProj _ _)) =
+  narrowedByDict v (dictOfRoute env route)
+methodAtNarrow _ _ (RScalar _) = scalarRoute ()
+
+narrowedByDict : Value e -> Value e -> <e> (Value e, List (Value e))
+narrowedByDict v (VDict key reqs _) = (narrowMethod v key, reqs)
+narrowedByDict v _ = (v, [])
+
+-- The route an interface-naming method occurrence carries is an instance or a
+-- given.  `RNone` there is a hole the checker rejects (T-UNROUTED-DISPATCH, #3715);
+-- it reaches evaluation only through a tree no verdict reads (see `dictOfRoute`),
+-- and the engine must not fill it by narrowing on the argument's tag.
+export
+requireMethodRoute : String -> String -> Route -> Route
+requireMethodRoute name iface RNone =
+  if iface == "" then
+    RNone
+  else
+    panic
+      "method `\{name}` of `\{iface}` reached evaluation with no route: the program is ill-typed, and check rejects it (T-UNROUTED-DISPATCH, #3715)"
+requireMethodRoute _ _ route = route
+
+-- The dictionary that selected an inherited default, which the default receives as
+-- its receiver: a dictionary route denotes it directly; a statically selected
+-- instance's is built from its word, its `requires` (the site's impl routes) and
+-- its supers.
+export
+receiverOf : EvalEnv (Value e) -> Route -> List Route -> <e> Value e
+receiverOf env (RKey _ key _ sups) implRoutes =
+  VDict key (map (dictOfRoute env) implRoutes) (map (dictOfRoute env) sups)
+receiverOf env route _ = dictOfRoute env route
+
+export
+narrowedWord : EvalEnv (Value e) -> Route -> Value e -> <e> String
+narrowedWord _ _ (VTypedImpl _ k _ _ _) = k
+narrowedWord env route _ = routeTag env route
+
+-- The routes of the impl dictionaries a method takes.  A call site carries one for each
+-- `requires` of the impl, but a method whose body reads none has no parameters for
+-- them, and a dictionary applied to it would land in its first value parameter.  So
+-- the call takes only the [reqCount] the definition declares, method-level ones not
+-- counted, as the LLVM emitter sizes it.  With no count (`lookupMethodReqCountOpt`)
+-- every route stands.
+export
+implDictRoutes : Option Int -> List Route -> List Route
+implDictRoutes (Some reqCount) implRoutes = take reqCount implRoutes
+implDictRoutes None implRoutes = implRoutes

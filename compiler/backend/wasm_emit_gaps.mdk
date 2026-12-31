@@ -105,6 +105,5 @@ ptag (PRng _ _ _) = "PRng"
 ptag _ = "?"
 
 -- a stop at a construct this emitter has no lowering for
-export
 gap : String -> a
 gap msg = panic ("wasm_emit gap — " ++ msg)

@@ -1,3 +1,5 @@
+import types.tc_mark.{constrainedSigNames}
+import types.tc_drive.{Driven(..), DriveInputs(..)}
 import types.program_facts.{withSymbolOrigins}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{prepareWasmPlan}
@@ -44,7 +46,6 @@ import types.typecheck.{
   preludeArgPosDictNames,
   preludeReturnPosDictNames,
 }
-import types.tc_types.{DriveInputs(..)}
 import ir.core_pass.{asJitted}
 import ir.core_ir_lower.{lowerProgramEmitConfigured}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
@@ -58,7 +59,6 @@ import entries.entry_support.{
   driveModules, wholeProgramConfigOfEnv, programOfRun
 }
 import driver.emit_diagnostics.{refuseSymbolDefects}
-import types.tc_mark.{constrainedSigNames}
 
 main : <IO> Unit
 main = driveModules runEmit
@@ -67,7 +67,8 @@ runEmit : DriveInputs -> ResolvedProgram -> <IO> Unit
 runEmit inputs resolved =
   let runtimeDecls = resolvedRuntime resolved
   -- #2809: elaborate the program as written, then mangle its elaborated trees.
-  let (elab, _, outputs) = elaborateModulesWithReport inputs False None resolved
+  let Driven { made = elab, outputs, ... } =
+    elaborateModulesWithReport inputs False None resolved
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence

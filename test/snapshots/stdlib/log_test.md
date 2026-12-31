@@ -30,8 +30,8 @@ import string.{contains}
 import time.{nowEpochSeconds}
 import time.date_time.{DateTime, parseRfc3339, toEpochSeconds}
 import test.{
-  Expectation, expectAll, expectAtLeast, expectAtMost, expectEqual, expectFalse,
-  expectTrue, fail
+  Expectation, expectAll, expectAtLeast, expectAtMost, expectEqual, expectNone,
+  expectFalse, expectTrue, fail
 }
 
 -- # Helpers
@@ -99,7 +99,7 @@ test "parseLevel reads the four names and warning in any case" = expectAll [
 test "parseLevel refuses every other text" =
   expectAll
     (map
-      (s => expectEqual None (parseLevel s))
+      (s => expectNone (parseLevel s))
       [
         "", "verbose", "trace", "fatal", "inf", " info", "info ", "warnings",
         "err"
@@ -393,7 +393,7 @@ prop "textLine is one line" (msg : String) (value : String) =
 (DUse false (UseGroup ("string") ((mem "contains" false))))
 (DUse false (UseGroup ("time") ((mem "nowEpochSeconds" false))))
 (DUse false (UseGroup ("time" "date_time") ((mem "DateTime" false) (mem "parseRfc3339" false) (mem "toEpochSeconds" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false) (mem "fail" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectFalse" false) (mem "expectTrue" false) (mem "fail" false))))
 (DTypeSig false "levels" (TyApp (TyCon "List") (TyCon "Level")))
 (DFunDef false "levels" () (EListLit (EVar "Debug") (EVar "Info") (EVar "Warn") (EVar "Error")))
 (DTypeSig false "capture" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Record"))) (TyApp (TyCon "Logger") (TyVar "e"))))
@@ -412,7 +412,7 @@ prop "textLine is one line" (msg : String) (value : String) =
 (DFunDef false "record" ((PVar "lvl") (PVar "msg") (PVar "fs")) (ERecordCreate "Record" ((fa "level" (EVar "lvl")) (fa "message" (EVar "msg")) (fa "fields" (EVar "fs")))))
 (DTest false "levels order from Debug to Error and display in capitals" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "Debug") (EVar "Info")) (EBinOp "<" (EVar "Info") (EVar "Warn"))) (EBinOp "<" (EVar "Warn") (EVar "Error")))) (EApp (EApp (EVar "expectEqual") (EVar "levels")) (EApp (EVar "sort") (EListLit (EVar "Error") (EVar "Warn") (EVar "Debug") (EVar "Info")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "DEBUG")) (ELit (LString "INFO")) (ELit (LString "WARN")) (ELit (LString "ERROR")))) (EApp (EApp (EVar "map") (EVar "display")) (EVar "levels"))))))
 (DTest false "parseLevel reads the four names and warning in any case" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "map") (EVar "Some")) (EListLit (EVar "Debug") (EVar "Debug") (EVar "Info") (EVar "Info") (EVar "Warn") (EVar "Warn") (EVar "Warn") (EVar "Error") (EVar "Error")))) (EApp (EApp (EVar "map") (EVar "parseLevel")) (EListLit (ELit (LString "debug")) (ELit (LString "DeBuG")) (ELit (LString "info")) (ELit (LString "INFO")) (ELit (LString "warn")) (ELit (LString "Warning")) (ELit (LString "WARNING")) (ELit (LString "error")) (ELit (LString "Error"))))))))
-(DTest false "parseLevel refuses every other text" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseLevel") (EVar "s"))))) (EListLit (ELit (LString "")) (ELit (LString "verbose")) (ELit (LString "trace")) (ELit (LString "fatal")) (ELit (LString "inf")) (ELit (LString " info")) (ELit (LString "info ")) (ELit (LString "warnings")) (ELit (LString "err"))))))
+(DTest false "parseLevel refuses every other text" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EApp (EVar "expectNone") (EApp (EVar "parseLevel") (EVar "s"))))) (EListLit (ELit (LString "")) (ELit (LString "verbose")) (ELit (LString "trace")) (ELit (LString "fatal")) (ELit (LString "inf")) (ELit (LString " info")) (ELit (LString "info ")) (ELit (LString "warnings")) (ELit (LString "err"))))))
 (DTest false "a logger writes Info and above unless told otherwise" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Info") (EVar "Warn") (EVar "Error"))) (EApp (EVar "writtenLevels") (ELam ((PVar "lg")) (EVar "lg")))))
 (DTest false "atLevel sets the lowest level written" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "levels")) (EApp (EVar "writtenLevels") (EApp (EVar "atLevel") (EVar "Debug")))) (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Info") (EVar "Warn") (EVar "Error"))) (EApp (EVar "writtenLevels") (EApp (EVar "atLevel") (EVar "Info")))) (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Warn") (EVar "Error"))) (EApp (EVar "writtenLevels") (EApp (EVar "atLevel") (EVar "Warn")))) (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Error"))) (EApp (EVar "writtenLevels") (EApp (EVar "atLevel") (EVar "Error")))) (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Error"))) (EApp (EVar "writtenLevels") (ELam ((PVar "lg")) (EApp (EApp (EVar "atLevel") (EVar "Error")) (EApp (EApp (EVar "atLevel") (EVar "Debug")) (EVar "lg")))))))))
 (DTest false "enabled agrees with the minimum level at every pair of levels" (EApp (EVar "expectAll") (EApp (EApp (EVar "flatMap") (ELam ((PVar "minimum")) (EApp (EApp (EVar "map") (ELam ((PVar "lvl")) (EApp (EApp (EVar "expectEqual") (EBinOp ">=" (EVar "lvl") (EVar "minimum"))) (EApp (EApp (EVar "enabled") (EVar "lvl")) (EApp (EApp (EVar "atLevel") (EVar "minimum")) (EApp (EVar "capture") (EApp (EVar "Ref") (EListLit)))))))) (EVar "levels")))) (EVar "levels"))))
@@ -462,7 +462,7 @@ prop "textLine is one line" (msg : String) (value : String) =
 (DUse false (UseGroup ("string") ((mem "contains" false))))
 (DUse false (UseGroup ("time") ((mem "nowEpochSeconds" false))))
 (DUse false (UseGroup ("time" "date_time") ((mem "DateTime" false) (mem "parseRfc3339" false) (mem "toEpochSeconds" false))))
-(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectTrue" false) (mem "fail" false))))
+(DUse false (UseGroup ("test") ((mem "Expectation" false) (mem "expectAll" false) (mem "expectAtLeast" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectNone" false) (mem "expectFalse" false) (mem "expectTrue" false) (mem "fail" false))))
 (DTypeSig false "levels" (TyApp (TyCon "List") (TyCon "Level")))
 (DFunDef false "levels" () (EListLit (EVar "Debug") (EVar "Info") (EVar "Warn") (EVar "Error")))
 (DTypeSig false "capture" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Record"))) (TyApp (TyCon "Logger") (TyVar "e"))))
@@ -481,7 +481,7 @@ prop "textLine is one line" (msg : String) (value : String) =
 (DFunDef false "record" ((PVar "lvl") (PVar "msg") (PVar "fs")) (ERecordCreate "Record" ((fa "level" (EVar "lvl")) (fa "message" (EVar "msg")) (fa "fields" (EVar "fs")))))
 (DTest false "levels order from Debug to Error and display in capitals" (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "Debug") (EVar "Info")) (EBinOp "<" (EVar "Info") (EVar "Warn"))) (EBinOp "<" (EVar "Warn") (EVar "Error")))) (EApp (EApp (EVar "expectEqual") (EVar "levels")) (EApp (EVar "sort") (EListLit (EVar "Error") (EVar "Warn") (EVar "Debug") (EVar "Info")))) (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "DEBUG")) (ELit (LString "INFO")) (ELit (LString "WARN")) (ELit (LString "ERROR")))) (EApp (EApp (EMethodRef "map") (EMethodRef "display")) (EVar "levels"))))))
 (DTest false "parseLevel reads the four names and warning in any case" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EApp (EMethodRef "map") (EVar "Some")) (EListLit (EVar "Debug") (EVar "Debug") (EVar "Info") (EVar "Info") (EVar "Warn") (EVar "Warn") (EVar "Warn") (EVar "Error") (EVar "Error")))) (EApp (EApp (EMethodRef "map") (EVar "parseLevel")) (EListLit (ELit (LString "debug")) (ELit (LString "DeBuG")) (ELit (LString "info")) (ELit (LString "INFO")) (ELit (LString "warn")) (ELit (LString "Warning")) (ELit (LString "WARNING")) (ELit (LString "error")) (ELit (LString "Error"))))))))
-(DTest false "parseLevel refuses every other text" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "parseLevel") (EVar "s"))))) (EListLit (ELit (LString "")) (ELit (LString "verbose")) (ELit (LString "trace")) (ELit (LString "fatal")) (ELit (LString "inf")) (ELit (LString " info")) (ELit (LString "info ")) (ELit (LString "warnings")) (ELit (LString "err"))))))
+(DTest false "parseLevel refuses every other text" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EApp (EVar "expectNone") (EApp (EVar "parseLevel") (EVar "s"))))) (EListLit (ELit (LString "")) (ELit (LString "verbose")) (ELit (LString "trace")) (ELit (LString "fatal")) (ELit (LString "inf")) (ELit (LString " info")) (ELit (LString "info ")) (ELit (LString "warnings")) (ELit (LString "err"))))))
 (DTest false "a logger writes Info and above unless told otherwise" (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Info") (EVar "Warn") (EVar "Error"))) (EApp (EVar "writtenLevels") (ELam ((PVar "lg")) (EVar "lg")))))
 (DTest false "atLevel sets the lowest level written" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "levels")) (EApp (EVar "writtenLevels") (EApp (EVar "atLevel") (EVar "Debug")))) (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Info") (EVar "Warn") (EVar "Error"))) (EApp (EVar "writtenLevels") (EApp (EVar "atLevel") (EVar "Info")))) (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Warn") (EVar "Error"))) (EApp (EVar "writtenLevels") (EApp (EVar "atLevel") (EVar "Warn")))) (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Error"))) (EApp (EVar "writtenLevels") (EApp (EVar "atLevel") (EVar "Error")))) (EApp (EApp (EVar "expectEqual") (EListLit (EVar "Error"))) (EApp (EVar "writtenLevels") (ELam ((PVar "lg")) (EApp (EApp (EVar "atLevel") (EVar "Error")) (EApp (EApp (EVar "atLevel") (EVar "Debug")) (EVar "lg")))))))))
 (DTest false "enabled agrees with the minimum level at every pair of levels" (EApp (EVar "expectAll") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "minimum")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "lvl")) (EApp (EApp (EVar "expectEqual") (EBinOp ">=" (EVar "lvl") (EDictApp "minimum"))) (EApp (EApp (EVar "enabled") (EVar "lvl")) (EApp (EApp (EVar "atLevel") (EDictApp "minimum")) (EApp (EVar "capture") (EApp (EVar "Ref") (EListLit)))))))) (EVar "levels")))) (EVar "levels"))))

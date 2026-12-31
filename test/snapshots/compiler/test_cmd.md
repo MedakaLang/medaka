@@ -1,5 +1,5 @@
 # META
-source_lines=615
+source_lines=614
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` of one file, from its path to its
@@ -17,20 +17,21 @@ import tools.target_parse.{
   TestTarget(..), parseTargetResult, targetExamples, targetPropLines,
   targetUnder
 }
-import driver.loader.{
-  namelessFault, packageFaultsOf, targetSearchRoots, readKeptTarget
-}
+import driver.loader.{namelessFault}
+import driver.load_graph.{packageFaultsOf}
+import driver.search_roots.{targetSearchRoots}
+import driver.source_read.{readKeptTarget}
 import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
 import driver.profile_select.{carryManifestProfile}
-import eval.eval.{currentEvalFile}
+import eval.abort.{currentEvalFile}
 import tools.doctest.{
   RunResult, Engine, engineName, DoctestBatch, hasUseDecls, exampleExpected,
   printNotRun
 }
 import tools.native_probe.{NativeArmResults, runMergedNativeArms}
-import tools.probe_backend.{probeBackendOf}
+import tools.probe_backend.{ProbeSubject(..), probeBackendOf}
 import tools.prop_runner.{hasProps}
 import tools.test_pins.{TargetPins}
 import tools.test_pins_report.{
@@ -363,9 +364,7 @@ nativeRunsFor merging run trees batch = do
   backend <- probeBackendOf engine
   Some
     (runMergedNativeArms
-      backend
-      run.target.path
-      run.target.source
+      (ProbeSubject backend run.target.path run.target.source)
       (if isNonEmptyL batch.examples then Some batch else None)
       (nativeTestArmsOf run.options run.target run.pins engine)
       (nativePropPhase run.options run.target run.pins engine trees))
@@ -620,15 +619,18 @@ runTestOne options report target =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "parseTargetResult" false) (mem "targetExamples" false) (mem "targetPropLines" false) (mem "targetUnder" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
 (DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "currentEvalFile" false))))
+(DUse false (UseGroup ("eval" "abort") ((mem "currentEvalFile" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "RunResult" false) (mem "Engine" false) (mem "engineName" false) (mem "DoctestBatch" false) (mem "hasUseDecls" false) (mem "exampleExpected" false) (mem "printNotRun" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" false) (mem "runMergedNativeArms" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "probeBackendOf" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeSubject" true) (mem "probeBackendOf" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
 (DUse false (UseGroup ("tools" "test_pins_report") ((mem "GradedProp" false) (mem "GradedTest" false) (mem "gradeProps" false) (mem "gradeTests" false) (mem "knownRedCountProps" false) (mem "knownRedCountTests" false))))
@@ -677,7 +679,7 @@ runTestOne options report target =
 (DTypeSig false "singleNativeRuns" (TyFun (TyCon "TestRun") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")))) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees"))) (TyApp (TyCon "Option") (TyCon "NativeArmResults"))))))))
 (DFunDef false "singleNativeRuns" ((PVar "run") (PVar "trees") (PVar "batch")) (EBlock (DoLet false false (PVar "merging") (EApp (EApp (EVar "mergingEngine") (EVar "run")) (EVar "batch"))) (DoLet false false (PVar "early") (EIf (EBinOp "&&" (EApp (EVar "isSome") (EVar "merging")) (EApp (EApp (EVar "runsLaterPhases") (EFieldAccess (EVar "run") "options")) (EFieldAccess (EVar "run") "target"))) (EApp (EVar "Some") (EApp (EVar "trees") (ELit LUnit))) (EVar "None"))) (DoLet false false (PVar "merged") (EApp (EApp (EApp (EApp (EVar "nativeRunsFor") (EVar "merging")) (EVar "run")) (EApp (EApp (EVar "optionOr") (EVar "unreadTrees")) (EVar "early"))) (EVar "batch"))) (DoExpr (ETuple (EVar "early") (EVar "merged")))))
 (DTypeSig false "nativeRunsFor" (TyFun (TyApp (TyCon "Option") (TyCon "Engine")) (TyFun (TyCon "TestRun") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "NativeArmResults"))))))))
-(DFunDef false "nativeRunsFor" ((PVar "merging") (PVar "run") (PVar "trees") (PVar "batch")) (EApp (EApp (EVar "$core.andThen") (EVar "merging")) (ELam ((PVar "engine")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeBackendOf") (EVar "engine"))) (ELam ((PVar "backend")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runMergedNativeArms") (EVar "backend")) (EFieldAccess (EFieldAccess (EVar "run") "target") "path")) (EFieldAccess (EFieldAccess (EVar "run") "target") "source")) (EIf (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "batch") "examples")) (EApp (EVar "Some") (EVar "batch")) (EVar "None"))) (EApp (EApp (EApp (EApp (EVar "nativeTestArmsOf") (EFieldAccess (EVar "run") "options")) (EFieldAccess (EVar "run") "target")) (EFieldAccess (EVar "run") "pins")) (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EVar "nativePropPhase") (EFieldAccess (EVar "run") "options")) (EFieldAccess (EVar "run") "target")) (EFieldAccess (EVar "run") "pins")) (EVar "engine")) (EVar "trees")))))))))
+(DFunDef false "nativeRunsFor" ((PVar "merging") (PVar "run") (PVar "trees") (PVar "batch")) (EApp (EApp (EVar "$core.andThen") (EVar "merging")) (ELam ((PVar "engine")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeBackendOf") (EVar "engine"))) (ELam ((PVar "backend")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "runMergedNativeArms") (EApp (EApp (EApp (EVar "ProbeSubject") (EVar "backend")) (EFieldAccess (EFieldAccess (EVar "run") "target") "path")) (EFieldAccess (EFieldAccess (EVar "run") "target") "source"))) (EIf (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "batch") "examples")) (EApp (EVar "Some") (EVar "batch")) (EVar "None"))) (EApp (EApp (EApp (EApp (EVar "nativeTestArmsOf") (EFieldAccess (EVar "run") "options")) (EFieldAccess (EVar "run") "target")) (EFieldAccess (EVar "run") "pins")) (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EVar "nativePropPhase") (EFieldAccess (EVar "run") "options")) (EFieldAccess (EVar "run") "target")) (EFieldAccess (EVar "run") "pins")) (EVar "engine")) (EVar "trees")))))))))
 (DTypeSig false "runDoctests" (TyFun (TyCon "Report") (TyFun (TyCon "TestRun") (TyFun (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally")))))))))
 (DFunDef false "runDoctests" ((PVar "report") (PVar "run") (PVar "interpreted") (PVar "merged") (PVar "batch")) (EBlock (DoExpr (EMatch (EVar "report") (arm (PCon "EveryRow") () (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "running doctests in ")) (EFieldAccess (EFieldAccess (EVar "run") "target") "path")))) (arm (PCon "OmitPlainPasses") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "printNotRun") (EFieldAccess (EFieldAccess (EVar "run") "target") "path")) (EApp (EApp (EVar "notRunLines") (EFieldAccess (EFieldAccess (EVar "run") "options") "filter")) (EFieldAccess (EVar "run") "target")))) (DoExpr (EMatch (EFieldAccess (EVar "batch") "examples") (arm (PList) () (EBlock (DoExpr (EMatch (EVar "report") (arm (PCon "EveryRow") () (EApp (EVar "putStrLn") (ELit (LString "  (no doctests found)")))) (arm (PCon "OmitPlainPasses") () (ELit LUnit)))) (DoExpr (ETuple (EVar "True") (EVar "noTally"))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "runEngines") (EFieldAccess (EFieldAccess (EVar "run") "options") "engines")) (EVar "report")) (EFieldAccess (EFieldAccess (EVar "run") "target") "path")) (ELam ((PVar "engine")) (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "engine")) (EFieldAccess (EVar "run") "target")) (EVar "interpreted")) (EVar "merged")) (EVar "batch")))))))))
 (DTypeSig false "runEngines" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Engine") (TyEffect ("IO") None (TyCon "RunResult"))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally"))))))))
@@ -705,15 +707,18 @@ runTestOne options report target =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "parseTargetResult" false) (mem "targetExamples" false) (mem "targetPropLines" false) (mem "targetUnder" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
 (DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "currentEvalFile" false))))
+(DUse false (UseGroup ("eval" "abort") ((mem "currentEvalFile" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "RunResult" false) (mem "Engine" false) (mem "engineName" false) (mem "DoctestBatch" false) (mem "hasUseDecls" false) (mem "exampleExpected" false) (mem "printNotRun" false))))
 (DUse false (UseGroup ("tools" "native_probe") ((mem "NativeArmResults" false) (mem "runMergedNativeArms" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "probeBackendOf" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeSubject" true) (mem "probeBackendOf" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
 (DUse false (UseGroup ("tools" "test_pins_report") ((mem "GradedProp" false) (mem "GradedTest" false) (mem "gradeProps" false) (mem "gradeTests" false) (mem "knownRedCountProps" false) (mem "knownRedCountTests" false))))
@@ -762,7 +767,7 @@ runTestOne options report target =
 (DTypeSig false "singleNativeRuns" (TyFun (TyCon "TestRun") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")))) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees"))) (TyApp (TyCon "Option") (TyCon "NativeArmResults"))))))))
 (DFunDef false "singleNativeRuns" ((PVar "run") (PVar "trees") (PVar "batch")) (EBlock (DoLet false false (PVar "merging") (EApp (EApp (EVar "mergingEngine") (EVar "run")) (EVar "batch"))) (DoLet false false (PVar "early") (EIf (EBinOp "&&" (EApp (EVar "isSome") (EVar "merging")) (EApp (EApp (EVar "runsLaterPhases") (EFieldAccess (EVar "run") "options")) (EFieldAccess (EVar "run") "target"))) (EApp (EVar "Some") (EApp (EVar "trees") (ELit LUnit))) (EVar "None"))) (DoLet false false (PVar "merged") (EApp (EApp (EApp (EApp (EVar "nativeRunsFor") (EVar "merging")) (EVar "run")) (EApp (EApp (EVar "optionOr") (EVar "unreadTrees")) (EVar "early"))) (EVar "batch"))) (DoExpr (ETuple (EVar "early") (EVar "merged")))))
 (DTypeSig false "nativeRunsFor" (TyFun (TyApp (TyCon "Option") (TyCon "Engine")) (TyFun (TyCon "TestRun") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ProgramTrees")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "NativeArmResults"))))))))
-(DFunDef false "nativeRunsFor" ((PVar "merging") (PVar "run") (PVar "trees") (PVar "batch")) (EApp (EApp (EVar "$core.andThen") (EVar "merging")) (ELam ((PVar "engine")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeBackendOf") (EVar "engine"))) (ELam ((PVar "backend")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runMergedNativeArms") (EVar "backend")) (EFieldAccess (EFieldAccess (EVar "run") "target") "path")) (EFieldAccess (EFieldAccess (EVar "run") "target") "source")) (EIf (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "batch") "examples")) (EApp (EVar "Some") (EVar "batch")) (EVar "None"))) (EApp (EApp (EApp (EApp (EVar "nativeTestArmsOf") (EFieldAccess (EVar "run") "options")) (EFieldAccess (EVar "run") "target")) (EFieldAccess (EVar "run") "pins")) (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EVar "nativePropPhase") (EFieldAccess (EVar "run") "options")) (EFieldAccess (EVar "run") "target")) (EFieldAccess (EVar "run") "pins")) (EVar "engine")) (EVar "trees")))))))))
+(DFunDef false "nativeRunsFor" ((PVar "merging") (PVar "run") (PVar "trees") (PVar "batch")) (EApp (EApp (EVar "$core.andThen") (EVar "merging")) (ELam ((PVar "engine")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "probeBackendOf") (EVar "engine"))) (ELam ((PVar "backend")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "runMergedNativeArms") (EApp (EApp (EApp (EVar "ProbeSubject") (EVar "backend")) (EFieldAccess (EFieldAccess (EVar "run") "target") "path")) (EFieldAccess (EFieldAccess (EVar "run") "target") "source"))) (EIf (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "batch") "examples")) (EApp (EVar "Some") (EVar "batch")) (EVar "None"))) (EApp (EApp (EApp (EApp (EVar "nativeTestArmsOf") (EFieldAccess (EVar "run") "options")) (EFieldAccess (EVar "run") "target")) (EFieldAccess (EVar "run") "pins")) (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EVar "nativePropPhase") (EFieldAccess (EVar "run") "options")) (EFieldAccess (EVar "run") "target")) (EFieldAccess (EVar "run") "pins")) (EVar "engine")) (EVar "trees")))))))))
 (DTypeSig false "runDoctests" (TyFun (TyCon "Report") (TyFun (TyCon "TestRun") (TyFun (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally")))))))))
 (DFunDef false "runDoctests" ((PVar "report") (PVar "run") (PVar "interpreted") (PVar "merged") (PVar "batch")) (EBlock (DoExpr (EMatch (EVar "report") (arm (PCon "EveryRow") () (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "running doctests in ")) (EFieldAccess (EFieldAccess (EVar "run") "target") "path")))) (arm (PCon "OmitPlainPasses") () (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "printNotRun") (EFieldAccess (EFieldAccess (EVar "run") "target") "path")) (EApp (EApp (EVar "notRunLines") (EFieldAccess (EFieldAccess (EVar "run") "options") "filter")) (EFieldAccess (EVar "run") "target")))) (DoExpr (EMatch (EFieldAccess (EVar "batch") "examples") (arm (PList) () (EBlock (DoExpr (EMatch (EVar "report") (arm (PCon "EveryRow") () (EApp (EVar "putStrLn") (ELit (LString "  (no doctests found)")))) (arm (PCon "OmitPlainPasses") () (ELit LUnit)))) (DoExpr (ETuple (EVar "True") (EVar "noTally"))))) (arm PWild () (EApp (EApp (EApp (EApp (EVar "runEngines") (EFieldAccess (EFieldAccess (EVar "run") "options") "engines")) (EVar "report")) (EFieldAccess (EFieldAccess (EVar "run") "target") "path")) (ELam ((PVar "engine")) (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "engine")) (EFieldAccess (EVar "run") "target")) (EVar "interpreted")) (EVar "merged")) (EVar "batch")))))))))
 (DTypeSig false "runEngines" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Engine") (TyEffect ("IO") None (TyCon "RunResult"))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally"))))))))

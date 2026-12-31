@@ -2,7 +2,8 @@
 -- a VM session (`repl_session`), linked against the standard library package
 -- of this binary. Values live in the session between inputs, and a runtime
 -- error is the failure of the input that raised it.
-import frontend.ast.{Decl(..), Expr, ExternDecl(..), Loc}
+import types.tc_drive.{DriveInputs}
+import frontend.ast.{Decl(..), ExternDecl(..)}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.parser.{
   ParseError, parseLocatedResult, parseErrorLine, parseErrorCol
@@ -16,7 +17,7 @@ import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
 import driver.stage_diags.{resDiagText}
 import driver.diag_text.{tcDiagText}
 import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
-import driver.loader.{EntryTrust(..)}
+import driver.module_trust.{EntryTrust(..)}
 import support.ordmap.{OrdMap, omEmpty, omLookup}
 import ir.core_ir.{LinkedRows}
 import tools.vm_run.{
@@ -28,12 +29,11 @@ import tools.repl_session.{
   prepareQuery, acceptDeclarations, acceptExpression, runExpression, resultOnly,
   sessionRows, expressionScheme, sessionBindings, sessionTypeIdentity,
   linkedWith, checkedAs, prepareModule, acceptModule, holdsModule, inputMethods,
-  LibraryModule(..), withLibraries
+  LibraryModule(..), PromptExpr(..), withLibraries
 }
-import types.publish.{PubScheme(..), TcReport(..), ppPubScheme}
+import types.publish.{ModDiags(..), PubScheme(..), TcReport(..), ppPubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{selectedProfile}
-import types.tc_types.{DriveInputs}
 import tools.doctest.{hasUseDecls}
 import tools.repl.{
   importRoots, importedModules, needsMore, printParseErr, replResultScheme
@@ -68,13 +68,13 @@ loadLibraries : String ->
   <IO> Result String (List LibraryModule, List Decl)
 loadLibraries stdlibDir roots parsed source = do
   (modules, sources, entry) <- importedModules roots parsed source
-  let library (mid, path, decls) =
+  let library m =
     LibraryModule
-      mid
-      path
-      (optionOr "" (omLookup path sources))
-      decls
-      (startsWith "\{stdlibDir}/" path)
+      m.modId
+      m.path
+      (optionOr "" (omLookup m.path sources))
+      m.decls
+      (startsWith "\{stdlibDir}/" m.path)
   Ok (map library modules, entry)
 
 -- The host over the prelude [prelude] of the stdlib at [stdlibDir], whose
@@ -117,18 +117,21 @@ expressionPrefix = "main = "
 expressionOffset : Int
 expressionOffset = stringLength expressionPrefix
 
--- [source] read as an expression, with its location. An Err is the parse
--- error of that reading, or None when the text parses as something else.
-expressionOf : String -> Result (Option ParseError) (Loc, Expr)
+-- [source] read as an expression. An Err is the parse error of that reading, or
+-- None when the text parses as something else.
+expressionOf : String -> Result (Option ParseError) PromptExpr
 expressionOf source = match parseLocatedResult (expressionPrefix ++ source)
-  Ok [DFunDef _ "main" [] body site _] => Ok (site, body)
+  Ok [DFunDef _ "main" [] body site _] =>
+    Ok PromptExpr { text = source, site = site, body = body }
   Ok _ => Err None
   Err e => Err (Some e)
 
 reportLines : TcReport -> List String
 reportLines report =
   unique
-    (flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
+    (flatMap
+        ((ModDiags { errors, ... }) => map tcDiagText errors)
+        report.trDiagnostics
       ++ map (e => tcDiagText (snd e)) report.trResidual)
 
 resolveLines : Result (List ResError) a -> Result (List String) a
@@ -167,10 +170,10 @@ rendering : ReplHost ->
   String ->
   Result (List String) (ReplInput, SessionObject)
 rendering host scope source = do
-  (site, body) <- mapErr
+  e <- mapErr
     (_ => ["the result rendering does not parse"])
     (expressionOf source)
-  input <- resolveLines (prepareExpression scope source site body)
+  input <- resolveLines (prepareExpression scope e)
   (_, built) <- compiled host scope input
   Ok (input, built)
 
@@ -278,15 +281,13 @@ unsaved host state source input typed built =
       _ <- oneLine (runExpression input built.object)
       Ok (state, resultLine text (Err []))
 
--- The type of [body] as general as its text is, which is not evaluated.
+-- The type of [e] as general as its text is, which is not evaluated.
 generalScheme : ReplHost ->
   ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
+  PromptExpr ->
   <IO> Result (List String) (Option PubScheme)
-generalScheme host state source site body = do
-  input <- resolveHinted host (prepareQuery state source site body)
+generalScheme host state e = do
+  input <- resolveHinted host (prepareQuery state e)
   typed <- mapErr reportLines (checkInput host.settings input)
   Ok (unsavedScheme typed)
 
@@ -295,36 +296,30 @@ generalScheme host state source site body = do
 -- general type; any other value has no type to be evaluated at.
 unapplied : ReplHost ->
   ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
+  PromptExpr ->
   List String ->
   <IO> Result (List String) (ReplSession, List String)
-unapplied host state source site body failure =
-  match generalScheme host state source site body
-    Ok (Some scheme) =>
-      if isFunction scheme then
-        Ok (state, resultLine (ppPubScheme scheme) (Ok "<closure>"))
-      else
-        Err failure
-    _ => Err failure
+unapplied host state e failure = match generalScheme host state e
+  Ok (Some scheme) =>
+    if isFunction scheme then
+      Ok (state, resultLine (ppPubScheme scheme) (Ok "<closure>"))
+    else
+      Err failure
+  _ => Err failure
 
--- The session after evaluating the expression [body], with the line to print:
+-- The session after evaluating the expression [e], with the line to print:
 -- the value and its type, a function as `<closure>`, or the type alone when
 -- the value has no rendering.
-export
 evaluate : ReplHost ->
   ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
+  PromptExpr ->
   <IO> Result (List String) (ReplSession, List String)
-evaluate host state source site body = do
-  input <- resolveHinted host (prepareExpression state source site body)
+evaluate host state e = do
+  input <- resolveHinted host (prepareExpression state e)
   match compiled host state input
-    Err failure => unapplied host state source site body failure
+    Err failure => unapplied host state e failure
     Ok (typed, built) => match expressionScheme input typed.checked
-      Err _ => unsaved host state source input typed built
+      Err _ => unsaved host state e.text input typed built
       Ok scheme => do
         (next, _) <- oneLine (acceptExpression input built.object typed.checked)
         if isFunction scheme then
@@ -342,16 +337,12 @@ evaluate host state source site body = do
               (rendered host (resultOnly next) "debug it"),
           )
 
--- The type of the expression [body], which is not evaluated.
-export
+-- The type of the expression [e], which is not evaluated.
 typeOf : ReplHost ->
   ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
+  PromptExpr ->
   <IO> Result (List String) String
-typeOf host state source site body =
-  map schemeText (generalScheme host state source site body)
+typeOf host state e = map schemeText (generalScheme host state e)
 
 declaredLine : Decl -> Option String
 declaredLine (DData { dataName = name }) = Some "type \{name}"
@@ -366,7 +357,6 @@ valueLine (name, scheme) = "val \{name} : \{ppPubScheme scheme}"
 -- [state] holding the modules the imports of [parsed] load, with [parsed] as
 -- the load leaves it, each import naming its module by the id the session holds
 -- it under. The modules stay held when the input that asked for them is refused.
-export
 holdingImports : ReplHost ->
   ReplSession ->
   String ->
@@ -441,7 +431,7 @@ declaredValueLine : ReplHost ->
   <IO> String
 declaredValueLine host next methods (name, scheme) =
   if elem name methods then match expressionOf name
-    Ok (site, body) => match typeOf host next name site body
+    Ok e => match typeOf host next e
       Ok text => "val \{name} : \{text}"
       Err _ => valueLine (name, scheme)
     Err _ => valueLine (name, scheme)
@@ -451,7 +441,6 @@ declaredValueLine host next methods (name, scheme) =
 -- The session after the declarations [parsed], with a line for each value,
 -- type and interface they declare. [state] holds the modules they import, and
 -- [parsed] names them as it does (`holdingImports`).
-export
 declare : ReplHost ->
   ReplSession ->
   String ->
@@ -475,7 +464,6 @@ declare host state source parsed = do
 
 -- A line for each value the session binds, in name order. The last result is
 -- no declaration of the user's.
-export
 browse : ReplSession -> List String
 browse state =
   map valueLine (filter ((name, _) => name /= "it") (sessionBindings state))
@@ -518,7 +506,7 @@ dispatchInput host state source =
   if trimAscii source == "" then
     state
   else match expressionOf source
-    Ok (site, body) => settled state (evaluate host state source site body)
+    Ok e => settled state (evaluate host state e)
     Err exprError => match parseLocatedResult source
       Ok [] => state
       Ok decls => match holdingImports host state source decls
@@ -539,7 +527,7 @@ typeCommand host state commandLength source =
   else match expressionOf source
     Err (Some e) => printParseErr (expressionOffset - commandLength) e
     Err None => ePutStrLn ":type requires an expression"
-    Ok (site, body) => match typeOf host state source site body
+    Ok e => match typeOf host state e
       Ok text => putStrLn text
       Err errors => each printErr errors
 

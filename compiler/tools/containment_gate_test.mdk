@@ -1716,11 +1716,10 @@ sampleHooks =
 test "hook leg: a complete set of hooks has no findings" =
   hookRed [] sampleHooks []
 
-test "red: an extern with a row and no hook" = hookRed [] (join
-  "\n"
-  (filter (l => not (contains "netSend" l)) (lines sampleHooks))) [
-  "extern `netSend` has a row and no mdk_performed_extern call",
-]
+test "red: an extern with a row and no hook" = hookRed
+  []
+  (join "\n" (filter (l => not (contains "netSend" l)) (lines sampleHooks)))
+  ["extern `netSend` has a row and no mdk_performed_extern call"]
 
 test "red: a hook for an extern listed as having none, and a hook for an extern with no row" =
   hookRed

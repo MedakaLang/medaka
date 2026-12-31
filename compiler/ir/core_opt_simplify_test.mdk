@@ -1,6 +1,6 @@
 import test.{
-  expectAll, expectEqual, expectGreaterThan, expectLessThan, expectNotEqual,
-  expectTrue
+  expectAll, expectEqual, expectNone, expectGreaterThan, expectLessThan,
+  expectNotEqual, expectTrue
 }
 import types.runtime_types.{BinderTypeTable}
 import frontend.ast.{
@@ -1838,10 +1838,10 @@ test "a block whose statements depend on one another is left to the lets in turn
   let last = CSExpr (unwrap "s" "y")
   let s = letStmt "s" (some (name "a"))
   expectAll [
-    expectEqual None (byReader [s, CSAssign "a" (int 1), last]),
-    expectEqual None (byReader [s, letStmt "s" (some (name "b")), last]),
-    expectEqual None (byReader [letStmt "t" (name "s"), s, last]),
-    expectEqual None (byReader [letStmt "a" (name "s"), s, last]),
+    expectNone (byReader [s, CSAssign "a" (int 1), last]),
+    expectNone (byReader [s, letStmt "s" (some (name "b")), last]),
+    expectNone (byReader [letStmt "t" (name "s"), s, last]),
+    expectNone (byReader [letStmt "a" (name "s"), s, last]),
   ]
 
 -- [n] constructor `let`s, each before a `let` of a decision on it.

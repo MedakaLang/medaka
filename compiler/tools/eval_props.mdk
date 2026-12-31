@@ -28,7 +28,7 @@
 
 import json.{Json(..), jObject, parse, render, get, asInt, asString}
 import support.util.{splitNl, joinNl, startsWith, anyList}
-import tools.doctest.{ExResult(..), exResultJsonFields}
+import tools.doctest.{ExResult(..), TestRow(..), exResultJsonFields}
 import tools.probe_transcript.{
   Chunk(..),
   chunksOf,
@@ -60,7 +60,7 @@ public export data EvalWorkerRequest =
 -- What the worker answered: its property rows and its `test` or example rows,
 -- each in request order.
 public export data EvalWorkerRows =
-  EvalWorkerRows (List PropResult) (List (String, Int, ExResult))
+  EvalWorkerRows (List PropResult) (List TestRow)
 
 -- One decoded row, before the two kinds are split apart.
 data WorkerRow = WorkerPropRow PropResult | WorkerTestRow String Int ExResult
@@ -153,7 +153,6 @@ emitRows nonce i (row :: rest) = do
   let _ = emitEvalPropRow nonce i row
   emitRows nonce (i + 1) rest
 
-export
 propResultJson : PropResult -> Json
 propResultJson (PropResult engine name status failure detail seed cases) = jObject
   [
@@ -166,14 +165,12 @@ propResultJson (PropResult engine name status failure detail seed cases) = jObje
     ("cases", JInt cases),
   ]
 
-export
 testResultJson : String -> Int -> ExResult -> Json
 testResultJson name line result =
   jObject
     ([("kind", JString "test"), ("name", JString name), ("line", JInt line)]
       ++ exResultJsonFields result)
 
-export
 propStatusText : PropStatus -> String
 propStatusText PropPassedResult = "pass"
 propStatusText PropFailedResult = "fail"
@@ -184,7 +181,6 @@ propFailureKindJson : Option PropFailureKind -> Json
 propFailureKindJson None = JNull
 propFailureKindJson (Some kind) = JString (propFailureKindText kind)
 
-export
 propFailureKindText : PropFailureKind -> String
 propFailureKindText PropLawFalse = "law-false"
 propFailureKindText PropCapabilityError = "capability"
@@ -232,7 +228,7 @@ splitRows (row :: rest) = match (row, splitRows rest)
   (WorkerPropRow result, EvalWorkerRows props tests) =>
     EvalWorkerRows (result :: props) tests
   (WorkerTestRow name line result, EvalWorkerRows props tests) =>
-    EvalWorkerRows props ((name, line, result) :: tests)
+    EvalWorkerRows props (TestRow name line result :: tests)
 
 prefixRows : List EvalWorkerRequest -> List Chunk -> Int -> List WorkerRow
 prefixRows (request :: rest) ((Chunk tag lines True) :: chunks) i

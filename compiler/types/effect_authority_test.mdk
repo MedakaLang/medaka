@@ -1,7 +1,7 @@
 -- The anti-laundering matrix for named authorities: every negative beside its
 -- honest control, observed through production inference on tiny programs.
 -- The rows come from docs/ops/EFFECTS-REARCHITECTURE-HANDOFF.md.
-import types.tc_types.{StepKeys(..)}
+import types.tc_drive.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{
   Expectation,
@@ -21,7 +21,7 @@ import frontend.parser.{parseLocated}
 import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkOneDiags, checkOneSchemeFullK,
-  checkModulesDiagsChain, ModDiags, tcCode, tcMsg, TcDiag(..)
+  checkModulesDiagsChain, ModDiags(..), tcCode, tcMsg, TcDiag(..)
 }
 import types.repr.{Scheme(..), ppScheme}
 import frontend.ast.{Loc(..)}
@@ -944,7 +944,7 @@ claimCodes : String -> List String
 claimCodes body = moduleCodesOf provider body
 
 moduleCodes : ModDiags -> List String
-moduleCodes (_, (_, errors, _)) = map (d => codeText (tcCode d)) errors
+moduleCodes (ModDiags { errors, ... }) = map (d => codeText (tcCode d)) errors
 
 claimAccepts : String -> Expectation
 claimAccepts body = expectEqual [] (claimCodes body)
@@ -2049,7 +2049,7 @@ libCodes : String -> List String
 libCodes body =
   flatMap
     (m => match m
-      (_, (_, errors, _)) => map (d => codeText (tcCode d)) errors)
+      ModDiags { errors, ... } => map (d => codeText (tcCode d)) errors)
     (checkModulesDiagsChain
       defaultDriveInputs
       ""
@@ -2141,7 +2141,7 @@ aliasResidualLine =
   let diags =
     flatMap
       (m => match m
-        (_, (_, errors, _)) => errors)
+        ModDiags { errors, ... } => errors)
       (checkModulesDiagsChain
         defaultDriveInputs
         ""
@@ -4378,7 +4378,10 @@ test "a bound written on a binder is the body's to assume and a use's to meet" =
     ),
     (
       "a use through an unsigned wrapper",
-      rejects (slots ++ "via x = g x\nbad = via \"etc/a\"\n"),
+      rejects (slots ++ """
+        via x = g x
+        bad = via "etc/a"
+        """),
     ),
     (
       "a use as a function over any text",
@@ -4704,7 +4707,10 @@ test "a binder's bound prints on the binder, the form a signature writes" = expe
       expectEqual
         "(a : String @FileRead \"cfg/*\") -> String @a"
         (schemeOf
-          "g : (a : String @FileRead \"cfg/*\") -> String @a\ng x = x\n"
+          """
+          g : (a : String @FileRead "cfg/*") -> String @a
+          g x = x
+          """
           "g"),
     ),
     (
@@ -4807,13 +4813,19 @@ test "an importer is held to an exported binder's bound" = expectEach [
     "a use within the bound",
     expectEqual
       []
-      (importerCodes boundExporter "import provider.{g}\nok = g \"cfg/a\"\n"),
+      (importerCodes boundExporter """
+        import provider.{g}
+        ok = g "cfg/a"
+        """),
   ),
   (
     "a use outside the bound",
     expectEqual
       ["T-AUTHORITY"]
-      (importerCodes boundExporter "import provider.{g}\nbad = g \"etc/a\"\n"),
+      (importerCodes boundExporter """
+        import provider.{g}
+        bad = g "etc/a"
+        """),
   ),
   (
     "an impl in the importer assumes the bound",

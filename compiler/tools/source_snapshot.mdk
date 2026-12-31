@@ -24,8 +24,3 @@ public export data SourceRevision =
 export
 revisionId : SourceRevision -> SnapshotId
 revisionId (SourceRevision uri _ generation _) = SnapshotId uri generation
-
-export
-snapshotFromRevision : SourceRevision -> SourceSnapshot
-snapshotFromRevision (SourceRevision uri version generation text) =
-  makeSnapshot uri version generation text

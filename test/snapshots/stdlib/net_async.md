@@ -1,5 +1,5 @@
 # META
-source_lines=358
+source_lines=355
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP under the async scheduler: the `net` operations in a form that
@@ -216,9 +216,9 @@ sendWindow : Connection h ->
   Int ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Int)
-sendWindow conn bb off end = deferThen (attempt (u =>
-  trySend conn bb off end)) (step =>
-  sendStep conn bb off end step)
+sendWindow conn bb off end = deferThen
+  (attempt (u => trySend conn bb off end))
+  (step => sendStep conn bb off end step)
 
 trySend : Connection h ->
   ByteBlock ->
@@ -235,10 +235,9 @@ sendStep : Connection h ->
   Int ->
   Result String (Option Int) ->
   Async <Clock, Net h | e> (Result IoError Int)
-sendStep conn bb off end (Ok None) = deferThen (awaitAny [
-  waitWrite (socketFd conn),
-]) (_ =>
-  sendWindow conn bb off end)
+sendStep conn bb off end (Ok None) = deferThen
+  (awaitAny [waitWrite (socketFd conn)])
+  (_ => sendWindow conn bb off end)
 sendStep _ _ _ _ (Ok (Some n)) = deferPure (Ok n)
 sendStep _ _ _ _ (Err e) = deferPure (Err (fromHostText e))
 
@@ -273,10 +272,9 @@ sendFromStep : Connection h ->
   Int ->
   Result String (Option Int) ->
   Async <Clock, Net h | e> (Result IoError Unit)
-sendFromStep conn bb off end (Ok None) = deferThen (awaitAny [
-  waitWrite (socketFd conn),
-]) (_ =>
-  sendFrom conn bb off end)
+sendFromStep conn bb off end (Ok None) = deferThen
+  (awaitAny [waitWrite (socketFd conn)])
+  (_ => sendFrom conn bb off end)
 sendFromStep conn bb off end (Ok (Some n)) = sendFrom conn bb (off + n) end
 sendFromStep _ _ _ _ (Err e) = deferPure (Err (fromHostText e))
 
@@ -356,10 +354,9 @@ serveStep owner lis handle (Err e) =
 handleThenClose : (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
   Connection a ->
   Async <Clock, Net a | e> Unit
-handleThenClose handle conn = deferThen (onCancel
-  (handle conn)
-  (closeQuietly conn)) (_ =>
-  closeQuietly conn)
+handleThenClose handle conn = deferThen
+  (onCancel (handle conn) (closeQuietly conn))
+  (_ => closeQuietly conn)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "liftIO" false) (mem "onCancel" false) (mem "sleep" false) (mem "awaitAny" false) (mem "attempt" false) (mem "checkpoint" false) (mem "waitRead" false) (mem "waitWrite" false))))

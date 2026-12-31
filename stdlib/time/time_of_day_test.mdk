@@ -15,7 +15,7 @@ import time.time_of_day.{
 }
 import time.duration.{toMillis}
 import int.{floorMod}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 
 -- # Helpers
 
@@ -48,20 +48,20 @@ test "fromHmsMilli accepts each field at both ends of its range" = expectAll [
 ]
 
 test "fromHmsMilli refuses each field one step outside its range" = expectAll [
-  expectEqual None (fromHmsMilli 24 0 0 0),
-  expectEqual None (fromHmsMilli (-1) 0 0 0),
-  expectEqual None (fromHmsMilli 7 60 0 0),
-  expectEqual None (fromHmsMilli 7 (-1) 0 0),
-  expectEqual None (fromHmsMilli 7 8 60 0),
-  expectEqual None (fromHmsMilli 7 8 (-1) 0),
-  expectEqual None (fromHmsMilli 7 8 9 1000),
-  expectEqual None (fromHmsMilli 7 8 9 (-1)),
+  expectNone (fromHmsMilli 24 0 0 0),
+  expectNone (fromHmsMilli (-1) 0 0 0),
+  expectNone (fromHmsMilli 7 60 0 0),
+  expectNone (fromHmsMilli 7 (-1) 0 0),
+  expectNone (fromHmsMilli 7 8 60 0),
+  expectNone (fromHmsMilli 7 8 (-1) 0),
+  expectNone (fromHmsMilli 7 8 9 1000),
+  expectNone (fromHmsMilli 7 8 9 (-1)),
 ]
 
 test "fromHms refuses hour 24, minute 60 and a leap second" = expectAll [
-  expectEqual None (fromHms 24 0 0),
-  expectEqual None (fromHms 7 60 0),
-  expectEqual None (fromHms 23 59 60),
+  expectNone (fromHms 24 0 0),
+  expectNone (fromHms 7 60 0),
+  expectNone (fromHms 23 59 60),
 ]
 
 prop "fromHmsMilli answers exactly for fields in range" (h : Int) (m : Int) (s : Int) (ms : Int) =
@@ -121,22 +121,22 @@ test "parseIso reads what formatIso writes" = expectAll [
 ]
 
 test "parseIso refuses a field out of range" = expectAll [
-  expectEqual None (parseIso "24:00:00"),
-  expectEqual None (parseIso "07:60:00"),
-  expectEqual None (parseIso "23:59:60"),
+  expectNone (parseIso "24:00:00"),
+  expectNone (parseIso "07:60:00"),
+  expectNone (parseIso "23:59:60"),
 ]
 
 test "parseIso refuses text formatIso never writes" = expectAll [
-  expectEqual None (parseIso "7:08:09"),
-  expectEqual None (parseIso "07:08"),
-  expectEqual None (parseIso "07:08:09.000"),
-  expectEqual None (parseIso "07:08:09.5"),
-  expectEqual None (parseIso "07:08:09.1234"),
-  expectEqual None (parseIso "07:08:09Z"),
-  expectEqual None (parseIso "07:08:09 "),
-  expectEqual None (parseIso "T07:08:09"),
-  expectEqual None (parseIso "07.08.09"),
-  expectEqual None (parseIso ""),
+  expectNone (parseIso "7:08:09"),
+  expectNone (parseIso "07:08"),
+  expectNone (parseIso "07:08:09.000"),
+  expectNone (parseIso "07:08:09.5"),
+  expectNone (parseIso "07:08:09.1234"),
+  expectNone (parseIso "07:08:09Z"),
+  expectNone (parseIso "07:08:09 "),
+  expectNone (parseIso "T07:08:09"),
+  expectNone (parseIso "07.08.09"),
+  expectNone (parseIso ""),
 ]
 
 prop "parseIso inverts formatIso" (h : Int) (m : Int) (s : Int) (ms : Int) =

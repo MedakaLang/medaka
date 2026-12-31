@@ -12,16 +12,184 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`.
 
-import types.tc_imports.{
-  definerRowsOf, importDefinersOf, importedCtorTypeDecls,
-  importedSchemeOblEntries, originRowsOf, registerImportOverlay
+import types.tc_mark_sets.{
+  AliasKeyBinding(..), ScopeClass(..), ModuleMarking(..)
+}
+import types.tc_effects.{
+  DeclaredBy(..), DeclaredContract(..), beginEffectContract,
+  beginEffectSummaryScope, borrowedEffectCells, checkEffectEscape,
+  checkUndeterminedRetEffVars, closeModuleRows, finishEffectContract,
+  holdDeclared, releaseDeclared, finishEffectSummaryScopeKeeping,
+  flushPendingEscapes, freshEffectSummary, memberEffectRoots,
+  reportEffectSummaryFailures
+}
+import types.tc_term_env.{
+  ordinaryEnvBinding, bindingWithStandalone, extendBindings, extendLocalVar,
+  extendMethodRows, extendTermBindings, extendVars, legacyMethodSchemes,
+  withCtors
 }
 import types.tc_scheme.{generalize, qualConstraintKey, lookupSchemeObls}
 import types.tc_decls_kinds.{kindScopeOf, implHeadStands}
+import types.tc_num_default.{
+  defaultLiveNumRoots, finalizeNumBoundary, numGoalsByVar, numConstrainedIds,
+  tiedSurvivors
+}
+import types.tc_solve.{
+  equateGoalIndices, returnPosMethodNames, goalsMark, goalsSince, goalWindowOf,
+  improveByUniqueImpl, outerRigidIds, refileDeterminedRows,
+  settleDeterminedReads, uOblArgs
+}
+import types.tc_diag_text.{
+  cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, openExportHelp,
+  openExportMsg, ordinalSentinelMsg, topLevelEffectMsg
+}
+import types.tc_foreign.{
+  claimSymbols, directExternSigs, externDecls, foreignSymbolsOf,
+  ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternSymbols,
+  ffiStampMode, nonGeneratedExternDecls
+}
+import types.tc_signatures.{contractBinding, declareRigidVars, preunifySigsEx}
+import types.tc_solve_check.{
+  checkCallObligationsU, declaredPredicateSlots, withKnownSupers,
+  funSlotTableAfterPass, registerConstraintRegs, registerInferredConstraints,
+  rejectUnsuppliedCalls, setModulePredicateSlots
+}
+import types.tc_unify.{unify, unifyIn}
+import types.tc_goals.{GoalKind(..), ObligationSite(..), UObligation(..)}
+import types.tc_types.{
+  setFunConstraintDeclared, setMethodPredicateSlots, CheckRunSeed(..),
+  DynCtx(..), DrainFinding(..), GraphCtx(..), GraphMarks(..), GroupCtx(..),
+  ModuleCtx(..), StampCtx(..), TcEnv(..), dynFor
+}
+import types.tc_diag.{
+  leavingSaidErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
+  pushTypeErrorOnce, typeScopeIn
+}
+import types.tc_unify_rows.{rowInto, bindRow}
+import types.tc_slots.{
+  emptyMethodRowUniverse, MethodSchemeRow, MethodRowUniverse(..),
+  MethodPredicateSlot(..)
+}
+import types.tc_init.{
+  InitInputs(..), StoredFacts, InitViolation(..), aliasImports, bindsValue,
+  initInputsAt, initOrder, initRulesAndOrder, initValueGraphOf,
+  narrowSolvedSites, narrowablePart, storeRowsOf, storedDefsOf, storedFactsAt
+}
+import types.tc_discard.{settleIndexDiscards}
+import types.tc_literal_ranges.{checkFixedWidthLiterals, checkWideLiterals}
+import types.tc_class_env.{
+  ceLookupAt, ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd,
+  ceRowSupers, ceRowsVisibleAt
+}
+import types.tc_grants.{
+  clausesOf, recordForcedBound, recordForcedFileBound, recordMethodGrants,
+  recordTopGrants, settleModuleFileBounds
+}
+import types.tc_global.{
+  calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
+  checkPhantomMethods, checkSuperImpls, inferDefaultBodies, inferUserImplBodies,
+  numCallObls, checkImplOrphans
+}
+import types.tc_infer.{inferExpected, inferMemberClauses}
+import types.tc_recording.{openScope, captureScope, closeScope}
+import types.tc_unify_into.{unifyInto}
+import types.tc_decl_envs.{
+  BuiltinClasses(..), CeRow(..), ClassEnv(..), DeclEnvModule(..), DeclEnvs(..),
+  ImplEnv(..), RecordInfo(..)
+}
+import types.tc_groups.{
+  GoalMarks(..), goalMarks, checkLetRecDecls, checkRecursiveValue,
+  checkSigsEscaped, checkSigsFixedByExpansive, checkSigsOverExpansive,
+  checkSigsTooGeneral, publishContracts, standingSignatures, declRefNames,
+  depGraphMap, groupCallGoals, groupClauses, groupNames, isLetrecGroup,
+  isSyntacticLambda, memberForce, memberVerdicts, determineGoals,
+  nestedRequireGoals, contextualMembers, quantifiableAuthorities,
+  registerSchemeObligations, quantifyGoalVars, sccProtectedSignatureIds,
+  sccSchemes
+}
+import types.tc_slot_variance.{producedSlotCovariants}
+import types.tc_method_env.{
+  emptyMethodModulePredicateSlots, ifaceMethodNames, methodRowsByIdentity,
+  methodSlotKey
+}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), WrittenContext(..), GoalBoundary(..), HeldVerdict(..),
+  LiveGoal(..), NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..)
+}
+import types.tc_decls_types.{
+  checkDeclaredKinds, checkDeclAuthorityUses, checkEffectParams,
+  checkExternAliases, refuseBinderRow
+}
 import types.tc_mark.{
   beginModuleMarking, finishModuleMarking, markGroupClauses,
   markRecursiveOccurrences, scopeClassIn
 }
+import types.tc_state.{
+  mctxAtIfSome, callUOblsWindow, checkRunResidue, currentScopeStore,
+  dynAtIfSome, dynJudging, envAtIfSome, freshModuleCtx, mctxAt, plainModuleSeed,
+  seedCheckRunOver, wMark, wWindow
+}
+import types.tc_goal_preds.{callOblsWindow}
+import types.tc_elab.{selfDeclArities, selfDeclMask}
+import types.tc_mono.{
+  dedupI, groupArgUnboundIds, monoScheme, monoUnboundIds, monoVarCells,
+  schemeMono, tconBuiltin, testExpectation, tyvarId, unquantifiedAuthIds,
+  unquantifiedRowIds, effectCells, substMono, schemeIds, effectRoots, authIdsIn,
+  loneAuthIds, idSetInsertAll
+}
+import types.tc_bodies.{
+  DeclaredIndices(..), ConstraintReg(..), ScopedMember(..)
+}
+import types.tc_scope.{
+  withoutAliasRows, isAliasRowName, aliasConstraintEntries,
+  aliasMethodSpellings, aliasQualifiedMethodEntries, annotateImportedMethodRows,
+  importedMemberBindingNames, insertCtorPop, insertRecordPop,
+  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
+  schemeOblEntriesFor
+}
+import types.tc_impl_env.{ieUniverse, ieScopedFor}
+import types.tc_carried.{
+  goalRoles, goalsReachingOut, quantifyStatedContext, suppliedByContext
+}
+import types.tc_imports.{
+  definerRowsOf, importDefinersOf, importedCtorTypeDecls,
+  importedSchemeOblEntries, originRowsOf, registerImportOverlay
+}
+import types.tc_joins.{resolvePendingJoins}
+import types.tc_unify_authority.{widenOpenedFor}
+import types.tc_occurrence.{argDispatchIndicesById}
+import types.tc_error_causes.{importedInt, reportsByCause}
+import types.tc_expr_shape.{valueSpanLoc}
+import types.tc_pat.{recordBinderType, recordHoverBinder, settleDeferredPatLits}
+import types.tc_drive.{CheckedModule(..)}
+import types.tc_env.{
+  aliasTable, aliasOwnAt, aliasUniverseAt, declEnvsOrdOf, declTopFnNames,
+  funDefs, ifaceTabKey, importLocFor, namesToSet, publicDataDecl,
+  publicDataDecls
+}
+import types.tc_undetermined.{
+  rejectUndeterminedVectors, rejectWithheldAmbiguity, undeterminedVectorVerdict
+}
+import types.tc_held.{LiveMembers(..)}
+import types.tc_match_checks.{checkDeferredMatches}
+import types.tc_slot_tables.{qualPrepend, QualTable, funSlotTableWithout}
+import types.tc_decls.{
+  astTypeFreshTbl, builtinClassesGo, builtinClassesOf, declEnvSeedDataUniverse,
+  ifaceMethodSchemeRows, methodContexts, importerDefiners, isAliasDecl,
+  withDeclaredKinds, loadDataUniverse, registerAllData, registerAllDataScoped,
+  rejectCyclicAliases, numLitRowIn, sigToScheme
+}
+import types.tc_bindings.{
+  EnvBinding(..), LocalBinder(..), ModuleBindings(..), ModuleSeed(..),
+  ScopedScheme(..)
+}
+import types.tc_vars.{enterLevel, freshVar, isPoisoned, freshEffvar, refusedVar}
+import types.tc_written_context.{
+  checkWrittenContext, gateRefutesSigned, settleWrittenGoals
+}
+import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
+import types.tc_deferred.{exitLevel, settleFieldReads, settlePatLitsDeclared}
+import types.tc_lambda_hint.{lambdaParamHelps}
 import support.diag_codes.{DiagCode(..)}
 import support.stage_count.{enterPass}
 import support.region.{RegionSite(..), withRegion}
@@ -44,20 +212,6 @@ import frontend.ast.{
   UsePath(..), identModule, identityName, ifaceIdentity, orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
-import types.tc_types.{
-  DeclaredIndices(..), emptyMethodRowUniverse, qualPrepend, QualTable,
-  MethodSchemeRow, MethodRowUniverse(..), AliasKeyBinding(..),
-  funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
-  ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
-  DynCtx(..), DeclEnvs(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
-  GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
-  LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..), ModuleBindings(..),
-  ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
-  NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..), RecordInfo(..),
-  ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..), UObligation(..),
-  dynFor
-}
 import types.repr.{
   IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), VecObl(..), normalize,
   ppSchemeCon
@@ -75,35 +229,6 @@ import types.publish.{
   EntryTables(..), PubScheme(..), ScopeNames(..), TcDiag(..), Behind(..),
   freezePub, freezeRows, noEntryTables, publishBindings
 }
-import types.tc_env.{
-  aliasTable, ordinaryEnvBinding, bindingWithStandalone, ceLookupAt,
-  ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers,
-  ceRowsVisibleAt, aliasOwnAt, aliasUniverseAt, declEnvsOrdOf, declTopFnNames,
-  emptyMethodModulePredicateSlots, extendBindings, extendLocalVar,
-  extendMethodRows, extendTermBindings, extendVars, funDefs, ieUniverse,
-  ieScopedFor, ifaceMethodNames, ifaceTabKey, importLocFor, legacyMethodSchemes,
-  methodRowsByIdentity, methodSlotKey, namesToSet, publicDataDecl,
-  publicDataDecls, withCtors
-}
-import types.tc_decls.{
-  astTypeFreshTbl, builtinClassesGo, builtinClassesOf, declEnvSeedDataUniverse,
-  ifaceMethodSchemeRows, methodContexts, importerDefiners, isAliasDecl,
-  withDeclaredKinds, loadDataUniverse, registerAllData, registerAllDataScoped,
-  rejectCyclicAliases, numLitRowIn, sigToScheme
-}
-import types.tc_scope.{
-  withoutAliasRows, isAliasRowName, aliasConstraintEntries,
-  aliasMethodSpellings, aliasQualifiedMethodEntries, annotateImportedMethodRows,
-  importedMemberBindingNames, insertCtorPop, insertRecordPop,
-  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
-  schemeOblEntriesFor
-}
-import types.tc_mono.{
-  dedupI, groupArgUnboundIds, monoScheme, monoUnboundIds, monoVarCells,
-  schemeMono, tconBuiltin, testExpectation, tyvarId, unquantifiedAuthIds,
-  unquantifiedRowIds, effectCells, substMono, schemeIds, effectRoots, authIdsIn,
-  loneAuthIds, idSetInsertAll
-}
 import support.util.{
   allList,
   anyList,
@@ -118,120 +243,23 @@ import support.util.{
   zipL,
   preludeModuleId,
 }
-import types.tc_occurrence.{argDispatchIndicesById}
 import types.stored_reads.{valueOwner}
-import types.tc_init.{
-  InitInputs(..), StoredFacts, InitViolation(..), aliasImports, bindsValue,
-  initInputsAt, initOrder, initRulesAndOrder, initValueGraphOf,
-  narrowSolvedSites, narrowablePart, storeRowsOf, storedDefsOf, storedFactsAt
-}
 import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
-import types.tc_solve.{
-  equateGoalIndices, returnPosMethodNames, goalsMark, goalsSince, goalWindowOf,
-  improveByUniqueImpl, outerRigidIds, refileDeterminedRows,
-  settleDeterminedReads, uOblArgs
-}
 import types.effect_authority.{Authority(..), authvarId, authVars}
 import types.effect_domain.{Param(..)}
-import types.tc_carried.{
-  goalRoles, goalsReachingOut, quantifyStatedContext, suppliedByContext
-}
-import types.tc_effects.{
-  DeclaredBy(..),
-  DeclaredContract(..),
-  beginEffectContract,
-  beginEffectSummaryScope,
-  borrowedEffectCells,
-  checkEffectEscape,
-  checkUndeterminedRetEffVars,
-  closeModuleRows,
-  finishEffectContract,
-  holdDeclared,
-  releaseDeclared,
-  finishEffectSummaryScopeKeeping,
-  flushPendingEscapes,
-  freshEffectSummary,
-  memberEffectRoots,
-  reportEffectSummaryFailures,
-}
-import types.tc_grants.{
-  clausesOf, recordForcedBound, recordForcedFileBound, recordMethodGrants,
-  recordTopGrants, settleModuleFileBounds
-}
-import types.tc_state.{
-  mctxAtIfSome, callUOblsWindow, checkRunResidue, currentScopeStore,
-  dynAtIfSome, dynJudging, envAtIfSome, freshModuleCtx, mctxAt, plainModuleSeed,
-  seedCheckRunOver, wMark, wWindow
-}
 import frontend.exhaust.{OracleAcc}
-import types.tc_solve_check.{
-  callOblsWindow, checkCallObligationsU, checkWrittenContext,
-  defaultLiveNumRoots, gateRefutesSigned, declaredPredicateSlots,
-  withKnownSupers, finalizeNumBoundary, numGoalsByVar, funSlotTableAfterPass,
-  numConstrainedIds, registerConstraintRegs, registerInferredConstraints,
-  rejectUndeterminedVectors, rejectUnsuppliedCalls, rejectWithheldAmbiguity,
-  setModulePredicateSlots, settleWrittenGoals, tiedSurvivors,
-  undeterminedVectorVerdict
-}
-import types.tc_global.{
-  calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
-  checkPhantomMethods, checkSuperImpls, inferDefaultBodies, inferUserImplBodies,
-  numCallObls, checkImplOrphans
-}
-import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
-import types.tc_error_causes.{importedInt, reportsByCause}
-import types.tc_lambda_hint.{lambdaParamHelps}
-import types.tc_unify.{
-  openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
-  isPoisoned, resolvePendingJoins, rowInto, settleFieldReads,
-  settlePatLitsDeclared, unify, unifyIn, unifyInto, widenOpenedFor, bindRow,
-  freshEffvar, producedSlotCovariants, refusedVar
-}
-import types.tc_decls_types.{
-  checkDeclaredKinds, checkDeclAuthorityUses, checkEffectParams,
-  checkExternAliases, refuseBinderRow
-}
-import types.tc_infer.{
-  checkDeferredMatches, checkFixedWidthLiterals, settleIndexDiscards,
-  checkWideLiterals, contractBinding, declareRigidVars, inferExpected,
-  inferMemberClauses, preunifySigsEx, valueSpanLoc
-}
-import types.tc_groups.{
-  GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
-  checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
-  publishContracts, standingSignatures, declRefNames, depGraphMap,
-  groupCallGoals, groupClauses, groupNames, isLetrecGroup, isSyntacticLambda,
-  memberForce, memberVerdicts, determineGoals, nestedRequireGoals,
-  contextualMembers, quantifiableAuthorities, registerSchemeObligations,
-  quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
-}
-import types.tc_diag_text.{
-  cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, openExportHelp,
-  openExportMsg, ordinalSentinelMsg, topLevelEffectMsg
-}
 import types.effect_rows.{
   Atom(..), EffRow(..), Effvar(..), builtinLabel, effrowNorm, effvarId, pureRow
 }
 import frontend.desugar.{exprSpanLoc, joinLocs, moduleAliases}
-import types.tc_foreign.{
-  claimSymbols, directExternSigs, externDecls, foreignSymbolsOf,
-  ffiCheckExternsCrossable, ffiCheckExternsLabelled, ffiCheckExternSymbols,
-  ffiStampMode, nonGeneratedExternDecls
-}
 import frontend.ast_walk.{firstExprLoc}
 import frontend.resolve_stamp.{stampDeclWith, stampTopScope}
 import types.iface_spelling.{usePathsOf}
 import list.{findMap, head, last, partition, take, updateAt}
 import string.{splitOnce, stripPrefix}
 import types.effect_bindings.{newBindingSummary}
-import types.tc_diag.{
-  leavingSaidErrors, pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt,
-  pushTypeErrorOnce, typeScopeIn
-}
-import types.tc_elab.{selfDeclArities, selfDeclMask}
-import types.tc_pat.{recordBinderType, recordHoverBinder, settleDeferredPatLits}
 import types.invocation_basis.{recordInvocationView}
 import support.scc.{tarjanSCCs}
 import frontend.visibility.{
@@ -701,7 +729,7 @@ checkBodyImpl : GraphCtx ->
   String ->
   Option (List Decl) ->
   List Decl ->
-  (ModuleBindings, List Decl, ModuleCtx)
+  CheckedModule (List Decl)
 checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   let body _ = checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0
   withRegion CheckModuleBody body
@@ -712,7 +740,7 @@ checkBodyInRegion : GraphCtx ->
   String ->
   Option (List Decl) ->
   List Decl ->
-  (ModuleBindings, List Decl, ModuleCtx)
+  CheckedModule (List Decl)
 checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0 =
   let seed = moduleSeed.msSchemes
   let mctx = freshModuleCtx gctx runSeed mid
@@ -1198,18 +1226,14 @@ checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- `mid` is BOUND here: `appendDataUniverse`'s reload reads the alias universe at this
   -- module's own ordinal.
   appendDataUniverse mctx mid prog0
-  let result = (
-    ModuleBindings {
-      mbSchemes = globalS ++ publishedSchemes,
-      mbStandaloneSchemes = omFromPairs (reverseL publishedSchemes) omEmpty,
-      mbMethodContexts = methodContexts mctx currentMethodRows,
-    },
-    progOut,
-    mctx,
-  )
+  let bindings = ModuleBindings {
+    mbSchemes = globalS ++ publishedSchemes,
+    mbStandaloneSchemes = omFromPairs (reverseL publishedSchemes) omEmpty,
+    mbMethodContexts = methodContexts mctx currentMethodRows,
+  }
   enterPass "graph"
   closeScope mctx ()
-  result
+  CheckedModule { bindings = bindings, checked = progOut, ctx = mctx }
 
 -- Phase 4.55: infer each prop body with its declared params in scope, so the
 -- prepass-marked EDictAt/EMethodAt route refs inside resolve.
@@ -1503,11 +1527,17 @@ liveGoalsOf mctx members numGoals heldWritten =
         rigidIds
         ids
   filterMap
-      ((rigidIds, window, o) =>
-        held (HeldUndetermined (withoutLive (openIds o) rigidIds) window) o)
+      ((boundary, o) =>
+        let rigidIds = withoutLive (openIds o) boundary.gbRigidIds
+        let stillRigid = { boundary | gbRigidIds = rigidIds }
+        held (HeldUndetermined stillRigid) o)
       (reverseL mctx.mcCells.heldLiveGoalsRef.value)
     ++ filterMap
-      (held (HeldUndetermined omEmpty (goalWindowOf mctx.mcGraph [])))
+      (held
+        (HeldUndetermined GoalBoundary {
+          gbRigidIds = omEmpty,
+          gbWindow = goalWindowOf mctx.mcGraph [],
+        }))
       numGoals
     ++ filterMap ((ctx, o) => held (HeldWritten ctx) o) heldWritten
 
@@ -1536,10 +1566,10 @@ judgeQuiescentGoals mctx _ =
   let goals = reverseL mctx.mcCells.quiescentGoalsRef.value
   mctx.mcCells.quiescentGoalsRef := []
   each
-    ((rigidIds, window, o) =>
+    ((boundary, o) =>
       each
-        (undeterminedVectorVerdict mctx rigidIds omEmpty window)
-        (o :: nestedRequireGoals mctx rigidIds omEmpty [o]))
+        (undeterminedVectorVerdict mctx boundary omEmpty)
+        (o :: nestedRequireGoals mctx boundary.gbRigidIds omEmpty [o]))
     goals
 
 -- Keeps the types [monos] of a closed group's members that hold a variable no scheme
@@ -2167,13 +2197,6 @@ processSCCs outer sigs deps grouped0 sccs = go outer grouped0 sccs
 -- after it, so a use can still determine what its members' types leave open.
 data BindingGroup = BindingGroup { bgMembers : List String, bgAwaited : Bool }
 
-goalMarks : ModuleCtx -> GoalMarks
-goalMarks mctx = GoalMarks {
-  gmGoals = goalsMark mctx.mcGraph (),
-  gmObls = wMark mctx.mcCells.implObls,
-  gmCalls = wMark mctx.mcCells.obls,
-}
-
 awaitedTypes : List BindingGroup -> List (String, Scheme) -> List Mono
 awaitedTypes groups schemes =
   let awaited =
@@ -2783,7 +2806,7 @@ export
 checkModuleFull : ModuleCtx ->
   List (String, Scheme) ->
   List Decl ->
-  (ModuleBindings, List Decl, ModuleCtx)
+  CheckedModule (List Decl)
 checkModuleFull prev seedVars prog =
   elabModuleStamp prev preludeModuleId seedVars [] prog
 
@@ -2791,7 +2814,7 @@ checkModuleFull prev seedVars prog =
 -- earlier module, newest first.  It also infers THIS module's parametric impl
 -- bodies, so their
 -- ARG-position ELEMENT dispatch (`eq`/`compare`/… on the impl head tyvar) reaches
--- inferMethodAt and lands in pendingArgStamps, which elabModuleStamp's
+-- inferMethodAt and is recorded as a goal, which elabModuleStamp's
 -- resolveArgStamps then stamps RDict (via the requires dict registered by
 -- registerImplRequires).  The stage-K ClassEnv gives body inference the interface
 -- declarations.
@@ -2806,18 +2829,17 @@ checkModuleFullImpl : GraphCtx ->
   List Decl ->
   List Decl ->
   (ModuleBindings -> List Decl -> ModuleCtx -> Option InitStep) ->
-  (ModuleBindings, List Decl, ModuleCtx)
+  CheckedModule (List Decl)
 checkModuleFullImpl gctx runSeed mid seedVars priorIfaces prog initOf =
-  let (schemes, marked, mctx) =
-    checkBodyImpl gctx runSeed seedVars mid (Some priorIfaces) prog
+  let done = checkBodyImpl gctx runSeed seedVars mid (Some priorIfaces) prog
   -- #2705 (M2 phase 2): solving is not optional.  Every module a Module-arm driver
   -- checks — `check`, `run`, `build`, the LSP alike — cuts its stamping context
   -- here, for the one graph-end drain
   -- (`drainStampQueue`, DICT §6.2 T4).  A driver that queues and never drains
   -- leaves the queue for the next driver entry, so every Module-arm driver ends
   -- with a drain (`driveGraphK`'s, or `checkGraphFinish` on a memo path).
-  enqueueStampCtx mctx mid (initOf schemes marked mctx)
-  (schemes, marked, mctx)
+  enqueueStampCtx done.ctx mid (initOf done.bindings done.checked done.ctx)
+  done
 
 -- Impl-completeness is not part of this fold: it reads stage K's `CE`, whose rows carry
 -- their declaring module's ordinal, and `declEnvVisibleAt cur o` (`o <= cur`) admits the
@@ -3172,7 +3194,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
       |> spelledFor gctx mid (moduleAliases prog)
   -- The interface prefix includes the current module in declaration order.
   -- #749: thread the REAL module id so this module's constrained fns are
-  -- attributed into crossModuleFunConstraintsQualRef under their OWN source module —
+  -- attributed into `crossModuleFunPredicateSlotsQualRef` under their OWN source module —
   -- SOURCE-EXACT, exactly as the emit path (elabModuleStamp mid) does.  Under
   -- any other id qualConstraintFor (which keys by the import's
   -- real source module via currentImportDefinersRef) misses for a user-module
@@ -3183,7 +3205,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
   -- (#739's `q.f`, attributed nowhere), so no over-rejection is reintroduced.
   -- L1's initialisation graph (`types/tc_init`) is built from the module's check, and
   -- its rules, purity (I2) and cycles (I3), run in the drain with the module's order.
-  let (schemes, marked, mctx) = checkModuleFullImpl
+  let (CheckedModule schemes marked mctx) = checkModuleFullImpl
     gctx
     runSeed
     mid
@@ -3447,7 +3469,7 @@ elabModuleStamp : ModuleCtx ->
   List (String, Scheme) ->
   List Decl ->
   List Decl ->
-  (ModuleBindings, List Decl, ModuleCtx)
+  CheckedModule (List Decl)
 elabModuleStamp prev mid seedVars priorIfaces prog =
   -- Stampers execute after graph inference via `drainStampQueue`, not here.
   -- See `StampCtx` and `moduleStampOrder` for the replay mechanism.

@@ -1,0 +1,515 @@
+-- The assumptions a drive answers its goals from: which binder each evidence step names, seen
+-- through the assumption trace of a whole check.  A scope id is projected to module and owner
+-- labels while its graph is live, so requests are compared by label and never by raw ordinal.
+
+import types.tc_types.{GraphCtx(..), TraceSink(..)}
+import types.tc_trace.{AssumptionTraceEntry(..), AssumptionTraceKind(..)}
+import types.tc_solve_test_support_test.{
+  beginAssumptionTrace, finishAssumptionTrace, scopeFrameStats,
+  scopeTraceContext, modErrorCount, traced
+}
+import types.typecheck_test.{checkOneDiagsGraph, oneModuleArgs}
+import types.typecheck_test_support_test.{chainDiagsGraph}
+import test.{
+  expectAll, expectAtMost, expectEach, expectEqual, expectGreaterThan
+}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
+import types.evidence.{EvidenceBinderId(..)}
+import support.util.{joinNl, listLen}
+
+data TraceView = TraceView {
+  tvKind : AssumptionTraceKind,
+  tvGoalModule : String,
+  tvGoalOwner : String,
+  tvBinderModule : String,
+  tvBinderOwner : String,
+  tvSameScope : Bool,
+  tvBinder : EvidenceBinderId,
+} deriving (Eq, Debug)
+
+data RequestView = RequestView {
+  rvTrace : List TraceView,
+  rvErrors : Int,
+  rvFrameCount : Int,
+  rvFrameCapacity : Int,
+} deriving (Eq, Debug)
+
+data ModuleTraceView = ModuleTraceView {
+  mtvAssumptions : List TraceView,
+  mtvErrors : Int,
+}
+
+data ContextView = ContextView {
+  cvKind : AssumptionTraceKind,
+  cvGoalModule : String,
+  cvGoalOwner : String,
+  cvBinderModule : String,
+  cvBinderOwner : String,
+  cvSameScope : Bool,
+} deriving (Eq, Debug)
+
+traceView : GraphCtx -> AssumptionTraceEntry -> TraceView
+traceView gctx entry =
+  let (EvidenceBinderId binderScope _) = entry.atBinder
+  let (goalModule, goalOwner) = scopeTraceContext gctx entry.atGoalScope
+  let (binderModule, binderOwner) = scopeTraceContext gctx binderScope
+  TraceView {
+    tvKind = entry.atKind,
+    tvGoalModule = goalModule,
+    tvGoalOwner = goalOwner,
+    tvBinderModule = binderModule,
+    tvBinderOwner = binderOwner,
+    tvSameScope = entry.atGoalScope == binderScope,
+    tvBinder = entry.atBinder,
+  }
+
+-- The scope ids of [entries] are read while [gctx], the graph that numbers them, is live.
+traceViewsNow : GraphCtx -> List AssumptionTraceEntry -> List TraceView
+traceViewsNow gctx entries = map (traceView gctx) entries
+
+-- The request [sink] observed: its assumption entries projected while [gctx] is live, with
+-- [errors] and the scope store's frame counts.
+requestViewNow : GraphCtx -> TraceSink -> Int -> RequestView
+requestViewNow gctx sink errors =
+  let (count, capacity) = scopeFrameStats gctx
+  RequestView {
+    rvTrace = traceViewsNow gctx (finishAssumptionTrace sink),
+    rvErrors = errors,
+    rvFrameCount = count,
+    rvFrameCapacity = capacity,
+  }
+
+runModulesObserved : List (String, String) -> ModuleTraceView
+runModulesObserved sources =
+  let sink = beginAssumptionTrace ()
+  let (results, gctx) =
+    chainDiagsGraph
+      (traced sink)
+      None
+      ""
+      []
+      []
+      []
+      (map (entry => (fst entry, desugar (parseLocated (snd entry)))) sources)
+  let assumptionEntries = finishAssumptionTrace sink
+  ModuleTraceView {
+    mtvAssumptions = traceViewsNow gctx assumptionEntries,
+    mtvErrors = modErrorCount results,
+  }
+
+runObserved : String -> String -> RequestView
+runObserved moduleId source =
+  let sink = beginAssumptionTrace ()
+  let ((errors, _), gctx) =
+    checkOneDiagsGraph (oneModuleArgs (traced sink) None "" (moduleId, source))
+  requestViewNow gctx sink (listLen errors)
+
+runCachedObserved : String -> RequestView
+runCachedObserved entrySource =
+  let sink = beginAssumptionTrace ()
+  let (results, gctx) =
+    chainDiagsGraph
+      (traced sink)
+      (Some (731, 733))
+      "typecheck-scope-cache"
+      [Some "stable-prefix-v1", None]
+      []
+      []
+      [
+        ("cache_prefix", desugar (parse scalarSource)),
+        ("cache_entry", desugar (parse entrySource)),
+      ]
+  requestViewNow gctx sink (modErrorCount results)
+
+withoutBinderIds : List TraceView -> List ContextView
+withoutBinderIds views =
+  map
+    (view => ContextView {
+      cvKind = view.tvKind,
+      cvGoalModule = view.tvGoalModule,
+      cvGoalOwner = view.tvGoalOwner,
+      cvBinderModule = view.tvBinderModule,
+      cvBinderOwner = view.tvBinderOwner,
+      cvSameScope = view.tvSameScope,
+    })
+    views
+
+context : AssumptionTraceKind -> String -> String -> ContextView
+context kind moduleId owner = ContextView {
+  cvKind = kind,
+  cvGoalModule = moduleId,
+  cvGoalOwner = owner,
+  cvBinderModule = moduleId,
+  cvBinderOwner = owner,
+  cvSameScope = True,
+}
+
+directSource : String
+directSource = joinNl [
+  "data Wrap a = Wrap a",
+  "data Box a = Box a",
+  "data Other a = Other a",
+  "interface D t where",
+  "  d : t -> Int",
+  "interface C t where",
+  "  foo : t -> Int",
+  "impl D (Wrap a) where",
+  "  d _ = 99",
+  "impl C (Box a) requires D (Wrap a) where",
+  "  foo (Box x) = d (Wrap x)",
+  "impl C (Other a) requires D (Wrap a) where",
+  "  foo (Other x) = d (Wrap x)",
+]
+
+scalarSource : String
+scalarSource = joinNl [
+  "interface D a where",
+  "  d : a -> Int",
+  "f : D a => a -> Int",
+  "f x = d x",
+]
+
+superSource : String
+superSource = joinNl [
+  "data Wrap a = Wrap a",
+  "interface Base t where",
+  "  base : t -> Int",
+  "interface Sub t requires Base t where",
+  "  sub : t -> Int",
+  "f : Sub (Wrap a) => Wrap a -> Int",
+  "f x = base x",
+]
+
+failedSource : String
+failedSource = """
+  bad : Int
+  bad = True
+  """
+
+conflictingSource : String
+conflictingSource = joinNl [
+  "interface D a where",
+  "  d : a -> Int",
+  "impl D Int where",
+  "  d _ = 1",
+  "impl D Int where",
+  "  d _ = 2",
+]
+
+test "direct predicate evidence keeps same-rendering binders nominal" =
+  let observed = runObserved "trace_direct" directSource
+  let contexts = withoutBinderIds observed.rvTrace
+  let binders = map (entry => entry.tvBinder) observed.rvTrace
+  expectEqual
+    (
+      [
+        context ATDirectPredicate "trace_direct" "binding:foo",
+        context ATDirectPredicate "trace_direct" "binding:foo",
+      ],
+      True,
+      0,
+    )
+    (
+      contexts,
+      match binders
+        first :: second :: [] => first /= second
+        _ => False,
+      observed.rvErrors,
+    )
+
+test "a one-argument context is a predicate and a superclass assumption is a projection" =
+  let scalar = runObserved "trace_scalar" scalarSource
+  let super = runObserved "trace_super" superSource
+  expectEqual
+    (
+      [context ATDirectPredicate "trace_scalar" "binding:f"],
+      [context ATSuperclassProjection "trace_super" "binding:f"],
+      0,
+      0,
+    )
+    (
+      withoutBinderIds scalar.rvTrace,
+      withoutBinderIds super.rvTrace,
+      scalar.rvErrors,
+      super.rvErrors,
+    )
+
+requestProjection : RequestView -> (List ContextView, Int)
+requestProjection view = (withoutBinderIds view.rvTrace, view.rvFrameCount)
+
+test "fresh repeat and failed/conflicting intervening requests retain ownership" =
+  let first = runObserved "trace_repeat" scalarSource
+  let repeated = runObserved "trace_repeat" scalarSource
+  let failed = runObserved "trace_failed" failedSource
+  let afterFailed = runObserved "trace_repeat" scalarSource
+  let conflicting = runObserved "trace_conflict" conflictingSource
+  let afterConflict = runObserved "trace_repeat" scalarSource
+  let again view =
+    expectEqual (requestProjection first) (requestProjection view)
+  let withinCapacity view = expectAtMost view.rvFrameCapacity view.rvFrameCount
+  expectEach [
+    ("a repeat is the first request again", again repeated),
+    ("so is one after a failing request", again afterFailed),
+    ("so is one after a conflicting request", again afterConflict),
+    ("the failing request reports errors", expectGreaterThan 0 failed.rvErrors),
+    (
+      "the conflicting request reports errors",
+      expectGreaterThan 0 conflicting.rvErrors,
+    ),
+    (
+      "each request stays within its frame capacity",
+      expectAll
+        (map withinCapacity [first, repeated, afterFailed, afterConflict]),
+    ),
+  ]
+
+test "served prefixes keep bounded scopes across failing entries" =
+  let cold = runCachedObserved "entry = 0\n"
+  let hit = runCachedObserved "entry = 0\n"
+  let failed = runCachedObserved failedSource
+  let afterFailed = runCachedObserved "entry = 0\n"
+  let conflicting = runCachedObserved conflictingSource
+  let afterConflict = runCachedObserved "entry = 0\n"
+  let afterConflictHit = runCachedObserved "entry = 0\n"
+  let runs = [cold, hit, afterFailed, afterConflict, afterConflictHit]
+  -- Every frame is the drive's own: a core miss continues from the frozen prelude
+  -- interface as a hit does, so core's frame is never left in the run either way.
+  -- A drive that checks the prefix leaves four frames and one that serves it two,
+  -- since a served module brings no scope frame.
+  expectEach [
+    (
+      "cold traces the prefix's assumption",
+      expectEqual
+        [context ATDirectPredicate "cache_prefix" "binding:f"]
+        (withoutBinderIds cold.rvTrace),
+    ),
+    ("hit replays with no trace", expectEqual [] hit.rvTrace),
+    (
+      "a hit after a failing entry replays with no trace",
+      expectEqual [] afterFailed.rvTrace,
+    ),
+    (
+      "the conflicting entry's impl heads change the chain key, so the next drive re-derives",
+      expectEqual
+        (withoutBinderIds cold.rvTrace)
+        (withoutBinderIds afterConflict.rvTrace),
+    ),
+    (
+      "the drive after that re-derivation hits again",
+      expectEqual [] afterConflictHit.rvTrace,
+    ),
+    (
+      "a checked prefix leaves four frames and a served one two",
+      expectEqual [4, 2, 2, 4, 2] (map (view => view.rvFrameCount) runs),
+    ),
+    (
+      "both failing entries report errors",
+      expectEach [
+        ("failed", expectGreaterThan 0 failed.rvErrors),
+        ("conflicting", expectGreaterThan 0 conflicting.rvErrors),
+      ],
+    ),
+    (
+      "every run stays within its frame capacity",
+      expectAll
+        (map (view => expectAtMost view.rvFrameCapacity view.rvFrameCount) runs),
+    ),
+  ]
+
+test "unresolved interface givens resolve as a direct predicate" =
+  let source = joinNl [
+    "data Wrap a = Wrap a",
+    "interface D t where",
+    "  d : t -> Int",
+    "g : D (Wrap a) => a -> Int",
+    "g _ = 5",
+    "h : D (Wrap a) => a -> Int",
+    "h x = g x",
+  ]
+  let resolved = runObserved "resolved_given" source
+  expectEqual
+    ([context ATDirectPredicate "resolved_given" "binding:h"], 0)
+    (withoutBinderIds resolved.rvTrace, resolved.rvErrors)
+
+test "a bare impl `requires` given resolves as a direct predicate" =
+  let source = joinNl [
+    "interface D t where",
+    "  d : t -> Int",
+    "data Box a = Box a",
+    "interface C t where",
+    "  foo : t -> Int",
+    "impl C (Box a) requires D a where",
+    "  foo (Box x) = d x",
+  ]
+  let observed = runObserved "bare_requires" source
+  expectEqual
+    ([context ATDirectPredicate "bare_requires" "binding:foo"], 0)
+    (withoutBinderIds observed.rvTrace, observed.rvErrors)
+
+binderOrdinal : EvidenceBinderId -> Int
+binderOrdinal (EvidenceBinderId _ ordinal) = ordinal
+
+assumptionShape : TraceView -> (AssumptionTraceKind, Int, String, String, Bool)
+assumptionShape view = (
+  view.tvKind,
+  binderOrdinal view.tvBinder,
+  view.tvGoalOwner,
+  view.tvBinderOwner,
+  view.tvSameScope,
+)
+
+supplySource : String
+supplySource = joinNl [
+  "export default interface Supply a where",
+  "  seed : a",
+  "  copy : a",
+  "  copy = seed",
+]
+
+mixedDefaultSource : String
+mixedDefaultSource = joinNl [
+  "interface Base a where",
+  "  base : a -> Int",
+  "interface Other a where",
+  "  other : a -> Int",
+  "default interface Rich a requires Base a where",
+  "  peer : a -> Int",
+  "  mixed : Rich b => Other c => a -> b -> c -> Int",
+  "  mixed x y z =",
+  "    let local _ = peer x",
+  "    let _ = local ()",
+  "    let _ = peer y",
+  "    let _ = other z",
+  "    base y",
+]
+
+-- A default body's receiver is registered under this ordinal (`typecheck`'s
+-- `defaultReceiverOrdinal`), below every real slot.
+receiverOrdinal : Int
+receiverOrdinal = -1
+
+receiverAnswers : List TraceView -> List TraceView
+receiverAnswers views =
+  filter (v => binderOrdinal v.tvBinder == receiverOrdinal) views
+
+test "a default body's sibling return call is answered by its receiver" =
+  let observed = runModulesObserved [("supply_iface", supplySource)]
+  expectEqual
+    (
+      [
+        (
+          ATDirectPredicate,
+          receiverOrdinal,
+          "default:copy",
+          "default:copy",
+          True,
+        ),
+      ],
+      0,
+    )
+    (map assumptionShape observed.mtvAssumptions, observed.mtvErrors)
+
+test "mixed default answers its argument-position sibling by the receiver" =
+  let observed = runModulesObserved [("mixed_default", mixedDefaultSource)]
+  expectEqual
+    (
+      [
+        (ATSuperclassProjection, 0, "default:mixed", "default:mixed", True),
+        (ATDirectPredicate, 1, "default:mixed", "default:mixed", True),
+        (ATDirectPredicate, 0, "default:mixed", "default:mixed", True),
+        (
+          ATDirectPredicate,
+          receiverOrdinal,
+          "local:local",
+          "default:mixed",
+          False,
+        ),
+      ],
+      0,
+    )
+    (map assumptionShape observed.mtvAssumptions, observed.mtvErrors)
+
+test "same spelling retains module identity while impl bodies stay ordinary" =
+  let colliding = runModulesObserved [
+    ("owner_a", supplySource),
+    ("owner_b", supplySource),
+  ]
+  let synthesized = runModulesObserved [
+    (
+      "owner_same",
+      supplySource ++ "\nimpl Supply Int where\n  seed = 41\n",
+    ),
+  ]
+  let explicit = runModulesObserved [
+    (
+      "ordinary_impl",
+      joinNl [
+        "interface Echo a where",
+        "  echo : a -> a",
+        "impl Echo Int where",
+        "  echo x = echo x",
+      ],
+    ),
+  ]
+  let concrete = runModulesObserved [
+    (
+      "concrete_default",
+      joinNl [
+        "data Token = Token",
+        "default interface Concrete a where",
+        "  echo : a -> a",
+        "  echo x = x",
+        "  use : a -> Token",
+        "  use _ = echo Token",
+        "impl Concrete Token where",
+      ],
+    ),
+  ]
+  expectEqual
+    (
+      ["owner_a", "owner_b"],
+      (1, 0, 0),
+      [0, 0, 0, 0],
+    )
+    (
+      map
+        (view => view.tvBinderModule)
+        (receiverAnswers colliding.mtvAssumptions),
+      (
+        listLen (receiverAnswers synthesized.mtvAssumptions),
+        listLen (receiverAnswers explicit.mtvAssumptions),
+        listLen (receiverAnswers concrete.mtvAssumptions),
+      ),
+      [
+        colliding.mtvErrors,
+        synthesized.mtvErrors,
+        explicit.mtvErrors,
+        concrete.mtvErrors,
+      ],
+    )
+
+test "an inherited default is inferred once, as the default body" =
+  let observed = runModulesObserved [
+    (
+      "specialized_default",
+      joinNl [
+        "interface Other a where",
+        "  other : a -> Int",
+        "impl Other Int where",
+        "  other x = x",
+        "default interface Supply a where",
+        "  seed : a",
+        "  use : Other b => a -> b -> Int",
+        "  use x y = other y",
+        "impl Supply Bool where",
+        "  seed = False",
+      ],
+    ),
+  ]
+  expectEqual
+    (
+      [(ATDirectPredicate, 0, "default:use", "default:use", True)],
+      0,
+    )
+    (map assumptionShape observed.mtvAssumptions, observed.mtvErrors)

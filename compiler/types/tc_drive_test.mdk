@@ -1,0 +1,158 @@
+-- Tests of `types.tc_drive`: the choice of the manifest driver, the outputs of a program no
+-- drive checked, and the records of a drive built by hand, so that no drive has to run.
+
+import types.tc_drive.{
+  CheckedModule(..), Accumulate(..), DriveInputs(..), DriveOutputs(..),
+  ElabFacts(..), ElabResult(..), FoldPlan(..), ModulePlace(..),
+  emptyDriveOutputs, manifestDriverFor, withPublishedManifests
+}
+import types.tc_bindings.{ModuleBindings(..)}
+import support.diag_codes.{DiagCode(..)}
+import test.{expectEqual, expectNone}
+import support.ordmap.{omEmpty}
+import types.capability_manifest.{
+  EntryKey(..),
+  InvocationProtocol(..),
+  ManifestRequest(..),
+}
+import types.disposition.{emptyDispositionTable}
+import types.publish.{TcDiag(..), Behind(..), EntryOutcome(..), noEntryOutcome}
+import types.runtime_types.{emptyBinderTypes}
+
+sampleFacts : ElabFacts
+sampleFacts = ElabFacts {
+  efManifests = [],
+  efBinders = emptyBinderTypes,
+  efEntryOutcome = noEntryOutcome,
+  efInitOrders = [],
+}
+
+sampleDiag : TcDiag
+sampleDiag = TcDiag TTypeMismatch 0 None "boom" None None TcAlone
+
+sampleElab : ElabResult
+sampleElab = ElabResult {
+  erCore = [],
+  erModules = [("m", []), ("n", [])],
+  erPerModule = [("m", ([sampleDiag], []))],
+  erResidual = [("m", sampleDiag)],
+  erEvidence = [],
+  erDispositions = emptyDispositionTable,
+  erFacts = sampleFacts,
+}
+
+sampleInputs : Option EntryKey -> DriveInputs
+sampleInputs driver = DriveInputs {
+  diIncrements = omEmpty,
+  diExecutedMainDriver = driver,
+  diManifestRequests = [],
+  diStdlibOwned = omEmpty,
+  diFlatEntryIsStdlib = False,
+  diTrace = None,
+  diIoJoinGrants = [],
+  diProfileName = "default",
+  diPreludeKey = None,
+  diSibling = [],
+  diRejected = [],
+  diScopeAnswers = None,
+}
+
+keyPair : Option EntryKey -> Option (String, String)
+keyPair key = map ((EntryKey m b) => (m, b)) key
+
+placeName : ModulePlace -> String
+placeName LastModule = "last"
+placeName NotLastModule = "not-last"
+
+samplePlan : FoldPlan Int (List String)
+samplePlan = FoldPlan {
+  fpAccumulate = AccumulateBoth,
+  fpWorker =
+    prev _ _ _ _ _ => CheckedModule {
+      bindings = ModuleBindings {
+        mbSchemes = [],
+        mbStandaloneSchemes = omEmpty,
+        mbMethodContexts = omEmpty,
+      },
+      checked = 0,
+      ctx = prev,
+    },
+  fpCollect = place mid _ rest => "\{mid}:\{placeName place}" :: rest,
+  fpBaseSeed = [],
+  fpCoreV = [],
+}
+
+test "manifestDriverFor: a named driver is the async module's binding" =
+  expectEqual
+    (Some ("async", "run"))
+    (keyPair (manifestDriverFor (sampleInputs None) (Some "run")))
+
+test "manifestDriverFor: no name falls back to the inputs' executed-main driver" =
+  expectEqual
+    (Some ("m", "main"))
+    (keyPair
+      (manifestDriverFor
+        (sampleInputs (Some EntryKey { moduleId = "m", binding = "main" }))
+        None))
+
+test "manifestDriverFor: no name and no executed-main driver is none" =
+  expectNone (keyPair (manifestDriverFor (sampleInputs None) None))
+
+test "emptyDriveOutputs: no errors, no served modules, no diagnostics" =
+  let outputs = emptyDriveOutputs ()
+  expectEqual
+    (False, 0, 0)
+    (
+      outputs.doHadTypeErrors,
+      length outputs.doServed,
+      length outputs.doStickyDiags,
+    )
+
+test "withPublishedManifests: sets the requests and leaves the other outputs" =
+  let request = ManifestRequest {
+    entry = EntryKey { moduleId = "m", binding = "main" },
+    protocol = ExecutedMain,
+  }
+  let outputs = withPublishedManifests [request] [] (emptyDriveOutputs ())
+  expectEqual
+    (1, 0, False)
+    (
+      length outputs.doManifestRequests,
+      length outputs.doManifests,
+      outputs.doHadTypeErrors,
+    )
+
+test "ElabResult: erResidual and erPerModule are separate channels" =
+  expectEqual
+    (1, 1)
+    (length sampleElab.erResidual, length sampleElab.erPerModule)
+
+test "ElabResult: an update changes only the named field" =
+  let updated = { sampleElab | erResidual = [] }
+  expectEqual
+    (0, 2, 1)
+    (
+      length updated.erResidual,
+      length updated.erModules,
+      length updated.erPerModule,
+    )
+
+test "ElabFacts: an update of the entry outcome leaves the manifests alone" =
+  let facts = { sampleFacts |
+    efEntryOutcome = { noEntryOutcome | eoMainIsUnit = True },
+  }
+  expectEqual
+    (True, 0)
+    (facts.efEntryOutcome.eoMainIsUnit, length facts.efManifests)
+
+test "FoldPlan: fpCollect receives the place it is handed" =
+  expectEqual
+    ["a:last", "b:not-last"]
+    (samplePlan.fpCollect
+      LastModule
+      "a"
+      0
+      (samplePlan.fpCollect NotLastModule "b" 0 []))
+
+test "ModulePlace: the two constructors are told apart by a match" =
+  expectEqual ["last", "not-last"] (map placeName [LastModule, NotLastModule])

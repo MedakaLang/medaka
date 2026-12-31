@@ -1,10 +1,11 @@
+import types.tc_types.{TcEnv(..), ModuleCtx(..)}
+import types.tc_decl_envs.{
+  InvocationBasis(..), InvocationView(..), PublishedInvocationView(..),
+  Polarity(..), Kind(..), PolarityTable
+}
+import types.tc_drive.{DriveOutputs(..), DriveInputs(..), manifestDriverFor}
 import frontend.ast.{
   TabKey, Ns(..), TyConOrigin(..), tabKeyOf, tabKeyEq, tabKeyName, lookupTab
-}
-import types.tc_types.{
-  TcEnv(..), ModuleCtx(..), InvocationBasis(..), InvocationView(..),
-  PublishedInvocationView(..), DriveOutputs(..), DriveInputs(..), Polarity(..),
-  Kind(..), PolarityTable, manifestDriverFor
 }
 import types.publish.{PubScheme(..), freezePub, zonkScheme, emptyZonk}
 import types.repr.{Scheme(..), Mono(..), normalize, spineParts}

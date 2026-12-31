@@ -18,38 +18,16 @@ import crypto.sha256_fast as Sha256Fast
 import frontend.ast.{Loc(..)}
 import hash_map.{HashMap, insertInPlace as hmSet, keys as hmKeys, new as hmNew}
 import tools.index_wire.{
-  Reader,
-  Writer,
-  failed,
-  finished,
-  getBool,
-  getInt,
-  getList,
-  getNatural,
-  getOption,
-  getText,
-  newReaderBelow,
-  newWriter,
-  putBool,
-  putInt,
-  putList,
-  putNatural,
-  putOption,
-  putText,
-  refuse,
-  writtenBelow,
+  Reader, Writer, failed, finished, getBool, getInt, getList, getNatural,
+  getOption, getText, newReaderBelow, newWriter, putBool, putInt, putList,
+  putNatural, putOption, putText, refuse, writtenBelow
 }
 import tools.packed_index.{FilePack, getPack, putPack}
-import tools.refindex.{
-  Answer(..),
-  DeclForm(..),
-  Declared(..),
-  Held(..),
-  ImplSite(..),
-  Indexed(..),
-  ScopeRead(..),
-  ScopeWrite(..),
+import tools.refindex_context.{
+  Answer(..), NameRow(..), ScopeRead(..), ScopeWrite(..)
 }
+import tools.refindex_data.{DeclForm(..), Declared(..), ImplSite(..)}
+import tools.refindex_held.{Held(..), Indexed(..)}
 import tools.source_tokens.{Tok(..)}
 
 -- A use in a file of a name that no source declares, by namespace and name.
@@ -296,10 +274,10 @@ putAnswer (GotKey key) w =
 putAnswer (GotRows rows) w =
   putNatural 1 w
   putList
-    ((a, b, c) w' =>
-      putText a w'
-      putText b w'
-      putText c w')
+    (row w' =>
+      putText row.ns w'
+      putText row.name w'
+      putText row.key w')
     rows
     w
 putAnswer (GotPairs pairs) w =
@@ -319,10 +297,10 @@ getAnswer r = match getNatural r
     GotRows
       (getList
         (r' =>
-          let a = getText r'
-          let b = getText r'
-          let c = getText r'
-          (a, b, c))
+          let ns = getText r'
+          let name = getText r'
+          let key = getText r'
+          NameRow { ns, name, key })
         r)
   2 => GotPairs (getList getTextPair r)
   3 => GotNames (getList getText r)

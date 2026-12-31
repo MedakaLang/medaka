@@ -5,6 +5,15 @@
 -- record in a fresh graph record, so none depends on another's pushes; none is a doctest
 -- because each needs a minted `ModuleCtx`.
 
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_diag.{
+  erredDuring, pushAmbiguityAt, pushNoImplError, pushTypeError, pushTypeErrorAt,
+  noteExprPart, pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordOncePerHelp,
+  pushTypeErrorOnce, pushTypeErrorOnceAt, pushTypeErrorOncePerSite,
+  recordTypeError, typeErrorsArmed, wholeExprOf
+}
+import types.tc_state.{blankModuleCtx, mctxAt, probeGraphCtx, wAll}
+import types.tc_mono.{tconBuiltin}
 import support.diag_codes.{DiagCode(..), codeText}
 import test.{
   expectAll,
@@ -16,15 +25,6 @@ import frontend.ast.{Loc(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
 import list.{replicate, reverse, sort}
 import types.publish.{Behind(..), Clash(..), TcDiag(..), tcCode, tcLoc, tcMsg}
-import types.tc_diag.{
-  erredDuring, pushAmbiguityAt, pushNoImplError, pushTypeError, pushTypeErrorAt,
-  noteExprPart, pushTypeErrorHelp, pushTypeErrorHelpFixAt, recordOncePerHelp,
-  pushTypeErrorOnce, pushTypeErrorOnceAt, pushTypeErrorOncePerSite,
-  recordTypeError, typeErrorsArmed, wholeExprOf
-}
-import types.tc_mono.{tconBuiltin}
-import types.tc_state.{blankModuleCtx, mctxAt, probeGraphCtx, wAll}
-import types.tc_types.{ModuleCtx(..)}
 
 displayRef : IfaceRef
 displayRef = IfaceRef { irName = "Display", irOrigin = OriginBuiltin }

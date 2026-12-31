@@ -1,5 +1,5 @@
 # META
-source_lines=703
+source_lines=700
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), Pat, noDeclLoc}
@@ -124,7 +124,6 @@ withHeld st body run =
     whole
 
 -- Whether the pass holds terms of the body it is at.
-export
 holds : Store -> Bool
 holds st = !st.least > 0
 
@@ -137,7 +136,6 @@ expanded st e = match heldAt st e
   None => mapChildren (expanded st) e
 
 -- The term set aside that [e] stands for.
-export
 asideAt : Store -> CExpr -> Option Held
 asideAt st (CUnOp op term _ _)
   | op == asideOp = heldAt st term
@@ -163,7 +161,6 @@ opened st e = match heldAt st e
 -- ── holding ───────────────────────────────────────────────────────────────
 
 -- [e] held, when it is large enough and assigns nothing.
-export
 hold : Store -> CExpr -> CExpr
 hold _ (e@(CVar _ _)) = e
 hold _ (e@(CLit _)) = e
@@ -726,13 +723,13 @@ sameHeld _ _ = False
 (DFunDef false "noStore" (PWild) (EApp (EApp (EApp (EApp (EVar "Store") (EApp (EVar "Ref") (EVar "empty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "None")) (ELam (PWild) (EVar "True"))))
 (DTypeSig true "withHeld" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyFun (TyFun (TyCon "Unit") (TyCon "CExpr")) (TyCon "CExpr")))))
 (DFunDef false "withHeld" ((PVar "st") (PVar "body") (PVar "run")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "least")) (EIf (EBinOp "<" (EApp (EVar "nodeCount") (EVar "body")) (EVar "heldFrom")) (ELit (LInt 0)) (EVar "heldNodes")))) (DoLet false false (PVar "out") (EApp (EVar "run") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "least")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "size") (EUnOp "!" (EFieldAccess (EVar "st") "terms"))) (ELit (LInt 0))) (EVar "out") (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EVar "expanded") (EVar "st")) (EVar "out"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "terms")) (EVar "empty"))) (DoExpr (EVar "whole")))))))
-(DTypeSig true "holds" (TyFun (TyCon "Store") (TyCon "Bool")))
+(DTypeSig false "holds" (TyFun (TyCon "Store") (TyCon "Bool")))
 (DFunDef false "holds" ((PVar "st")) (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "st") "least")) (ELit (LInt 0))))
 (DTypeSig false "expanded" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "expanded" ((PVar "st") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EVar "flatList") (EApp (EApp (EVar "flatStmts") (EVar "st")) (EVar "stmts")))))
 (DFunDef false "expanded" ((PVar "st") (PCon "CUnOp" (PVar "op") (PVar "term") PWild PWild)) (EIf (EBinOp "==" (EVar "op") (EVar "asideOp")) (EApp (EApp (EVar "expanded") (EVar "st")) (EVar "term")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "expanded" ((PVar "st") (PVar "e")) (EMatch (EApp (EApp (EVar "heldAt") (EVar "st")) (EVar "e")) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "expanded") (EVar "st")) (EApp (EApp (EVar "bodyOf") (EVar "st")) (EVar "h")))) (arm (PCon "None") () (EApp (EApp (EVar "mapChildren") (EApp (EVar "expanded") (EVar "st"))) (EVar "e")))))
-(DTypeSig true "asideAt" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Held")))))
+(DTypeSig false "asideAt" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Held")))))
 (DFunDef false "asideAt" ((PVar "st") (PCon "CUnOp" (PVar "op") (PVar "term") PWild PWild)) (EIf (EBinOp "==" (EVar "op") (EVar "asideOp")) (EApp (EApp (EVar "heldAt") (EVar "st")) (EVar "term")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "asideAt" (PWild PWild) (EVar "None"))
 (DTypeSig false "asideOp" (TyCon "String"))
@@ -742,7 +739,7 @@ sameHeld _ _ = False
 (DFunDef false "heldAt" (PWild PWild) (EVar "None"))
 (DTypeSig true "opened" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "opened" ((PVar "st") (PVar "e")) (EMatch (EApp (EApp (EVar "heldAt") (EVar "st")) (EVar "e")) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "bodyOf") (EVar "st")) (EVar "h"))) (arm (PCon "None") () (EVar "e"))))
-(DTypeSig true "hold" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
+(DTypeSig false "hold" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "hold" (PWild (PAs "e" (PCon "CVar" PWild PWild))) (EVar "e"))
 (DFunDef false "hold" (PWild (PAs "e" (PCon "CLit" PWild))) (EVar "e"))
 (DFunDef false "hold" ((PVar "st") (PVar "e")) (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EVar "holds") (EVar "st"))) (EBinOp "<" (EApp (EVar "nodeCount") (EVar "e")) (EUnOp "!" (EFieldAccess (EVar "st") "least")))) (EApp (EVar "assignsHere") (EVar "e"))) (EVar "e") (EApp (EApp (EApp (EVar "kept") (EVar "st")) (EVar "False")) (EVar "e"))))
@@ -916,13 +913,13 @@ sameHeld _ _ = False
 (DFunDef false "noStore" (PWild) (EApp (EApp (EApp (EApp (EVar "Store") (EApp (EVar "Ref") (EMethodRef "empty"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EVar "None")) (ELam (PWild) (EVar "True"))))
 (DTypeSig true "withHeld" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyFun (TyFun (TyCon "Unit") (TyCon "CExpr")) (TyCon "CExpr")))))
 (DFunDef false "withHeld" ((PVar "st") (PVar "body") (PVar "run")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "least")) (EIf (EBinOp "<" (EApp (EVar "nodeCount") (EVar "body")) (EVar "heldFrom")) (ELit (LInt 0)) (EVar "heldNodes")))) (DoLet false false (PVar "out") (EApp (EVar "run") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "least")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "size") (EUnOp "!" (EFieldAccess (EVar "st") "terms"))) (ELit (LInt 0))) (EVar "out") (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EVar "expanded") (EVar "st")) (EVar "out"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "terms")) (EMethodRef "empty"))) (DoExpr (EVar "whole")))))))
-(DTypeSig true "holds" (TyFun (TyCon "Store") (TyCon "Bool")))
+(DTypeSig false "holds" (TyFun (TyCon "Store") (TyCon "Bool")))
 (DFunDef false "holds" ((PVar "st")) (EBinOp ">" (EUnOp "!" (EFieldAccess (EVar "st") "least")) (ELit (LInt 0))))
 (DTypeSig false "expanded" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "expanded" ((PVar "st") (PCon "CBlock" (PVar "stmts"))) (EApp (EVar "CBlock") (EApp (EVar "flatList") (EApp (EApp (EVar "flatStmts") (EVar "st")) (EVar "stmts")))))
 (DFunDef false "expanded" ((PVar "st") (PCon "CUnOp" (PVar "op") (PVar "term") PWild PWild)) (EIf (EBinOp "==" (EVar "op") (EVar "asideOp")) (EApp (EApp (EVar "expanded") (EVar "st")) (EVar "term")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "expanded" ((PVar "st") (PVar "e")) (EMatch (EApp (EApp (EVar "heldAt") (EVar "st")) (EVar "e")) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "expanded") (EVar "st")) (EApp (EApp (EVar "bodyOf") (EVar "st")) (EVar "h")))) (arm (PCon "None") () (EApp (EApp (EVar "mapChildren") (EApp (EVar "expanded") (EVar "st"))) (EVar "e")))))
-(DTypeSig true "asideAt" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Held")))))
+(DTypeSig false "asideAt" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyCon "Held")))))
 (DFunDef false "asideAt" ((PVar "st") (PCon "CUnOp" (PVar "op") (PVar "term") PWild PWild)) (EIf (EBinOp "==" (EVar "op") (EVar "asideOp")) (EApp (EApp (EVar "heldAt") (EVar "st")) (EVar "term")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "asideAt" (PWild PWild) (EVar "None"))
 (DTypeSig false "asideOp" (TyCon "String"))
@@ -932,7 +929,7 @@ sameHeld _ _ = False
 (DFunDef false "heldAt" (PWild PWild) (EVar "None"))
 (DTypeSig true "opened" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "opened" ((PVar "st") (PVar "e")) (EMatch (EApp (EApp (EVar "heldAt") (EVar "st")) (EVar "e")) (arm (PCon "Some" (PVar "h")) () (EApp (EApp (EVar "bodyOf") (EVar "st")) (EVar "h"))) (arm (PCon "None") () (EVar "e"))))
-(DTypeSig true "hold" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
+(DTypeSig false "hold" (TyFun (TyCon "Store") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "hold" (PWild (PAs "e" (PCon "CVar" PWild PWild))) (EVar "e"))
 (DFunDef false "hold" (PWild (PAs "e" (PCon "CLit" PWild))) (EVar "e"))
 (DFunDef false "hold" ((PVar "st") (PVar "e")) (EIf (EBinOp "||" (EBinOp "||" (EApp (EVar "not") (EApp (EVar "holds") (EVar "st"))) (EBinOp "<" (EApp (EVar "nodeCount") (EVar "e")) (EUnOp "!" (EFieldAccess (EVar "st") "least")))) (EApp (EVar "assignsHere") (EVar "e"))) (EVar "e") (EApp (EApp (EApp (EVar "kept") (EVar "st")) (EVar "False")) (EVar "e"))))

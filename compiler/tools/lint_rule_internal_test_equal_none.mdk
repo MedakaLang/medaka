@@ -1,0 +1,142 @@
+-- lint rule rule-test-equal-none: `expectEqual None e`. Prefer `expectNone e`.
+
+import frontend.ast.{Loc(..), Expr(..), Decl(..), variantName}
+import frontend.parser.{Positions(..)}
+import driver.diagnostics.{Severity(..)}
+import tools.lint_core.{
+  Applicability(..),
+  Category(..),
+  Ctx,
+  FileFacts(..),
+  Finding(..),
+  Fix(..),
+  FixEdit(..),
+  Fixability(..),
+  Memo,
+  Need(..),
+  Ratchet(..),
+  Rule,
+  RuleMeta(..),
+  Scope(..),
+  StdlibIndex,
+  Visitor,
+  factScopes,
+  mkVisitorRule,
+}
+import tools.lint_scope.{
+  Binder(..), BinderKind(..), binderOf, bindersNamed, importUses
+}
+import tools.lint_shared.{
+  exprRuleEditVisitors,
+  isEVarNamed,
+  noExcl,
+  replaceNodeFix,
+  ruleNameTestEqualNone,
+  unwrapLoc,
+  usesModuleName,
+  varSite,
+}
+
+export
+rule : Rule
+rule =
+  mkVisitorRule
+    RuleMeta {
+      name = ruleNameTestEqualNone,
+      summary = "`expectEqual None e`. Prefer `expectNone e`",
+      doc =
+        "`expectEqual None e` is what `expectNone e` is for. Both pass on `None` alone and report the same operands, and `expectNone` asks for no `Eq` instance. Only the message for a `Some` that prints long differs: `expectEqual` shortens its first line and prints both operands below it. `expectEqual e None` is not reported, since the rewrite would swap which operand a failure calls expected. `--fix` imports `expectNone` where it has to, and leaves a call alone where `expectEqual` is not `test`'s own or `expectNone` is another name of the file.\n\nBefore:\n  expectEqual None (find even [1, 3])\nAfter:\n  expectNone (find even [1, 3])",
+      category = Style,
+      scope = Internal,
+      ratchet = Baselined,
+      defaultSeverity = SevWarning,
+      fixability = Fixable,
+      needs = [NeedsScopes, NeedsWildIndex],
+    }
+    ruleTestEqualNone
+    None
+
+-- The node matched is `expectEqual None` alone, so `e |> expectEqual None` and
+-- `map (expectEqual None) es` are found like the full call.
+testEqualNoneOf : Expr -> Option Expr
+testEqualNoneOf (EApp hd arg) =
+  if isEVarNamed "expectEqual" hd && isEVarNamed "None" (unwrapLoc arg) then
+    Some (EVar "expectNone")
+  else
+    None
+testEqualNoneOf _ = None
+
+-- In a file that declares a `None` of its own, `None` is not `Option`'s.
+ruleTestEqualNone : StdlibIndex ->
+  String ->
+  FileFacts ->
+  Positions ->
+  List Decl ->
+  List Visitor
+ruleTestEqualNone idx _ facts _ decls
+  | any declaresNone decls = []
+  | otherwise =
+    exprRuleEditVisitors
+      noExcl
+      testEqualNoneOf
+      (testEqualNoneFix idx facts)
+      testEqualNoneFinding
+
+declaresNone : Decl -> Bool
+declaresNone (DData { dataCtors, ... }) =
+  any (v => variantName v == "None") dataCtors
+declaresNone _ = False
+
+testEqualNoneFinding : Option Loc -> Expr -> Memo (Option Fix) -> Finding
+testEqualNoneFinding loc _ fix = Finding {
+  rule = ruleNameTestEqualNone,
+  message = "`expectEqual None e` is `expectNone e`",
+  severity = SevWarning,
+  loc = loc,
+  fix = fix,
+}
+
+-- The rewrite, with the edit of the import list it needs.  Every finding of a file
+-- that does not import `expectNone` yet carries the same import edit: one is applied,
+-- and the next pass of `--fix` finds the name imported.
+testEqualNoneFix : StdlibIndex -> FileFacts -> Ctx -> Expr -> Expr -> Option Fix
+testEqualNoneFix idx facts ctx (e@(EApp hd _)) rewritten =
+  if usesModuleName idx facts "test" hd then do
+    imported <- importEdits facts hd
+    fix <- replaceNodeFix Safe "use `expectNone`" ctx e rewritten
+    Some ({ fix | fixEdits = fix.fixEdits ++ imported })
+  else
+    None
+testEqualNoneFix _ _ _ _ _ = None
+
+-- What makes `expectNone` name `test`'s verb in the file, given a use [hd] of `test`'s
+-- `expectEqual`: `None` when the file binds the name to anything else.
+importEdits : FileFacts -> Expr -> Option (List FixEdit)
+importEdits facts hd =
+  let bound = bindersNamed (factScopes facts) "expectNone"
+  if not (all isTestExpectNone bound) then
+    None
+  else if not (isEmpty bound) then
+    Some []
+  else
+    let listed = andThen (varSite hd) (binderOf (factScopes facts))
+    Some (option [] (b => [importEdit facts b]) listed)
+
+isTestExpectNone : Binder -> Bool
+isTestExpectNone b =
+  b.binderKind == BImport
+    && b.binderFrom == ["test"]
+    && b.binderOrigin == "expectNone"
+
+-- `expectNone` beside the import list's `expectEqual`, or in its place when the call
+-- being rewritten is all that uses it.
+importEdit : FileFacts -> Binder -> FixEdit
+importEdit facts expectEqual =
+  let uses =
+    find
+      ((b, _) => b.binderId == expectEqual.binderId)
+      (importUses (factScopes facts))
+  FixEdit expectEqual.binderSpan (if map snd uses == Some 1 then
+    "expectNone"
+  else
+    "expectEqual, expectNone")

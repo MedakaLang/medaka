@@ -1,5 +1,5 @@
 # META
-source_lines=1211
+source_lines=1210
 stages=DESUGAR,MARK
 # SOURCE
 -- The binding of every value, interface method, constructor, type, interface
@@ -360,7 +360,6 @@ catalogBinding scope n =
 -- The binding of the alias-qualified spelling [q], written `A.n` as the
 -- occurrence holds it: every distinct declaration the surfaces of the imports
 -- aliased `A` bind `n` to, or `None` when none binds it.
-export
 qualifiedBinding : NameScope -> String -> Option NameBinding
 qualifiedBinding scope q = match qualifiedBrought scope q
   [] => None
@@ -1260,7 +1259,7 @@ firstOriginBindings mint origins =
 (DFunDef false "preludeBinding" ((PVar "scope") (PVar "n")) (EApp (EApp (EVar "orElseWith") (EApp (EApp (EVar "niLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scPrelude"))) (ELam (PWild) (EApp (EApp (EVar "catalogBinding") (EVar "scope")) (EVar "n")))))
 (DTypeSig false "catalogBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "catalogBinding" ((PVar "scope") (PVar "n")) (EIf (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "scope") "scExterns")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "Bound") (EVar "RungPrelude")) (EVar "i")))) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "runtime")))) (EVar "n"))) (EVar "None")))
-(DTypeSig true "qualifiedBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
+(DTypeSig false "qualifiedBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "qualifiedBinding" ((PVar "scope") (PVar "q")) (EMatch (EApp (EApp (EVar "qualifiedBrought") (EVar "scope")) (EVar "q")) (arm (PList) () (EVar "None")) (arm (PVar "ts") () (EApp (EVar "Some") (EApp (EApp (EVar "rungBinding") (EVar "RungQualified")) (EVar "ts"))))))
 (DTypeSig true "occurrenceBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "occurrenceBinding" ((PVar "scope") (PVar "spelling")) (EMatch (EApp (EApp (EVar "bareBinding") (EVar "scope")) (EVar "spelling")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "qualifiedBinding") (EVar "scope")) (EVar "spelling")))))
@@ -1517,7 +1516,7 @@ firstOriginBindings mint origins =
 (DFunDef false "preludeBinding" ((PVar "scope") (PVar "n")) (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EVar "niLookup") (EVar "n")) (EFieldAccess (EVar "scope") "scPrelude"))) (ELam (PWild) (EApp (EApp (EVar "catalogBinding") (EVar "scope")) (EVar "n")))))
 (DTypeSig false "catalogBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "catalogBinding" ((PVar "scope") (PVar "n")) (EIf (EApp (EApp (EVar "nsHas") (EVar "n")) (EFieldAccess (EVar "scope") "scExterns")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "Bound") (EVar "RungPrelude")) (EVar "i")))) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsValue")) (EApp (EVar "OriginModule") (ELit (LString "runtime")))) (EVar "n"))) (EVar "None")))
-(DTypeSig true "qualifiedBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
+(DTypeSig false "qualifiedBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "qualifiedBinding" ((PVar "scope") (PVar "q")) (EMatch (EApp (EApp (EVar "qualifiedBrought") (EVar "scope")) (EVar "q")) (arm (PList) () (EVar "None")) (arm (PVar "ts") () (EApp (EVar "Some") (EApp (EApp (EVar "rungBinding") (EVar "RungQualified")) (EVar "ts"))))))
 (DTypeSig true "occurrenceBinding" (TyFun (TyCon "NameScope") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "NameBinding")))))
 (DFunDef false "occurrenceBinding" ((PVar "scope") (PVar "spelling")) (EMatch (EApp (EApp (EVar "bareBinding") (EVar "scope")) (EVar "spelling")) (arm (PCon "Some" (PVar "b")) () (EApp (EVar "Some") (EVar "b"))) (arm (PCon "None") () (EApp (EApp (EVar "qualifiedBinding") (EVar "scope")) (EVar "spelling")))))

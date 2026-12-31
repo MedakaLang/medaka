@@ -52,7 +52,7 @@ import backend.llvm_emit_ctors.{
   switchDiscRep, ctag
 }
 import backend.llvm_emit_dest.{
-  emitDestCell, gDispIsFn, gDispFnArity, trmcStoreParamSlots, gDispLabel,
+  emitDestCell, gDispHooks, gDispFnArity, trmcStoreParamSlots, gDispLabel,
   gDispSpine
 }
 import backend.llvm_emit_dicts.{
@@ -137,8 +137,8 @@ import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), emitterCall
 }
 import backend.trmc_analysis.{
-  flattenApp, freeVars, bindNames, isCtorTail, isSelfSatApp, selfFree,
-  consTailArgs, ctorTailName, ctorTailLeadFields, ctorTailSelfIdx,
+  flattenApp, freeVars, bindNames, TrmcSubject(..), isCtorTail, isSelfSatApp,
+  selfFree, consTailArgs, ctorTailName, ctorTailLeadFields, ctorTailSelfIdx,
   dispIsBaseLeaf, dispCallee, dispSaturates, lastStmtExpr
 }
 import frontend.ast.{
@@ -2584,8 +2584,7 @@ emitDecisionAs e env k scrut arms tree =
   e.clauseReturn := if isRawWord k then JoinValue else JoinRaw k
   -- "" = a miss in an expression-position match is a genuine non-exhaustive abort,
   -- NOT the enclosing clause chain's fallthrough (the clause's pattern already
-  -- matched to get here).  Passing it as an argument replaces the old
-  -- save+null+restore of fallthroughLabelRef (issue #354).
+  -- matched to get here). (issue #354).
   emitTreeShared e env [sv] arms [sv] slot endL "" rty tree
   e.trmcCtx := savedTrmc
   e.gDispCtx := savedGDisp
@@ -3167,7 +3166,7 @@ emitTrmcLeaf : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
 emitTrmcLeaf e env ex = match !e.trmcCtx
   TrmcOff => emitValueRet e env ex
   TrmcOn self arity destSlot loopL exitL pslots =>
-    if isCtorTail (isCtor e) (ctorArity e) self arity ex then
+    if isCtorTail (TrmcSubject (isCtor e) (ctorArity e) self arity) ex then
       emitTrmcCtor
         e
         env
@@ -3329,13 +3328,7 @@ emitGDispBase : Emit ->
   String ->
   Unit
 emitGDispBase e env members ex destSlot exitL =
-  if not
-    (dispIsBaseLeaf
-      (canonFnName e)
-      (gDispIsFn e)
-      (gDispFnArity e)
-      members
-      ex) then
+  if not (dispIsBaseLeaf (gDispHooks e) members ex) then
     gapU e "a group call is left inside the loop that replaces it"
   emitTrmcBase e env ex destSlot exitL
 

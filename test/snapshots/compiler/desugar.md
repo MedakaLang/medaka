@@ -326,7 +326,7 @@ condition (GBind _ _) = None
 
 eraseLamAnnots : List Pat -> Expr -> Expr
 eraseLamAnnots ps body =
-  let (ps2, checks, _) = annotsOutOf ps 0
+  let (Unannotated ps2 checks _) = annotsOutOf ps 0
   ELam ps2 (annotChecks checks body)
 
 eraseMatchAnnots : Expr -> List Arm -> Expr
@@ -347,14 +347,14 @@ guardHasAnnot (GBool _) = False
 -- guard reads the binder at its written type.
 eraseArmAnnots : Arm -> Arm
 eraseArmAnnots (Arm p gs body) =
-  let (p2, checks, n) = annotsOut p 0
+  let (Unannotated p2 checks n) = annotsOut p 0
   Arm p2 (guardsAnnotsOut gs n) (annotChecks checks body)
 
 guardsAnnotsOut : List Guard -> Int -> List Guard
 guardsAnnotsOut [] _ = []
 guardsAnnotsOut ((GBind p e) :: rest) n =
   if patHasAnnot p then
-    let (p2, checks, n2) = annotsOut p n
+    let (Unannotated p2 checks n2) = annotsOut p n
     GBind p2 e :: annotGuard checks :: guardsAnnotsOut rest n2
   else
     GBind p e :: guardsAnnotsOut rest n
@@ -411,65 +411,66 @@ derC = genName "der" "c"
 genPVar : String -> Pat
 genPVar name = PVar name unplaced noBinderId
 
--- [p] without its annotations, the checks they leave in source order (each a
--- Unit expression to evaluate ahead of the scope), and the next fresh-name
--- ordinal.
-annotsOut : Pat -> Int -> (Pat, List Expr, Int)
+-- What is left of a pattern, or of several, without the annotations: the checks they
+-- leave in source order, each a Unit expression to evaluate ahead of the scope, and the
+-- next fresh-name ordinal.
+data Unannotated a = Unannotated { bare : a, checks : List Expr, next : Int }
+
+annotsOut : Pat -> Int -> Unannotated Pat
 annotsOut (PAnn q t) n =
-  let (q2, checks, n2) = annotsOut q n
+  let (Unannotated q2 checks n2) = annotsOut q n
   match q2
-    PVar x at _ => (q2, checks ++ [annotCheck x at t], n2)
-    PAs x at _ _ => (q2, checks ++ [annotCheck x at t], n2)
+    PVar x at _ => Unannotated q2 (checks ++ [annotCheck x at t]) n2
+    PAs x at _ _ => Unannotated q2 (checks ++ [annotCheck x at t]) n2
     _ =>
       let v = annotName n2
-      (
-        PAs v unplaced noBinderId q2,
-        checks ++ [annotCheck v noDeclLoc t],
-        n2 + 1,
-      )
+      Unannotated
+        (PAs v unplaced noBinderId q2)
+        (checks ++ [annotCheck v noDeclLoc t])
+        (n2 + 1)
 annotsOut (PLoc l q) n =
-  let (q2, checks, n2) = annotsOut q n
-  (placedPat l q2, checks, n2)
+  let (Unannotated q2 checks n2) = annotsOut q n
+  Unannotated (placedPat l q2) checks n2
 annotsOut (PCon c org ps) n =
-  let (ps2, checks, n2) = annotsOutOf ps n
-  (PCon c org ps2, checks, n2)
+  let (Unannotated ps2 checks n2) = annotsOutOf ps n
+  Unannotated (PCon c org ps2) checks n2
 annotsOut (PCons h tl) n =
-  let (h2, c1, n1) = annotsOut h n
-  let (t2, c2, n2) = annotsOut tl n1
-  (PCons h2 t2, c1 ++ c2, n2)
+  let (Unannotated h2 c1 n1) = annotsOut h n
+  let (Unannotated t2 c2 n2) = annotsOut tl n1
+  Unannotated (PCons h2 t2) (c1 ++ c2) n2
 annotsOut (PTuple ps) n =
-  let (ps2, checks, n2) = annotsOutOf ps n
-  (PTuple ps2, checks, n2)
+  let (Unannotated ps2 checks n2) = annotsOutOf ps n
+  Unannotated (PTuple ps2) checks n2
 annotsOut (PList ps) n =
-  let (ps2, checks, n2) = annotsOutOf ps n
-  (PList ps2, checks, n2)
+  let (Unannotated ps2 checks n2) = annotsOutOf ps n
+  Unannotated (PList ps2) checks n2
 annotsOut (PAs x l bid q) n =
-  let (q2, checks, n2) = annotsOut q n
-  (PAs x l bid q2, checks, n2)
+  let (Unannotated q2 checks n2) = annotsOut q n
+  Unannotated (PAs x l bid q2) checks n2
 annotsOut (POr ps) n =
-  let (ps2, checks, n2) = annotsOutOf ps n
-  if n2 == n then (POr ps2, checks, n2) else orAnnotsOut ps n
+  let (Unannotated ps2 checks n2) = annotsOutOf ps n
+  if n2 == n then Unannotated (POr ps2) checks n2 else orAnnotsOut ps n
 annotsOut (PRec c org fields open) n =
-  let (fs2, checks, n2) = fieldAnnotsOut fields n
-  (PRec c org fs2 open, checks, n2)
-annotsOut p n = (p, [], n)
+  let (Unannotated fs2 checks n2) = fieldAnnotsOut fields n
+  Unannotated (PRec c org fs2 open) checks n2
+annotsOut p n = Unannotated p [] n
 
-annotsOutOf : List Pat -> Int -> (List Pat, List Expr, Int)
-annotsOutOf [] n = ([], [], n)
+annotsOutOf : List Pat -> Int -> Unannotated (List Pat)
+annotsOutOf [] n = Unannotated [] [] n
 annotsOutOf (p :: ps) n =
-  let (p2, c1, n1) = annotsOut p n
-  let (ps2, c2, n2) = annotsOutOf ps n1
-  (p2 :: ps2, c1 ++ c2, n2)
+  let (Unannotated p2 c1 n1) = annotsOut p n
+  let (Unannotated ps2 c2 n2) = annotsOutOf ps n1
+  Unannotated (p2 :: ps2) (c1 ++ c2) n2
 
-fieldAnnotsOut : List RecPatField -> Int -> (List RecPatField, List Expr, Int)
-fieldAnnotsOut [] n = ([], [], n)
+fieldAnnotsOut : List RecPatField -> Int -> Unannotated (List RecPatField)
+fieldAnnotsOut [] n = Unannotated [] [] n
 fieldAnnotsOut ((RecPatField k l bid (Some q)) :: rest) n =
-  let (q2, c1, n1) = annotsOut q n
-  let (rest2, c2, n2) = fieldAnnotsOut rest n1
-  (RecPatField k l bid (Some q2) :: rest2, c1 ++ c2, n2)
+  let (Unannotated q2 c1 n1) = annotsOut q n
+  let (Unannotated rest2 c2 n2) = fieldAnnotsOut rest n1
+  Unannotated (RecPatField k l bid (Some q2) :: rest2) (c1 ++ c2) n2
 fieldAnnotsOut (f :: rest) n =
-  let (rest2, checks, n2) = fieldAnnotsOut rest n
-  (f :: rest2, checks, n2)
+  let (Unannotated rest2 checks n2) = fieldAnnotsOut rest n
+  Unannotated (f :: rest2) checks n2
 
 -- An or-pattern whose annotations need a fresh name: one alternative alone
 -- would bind it, and every alternative must bind the same names.  The whole
@@ -478,21 +479,20 @@ fieldAnnotsOut (f :: rest) n =
 -- annotated alternative with the user's names dropped.  Each arm's checks are
 -- its guard and every arm is guarded, so no arm counts as covering another and
 -- the closing `_` is neither unreachable nor missing.
-orAnnotsOut : List Pat -> Int -> (Pat, List Expr, Int)
+orAnnotsOut : List Pat -> Int -> Unannotated Pat
 orAnnotsOut ps n =
   let v = annotName n
   let (arms, n2) = orCheckArms (filter patHasAnnot ps) (n + 1)
   let check = EMatch (EVar v) (arms ++ [Arm PWild [] (ELit LUnit)])
-  (
-    PAs v unplaced noBinderId (POr (flatMap orAlternatives ps)),
-    [check],
-    n2,
-  )
+  Unannotated
+    (PAs v unplaced noBinderId (POr (flatMap orAlternatives ps)))
+    [check]
+    n2
 
 orCheckArms : List Pat -> Int -> (List Arm, Int)
 orCheckArms [] n = ([], n)
 orCheckArms (p :: ps) n =
-  let (q, checks, n1) = annotsOut (dropBinders p) n
+  let (Unannotated q checks n1) = annotsOut (dropBinders p) n
   let (arms, n2) = orCheckArms ps n1
   (Arm q [annotGuard checks] (ELit LUnit) :: arms, n2)
 
@@ -906,7 +906,7 @@ deriveForNewtype name params kinds con fty iface =
 -- impl was only needed on a rare path.  This standalone pass reports each such
 -- name.  It must run on the RAW pre-desugar AST because that is the only tree that
 -- still HAS the derives (`expandDecl` clears the field), exactly like
--- `checkGuardExhaustiveness`'s standalone pass over the surface `EGuards` shape.
+-- `checkGuardExhaustivenessWith`'s standalone pass over the surface `EGuards` shape.
 -- Pure: it returns messages + locs and the driver pushes them, so errors keep
 -- accumulating rather than raising here.
 export
@@ -1953,7 +1953,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "condition" ((PCon "GBool" (PVar "e"))) (EApp (EVar "Some") (EVar "e")))
 (DFunDef false "condition" ((PCon "GBind" PWild PWild)) (EVar "None"))
 (DTypeSig false "eraseLamAnnots" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "eraseLamAnnots" ((PVar "ps") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") PWild) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "ELam") (EVar "ps2")) (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EVar "body"))))))
+(DFunDef false "eraseLamAnnots" ((PVar "ps") (PVar "body")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "checks") PWild) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "ELam") (EVar "ps2")) (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EVar "body"))))))
 (DTypeSig false "eraseMatchAnnots" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Expr"))))
 (DFunDef false "eraseMatchAnnots" ((PVar "e") (PVar "arms")) (EIf (EApp (EApp (EVar "any") (EVar "armHasAnnot")) (EVar "arms")) (EApp (EApp (EVar "EMatch") (EVar "e")) (EApp (EApp (EVar "map") (EVar "eraseArmAnnots")) (EVar "arms"))) (EApp (EApp (EVar "EMatch") (EVar "e")) (EVar "arms"))))
 (DTypeSig false "armHasAnnot" (TyFun (TyCon "Arm") (TyCon "Bool")))
@@ -1962,10 +1962,10 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "guardHasAnnot" ((PCon "GBind" (PVar "p") PWild)) (EApp (EVar "patHasAnnot") (EVar "p")))
 (DFunDef false "guardHasAnnot" ((PCon "GBool" PWild)) (EVar "False"))
 (DTypeSig false "eraseArmAnnots" (TyFun (TyCon "Arm") (TyCon "Arm")))
-(DFunDef false "eraseArmAnnots" ((PCon "Arm" (PVar "p") (PVar "gs") (PVar "body"))) (EBlock (DoLet false false (PTuple (PVar "p2") (PVar "checks") (PVar "n")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "Arm") (EVar "p2")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "gs")) (EVar "n"))) (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EVar "body"))))))
+(DFunDef false "eraseArmAnnots" ((PCon "Arm" (PVar "p") (PVar "gs") (PVar "body"))) (EBlock (DoLet false false (PCon "Unannotated" (PVar "p2") (PVar "checks") (PVar "n")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "Arm") (EVar "p2")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "gs")) (EVar "n"))) (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EVar "body"))))))
 (DTypeSig false "guardsAnnotsOut" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Guard")))))
 (DFunDef false "guardsAnnotsOut" ((PList) PWild) (EListLit))
-(DFunDef false "guardsAnnotsOut" ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "rest")) (PVar "n")) (EIf (EApp (EVar "patHasAnnot") (EVar "p")) (EBlock (DoLet false false (PTuple (PVar "p2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (EVar "n"))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "GBind") (EVar "p2")) (EVar "e")) (EBinOp "::" (EApp (EVar "annotGuard") (EVar "checks")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "rest")) (EVar "n2")))))) (EBinOp "::" (EApp (EApp (EVar "GBind") (EVar "p")) (EVar "e")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "rest")) (EVar "n")))))
+(DFunDef false "guardsAnnotsOut" ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "rest")) (PVar "n")) (EIf (EApp (EVar "patHasAnnot") (EVar "p")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "p2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (EVar "n"))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "GBind") (EVar "p2")) (EVar "e")) (EBinOp "::" (EApp (EVar "annotGuard") (EVar "checks")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "rest")) (EVar "n2")))))) (EBinOp "::" (EApp (EApp (EVar "GBind") (EVar "p")) (EVar "e")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "rest")) (EVar "n")))))
 (DFunDef false "guardsAnnotsOut" ((PCons (PVar "g") (PVar "rest")) (PVar "n")) (EBinOp "::" (EVar "g") (EApp (EApp (EVar "guardsAnnotsOut") (EVar "rest")) (EVar "n"))))
 (DTypeSig false "annotName" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "annotName" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "$annot$")) (EApp (EVar "intToString") (EVar "n"))) (ELit (LString "$"))))
@@ -1991,29 +1991,30 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "derC" () (EApp (EApp (EVar "genName") (ELit (LString "der"))) (ELit (LString "c"))))
 (DTypeSig false "genPVar" (TyFun (TyCon "String") (TyCon "Pat")))
 (DFunDef false "genPVar" ((PVar "name")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EVar "unplaced")) (EVar "noBinderId")))
-(DTypeSig false "annotsOut" (TyFun (TyCon "Pat") (TyFun (TyCon "Int") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Int")))))
-(DFunDef false "annotsOut" ((PCon "PAnn" (PVar "q") (PVar "t")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EMatch (EVar "q2") (arm (PCon "PVar" (PVar "x") (PVar "at") PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t")))) (EVar "n2"))) (arm (PCon "PAs" (PVar "x") (PVar "at") PWild PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t")))) (EVar "n2"))) (arm PWild () (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n2"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EVar "unplaced")) (EVar "noBinderId")) (EVar "q2")) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "v")) (EVar "noDeclLoc")) (EVar "t")))) (EBinOp "+" (EVar "n2") (ELit (LInt 1)))))))))))
-(DFunDef false "annotsOut" ((PCon "PLoc" (PVar "l") (PVar "q")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EVar "placedPat") (EVar "l")) (EVar "q2")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EVar "ps2")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "PCons" (PVar "h") (PVar "tl")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "h2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "h")) (EVar "n"))) (DoLet false false (PTuple (PVar "t2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "tl")) (EVar "n1"))) (DoExpr (ETuple (EApp (EApp (EVar "PCons") (EVar "h2")) (EVar "t2")) (EBinOp "++" (EVar "c1") (EVar "c2")) (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "PTuple" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (ETuple (EApp (EVar "PTuple") (EVar "ps2")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "PList" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (ETuple (EApp (EVar "PList") (EVar "ps2")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "q")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EVar "q2")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "POr" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (EIf (EBinOp "==" (EVar "n2") (EVar "n")) (ETuple (EApp (EVar "POr") (EVar "ps2")) (EVar "checks") (EVar "n2")) (EApp (EApp (EVar "orAnnotsOut") (EVar "ps")) (EVar "n"))))))
-(DFunDef false "annotsOut" ((PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "open")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "fs2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "fields")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EVar "fs2")) (EVar "open")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PVar "p") (PVar "n")) (ETuple (EVar "p") (EListLit) (EVar "n")))
-(DTypeSig false "annotsOutOf" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Int")))))
-(DFunDef false "annotsOutOf" ((PList) (PVar "n")) (ETuple (EListLit) (EListLit) (EVar "n")))
-(DFunDef false "annotsOutOf" ((PCons (PVar "p") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "p2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (EVar "n"))) (DoLet false false (PTuple (PVar "ps2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n1"))) (DoExpr (ETuple (EBinOp "::" (EVar "p2") (EVar "ps2")) (EBinOp "++" (EVar "c1") (EVar "c2")) (EVar "n2")))))
-(DTypeSig false "fieldAnnotsOut" (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "RecPatField")) (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Int")))))
-(DFunDef false "fieldAnnotsOut" ((PList) (PVar "n")) (ETuple (EListLit) (EListLit) (EVar "n")))
-(DFunDef false "fieldAnnotsOut" ((PCons (PCon "RecPatField" (PVar "k") (PVar "l") (PVar "bid") (PCon "Some" (PVar "q"))) (PVar "rest")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "rest")) (EVar "n1"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "k")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EVar "q2"))) (EVar "rest2")) (EBinOp "++" (EVar "c1") (EVar "c2")) (EVar "n2")))))
-(DFunDef false "fieldAnnotsOut" ((PCons (PVar "f") (PVar "rest")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "rest2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "rest")) (EVar "n"))) (DoExpr (ETuple (EBinOp "::" (EVar "f") (EVar "rest2")) (EVar "checks") (EVar "n2")))))
-(DTypeSig false "orAnnotsOut" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Int")))))
-(DFunDef false "orAnnotsOut" ((PVar "ps") (PVar "n")) (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n"))) (DoLet false false (PTuple (PVar "arms") (PVar "n2")) (EApp (EApp (EVar "orCheckArms") (EApp (EApp (EVar "filter") (EVar "patHasAnnot")) (EVar "ps"))) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "check") (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "v"))) (EBinOp "++" (EVar "arms") (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))))))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EVar "unplaced")) (EVar "noBinderId")) (EApp (EVar "POr") (EApp (EApp (EVar "flatMap") (EVar "orAlternatives")) (EVar "ps")))) (EListLit (EVar "check")) (EVar "n2")))))
+(DData Private "Unannotated" ("a") ((variant "Unannotated" (ConNamed (field "bare" (TyVar "a")) (field "checks" (TyApp (TyCon "List") (TyCon "Expr"))) (field "next" (TyCon "Int"))))) ())
+(DTypeSig false "annotsOut" (TyFun (TyCon "Pat") (TyFun (TyCon "Int") (TyApp (TyCon "Unannotated") (TyCon "Pat")))))
+(DFunDef false "annotsOut" ((PCon "PAnn" (PVar "q") (PVar "t")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EMatch (EVar "q2") (arm (PCon "PVar" (PVar "x") (PVar "at") PWild) () (EApp (EApp (EApp (EVar "Unannotated") (EVar "q2")) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t"))))) (EVar "n2"))) (arm (PCon "PAs" (PVar "x") (PVar "at") PWild PWild) () (EApp (EApp (EApp (EVar "Unannotated") (EVar "q2")) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t"))))) (EVar "n2"))) (arm PWild () (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n2"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EVar "unplaced")) (EVar "noBinderId")) (EVar "q2"))) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "v")) (EVar "noDeclLoc")) (EVar "t"))))) (EBinOp "+" (EVar "n2") (ELit (LInt 1)))))))))))
+(DFunDef false "annotsOut" ((PCon "PLoc" (PVar "l") (PVar "q")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EVar "placedPat") (EVar "l")) (EVar "q2"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EVar "ps2"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "PCons" (PVar "h") (PVar "tl")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "h2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "h")) (EVar "n"))) (DoLet false false (PCon "Unannotated" (PVar "t2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "tl")) (EVar "n1"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EVar "PCons") (EVar "h2")) (EVar "t2"))) (EBinOp "++" (EVar "c1") (EVar "c2"))) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "PTuple" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EVar "PTuple") (EVar "ps2"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "PList" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EVar "PList") (EVar "ps2"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "q")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EVar "q2"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "POr" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (EIf (EBinOp "==" (EVar "n2") (EVar "n")) (EApp (EApp (EApp (EVar "Unannotated") (EApp (EVar "POr") (EVar "ps2"))) (EVar "checks")) (EVar "n2")) (EApp (EApp (EVar "orAnnotsOut") (EVar "ps")) (EVar "n"))))))
+(DFunDef false "annotsOut" ((PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "open")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "fs2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "fields")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EVar "fs2")) (EVar "open"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PVar "p") (PVar "n")) (EApp (EApp (EApp (EVar "Unannotated") (EVar "p")) (EListLit)) (EVar "n")))
+(DTypeSig false "annotsOutOf" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyApp (TyCon "Unannotated") (TyApp (TyCon "List") (TyCon "Pat"))))))
+(DFunDef false "annotsOutOf" ((PList) (PVar "n")) (EApp (EApp (EApp (EVar "Unannotated") (EListLit)) (EListLit)) (EVar "n")))
+(DFunDef false "annotsOutOf" ((PCons (PVar "p") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "p2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (EVar "n"))) (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n1"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EBinOp "::" (EVar "p2") (EVar "ps2"))) (EBinOp "++" (EVar "c1") (EVar "c2"))) (EVar "n2")))))
+(DTypeSig false "fieldAnnotsOut" (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyCon "Int") (TyApp (TyCon "Unannotated") (TyApp (TyCon "List") (TyCon "RecPatField"))))))
+(DFunDef false "fieldAnnotsOut" ((PList) (PVar "n")) (EApp (EApp (EApp (EVar "Unannotated") (EListLit)) (EListLit)) (EVar "n")))
+(DFunDef false "fieldAnnotsOut" ((PCons (PCon "RecPatField" (PVar "k") (PVar "l") (PVar "bid") (PCon "Some" (PVar "q"))) (PVar "rest")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "q2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoLet false false (PCon "Unannotated" (PVar "rest2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "rest")) (EVar "n1"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "k")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EVar "q2"))) (EVar "rest2"))) (EBinOp "++" (EVar "c1") (EVar "c2"))) (EVar "n2")))))
+(DFunDef false "fieldAnnotsOut" ((PCons (PVar "f") (PVar "rest")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "rest2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "rest")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EBinOp "::" (EVar "f") (EVar "rest2"))) (EVar "checks")) (EVar "n2")))))
+(DTypeSig false "orAnnotsOut" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyApp (TyCon "Unannotated") (TyCon "Pat")))))
+(DFunDef false "orAnnotsOut" ((PVar "ps") (PVar "n")) (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n"))) (DoLet false false (PTuple (PVar "arms") (PVar "n2")) (EApp (EApp (EVar "orCheckArms") (EApp (EApp (EVar "filter") (EVar "patHasAnnot")) (EVar "ps"))) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "check") (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "v"))) (EBinOp "++" (EVar "arms") (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))))))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EVar "unplaced")) (EVar "noBinderId")) (EApp (EVar "POr") (EApp (EApp (EVar "flatMap") (EVar "orAlternatives")) (EVar "ps"))))) (EListLit (EVar "check"))) (EVar "n2")))))
 (DTypeSig false "orCheckArms" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Int")))))
 (DFunDef false "orCheckArms" ((PList) (PVar "n")) (ETuple (EListLit) (EVar "n")))
-(DFunDef false "orCheckArms" ((PCons (PVar "p") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q") (PVar "checks") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EApp (EVar "dropBinders") (EVar "p"))) (EVar "n"))) (DoLet false false (PTuple (PVar "arms") (PVar "n2")) (EApp (EApp (EVar "orCheckArms") (EVar "ps")) (EVar "n1"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EApp (EVar "Arm") (EVar "q")) (EListLit (EApp (EVar "annotGuard") (EVar "checks")))) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "arms")) (EVar "n2")))))
+(DFunDef false "orCheckArms" ((PCons (PVar "p") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "q") (PVar "checks") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EApp (EVar "dropBinders") (EVar "p"))) (EVar "n"))) (DoLet false false (PTuple (PVar "arms") (PVar "n2")) (EApp (EApp (EVar "orCheckArms") (EVar "ps")) (EVar "n1"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EApp (EVar "Arm") (EVar "q")) (EListLit (EApp (EVar "annotGuard") (EVar "checks")))) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "arms")) (EVar "n2")))))
 (DTypeSig false "orAlternatives" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "orAlternatives" ((PVar "p")) (EMatch (EApp (EVar "stripLocP") (EApp (EVar "dropAnnots") (EVar "p"))) (arm (PCon "POr" (PVar "qs")) () (EVar "qs")) (arm (PVar "q") () (EListLit (EVar "q")))))
 (DTypeSig false "dropAnnots" (TyFun (TyCon "Pat") (TyCon "Pat")))
@@ -2608,7 +2609,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "condition" ((PCon "GBool" (PVar "e"))) (EApp (EVar "Some") (EVar "e")))
 (DFunDef false "condition" ((PCon "GBind" PWild PWild)) (EVar "None"))
 (DTypeSig false "eraseLamAnnots" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "eraseLamAnnots" ((PVar "ps") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") PWild) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "ELam") (EVar "ps2")) (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EVar "body"))))))
+(DFunDef false "eraseLamAnnots" ((PVar "ps") (PVar "body")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "checks") PWild) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "ELam") (EVar "ps2")) (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EVar "body"))))))
 (DTypeSig false "eraseMatchAnnots" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Expr"))))
 (DFunDef false "eraseMatchAnnots" ((PVar "e") (PVar "arms")) (EIf (EApp (EApp (EDictApp "any") (EVar "armHasAnnot")) (EVar "arms")) (EApp (EApp (EVar "EMatch") (EVar "e")) (EApp (EApp (EMethodRef "map") (EVar "eraseArmAnnots")) (EVar "arms"))) (EApp (EApp (EVar "EMatch") (EVar "e")) (EVar "arms"))))
 (DTypeSig false "armHasAnnot" (TyFun (TyCon "Arm") (TyCon "Bool")))
@@ -2617,10 +2618,10 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "guardHasAnnot" ((PCon "GBind" (PVar "p") PWild)) (EApp (EVar "patHasAnnot") (EVar "p")))
 (DFunDef false "guardHasAnnot" ((PCon "GBool" PWild)) (EVar "False"))
 (DTypeSig false "eraseArmAnnots" (TyFun (TyCon "Arm") (TyCon "Arm")))
-(DFunDef false "eraseArmAnnots" ((PCon "Arm" (PVar "p") (PVar "gs") (PVar "body"))) (EBlock (DoLet false false (PTuple (PVar "p2") (PVar "checks") (PVar "n")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "Arm") (EVar "p2")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "gs")) (EVar "n"))) (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EVar "body"))))))
+(DFunDef false "eraseArmAnnots" ((PCon "Arm" (PVar "p") (PVar "gs") (PVar "body"))) (EBlock (DoLet false false (PCon "Unannotated" (PVar "p2") (PVar "checks") (PVar "n")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EApp (EVar "Arm") (EVar "p2")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "gs")) (EVar "n"))) (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EVar "body"))))))
 (DTypeSig false "guardsAnnotsOut" (TyFun (TyApp (TyCon "List") (TyCon "Guard")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Guard")))))
 (DFunDef false "guardsAnnotsOut" ((PList) PWild) (EListLit))
-(DFunDef false "guardsAnnotsOut" ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "rest")) (PVar "n")) (EIf (EApp (EVar "patHasAnnot") (EVar "p")) (EBlock (DoLet false false (PTuple (PVar "p2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (EVar "n"))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "GBind") (EVar "p2")) (EVar "e")) (EBinOp "::" (EApp (EVar "annotGuard") (EVar "checks")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "rest")) (EVar "n2")))))) (EBinOp "::" (EApp (EApp (EVar "GBind") (EVar "p")) (EVar "e")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "rest")) (EVar "n")))))
+(DFunDef false "guardsAnnotsOut" ((PCons (PCon "GBind" (PVar "p") (PVar "e")) (PVar "rest")) (PVar "n")) (EIf (EApp (EVar "patHasAnnot") (EVar "p")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "p2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (EVar "n"))) (DoExpr (EBinOp "::" (EApp (EApp (EVar "GBind") (EVar "p2")) (EVar "e")) (EBinOp "::" (EApp (EVar "annotGuard") (EVar "checks")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "rest")) (EVar "n2")))))) (EBinOp "::" (EApp (EApp (EVar "GBind") (EVar "p")) (EVar "e")) (EApp (EApp (EVar "guardsAnnotsOut") (EVar "rest")) (EVar "n")))))
 (DFunDef false "guardsAnnotsOut" ((PCons (PVar "g") (PVar "rest")) (PVar "n")) (EBinOp "::" (EVar "g") (EApp (EApp (EVar "guardsAnnotsOut") (EVar "rest")) (EVar "n"))))
 (DTypeSig false "annotName" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "annotName" ((PVar "n")) (EBinOp "++" (EBinOp "++" (ELit (LString "$annot$")) (EApp (EVar "intToString") (EVar "n"))) (ELit (LString "$"))))
@@ -2646,29 +2647,30 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "derC" () (EApp (EApp (EVar "genName") (ELit (LString "der"))) (ELit (LString "c"))))
 (DTypeSig false "genPVar" (TyFun (TyCon "String") (TyCon "Pat")))
 (DFunDef false "genPVar" ((PVar "name")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EVar "unplaced")) (EVar "noBinderId")))
-(DTypeSig false "annotsOut" (TyFun (TyCon "Pat") (TyFun (TyCon "Int") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Int")))))
-(DFunDef false "annotsOut" ((PCon "PAnn" (PVar "q") (PVar "t")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EMatch (EVar "q2") (arm (PCon "PVar" (PVar "x") (PVar "at") PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t")))) (EVar "n2"))) (arm (PCon "PAs" (PVar "x") (PVar "at") PWild PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t")))) (EVar "n2"))) (arm PWild () (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n2"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EVar "unplaced")) (EVar "noBinderId")) (EVar "q2")) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "v")) (EVar "noDeclLoc")) (EVar "t")))) (EBinOp "+" (EVar "n2") (ELit (LInt 1)))))))))))
-(DFunDef false "annotsOut" ((PCon "PLoc" (PVar "l") (PVar "q")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EVar "placedPat") (EVar "l")) (EVar "q2")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EVar "ps2")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "PCons" (PVar "h") (PVar "tl")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "h2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "h")) (EVar "n"))) (DoLet false false (PTuple (PVar "t2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "tl")) (EVar "n1"))) (DoExpr (ETuple (EApp (EApp (EVar "PCons") (EVar "h2")) (EVar "t2")) (EBinOp "++" (EVar "c1") (EVar "c2")) (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "PTuple" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (ETuple (EApp (EVar "PTuple") (EVar "ps2")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "PList" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (ETuple (EApp (EVar "PList") (EVar "ps2")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "q")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EVar "q2")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PCon "POr" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (EIf (EBinOp "==" (EVar "n2") (EVar "n")) (ETuple (EApp (EVar "POr") (EVar "ps2")) (EVar "checks") (EVar "n2")) (EApp (EApp (EVar "orAnnotsOut") (EVar "ps")) (EVar "n"))))))
-(DFunDef false "annotsOut" ((PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "open")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "fs2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "fields")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EVar "fs2")) (EVar "open")) (EVar "checks") (EVar "n2")))))
-(DFunDef false "annotsOut" ((PVar "p") (PVar "n")) (ETuple (EVar "p") (EListLit) (EVar "n")))
-(DTypeSig false "annotsOutOf" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Int")))))
-(DFunDef false "annotsOutOf" ((PList) (PVar "n")) (ETuple (EListLit) (EListLit) (EVar "n")))
-(DFunDef false "annotsOutOf" ((PCons (PVar "p") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "p2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (EVar "n"))) (DoLet false false (PTuple (PVar "ps2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n1"))) (DoExpr (ETuple (EBinOp "::" (EVar "p2") (EVar "ps2")) (EBinOp "++" (EVar "c1") (EVar "c2")) (EVar "n2")))))
-(DTypeSig false "fieldAnnotsOut" (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "RecPatField")) (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Int")))))
-(DFunDef false "fieldAnnotsOut" ((PList) (PVar "n")) (ETuple (EListLit) (EListLit) (EVar "n")))
-(DFunDef false "fieldAnnotsOut" ((PCons (PCon "RecPatField" (PVar "k") (PVar "l") (PVar "bid") (PCon "Some" (PVar "q"))) (PVar "rest")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "rest")) (EVar "n1"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "k")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EVar "q2"))) (EVar "rest2")) (EBinOp "++" (EVar "c1") (EVar "c2")) (EVar "n2")))))
-(DFunDef false "fieldAnnotsOut" ((PCons (PVar "f") (PVar "rest")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "rest2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "rest")) (EVar "n"))) (DoExpr (ETuple (EBinOp "::" (EVar "f") (EVar "rest2")) (EVar "checks") (EVar "n2")))))
-(DTypeSig false "orAnnotsOut" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Int")))))
-(DFunDef false "orAnnotsOut" ((PVar "ps") (PVar "n")) (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n"))) (DoLet false false (PTuple (PVar "arms") (PVar "n2")) (EApp (EApp (EVar "orCheckArms") (EApp (EApp (EMethodRef "filter") (EVar "patHasAnnot")) (EVar "ps"))) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "check") (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "v"))) (EBinOp "++" (EVar "arms") (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))))))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EVar "unplaced")) (EVar "noBinderId")) (EApp (EVar "POr") (EApp (EApp (EDictApp "flatMap") (EVar "orAlternatives")) (EVar "ps")))) (EListLit (EVar "check")) (EVar "n2")))))
+(DData Private "Unannotated" ("a") ((variant "Unannotated" (ConNamed (field "bare" (TyVar "a")) (field "checks" (TyApp (TyCon "List") (TyCon "Expr"))) (field "next" (TyCon "Int"))))) ())
+(DTypeSig false "annotsOut" (TyFun (TyCon "Pat") (TyFun (TyCon "Int") (TyApp (TyCon "Unannotated") (TyCon "Pat")))))
+(DFunDef false "annotsOut" ((PCon "PAnn" (PVar "q") (PVar "t")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EMatch (EVar "q2") (arm (PCon "PVar" (PVar "x") (PVar "at") PWild) () (EApp (EApp (EApp (EVar "Unannotated") (EVar "q2")) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t"))))) (EVar "n2"))) (arm (PCon "PAs" (PVar "x") (PVar "at") PWild PWild) () (EApp (EApp (EApp (EVar "Unannotated") (EVar "q2")) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t"))))) (EVar "n2"))) (arm PWild () (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n2"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EVar "unplaced")) (EVar "noBinderId")) (EVar "q2"))) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "v")) (EVar "noDeclLoc")) (EVar "t"))))) (EBinOp "+" (EVar "n2") (ELit (LInt 1)))))))))))
+(DFunDef false "annotsOut" ((PCon "PLoc" (PVar "l") (PVar "q")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EVar "placedPat") (EVar "l")) (EVar "q2"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EVar "ps2"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "PCons" (PVar "h") (PVar "tl")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "h2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "h")) (EVar "n"))) (DoLet false false (PCon "Unannotated" (PVar "t2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "tl")) (EVar "n1"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EVar "PCons") (EVar "h2")) (EVar "t2"))) (EBinOp "++" (EVar "c1") (EVar "c2"))) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "PTuple" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EVar "PTuple") (EVar "ps2"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "PList" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EVar "PList") (EVar "ps2"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "PAs" (PVar "x") (PVar "l") (PVar "bid") (PVar "q")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "x")) (EVar "l")) (EVar "bid")) (EVar "q2"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PCon "POr" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (EIf (EBinOp "==" (EVar "n2") (EVar "n")) (EApp (EApp (EApp (EVar "Unannotated") (EApp (EVar "POr") (EVar "ps2"))) (EVar "checks")) (EVar "n2")) (EApp (EApp (EVar "orAnnotsOut") (EVar "ps")) (EVar "n"))))))
+(DFunDef false "annotsOut" ((PCon "PRec" (PVar "c") (PVar "org") (PVar "fields") (PVar "open")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "fs2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "fields")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EApp (EApp (EVar "PRec") (EVar "c")) (EVar "org")) (EVar "fs2")) (EVar "open"))) (EVar "checks")) (EVar "n2")))))
+(DFunDef false "annotsOut" ((PVar "p") (PVar "n")) (EApp (EApp (EApp (EVar "Unannotated") (EVar "p")) (EListLit)) (EVar "n")))
+(DTypeSig false "annotsOutOf" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyApp (TyCon "Unannotated") (TyApp (TyCon "List") (TyCon "Pat"))))))
+(DFunDef false "annotsOutOf" ((PList) (PVar "n")) (EApp (EApp (EApp (EVar "Unannotated") (EListLit)) (EListLit)) (EVar "n")))
+(DFunDef false "annotsOutOf" ((PCons (PVar "p") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "p2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "p")) (EVar "n"))) (DoLet false false (PCon "Unannotated" (PVar "ps2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n1"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EBinOp "::" (EVar "p2") (EVar "ps2"))) (EBinOp "++" (EVar "c1") (EVar "c2"))) (EVar "n2")))))
+(DTypeSig false "fieldAnnotsOut" (TyFun (TyApp (TyCon "List") (TyCon "RecPatField")) (TyFun (TyCon "Int") (TyApp (TyCon "Unannotated") (TyApp (TyCon "List") (TyCon "RecPatField"))))))
+(DFunDef false "fieldAnnotsOut" ((PList) (PVar "n")) (EApp (EApp (EApp (EVar "Unannotated") (EListLit)) (EListLit)) (EVar "n")))
+(DFunDef false "fieldAnnotsOut" ((PCons (PCon "RecPatField" (PVar "k") (PVar "l") (PVar "bid") (PCon "Some" (PVar "q"))) (PVar "rest")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "q2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoLet false false (PCon "Unannotated" (PVar "rest2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "rest")) (EVar "n1"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "k")) (EVar "l")) (EVar "bid")) (EApp (EVar "Some") (EVar "q2"))) (EVar "rest2"))) (EBinOp "++" (EVar "c1") (EVar "c2"))) (EVar "n2")))))
+(DFunDef false "fieldAnnotsOut" ((PCons (PVar "f") (PVar "rest")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "rest2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "fieldAnnotsOut") (EVar "rest")) (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EBinOp "::" (EVar "f") (EVar "rest2"))) (EVar "checks")) (EVar "n2")))))
+(DTypeSig false "orAnnotsOut" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyApp (TyCon "Unannotated") (TyCon "Pat")))))
+(DFunDef false "orAnnotsOut" ((PVar "ps") (PVar "n")) (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n"))) (DoLet false false (PTuple (PVar "arms") (PVar "n2")) (EApp (EApp (EVar "orCheckArms") (EApp (EApp (EMethodRef "filter") (EVar "patHasAnnot")) (EVar "ps"))) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoLet false false (PVar "check") (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "v"))) (EBinOp "++" (EVar "arms") (EListLit (EApp (EApp (EApp (EVar "Arm") (EVar "PWild")) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))))))) (DoExpr (EApp (EApp (EApp (EVar "Unannotated") (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EVar "unplaced")) (EVar "noBinderId")) (EApp (EVar "POr") (EApp (EApp (EDictApp "flatMap") (EVar "orAlternatives")) (EVar "ps"))))) (EListLit (EVar "check"))) (EVar "n2")))))
 (DTypeSig false "orCheckArms" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Int") (TyTuple (TyApp (TyCon "List") (TyCon "Arm")) (TyCon "Int")))))
 (DFunDef false "orCheckArms" ((PList) (PVar "n")) (ETuple (EListLit) (EVar "n")))
-(DFunDef false "orCheckArms" ((PCons (PVar "p") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q") (PVar "checks") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EApp (EVar "dropBinders") (EVar "p"))) (EVar "n"))) (DoLet false false (PTuple (PVar "arms") (PVar "n2")) (EApp (EApp (EVar "orCheckArms") (EVar "ps")) (EVar "n1"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EApp (EVar "Arm") (EVar "q")) (EListLit (EApp (EVar "annotGuard") (EVar "checks")))) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "arms")) (EVar "n2")))))
+(DFunDef false "orCheckArms" ((PCons (PVar "p") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PCon "Unannotated" (PVar "q") (PVar "checks") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EApp (EVar "dropBinders") (EVar "p"))) (EVar "n"))) (DoLet false false (PTuple (PVar "arms") (PVar "n2")) (EApp (EApp (EVar "orCheckArms") (EVar "ps")) (EVar "n1"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EApp (EVar "Arm") (EVar "q")) (EListLit (EApp (EVar "annotGuard") (EVar "checks")))) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "arms")) (EVar "n2")))))
 (DTypeSig false "orAlternatives" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "orAlternatives" ((PVar "p")) (EMatch (EApp (EVar "stripLocP") (EApp (EVar "dropAnnots") (EVar "p"))) (arm (PCon "POr" (PVar "qs")) () (EVar "qs")) (arm (PVar "q") () (EListLit (EVar "q")))))
 (DTypeSig false "dropAnnots" (TyFun (TyCon "Pat") (TyCon "Pat")))

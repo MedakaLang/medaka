@@ -1,0 +1,511 @@
+-- What elaboration leaves for Core IR: the routes and arities stamped on a method occurrence,
+-- the dictionaries a local function captures, and the disposition table.
+
+import types.tc_drive.{ElabResult(..)}
+import types.tc_solve_test_support_test.{numericPreludeSource}
+import types.typecheck_test_support_test.{
+  arithmeticPreludeSource, blockRecSource, numericRouteView
+}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectNotEqual,
+  expectTextContainsAll, expectSatisfies, expectTrue, fail, pass
+}
+import frontend.ast.{Route(..)}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
+import eval.eval.{evalOneFacts}
+import eval.value.{Value(..), force}
+import ir.core_ir.{
+  CBind(..), CClause(..), CExpr(..), CProgram(..), CStmt(..),
+  MethodEvidence(..), noDeclFacts
+}
+import ir.core_ir_lower.{lowerProgramWithFacts}
+import ir.core_ir_sexp.{cprogramToSexp}
+import types.disposition.{
+  DispositionTable, MethodDisposition(..), dispositionRows, instIdMid
+}
+import types.repr.{IfaceRef(..)}
+import frontend.resolve.{openWalk, resolveFile, resolveGraph}
+import types.typecheck.{
+  checkOneDiags, defaultDriveInputs, elaborateModules, elaborateOneFacts, tcMsg
+}
+import support.util.{contains, joinNl, listLen, lookupAssoc}
+
+-- [blockRecSource] used at a `Float`.
+blockRecFloatSource : String
+blockRecFloatSource = "\{blockRecSource}\nmain : Float\nmain = value 1.5\n"
+
+blockRecEvalValue : Float
+blockRecEvalValue =
+  let source = blockRecFloatSource
+  let core = desugar (parse arithmeticPreludeSource)
+  let program = desugar (parseLocated source)
+  let (elaborated, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "block_rec_eval" program)
+  let bindings = evalOneFacts facts [] ("block_rec_eval", elaborated)
+  match lookupAssoc "main" bindings
+    Some value => match force value
+      VFloat result => result
+      _ => 0.0
+    _ => 0.0
+
+test "block recursive let executes with its captured Num dictionary" =
+  expectEqual 1.5 blockRecEvalValue
+
+-- The Core binds of [source], a module named [name] over the prelude source [core]
+-- ("" is none), elaborated and lowered.
+loweredBinds : String -> String -> String -> List CBind
+loweredBinds core name source =
+  let (elaborated, facts) =
+    elaborateOneFacts
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse core)))
+        name
+        (desugar (parseLocated source)))
+  let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts facts elaborated
+  binds
+
+wrappedReturnSource : Bool -> Bool -> String
+wrappedReturnSource hasInt hasBox =
+  joinNl
+    ([
+        "data Box a = Box a",
+        "interface Seed a where",
+        "  seed : a",
+      ]
+      ++ (if hasInt then ["impl Seed Int where", "  seed = 41"] else [])
+      ++ (if hasBox then
+        ["impl Seed (Box Int) where", "  seed = Box 99"]
+      else
+        [])
+      ++ [
+        "interface Produce a where",
+        "  produce : Unit -> Box a",
+        "impl Produce a requires Seed a where",
+        "  produce _ = Box seed",
+        "value : Box Int",
+        "value = produce ()",
+      ])
+
+returnMethodRoutes : CExpr -> Option (List String)
+returnMethodRoutes (CApp fn _ _) = returnMethodRoutes fn
+returnMethodRoutes (CMethod "produce" (MethodEvidence _ _ _ prerequisites _)) =
+  Some (map numericRouteView prerequisites)
+returnMethodRoutes _ = None
+
+returnBindRoutes : List CBind -> Option (List String)
+returnBindRoutes [] = None
+returnBindRoutes ((CBind "value" [CClause _ body] _ _) :: _) =
+  returnMethodRoutes body
+returnBindRoutes (_ :: rest) = returnBindRoutes rest
+
+wrappedReturnRoutes : String -> Option (List String)
+wrappedReturnRoutes source =
+  returnBindRoutes (loweredBinds numericPreludeSource "wrapped_return" source)
+
+wrappedReturnFlatRoutes : String -> Option (List String)
+wrappedReturnFlatRoutes source =
+  returnBindRoutes
+    (loweredBinds "" "wrapped_return_flat" "\{numericPreludeSource}\n\{source}")
+
+test "wrapped return prerequisites use the class parameter, not the result type" =
+  expectEqual
+    [
+      Some ["wrapped_return::Seed|Int|[]"],
+      Some ["wrapped_return::Seed|Int|[]"],
+      Some ["wrapped_return_flat::Seed|Int|[]"],
+      Some ["wrapped_return_flat::Seed|Int|[]"],
+    ]
+    [
+      wrappedReturnRoutes (wrappedReturnSource True True),
+      wrappedReturnRoutes (wrappedReturnSource True False),
+      wrappedReturnFlatRoutes (wrappedReturnSource True True),
+      wrappedReturnFlatRoutes (wrappedReturnSource True False),
+    ]
+
+test "wrapped return checking rejects an instance for only the result wrapper" =
+  let source = wrappedReturnSource False True
+  let core = desugar (parse numericPreludeSource)
+  let program = desugar (parseLocated source)
+  let (moduleErrors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "wrapped_return" program)
+  let (flatErrors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "__user__" program)
+  expectAll [
+    expectTrue (contains "no impl of Seed for Int" (map tcMsg moduleErrors)),
+    expectTrue (contains "no impl of Seed for Int" (map tcMsg flatErrors)),
+  ]
+
+test "wrapped return routes use the specific instance's empty context" =
+  let source = joinNl [
+    wrappedReturnSource True True,
+    "impl Produce Int where",
+    "  produce _ = Box 73",
+  ]
+  expectEqual
+    [Some [], Some []]
+    [wrappedReturnRoutes source, wrappedReturnFlatRoutes source]
+
+test "wrapped return routes survive an intervening failed request" =
+  let before = wrappedReturnRoutes (wrappedReturnSource True True)
+  let core = desugar (parse numericPreludeSource)
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] core)
+        "wrapped_return_failure"
+        (desugar (parseLocated (wrappedReturnSource False True))))
+  let after = wrappedReturnRoutes (wrappedReturnSource True True)
+  expectAll [
+    expectNotEqual [] (map tcMsg errors),
+    expectEqual (Some ["wrapped_return::Seed|Int|[]"]) before,
+    expectEqual before after,
+  ]
+
+data LocalCoreFacts = LocalCoreFacts Bool (List String) (List String) Int
+
+methodHeadArity : String -> CExpr -> Option Int
+methodHeadArity target (CMethod name (MethodEvidence _ arity _ _ _))
+  | name == target = Some arity
+  | otherwise = None
+methodHeadArity target (CApp f _ _) = methodHeadArity target f
+methodHeadArity _ _ = None
+
+bindMethodArity : String -> String -> List CBind -> Option Int
+bindMethodArity bindName method xs0 = go xs0
+  where
+    go [] = None
+    go ((CBind name clauses _ _) :: rest)
+      | name == bindName = match clauses
+        (CClause _ body) :: _ => methodHeadArity method body
+        [] => None
+      | otherwise = go rest
+
+loweredMethodArity : String -> String -> String -> Option Int
+loweredMethodArity source bindName method =
+  bindMethodArity
+    bindName
+    method
+    (loweredBinds numericPreludeSource "method_arity" source)
+
+-- The Core of the bind [name] in [source], elaborated and lowered, as text.
+loweredBindText : String -> String -> String
+loweredBindText source name =
+  joinNl
+    (map
+      (b => cprogramToSexp (CProgram [b] [] [] [] [] noDeclFacts))
+      (filter
+        (b => bindNameOf b == name)
+        (loweredBinds numericPreludeSource "grant_join" source)))
+
+bindNameOf : CBind -> String
+bindNameOf (CBind n _ _ _) = n
+
+test "the join of two authority variables lists them in the order the signature quantifies them" =
+  expectTextContainsAll
+    [
+      "(CLet false (PVar \"$grant_arg_0\") (CVar \"$auth_inner_0\" AGlobal)",
+      "(CBinPrim \"++\" (CBinPrim \"++\" (CList) (CVar \"$grant_arg_0\" AGlobal)) (CApp (CVar \"$grant_arg_2\" AGlobal) ((CVar \"$auth_inner_1\" AGlobal)) CallExact false))",
+    ]
+    (loweredBindText
+      (joinNl [
+        "inner : (a : String) -> (b : String) -> <FileRead a, FileRead b> Unit",
+        "inner a b = ()",
+        "main = inner \"a\" \"b\"",
+      ])
+      "inner")
+
+test "method occurrence freezes declared arity before higher-order specialization" =
+  expectEqual
+    (Some 1)
+    (loweredMethodArity
+      (joinNl [
+        "interface ArityHo a where",
+        "  ho : a -> a",
+        "impl ArityHo (Int -> Int) where",
+        "  ho f = f",
+        "probe = ho (x => x)",
+      ])
+      "probe"
+      "ho")
+
+test "method occurrence arity stays distinct from tagged impl callable arity" =
+  expectEqual
+    (Some 2)
+    (loweredMethodArity
+      (joinNl [
+        "data ArityDog = ArityDog",
+        "interface ArityAct a where",
+        "  arityAct : a -> Unit -> Unit",
+        "impl ArityAct ArityDog where",
+        "  arityAct _ = _ => ()",
+        "observeArity : ArityAct a => a -> Unit -> Unit",
+        "observeArity x = arityAct x",
+      ])
+      "observeArity"
+      "arityAct")
+
+test "definer-shadow application publishes its selected arity" =
+  expectEqual
+    (Some 1)
+    (loweredMethodArity
+      (joinNl [
+        "interface ArityShadow a where",
+        "  shadow : a -> Int",
+        "shadow : Int -> Int",
+        "shadow x = x",
+        "probe = shadow 1",
+      ])
+      "probe"
+      "shadow")
+
+test "value-position shadow publishes the selected standalone arity" =
+  expectEqual
+    (Some 2)
+    (loweredMethodArity
+      (joinNl [
+        "interface ArityValueShadow a where",
+        "  shadowValue : a -> Int",
+        "shadowValue : Int -> Int -> Int",
+        "shadowValue x _ = x",
+        "probe = shadowValue",
+      ])
+      "probe"
+      "shadowValue")
+
+emptyLocalCoreFacts : LocalCoreFacts
+emptyLocalCoreFacts = LocalCoreFacts False [] [] 0
+
+mergeLocalCoreFacts : LocalCoreFacts -> LocalCoreFacts -> LocalCoreFacts
+mergeLocalCoreFacts (LocalCoreFacts shapeA addA fromIntA primA) (LocalCoreFacts shapeB addB fromIntB primB) =
+  LocalCoreFacts
+    (shapeA || shapeB)
+    (addA ++ addB)
+    (fromIntA ++ fromIntB)
+    (primA + primB)
+
+localCoreExprFacts : CExpr -> LocalCoreFacts
+localCoreExprFacts (CApp f args _) =
+  fold
+    (facts a => mergeLocalCoreFacts facts (localCoreExprFacts a))
+    (localCoreExprFacts f)
+    args
+localCoreExprFacts (CLam _ body) = localCoreExprFacts body
+localCoreExprFacts (CLet _ _ rhs body) =
+  mergeLocalCoreFacts (localCoreExprFacts rhs) (localCoreExprFacts body)
+localCoreExprFacts (CBinPrim op lhs rhs _ _) =
+  let nested =
+    mergeLocalCoreFacts (localCoreExprFacts lhs) (localCoreExprFacts rhs)
+  let (LocalCoreFacts shape addRoutes fromIntRoutes primCount) = nested
+  LocalCoreFacts
+    shape
+    addRoutes
+    fromIntRoutes
+    (primCount + (if op == "+" then 1 else 0))
+localCoreExprFacts (CMethod "add" (MethodEvidence _ _ (RDict binder) _ _)) =
+  LocalCoreFacts False [binder] [] 0
+localCoreExprFacts (CMethod "fromInt" (MethodEvidence _ _ route _ _)) =
+  match route
+    RDict binder => LocalCoreFacts False [] [binder] 0
+    RDictFwd binder => LocalCoreFacts False [] [binder] 0
+    _ => emptyLocalCoreFacts
+localCoreExprFacts _ = emptyLocalCoreFacts
+
+blockRecValueFacts : CBind -> LocalCoreFacts
+blockRecValueFacts (CBind "value" [CClause _ (CBlock [CSLet True _ (CLam _ localBody), CSExpr (CApp _ _ _)])] _ _) =
+  let (LocalCoreFacts _ addRoutes fromIntRoutes primCount) =
+    localCoreExprFacts localBody
+  LocalCoreFacts True addRoutes fromIntRoutes primCount
+blockRecValueFacts _ = emptyLocalCoreFacts
+
+blockRecCoreFacts : LocalCoreFacts
+blockRecCoreFacts =
+  fold
+    (facts bind => mergeLocalCoreFacts facts (blockRecValueFacts bind))
+    emptyLocalCoreFacts
+    (loweredBinds arithmeticPreludeSource "block_rec_core" blockRecFloatSource)
+
+test "block recursive Core keeps dictionary methods inside the captured closure" =
+  let (LocalCoreFacts shape addRoutes fromIntRoutes primCount) =
+    blockRecCoreFacts
+  expectEach [
+    ("the bind matches the block-recursive shape", expectTrue shape),
+    ("exactly one add route", expectEqual 1 (listLen addRoutes)),
+    ("add routes == fromInt routes", expectEqual addRoutes fromIntRoutes),
+    (
+      "no route is the empty string",
+      expectSatisfies
+        "no route to be empty"
+        (rs => not (contains "" rs))
+        addRoutes,
+    ),
+    ("no primitive-dispatch fallback", expectEqual 0 primCount),
+  ]
+
+lamThenRecSource : String
+lamThenRecSource = joinNl [
+  "lamThenRec : Num a => a -> a",
+  "lamThenRec x = let f = _ => let rec g z = x + z in g x in f ()",
+]
+
+lamThenRecBindFacts : CBind -> LocalCoreFacts
+lamThenRecBindFacts (CBind "lamThenRec" [CClause _ (CLet _ _ (CLam _ (CLet True _ (CLam _ gBody) (CApp _ _ _))) (CApp _ _ _))] _ _) =
+  let (LocalCoreFacts _ addRoutes fromIntRoutes primCount) =
+    localCoreExprFacts gBody
+  LocalCoreFacts True addRoutes fromIntRoutes primCount
+lamThenRecBindFacts _ = emptyLocalCoreFacts
+
+lamThenRecCoreFacts : LocalCoreFacts
+lamThenRecCoreFacts =
+  fold
+    (facts bind => mergeLocalCoreFacts facts (lamThenRecBindFacts bind))
+    emptyLocalCoreFacts
+    (loweredBinds arithmeticPreludeSource "lam_then_rec_core" lamThenRecSource)
+
+test "a recursive let inside a lambda keeps dictionary dispatch in its own function" =
+  let (LocalCoreFacts shape addRoutes fromIntRoutes primCount) =
+    lamThenRecCoreFacts
+  expectEach [
+    ("the bind matches the recursive-let-in-lambda shape", expectTrue shape),
+    ("exactly one add route", expectEqual 1 (listLen addRoutes)),
+    (
+      "no route is the empty string",
+      expectSatisfies
+        "no route to be empty"
+        (rs => not (contains "" rs))
+        addRoutes,
+    ),
+    ("no fromInt routes", expectEqual [] fromIntRoutes),
+    ("no primitive-dispatch fallback", expectEqual 0 primCount),
+  ]
+
+-- The disposition table `buildDispositions` leaves for the modules [sources].  The tests
+-- match its rows by module id: an `InstId` also counts the prelude's impls, so a new one
+-- there would move it.
+dispositionsAfter : List (String, String) -> DispositionTable
+dispositionsAfter sources =
+  let ElabResult { erDispositions = dispositions, ... } =
+    elaborateModules
+      defaultDriveInputs
+      (resolveGraph
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        (map
+          (entry => (fst entry, desugar (parseLocated (snd entry))))
+          sources))
+  dispositions
+
+sameIfaceSpelling : IfaceRef -> String -> Bool
+sameIfaceSpelling iface name = iface.irName == name
+
+anyMatchSupplied : String -> String -> List MethodDisposition -> Expectation
+anyMatchSupplied wantMid wantMethod xs0 = go xs0
+  where
+    go [] = fail "no supplied row has that instance and method"
+    go (d :: rest) = match d
+      Supplied { instance = i, method = m } =>
+        if instIdMid i == wantMid && m == wantMethod then pass else go rest
+      InheritedDefault _ _ _ => go rest
+
+anyMatchInheritedDefault : String ->
+  String ->
+  String ->
+  List MethodDisposition ->
+  Expectation
+anyMatchInheritedDefault wantMid wantIface wantMethod xs0 = go xs0
+  where
+    go [] = fail "no inherited default has that instance, interface and method"
+    go (d :: rest) = match d
+      InheritedDefault { instance = i, iface = ir, method = m } =>
+        if instIdMid i == wantMid
+          && sameIfaceSpelling ir wantIface
+          && m == wantMethod then
+          pass
+        else
+          go rest
+      Supplied _ _ _ => go rest
+
+-- `Dog` implements `ifa::Speak` and `ifb::Greet`, which share the method name `speak`, and
+-- inherits both bodies.  The table has one row for each `impl` declaration, so a method
+-- name and a type tag alone cannot merge the two.
+test "two same-named methods of two different interfaces stay two rows" =
+  let table = dispositionsAfter [
+    (
+      "ifa",
+      joinNl [
+        "export interface Speak x where",
+        "  speak : x -> String",
+        "  speak _ = \"A-default\"",
+      ],
+    ),
+    (
+      "ifb",
+      joinNl [
+        "export interface Greet x where",
+        "  speak : x -> String",
+        "  speak _ = \"B-default\"",
+      ],
+    ),
+    ("dog", "public export data Dog = Dog"),
+    (
+      "ca",
+      joinNl [
+        "import ifa.{Speak(..), speak}",
+        "import dog.{Dog(..)}",
+        "impl Speak Dog where",
+      ],
+    ),
+    (
+      "cb",
+      joinNl [
+        "import ifb.{Greet(..), speak}",
+        "import dog.{Dog(..)}",
+        "impl Greet Dog where",
+      ],
+    ),
+  ]
+  expectAll [
+    anyMatchInheritedDefault "ca" "Speak" "speak" (dispositionRows table),
+    anyMatchInheritedDefault "cb" "Greet" "speak" (dispositionRows table),
+  ]
+
+-- An impl of an imported interface that writes no body (`Speak Dog`, `Loud Dog`) inherits
+-- the default; one that writes its method (`Loud Cat`) supplies it.
+test "cross-module empty and overriding impls disposition correctly" =
+  let table = dispositionsAfter [
+    (
+      "dface",
+      joinNl [
+        "export interface Speak a where",
+        "  speak : a -> String",
+        "  speak _ = \"woof\"",
+        "export interface Loud a where",
+        "  loud : a -> String",
+        "  loud _ = \"WOOF\"",
+      ],
+    ),
+    (
+      "entry",
+      joinNl [
+        "import dface.{Speak(..), speak, Loud(..), loud}",
+        "data Cat = Cat",
+        "data Dog = Dog",
+        "impl Speak Dog where",
+        "impl Loud Cat where",
+        "  loud _ = \"MEOW\"",
+        "impl Loud Dog where",
+      ],
+    ),
+  ]
+  expectAll [
+    anyMatchInheritedDefault "entry" "Speak" "speak" (dispositionRows table),
+    anyMatchSupplied "entry" "loud" (dispositionRows table),
+    anyMatchInheritedDefault "entry" "Loud" "loud" (dispositionRows table),
+  ]

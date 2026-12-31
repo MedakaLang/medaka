@@ -10,7 +10,8 @@ import tools.test_options.{
   TestRequest(..), PhaseScope(..), TestOptions(..), Report(..)
 }
 import test.{
-  expectAll, expectEqual, expectFalse, expectTextContainsAll, expectTrue
+  expectAll, expectEqual, expectNone, expectFalse, expectTextContainsAll,
+  expectTrue
 }
 
 closedReport : String
@@ -129,10 +130,8 @@ test "a directory child is told --quiet only when the run is quiet" = expectAll
 
 test "a project that was passed over is named, unless a target covers it" = expectAll
   [
-    expectEqual None (unenteredNote ["app/a.mdk"] []),
-    expectEqual
-      None
-      (unenteredNote ["app/a.mdk", "app/dep/src/d.mdk"] ["app/dep"]),
+    expectNone (unenteredNote ["app/a.mdk"] []),
+    expectNone (unenteredNote ["app/a.mdk", "app/dep/src/d.mdk"] ["app/dep"]),
     expectTextContainsAll
       ["`app/dep` is a project of its own"]
       (optionOr

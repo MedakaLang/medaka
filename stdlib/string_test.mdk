@@ -65,7 +65,8 @@ import char.{isSpace}
 import char as Char
 import seq as Q
 import test.{
-  expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
+  expectAll, expectEach, expectEqual, expectNone, expectFalse, expectNotEqual,
+  expectTrue
 }
 
 -- # Fixed cases
@@ -80,7 +81,7 @@ test "lastIndexOf of an empty needle is the end of the string" =
   expectEqual (Some 5) (lastIndexOf "" "héllo")
 
 test "lastIndexOf of an absent needle is None" =
-  expectEqual None (lastIndexOf "z" "hello")
+  expectNone (lastIndexOf "z" "hello")
 
 test "countOccurrences does not count overlaps" =
   expectEqual 2 (countOccurrences "aa" "aaaaa")
@@ -523,7 +524,7 @@ test "countOccurrences finds multibyte needles" =
   expectEqual 3 (countOccurrences "日" "日a日日")
 
 test "lastIndexOf of a needle longer than the haystack is None" =
-  expectEqual None (lastIndexOf "hello!" "hello")
+  expectNone (lastIndexOf "hello!" "hello")
 
 test "lastIndexOf keeps the last overlapping match in a run" =
   expectEqual (Some 3) (lastIndexOf "aa" "aaaaa")
@@ -788,7 +789,7 @@ test "indexOf finds a needle at the end of a long string" =
   expectEqual (Some 33) (indexOf "789" alphabet36)
 
 test "indexOf misses a needle absent from a long string" =
-  expectEqual None (indexOf "9a" alphabet36)
+  expectNone (indexOf "9a" alphabet36)
 
 test "lastIndexOf and countOccurrences find one hit at the end" =
   expectEqual
@@ -1323,7 +1324,12 @@ test "a text that is nowhere is placed by the lines it begins with" =
     (replaceOnce
       "  let x = 1\n  let y = 2\n  println y\n"
       ""
-      "main =\n  let x = 1\n  let y = 2\n  println x\n")
+      """
+      main =
+        let x = 1
+        let y = 2
+        println x
+      """)
 
 test "a text whose last line stops short is placed by the lines before it" =
   expectEqual
@@ -1340,7 +1346,10 @@ test "a text whose first line only ends a line of the string is not placed by it
         "expected 1 occurrence of `x = 1…`, found 0; the nearest is line 1: \"max = 1\"",
     ]
     [
-      replaceOnce "= 1\nz" "" "x = 1\ny = 2\n",
+      replaceOnce "= 1\nz" "" """
+        x = 1
+        y = 2
+        """,
       replaceOnce "x = 1\ny = 2" "" "max = 1\nz",
     ]
 
@@ -1605,8 +1614,8 @@ test "the character predicates on the empty string" = expectAll [
   expectEqual "" (S.dropWhileEnd Char.isDigit ""),
   expectTrue (S.all Char.isDigit ""),
   expectFalse (S.any Char.isDigit ""),
-  expectEqual None (S.find Char.isDigit ""),
-  expectEqual None (S.findIndex Char.isDigit ""),
+  expectNone (S.find Char.isDigit ""),
+  expectNone (S.findIndex Char.isDigit ""),
   expectEqual 0 (S.countWhere Char.isDigit ""),
   expectEqual [] (S.chars ""),
 ]
@@ -1633,8 +1642,8 @@ test "the character predicates when no character satisfies it" = expectAll [
   expectEqual "abc" (S.dropWhileEnd Char.isDigit "abc"),
   expectFalse (S.all Char.isDigit "abc"),
   expectFalse (S.any Char.isDigit "abc"),
-  expectEqual None (S.find Char.isDigit "abc"),
-  expectEqual None (S.findIndex Char.isDigit "abc"),
+  expectNone (S.find Char.isDigit "abc"),
+  expectNone (S.findIndex Char.isDigit "abc"),
   expectEqual 0 (S.countWhere Char.isDigit "abc"),
   expectEqual ['a', 'b', 'c'] (S.chars "abc"),
 ]
@@ -1692,7 +1701,7 @@ test "findIndex counts characters, not bytes" = expectAll [
   expectEqual (Some 2) (S.findIndex (== '😀') "é€😀7"),
   expectEqual (Some 4) (S.findIndex (== '7') "aé€😀7"),
   expectEqual (Some 1) (S.findIndex isWide "a😀"),
-  expectEqual None (S.findIndex Char.isDigit "é€😀"),
+  expectNone (S.findIndex Char.isDigit "é€😀"),
 ]
 
 test "countWhere counts wide characters once each" = expectAll [
@@ -1921,7 +1930,7 @@ test "indexOfFrom of an empty needle in an empty string" =
   expectEqual [Some 0, None] [indexOfFrom 0 "" "", indexOfFrom 1 "" ""]
 
 test "indexOfFrom of a needle longer than the rest of the string is None" =
-  expectEqual None (indexOfFrom 3 "lo!" "hello")
+  expectNone (indexOfFrom 3 "lo!" "hello")
 
 test "indexOfFrom agrees with indexOf from offset 0" =
   expectEqual

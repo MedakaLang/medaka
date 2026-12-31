@@ -42,18 +42,15 @@ import frontend.parser.{
   prescanErrorPairs,
   ParseError,
 }
-import driver.loader.{
-  targetEntryRoots,
-  canonicalPathId,
-  loadErrorMessage,
-  loadErrorSite,
-  moduleFileOf,
-  packageFaultsOf,
-  projectRootOfPath,
-  readDeps,
-  readSourceE,
-  targetSearchRoots,
+import driver.search_roots.{
+  targetEntryRoots, projectRootOfPath, targetSearchRoots
 }
+import driver.module_mint.{canonicalPathId}
+import driver.load_error.{loadErrorMessage, loadErrorSite}
+import driver.import_spelling.{moduleFileOf}
+import driver.load_graph.{packageFaultsOf}
+import driver.project_manifest.{readDeps}
+import driver.source_read.{readSourceE}
 import support.cli_targets.{collectMdkFiles}
 import tools.lint_cache.{ruleSetStamp}
 import tools.lint_index.{
@@ -68,7 +65,8 @@ import tools.lint_index.{
 }
 import driver.parse_failures.{parseFailureDiags}
 import driver.diagnostics.{
-  sourceReadDiag, Severity(..), Diag(..), Places(..), DiagId(..), parseErrDiag
+  FileDiags(..), sourceReadDiag, Severity(..), Diag(..), Places(..), DiagId(..),
+  parseErrDiag
 }
 import driver.diag_text.{ppSeverity, readFileSafe}
 import support.diag_codes.{DiagCode(..)}
@@ -175,6 +173,7 @@ import tools.lint_shared.{
   ruleNameDirectiveReason,
 }
 import tools.lint_fix.{demoteOverComments}
+import tools.literal_spelling.{respell}
 import tools.lint_dup.{dupClauseOfDecl}
 import tools.lint_registry.{
   allProjectRules, allRules, projectRuleActive, selectRules
@@ -227,7 +226,6 @@ projectWildMods path prog = match askedModsOf prog
 -- The dotted names of the modules a rule may take for the library's, once each: the
 -- program's `import m.*` modules, and `list` where it imports members of it, which a
 -- hint row may name as the home of a head (`HeadFrom`).
-export
 askedModsOf : List Decl -> List String
 askedModsOf prog = dedup (map (joinWith ".") (flatMap askedPathsOf prog))
 
@@ -260,7 +258,6 @@ askedPaths (UseGroup ["list"] _) = [["list"]]
 askedPaths _ = []
 
 -- `facts` knowing which wildcard imports are the project's own modules.
-export
 withLocalMods : List String -> FileFacts -> FileFacts
 withLocalMods mods ff = { ff | ffLocalMods = mods }
 
@@ -298,7 +295,7 @@ withFilePlace path ff =
     |> withSiblingReads (memoNew (_ => siblingReadsOf canon sibling))
 
 -- The source of the test sibling of the file at `path`, "" when it has none.
--- The loader pairs the two by canonical directory (`loader.siblingSubjectId`).
+-- The loader pairs the two by canonical directory (`driver.test_siblings.siblingSubjectId`).
 export
 testSiblingSource : String -> <IO> String
 testSiblingSource path =
@@ -993,7 +990,6 @@ buildStdlibIndexResult : Unit -> <IO> Result StdlibIndexError StdlibIndex
 buildStdlibIndexResult () =
   buildStdlibIndexResultIn (lintStdlibDir ()) (stdlibShardDir ())
 
-export
 buildStdlibIndexResultIn : String ->
   String ->
   <IO> Result StdlibIndexError StdlibIndex
@@ -1008,7 +1004,6 @@ buildProjectIndexResult : String -> <IO> Result StdlibIndexError StdlibIndex
 buildProjectIndexResult root =
   buildProjectIndexResultIn (lintStdlibDir ()) (stdlibShardDir ()) root
 
-export
 buildProjectIndexResultIn : String ->
   String ->
   String ->
@@ -1020,7 +1015,6 @@ buildProjectIndexResultIn sdir shardDir root =
 -- (canonical paths), module ids relative to the root the file was found under,
 -- and the rows of the projects each root depends on (`dependencyClosure`),
 -- whether or not the run lints them.
-export
 buildProjectIndexResultRootsIn : String ->
   String ->
   List String ->
@@ -1288,7 +1282,11 @@ applyFixes limit only disable src prog pos =
   let allFacts = mkFileFacts src prog pos
   let facts = if anyList ruleNeedsScopes rules then Some allFacts else None
   let live = liveFindingLines allFacts rules pos prog
-  let tagged = collectSplices facts live cmtLines orc rules declPos
+  let lines = splitNl src
+  let tagged =
+    filterMap
+      (respellSplice lines)
+      (collectSplices facts live cmtLines orc rules declPos)
   let (kept, widen) = reconcileTestImport cmts declPos tagged
   (applySplices src (withWiden widen kept), listLen kept)
 
@@ -1484,6 +1482,15 @@ insertSpliceAsc sp (next :: rest)
   | sp.first < next.first = sp :: next :: rest
   | otherwise = next :: insertSpliceAsc sp rest
 
+-- A splice whose literals are spelled as the lines it replaces spell them, or `None`
+-- when it would put one that is kept as written inside another literal.
+respellSplice : List String ->
+  (Splice, List String) ->
+  Option (Splice, List String)
+respellSplice lines (sp, started) =
+  let old = joinNl (take (sp.last - sp.first + 1) (drop (sp.first - 1) lines))
+  map (text => ({ sp | text = text }, started)) (respell old sp.text)
+
 -- The lines of a declaration, replaced.
 spliceOver : DeclPos -> String -> Splice
 spliceOver dp txt =
@@ -1590,23 +1597,9 @@ spliceLines lines sp =
 -- both human and `--json` modes) and `mcp.mdk` (medaka_check) so the two
 -- surfaces can never apply the flags differently.
 
--- Parse --prefix=v1,v2,... from argv; returns [] if not present.
-export
-parseLintFlagList : String -> List String -> List String
-parseLintFlagList _prefix [] = []
-parseLintFlagList prefix (x :: rest)
-  | startsWith prefix x =
-    splitLintNames (stringSlice (stringLength prefix) (stringLength x) x)
-  | otherwise = parseLintFlagList prefix rest
-
--- Split a comma-separated string.  Uses literal ',' to avoid Char-param issues.
--- Exported so a caller with an already-split comma-separated value in hand
--- (rather than a raw `--flag=v1,v2` argv token) — e.g. the medaka_check MCP
--- tool's `deny`/`only`/`disable` args — can reuse the exact same splitter
--- `parseLintFlagList` uses, instead of re-deriving comma-splitting.  NOTE:
--- `splitLintNames ""` returns `[""]`, not `[]` — callers with an optional,
--- possibly-absent value should special-case the empty string themselves
--- (see mcp.mdk's `lintNameListArg`).
+-- The rule names of a comma-separated list, for the command line's flags and the
+-- medaka_check tool's arguments.  An empty text is `[""]`, not `[]`: a caller whose
+-- value may be absent handles that itself (`lintNameListArg` in mcp.mdk).
 export
 splitLintNames : String -> List String
 splitLintNames s = splitString "," s
@@ -1977,7 +1970,7 @@ summariesOfRule name files =
     ((path, ss) => map (s => (path, snd s)) (filter (s => fst s == name) ss))
     files
 
--- Fold project-rule findings into the per-file `(path, src, List Diag)` triples
+-- Fold project-rule findings into the per-file `FileDiags`
 -- the JSON envelope (`cjAllToJson`) and the medaka_check MCP tool both
 -- serialize.  Each `Finding` already carries ITS OWN occurrence's file in
 -- `loc` (`emitDupGroup` emits one finding per occurrence), so a finding is
@@ -1992,29 +1985,26 @@ summariesOfRule name files =
 -- project-rule shape used today always sets one) is skipped: there is no
 -- file to attribute it to.
 export
-mergeProjectIntoTriples : List Finding ->
-  List (String, String, List Diag) ->
-  List (String, String, List Diag)
+mergeProjectIntoTriples : List Finding -> List FileDiags -> List FileDiags
 mergeProjectIntoTriples findings triples =
   fold (flip mergeOneFinding) triples findings
 
-mergeOneFinding : Finding ->
-  List (String, String, List Diag) ->
-  List (String, String, List Diag)
+mergeOneFinding : Finding -> List FileDiags -> List FileDiags
 mergeOneFinding f triples = match f.loc
   None => triples
   Some (Loc file _ _ _ _) =>
     if anyList (tripleHasPath file) triples then
       map (appendIfPath file (findingToDiag f)) triples
     else
-      triples ++ [(file, "", [findingToDiag f])]
+      triples
+        ++ [FileDiags { path = file, source = "", diags = [findingToDiag f] }]
 
-tripleHasPath : String -> (String, String, List Diag) -> Bool
-tripleHasPath file (path, _, _) = path == file
+tripleHasPath : String -> FileDiags -> Bool
+tripleHasPath file entry = entry.path == file
 
-appendIfPath : String ->
-  Diag ->
-  (String, String, List Diag) ->
-  (String, String, List Diag)
-appendIfPath file diag (path, src, diags) =
-  if path == file then (path, src, diags ++ [diag]) else (path, src, diags)
+appendIfPath : String -> Diag -> FileDiags -> FileDiags
+appendIfPath file diag entry =
+  if entry.path == file then
+    { entry | diags = entry.diags ++ [diag] }
+  else
+    entry

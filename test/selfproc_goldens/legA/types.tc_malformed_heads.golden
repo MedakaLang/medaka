@@ -1,0 +1,22 @@
+anyMisfit : (TyConOrigin -> String -> Option (List Kind)) -> List (Option Kind) -> List Mono -> Bool
+goalIsIllKinded : ModuleCtx -> IfaceRef -> List Mono -> Bool
+headJudgeOf : ModuleCtx -> HeadJudge
+headsMayBeMalformed : ModuleCtx -> Bool
+ifaceKindsHere : ModuleCtx -> IfaceRef -> List Kind
+isPlainType : Ty -> Bool
+kindMisfits : Option Kind -> Option (List Kind) -> Int -> Bool
+malformedHeadReaches : ModuleCtx -> IfaceRef -> List Mono -> Bool
+malformedHeads : ModuleCtx -> List (IfaceRef, List Ty)
+markMalformedHeads : Map String (List (TabKey, AliasDecl)) -> ImplEnv -> ImplEnv
+monoAppSpine : Mono -> (Mono, List Mono)
+monoMisfits : (TyConOrigin -> String -> Option (List Kind)) -> Option Kind -> Mono -> Bool
+openHeadArgs : HeadJudge -> List (Option Kind) -> String -> Ty -> List Ty -> (Ty, Bool)
+openHeadTy : HeadJudge -> Option Kind -> String -> Ty -> (Ty, Bool)
+openHeadTys : HeadJudge -> List (Option Kind) -> String -> List Ty -> (List Ty, Bool)
+openMalformedHead : ModuleCtx -> ImplRow -> List Ty
+openTypeHead : HeadJudge -> Option Kind -> String -> Ty -> (Ty, Bool)
+openedHead : ModuleCtx -> IfaceRef -> List Ty -> Option (List Ty)
+requiredHeads : ImplRow -> List (IfaceRef, List Ty)
+takesTerm : Kind -> Bool
+tyHoldsAlias : Map String (List (TabKey, AliasDecl)) -> Ty -> Bool
+wrongCountReaches : ClassEnv -> ImplEnv -> IfaceRef -> List Mono -> Bool

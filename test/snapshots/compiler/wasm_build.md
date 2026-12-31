@@ -1,5 +1,5 @@
 # META
-source_lines=290
+source_lines=292
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka build --target wasm`: the emitter's WAT, assembled, validated and stripped, and
@@ -26,7 +26,7 @@ import list.{findMap, zip}
 import string.{endsWith, startsWith}
 import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
-import driver.loader.{targetEntryRoots}
+import driver.search_roots.{targetEntryRoots}
 import driver.package_graph.{entryDirOf}
 import types.target_profile.{TargetProfile, selectedProfile, profileName}
 import backend.wasm_loader.{edgeLoader, edgeBytesLoader, isEdgeLoader}
@@ -198,18 +198,20 @@ wasmToolsRemedy = "install it with `cargo install wasm-tools`"
 -- Assembles the WAT with `wasm-tools parse`, validates the module, and strips its debug names,
 -- which are a third of its bytes.  Validation comes first so that its errors have the names.
 wasmAssemble : String -> String -> String -> <IO> Result BuildReport BuildReport
-wasmAssemble watPath outPath inputAbs = finishedAt (dirOf
-  watPath) outPath (made => do
-  _ <- mapErr
-    (e => "error: assembling \{inputAbs} failed\n\{e}")
-    (runCommandOk "wasm-tools" ["parse", watPath, "-o", made])
-  _ <- mapErr
-    (e => "error: validating \{outPath} failed\n\{e}")
-    (runCommandOk "wasm-tools" ["validate", "--features=all", made])
-  _ <- mapErr
-    (e => "error: stripping \{outPath} failed\n\{e}")
-    (runCommandOk "wasm-tools" ["strip", "--all", made, "-o", made])
-  Ok "built \{inputAbs} -> \{outPath}")
+wasmAssemble watPath outPath inputAbs = finishedAt
+  (dirOf watPath)
+  outPath
+  (made => do
+    _ <- mapErr
+      (e => "error: assembling \{inputAbs} failed\n\{e}")
+      (runCommandOk "wasm-tools" ["parse", watPath, "-o", made])
+    _ <- mapErr
+      (e => "error: validating \{outPath} failed\n\{e}")
+      (runCommandOk "wasm-tools" ["validate", "--features=all", made])
+    _ <- mapErr
+      (e => "error: stripping \{outPath} failed\n\{e}")
+      (runCommandOk "wasm-tools" ["strip", "--all", made, "-o", made])
+    Ok "built \{inputAbs} -> \{outPath}")
 
 -- An edge build's `-o` is judged before anything is emitted: the loader files are
 -- named from it, so a name that is not `.wasm`, or whose loaders would overwrite
@@ -307,7 +309,7 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false) (mem "profileName" false))))
 (DUse false (UseGroup ("backend" "wasm_loader") ((mem "edgeLoader" false) (mem "edgeBytesLoader" false) (mem "isEdgeLoader" false))))
@@ -362,7 +364,7 @@ writeEdgeFiles root outPath _p (sourceForm, bytesForm) =
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false) (mem "selectedProfile" false) (mem "profileName" false))))
 (DUse false (UseGroup ("backend" "wasm_loader") ((mem "edgeLoader" false) (mem "edgeBytesLoader" false) (mem "isEdgeLoader" false))))

@@ -1,5 +1,5 @@
 # META
-source_lines=2107
+source_lines=2048
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effects: the effect checks inference runs at binding boundaries and impl bodies (escape,
@@ -15,124 +15,68 @@ stages=DESUGAR,MARK
 -- `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
-import types.tc_decls_alias.{expandAliasHeadTy}
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  PredicateSlot(..),
-  WholeLabelRead(..),
-  BindingRole(..),
-  AbsorptionEvent(..),
-  GrantBinder(..),
-  GrantCallee(..),
-  GrantOcc(..),
-  MethodGrant(..),
-  DeclaredIndices(..),
-  DynCtx,
-  GraphCtx,
-  GroupCtx,
-  PendingEscape(..),
-  Kind,
-  ModuleCtx,
-  NumBoundaryDisposition,
-  ObligationSite,
-  OpenEffectScope(..),
-  ScopedMember,
-  StatedContext(..),
-  TcEnv,
-  MethodEntry(..),
+import types.tc_term_env.{
+  lookupVar, envVarType, envAlphaLets, lookupLocalFlag, lookupStandaloneValue
 }
-import types.tc_mono.{
-  oncePerVars,
-  authIdsIn,
-  qualifierAuthIds,
-  allArrowEffs,
-  authRoots,
-  authRowRoots,
-  containsI,
-  effectCells,
-  effectRoots,
-  effectRowRoots,
-  joinCellOf,
-  monoIndexEffvarIds,
-  newEffvarId,
-  peelQual,
-  rowTailId,
-  schemeIds,
-  tyAppSpine,
-  liveTailId,
-  anyContainsI,
-  atomAtTop,
-  unquantifiedRowIds,
-  effVarTailIds,
-  hasDupI,
-  isPreludeOrigin,
-  tconBuiltin,
-}
+import types.tc_num_default.{settleLocalBoundary}
 import types.tc_diag_text.{
-  aliasesHeadRowMsg,
-  authorityUnheldHelp,
-  authorityUnheldMsg,
-  authorityWholeLabelHelp,
-  authorityWholeLabelMsg,
-  argAtomsMsgFor,
-  argOnlyEffVarMsg,
-  collapsesEffvarsMsg,
-  effectEscapeMsg,
-  effectInclusionMsg,
-  storedFunctionHelp,
-  signatureRowHelp,
-  unknownValueClause,
-  effectUndeterminedMsg,
-  effVarLaunderMsg,
-  indexEagerMsg,
-  locWithin,
+  aliasesHeadRowMsg, authorityUnheldHelp, authorityUnheldMsg,
+  authorityWholeLabelHelp, authorityWholeLabelMsg, argAtomsMsgFor,
+  argOnlyEffVarMsg, collapsesEffvarsMsg, effectEscapeMsg, effectInclusionMsg,
+  storedFunctionHelp, signatureRowHelp, unknownValueClause,
+  effectUndeterminedMsg, effVarLaunderMsg, indexEagerMsg, locWithin
 }
-import types.tc_carried.{goalRoles, goalsReachingOut}
-import types.tc_solve_givens.{predicateSlotKnownArgs, stateContext}
-import types.tc_state.{mctxAt, wMark, wSnapshot}
-import types.tc_env.{
-  appliedKinds,
-  declGradedScope,
-  effTailNames,
-  funClausePair,
-  lookupVar,
-  methodArgs,
-  removeAllS,
-  tyTabKey,
-  envVarType,
-  envAlphaLets,
-  lookupLocalFlag,
-  lookupStandaloneValue,
+import types.tc_solve_check.{
+  localAbsSlots, registerLocalAbs, settleScopeQualifiers
 }
+import types.tc_goals.{ObligationSite}
+import types.tc_authority_report.{authorityFailureMsg, reportIndexFailure}
+import types.tc_types.{DynCtx, GraphCtx, GroupCtx, ModuleCtx, TcEnv}
 import types.tc_diag.{
   pushTypeError, pushTypeErrorAt, pushTypeErrorHelp, pushTypeErrorOnceAt
 }
-import types.tc_unify.{
-  postponePendingJoins,
-  settlePendingJoins,
-  atomsEscape,
-  authorityFailureMsg,
-  effectLeakIn,
-  keepUnheldRead,
-  keepWholeLabelRead,
-  readConfirmed,
-  wholeLabelCause,
-  effectLeakMsg,
-  effectSiteKey,
-  enterLevel,
-  exitLevel,
-  freshEffvarAt,
-  freshVar,
-  producedSlotCovariants,
-  reportIndexFailure,
-  resolvePendingJoins,
-  widenOpenedFor,
+import types.tc_unify_rows.{atomsEscape, effectLeakIn, effectLeakMsg}
+import types.tc_slots.{PredicateSlot(..)}
+import types.tc_param_kinds.{appliedKinds, declGradedScope}
+import types.tc_grants.{finishFileValueScope, registerLocalGrants}
+import types.tc_recording.{effectSiteKey}
+import types.tc_whole_labels.{
+  keepUnheldRead, keepWholeLabelRead, readConfirmed, wholeLabelCause
 }
+import types.tc_decl_envs.{Kind, MethodEntry(..)}
+import types.tc_slot_variance.{producedSlotCovariants}
+import types.tc_method_env.{methodArgs}
+import types.tc_boundary_goals.{NumBoundaryDisposition, StatedContext(..)}
 import types.tc_decls_types.{atomsOfWritten, rowArgNames, rowArgNamesIn}
-import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
-import types.tc_solve_check.{
-  localAbsSlots, registerLocalAbs, settleLocalBoundary, settleScopeQualifiers
+import types.tc_decls_alias.{expandAliasHeadTy}
+import types.tc_state.{mctxAt, wMark, wSnapshot}
+import types.tc_mono.{
+  oncePerVars, authIdsIn, qualifierAuthIds, allArrowEffs, authRoots,
+  authRowRoots, containsI, effectCells, effectRoots, effectRowRoots, joinCellOf,
+  monoIndexEffvarIds, newEffvarId, peelQual, rowTailId, schemeIds, tyAppSpine,
+  liveTailId, anyContainsI, atomAtTop, unquantifiedRowIds, effVarTailIds,
+  hasDupI, isPreludeOrigin, tconBuiltin
 }
+import types.tc_bodies.{BindingRole(..), DeclaredIndices(..), ScopedMember}
+import types.tc_scope.{methodEntryHere}
+import types.tc_carried.{goalRoles, goalsReachingOut}
+import types.tc_joins.{
+  postponePendingJoins, settlePendingJoins, resolvePendingJoins
+}
+import types.tc_unify_authority.{widenOpenedFor}
+import types.tc_grant_state.{
+  GrantBinder(..), GrantCallee(..), GrantOcc(..), MethodGrant(..)
+}
+import types.tc_env.{effTailNames, funClausePair, removeAllS, tyTabKey}
+import types.tc_held.{
+  WholeLabelRead(..), AbsorptionEvent(..), PendingEscape(..),
+  OpenEffectScope(..)
+}
+import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
+import types.tc_vars.{enterLevel, freshEffvarAt, freshVar}
+import types.tc_deferred.{exitLevel}
+import types.tc_solve_givens.{predicateSlotKnownArgs, stateContext}
+import support.diag_codes.{DiagCode(..)}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
@@ -202,8 +146,6 @@ import types.scopes.{ScopeOwner(..)}
 import types.effect_infer.{AlphaEnv(..), alphaOf, noOuterLets, typeAuthority}
 import types.effect_domain.{Param(..)}
 import types.publish.{TcDiag(..), Behind(..)}
-import types.tc_scope.{methodEntryHere}
-import types.tc_grants.{finishFileValueScope, registerLocalGrants}
 
 -- The site that performed the label [site]'s obligation fails over: the first,
 -- in source order, whose authority does not lie within the bound the label was
@@ -749,16 +691,17 @@ reportRowFailure mctx group failure =
     let fn = failure.esfContext.osFn
     let storesFunction =
       isEmptyL escaping && isEmptyL upper && isEmptyL upperCells
-    pushTypeErrorHelp mctx TEffectLaunder (effectInclusionMsg
-      fn
-      escaping
-      (ppEachShared (Ref names) (Ref 0) [
-        TEff failure.esfLower,
-        TEff failure.esfUpper,
-      ])) (if storesFunction then
-      storedFunctionHelp fn
-    else
-      "")
+    pushTypeErrorHelp
+      mctx
+      TEffectLaunder
+      (effectInclusionMsg
+        fn
+        escaping
+        (ppEachShared (Ref names) (Ref 0) [
+          TEff failure.esfLower,
+          TEff failure.esfUpper,
+        ]))
+      (if storesFunction then storedFunctionHelp fn else "")
   ()
 
 -- The names the signature of [fn] gives its row variables, each for the cell
@@ -1622,15 +1565,13 @@ isPreludeDisplayIface iface =
 -- `atomsEscape` against the declared row is precisely the laundered set — a variable is
 -- caller-visible and cannot lie, so only a concrete atom can launder.
 --
--- #839 2b: sourced from the absorption event trail (increment 2a), POST-unify, rather
--- than arrowLaunderEscape's pre-unify walk over [expected]/[actual] arrow rows.  The
--- pre-unify walk existed only because `unify` then merges an intrinsic atom into the
--- shared open tail (both-open arm, no effectLeakCheck), after which effrowLabels can no
--- longer see it; 2a records that merge, so a post-unify query recovers it.
+-- Sourced from the absorption event trail, POST-unify: `unify` merges an intrinsic atom
+-- into the shared open tail (both-open arm, no effectLeakCheck), after which
+-- effrowLabels can no longer see it; the trail records that merge.
 --
 -- [declArrows]/[actualArrows] = the declared method type's and the inferred body's arrow
--- effect rows, BOTH captured PRE-unify and zipped (same spine, bounded at the shorter —
--- the methodArity bound arrowLaunderEscape had).  [evts] = the events `unify expected
+-- effect rows, BOTH captured PRE-unify and zipped (same spine, bounded at the
+-- shorter).  [evts] = the events `unify expected
 -- actual` recorded in this body's trail window.  The per-arrow residual is
 -- `atomsEscape (actual atoms) (declared WRITTEN atoms)`, recovered by two DISJOINT routes
 -- keyed on whether the ACTUAL arrow is OPEN or CLOSED:
@@ -1640,15 +1581,15 @@ isPreludeDisplayIface iface =
 --    effrowLabels can no longer see it — recover it from the TRAIL.  Resolve the declared
 --    arrow's tail LIVE (post-unify the fresh cell has ELinked into a shared v3 — a record-
 --    time id names the old cell, not its current representative), gather atoms absorbed into that same
---    live tail (the per-cell key — risk 3, recovering arrowLaunderEscape's which-arrow
---    precision), and `atomsEscape` them against the declared row.  For a CLOSED declared
+--    live tail (the per-cell key, which keeps each arrow's atoms apart), and `atomsEscape`
+--    them against the declared row.  For a CLOSED declared
 --    arrow met by an OPEN actual, the guarded closed~open arm already fired effectLeakCheck
 --    (T-EFFECT-LEAK) during the SAME unify, so the trail route yields nothing and the leak
---    line stands alone (the pre-unify walk only ever DOUBLE-reported there).
---    WHY the trail equals the walk here: the both-open arm records the SYMMETRIC diff
+--    line stands alone.
+--    WHY the trail holds exactly the escape: the both-open arm records the SYMMETRIC diff
 --    (actual\declared ++ declared\actual) against the shared v3 both tails link to;
 --    `atomsEscape absorbed declared` drops the declared\actual side (⊆ declared) and any
---    IO-covered atom, leaving actual \ expandIo(declared) — arrowLaunderEscape's residual.
+--    IO-covered atom, leaving the actual atoms the declared row does not cover.
 --
 --  * CLOSED actual arrow (a body type ANNOTATION — `(f : Unit -> <Stdout> Unit)` — or
 --    a point-free body): nothing to recover here.  The seam's `unifyInto` checks a
@@ -2111,20 +2052,41 @@ concreteAtom : Atom -> Bool
 concreteAtom a = not (authHasVars (atomAuth a))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "expandAliasHeadTy" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlot" true) (mem "WholeLabelRead" true) (mem "BindingRole" true) (mem "AbsorptionEvent" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "DeclaredIndices" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "PendingEscape" true) (mem "Kind" false) (mem "ModuleCtx" false) (mem "NumBoundaryDisposition" false) (mem "ObligationSite" false) (mem "OpenEffectScope" true) (mem "ScopedMember" false) (mem "StatedContext" true) (mem "TcEnv" false) (mem "MethodEntry" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "atomAtTop" false) (mem "unquantifiedRowIds" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "lookupVar" false) (mem "envVarType" false) (mem "envAlphaLets" false) (mem "lookupLocalFlag" false) (mem "lookupStandaloneValue" false))))
+(DUse false (UseGroup ("types" "tc_num_default") ((mem "settleLocalBoundary" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "authorityUnheldHelp" false) (mem "authorityUnheldMsg" false) (mem "authorityWholeLabelHelp" false) (mem "authorityWholeLabelMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "storedFunctionHelp" false) (mem "signatureRowHelp" false) (mem "unknownValueClause" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false) (mem "locWithin" false))))
-(DUse false (UseGroup ("types" "tc_carried") ((mem "goalRoles" false) (mem "goalsReachingOut" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotKnownArgs" false) (mem "stateContext" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wMark" false) (mem "wSnapshot" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "appliedKinds" false) (mem "declGradedScope" false) (mem "effTailNames" false) (mem "funClausePair" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "removeAllS" false) (mem "tyTabKey" false) (mem "envVarType" false) (mem "envAlphaLets" false) (mem "lookupLocalFlag" false) (mem "lookupStandaloneValue" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "registerLocalAbs" false) (mem "settleScopeQualifiers" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "ObligationSite" false))))
+(DUse false (UseGroup ("types" "tc_authority_report") ((mem "authorityFailureMsg" false) (mem "reportIndexFailure" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorOnceAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "postponePendingJoins" false) (mem "settlePendingJoins" false) (mem "atomsEscape" false) (mem "authorityFailureMsg" false) (mem "effectLeakIn" false) (mem "keepUnheldRead" false) (mem "keepWholeLabelRead" false) (mem "readConfirmed" false) (mem "wholeLabelCause" false) (mem "effectLeakMsg" false) (mem "effectSiteKey" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshEffvarAt" false) (mem "freshVar" false) (mem "producedSlotCovariants" false) (mem "reportIndexFailure" false) (mem "resolvePendingJoins" false) (mem "widenOpenedFor" false))))
+(DUse false (UseGroup ("types" "tc_unify_rows") ((mem "atomsEscape" false) (mem "effectLeakIn" false) (mem "effectLeakMsg" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlot" true))))
+(DUse false (UseGroup ("types" "tc_param_kinds") ((mem "appliedKinds" false) (mem "declGradedScope" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "finishFileValueScope" false) (mem "registerLocalGrants" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "effectSiteKey" false))))
+(DUse false (UseGroup ("types" "tc_whole_labels") ((mem "keepUnheldRead" false) (mem "keepWholeLabelRead" false) (mem "readConfirmed" false) (mem "wholeLabelCause" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "Kind" false) (mem "MethodEntry" true))))
+(DUse false (UseGroup ("types" "tc_slot_variance") ((mem "producedSlotCovariants" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "methodArgs" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "NumBoundaryDisposition" false) (mem "StatedContext" true))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWritten" false) (mem "rowArgNames" false) (mem "rowArgNamesIn" false))))
+(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "expandAliasHeadTy" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wMark" false) (mem "wSnapshot" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "atomAtTop" false) (mem "unquantifiedRowIds" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "BindingRole" true) (mem "DeclaredIndices" true) (mem "ScopedMember" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "methodEntryHere" false))))
+(DUse false (UseGroup ("types" "tc_carried") ((mem "goalRoles" false) (mem "goalsReachingOut" false))))
+(DUse false (UseGroup ("types" "tc_joins") ((mem "postponePendingJoins" false) (mem "settlePendingJoins" false) (mem "resolvePendingJoins" false))))
+(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "widenOpenedFor" false))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "effTailNames" false) (mem "funClausePair" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "WholeLabelRead" true) (mem "AbsorptionEvent" true) (mem "PendingEscape" true) (mem "OpenEffectScope" true))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "krowArgVarAtoms" false) (mem "paramRowAtomsOf" false) (mem "rowArgAtomsIn" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "registerLocalAbs" false) (mem "settleLocalBoundary" false) (mem "settleScopeQualifiers" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "enterLevel" false) (mem "freshEffvarAt" false) (mem "freshVar" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "exitLevel" false))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotKnownArgs" false) (mem "stateContext" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authHasVars" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "effrowLabels" false) (mem "effvarId" false) (mem "findAtom" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "ppEachShared" false) (mem "IfaceRef" true) (mem "TypeNames" false) (mem "typeNamesOf" false) (mem "effvarNameKey" false))))
@@ -2144,8 +2106,6 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaEnv" true) (mem "alphaOf" false) (mem "noOuterLets" false) (mem "typeAuthority" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "methodEntryHere" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "finishFileValueScope" false) (mem "registerLocalGrants" false))))
 (DTypeSig false "effectSiteOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ObligationSite") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "effectSiteOf" ((PVar "_mctx") PWild (PCon "None") PWild) (EVar "None"))
 (DFunDef false "effectSiteOf" ((PVar "mctx") (PVar "site") (PCon "Some" (PVar "label")) (PVar "bound")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "site") "osBody")) (EFieldAccess (EVar "site") "osLoc"))) (ELam ((PVar "span")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "effectSiteKey") (EFieldAccess (EVar "site") "osFn")) (EVar "label"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value"))) (ELam ((PVar "sites")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "auth") (PVar "at"))) (EMatch (EVar "at") (arm (PCon "Some" (PVar "loc")) ((GBool (EBinOp "&&" (EApp (EApp (EVar "locWithin") (EVar "span")) (EVar "loc")) (EApp (EVar "not") (EApp (EApp (EVar "withinBound") (EVar "auth")) (EVar "bound")))))) (EVar "at")) (arm PWild () (EVar "None"))))) (EApp (EVar "reverseL") (EVar "sites"))))))))
@@ -2417,20 +2377,41 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DFunDef false "concreteAtom" ((PVar "a")) (EApp (EVar "not") (EApp (EVar "authHasVars") (EApp (EVar "atomAuth") (EVar "a")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "expandAliasHeadTy" false))))
-(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlot" true) (mem "WholeLabelRead" true) (mem "BindingRole" true) (mem "AbsorptionEvent" true) (mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true) (mem "DeclaredIndices" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "PendingEscape" true) (mem "Kind" false) (mem "ModuleCtx" false) (mem "NumBoundaryDisposition" false) (mem "ObligationSite" false) (mem "OpenEffectScope" true) (mem "ScopedMember" false) (mem "StatedContext" true) (mem "TcEnv" false) (mem "MethodEntry" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "atomAtTop" false) (mem "unquantifiedRowIds" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
+(DUse false (UseGroup ("types" "tc_term_env") ((mem "lookupVar" false) (mem "envVarType" false) (mem "envAlphaLets" false) (mem "lookupLocalFlag" false) (mem "lookupStandaloneValue" false))))
+(DUse false (UseGroup ("types" "tc_num_default") ((mem "settleLocalBoundary" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasesHeadRowMsg" false) (mem "authorityUnheldHelp" false) (mem "authorityUnheldMsg" false) (mem "authorityWholeLabelHelp" false) (mem "authorityWholeLabelMsg" false) (mem "argAtomsMsgFor" false) (mem "argOnlyEffVarMsg" false) (mem "collapsesEffvarsMsg" false) (mem "effectEscapeMsg" false) (mem "effectInclusionMsg" false) (mem "storedFunctionHelp" false) (mem "signatureRowHelp" false) (mem "unknownValueClause" false) (mem "effectUndeterminedMsg" false) (mem "effVarLaunderMsg" false) (mem "indexEagerMsg" false) (mem "locWithin" false))))
-(DUse false (UseGroup ("types" "tc_carried") ((mem "goalRoles" false) (mem "goalsReachingOut" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotKnownArgs" false) (mem "stateContext" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wMark" false) (mem "wSnapshot" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "appliedKinds" false) (mem "declGradedScope" false) (mem "effTailNames" false) (mem "funClausePair" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "removeAllS" false) (mem "tyTabKey" false) (mem "envVarType" false) (mem "envAlphaLets" false) (mem "lookupLocalFlag" false) (mem "lookupStandaloneValue" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "registerLocalAbs" false) (mem "settleScopeQualifiers" false))))
+(DUse false (UseGroup ("types" "tc_goals") ((mem "ObligationSite" false))))
+(DUse false (UseGroup ("types" "tc_authority_report") ((mem "authorityFailureMsg" false) (mem "reportIndexFailure" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DynCtx" false) (mem "GraphCtx" false) (mem "GroupCtx" false) (mem "ModuleCtx" false) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorOnceAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "postponePendingJoins" false) (mem "settlePendingJoins" false) (mem "atomsEscape" false) (mem "authorityFailureMsg" false) (mem "effectLeakIn" false) (mem "keepUnheldRead" false) (mem "keepWholeLabelRead" false) (mem "readConfirmed" false) (mem "wholeLabelCause" false) (mem "effectLeakMsg" false) (mem "effectSiteKey" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshEffvarAt" false) (mem "freshVar" false) (mem "producedSlotCovariants" false) (mem "reportIndexFailure" false) (mem "resolvePendingJoins" false) (mem "widenOpenedFor" false))))
+(DUse false (UseGroup ("types" "tc_unify_rows") ((mem "atomsEscape" false) (mem "effectLeakIn" false) (mem "effectLeakMsg" false))))
+(DUse false (UseGroup ("types" "tc_slots") ((mem "PredicateSlot" true))))
+(DUse false (UseGroup ("types" "tc_param_kinds") ((mem "appliedKinds" false) (mem "declGradedScope" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "finishFileValueScope" false) (mem "registerLocalGrants" false))))
+(DUse false (UseGroup ("types" "tc_recording") ((mem "effectSiteKey" false))))
+(DUse false (UseGroup ("types" "tc_whole_labels") ((mem "keepUnheldRead" false) (mem "keepWholeLabelRead" false) (mem "readConfirmed" false) (mem "wholeLabelCause" false))))
+(DUse false (UseGroup ("types" "tc_decl_envs") ((mem "Kind" false) (mem "MethodEntry" true))))
+(DUse false (UseGroup ("types" "tc_slot_variance") ((mem "producedSlotCovariants" false))))
+(DUse false (UseGroup ("types" "tc_method_env") ((mem "methodArgs" false))))
+(DUse false (UseGroup ("types" "tc_boundary_goals") ((mem "NumBoundaryDisposition" false) (mem "StatedContext" true))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "atomsOfWritten" false) (mem "rowArgNames" false) (mem "rowArgNamesIn" false))))
+(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "expandAliasHeadTy" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "mctxAt" false) (mem "wMark" false) (mem "wSnapshot" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "oncePerVars" false) (mem "authIdsIn" false) (mem "qualifierAuthIds" false) (mem "allArrowEffs" false) (mem "authRoots" false) (mem "authRowRoots" false) (mem "containsI" false) (mem "effectCells" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "joinCellOf" false) (mem "monoIndexEffvarIds" false) (mem "newEffvarId" false) (mem "peelQual" false) (mem "rowTailId" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "liveTailId" false) (mem "anyContainsI" false) (mem "atomAtTop" false) (mem "unquantifiedRowIds" false) (mem "effVarTailIds" false) (mem "hasDupI" false) (mem "isPreludeOrigin" false) (mem "tconBuiltin" false))))
+(DUse false (UseGroup ("types" "tc_bodies") ((mem "BindingRole" true) (mem "DeclaredIndices" true) (mem "ScopedMember" false))))
+(DUse false (UseGroup ("types" "tc_scope") ((mem "methodEntryHere" false))))
+(DUse false (UseGroup ("types" "tc_carried") ((mem "goalRoles" false) (mem "goalsReachingOut" false))))
+(DUse false (UseGroup ("types" "tc_joins") ((mem "postponePendingJoins" false) (mem "settlePendingJoins" false) (mem "resolvePendingJoins" false))))
+(DUse false (UseGroup ("types" "tc_unify_authority") ((mem "widenOpenedFor" false))))
+(DUse false (UseGroup ("types" "tc_grant_state") ((mem "GrantBinder" true) (mem "GrantCallee" true) (mem "GrantOcc" true) (mem "MethodGrant" true))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "effTailNames" false) (mem "funClausePair" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_held") ((mem "WholeLabelRead" true) (mem "AbsorptionEvent" true) (mem "PendingEscape" true) (mem "OpenEffectScope" true))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "krowArgVarAtoms" false) (mem "paramRowAtomsOf" false) (mem "rowArgAtomsIn" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "localAbsSlots" false) (mem "registerLocalAbs" false) (mem "settleLocalBoundary" false) (mem "settleScopeQualifiers" false))))
+(DUse false (UseGroup ("types" "tc_vars") ((mem "enterLevel" false) (mem "freshEffvarAt" false) (mem "freshVar" false))))
+(DUse false (UseGroup ("types" "tc_deferred") ((mem "exitLevel" false))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "predicateSlotKnownArgs" false) (mem "stateContext" false))))
+(DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authHasVars" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "effrowLabels" false) (mem "effvarId" false) (mem "findAtom" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "ppEachShared" false) (mem "IfaceRef" true) (mem "TypeNames" false) (mem "typeNamesOf" false) (mem "effvarNameKey" false))))
@@ -2450,8 +2431,6 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaEnv" true) (mem "alphaOf" false) (mem "noOuterLets" false) (mem "typeAuthority" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "Behind" true))))
-(DUse false (UseGroup ("types" "tc_scope") ((mem "methodEntryHere" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "finishFileValueScope" false) (mem "registerLocalGrants" false))))
 (DTypeSig false "effectSiteOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ObligationSite") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Authority")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
 (DFunDef false "effectSiteOf" ((PVar "_mctx") PWild (PCon "None") PWild) (EVar "None"))
 (DFunDef false "effectSiteOf" ((PVar "mctx") (PVar "site") (PCon "Some" (PVar "label")) (PVar "bound")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "site") "osBody")) (EFieldAccess (EVar "site") "osLoc"))) (ELam ((PVar "span")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "effectSiteKey") (EFieldAccess (EVar "site") "osFn")) (EVar "label"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSitesRef") "value"))) (ELam ((PVar "sites")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "auth") (PVar "at"))) (EMatch (EVar "at") (arm (PCon "Some" (PVar "loc")) ((GBool (EBinOp "&&" (EApp (EApp (EVar "locWithin") (EVar "span")) (EVar "loc")) (EApp (EVar "not") (EApp (EApp (EVar "withinBound") (EVar "auth")) (EVar "bound")))))) (EVar "at")) (arm PWild () (EVar "None"))))) (EApp (EVar "reverseL") (EVar "sites"))))))))

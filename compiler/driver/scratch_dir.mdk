@@ -71,7 +71,6 @@ scratchDirIn root = do
 
 -- `mktemp -d` ignores TMPDIR once its template names a directory, so the root
 -- is spelled into the template.  Mirrors test/lib_scratch.sh's routing.
-export
 defaultScratchRoot : String
 defaultScratchRoot = "/var/tmp/medaka-scratch"
 

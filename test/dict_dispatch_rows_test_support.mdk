@@ -1,0 +1,189 @@
+{- | Verdict rows of `diff_compiler_dict_semantics_test.mdk`: how a method occurrence
+   reaches its implementation (`docs/spec/DICT-SEMANTICS.md` §5). Dispatch on the
+   result, interface parameters that a method's type omits, and inherited defaults. -}
+
+import dict_rows_test_support.{CodeAssert(..), Expect(..), Row(..)}
+
+export
+dispatchRows : List Row
+dispatchRows = [
+  Row {
+    entry = "return-absent-given-char-first.mdk",
+    label =
+      "#2981 absent ordinary-return formal: the enclosing Hidden Int Bool given supplies b even when Char is declared first",
+    expect = Prints "12\n",
+  },
+  Row {
+    entry = "return-absent-given-bool-first.mdk",
+    label =
+      "#2981 declaration-order twin: the same qualified given still supplies Hidden Int Bool",
+    expect = Prints "12\n",
+  },
+  Row {
+    entry = "return-absent-complete-vector-control.mdk",
+    label =
+      "#2981 retained must-fail control: both interface formals occur in the method type and the ambient Hidden Int Bool given produces 12",
+    expect = Prints "12\n",
+  },
+  Row {
+    entry = "return-absent-given-prerequisite.mdk",
+    label =
+      "#2981 completed predicate retains the selected Hidden Int Bool row Seed Bool prerequisite",
+    expect = Prints "42\n",
+  },
+  Row {
+    entry = "return-absent-given-missing-prerequisite.mdk",
+    label =
+      "#2981 negative prerequisite control: Hidden Int Bool requires the absent Seed Bool implementation",
+    expect = Rejects [Present "T-NO-IMPL"],
+  },
+  Row {
+    entry = "return-absent-undetermined-char-first.mdk",
+    label =
+      "#2981 no enclosing evidence: two rows matching the visible Int position reject instead of choosing Char first",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "return-absent-undetermined-bool-first.mdk",
+    label =
+      "#2981 no enclosing evidence, reversed declarations: the same partial goal rejects instead of choosing Bool first",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "s-predicate-unknown-operator-control.mdk",
+    label =
+      "control: an operator occurrence with no recoverable predicate vector keeps the explicit Unknown route and the exact result 5",
+    expect = Prints "5\n",
+  },
+  Row {
+    entry = "method-omitted-param-determined-accepted.mdk",
+    label =
+      "§5 + §3 Determination (#4072): a method whose type omits `b` poses `K (Box Int) ?b`, and the one unifying instance determines `?b`",
+    expect = Prints "main\n",
+  },
+  Row {
+    entry = "method-omitted-param-determined-via-sibling-accepted.mdk",
+    label =
+      "§5 + §3 Determination (#4072): `k (mk True)`, the receiver fixed by a sibling method's goal, still poses its own `?b` and the one unifying instance determines it",
+    expect = Prints "main\n",
+  },
+  Row {
+    entry = "method-omitted-param-ambiguous-rejected.mdk",
+    label =
+      "§5 + §3 (#4072): two instances differing only at the omitted `b` leave `?b` undetermined, so the boundary rejects; `check` accepted it and `run` failed at dispatch",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "method-omitted-param-return-determined-accepted.mdk",
+    label =
+      "§5 + §3 Determination (exact-return twin of #4072): a return-dispatched method whose type omits `b` poses `K (Box Int) ?b`, and the one unifying instance determines `?b`",
+    expect = Prints "7\n",
+  },
+  Row {
+    entry = "method-omitted-param-return-ambiguous-rejected.mdk",
+    label =
+      "§5 + §3 (exact-return twin of #4072): two instances differing only at the omitted `b`, and no given, leave `?b` undetermined, so the occurrence is rejected",
+    expect = Rejects [Present "T-AMBIGUOUS-INSTANCE"],
+  },
+  Row {
+    entry = "method-omitted-param-return-given-accepted.mdk",
+    label =
+      "§5 given precedence (exact-return twin of #4072): a given `K x y` answers the return-dispatched occurrence's `K x ?b` before any fresh `?b` is posed",
+    expect = Prints "7\n",
+  },
+  Row {
+    entry = "constraint-only-variable-head-tag-rejected.mdk",
+    label =
+      "§3 + §5 (#4121): a call of `f : K x y => x -> String` leaves the constraint-only `y` undetermined, so its dictionary route is the head tag `Box` and `k` in `f`'s body is RNone; a hole is a check verdict on every verb (T-UNROUTED-DISPATCH at 17:6 and 19:16), not a head the engines resolve",
+    expect = Rejects [Present "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "constraint-only-variable-return-head-tag-rejected.mdk",
+    label =
+      "§3 + §5 (return twin, #4121): a call of `f : K x y => Int -> x` leaves the constraint-only `y` undetermined, so its dictionary route is the head tag `Box`; a hole is a check verdict on every verb (T-UNROUTED-DISPATCH at 23:23)",
+    expect = Rejects [Present "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "unrouted-single-impl-omitted-position-rejected.mdk",
+    label =
+      "§3 + §5 (#4121): `k x` in `f : K x y => x -> String` is RNone and the call passes the head tag `Box`; T-UNROUTED-DISPATCH at 15:6 and 16:16 on every verb",
+    expect = Rejects [Present "T-UNROUTED-DISPATCH"],
+  },
+  Row {
+    entry = "let-bound-method-value-reads-own-dict-accepted.mdk",
+    label =
+      "#4116, §3 `assum` before `inst`: the let-bound method value `let f = k` reads its own dictionary parameter in its body (the given's vector includes the omitted `b`), and the call passes `impl K (Box Int) Bool`",
+    expect = Prints "INTBOOL\n",
+  },
+  Row {
+    entry = "impl-body-top-level-value-spelled-as-method-accepted.mdk",
+    label =
+      "SHADOW S2 in a tail body: an impl method body sees a top-level value `pure` as the binding groups do, so the occurrence is the standalone (L2), not an `Applicative` site at `Row`",
+    expect = Prints "7\n",
+  },
+  Row {
+    entry = "s5-return-position-dispatch.mdk",
+    label =
+      "§5 result position: `mk : Int -> a` has no argument whose runtime tag reveals the instance, so dispatch can only come from the statically-determined dictionary. Both calls pass an identical Int literal",
+    expect = Prints "1\n2\n",
+  },
+  Row {
+    entry = "s5-phantom-ambiguous-use-rejected.mdk",
+    label =
+      "§5 phantom position, ambiguous use: §4 `var` cannot discharge `Mk ?a` with nothing fixing `?a`, so the spec rejects it too (§5 says how a phantom dispatches, not that this program resolves). The spec rejects the use and the compiler the declaration, a difference the spec leaves open",
+    expect = Rejects [Present "T-PHANTOM-METHOD"],
+  },
+  Row {
+    entry = "s5-phantom-determined-use-rejected.mdk",
+    label =
+      "§5 phantom position, determined use, a known over-rejection (#1134): inside `useBoth : Mk a => a -> Int` the dictionary is in scope over a rigid `a`, so §3 `assum` discharges it and §5 `(method)` projects, and the spec accepts and prints 7. The checker rejects the declaration regardless. With the ambiguous row this shows that the compiler rejects a strict superset of what the spec does",
+    expect = Rejects [Present "T-PHANTOM-METHOD"],
+  },
+  Row {
+    entry = "s5-argtag-unsound-under-overlap.mdk",
+    label =
+      "§5 arg-tag dispatch is an optimization, not a semantics: two calls with the same runtime `List` head tag must answer 99 and 10, which no arg-tag selector can do. also the one-token control for the s3-min-fully-general-sibling S0",
+    expect = Prints "99\n10\n",
+  },
+  Row {
+    entry = "s5-two-ifaces-one-type-defaults/main.mdk",
+    label =
+      "§5 (#1265): two interfaces declare a same-spelled method with different defaults and one type inherits both. Each inherited slot has its own per-instance entry, keyed by the interface that declared the default, so `sayA` answers `Speak`'s default and `sayB` `Greet`'s",
+    expect = Prints "A-default|B-default\n",
+  },
+  Row {
+    entry = "s5-two-ifaces-one-type-defaults-swapped/main.mdk",
+    label =
+      "§5 (#1265) the row above with its first two imports exchanged: the answer must not move with import order",
+    expect = Prints "A-default|B-default\n",
+  },
+  Row {
+    entry = "s3-xe-one-word-per-arm/main.mdk",
+    label =
+      "#1403 X-E.C (the value half of the structural exit in `diff_compiler_dict_semantics_ir_test.mdk`): two interfaces' defaults for one method spelling at one type, each reached through a dictionary whose word is the instance's canonical key, plus a supplied method beside them. `viaA Dog` runs Speak's default, `viaB Dog` Greet's, `viaA Cat` Cat's own method",
+    expect = Prints "A-default|B-default|meow\n",
+  },
+  Row {
+    entry = "s5-xmod-default-sibling-amod-first/main.mdk",
+    label =
+      "§5 (#1821): IA's cross-module default `dflt x = sib x + 1` calls its sibling through the default's receiver, so it reaches T's own `sib`, never the same-spelled `dflt` default of an interface imported under no name. 7 * 10 + 1",
+    expect = Prints "71\n",
+  },
+  Row {
+    entry = "s5-xmod-default-sibling-bmod-first/main.mdk",
+    label = "§5 (#1821) the row above with its two import lines exchanged",
+    expect = Prints "71\n",
+  },
+  Row {
+    entry = "s5-xmod-default-same-spelled-iface/main.mdk",
+    label =
+      "§5/§8 I4 (#1619): a method-less impl of di's `Tag` inherits di's default (7) while other's same-spelled `Tag` has an explicit impl at the same head (100). The occurrence's interface identity keeps the explicit impl out of di's slot",
+    expect = Prints "(7, 100)\n",
+  },
+  Row {
+    entry = "named-binder-applied-type.mdk",
+    label =
+      "§5 #4870: an occurrence's interface argument is found inside a named binder over an applied type",
+    expect = Prints "1\n2\n3\n1\n",
+  },
+]

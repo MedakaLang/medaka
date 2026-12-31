@@ -43,7 +43,7 @@ graded name (Ok (code, out, err)) k =
 
 -- A refusal: the command must exit non-zero AND say why.
 refused : String -> String -> Result String (Int, String, String) -> Expectation
-refused name want (Err e) = fail "\{name}: could not spawn: \{e}"
+refused name _want (Err e) = fail "\{name}: could not spawn: \{e}"
 refused name want (Ok (code, out, err)) =
   if code == 0 then
     fail "\{name} — expected a refusal, got exit 0"
@@ -235,7 +235,7 @@ test "snapshot-bless lock 3: diagnostics are never blessable; rm + --new re-cuts
       ["--new", "--stages", "PARSE", "\{w}/fx/bad.mdk"]
       (_o =>
         _e => readOr "\{w}/snap/bad.md" (text =>
-          if any (l => l == "diagnostics=PARSE") (lines text) then
+          if any (== "diagnostics=PARSE") (lines text) then
             pass
           else
             fail "lock 3: # META does not record the diagnostic section")),

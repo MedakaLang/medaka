@@ -13,7 +13,8 @@ import support.cli_targets.{lintPathJoin}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}
 import string.{lastIndexOf, replaceAll, split, words}
 import list.{take, uniqueBy, zipWith}
-import driver.loader.{packageFaultsOf, projectRootOfPath, targetSearchRoots}
+import driver.load_graph.{packageFaultsOf}
+import driver.search_roots.{projectRootOfPath, targetSearchRoots}
 import test_process.{testJobs}
 import support.timer.{perfEnabled}
 import tools.test_gate.{

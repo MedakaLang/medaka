@@ -1,0 +1,63 @@
+-- Sibling tests for application (expr.mdk).
+
+import test.{expectAll, expectEqual, expectNone}
+import frontend.ast.{noBinderId, unplaced, Addr(..), Lit(..), Pat(..), Expr(..)}
+import types.expr_loc.{noTrapLoc}
+import types.program_facts.{emptyFacts}
+import eval.value.{EvalEnv(..), EnvFrame(..), Value(..)}
+import eval.render.{ppValue}
+import eval.env.{lookupEnv, lookupAtAddr}
+import eval.dispatch.{narrowMethod}
+import eval.expr.{applyValue, applyOpt, applyClosure}
+
+test "variable parameters keep curried frames and independent partial applications" =
+  let env = EvalEnv emptyFacts [ScanFrame [("x", Ref (VInt 99))]]
+  let x = PVar "x" unplaced noBinderId
+  let y = PVar "y" unplaced noBinderId
+  let body = ETuple [EVarAt "x" (ALocal 1 0), EVarAt "y" (ALocal 0 0)]
+  let partial = applyValue (VClosure env [x, y] body noTrapLoc) (VInt 3)
+  let left = applyValue partial (VInt 10)
+  let right = applyValue partial (VInt 20)
+  let host =
+    VClosureF
+      env
+      [x, PWild, y]
+      (e => VTuple [
+        lookupAtAddr e "x" (ALocal 2 0),
+        lookupAtAddr e "y" (ALocal 0 0),
+      ])
+  let hostResult =
+    applyValue (applyValue (applyValue host (VInt 4)) VUnit) (VInt 5)
+  expectAll [
+    expectEqual "(3, 10)" (ppValue left),
+    expectEqual "(3, 20)" (ppValue right),
+    expectEqual "(4, 5)" (ppValue hostResult),
+    expectEqual "99" (ppValue (lookupEnv env "x")),
+    expectNone
+      (map
+        ppValue
+        (applyClosure env [PLit (LInt 7)] (ELit LUnit) noTrapLoc (VInt 8))),
+  ]
+
+test "selecting an instance keeps its partial method clauses together" =
+  let env = EvalEnv emptyFacts []
+  let entry key second answer =
+    VTypedImpl
+      "Int"
+      key
+      [0]
+      0
+      (VClosure env [PWild, second] (ELit (LInt answer)) noTrapLoc)
+  let methods = VMulti [
+    entry "selected" (PLit (LInt 1)) 11,
+    entry "other" PWild 99,
+    entry "selected" (PLit (LInt 2)) 12,
+  ]
+  let partial key = applyValue (narrowMethod methods key) (VInt 0)
+  let selected = partial "selected"
+  expectAll [
+    expectEqual "11" (ppValue (applyValue selected (VInt 1))),
+    expectEqual "12" (ppValue (applyValue selected (VInt 2))),
+    expectNone (map ppValue (applyOpt selected (VInt 3))),
+    expectEqual "99" (ppValue (applyValue (partial "other") (VInt 3))),
+  ]

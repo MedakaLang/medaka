@@ -5,17 +5,17 @@
 -- A test pinned as an expected error of a compiled engine runs in a probe of its
 -- own, so its abort cannot end the batch.
 
-import frontend.ast.{Decl, Expr}
+import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
-import tools.doctest.{ExResult(..), Engine, engineName}
+import tools.doctest.{ExResult(..), Engine, TestRow(..), engineName}
 import tools.native_test_decls.{runNativeTests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
-import tools.probe_backend.{ProbeBackend, probeBackendOf}
+import tools.probe_backend.{ProbeBackend, ProbeSubject(..), probeBackendOf}
 import tools.eval_props.{EvalWorkerRows(..)}
 import tools.test_pins.{
   TargetPins, PinKind(..), TestExpectedFailure(..), TestPin, targetPin
 }
-import tools.test_runner.{collectTests}
+import tools.test_runner.{NamedTest(..), collectTests}
 import support.util.{filterList}
 import tools.test_options.{TestOptions}
 import tools.test_selection.{filterTestsByName, nativeRawTests, runsTests}
@@ -27,7 +27,7 @@ export
 rootTestsOf : Option String ->
   TestTarget ->
   List (String, List Decl) ->
-  List (String, Int, Expr)
+  List NamedTest
 rootTestsOf filterOpt target modsM =
   filterTestsByName
     filterOpt
@@ -70,27 +70,22 @@ testDeclsReportPinned : TestOptions ->
   TestTarget ->
   TargetPins ->
   EngineRows ->
-  <IO> List (Engine, String, Int, ExResult)
+  <IO> List (Engine, TestRow)
 testDeclsReportPinned options target pins rows
   | not (runsTests options target) = []
   | otherwise = flatMap rowsOf options.engines
   where
     rowsOf engine =
       map
-        (tagWithEngine engine)
+        (row => (engine, row))
         (testDeclsReportOn options target pins engine rows)
-
-tagWithEngine : Engine ->
-  (String, Int, ExResult) ->
-  (Engine, String, Int, ExResult)
-tagWithEngine e (name, line, result) = (e, name, line, result)
 
 testDeclsReportOn : TestOptions ->
   TestTarget ->
   TargetPins ->
   Engine ->
   EngineRows ->
-  <IO> List (String, Int, ExResult)
+  <IO> List TestRow
 testDeclsReportOn options target pins engine rows = match probeBackendOf engine
   None => workerTestRows rows.worker
   Some backend =>
@@ -104,7 +99,7 @@ compiledTestsReport : TestOptions ->
   Engine ->
   ProbeBackend ->
   Option NativeArmResults ->
-  <IO> List (String, Int, ExResult)
+  <IO> List TestRow
 compiledTestsReport options target pins engine backend merged =
   let tests = filterTestsByName options.filter (nativeRawTests target.source)
   let engineText = engineName engine
@@ -113,10 +108,9 @@ compiledTestsReport options target pins engine backend merged =
       nativeTestsWithPinnedErrors engineText pins tests ordinary pinned
     None =>
       let (ordinary, pinned) = nativeTestArms engine pins tests
-      let ordinaryResults =
-        runNativeTests backend target.path target.source ordinary
-      let pinnedResults =
-        map (t => runNativeTests backend target.path target.source [t]) pinned
+      let subject = ProbeSubject backend target.path target.source
+      let ordinaryResults = runNativeTests subject ordinary
+      let pinnedResults = map (t => runNativeTests subject [t]) pinned
       nativeTestsWithPinnedErrors
         engineText
         pins
@@ -124,9 +118,9 @@ compiledTestsReport options target pins engine backend merged =
         ordinaryResults
         pinnedResults
 
-notExpectedNativeError : String -> TargetPins -> (String, Int, Expr) -> Bool
-notExpectedNativeError engine pins (name, _, _) =
-  not (isExpectedNativeError engine pins name)
+notExpectedNativeError : String -> TargetPins -> NamedTest -> Bool
+notExpectedNativeError engine pins t =
+  not (isExpectedNativeError engine pins t.name)
 
 -- Is [name] pinned as an expected error of the engine named [engine]?
 isExpectedNativeError : String -> TargetPins -> String -> Bool
@@ -142,7 +136,7 @@ nativeTestArmsOf : TestOptions ->
   TestTarget ->
   TargetPins ->
   Engine ->
-  Option (List (String, Int, Expr), List (String, Int, Expr))
+  Option (List NamedTest, List NamedTest)
 nativeTestArmsOf options target pins engine =
   if runsTests options target then
     Some
@@ -158,50 +152,49 @@ nativeTestArmsOf options target pins engine =
 -- cannot end the batch.
 nativeTestArms : Engine ->
   TargetPins ->
-  List (String, Int, Expr) ->
-  (List (String, Int, Expr), List (String, Int, Expr))
+  List NamedTest ->
+  (List NamedTest, List NamedTest)
 nativeTestArms engine pins tests = (
   filterList (notExpectedNativeError (engineName engine) pins) tests,
-  filterList
-    ((name, _, _) => isExpectedNativeError (engineName engine) pins name)
-    tests,
+  filterList (t => isExpectedNativeError (engineName engine) pins t.name) tests,
 )
 
--- Recombine the batch's results and each pinned test's own by source tuple, so
+-- Recombine the batch's results and each pinned test's own in source order, so
 -- later ordinary tests cannot vanish behind the known abort and duplicate
 -- unpinned names stay ordered.
 nativeTestsWithPinnedErrors : String ->
   TargetPins ->
-  List (String, Int, Expr) ->
+  List NamedTest ->
   List ExResult ->
   List (List ExResult) ->
-  List (String, Int, ExResult)
+  List TestRow
 nativeTestsWithPinnedErrors engine pins xs0 ordinary0 pinned0 = go xs0 ordinary0 pinned0
   where
     go [] _ _ = []
-    go ((name, line, _) :: rest) ordinary pinned =
+    go ((NamedTest name line _) :: rest) ordinary pinned =
       if isExpectedNativeError engine pins name then match pinned
         [result] :: pinnedRest =>
-          (name, line, result) :: go rest ordinary pinnedRest
+          TestRow name line result :: go rest ordinary pinnedRest
         _ :: pinnedRest =>
-          (name, line, noSelectedResult engine) :: go rest ordinary pinnedRest
-        [] => (name, line, noSelectedResult engine) :: go rest ordinary []
+          TestRow name line (noSelectedResult engine)
+            :: go rest ordinary pinnedRest
+        [] => TestRow name line (noSelectedResult engine) :: go rest ordinary []
       else match ordinary
-        [] => (name, line, noSelectedResult engine) :: go rest [] pinned
+        [] => TestRow name line (noSelectedResult engine) :: go rest [] pinned
         result :: ordinaryRest =>
-          (name, line, result) :: go rest ordinaryRest pinned
+          TestRow name line result :: go rest ordinaryRest pinned
 
 noSelectedResult : String -> ExResult
 noSelectedResult engine =
   Errored "\{engine} test runner returned no selected result"
 
-workerTestRows : EvalWorkerRows -> List (String, Int, ExResult)
+workerTestRows : EvalWorkerRows -> List TestRow
 workerTestRows (EvalWorkerRows _ tests) = tests
 
 export
-testRowsForPins : List (Engine, String, Int, ExResult) ->
-  List (String, String, Int, ExResult)
+testRowsForPins : List (Engine, TestRow) -> List (String, String, Int, ExResult)
 testRowsForPins rows =
   map
-    ((engine, name, line, result) => (engineName engine, name, line, result))
+    ((engine, TestRow name line result) =>
+      (engineName engine, name, line, result))
     rows

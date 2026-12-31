@@ -1,12 +1,14 @@
 # META
-source_lines=223
+source_lines=225
 stages=DESUGAR,MARK
 # SOURCE
 -- A user's `js` bindings: the wrapper that takes Medaka values to JavaScript ones and
 -- back, and the helpers it calls.
 
 import backend.wasm_symbol_names as WN
-import backend.wasm_demand.{JsImport(..), jsWireParam, jsWireResult, jsWireTy}
+import backend.wasm_host_imports.{
+  JsImport(..), jsWireParam, jsWireResult, jsWireTy
+}
 import support.util.{anyList, contains, filterList, joinWith, listLen}
 import backend.wasm_preamble_text.{WatCall}
 
@@ -228,7 +230,7 @@ jsffiResultStrLines callW = [
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "JsImport" true) (mem "jsWireParam" false) (mem "jsWireResult" false) (mem "jsWireTy" false))))
+(DUse false (UseGroup ("backend" "wasm_host_imports") ((mem "JsImport" true) (mem "jsWireParam" false) (mem "jsWireResult" false) (mem "jsWireTy" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "joinWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("backend" "wasm_preamble_text") ((mem "WatCall" false))))
 (DTypeSig false "jsffiImportId" (TyFun (TyCon "String") (TyCon "String")))
@@ -277,7 +279,7 @@ jsffiResultStrLines callW = [
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("backend" "wasm_symbol_names") "WN"))
-(DUse false (UseGroup ("backend" "wasm_demand") ((mem "JsImport" true) (mem "jsWireParam" false) (mem "jsWireResult" false) (mem "jsWireTy" false))))
+(DUse false (UseGroup ("backend" "wasm_host_imports") ((mem "JsImport" true) (mem "jsWireParam" false) (mem "jsWireResult" false) (mem "jsWireTy" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false) (mem "joinWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("backend" "wasm_preamble_text") ((mem "WatCall" false))))
 (DTypeSig false "jsffiImportId" (TyFun (TyCon "String") (TyCon "String")))

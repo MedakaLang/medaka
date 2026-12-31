@@ -1,0 +1,488 @@
+-- Lowers and emits one unit against what the units it sees hand on, and says what of
+-- it is handed on, what it keeps, and what it read.
+
+import backend.bc_native_exports.{clausesRefs}
+import backend.emit_plan.{EmitPlan, buildEmitPlanWithIdentity}
+import backend.emit_target.{Backend(..)}
+import backend.package_identity.{IdentityPlan, sitePackable}
+import backend.package_interface.{linkedInstancesOf}
+import backend.package_plan.{
+  PackageBinding, PackageBindingKind(..), PackagePlan, planPackage
+}
+import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
+import frontend.ast.{Decl(..), Loc(..), bareDecl, noDeclLoc}
+import frontend.marker.{declRefs}
+import frontend.visibility.{directIn, nsValues}
+import ir.core_ir.{
+  CBind(..), CClause(..), CImplBody(..), CImplEntry(..), CProgram(..),
+  bindersAsked, bodiesRead, bodyReads, entryKey, entryMethod, entryParts,
+  LinkedBinding(..), LinkedUnfolding(..), notingReads, siteRef, siteRefOf,
+  UnfoldTarget(..), unitRows
+}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.core_ir_lower.{lowerUnit}
+import ir.lower_passes.{noInlineFnNames}
+import ir.core_opt_num_sites.{numTestClash}
+import ir.core_locs.{mapBindLocs, mapEntryLocs, mapUnfoldingLocs}
+import ir.core_opt_unfold.{tableHeadNames, unfoldingRows}
+import ir.core_walk.{bindName, nodeCount}
+import ir.unit_rows.{
+  UnitRows(..),
+  bodyBinderIds,
+}
+import backend.llvm_emit_unit_facts.{
+  UnitFacts,
+  mergedUnitFacts,
+  unitImplHeads,
+}
+import backend.llvm_emit_units.{emitUnit}
+import backend.llvm_emit_input.{
+  makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks, withUnit
+}
+import hash_map.{HashMap, new, get, insertInPlace}
+import list.{reverse}
+import string.{join}
+import support.ordmap.{
+  OrdMap,
+  omEmpty,
+  omFromNames,
+  omHasKey,
+  omInsert,
+  omKeys,
+  omLookup,
+  omSize,
+}
+import support.util.{listLen}
+import types.capability_manifest.{ManifestRequirement(..)}
+import types.extern_source.{ExternSource}
+import types.program_facts.{ProgramFacts}
+import types.runtime_types.{binderRowIn}
+
+import tools.program_names.{namesRead, typesNamed}
+import tools.unit_out.{UnitOut(..), rowsOver, Kept(..)}
+import tools.unit_run.{UnitRun(..), UnitState(..), refuse}
+
+-- The declarations the unit of module [mid] is lowered from, when [units] are
+-- the modules it sees.
+unitDeclarations : String -> List (String, List Decl) -> List Decl
+unitDeclarations mid units =
+  flatMap
+    ((other, decls) => if other == mid then decls else filter bodiless decls)
+    units
+
+-- Whether a declaration has no function or method body a unit would lower.
+bodiless : Decl -> Bool
+bodiless (DAttrib _ inner) = bodiless inner
+bodiless (DData { ... }) = True
+bodiless (DNewtype { ... }) = True
+bodiless (DInterface { ... }) = True
+bodiless (DExtern _) = True
+bodiless (DTypeAlias { ... }) = True
+bodiless (DEffect _ _ _ _ _ _) = True
+-- lint-disable-next-line rule-walker-wildcard
+bodiless _ = False
+
+planBindings : PackagePlan -> List LinkedBinding
+planBindings described =
+  map
+    ((b : PackageBinding) => LinkedBinding {
+      lbName = b.coreName,
+      lbOwner = b.owner,
+      lbArity = match b.kind
+        PackageFunction n => n
+        PackageGlobal => 0,
+      lbDicts = b.dicts,
+    })
+    described.bindings
+
+-- The bodies the optimised unit [program] exposes: every function that takes a
+-- parameter and that nothing marks `@noinline`, and every impl entry, of at
+-- most `UnitRun.runBodyLimit` nodes.  `MEDAKA_UNIT_BODIES=0` exposes none.
+exposed : UnitRun -> List Decl -> CProgram -> <IO> (List CBind, List CImplEntry)
+exposed run declarations (CProgram binds _ _ impls _ _) =
+  if getEnv "MEDAKA_UNIT_BODIES" == Some "0" then
+    ([], [])
+  else
+    let kept =
+      omFromNames
+        (noInlineFnNames declarations ++ run.runConfig.noInline)
+        omEmpty
+    let within =
+      nodes => match run.runBodyLimit
+        None => True
+        Some limit => nodes <= limit
+    (
+      filter
+        (b => match b
+          CBind name (clauses@((CClause (_ :: _) _) :: _)) _ _ =>
+            not (omHasKey name kept)
+              && within
+                (fold (n (CClause _ body) => n + nodeCount body) 0 clauses)
+          _ => False)
+        binds,
+      filter
+        (entry => match entry
+          CImplEntry _ _ _ (CImplTagged _ _ _ _ _ _ body) =>
+            within (nodeCount body)
+          CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body) =>
+            within (nodeCount body))
+        impls,
+    )
+
+-- What a unit hands on with its locations made independent of its lines.
+data Sited = Sited {
+  sitedBinds : List CBind,
+  sitedEntries : List CImplEntry,
+  sitedUnfoldings : List LinkedUnfolding,
+  -- each site table the unit defines, with the sites it holds in order
+  sitedTables : List (String, List Loc),
+}
+
+-- [binds], [entries] and [unfoldings] as the unit of module [mid] hands them
+-- on.  Each location a trap can report becomes a reference into a site table
+-- of the unit (`ir.core_ir.siteRef`), one table for each function, and the
+-- unit's IR defines the tables.  The text handed on then holds no line of the
+-- module, so an edit that only moves lines changes the unit's own IR and no
+-- key of a unit that sees it.  `MEDAKA_UNIT_SITES=0` leaves the locations.
+sited : String ->
+  List CBind ->
+  List CImplEntry ->
+  List LinkedUnfolding ->
+  <IO> Sited
+sited mid binds entries unfoldings =
+  if getEnv "MEDAKA_UNIT_SITES" == Some "0" then
+    Sited {
+      sitedBinds = binds,
+      sitedEntries = entries,
+      sitedUnfoldings = unfoldings,
+      sitedTables = [],
+    }
+  else
+    let known = new ()
+    let tables = Ref omEmpty
+    let at = table => siteIn known tables "\{mid}\n\{table}"
+    let sitedBinds =
+      map ((b@(CBind name _ _ _)) => mapBindLocs (at name) b) binds
+    let sitedEntries =
+      map
+        (entry =>
+          mapEntryLocs (at "\{entryMethod entry}\n\{entryKey entry}") entry)
+        entries
+    let sitedUnfoldings =
+      map
+        (row => match row.luTarget
+          TopLevel name => mapUnfoldingLocs (at name) row
+          ImplEntry method word =>
+            mapUnfoldingLocs (at "\{method}\n\{word}") row)
+        unfoldings
+    let held = !tables
+    Sited {
+      sitedBinds = sitedBinds,
+      sitedEntries = sitedEntries,
+      sitedUnfoldings = sitedUnfoldings,
+      sitedTables =
+        map
+          (table => (table, reverse (optionOr [] (omLookup table held))))
+          (omKeys held),
+    }
+
+-- The reference that stands for [loc] in the site table [table], which takes a
+-- new entry when no location of the same file, line and column holds one: a
+-- packed site holds no more than those.  A reference (of a body another unit
+-- handed on) stays, and a location no trap can report, such as a pattern
+-- binder's, which names no file, becomes `noDeclLoc`.
+siteIn : HashMap String Int -> Ref (OrdMap (List Loc)) -> String -> Loc -> Loc
+siteIn known tables table (loc@(Loc file line col _ _)) =
+  if isSome (siteRefOf loc) then
+    loc
+  else if not (sitePackable loc) then
+    noDeclLoc
+  else
+    let key = "\{table}\n\{file}\n\{intToString line} \{intToString col}"
+    match get key known
+      Some index => siteRef table index
+      None =>
+        let sites = optionOr [] (omLookup table !tables)
+        let index = listLen sites
+        insertInPlace key index known
+        tables := omInsert table (loc :: sites) !tables
+        siteRef table index
+
+-- The bindings, of those [names], that the unit of module [mid] hands on
+-- nothing of: no row, no body, no unfolding and no emitter fact, so no unit
+-- that sees it can call them, and a change to one of them alone leaves its
+-- interface digest as it was.  Another unit can name a binding the module
+-- exports, and one that something it reads mentions: a body the unit exposes
+-- ([binds], [entries]), a forward ([unfoldings]) or the default of an interface
+-- the module declares, which the unit of an impl that omits the method lowers
+-- itself.  Every other binding is hidden: a private function nothing exposed
+-- calls, and a copy the optimiser made for one.  Nothing is hidden in the
+-- entry's unit, which no unit sees; in `core`, whose private functions lowering
+-- names itself (`ir.trap_sites.siteTrapCalls`); or under
+-- `MEDAKA_UNIT_HIDE=0`.  A test sibling of the module names its private
+-- functions: it is lowered against what the unit keeps of them (`Kept`).
+hiddenOf : UnitRun ->
+  String ->
+  List Decl ->
+  List String ->
+  List CBind ->
+  List CImplEntry ->
+  List LinkedUnfolding ->
+  <IO> OrdMap Unit
+hiddenOf run mid decls names binds entries unfoldings =
+  if mid == run.runEntry
+    || mid == "core"
+    || getEnv "MEDAKA_UNIT_HIDE" == Some "0" then
+    omEmpty
+  else
+    let bodies =
+      fold
+        (acc (CBind name clauses _ _) =>
+          omInsert name (clausesRefs clauses) acc)
+        omEmpty
+        binds
+    let forwards =
+      fold
+        (acc (row : LinkedUnfolding) => match row.luTarget
+          TopLevel name =>
+            omInsert name (tableHeadNames (Some row.luUnfolding)) acc
+          ImplEntry _ _ => acc)
+        omEmpty
+        unfoldings
+    let read =
+      directIn nsValues decls
+        ++ flatMap declRefs (filter isInterface decls)
+        ++ flatMap
+          (entry =>
+            let (pats, body) = entryParts entry
+            clausesRefs [CClause pats body])
+          entries
+        ++ flatMap
+          ((row : LinkedUnfolding) => match row.luTarget
+            ImplEntry _ _ => tableHeadNames (Some row.luUnfolding)
+            TopLevel _ => [])
+          unfoldings
+    let told = toldNames bodies forwards read
+    omFromNames (filter (name => not (omHasKey name told)) names) omEmpty
+
+-- Each of [names] and every name the exposed body ([bodies]) or the forward
+-- ([forwards]) of a name so found mentions.
+toldNames : OrdMap (List String) ->
+  OrdMap (List String) ->
+  List String ->
+  OrdMap Unit
+toldNames bodies forwards names = go names omEmpty
+  where
+    go [] seen = seen
+    go (name :: rest) seen =
+      if omHasKey name seen then
+        go rest seen
+      else
+        go
+          (optionOr [] (omLookup name bodies)
+            ++ optionOr [] (omLookup name forwards)
+            ++ rest)
+          (omInsert name () seen)
+
+isInterface : Decl -> Bool
+isInterface decl = match bareDecl decl
+  DInterface { ... } => True
+  _ => False
+
+-- Whether a unit that hides [hidden] hands the unfolding [row] on.
+toldUnfolding : OrdMap Unit -> LinkedUnfolding -> Bool
+toldUnfolding hidden row = match row.luTarget
+  TopLevel name => not (omHasKey name hidden)
+  ImplEntry _ _ => True
+
+-- [facts] with the extern declarations of the modules of [visible] and of no
+-- other unit of the run.  A unit names no extern of a module it does not see,
+-- and its IR declares every foreign function its facts hold: with the facts of
+-- the whole program, a unit's IR would be a function of modules its key does
+-- not hold.
+seenFacts : UnitRun -> List (String, List Decl) -> ProgramFacts -> ProgramFacts
+seenFacts run visible facts =
+  let seen = omFromNames (map fst visible) omEmpty
+  let units = omFromNames (map fst run.runUnits) omEmpty
+  { facts |
+    pfExternSources =
+      map
+        (filter ((source : ExternSource) =>
+          omHasKey source.sourceModule seen
+            || not (omHasKey source.sourceModule units)))
+        facts.pfExternSources,
+  }
+
+-- What lowering a unit made, and what it read by name to make it.
+public export data Lowering = Lowering {
+  lwText : String,
+  lwTold : UnitFacts,
+  lwRows : UnitRows,
+  lwKept : Kept,
+  -- the functions and the entry keys whose bodies it asked for
+  lwFunctions : List String,
+  lwEntries : List String,
+  -- the Core names of other modules it could have read a row of (`namesRead`)
+  lwNames : List String,
+  -- the symbols of other units its text declares
+  lwSymbols : List String,
+  -- the local binders the renaming pass asked about
+  lwBinders : List String,
+  -- the constructors, records and fields its programs hold, and the
+  -- constructors the emitter read by their type, each as a module declares it
+  lwTypes : List String,
+}
+
+-- Lower and emit the unit [mid], which sees [visible], against what the units
+-- [imported] hand on.  A unit that cannot be emitted answers how to refuse it.
+-- lint-disable-next-line rule-threaded-invariant
+export
+lowering : UnitRun ->
+  String ->
+  List Decl ->
+  List (String, List Decl) ->
+  UnitState ->
+  List UnitOut ->
+  <IO> Result (Unit -> <IO> Unit) Lowering
+lowering run mid decls visible state imported =
+  let foreign = mergedUnitFacts (map ((out : UnitOut) => out.outFacts) imported)
+  let declarations = unitDeclarations mid visible
+  let linked = notingReads (unitRows mid (rowsOver imported))
+  let (lowered, optimised, initial) =
+    lowerUnit
+      linked
+      run.runConfig
+      (seenFacts run visible state.stFacts)
+      declarations
+  let (CProgram binds ctorArities ctorTypes impls contexts declFacts) = lowered
+  let program =
+    CProgram
+      binds
+      ctorArities
+      ctorTypes
+      (impls ++ unitImplHeads foreign)
+      contexts
+      declFacts
+  let isEntry = mid == run.runEntry
+  let (everyExposed, exposedEntries) = exposed run declarations optimised
+  let everyUnfolding =
+    unfoldingRows
+      (noInlineFnNames declarations ++ run.runConfig.noInline)
+      lowered
+  let hidden =
+    hiddenOf
+      run
+      mid
+      decls
+      (map bindName binds ++ map bindName everyExposed)
+      everyExposed
+      exposedEntries
+      everyUnfolding
+  let exposedBinds =
+    filter (bind => not (omHasKey (bindName bind) hidden)) everyExposed
+  let handed =
+    sited
+      mid
+      exposedBinds
+      exposedEntries
+      (filter (toldUnfolding hidden) everyUnfolding)
+  let input =
+    withUnit
+      isEntry
+      foreign
+      handed.sitedTables
+      hidden
+      (withSelfChecks
+        False
+        (withNoInlineFns
+          (noInlineFnNames declarations)
+          (withProgramProfile
+            (if isEntry then run.runProfile else None)
+            (makeEmitInput
+              (if isEntry then run.runRequirement else RawUnchecked)
+              run.runDomain
+              (ctorFieldTypeNames declarations)
+              0
+              []
+              []
+              run.runSource))))
+  let plan =
+    buildEmitPlanWithIdentity LlvmBackend run.runDomain run.runIdentity program
+  let clash = numTestClash (map entryKey (impls ++ unitImplHeads foreign))
+  match (clash, strangers run plan)
+    (Some instance, _) => Err (_ =>
+      refuse
+        "unit \{mid}: the instance \{instance} has the dictionary header of `Num Int`, which units tell apart by it; build the program whole")
+    (_, names@(_ :: _)) =>
+      Err (_ => refuse "unit \{mid}: no program-wide id for \{join ", " names}")
+    _ => match emitUnit input plan program
+      Err defects => Err (_ => refuseLlvmSymbolDefects "" defects)
+      Ok emitted =>
+        let ownPlan =
+          buildEmitPlanWithIdentity
+            LlvmBackend
+            run.runDomain
+            run.runIdentity
+            lowered
+        match planPackage ownPlan lowered
+          Err defects => Err (_ => refuse "unit \{mid}: \{join "; " defects}")
+          Ok described =>
+            -- Read here, after every pass and the emitter have run.
+            let (functions, entries) = bodyReads linked
+            let (readBinds, readEntries) = bodiesRead linked
+            let binders = bindersAsked linked
+            Ok Lowering {
+              lwText = emitted.emText,
+              lwTold = emitted.emTold,
+              lwKept = Kept {
+                keptRows =
+                  filter
+                    ((row : LinkedBinding) => omHasKey row.lbName hidden)
+                    (planBindings described),
+                keptFacts = emitted.emKept,
+              },
+              lwRows = UnitRows {
+                urBindings =
+                  filter
+                    ((row : LinkedBinding) => not (omHasKey row.lbName hidden))
+                    (planBindings described),
+                urInstances =
+                  linkedInstancesOf described.instances described.methods,
+                urUnfoldings = handed.sitedUnfoldings,
+                urBinds = handed.sitedBinds,
+                urEntries = handed.sitedEntries,
+                urBinders =
+                  filterMap
+                    (binderRowIn state.stFacts.pfBinders)
+                    (bodyBinderIds exposedBinds exposedEntries),
+              },
+              lwFunctions = functions,
+              lwEntries = entries,
+              lwNames =
+                namesRead
+                  linked.linkedUnfoldings
+                  [initial, optimised, lowered]
+                  readBinds
+                  readEntries
+                  binders,
+              lwSymbols = emitted.emDeclared,
+              lwBinders = binders,
+              lwTypes =
+                typesNamed [initial, optimised, lowered] readBinds readEntries
+                  ++ emitted.emRosters,
+            }
+
+-- The types and files [plan] numbers that the program-wide identity of [run]
+-- does not: another unit would give such a name another id.
+strangers : UnitRun -> EmitPlan -> List String
+strangers run plan = match plan.identity
+  Err _ => []
+  Ok planned =>
+    let found : IdentityPlan = planned
+    let known = run.runIdentity
+    if omSize found.types == omSize known.types
+      && omSize found.files == omSize known.files then
+      []
+    else
+      filter (name => not (omHasKey name known.types)) (omKeys found.types)
+        ++ filter (name => not (omHasKey name known.files)) (omKeys found.files)

@@ -1962,6 +1962,9 @@ unit_link() {
       printf '%s\n' "$_uo" >> objs
       [ -s "$_uo" ] || printf '%s\n%s\n' "$_ui" "$_uo" >> todo
     done < "$UNIT_DIR/manifest"
+    # Two modules of declarations alone lower to the same IR, so they share an
+    # object, and lld takes a bitcode file once.
+    awk '!seen[$0]++' objs > objs.once && mv -f objs.once objs || exit 1
     # A pool of $MEDAKA_CODEGEN_JOBS workers, each taking every JOBSth unit, as
     # pcg_link compiles partitions. An object is renamed into place whole.
     _j=0
@@ -2377,7 +2380,7 @@ note_line() {
 # ---- THE RECORD THAT GOES WITH A BINARY ----
 #
 # An emission plans against the record of the last one in its tree
-# (compiler/tools/emit_units.mdk, "the program record"), and a tree the cache gave its
+# (compiler/tools/program_record.mdk), and a tree the cache gave its
 # binary has emitted nothing: its first build after an edit would emit the whole
 # program. So an emission also leaves its record in $UNIT_DIR under a name that holds
 # no path (base-<id>.rec, base-<id>.ll); record_store keeps the pair with the binary

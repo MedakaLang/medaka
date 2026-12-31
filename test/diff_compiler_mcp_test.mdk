@@ -26,9 +26,10 @@ import test_process.{
   medakaBin, medakaRoot, boundedVerbSeconds, makeSymlink, withScratchDir
 }
 import test.{
-  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
-  expectNotEqual, expectTextContainsAll, expectTextStartsWithAndContains,
-  expectFalse, expectSatisfies, expectTrue, fail, pass
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
+  expectGolden, expectNotEqual, expectTextContainsAll,
+  expectTextStartsWithAndContains, expectFalse, expectSatisfies, expectTrue,
+  fail, pass
 }
 import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
@@ -37,6 +38,7 @@ import string.{
   split, endsWith, join, contains, repeat, lines, unlines, startsWith
 }
 import list.{drop, head, unsnoc, zipWith}
+import compiler_cli_test_support.{positionJson}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/mcp_fixtures"
@@ -153,8 +155,8 @@ callContent _ = fail "tools/call record: expected exactly one record"
 expectLogRecords : List String -> Expectation
 expectLogRecords rs = expectAll [
   expectEqual 4 (length rs),
-  expectEqual 0 (length (filter (r => length (split "\t" r) /= 4) rs)),
-  expectEqual 1 (length (filter isCall rs)),
+  expectEqual 0 (count (r => length (split "\t" r) /= 4) rs),
+  expectEqual 1 (count isCall rs),
   callContent (filter isCall rs),
 ]
 
@@ -193,17 +195,22 @@ memoRequest dir =
   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n\{memoCall dir "2"}\n\{memoCall dir "3"}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"shutdown\",\"params\":{}}\n"
 
 memoSetup : String -> <Exec, IO, FileRead> Result String String
-memoSetup dir =
-  match (writeOk
+memoSetup dir = do
+  _ <- writeOk
     "\{dir}/lib_a.mdk"
-    "export double : Int -> Int\ndouble x = x + x\n")
-    Err e => Err e
-    Ok _ =>
-      match (writeOk
-        "\{dir}/lib_b.mdk"
-        "import lib_a.{double}\n\nexport quad : Int -> Int\nquad x = double (double x)\n")
-        Err e => Err e
-        Ok _ => writeOk "\{dir}/memo.jsonl" (memoRequest dir)
+    """
+    export double : Int -> Int
+    double x = x + x
+    """
+  _ <- writeOk
+    "\{dir}/lib_b.mdk"
+    """
+    import lib_a.{double}
+
+    export quad : Int -> Int
+    quad x = double (double x)
+    """
+  writeOk "\{dir}/memo.jsonl" (memoRequest dir)
 
 countDisplay : String -> Int
 countDisplay out = length (split "no impl of Display for H" out) - 1
@@ -229,12 +236,24 @@ test "mcp memo-hit: two medaka_check calls on one project keep the terminal main
     Ok _ => expectAll [
       memoCase
         dir
-        "import lib_a.{double}\nimport lib_b.{quad}\n\ndata H = H Int\n\nmain = H (quad (double 3))\n"
+        """
+        import lib_a.{double}
+        import lib_b.{quad}
+
+        data H = H Int
+
+        main = H (quad (double 3))
+        """
         2
         "undisplayable value main",
       memoCase
         dir
-        "import lib_a.{double}\nimport lib_b.{quad}\n\nmain = println (quad (double 3))\n"
+        """
+        import lib_a.{double}
+        import lib_b.{quad}
+
+        main = println (quad (double 3))
+        """
         0
         "Unit main",
     ])
@@ -307,7 +326,10 @@ test "MCP file checks serve stdlib interfaces and scope a stale verdict to its r
         ]
       _ <- writeFile
         target
-        "import u8 as U8\nmain = U8.toInt (U8.truncate 257)\n"
+        """
+        import u8 as U8
+        main = U8.toInt (U8.truncate 257)
+        """
       writeFile request call
     match staged
       Err e => fail e
@@ -764,7 +786,13 @@ testBlocksRun dir =
     _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
     _ <- writeOk
       "\{dir}/sums_test.mdk"
-      "import test.{expectEqual}\n\ntest \"two and two\" = expectEqual 4 (2 + 2)\n\ntest \"two and three\" = expectEqual 6 (2 + 3)\n"
+      """
+      import test.{expectEqual}
+
+      test "two and two" = expectEqual 4 (2 + 2)
+
+      test "two and three" = expectEqual 6 (2 + 3)
+      """
     answers <- sessionAnswers dir [
       ("medaka_test", jObject [("file", JString "sums_test.mdk")]),
       (
@@ -884,19 +912,16 @@ main = 1
 test "mcp test gate retains warnings alongside errors" =
   withScratchDir mixedGateDiagnostics
 
-symbolPos : Int -> Int -> Json
-symbolPos line col = jObject [("line", JInt line), ("character", JInt col)]
-
 symbolRegion : Int -> Int -> Json
 symbolRegion start end = jObject [
-  ("start", symbolPos start 0),
-  ("end", symbolPos end 0),
+  ("start", positionJson start 0),
+  ("end", positionJson end 0),
   ("reason", JString "invalidDeclaration"),
 ]
 
 symbolRange : (Int, Int) -> (Int, Int) -> Json
 symbolRange (sl, sc) (el, ec) =
-  jObject [("start", symbolPos sl sc), ("end", symbolPos el ec)]
+  jObject [("start", positionJson sl sc), ("end", positionJson el ec)]
 
 symbolDiagnostic : Json -> String -> String -> Json
 symbolDiagnostic range code message = jObject [
@@ -1059,7 +1084,10 @@ barrierSymbolsWire dir =
   ]
   match (
     writeOk broken "f : Int -> Int\nbroken = )\nf x = x\n",
-    writeOk valid "f : Int -> Int\nf x = x\n",
+    writeOk valid """
+      f : Int -> Int
+      f x = x
+      """,
     writeOk request calls,
   )
     (Ok _, Ok _, Ok _) => match mcpRun 30 request "" []
@@ -1149,8 +1177,8 @@ budgetSymbolsWire dir =
                   (Some
                     (jArray [
                       jObject [
-                        ("start", symbolPos 0 0),
-                        ("end", symbolPos 1 2),
+                        ("start", positionJson 0 0),
+                        ("end", positionJson 1 2),
                         ("reason", JString "recoveryBudget"),
                       ],
                     ]))
@@ -1333,7 +1361,7 @@ wrapperDefaultCase dir = match boundedVerbSeconds 30 "sh" [
   Err e => fail e
   Ok (code, _, err) =>
     if code == 0 then
-      expectEqual False (contains "no built binary" err)
+      expectFalse (contains "no built binary" err)
     else
       fail "wrapper failed or created a default log: \{err}"
 
@@ -1858,7 +1886,12 @@ test "mcp medaka_explain gives each place of a repeated name its own error notes
   withScratchDir
     (explainSays
       plainManifest
-      "f : Int -> Int -> Int\nf n m = (n + \"s\") + n + m\n\nmain = println (f 1 2)\n"
+      """
+      f : Int -> Int -> Int
+      f n m = (n + "s") + n + m
+
+      main = println (f 1 2)
+      """
       [("line", JInt 2), ("symbol", JString "n")]
       [
         "At col 2, 20:\nThis place is in `f`, declared at line 1, which has an error of its own:\n  2:9: type mismatch: Int vs String",
@@ -1871,7 +1904,11 @@ test "mcp medaka_explain gives the load error for a name of a file that does not
   withScratchDir
     (explainSays
       plainManifest
-      "import nosuch.{a}\n\nexport inferred () = println \"x\"\n"
+      """
+      import nosuch.{a}
+
+      export inferred () = println "x"
+      """
       [("line", JInt 3), ("col", JInt 7)]
       [
         "no type is recorded for `inferred` at line 3 col 7",
@@ -1886,7 +1923,10 @@ test "mcp medaka_explain gives an operator named with a column its dispatch, and
   withScratchDir
     (explainSays
       plainManifest
-      "main : <Stdout> Unit\nmain = println (1 + 2)\n"
+      """
+      main : <Stdout> Unit
+      main = println (1 + 2)
+      """
       [("line", JInt 2), ("symbol", JString "+"), ("col", JInt 8)]
       ["{\"dispatch\":{\"answer\":\"dispatches\"", "\"name\":\"add\""])
 
@@ -2067,7 +2107,14 @@ pathKeyLocations : List String -> String
 pathKeyLocations xs = stringConcat ["[", join "," xs, "]"]
 
 pathKeyUtil : String
-pathKeyUtil = "export\nf : Int -> Int\nf x = x + 1\n\ng : Int\ng = f 1 + f 2\n"
+pathKeyUtil = """
+  export
+  f : Int -> Int
+  f x = x + 1
+
+  g : Int
+  g = f 1 + f 2
+  """
 
 pathKeyCalls : List String
 pathKeyCalls = [
@@ -2107,10 +2154,19 @@ pathKeyCase dir =
   match (
     makeDirAll "\{work}/proj:x",
     writeOk "\{work}/proj:x/medaka.toml" "[package]\nname = \"px\"\n",
-    writeOk "\{work}/proj:x/util.mdk" "export\nf : Int -> Int\nf x = x + 1\n",
+    writeOk "\{work}/proj:x/util.mdk" """
+      export
+      f : Int -> Int
+      f x = x + 1
+      """,
     writeOk
       "\{work}/proj:x/main.mdk"
-      "import util.{f}\n\nmain : <IO> Unit\nmain = println (intToString (f 1))\n",
+      """
+      import util.{f}
+
+      main : <IO> Unit
+      main = println (intToString (f 1))
+      """,
     writeOk "\{work}/a.mdk" pathKeyUtil,
     writeOk request (join "\n" pathKeyCalls ++ "\n"),
   )
@@ -2197,12 +2253,14 @@ statedSources out =
   map
     (line => match parse line
       Err _ => Some "not JSON"
-      Ok message => andThen (get "result" message) (result => andThen (get
-        "_meta"
-        result) (meta => andThen (get
-        "medaka-lang.dev/identity"
-        meta) (identity => andThen (get "sources" identity) (sources =>
-        andThen (get "state" sources) asString)))))
+      Ok message => andThen
+        (get "result" message)
+        (result => andThen
+          (get "_meta" result)
+          (meta => andThen
+            (get "medaka-lang.dev/identity" meta)
+            (identity => andThen (get "sources" identity) (sources =>
+              andThen (get "state" sources) asString)))))
     (dropLastEmpty (split "\n" out))
 
 identityRow : String -> String -> String -> <Exec, IO, FileRead> Expectation
@@ -2432,7 +2490,7 @@ textAlone plain structured = match (
   andThen (parsedMessage structured) (get "result"),
 )
   (Some alone, Some both) => expectAll [
-    expectEqual None (get "structuredContent" alone),
+    expectNone (get "structuredContent" alone),
     expectEqual (get "content" both) (get "content" alone),
     expectEqual (get "isError" both) (get "isError" alone),
   ]
@@ -2501,7 +2559,10 @@ formattedByCli path source = do
   if code == 0 then readFile path else Err "medaka fmt exited \{code}: \{err}"
 
 unformattedSource : String
-unformattedSource = "f   x=x+1\nmain = println (f 1)\n"
+unformattedSource = """
+  f   x=x+1
+  main = println (f 1)
+  """
 
 fmtInPlaceRun : String -> <Exec, IO, FileRead> Expectation
 fmtInPlaceRun dir =
@@ -2543,7 +2604,7 @@ fmtInPlaceRun dir =
           expectEqual (Some (JBool False)) (answerIsError written),
         ],
       ),
-      ("the CLI changes it", expectTrue (wanted /= unformattedSource)),
+      ("the CLI changes it", expectNotEqual wanted unformattedSource),
       ("the written file", expectEqual (Ok wanted) (readFile messy)),
       ("the formatted file", expectEqual (Ok "g = 1\n") (readFile tidy)),
       (
@@ -2561,7 +2622,11 @@ isErrorRun dir =
   let failing = "\{dir}/failing.mdk"
   let linted = "\{dir}/linted.mdk"
   let staged = do
-    _ <- writeOk failing "-- > 1 + 1\n-- 3\nx = 1\n"
+    _ <- writeOk failing """
+      -- > 1 + 1
+      -- 3
+      x = 1
+      """
     _ <- writeOk linted "f x = not (x == 1)\n"
     sessionAnswers dir [
       ("medaka_check", jObject [("source", JString "main = 1 + \"x\"\n")]),
@@ -2668,7 +2733,12 @@ byNameRun dir =
     _ <- writeOk "\{dir}/main.mdk" byNameMain
     _ <- writeOk
       "\{dir}/pets.mdk"
-      "public export data Pet = { name : String }\n\ncalled : Pet -> String\ncalled p = p.name\n"
+      """
+      public export data Pet = { name : String }
+
+      called : Pet -> String
+      called p = p.name
+      """
     sessionAnswers dir [
       named "greet",
       named "name",
@@ -2852,8 +2922,7 @@ wordSearchRun dir =
         expectTextContainsAll
           [
             "1 declaration with `greets`, `visitor` in the name, the signature or the doc comment, 1 here.",
-            "greet (value) in lib",
-            "doc: Greets a visitor by name.",
+            "greet (value) in lib", "doc: Greets a visitor by name."
           ]
           (resultText described),
       ),
@@ -2863,11 +2932,10 @@ wordSearchRun dir =
           expectTextContainsAll
             [
               "2 declarations with `visitor` in the name",
-              "greet (value) in lib",
-              "capacity (value) in lib",
+              "greet (value) in lib", "capacity (value) in lib"
             ]
             (resultText oneWord),
-          expectEqual False (contains "tally" (resultText oneWord)),
+          expectFalse (contains "tally" (resultText oneWord)),
         ],
       ),
       (
@@ -2887,7 +2955,7 @@ wordSearchRun dir =
         expectTextContainsAll
           [
             "No declaration has all of `visitor`, `zzzqq` in the name, the signature or the doc comment. 2 declarations with 1 of them, 2 here.",
-            "greet (value) in lib",
+            "greet (value) in lib"
           ]
           (resultText half),
       ),
@@ -2901,8 +2969,7 @@ wordSearchRun dir =
       ),
       (
         "a word is held whole: `visit` is not in `visitor`, nor `time` in `timed`",
-        expectEqual
-          False
+        expectFalse
           (contains "greet (value)" (resultText whole)
             || contains "timed (value)" (resultText whole)),
       ),
@@ -2962,9 +3029,8 @@ importHintRun dir =
         "an exported value, type and constructor",
         expectTextContainsAll
           [
-            "add `import lib.{shout}`",
-            "add `import lib.{Shape}`",
-            "add `import lib.{Shape(..)}`",
+            "add `import lib.{shout}`", "add `import lib.{Shape}`",
+            "add `import lib.{Shape(..)}`"
           ]
           (resultText checked),
       ),
@@ -2973,7 +3039,7 @@ importHintRun dir =
         expectTextContainsAll
           [
             "`helper` is declared in `lib` at ./lib.mdk:4, and is not exported",
-            "`Seal` is declared in `lib` at ./lib.mdk:9, and is not exported",
+            "`Seal` is declared in `lib` at ./lib.mdk:9, and is not exported"
           ]
           (resultText checked),
       ),
@@ -2985,8 +3051,7 @@ importHintRun dir =
       ),
       (
         "a name nothing declares has no help",
-        expectEqual
-          False
+        expectFalse
           (contains "`nowhere` is declared" (resultText checked)
             || contains "{nowhere}" (resultText checked)),
       ),
@@ -3013,10 +3078,26 @@ isolatedTestRun dir =
         "medaka_test"
         (jObject [("file", JString path), ("engine", JString engine)])
   let setup = do
-    _ <- writeOk reads "-- | E.\n--\n-- > readLine ()\n-- \"\"\na = 1\n"
-    _ <- writeOk drains "-- | E.\n--\n-- > readAll ()\n-- \"\"\na = 1\n"
+    _ <- writeOk reads """
+      -- | E.
+      --
+      -- > readLine ()
+      -- ""
+      a = 1
+      """
+    _ <- writeOk drains """
+      -- | E.
+      --
+      -- > readAll ()
+      -- ""
+      a = 1
+      """
     _ <- writeOk refused "-- > isOk (readFile \"\{reads}\")\n-- True\nk = 1\n"
-    _ <- writeOk clean "-- > 1 + 1\n-- 2\nk = 1\n"
+    _ <- writeOk clean """
+      -- > 1 + 1
+      -- 2
+      k = 1
+      """
     writeOk
       input
       (unlines [
@@ -3290,15 +3371,25 @@ changedRun : String -> <Exec, IO, FileRead> Expectation
 changedRun dir =
   let staged = do
     _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
-    _ <- writeOk "\{dir}/lib.mdk" "export count : Int\ncount = 1\n"
+    _ <- writeOk "\{dir}/lib.mdk" """
+      export count : Int
+      count = 1
+      """
     _ <- writeOk
       "\{dir}/main.mdk"
-      "import lib.{count}\n\nmain = println (count + 1)\n"
+      """
+      import lib.{count}
+
+      main = println (count + 1)
+      """
     _ <- gitIn dir ["init", "-q"]
     _ <- gitIn dir ["add", "medaka.toml", "lib.mdk", "main.mdk"]
     _ <- gitIn dir ["commit", "-q", "-m", "first"]
     before <- sessionAnswers dir [("medaka_check", jObject [])]
-    _ <- writeOk "\{dir}/lib.mdk" "export count : String\ncount   = \"one\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" """
+      export count : String
+      count   = "one"
+      """
     after <- sessionAnswers dir [("medaka_check", jObject [])]
     Ok (before, after)
   match staged
@@ -3333,7 +3424,10 @@ changedRun dir =
       (
         "nothing was written",
         expectEqual
-          (Ok "export count : String\ncount   = \"one\"\n")
+          (Ok """
+            export count : String
+            count   = "one"
+            """)
           (readFile "\{dir}/lib.mdk"),
       ),
     ]
@@ -3364,10 +3458,17 @@ namedFilesRun dir =
     ("medaka_find", jObject (("what", JString "definition") :: members))
   let staged = do
     _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
-    _ <- writeOk "\{dir}/lib.mdk" "export count : String\ncount = \"one\"\n"
+    _ <- writeOk "\{dir}/lib.mdk" """
+      export count : String
+      count = "one"
+      """
     _ <- writeOk
       "\{dir}/main.mdk"
-      "import lib as L\n\nmain = println (L.count + 1)\n"
+      """
+      import lib as L
+
+      main = println (L.count + 1)
+      """
     sessionAnswers dir [
       ("medaka_check", jObject [("paths", lib)]),
       ("medaka_check", jObject [("paths", lib), ("dependents", JBool False)]),
@@ -3463,7 +3564,10 @@ operatorRun dir =
   let staged = do
     _ <- writeOk
       "\{dir}/op.mdk"
-      "main : <Stdout> Unit\nmain = println (1 == 2)\n"
+      """
+      main : <Stdout> Unit
+      main = println (1 == 2)
+      """
     sessionAnswers dir [
       (
         "medaka_explain",
@@ -3535,10 +3639,22 @@ gapsFirstRun dir =
     _ <- writeOk "\{dir}/medaka.toml" "[package]\nname = \"p\"\n"
     _ <- writeOk
       "\{dir}/shapes.mdk"
-      "export\narea : Int -> Int -> Int\narea w h = w * h\n\nexport\nspare : Int\nspare = 1\n"
+      """
+      export
+      area : Int -> Int -> Int
+      area w h = w * h
+
+      export
+      spare : Int
+      spare = 1
+      """
     _ <- writeOk
       "\{dir}/main.mdk"
-      "import shapes.{area}\n\nmain = println (area 2 3)\n"
+      """
+      import shapes.{area}
+
+      main = println (area 2 3)
+      """
     _ <- writeOk
       "\{dir}/broken.mdk"
       "import shapes.{area, spare}\n\nwide = (area spare\n"
@@ -3635,7 +3751,11 @@ spare = 1
     _ <- writeOk "\{dir}/shapes.mdk" shapes
     _ <- writeOk
       "\{dir}/main.mdk"
-      "import shapes.{area}\n\nmain = println (area 2 3)\n"
+      """
+      import shapes.{area}
+
+      main = println (area 2 3)
+      """
     _ <- traverse
       (i =>
         writeOk
@@ -3841,7 +3961,7 @@ changedSaysWithout steps said unsaid = withScratchDir
             unsaid))
 
 test "medaka check --changed judges a project that reaches an edited manifest through another package" = changedSays
-  (packageChain ++ " && " ++ committed ++ " && " ++ kernNamesShared)
+  "\{packageChain} && \{committed} && \{kernNamesShared}"
   [
     "Changed: deps/kern/medaka.toml\n",
     "Taken as a changed manifest, since it writes a path named above or the directory of a changed manifest: deps/lib/medaka.toml.",
@@ -3853,12 +3973,7 @@ test "medaka check --changed judges a project that reaches an edited manifest th
 -- The package between is beside the working directory, so no manifest
 -- searched names the edited one.
 test "medaka check --changed from inside an edited package judges a project above that reaches it through a package beside" = changedSays
-  (packageChain
-    ++ " && "
-    ++ committed
-    ++ " && "
-    ++ kernNamesShared
-    ++ " && cd deps/kern")
+  "\{packageChain} && \{committed} && \{kernNamesShared} && cd deps/kern"
   [
     "Changed: medaka.toml\n",
     "Taken as a changed manifest, since its dependencies lead to a path named above or to the package of a changed manifest: ../../medaka.toml.",
@@ -3869,6 +3984,8 @@ test "medaka check --changed from inside an edited package judges a project abov
 -- The package between is one git ignores, which the search of manifests does
 -- not list.
 test "medaka check --changed follows a dependency through a package git ignores" = changedSays
+  -- A raw string cannot interpolate, and this shell text is unreadable escaped.
+  -- lint-disable-next-line rule-concat-to-interp
   (packageChain
     ++ r#" && printf 'vendor/\n' > .gitignore && mkdir vendor && mv deps/lib vendor/lib && printf '[package]\nname = "lib"\n\n[dependencies]\nkern = "../../deps/kern"\n' > vendor/lib/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\nlib = "vendor/lib"\n' > medaka.toml && "#
     ++ committed
@@ -3918,7 +4035,7 @@ test "medaka check --changed judges a project where a new directory has the name
         let (made, said) = row
         (
           made,
-          changedSays (shadowRepo ++ " && " ++ committed ++ " && " ++ made) [
+          changedSays "\{shadowRepo} && \{committed} && \{made}" [
             said,
             "Taken as a changed manifest, since",
             "has the name of a dependency, and the commit HEAD does not hold it:",
@@ -3954,7 +4071,7 @@ test "medaka check --changed judges a project where a new directory has the name
 -- The directory in the dependency's package is named once, as the reason for
 -- that package and for the root that reaches it.
 test "medaka check --changed gives a project that reaches a new directory the directory as its reason" = changedSays
-  (shadowRepo ++ " && " ++ committed ++ " && mkdir deps/util/kern")
+  "\{shadowRepo} && \{committed} && mkdir deps/util/kern"
   [
     "Taken as a changed manifest, since deps/util/kern has the name of a dependency, and the commit HEAD does not hold it: deps/util/medaka.toml, medaka.toml.\n",
     "the project, taken as changed,",
@@ -3968,7 +4085,7 @@ test "medaka check --changed finds nothing to check where the commit holds the e
     (map
       (made => (
         made,
-        changedSays (shadowRepo ++ " && " ++ made ++ " && " ++ committed) [
+        changedSays "\{shadowRepo} && \{made} && \{committed}" [
           "Nothing to check:",
           "exit 0",
         ],
@@ -4018,10 +4135,7 @@ nestedRepo =
 -- The commit holds a file where the directory is now: no `.mdk` file and no
 -- manifest differs.
 test "medaka check --changed judges a project where a file with a dependency's name became a directory" = changedSays
-  (shadowRepo
-    ++ " && echo x > util && "
-    ++ committed
-    ++ " && rm util && mkdir util")
+  "\{shadowRepo} && echo x > util && \{committed} && rm util && mkdir util"
   [
     "util is a directory now, and was not one.",
     "Taken as a changed manifest, since util has the name of a dependency, and the commit HEAD does not hold it: medaka.toml.\n",
@@ -4030,6 +4144,8 @@ test "medaka check --changed judges a project where a file with a dependency's n
 
 -- The directory came in a commit after the one the change is counted from.
 test "medaka check --changed --since counts a directory with a dependency's name that a later commit holds" = changedSays
+  -- A raw string cannot interpolate, and this shell text is unreadable escaped.
+  -- lint-disable-next-line rule-concat-to-interp
   (shadowRepo
     ++ " && "
     ++ committed
@@ -4046,6 +4162,8 @@ test "medaka check --changed --since counts a directory with a dependency's name
 -- `tools` has no tag `v1`: the commit asked there is the one that `v1`
 -- records for `tools`, which holds the directory.
 test "medaka check --changed --since asks a repository of its own for the commit recorded there" = changedSays
+  -- A raw string cannot interpolate, and this shell text is unreadable escaped.
+  -- lint-disable-next-line rule-concat-to-interp
   ("mkdir tools && (cd tools && git init -q . && "
     ++ shadowRepo
     ++ " && mkdir util && echo x > util/notes.txt && "
@@ -4373,10 +4491,25 @@ renameProseRun dir =
     _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
     _ <- writeOk
       "\{dir}/walker.mdk"
-      "-- `stepCount` is how far a walk went.\n--\n-- > stepCount 1\n-- 2\nexport stepCount : Int -> Int\nstepCount n = n + 1\n\nexport label : String\nlabel = \"stepCount\"\n"
+      """
+      -- `stepCount` is how far a walk went.
+      --
+      -- > stepCount 1
+      -- 2
+      export stepCount : Int -> Int
+      stepCount n = n + 1
+
+      export label : String
+      label = "stepCount"
+      """
     _ <- writeOk
       "\{dir}/walker_test.mdk"
-      "import walker.{stepCount}\nimport test.{expectEqual}\n\ntest \"stepCount adds one\" = expectEqual 2 (stepCount 1)\n"
+      """
+      import walker.{stepCount}
+      import test.{expectEqual}
+
+      test "stepCount adds one" = expectEqual 2 (stepCount 1)
+      """
     sessionAnswers dir [rename [], rename [("mentions", JBool False)]]
   match staged
     Err e => fail e
@@ -4424,18 +4557,39 @@ projectBelowRun dir =
   let staged = do
     _ <- mapErr display (makeDirAll "\{dir}/app")
     _ <- mapErr display (makeDirAll "\{dir}/tool")
-    _ <- writeOk "\{dir}/notes.mdk" "export\nloose : Int\nloose = 1\n"
+    _ <- writeOk "\{dir}/notes.mdk" """
+      export
+      loose : Int
+      loose = 1
+      """
     _ <- writeOk "\{dir}/app/medaka.toml" "[project]\nname = \"app\"\n"
     _ <- writeOk
       "\{dir}/app/lib.mdk"
-      "export\ngreet : String -> String\ngreet who = who\n\nexport\nshared : Int\nshared = 1\n"
+      """
+      export
+      greet : String -> String
+      greet who = who
+
+      export
+      shared : Int
+      shared = 1
+      """
     _ <- writeOk
       "\{dir}/app/main.mdk"
-      "import lib.{greet}\n\nmain = println (greet \"you\")\n"
+      """
+      import lib.{greet}
+
+      main = println (greet "you")
+      """
     _ <- writeOk "\{dir}/tool/medaka.toml" "[project]\nname = \"tool\"\n"
     _ <- writeOk
       "\{dir}/tool/x.mdk"
-      "-- nowhere is a word of this comment.\nexport\nshared : Int\nshared = 2\n"
+      """
+      -- nowhere is a word of this comment.
+      export
+      shared : Int
+      shared = 2
+      """
     sessionAnswers dir [
       find [("name", JString "greet")],
       find [("name", JString "shared")],
@@ -4546,10 +4700,23 @@ renameFormatsRun dir =
     _ <- writeOk "\{dir}/medaka.toml" "[project]\nname = \"p\"\n"
     _ <- writeOk
       "\{dir}/sums.mdk"
-      "export\ntotal : Int -> Int -> Int\ntotal a b = a + b\n\nexport\ngrand : Int\ngrand = total (total 1000000 2000000) (total (total 3000000 4000000) 5000000)\n"
+      """
+      export
+      total : Int -> Int -> Int
+      total a b = a + b
+
+      export
+      grand : Int
+      grand = total (total 1000000 2000000) (total (total 3000000 4000000) 5000000)
+      """
     _ <- writeOk
       "\{dir}/loose.mdk"
-      "import sums.{total}\n\nexport loose : Int\nloose   =   total 1 2\n"
+      """
+      import sums.{total}
+
+      export loose : Int
+      loose   =   total 1 2
+      """
     answers <- sessionAnswers dir [
       rename True,
       rename False,
@@ -4589,13 +4756,29 @@ renameFormatsRun dir =
       (
         "the formatted file is formatted",
         expectEqual
-          "export\ntotalOfTheTwo : Int -> Int -> Int\ntotalOfTheTwo a b = a + b\n\nexport\ngrand : Int\ngrand =\n  totalOfTheTwo\n    (totalOfTheTwo 1000000 2000000)\n    (totalOfTheTwo (totalOfTheTwo 3000000 4000000) 5000000)\n"
+          """
+          export
+          totalOfTheTwo : Int -> Int -> Int
+          totalOfTheTwo a b = a + b
+
+          export
+          grand : Int
+          grand =
+            totalOfTheTwo
+              (totalOfTheTwo 1000000 2000000)
+              (totalOfTheTwo (totalOfTheTwo 3000000 4000000) 5000000)
+          """
           sums,
       ),
       (
         "the file that was not formatted has the edits alone",
         expectEqual
-          "import sums.{totalOfTheTwo}\n\nexport loose : Int\nloose   =   totalOfTheTwo 1 2\n"
+          """
+          import sums.{totalOfTheTwo}
+
+          export loose : Int
+          loose   =   totalOfTheTwo 1 2
+          """
           loose,
       ),
       (
@@ -4745,7 +4928,11 @@ chosenImplRun dir =
         "it prints top-level schemes alone, and no impl",
         expectAll [
           expectEqual
-            "area : Area a => a -> Int\nround : Int\nboxed : Int\n"
+            """
+            area : Area a => a -> Int
+            round : Int
+            boxed : Int
+            """
             out,
           expectFalse (contains "impl" out),
         ],
@@ -4786,10 +4973,20 @@ indexStoreRun dir =
     _ <- writeOk "\{project}/medaka.toml" "[project]\nname = \"p\"\n"
     _ <- writeOk
       "\{project}/lib.mdk"
-      "export shared : Int\nshared = 1\n\nexport other : Int\nother = shared + 1\n"
+      """
+      export shared : Int
+      shared = 1
+
+      export other : Int
+      other = shared + 1
+      """
     _ <- writeOk
       "\{project}/main.mdk"
-      "import lib.{shared}\n\nmain = println (shared + 2)\n"
+      """
+      import lib.{shared}
+
+      main = println (shared + 2)
+      """
     plain <- sessionAnswers project calls
     let nothingHere = fileExists "\{project}/.medaka/mcp-index"
     first <- sessionAnswersWith kept project calls
@@ -4797,7 +4994,13 @@ indexStoreRun dir =
     second <- sessionAnswersWith kept project calls
     _ <- writeOk
       "\{project}/lib.mdk"
-      "export shared : Int\nshared = 1\n\nexport other : Int\nother = shared + shared\n"
+      """
+      export shared : Int
+      shared = 1
+
+      export other : Int
+      other = shared + shared
+      """
     third <- sessionAnswersWith kept project calls
     edited <- sessionAnswers project calls
     off <- sessionAnswersWith

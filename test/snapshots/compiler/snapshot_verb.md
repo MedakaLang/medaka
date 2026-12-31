@@ -1,5 +1,5 @@
 # META
-source_lines=181
+source_lines=180
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka snapshot`: its flags, the one mode a run needs, and the scope `--bless` must
@@ -88,8 +88,7 @@ snapshotHelpText = stringConcat [
 -- `--worker` is INTERNAL (the supervisor re-spawns this binary with it) but it
 -- is still a flag this verb parses, so it belongs in the known set — omitting
 -- it would make the crash-resume mechanism reject itself.
--- Declaration order is the roster order, reproducing the old
--- `snapshotBoolFlags ++ snapshotValueFlags` rendering.  `--worker` is marked
+-- Declaration order is the roster order.  `--worker` is marked
 -- `internal`: it is a flag this verb genuinely parses (so it must stay in the
 -- roster — omitting it would make the crash-resume mechanism reject itself)
 -- but it is not for direct use.

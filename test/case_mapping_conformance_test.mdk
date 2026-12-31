@@ -16,7 +16,9 @@ import io_error.{IoError}
 import list.{reverse}
 import string.{capitalize, toChars, toLower, toUpper, words}
 import int
-import test.{Expectation(..), expectEach, expectEqual, fail, labelFail, pass}
+import test.{
+  Expectation(..), expectEach, expectEqual, expectNone, fail, labelFail, pass
+}
 
 corpusPath : String
 corpusPath = "test/case_fixtures/CaseMappings.txt"
@@ -212,10 +214,7 @@ listedFlags codes =
   flags
 
 fillFlags : List Int -> Array Bool -> Unit
-fillFlags [] _ = ()
-fillFlags (code :: rest) flags =
-  A.setInPlace code True flags
-  fillFlags rest flags
+fillFlags codes flags = each (code => A.setInPlace code True flags) codes
 
 isIdentity : String -> Bool
 isIdentity text =
@@ -257,9 +256,9 @@ test "all Unicode case mappings" =
         ("mappings", done.firstFailure),
         (
           "Final_Sigma at every scalar value",
-          expectEqual None (firstBadSigma before after),
+          expectNone (firstBadSigma before after),
         ),
-        ("identity at every unlisted scalar value", expectEqual None sweep.bad),
+        ("identity at every unlisted scalar value", expectNone sweep.bad),
         (
           "identity count",
           expectEqual (scalarCount - done.mapped) sweep.checked,

@@ -21,7 +21,8 @@ maxBlock = 4194304
 export
 treeIdProblem : ModuleInterface -> ModuleTrees -> Option String
 treeIdProblem mi t
-  | fst mi.miRow /= mi.miKey.mkModule = Some "tree module differs from its key"
+  | mi.miRow.modId /= mi.miKey.mkModule =
+    Some "tree module differs from its key"
   | t.mtEvFirst < 0 || t.mtEvCount < 0 || t.mtEvCount > maxBlock =
     Some "evidence block is out of range"
   | otherwise =

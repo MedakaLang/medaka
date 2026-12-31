@@ -24,7 +24,7 @@ stages=DESUGAR,MARK
 -- that module declares and no other.  The bare `Store` grants the label of
 -- every module that has no key of its own.  `medaka manifest` writes the
 -- longer key where one row holds two labels of one name.  The module is named
--- as the project names it (`driver.loader.moduleNameOf`).
+-- as the project names it (`driver.load_records.moduleNameOf`).
 --
 -- A label with no key is not granted.  Every other table of the file is left
 -- alone, so the policy can live in a project's `medaka.toml`; a table under

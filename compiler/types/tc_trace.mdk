@@ -1,0 +1,72 @@
+-- tc_trace: the entries a traced check records of its solving: assumptions, numeric
+-- predicates and method returns, each with the stage that wrote it.  Tests read them; no
+-- judgment does.
+--
+-- Closure rule: this module imports no other `tc_*` module.
+
+import frontend.ast.{Route(..), EvId(..), EvVal(..), Loc(..)}
+import types.repr.{IfaceRef(..), Mono(..)}
+import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
+import types.solver_contract.{ClassPredicate(..), SolverOutcome(..), Wanted(..)}
+
+public export data AssumptionTraceKind =
+  | ATDirectPredicate
+  | ATSuperclassProjection
+  deriving (Eq, Debug)
+
+public export data AssumptionTraceEntry = AssumptionTraceEntry {
+  atGoalScope : ScopeId,
+  atBinder : EvidenceBinderId,
+  atKind : AssumptionTraceKind,
+}
+
+public export data NumericPredicateTraceStage =
+  | NPTProduced
+  | NPTChecked
+  | NPTReturn
+  | NPTArithmetic
+  deriving (Eq, Debug)
+
+public export data NumericPredicateTraceEntry = NumericPredicateTraceEntry {
+  nptStage : NumericPredicateTraceStage,
+  nptPredicate : ClassPredicate,
+  nptScope : ScopeId,
+  nptOrigin : Option Loc,
+  nptSelectedInterface : Option IfaceRef,
+  nptRoute : Option Route,
+  nptPrerequisites : List Route,
+}
+
+public export data MethodReturnTraceStage =
+  | MRTProduced
+  | MRTChecked
+  | MRTStamped
+  deriving (Eq, Debug)
+
+public export data MethodReturnTraceEntry = MethodReturnTraceEntry {
+  mrtStage : MethodReturnTraceStage,
+  mrtInterface : IfaceRef,
+  mrtMethod : String,
+  mrtArguments : Option (List Mono),
+  mrtScope : ScopeId,
+  mrtOrigin : Option Loc,
+  mrtGoal : Option EvId,
+  mrtPublished : Option EvVal,
+  mrtQualifiedBody : Option Mono,
+  mrtWanted : Option Wanted,
+  mrtOutcome : Option SolverOutcome,
+  mrtRoute : Option Route,
+  mrtPrerequisites : List Route,
+}
+
+-- A drained ordinary-return observation safe to retain in a memo.  It deliberately
+-- excludes Monos, ScopeIds, evidence binders, ImplRows, and the request's resolution
+-- Ref; those values belong to the request that produced the closed route.
+public export data MethodReturnMemoView = MethodReturnMemoView {
+  mrmvInterface : String,
+  mrmvMethod : String,
+  mrmvArguments : Option (List String),
+  mrmvOutcome : String,
+  mrmvPrerequisites : List (String, List String),
+  mrmvEvidence : String,
+} deriving (Eq, Debug)

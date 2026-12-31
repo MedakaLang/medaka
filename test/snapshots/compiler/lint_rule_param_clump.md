@@ -1,5 +1,5 @@
 # META
-source_lines=287
+source_lines=274
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-param-clump: four or more parameters that travel together through four or more functions of a file. Name the concept they form and pass it as a record.
@@ -8,31 +8,18 @@ import frontend.ast.{Loc(..), Ty(..), Pat(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{joinWith}
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import hash_map.{HashMap, fromListWith, get, getOr}
 import list.{head, indexed, partition, sortOn, take, transpose, unique, zip}
 import map as M
 import set as S
 import string.{stripPrefix}
 import tools.lint_core.{
-  Category(..),
-  FileFacts(..),
-  Finding(..),
-  Fixability(..),
-  Ratchet(..),
-  Rule,
-  RuleMeta(..),
-  Scope(..),
-  StdlibIndex,
-  factDeclLocs,
-  mkRule,
-  noFix,
+  Category(..), FileFacts(..), Finding(..), Fixability(..), Ratchet(..), Rule,
+  RuleMeta(..), Scope(..), StdlibIndex, factDeclLocs, mkRule, noFix
 }
 import tools.lint_shared.{
-  appSpineOf,
-  declHeadHits,
-  isEVarNamed,
-  ruleNameParamClump,
+  appSpineOf, declHeadHits, isEVarNamed, ruleNameParamClump
 }
 
 export
@@ -295,7 +282,7 @@ quoted names = joinWith ", " (map (n => "`\{n}`") names)
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
+(DUse false (UseGroup ("tools" "printer_types") ((mem "ppTy" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromListWith" false) (mem "get" false) (mem "getOr" false))))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "indexed" false) (mem "partition" false) (mem "sortOn" false) (mem "take" false) (mem "transpose" false) (mem "unique" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "M"))
@@ -382,7 +369,7 @@ quoted names = joinWith ", " (map (n => "`\{n}`") names)
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "ppTy" false))))
+(DUse false (UseGroup ("tools" "printer_types") ((mem "ppTy" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "fromListWith" false) (mem "get" false) (mem "getOr" false))))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "indexed" false) (mem "partition" false) (mem "sortOn" false) (mem "take" false) (mem "transpose" false) (mem "unique" false) (mem "zip" false))))
 (DUse false (UseAlias ("map") "M"))

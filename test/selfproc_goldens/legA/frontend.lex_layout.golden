@@ -1,4 +1,4 @@
-applyLayoutRanges : List RawTok -> List (Token, Int, Int)
+applyLayoutRanges : List RawTok -> List PlacedToken
 applyLayoutStarts : List RawTok -> List (Token, Int)
 applyLayoutTokens : List RawTok -> List Token
 applyNlFramePairs : (Token -> Int -> Int -> a) -> Int -> Int -> Int -> List Int -> List RawTok -> List BracketFrame -> Token -> Bool -> List a
@@ -29,7 +29,7 @@ hasBindLine : List RawTok -> Bool
 isOpener : Token -> Bool
 isTrailingContinuationOp : Token -> Bool
 joinsLineAbove : Token -> Bool
-layoutRangesUnjoined : List RawTok -> List (Token, Int, Int)
+layoutRangesUnjoined : List RawTok -> List PlacedToken
 layoutWith : (Token -> Int -> Int -> a) -> List RawTok -> List Int -> List BracketFrame -> Token -> Bool -> List a
 popDedentsPairs : (Token -> Int -> Int -> a) -> Int -> Int -> List Int -> List RawTok -> List BracketFrame -> List a
 resolveContPairs : (Token -> Int -> Int -> a) -> Int -> Int -> List Int -> List RawTok -> List BracketFrame -> Token -> Bool -> List a

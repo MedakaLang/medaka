@@ -65,7 +65,6 @@ export
 blastHit : List String -> String -> Option String
 blastHit prefixes path = find (p => globMatch p path) prefixes
 
-export
 {- | Layer 1b: is this path PROSE?  The same allowlist
    `.github/workflows/ci.yml`'s `detect` job applies (its nondoc case), kept
    in the same order for the same reason its own comment gives: `test/**` is

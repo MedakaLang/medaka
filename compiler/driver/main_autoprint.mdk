@@ -1,3 +1,4 @@
+import types.tc_drive.{DriveInputs(..)}
 import list.{last}
 import string.{split}
 -- compiler/driver/main_autoprint.mdk — shared composite-`main` auto-print wrap.
@@ -49,7 +50,6 @@ import types.publish.{TcReport(..), CheckedProgram(..), EntryOutcome(..)}
 import types.entry_outcome.{asyncPayloadMsg}
 import types.effect_rows.{runtimeBoundLabels}
 import types.program_facts.{ProgramFacts(..)}
-import types.tc_types.{DriveInputs(..)}
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector(..), ManifestRequirement(..),
   InvocationProtocol(..)
@@ -186,7 +186,6 @@ autoPrintPinRef =
 --
 -- The declarations change only for a `main` that is wrapped
 -- (`shouldAutoPrintMain`).
-export
 autoPrintPinCore : List Decl -> List Decl
 autoPrintPinCore coreDecls = coreDecls ++ pinnedPrintlnDecls coreDecls
 
@@ -263,7 +262,6 @@ noChecked =
 -- True iff the entry `main` is a driver wrap (`executedTrees`), before or after
 -- `mangleUnitsEv` renames the pins.  The wrapped `main`'s result is `Unit`, so
 -- an emitter's scalar auto-print must not print it again.
-export
 mainIsWrapped : List (String, List Decl) -> Bool
 mainIsWrapped modules = match last modules
   Some (_, decls) => wrappedMainIn decls
@@ -362,7 +360,6 @@ asyncModuleId = "async"
 
 -- Fires iff main's inferred type heads in `Async`, the entry `main` is a
 -- zero-arg VALUE, and the `async` module is loaded and defines `driver`.
-export
 shouldAsyncWrapMain : EntryOutcome ->
   EntryKey ->
   List (String, List Decl) ->

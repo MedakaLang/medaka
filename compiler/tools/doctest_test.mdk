@@ -26,22 +26,64 @@ notRunOf src = notRunExamples (collectComments src)
 
 test "a comment line that looks like an example and is none is told" = expectAll
   [
-    expectEqual [NotRun 1 "> f 1"] (notRunOf "--  > f 1\n-- 2\nx = 1\n"),
-    expectEqual [NotRun 1 "> f 1"] (notRunOf "--> f 1\n-- 2\nx = 1\n"),
-    expectEqual [NotRun 1 "> f 1"] (notRunOf "-- | > f 1\n-- 2\nx = 1\n"),
-    expectEqual [NotRun 1 ">f 1"] (notRunOf "-- >f 1\n-- 2\nx = 1\n"),
-    expectEqual [NotRun 1 "> f 1"] (notRunOf "{- | > f 1\n   2 -}\nx = 1\n"),
+    expectEqual [NotRun 1 "> f 1"] (notRunOf """
+      --  > f 1
+      -- 2
+      x = 1
+      """),
+    expectEqual [NotRun 1 "> f 1"] (notRunOf """
+      --> f 1
+      -- 2
+      x = 1
+      """),
+    expectEqual [NotRun 1 "> f 1"] (notRunOf """
+      -- | > f 1
+      -- 2
+      x = 1
+      """),
+    expectEqual [NotRun 1 ">f 1"] (notRunOf """
+      -- >f 1
+      -- 2
+      x = 1
+      """),
+    expectEqual [NotRun 1 "> f 1"] (notRunOf """
+      {- | > f 1
+         2 -}
+      x = 1
+      """),
   ]
 
 test "an example, a result that begins with >, prose and a pipeline are not told" = expectAll
   [
-    expectEqual [] (notRunOf "-- > f 1\n-- 2\nx = 1\n"),
-    expectEqual [] (notRunOf "-- > f 1\n--  > 2\n-- 3\nx = 1\n"),
-    expectEqual [] (notRunOf "-- >6 digits\n-- are kept\nx = 1\n"),
-    expectEqual [] (notRunOf "--  > quoted\nx = 1\n"),
+    expectEqual [] (notRunOf """
+      -- > f 1
+      -- 2
+      x = 1
+      """),
+    expectEqual [] (notRunOf """
+      -- > f 1
+      --  > 2
+      -- 3
+      x = 1
+      """),
+    expectEqual [] (notRunOf """
+      -- >6 digits
+      -- are kept
+      x = 1
+      """),
+    expectEqual [] (notRunOf """
+      --  > quoted
+      x = 1
+      """),
     expectEqual
       []
-      (notRunOf "{- xs\n     |> sum\n     |> println\n   done -}\nx = 1\n"),
+      (notRunOf """
+        {- xs
+             |> sum
+             |> println
+           done -}
+        x = 1
+        """),
   ]
 
 -- (input, expected) of every example extracted from a source text.
@@ -56,7 +98,14 @@ test "a -- comment after a doc block does not join its last expected output" = e
     expectEqual
       [("inc2 1", Some "3")]
       (extracted
-        "{- | Adds one.\n\n   > inc2 1\n   3 -}\n-- ordinary note\ninc2 x = x + 2\n"),
+        """
+        {- | Adds one.
+
+           > inc2 1
+           3 -}
+        -- ordinary note
+        inc2 x = x + 2
+        """),
     expectEqual
       [("1 + 1", Some "2")]
       (extracted
@@ -76,13 +125,26 @@ test "a -- comment before a doc block does not join its first lines" = expectAll
   [
     expectEqual
       [("g 0", Some "0"), ("f 1", Some "1")]
-      (extracted "-- > g 0\n-- 0\n{- | F.\n\n   > f 1\n   1 -}\nf x = x\n"),
+      (extracted """
+        -- > g 0
+        -- 0
+        {- | F.
+
+           > f 1
+           1 -}
+        f x = x
+        """),
   ]
 
 test "line-comment doctests still collect their expected output" = expectAll [
   expectEqual
     [("f 1", Some "1\n2")]
-    (extracted "-- > f 1\n-- 1\n-- 2\nf x = x\n"),
+    (extracted """
+      -- > f 1
+      -- 1
+      -- 2
+      f x = x
+      """),
 ]
 
 test "a lint directive under an example is not part of its expected output" = expectAll
@@ -90,14 +152,30 @@ test "a lint directive under an example is not part of its expected output" = ex
     expectEqual
       [("double 2", Some "4")]
       (extracted
-        "-- > double 2\n-- 4\n-- lint-disable-next-line rule-missing-signature\ndouble n = n * 2\n"),
+        """
+        -- > double 2
+        -- 4
+        -- lint-disable-next-line rule-missing-signature
+        double n = n * 2
+        """),
     expectEqual
       [("double 2", Some "4"), ("double 3", Some "6")]
       (extracted
-        "-- > double 2\n-- 4\n-- lint-disable-next-line rule-missing-signature\n-- > double 3\n-- 6\ndouble n = n * 2\n"),
+        """
+        -- > double 2
+        -- 4
+        -- lint-disable-next-line rule-missing-signature
+        -- > double 3
+        -- 6
+        double n = n * 2
+        """),
     expectEqual
       [("note 1", Some "lint-disable is a word here")]
-      (extracted "-- > note 1\n-- lint-disable is a word here\nnote n = n\n"),
+      (extracted """
+        -- > note 1
+        -- lint-disable is a word here
+        note n = n
+        """),
   ]
 
 test "an input line indented under an input line is a further line of its example" = expectAll
@@ -105,7 +183,13 @@ test "an input line indented under an input line is a further line of its exampl
     expectEqual
       [("match f 1\n  0 => \"zero\"\n  _ => \"other\"", Some "\"other\"")]
       (extracted
-        "-- > match f 1\n-- >   0 => \"zero\"\n-- >   _ => \"other\"\n-- \"other\"\nf n = n\n"),
+        """
+        -- > match f 1
+        -- >   0 => "zero"
+        -- >   _ => "other"
+        -- "other"
+        f n = n
+        """),
     expectEqual
       [("xs\n  |> map inc", Some "[2]")]
       (extracted
@@ -119,10 +203,21 @@ inc n = n + 1
 """),
     expectEqual
       [("f 1", None), ("f 2", Some "2")]
-      (extracted "-- > f 1\n-- > f 2\n-- 2\nf n = n\n"),
+      (extracted """
+        -- > f 1
+        -- > f 2
+        -- 2
+        f n = n
+        """),
     expectEqual
       [("f 1", Some "1"), ("  f 2", Some "2")]
-      (extracted "-- > f 1\n-- 1\n-- >   f 2\n-- 2\nf n = n\n"),
+      (extracted """
+        -- > f 1
+        -- 1
+        -- >   f 2
+        -- 2
+        f n = n
+        """),
   ]
 
 test "an example of several lines is reported under its first line" = expectAll
@@ -232,9 +327,16 @@ test "a verdict without what the test printed is the message it was given" = exp
 -- rendered by its own `debug`.
 test "an example is rendered by the prelude's debug whatever the file declares" =
   let ex = Example "f 1" (Some "1") 1
-  let own = "debug : Int -> Int\ndebug x = x\n"
+  let own = """
+    debug : Int -> Int
+    debug x = x
+    """
   let coreShape =
-    "public export data Ordering = Lt | Eq | Gt\nexport interface Foldable t where\n  size : t a -> Int\n"
+    """
+    public export data Ordering = Lt | Eq | Gt
+    export interface Foldable t where
+      size : t a -> Int
+    """
   expectAll [
     expectEqual ["$core.debug"] (renderers "" (parse own) ex),
     expectEqual ["$core.debug"] (renderers "" (parse (coreShape ++ own)) ex),

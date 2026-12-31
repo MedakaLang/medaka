@@ -83,6 +83,13 @@ public export data ExResult =
   -- message, expected, actual
   | Errored String  -- message
 
+-- The outcome of one `test` or example, with its name and the line it is on.
+public export data TestRow = TestRow {
+  name : String,
+  line : Int,
+  result : ExResult,
+}
+
 -- [result] with what its test wrote to standard output ([out]) and standard
 -- error ([err]) under its message.  A pass carries neither: the report of a
 -- passing test is its one line.
@@ -527,7 +534,6 @@ rawSynth name ex = "\{name} () = \{exampleInput ex}"
 -- The parsed binder of example i is replaced by `synthBinderName i`, a name no
 -- module can declare, so no declaration of a module collides with an example or
 -- is read for it, by resolve or by the interpreter.
-export
 buildSynthResults : String ->
   List Decl ->
   List Example ->

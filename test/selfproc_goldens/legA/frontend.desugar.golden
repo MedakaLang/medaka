@@ -5,8 +5,8 @@ annotCheck : String -> Loc -> Ty -> Expr
 annotChecks : List Expr -> Expr -> Expr
 annotGuard : List Expr -> Guard
 annotName : Int -> String
-annotsOut : Pat -> Int -> (Pat, List Expr, Int)
-annotsOutOf : List Pat -> Int -> (List Pat, List Expr, Int)
+annotsOut : Pat -> Int -> Unannotated Pat
+annotsOutOf : List Pat -> Int -> Unannotated (List Pat)
 appliedHead : String -> List String -> Ty
 appliedHeadGo : Ty -> List String -> Ty
 appliedIn : List String -> Ty -> List String
@@ -77,7 +77,7 @@ expandDecl : Decl -> List Decl
 exprLoc : Expr -> Option Loc
 exprSpanLoc : Expr -> Option Loc
 fallthrough : Expr
-fieldAnnotsOut : List RecPatField -> Int -> (List RecPatField, List Expr, Int)
+fieldAnnotsOut : List RecPatField -> Int -> Unannotated (List RecPatField)
 fieldWrapName : String -> String
 firstDoStmtLoc : List DoStmt -> Option Loc
 freshBinderId : String -> BinderId
@@ -131,7 +131,7 @@ moduleAliases : List Decl -> List String
 newtypeDerivers : String -> List String -> List (Option KindAnn) -> String -> Ty -> List (String, Unit -> Decl)
 notationMethods : String -> List String
 orAlternatives : Pat -> List Pat
-orAnnotsOut : List Pat -> Int -> (Pat, List Expr, Int)
+orAnnotsOut : List Pat -> Int -> Unannotated Pat
 orCheckArms : List Pat -> Int -> (List Arm, Int)
 ordArms : List Variant -> List Arm
 ordBody : Int -> Int -> List String -> List String -> Expr

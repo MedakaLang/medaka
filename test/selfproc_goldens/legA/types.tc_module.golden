@@ -13,13 +13,13 @@ bindingGroups : TcEnv -> Map String (List String) -> Map String (List (List Pat,
 calleeOwnerOf : ModuleCtx -> String -> List Decl -> String -> Option String
 captureEntryTables : ModuleCtx -> Map String (List VecObl) -> List (String, List Decl) -> EntryTables
 ceRowInClosure : Map String Unit -> Int -> CeRow -> Bool
-checkBodyImpl : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> Option (List Decl) -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
-checkBodyInRegion : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> Option (List Decl) -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
+checkBodyImpl : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> Option (List Decl) -> List Decl -> CheckedModule (List Decl)
+checkBodyInRegion : GraphCtx -> CheckRunSeed -> ModuleSeed -> String -> Option (List Decl) -> List Decl -> CheckedModule (List Decl)
 checkGraphFinish : ModuleCtx -> List DrainFinding
 checkInterfaceCycles : ModuleCtx -> List Decl -> ClassEnv -> Int -> Unit
-checkModuleFull : ModuleCtx -> List (String, Scheme) -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
+checkModuleFull : ModuleCtx -> List (String, Scheme) -> List Decl -> CheckedModule (List Decl)
 checkModuleFullDiags : GraphCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> (ModuleBindings, List Decl, List TcDiag, List TcDiag, ModuleCtx)
-checkModuleFullImpl : GraphCtx -> CheckRunSeed -> String -> ModuleSeed -> List Decl -> List Decl -> (ModuleBindings -> List Decl -> ModuleCtx -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String)))) -> (ModuleBindings, List Decl, ModuleCtx)
+checkModuleFullImpl : GraphCtx -> CheckRunSeed -> String -> ModuleSeed -> List Decl -> List Decl -> (ModuleBindings -> List Decl -> ModuleCtx -> Option ((EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String)))) -> CheckedModule (List Decl)
 checkOneIfaceCycle : ModuleCtx -> List Decl -> ClassEnv -> Int -> Ref (Map String Unit) -> CeRow -> Unit
 childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
 claimModuleSymbols : GraphCtx -> String -> List Decl -> Bool
@@ -34,7 +34,7 @@ ctorSpelling : GraphCtx -> String -> List String -> String -> String
 cycleReportLoc : Map String (Map String Unit) -> List Decl -> Int -> CeRow -> Option Loc
 defaultModuleNums : ModuleCtx -> Bool
 determineLiveGoals : ModuleCtx -> Unit
-elabModuleStamp : ModuleCtx -> String -> List (String, Scheme) -> List Decl -> List Decl -> (ModuleBindings, List Decl, ModuleCtx)
+elabModuleStamp : ModuleCtx -> String -> List (String, Scheme) -> List Decl -> List Decl -> CheckedModule (List Decl)
 emptyCyclePath : CyclePath
 extendPropParams : TcEnv -> List PropParam -> TcEnv
 externSchemesGo : ModuleCtx -> List Decl -> List (String, Scheme)
@@ -42,7 +42,6 @@ failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
 forcedEnv : ScopedMember -> TcEnv -> TcEnv
 functionScheme : Scheme -> Bool
 globalStanding : ModuleCtx -> String -> Ident -> GlobalStanding
-goalMarks : ModuleCtx -> GoalMarks
 graphMarksNow : GraphCtx -> Unit -> GraphMarks
 groupRefFaults : (String -> Ident -> GlobalStanding) -> Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
 groupUnownedIds : Bool -> List Mono -> Map String Unit -> Map String Unit

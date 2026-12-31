@@ -1,0 +1,3 @@
+faultManifest : List PackageError -> Option String
+loadErrorMessage : LoadError -> String
+loadErrorSite : String -> LoadError -> Option (DiagCode, String, String, Option String, Option Loc)

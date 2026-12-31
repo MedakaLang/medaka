@@ -1400,7 +1400,7 @@ esac
 # ── A FILE'S ID MUST NOT NAME ANOTHER FILE ─────────────────────────────────────
 #
 # The loader keys a module by a dotted spelling only when no other module of the
-# load could be spelled the same way (`spellingTaken`, compiler/driver/loader.mdk);
+# load could be spelled the same way (`spellingTaken`, compiler/driver/module_mint.mdk);
 # otherwise the module is keyed by its path.  A dotted spelling is a LOSSY map of
 # a path (`slashToDot`), and the namespace an `import` reads it in differs from
 # the path it was made from: declared dependency NAMES are consulted first, and
@@ -2153,7 +2153,7 @@ fi
 # declared `Ty` into a `Scheme` OUTSIDE `stampTyOrigins`' walk, so every `Mono`
 # flowing out of an extern's declared type reached its consumers `OriginUnresolved`
 # on BOTH driver arms.  It now stamps the extern signatures from the prelude rung
-# of the drive's scope answers (compiler/types/tc_types.mdk).
+# of the drive's scope answers (compiler/types/tc_mark_sets.mdk).
 #
 # 🔬 WHAT WAS MEASURED, first-hand, on this tree, rather than inferred.  The
 # goal-side dispatch head for a user-declared interface at `Float`, dumped by a

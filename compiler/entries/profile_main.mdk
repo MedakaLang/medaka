@@ -1,3 +1,4 @@
+import types.tc_drive.{Driven(..)}
 import types.program_facts.{withSymbolOrigins}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{prepareWasmPlan}
@@ -50,7 +51,6 @@ import types.typecheck.{
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.dce.{dceFilter}
-import types.tc_types.{DriveOutputs}
 import types.private_mangle.{mangleUnits, mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
 import backend.emit_plan.{buildEmitPlan}
@@ -76,7 +76,6 @@ import support.timer.{
 import support.opcount.{setOpCounting, opSnap}
 import support.util.{listLen}
 
-export
 oracleMain : Unit -> <IO> Unit
 oracleMain () = match args ()
   runtimePath :: corePath :: targetPath :: _ =>
@@ -228,7 +227,7 @@ runStaged on targetPath rsrc csrc tsrc =
   -- The per-module schemes and residual diagnostics `elaborateModules` also returns
   -- have no consumer here: this driver measures stages and throws its emitted IR
   -- away, so it has no diagnostic surface to route them to.
-  let (elab, _, outputs) =
+  let Driven { made = elab, outputs, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       False

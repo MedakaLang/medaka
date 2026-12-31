@@ -84,10 +84,6 @@ gradedPropRaw : GradedProp -> PropResult
 gradedPropRaw (GradedProp raw _) = raw
 
 export
-gradedPropVerdict : GradedProp -> Option PinVerdict
-gradedPropVerdict (GradedProp _ verdict) = verdict
-
-export
 gradedPropPassed : GradedProp -> Bool
 gradedPropPassed (GradedProp raw None) = propResultPassed raw
 gradedPropPassed (GradedProp _ (Some verdict)) = pinVerdictPassed verdict
@@ -122,10 +118,6 @@ gradedPropPinDetail (GradedProp _ (Some verdict)) =
 export
 gradedTestRaw : GradedTest -> (String, String, Int, ExResult)
 gradedTestRaw (GradedTest engine name line raw _) = (engine, name, line, raw)
-
-export
-gradedTestVerdict : GradedTest -> Option PinVerdict
-gradedTestVerdict (GradedTest _ _ _ _ verdict) = verdict
 
 export
 gradedTestPassed : GradedTest -> Bool

@@ -6,6 +6,7 @@
 -- (docs/design/HOST-AUTHORITY-DESIGN.md, rule 2).  `medaka manifest` prints
 -- that row for a policy to grant, and prints a path that climbs (`../x/*`) as
 -- the whole label; the profile keeps the element.
+import types.tc_drive.{DriveOutputs}
 import frontend.ast.{TyConOrigin(..)}
 import types.capability_manifest.{
   CapabilityManifest(..),
@@ -18,7 +19,6 @@ import types.capability_manifest.{
   lookupManifest,
 }
 import types.effect_domain.{Param(..), canonParam}
-import types.tc_types.{DriveOutputs}
 import string.{byteLength, contains, join}
 
 -- The variable `medaka build` sets for its emitter child when the binary is
@@ -49,7 +49,6 @@ programProfile (CheckedEntry entry protocol) outputs =
 -- element the runtime would not read back as one line: the profile may be
 -- wider than the checked row and never narrower.  A label of the program's
 -- own is no host label, whatever it is called.
-export
 manifestProfile : CapabilityManifest -> String
 manifestProfile manifest =
   let host = filter (atom => isBuiltin atom.origin) manifest.atoms

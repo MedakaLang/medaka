@@ -1,5 +1,5 @@
 # META
-source_lines=321
+source_lines=323
 stages=DESUGAR,MARK
 # SOURCE
 -- What storing a definition written without parameters reads of the dictionaries it is
@@ -165,10 +165,12 @@ readsThrough table admit declares use routes = go start omEmpty noReads
             if declared == Some False then
               go above seen2 acc
             else
-              go (rowSteps (r :: reqs) (storedRowOf word m table)
-                ++ above) seen2 { acc |
-                drAt = (word, m) :: acc.drAt,
-              }
+              go
+                (rowSteps (r :: reqs) (storedRowOf word m table) ++ above)
+                seen2
+                { acc |
+                  drAt = (word, m) :: acc.drAt,
+                }
           RScalar _ => go rest seen2 acc
           _ => go rest seen2 { acc | drOpen = m :: acc.drOpen }
 

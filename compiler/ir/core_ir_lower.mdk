@@ -21,9 +21,8 @@ import frontend.ast.{
   ifaceIdentity, defaultReceiverDict, patHasOr, orCandidates, paramCandidates,
   armHasOr
 }
--- B-2.2-e: the ONE route-word mint.  There is no `eval.eval.implKeyOf` mirror:
--- both sides of the dict-word seam call `route_key.implRouteKeyWord` with the
--- impl's own `implOrigin`.
+-- The one route-word mint: both sides of the dict-word seam call
+-- `route_key.implRouteKeyWord` with the impl's own `implOrigin`.
 import types.route_key.{
   implRouteKeyWord, ifaceWordOf, evDictRoutesIn, evMethodRoutesIn, evSiteHeadIn,
   evSiteScalarIn, MethodAnswer(..)
@@ -32,14 +31,15 @@ import ir.core_walk.{mapChildren}
 import ir.core_ir.{
   CExpr(..), MethodEvidence(..), ifaceWordOfKey, CArm(..), CGuard(..),
   CStmt(..), CField(..), CBind(..), CClause(..), CImplEntry(..), CImplBody(..),
-  noImplSym, CProgram(..), noDeclFacts, CallMode(..), CallSite(..), mkApp,
-  leadingDictParams, FailSite(..), LinkedRows(..), LinkedInstance(..),
+  ImplPin, noImplSym, CProgram(..), noDeclFacts, CallMode(..), CallSite(..),
+  mkApp, leadingDictParams, FailSite(..), LinkedRows(..), LinkedInstance(..),
   noLinkedRows
 }
 import types.disposition.{DispositionTable, ifaceSuperCount, inheritorsOf}
 import types.program_facts.{ProgramFacts(..)}
 import types.dispatch_keys.{
-  buildCtorToType, buildIfaceDispatch, tyvarsInArgs, headTyconHead
+  MethodPositions(..), buildCtorToType, buildIfaceDispatch, tyvarsInArgs,
+  headTyconHead
 }
 import types.expr_loc.{exprStartLoc, isNoLoc}
 import list.{take, drop, range}
@@ -479,7 +479,7 @@ lowerStmt _ _ = panic "core_ir lower: unsupported block statement"
 
 -- ── programs ───────────────────────────────────────────────────────────────
 -- Coalesce top-level multi-clause `DFunDef`s into one CBind per name (preserving
--- first-appearance order, exactly as eval.mdk's funGroupNames), gather the ctor
+-- first-appearance order), gather the ctor
 -- arity + ctor→type tables.
 --
 -- This form lowers WITHOUT the typechecker's disposition table, for the untyped
@@ -566,7 +566,7 @@ lowerTypedProgramConfigured config facts prog =
 -- its inherited defaults is lowered here.
 lowerProgramWith : ProgramFacts ->
   Option DispositionTable ->
-  List (String, String, String) ->
+  List ImplPin ->
   LinkedRows ->
   List Decl ->
   CProgram
@@ -588,10 +588,15 @@ lowerProgramWith facts dispositions pins linked prog =
   stampImplSymbolsWith
     (isSome linked.linkedUnit)
     pins
-    (CProgram groups (ctorArities prog) ctorTypes impls (methodContextSlotCounts
-      prog) { noDeclFacts |
-      factSymbolOrigins = Some symbols,
-    })
+    (CProgram
+      groups
+      (ctorArities prog)
+      ctorTypes
+      impls
+      (methodContextSlotCounts prog)
+      { noDeclFacts |
+        factSymbolOrigins = Some symbols,
+      })
 
 -- ── the lowering the emitters read ────────────────────────────────────────
 -- Neither emitter has a case for a record pattern: a record is a cell laid out as a
@@ -624,7 +629,7 @@ wholeProgramConfig = { defaultPassConfig | wholeProgram = True }
 export
 lowerProgramEmitChecked : PassConfig ->
   ProgramFacts ->
-  List (String, String, String) ->
+  List ImplPin ->
   List Decl ->
   CProgram
 lowerProgramEmitChecked config facts pins prog =
@@ -635,7 +640,7 @@ lowerProgramEmitChecked config facts pins prog =
 export
 lowerProgramEmitConfigured : PassConfig ->
   ProgramFacts ->
-  List (String, String, String) ->
+  List ImplPin ->
   List Decl ->
   PassRun
 lowerProgramEmitConfigured config =
@@ -668,7 +673,7 @@ lowerProgramEmitLinked linked config facts prog =
 export
 lowerProgramEmitReported : PassConfig ->
   ProgramFacts ->
-  List (String, String, String) ->
+  List ImplPin ->
   List Decl ->
   (PassRun, String)
 lowerProgramEmitReported config facts pins prog =
@@ -693,7 +698,7 @@ lowerProgramEmitPasses : List (CorePass PassCtx) ->
   PassConfig ->
   LinkedRows ->
   ProgramFacts ->
-  List (String, String, String) ->
+  List ImplPin ->
   List Decl ->
   PassRun
 lowerProgramEmitPasses passes config linked facts pins prog =
@@ -833,7 +838,7 @@ groupToBind _ = panic "symbol origin: empty clause group"
 clauseOf : OriginClause -> CClause
 clauseOf (OriginClause _ _ clause _ _) = clause
 
--- lowerImpls against a PRE-BUILT dispatch table — the multi-module driver builds
+-- Lowers impls against a PRE-BUILT dispatch table — the multi-module driver builds
 -- one `disp` from all modules' decls jointly (an impl in module B for an interface
 -- in the prelude needs the prelude's dispatch positions), then lowers each
 -- module's impls against it.
@@ -841,7 +846,7 @@ clauseOf (OriginClause _ _ clause _ _) = clause
 -- the same reason.
 export
 lowerImplsWithFacts : ProgramFacts ->
-  List ((String, String, String), List Int) ->
+  List MethodPositions ->
   OrdMap Int ->
   OrdMap Int ->
   Option DispositionTable ->
@@ -914,21 +919,22 @@ data PositionsIndex = PositionsIndex {
   pxSpelling : OrdMap (List Int),
 }
 
-positionsIndex : List ((String, String, String), List Int) -> PositionsIndex
+positionsIndex : List MethodPositions -> PositionsIndex
 positionsIndex rows = positionsIndexGo rows (PositionsIndex omEmpty omEmpty)
 
-positionsIndexGo : List ((String, String, String), List Int) ->
-  PositionsIndex ->
-  PositionsIndex
+positionsIndexGo : List MethodPositions -> PositionsIndex -> PositionsIndex
 positionsIndexGo rows start =
   fold
-    (acc ((ident, iface, m), p) =>
+    (acc row =>
       PositionsIndex
-        (if ident == "" then
+        (if row.ifaceId == "" then
           acc.pxIdentity
         else
-          insertFirst "\{ident}#\{m}" p acc.pxIdentity)
-        (insertFirst "\{iface}#\{m}" p acc.pxSpelling))
+          insertFirst
+            "\{row.ifaceId}#\{row.method}"
+            row.positions
+            acc.pxIdentity)
+        (insertFirst "\{row.iface}#\{row.method}" row.positions acc.pxSpelling))
     start
     rows
 
@@ -952,7 +958,7 @@ lowerDeclImpl facts dt decl0 = go decl0
     -- an attribute does not change which impls exist.
     go (DAttrib _ d) = go d
     -- `implOrigin` is part of the entry's key, which a call site states too;
-    -- `eval.declImplEntries` reads it the same way.
+    -- `eval.impls.declImplEntries` reads it the same way.
     go (DImpl { iface = ifaceName, implOrigin = o, tys = typeArgs, methods, ... }) =
       flatMap (lowerImplMethod facts o ifaceName typeArgs) methods
     -- An interface lowers one entry for each default per instance the table says
@@ -973,7 +979,7 @@ lowerImplMethod : ImplFacts ->
 lowerImplMethod facts o ifaceName typeArgs (ImplMethod mname pats body) =
   let tag = optionOr noneHeadTag (headTyconHead typeArgs)
   let key = implRouteKeyWord o ifaceName typeArgs None
-  -- `eval.implMethodEntry` asks for the same positions; the two must agree.
+  -- `eval.impls.implMethodEntry` asks for the same positions; the two must agree.
   let positions =
     positionsOf facts.implPositions (ifaceIdentity o ifaceName) ifaceName mname
   map

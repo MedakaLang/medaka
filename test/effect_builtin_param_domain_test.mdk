@@ -6,7 +6,7 @@
    reference compiler lacks these effect-domain forms, so the current native
    compiler is the sole arm. -}
 
-import test_process.{medakaBin, withScratchDir}
+import test_process.{medakaBin}
 import compiler_cli_test_support.{
   boundedInTree,
   expectCheckAccept,
@@ -16,8 +16,9 @@ import compiler_cli_test_support.{
   expectVerbExitStartsWithAndContains,
   runMedaka,
   fixtureIn,
+  expectUnderPolicy,
 }
-import string.{contains, lines, stripSuffix, unlines}
+import string.{contains, lines, stripSuffix}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, fail, labelFail, pass
 }
@@ -75,27 +76,6 @@ expectManifest name fn expected =
       else
         fail
           "\{name}: expected exact manifest \{debug expected}, got \{debug out}"
-
--- `check-policy` of [path]'s entry [name] under a policy file whose
--- `[agent.capabilities]` lines are [grants].
-expectUnderPolicy : List String ->
-  String ->
-  String ->
-  Int ->
-  String ->
-  List String ->
-  <Exec, IO> Expectation
-expectUnderPolicy grants path name code prefix needles = withScratchDir (dir =>
-  let policy = "\{dir}/policy.toml"
-  match writeFile policy (unlines ("[agent.capabilities]" :: grants))
-    Err e => fail "could not write \{policy}: \{e}"
-    Ok _ =>
-      expectVerbExitStartsWithAndContains
-        "check-policy"
-        [path, "--policy", policy, "--fn", name]
-        code
-        prefix
-        needles)
 
 test "Env builtin fills a singleton inside its Set bound" =
   expectCheckAccept (fixture "env_hole_accept.mdk")
@@ -298,10 +278,9 @@ test "check-policy rejects an Env Set grant missing HOME" =
     "rejected. readHome requires"
     ["Env {\"HOME\", \"PATH\"}"]
 
-test "IO does not subsume an FFI-performing body" = expectCheckReject (fixture
-  "ffi_io_reject.mdk") [
-  "performs <FFI \"c/libcurl*\">",
-]
+test "IO does not subsume an FFI-performing body" = expectCheckReject
+  (fixture "ffi_io_reject.mdk")
+  ["performs <FFI \"c/libcurl*\">"]
 
 test "IO still subsumes an Exec-performing body" =
   expectCheckAccept (fixture "exec_io_accept.mdk")
@@ -383,15 +362,17 @@ test "a caller explicitly naming FFI accepts a declared FFI row" =
 test "an extern row may name FFI beside its refined effect" =
   expectCheckAccept (fixture "ffi_stamp_narrow_accept.mdk")
 
-test "the FFI boundary rejects a Tuple result" = expectCheckReject (fixture
-  "ffi_cross_tuple_reject.mdk") [
-  "type `(Int, Int)` cannot cross the foreign-function boundary in extern `ffiPair`",
-]
+test "the FFI boundary rejects a Tuple result" = expectCheckReject
+  (fixture "ffi_cross_tuple_reject.mdk")
+  [
+    "type `(Int, Int)` cannot cross the foreign-function boundary in extern `ffiPair`",
+  ]
 
-test "the FFI boundary rejects a List parameter" = expectCheckReject (fixture
-  "ffi_cross_list_reject.mdk") [
-  "type `List Int` cannot cross the foreign-function boundary in extern `ffiSum`",
-]
+test "the FFI boundary rejects a List parameter" = expectCheckReject
+  (fixture "ffi_cross_list_reject.mdk")
+  [
+    "type `List Int` cannot cross the foreign-function boundary in extern `ffiSum`",
+  ]
 
 test "the FFI boundary rejects an Array with non-Int elements" = expectCheckReject
   (fixture "ffi_cross_array_elem_reject.mdk")
@@ -399,10 +380,11 @@ test "the FFI boundary rejects an Array with non-Int elements" = expectCheckReje
     "type `Array String` cannot cross the foreign-function boundary in extern `ffiWidths`",
   ]
 
-test "the FFI boundary rejects a user ADT" = expectCheckReject (fixture
-  "ffi_cross_adt_reject.mdk") [
-  "type `Color` cannot cross the foreign-function boundary in extern `ffiColorCode`",
-]
+test "the FFI boundary rejects a user ADT" = expectCheckReject
+  (fixture "ffi_cross_adt_reject.mdk")
+  [
+    "type `Color` cannot cross the foreign-function boundary in extern `ffiColorCode`",
+  ]
 
 -- The novel name proves the builtin-name exemption did not swallow every
 -- extern declaration.
@@ -458,10 +440,9 @@ test "a bare FFI library name is accepted" =
 test "a wildcard FFI library name denotes the same set as the bare name" =
   expectCheckAccept (fixture "ffi_libname_wildcard_accept.mdk")
 
-test "an empty FFI library pattern is rejected" = expectCheckReject (fixture
-  "ffi_libname_empty_reject.mdk") [
-  "the library pattern is empty",
-]
+test "an empty FFI library pattern is rejected" = expectCheckReject
+  (fixture "ffi_libname_empty_reject.mdk")
+  ["the library pattern is empty"]
 
 test "a nullary extern is rejected because it has no row for FFI" = expectCheckReject
   (fixture "ffi_nullary_reject.mdk")
@@ -1119,11 +1100,12 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
     ),
     (
       "a text variable at a path index is the whole domain",
-      expectCheckRejectLine (fixture
-        "qualifier_text_variable_into_path_reject.mdk") [
-        "qualifier_text_variable_into_path_reject.mdk:15:",
-        "authority index mismatch: \"a/*\" vs the whole domain",
-      ],
+      expectCheckRejectLine
+        (fixture "qualifier_text_variable_into_path_reject.mdk")
+        [
+          "qualifier_text_variable_into_path_reject.mdk:15:",
+          "authority index mismatch: \"a/*\" vs the whole domain",
+        ],
     ),
     (
       "a text variable read as a whole path label is said where it happens",
@@ -1220,10 +1202,11 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
     ),
     (
       "a refusal of the whole label names the text that widened it",
-      expectCheckRejectLine (fixture
-        "text_dots_pattern_whole_label_reject.mdk") [
-        "text_dots_pattern_whole_label_reject.mdk:6:14: performs <Net> where only <Net \"https://a.com/*\", Stdout> is allowed",
-      ],
+      expectCheckRejectLine
+        (fixture "text_dots_pattern_whole_label_reject.mdk")
+        [
+          "text_dots_pattern_whole_label_reject.mdk:6:14: performs <Net> where only <Net \"https://a.com/*\", Stdout> is allowed",
+        ],
     ),
     (
       "the refusal's help says where the text is and what to write",
@@ -1241,11 +1224,12 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
     ),
     (
       "a text bound read as a path is printed as it is written",
-      expectCheckRejectLine (fixture
-        "text_bound_printed_as_written_reject.mdk") [
-        "text_bound_printed_as_written_reject.mdk:6:13: `bad` reaches \"https://a.com/b/../c\" where its declared bound admits only \"https://a.com/*\"",
-        "a `..` after a named directory is not resolved",
-      ],
+      expectCheckRejectLine
+        (fixture "text_bound_printed_as_written_reject.mdk")
+        [
+          "text_bound_printed_as_written_reject.mdk:6:13: `bad` reaches \"https://a.com/b/../c\" where its declared bound admits only \"https://a.com/*\"",
+          "a `..` after a named directory is not resolved",
+        ],
     ),
     (
       "an annotation states a text-indexed value's bound at a path label",
@@ -1253,11 +1237,12 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
     ),
     (
       "an annotation the value is not within",
-      expectCheckRejectLine (fixture
-        "qualifier_text_annotation_into_path_reject.mdk") [
-        "qualifier_text_annotation_into_path_reject.mdk:16:",
-        "reaches \"a/x\" where its declared bound admits only \"b/x\"",
-      ],
+      expectCheckRejectLine
+        (fixture "qualifier_text_annotation_into_path_reject.mdk")
+        [
+          "qualifier_text_annotation_into_path_reject.mdk:16:",
+          "reaches \"a/x\" where its declared bound admits only \"b/x\"",
+        ],
     ),
     (
       "a text qualifier at an Exec label: exact, under a directory, labelled",
@@ -1265,36 +1250,40 @@ test "a qualifier's literal is text, and a label reads it in its own domain" = e
     ),
     (
       "a text pattern with no slash is the whole Exec label",
-      expectCheckRejectLine (fixture
-        "qualifier_text_pattern_at_exec_reject.mdk") [
-        "qualifier_text_pattern_at_exec_reject.mdk:10:",
-        "performs <Exec> where only <Exec \"usr*\", Stdout> is allowed",
-      ],
+      expectCheckRejectLine
+        (fixture "qualifier_text_pattern_at_exec_reject.mdk")
+        [
+          "qualifier_text_pattern_at_exec_reject.mdk:10:",
+          "performs <Exec> where only <Exec \"usr*\", Stdout> is allowed",
+        ],
     ),
     (
       "a program-name pattern holds no path",
-      expectCheckRejectLine (fixture
-        "qualifier_program_pattern_holds_no_path_reject.mdk") [
-        "qualifier_program_pattern_holds_no_path_reject.mdk:3:",
-        "reaches \"usr/x\" where its declared bound admits only \"usr*\"",
-      ],
+      expectCheckRejectLine
+        (fixture "qualifier_program_pattern_holds_no_path_reject.mdk")
+        [
+          "qualifier_program_pattern_holds_no_path_reject.mdk:3:",
+          "reaches \"usr/x\" where its declared bound admits only \"usr*\"",
+        ],
     ),
     (
       "two written bounds of different orders in an invariant slot",
-      expectCheckRejectLine (fixture
-        "qualifier_order_written_invariant_reject.mdk") [
-        "qualifier_order_written_invariant_reject.mdk:4:",
-        "authority index mismatch: \"a/*\" compares program names and \"a/*\" compares paths",
-      ],
+      expectCheckRejectLine
+        (fixture "qualifier_order_written_invariant_reject.mdk")
+        [
+          "qualifier_order_written_invariant_reject.mdk:4:",
+          "authority index mismatch: \"a/*\" compares program names and \"a/*\" compares paths",
+        ],
     ),
     (
       "an unlabelled literal beside a labelled one",
-      expectCheckRejectLine (fixture
-        "qualifier_label_unlabelled_beside_reject.mdk") [
-        "qualifier_label_unlabelled_beside_reject.mdk:2:",
-        "the literal \"b/*\" has no label, so it compares text",
-        "write `FileRead \"b/*\"`",
-      ],
+      expectCheckRejectLine
+        (fixture "qualifier_label_unlabelled_beside_reject.mdk")
+        [
+          "qualifier_label_unlabelled_beside_reject.mdk:2:",
+          "the literal \"b/*\" has no label, so it compares text",
+          "write `FileRead \"b/*\"`",
+        ],
     ),
     (
       "a labelled bound refuses what lies outside it",
@@ -1331,15 +1320,16 @@ test "a text element is held to a path or a program bound wherever the two meet"
     ),
     (
       "a text pattern with no slash under a constructor at a program bound",
-      expectCheckReject (fixture
-        "order_text_under_constructor_at_exec_reject.mdk") [
-        "order_text_under_constructor_at_exec_reject.mdk:7:9: `inList` reaches the text \"usr*\", which holds paths as well as program names, where its declared bound \"usr*\" holds program names alone",
-        "order_text_under_constructor_at_exec_reject.mdk:10:10: `inTuple` reaches the text \"usr*\"",
-        "order_text_under_constructor_at_exec_reject.mdk:13:11: `inOption` reaches the text \"usr*\"",
-        "order_text_under_constructor_at_exec_reject.mdk:19:11: `asResult` reaches the text \"usr*\"",
-        "order_text_under_constructor_at_exec_reject.mdk:22:21: `store` reaches the text \"usr*\"",
-        "order_text_under_constructor_at_exec_reject.mdk:25:8: `wider` reaches the text \"usr*\", which holds paths as well as program names, where its declared bound \"u*\" holds program names alone",
-      ],
+      expectCheckReject
+        (fixture "order_text_under_constructor_at_exec_reject.mdk")
+        [
+          "order_text_under_constructor_at_exec_reject.mdk:7:9: `inList` reaches the text \"usr*\", which holds paths as well as program names, where its declared bound \"usr*\" holds program names alone",
+          "order_text_under_constructor_at_exec_reject.mdk:10:10: `inTuple` reaches the text \"usr*\"",
+          "order_text_under_constructor_at_exec_reject.mdk:13:11: `inOption` reaches the text \"usr*\"",
+          "order_text_under_constructor_at_exec_reject.mdk:19:11: `asResult` reaches the text \"usr*\"",
+          "order_text_under_constructor_at_exec_reject.mdk:22:21: `store` reaches the text \"usr*\"",
+          "order_text_under_constructor_at_exec_reject.mdk:25:8: `wider` reaches the text \"usr*\", which holds paths as well as program names, where its declared bound \"u*\" holds program names alone",
+        ],
     ),
     (
       "a text pattern joined with a program-name pattern, in either order",
@@ -1560,11 +1550,12 @@ test "a text element is held to a path or a program bound wherever the two meet"
     ),
     (
       "a text abstraction folded past the cap keeps an element it does not hold as a path",
-      expectCheckRejectLine (fixture
-        "order_text_widen_keeps_popped_reject.mdk") [
-        "order_text_widen_keeps_popped_reject.mdk:5:2:",
-        "`pick` reaches (\"a/*\" | \"a/../x\") where its declared bound admits only \"a/*\"",
-      ],
+      expectCheckRejectLine
+        (fixture "order_text_widen_keeps_popped_reject.mdk")
+        [
+          "order_text_widen_keeps_popped_reject.mdk:5:2:",
+          "`pick` reaches (\"a/*\" | \"a/../x\") where its declared bound admits only \"a/*\"",
+        ],
     ),
   ]
 
@@ -1903,21 +1894,22 @@ test "an alias with an authority parameter means in a method what it means in a 
       "[package.capabilities]\nFileRead = \"cfg/*\"\nStdout = true\n",
   ]
 
-test "the bound an alias gives a method is held" = expectCheckReject (fixture
-  "alias_authority_method_reject.mdk") [
-  "alias_authority_method_reject.mdk:20:15: performs <FileRead \"other/a\"> where only <FileRead \"cfg/*\"> is allowed",
-  "alias_authority_method_reject.mdk:21:17: `under` reaches \"elsewhere/x\" where only d is admitted",
-  "alias_authority_method_reject.mdk:22:12: `named` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"",
-  "alias_authority_method_reject.mdk:26:12: performs <FileRead \"cfg/*\", FileRead \"etc/*\"> where only <FileRead \"cfg/*\"> is allowed",
-  "alias_authority_method_reject.mdk:34:37: the alias `Reads` cannot take this argument for its parameter `p`",
-  "alias_authority_method_reject.mdk:35:15: the alias `Under` cannot take this argument for its parameter `p`",
-  "alias_authority_method_reject.mdk:47:40: the alias `Reads` cannot take this argument for its parameter `p`",
-  "alias_authority_method_reject.mdk:48:15: the alias `Held` cannot take this argument for its parameter `p`",
-  "alias_authority_method_reject.mdk:58:30: the alias `Under` cannot take this argument for its parameter `p`",
-  "alias_authority_method_reject.mdk:61:34: the alias `Reads` cannot take this argument for its parameter `p`",
-  "alias_authority_method_reject.mdk:64:8: impl head writes `String @Reads.p`, but an instance",
-  "alias_authority_method_reject.mdk:69:31: the alias `Under` cannot take this argument for its parameter `p`",
-]
+test "the bound an alias gives a method is held" = expectCheckReject
+  (fixture "alias_authority_method_reject.mdk")
+  [
+    "alias_authority_method_reject.mdk:20:15: performs <FileRead \"other/a\"> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_authority_method_reject.mdk:21:17: `under` reaches \"elsewhere/x\" where only d is admitted",
+    "alias_authority_method_reject.mdk:22:12: `named` reaches \"etc/passwd\" where its declared bound admits only \"cfg/*\"",
+    "alias_authority_method_reject.mdk:26:12: performs <FileRead \"cfg/*\", FileRead \"etc/*\"> where only <FileRead \"cfg/*\"> is allowed",
+    "alias_authority_method_reject.mdk:34:37: the alias `Reads` cannot take this argument for its parameter `p`",
+    "alias_authority_method_reject.mdk:35:15: the alias `Under` cannot take this argument for its parameter `p`",
+    "alias_authority_method_reject.mdk:47:40: the alias `Reads` cannot take this argument for its parameter `p`",
+    "alias_authority_method_reject.mdk:48:15: the alias `Held` cannot take this argument for its parameter `p`",
+    "alias_authority_method_reject.mdk:58:30: the alias `Under` cannot take this argument for its parameter `p`",
+    "alias_authority_method_reject.mdk:61:34: the alias `Reads` cannot take this argument for its parameter `p`",
+    "alias_authority_method_reject.mdk:64:8: impl head writes `String @Reads.p`, but an instance",
+    "alias_authority_method_reject.mdk:69:31: the alias `Under` cannot take this argument for its parameter `p`",
+  ]
 
 test "an alias parameter at labels of two orders is reported once, at the row" = expectCheckRejectLine
   (fixture "alias_two_orders_reject.mdk")

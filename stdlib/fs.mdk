@@ -584,8 +584,9 @@ copyTree src dst =
     if not st.isDir then
       Err (newAt src NotADirectory "not a directory")
     else do
-      dirs <- walkFilesTo FilesAndDirs (-1) (_ => False) src
-      files <- walkFiles src
+      let from = walkRoot src
+      dirs <- walkFilesTo FilesAndDirs (-1) (_ => False) from
+      files <- walkFiles from
       () <- makeDirAll dst
       copyEntries "\{optionOr src (stripSuffix "/" src)}/" dst (dirs ++ files)
 
@@ -603,11 +604,29 @@ withoutTrailingSlashes path = match stripSuffix "/" path
   Some shorter => withoutTrailingSlashes shorter
   None => path
 
+-- The root a walk is given for the directory `dir`. A walk spells each path
+-- as its root, a `/` and the path below, so a root that ends in `/` doubles
+-- it. The root directory has no shorter name.
+walkRoot : String -> String
+walkRoot dir = match withoutTrailingSlashes dir
+  "" => dir
+  bare => bare
+
+-- A walked path as `path.join` spells it, for a walk whose root ends in `/`:
+-- `/etc` under the root directory, where the walk says `//etc`.
+rejoined : String -> String -> String
+rejoined root walked =
+  if endsWith "/" root then match stripPrefix root walked
+    Some below => join root below
+    None => walked
+  else
+    walked
+
 -- Copies the entries under the source into `dst`, where `prefix` is the
 -- `src/` every entry starts with, and an entry that ends in `/` is a
 -- directory. The directories come first, so each exists by the time its
 -- files are copied. An explicit `match` chain keeps each pass as deep as one
--- entry, as in `walkSorted`.
+-- entry, as in `walkDirSorted`.
 copyEntries : String ->
   String ->
   List String ->
@@ -843,51 +862,99 @@ durableWalk path =
 {- | Every path under a directory, files and subdirectories both, depth
    first.
 
-   Each result is the full path, joined onto `root`. `Err` on the first
-   directory that cannot be read or entry that cannot be examined. The
-   error's subject is the path that failed. -}
+   Each result is `root`, a `/` and the path below it, so a root is written
+   without a trailing `/`. `Err` on the first directory that cannot be read
+   or entry that cannot be examined. The error's subject is the path that
+   failed.
+
+   The walk reads within the bound the checker knows for `root`. Its row is
+   `FileRead root` and each result carries that bound, so a program granted
+   `"src/*"` can call `walkDir "src"` and read what it lists. For a root
+   written as a literal the bound is the tree under it, whether or not a
+   signature names it. For a root built from a literal and a text read at
+   run time, such as `"src/\{name}"`, it is the tree under the part the
+   checker sees, `src`, so a link from one directory of `src` into another
+   is followed. The walk is held to that tree as every bounded file call
+   is. A symbolic link whose target climbs above the tree, even to come
+   back into it, or is written as an absolute path, is an entry that cannot
+   be examined (`io_error.NotCapable`), and an entry more than 127
+   directories below the top of the tree is `io_error.InvalidInput`
+   (`ENAMETOOLONG`). A root the checker knows no bound for, such as a
+   `String` read from the arguments, makes the row the whole `FileRead`:
+   links are followed, and the limit of 127 does not apply. -}
 export
-walkDir : String -> <FileRead> Result IoError (List String)
+walkDir : (root : String @FileRead*) ->
+  <FileRead root> Result IoError (List (String @root))
 walkDir root = do
   entries <- listDir root
   walkEntries root entries
 
--- Each directory's result is built forward, so no pass is as deep as the
--- tree's total entry count: `run` has no tail calls, and a depth-limited
--- evaluator would otherwise overflow on a large tree.  The explicit `match`
--- chain, not a `do` block, keeps the per-entry frame count of a flat directory
--- at its current limit.
-walkEntries : String -> List String -> <FileRead> Result IoError (List String)
-walkEntries _ [] = Ok []
+-- The passes over a directory's entries. None takes the root. A function
+-- that takes a bounded root enters its bound at every call, which the tree
+-- evaluator pays for in frames, and a pass is as deep as its directory is
+-- wide: `run --engine=eval` has no tail calls. So the function that takes
+-- the root recurses once for each directory level, and a pass builds its
+-- paths in a function it is handed. Each directory's result is built
+-- forward, so no pass is as deep as the tree's total entry count.
+-- The two walks that gather problems pass over theirs with `foldRight`, a
+-- function of the same kind, from the last entry to the first.
+
+-- What `f` keeps of each element, in order, or its first `Err`.
+keepEach : (a -> <e> Result x (Option b)) -> List a -> <e> Result x (List b)
+keepEach _ [] = Ok []
+-- A `do` chain would cost more frames for each element than this `match`.
 -- lint-disable-next-line rule-bind-chain-to-do
-walkEntries root (name :: rest) =
-  let full = join root name
-  -- Bound: a `do` chain costs more frames per entry on the widest directory `run` can walk.
-  -- lint-disable-next-line rule-passthrough-arm
-  match stat full
-    Err e => Err e
-    Ok st =>
-      -- Bound: a `do` bind on the `stat` result adds one frame for every entry of the directory.
-      if st.isDir then match Host.listDirRaw full
-        Err e => Err (fromHostTextAt full e)
-        -- Bound: a `do` bind on the `listDir` result adds one frame for every nested directory.
-        -- lint-disable-next-line rule-passthrough-arm
-        Ok subs => match walkEntries full subs
-          Err e => Err e
-          Ok inner =>
-            map (after => full :: inner ++ after) (walkEntries root rest)
-      else
-        map (full :: _) (walkEntries root rest)
+keepEach f (x :: rest) = match f x
+  Err e => Err e
+  Ok None => keepEach f rest
+  Ok (Some y) => map (y :: _) (keepEach f rest)
+
+-- The lists `f` gives for each element, joined in order, or its first `Err`.
+joinEach : (a -> <e> Result x (List b)) -> List a -> <e> Result x (List b)
+joinEach _ [] = Ok []
+-- A `do` chain would cost more frames for each element than this `match`.
+-- lint-disable-next-line rule-bind-chain-to-do, rule-passthrough-arm
+joinEach f (x :: rest) = match f x
+  Err e => Err e
+  Ok ys => map (ys ++ _) (joinEach f rest)
+
+-- A path is its directory, a `/` and a name: that is the one extension that
+-- keeps the directory's bound, and it is written where the root is in scope.
+walkEntries : (root : String @FileRead*) ->
+  List String ->
+  <FileRead root> Result IoError (List (String @root))
+walkEntries root names =
+  joinEach
+    (name =>
+      let full = "\{root}/\{name}"
+      -- A `do` bind here adds an `andThen` call and a closure for every entry
+      -- of the tree.
+      -- lint-disable-next-line rule-passthrough-arm
+      match stat full
+        Err e => Err e
+        Ok st =>
+          if st.isDir then match Host.listDirRaw full
+            Err e => Err (fromHostTextAt full e)
+            Ok subs => map (full :: _) (walkEntries full subs)
+          else
+            Ok [full])
+    names
 
 {- | Every regular file under `root`, in plain string order.
 
-   Each result is the full path, joined onto `root`; directories are not
+   Each result is `root`, a `/` and the path below it; directories are not
    listed, and `Ok []` means there are no files. `Err` on the first
    directory that cannot be read or entry that cannot be examined. The order
    does not depend on the host's `listDir` order, so the result is stable.
    Symbolic links are followed through `stat`, as `walkDir` does, so a link
    to a directory is walked and a link loop reports an `Err`. An error's
    subject is the path that failed.
+
+   The row is `FileRead root` and each result carries that bound, as for
+   `walkDir`, which says which tree a walk is held to and what it refuses
+   there: a link that leads out of the tree is an `Err`
+   (`io_error.NotCapable`), and a root with no bound of its own is the whole
+   label.
 
    A working tree can hold two kinds of entry that cannot be examined. A
    dangling link is one, which an editor leaves as a lock file. An entry whose
@@ -900,26 +967,29 @@ walkEntries root (name :: rest) =
    > mapErr (e => e.kind) (walkFiles "stdlib/no-such-walk-doctest-dir")
    Err NotFound -}
 export
-walkFiles : String -> <FileRead> Result IoError (List String)
+walkFiles : (root : String @FileRead*) ->
+  <FileRead root> Result IoError (List (String @root))
 walkFiles root = walkFilesSkipping (_ => False) root
 
 {- | `walkFiles`, but a directory whose path satisfies `skip` is not entered.
 
    The path the predicate sees is the one `walkFiles` would report for that
-   directory, joined onto `root`. `root` itself is never tested, so a
-   predicate that holds for it still walks it.
+   directory. `root` itself is never tested, so a predicate that holds for it
+   still walks it.
    An `Err` has the shape `walkFiles` gives it.
 
    `skip` may perform effects of its own. It is asked once for each directory
    the walk reaches, in the order the host lists a directory's entries, which
-   is not the sorted order of the result.
+   is not the sorted order of the result. The path it is given is a plain
+   `String`, so a `skip` that reads the directory it is asked about puts the
+   whole `FileRead` in the walk's row.
 
    > mapErr (e => e.kind) (walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir")
    Err NotFound -}
 export
 walkFilesSkipping : (String -> <e> Bool) ->
-  String ->
-  <FileRead | e> Result IoError (List String)
+  (root : String @FileRead*) ->
+  <FileRead root | e> Result IoError (List (String @root))
 walkFilesSkipping skip root = walkFilesTo FilesOnly (-1) skip root
 
 -- What a walk reports: only the files, or the directories as well.
@@ -938,95 +1008,74 @@ listsDirs FilesAndDirs = True
 walkFilesTo : WalkKind ->
   Int ->
   (String -> <e> Bool) ->
-  String ->
-  <FileRead | e> Result IoError (List String)
+  (root : String @FileRead*) ->
+  <FileRead root | e> Result IoError (List (String @root))
 walkFilesTo kind levels skip root = match Host.listDirRaw root
   Err e => Err (fromHostTextAt root e)
   Ok names => walkDirSorted kind levels skip root names
 
 -- A directory's entries, kept when a file or a directory not skipped, each as
--- (sort key, full path, is a directory). A directory's key ends in `/`, so
--- ordering the entries by key orders every path beneath them as plain
--- strings: no name contains `/`.
-type WalkEntry = (String, String, Bool)
-
--- Sorting each directory's entries, rather than the whole result, keeps every
--- pass as deep as one directory is wide: `run` has no tail calls, and a sort
--- of the full result would overflow on a large tree.  Each directory's result
--- is built forward by explicit `match` chains, as in `walkEntries`.
+-- (sort key, full path, the path a listing of directories shows, is a
+-- directory). A directory's key ends in `/`, so ordering the entries by key
+-- orders every path beneath them as plain strings: no name contains `/`. A
+-- directory is shown as its path and a `/`, which is spelled here, from the
+-- root: a later pass has the path and not the root it was built from.
 collectEntries : WalkKind ->
   Int ->
   (String -> <e> Bool) ->
-  String ->
+  (root : String @FileRead*) ->
   List String ->
-  <FileRead | e> Result IoError (List WalkEntry)
-collectEntries kind levels skip root names0 = go names0
-  where
-    go [] = Ok []
-    -- A `do` chain would cost more frames per entry than the explicit `match` chain, as walkDirSorted notes.
-    -- lint-disable-next-line rule-bind-chain-to-do
-    go (name :: rest) =
-      let full = join root name
+  <FileRead root | e> Result IoError (List (String, String @root, String @root, Bool))
+collectEntries kind levels skip root names =
+  keepEach
+    (name =>
+      let full = "\{root}/\{name}"
       match stat full
         Err e => Err (unspeakable full e)
         Ok st =>
           if st.isDir then
             if skip full || levels == 1 && not (listsDirs kind) then
-              go rest
+              Ok None
             else
-              map (("\{name}/", full, True) :: _) (go rest)
+              Ok (Some ("\{name}/", full, "\{root}/\{name}/", True))
           else if st.isFile then
-            map ((name, full, False) :: _) (go rest)
+            Ok (Some (name, full, full, False))
           else
-            go rest
+            Ok None)
+    names
 
--- A `do` chain would cost more frames per entry than the explicit `match`
--- chains here, lowering the widest directory `run` can walk; the pass-through
--- `Err` arms stay for that reason.
+-- Sorting each directory's entries, rather than the whole result, keeps every
+-- pass as deep as one directory is wide: a sort of the full result would
+-- overflow on a large tree.
 walkDirSorted : WalkKind ->
   Int ->
   (String -> <e> Bool) ->
-  String ->
+  (root : String @FileRead*) ->
   List String ->
-  <FileRead | e> Result IoError (List String)
--- lint-disable-next-line rule-bind-chain-to-do
+  <FileRead root | e> Result IoError (List (String @root))
+-- A `do` bind on the entries adds one frame per directory level of the walk.
+-- A local function that calls itself cannot take a bounded root (#6286), so
+-- the function that recurses is this one, and `kind` and `skip` go with it.
+-- lint-disable-next-line rule-bind-chain-to-do, rule-threaded-invariant
 walkDirSorted kind levels skip root names =
-  let collected = collectEntries kind levels skip root names
-  -- Bound: a `do` bind on `collected` adds one frame per directory level of the walk.
+  -- The same frame: the `Err` arm is what a `do` bind would write.
   -- lint-disable-next-line rule-passthrough-arm
-  match collected
+  match collectEntries kind levels skip root names
     Err e => Err e
     Ok entries =>
-      walkSorted kind levels skip (sortOn ((key, _, _) => key) entries)
-
-walkSorted : WalkKind ->
-  Int ->
-  (String -> <e> Bool) ->
-  List WalkEntry ->
-  <FileRead | e> Result IoError (List String)
-walkSorted kind levels skip xs0 = go xs0
-  where
-    go [] = Ok []
-    -- A `do` chain per entry would cost more frames per entry than this `match`
-    -- chain, lowering the widest directory `run` can walk.
-    -- lint-disable-next-line rule-bind-chain-to-do
-    go ((_, full, isDirectory) :: rest) =
-      if isDirectory then
-        if listsDirs kind && levels == 1 then
-          map ("\{full}/" :: _) (go rest)
-        else match Host.listDirRaw full
-          Err e => Err (fromHostTextAt full e)
-          -- Bound: a `do` bind on the recursive `walkDirSorted` result adds one frame per directory level.
-          -- lint-disable-next-line rule-passthrough-arm
-          Ok subs => match walkDirSorted kind (belowLevel levels) skip full subs
-            Err e => Err e
-            Ok inner =>
-              let here = if listsDirs kind then "\{full}/" :: inner else inner
-              map (here ++ _) (go rest)
-      else if listsDirs kind then
-        go rest
-      else
-        map (full :: _) (go rest)
+      joinEach
+        ((_, full, shown, isDirectory) =>
+          if not isDirectory then
+            Ok (if listsDirs kind then [] else [full])
+          else if listsDirs kind && levels == 1 then
+            Ok [shown]
+          else match Host.listDirRaw full
+            Err e => Err (fromHostTextAt full e)
+            Ok subs =>
+              map
+                (inner => if listsDirs kind then shown :: inner else inner)
+                (walkDirSorted kind (belowLevel levels) skip full subs))
+        (sortOn ((key, _, _, _) => key) entries)
 
 belowLevel : Int -> Int
 belowLevel levels = if levels < 0 then levels else levels - 1
@@ -1034,7 +1083,7 @@ belowLevel levels = if levels < 0 then levels else levels - 1
 {- | `walkFiles` for a tree that may hold entries it cannot read: the regular
    files under `root`, and an error for each entry that could not be read.
 
-   The files are listed as `walkFiles` lists them, each joined onto `root` and
+   The files are listed as `walkFiles` lists them, each under `root` and
    in the same order. Each error is the one `walkFiles` would have stopped
    with, its subject the path that failed, and the errors are in walk order. A
    directory that cannot be read, an entry that cannot be examined and a
@@ -1045,23 +1094,29 @@ belowLevel levels = if levels < 0 then levels else levels - 1
    link that points at its own parent cannot trap the walk. A `root` that
    cannot be read gives no files and one error.
 
+   The row is `FileRead root` and each file carries that bound, as for
+   `walkDir`. A link that leads out of the tree the walk is held to, to a
+   file or to a directory, is one of the errors (`io_error.NotCapable`), not
+   a file, and so is each other entry `walkDir` says a held walk refuses.
+
    > map (e => e.kind) (snd (walkFilesLenient "stdlib/no-such-walk-doctest-dir"))
    [NotFound] -}
 export
-walkFilesLenient : String -> <FileRead> (List String, List IoError)
+walkFilesLenient : (root : String @FileRead*) ->
+  <FileRead root> (List (String @root), List IoError)
 walkFilesLenient root = walkFilesLenientSkipping (_ => False) root
 
 {- | `walkFilesLenient`, but a directory whose path satisfies `skip` is not
    entered, as `walkFilesSkipping` skips one: the predicate sees the path
-   joined onto `root`, and `root` itself is never tested. A skipped
+   the walk would report, and `root` itself is never tested. A skipped
    directory adds no files and no errors.
 
    > map (e => e.kind) (snd (walkFilesLenientSkipping (_ => True) "stdlib/no-such-walk-doctest-dir"))
    [NotFound] -}
 export
 walkFilesLenientSkipping : (String -> <e> Bool) ->
-  String ->
-  <FileRead | e> (List String, List IoError)
+  (root : String @FileRead*) ->
+  <FileRead root | e> (List (String @root), List IoError)
 walkFilesLenientSkipping skip root = match Host.listDirRaw root
   Err e => ([], [fromHostTextAt root e])
   Ok names => lenientDir skip root names
@@ -1070,11 +1125,7 @@ walkFilesLenientSkipping skip root = match Host.listDirRaw root
 -- error about it, or leave it out (a link to a directory, a socket).
 data LenientKind = LenientFile | LenientDir | LenientBad IoError | LenientSkip
 
--- An entry as (sort key, full path, kind). The key is the one `walkFilesTo`
--- sorts by, so the two walks list files in the same order.
-type LenientEntry = (String, String, LenientKind)
-
-lenientKind : String -> <FileRead> LenientKind
+lenientKind : (full : String) -> <FileRead full> LenientKind
 lenientKind full = match isSymlink full
   Err e => LenientBad (entryError full e)
   Ok linked => match stat full
@@ -1087,61 +1138,54 @@ lenientKind full = match isSymlink full
       else
         LenientSkip
 
+-- A directory's entries, each as (sort key, full path, kind). The key is the
+-- one `walkFilesTo` sorts by, so the two walks list files in the same order.
 lenientCollect : (String -> <e> Bool) ->
-  String ->
+  (root : String @FileRead*) ->
   List String ->
-  <FileRead | e> List LenientEntry
-lenientCollect skip root names = go names
-  where
-    go [] = []
-    go (name :: rest) =
-      let full = join root name
+  <FileRead root | e> List (String, String @root, LenientKind)
+lenientCollect skip root names =
+  filterMap
+    (name =>
+      let full = "\{root}/\{name}"
       match lenientKind full
-        LenientSkip => go rest
+        LenientSkip => None
         LenientDir =>
-          if skip full then
-            go rest
-          else
-            ("\{name}/", full, LenientDir) :: go rest
-        kind => (name, full, kind) :: go rest
+          if skip full then None else Some ("\{name}/", full, LenientDir)
+        kind => Some (name, full, kind))
+    names
 
 lenientDir : (String -> <e> Bool) ->
-  String ->
+  (root : String @FileRead*) ->
   List String ->
-  <FileRead | e> (List String, List IoError)
+  <FileRead root | e> (List (String @root), List IoError)
 lenientDir skip root names =
-  lenientSorted
-    skip
+  foldRight
+    ((_, full, kind) (files, notes) => match kind
+      LenientFile => (full :: files, notes)
+      LenientBad note => (files, note :: notes)
+      LenientSkip => (files, notes)
+      LenientDir => match Host.listDirRaw full
+        Err e => (files, fromHostTextAt full e :: notes)
+        Ok subs =>
+          let (innerFiles, innerNotes) = lenientDir skip full subs
+          (innerFiles ++ files, innerNotes ++ notes))
+    ([], [])
     (sortOn ((key, _, _) => key) (lenientCollect skip root names))
-
-lenientSorted : (String -> <e> Bool) ->
-  List LenientEntry ->
-  <FileRead | e> (List String, List IoError)
-lenientSorted _ [] = ([], [])
-lenientSorted skip ((_, full, kind) :: rest) =
-  let (files, notes) = lenientSorted skip rest
-  match kind
-    LenientFile => (full :: files, notes)
-    LenientBad note => (files, note :: notes)
-    LenientSkip => (files, notes)
-    LenientDir => match Host.listDirRaw full
-      Err e => (files, fromHostTextAt full e :: notes)
-      Ok subs =>
-        let (innerFiles, innerNotes) = lenientDir skip full subs
-        (innerFiles ++ files, innerNotes ++ notes)
 
 {- | Every entry under `root` with its `FileKind`, and an error for each part
    of the tree that could not be read.
 
    The entries come in the order `walkFilesLenient` lists files: sorted as
-   `walkFiles` sorts, a directory ahead of its contents, each path joined onto
-   `root`. `root` itself is not listed. A kind is judged as `entryKind` judges
+   `walkFiles` sorts, a directory ahead of its contents, each path `root`, a
+   `/` and the path below it. `root` itself is not listed. A kind is judged as
+   `entryKind` judges
    it, without following a link. A directory is listed and then entered. A
    symbolic link is listed and never followed, whatever it points at, so a
    dangling link is a listed `SymbolicLink`, not a problem, and a link to its
    own parent cannot trap the walk.
 
-   `keep` sees each entry's joined path before the entry is examined, and
+   `keep` sees each entry's path before the entry is examined, and
    `root` is never tested. An entry that `keep` refuses is not listed, not
    examined and not entered, and it adds no problem. `keep` may perform
    effects of its own, and is asked once for each entry, in the order the host
@@ -1149,9 +1193,14 @@ lenientSorted skip ((_, full, kind) :: rest) =
 
    An error is an entry that could not be examined, a directory that could not
    be read, or a `root` that cannot be read, which gives no entries and one
-   error. Its subject is the path as the walk joined it onto the root. An entry
+   error. Its subject is the path as the walk spelled it. An entry
    whose name is not UTF-8 is `io_error.InvalidData`. The errors are in walk
    order.
+
+   The row is `FileRead root` and each path carries that bound, as for
+   `walkDir`. No link is followed, so a link that leads out of the tree the
+   walk is held to is listed like any other. An entry deeper than a held
+   walk goes is one of the errors.
 
    > fst (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir")
    []
@@ -1159,56 +1208,49 @@ lenientSorted skip ((_, full, kind) :: rest) =
    [(Some "stdlib/no-such-walk-doctest-dir", NotFound)] -}
 export
 walkTree : (String -> <e> Bool) ->
-  String ->
-  <FileRead | e> (List (String, FileKind), List IoError)
+  (root : String @FileRead*) ->
+  <FileRead root | e> (List (String @root, FileKind), List IoError)
 walkTree keep root = match Host.listDirRaw root
   Err e => ([], [entryError root e])
   Ok names => treeDir keep root names
 
--- An entry as (sort key, full path, its kind or the problem with it), keyed as
--- `walkFilesTo` keys.
-type TreeEntry = (String, String, Result IoError FileKind)
-
+-- A directory's entries, each as (sort key, full path, its kind or the
+-- problem with it), keyed as `walkFilesTo` keys.
 treeCollect : (String -> <e> Bool) ->
-  String ->
+  (root : String @FileRead*) ->
   List String ->
-  <FileRead | e> List TreeEntry
-treeCollect keep root names = go names
-  where
-    go [] = []
-    go (name :: rest) =
-      let full = join root name
+  <FileRead root | e> List (String, String @root, Result IoError FileKind)
+treeCollect keep root names =
+  filterMap
+    (name =>
+      let full = "\{root}/\{name}"
       if not (keep full) then
-        go rest
+        None
       else match entryKind full
-        Err e => (name, full, Err (unspeakable full e)) :: go rest
-        Ok Directory => ("\{name}/", full, Ok Directory) :: go rest
-        Ok kind => (name, full, Ok kind) :: go rest
+        Err e => Some (name, full, Err (unspeakable full e))
+        Ok Directory => Some ("\{name}/", full, Ok Directory)
+        Ok kind => Some (name, full, Ok kind))
+    names
 
 treeDir : (String -> <e> Bool) ->
-  String ->
+  (root : String @FileRead*) ->
   List String ->
-  <FileRead | e> (List (String, FileKind), List IoError)
+  <FileRead root | e> (List (String @root, FileKind), List IoError)
 treeDir keep root names =
-  treeSorted keep (sortOn ((key, _, _) => key) (treeCollect keep root names))
-
-treeSorted : (String -> <e> Bool) ->
-  List TreeEntry ->
-  <FileRead | e> (List (String, FileKind), List IoError)
-treeSorted _ [] = ([], [])
-treeSorted keep ((_, full, item) :: rest) =
-  let (entries, problems) = treeSorted keep rest
-  match item
-    Err problem => (entries, problem :: problems)
-    Ok Directory => match Host.listDirRaw full
-      Err e => ((full, Directory) :: entries, entryError full e :: problems)
-      Ok subs =>
-        let (innerEntries, innerProblems) = treeDir keep full subs
-        (
-          (full, Directory) :: innerEntries ++ entries,
-          innerProblems ++ problems,
-        )
-    Ok kind => ((full, kind) :: entries, problems)
+  foldRight
+    ((_, full, item) (entries, problems) => match item
+      Err problem => (entries, problem :: problems)
+      Ok Directory => match Host.listDirRaw full
+        Err e => ((full, Directory) :: entries, entryError full e :: problems)
+        Ok subs =>
+          let (innerEntries, innerProblems) = treeDir keep full subs
+          (
+            (full, Directory) :: innerEntries ++ entries,
+            innerProblems ++ problems,
+          )
+      Ok kind => ((full, kind) :: entries, problems))
+    ([], [])
+    (sortOn ((key, _, _) => key) (treeCollect keep root names))
 
 {- | Removes a file, a symbolic link, or a directory with everything under it.
 
@@ -1372,14 +1414,20 @@ glob pattern =
           [prefixDir]
         else
           []
+      let root = if prefix == "" then "." else prefix
       map
         (paths =>
-          own ++ filter (matchGlob pattern) (map (dropDotSlash prefix) paths))
+          own
+            ++ filter
+              (matchGlob pattern)
+              (map
+                (walked => dropDotSlash prefix (rejoined root walked))
+                paths))
         (walkFilesTo
           (if dirs then FilesAndDirs else FilesOnly)
           (globLevels prefix pattern)
-          (globSkip dirs prefix pattern)
-          (if prefix == "" then "." else prefix))
+          (full => globSkip dirs prefix pattern (rejoined root full))
+          root)
 
 -- How many directory levels below the prefix a match can lie: the pattern's
 -- segments past the prefix's, or unbounded (-1) when a segment is `**`.
@@ -1460,9 +1508,13 @@ filesOnly (p :: rest) = match isFile p
    Ok True -}
 export
 fixtureFiles : String -> <FileRead> Result String (List String)
-fixtureFiles root = do
-  paths <- mapErr toHostText (walkDir root)
-  nonEmptyFiles root paths
+fixtureFiles root = match Host.listDirRaw root
+  -- A root that cannot be listed is named as it was written: the walk below
+  -- is given it with no `/` at its end.
+  Err e => Err (toHostText (fromHostTextAt root e))
+  Ok _ => do
+    paths <- mapErr toHostText (walkDir (walkRoot root))
+    nonEmptyFiles root (map (rejoined (walkRoot root)) paths)
 
 -- The regular files among `paths`, each a path under `root`, or the floor `Err`.
 nonEmptyFiles : String -> List String -> <FileRead> Result String (List String)

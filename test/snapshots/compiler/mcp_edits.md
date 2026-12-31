@@ -1,5 +1,5 @@
 # META
-source_lines=646
+source_lines=644
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_edits.mdk — the MCP tool that changes sources, medaka_rename: its
@@ -65,18 +65,18 @@ renameDescription =
 
 export
 renameSchema : Json
-renameSchema = objectSchema (placeProperties
-  ++ [
-    property "newName" "string" "The new name.",
-    property "dryRun" "boolean" "Write nothing and return the edits instead.",
-    property
-      "mentions"
-      "boolean"
-      "Whether comments and test titles follow, in files where the word can only be the renamed name. Left out: those that write it as code do. `true`: all of them. `false`: none.",
-    limitProperty,
-  ]) [
-  "newName",
-]
+renameSchema = objectSchema
+  (placeProperties
+    ++ [
+      property "newName" "string" "The new name.",
+      property "dryRun" "boolean" "Write nothing and return the edits instead.",
+      property
+        "mentions"
+        "boolean"
+        "Whether comments and test titles follow, in files where the word can only be the renamed name. Left out: those that write it as code do. `true`: all of them. `false`: none.",
+      limitProperty,
+    ])
+  ["newName"]
 
 -- ── answers ──────────────────────────────────────────────────────────────────
 
@@ -115,7 +115,6 @@ filesChanged =
     []
 
 -- One file's edits: the file, the digest of the text they are for, and `edits`.
-export
 fileEditJson : FileEdit -> Json
 fileEditJson e =
   let index = indexSource e.feBefore
@@ -131,7 +130,6 @@ textEditJson index e = jObject [
   ("replacement", JString e.teNew),
 ]
 
-export
 fileEditLines : Json -> List String
 fileEditLines file =
   let text key = optionOr "?" (andThen (get key file) asString)
@@ -688,11 +686,11 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DFunDef false "refused" ((PVar "code") (PVar "why") (PVar "places") (PVar "more")) (EBlock (DoLet false false (PVar "doc") (EApp (EVar "jObject") (EBinOp "::" (ETuple (ELit (LString "refused")) (EApp (EVar "JBool") (EVar "True"))) (EBinOp "::" (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EVar "code"))) (EBinOp "::" (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (EVar "why"))) (EBinOp "::" (ETuple (ELit (LString "places")) (EApp (EVar "jArray") (EVar "places"))) (EVar "more"))))))) (DoLet false false (PVar "at") (EMatch (EVar "places") (arm (PList) () (EListLit)) (arm PWild () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "At ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "locationText")) (EVar "places"))))) (ELit (LString "."))))))) (DoLet false false (PVar "found") (EMatch (EVar "more") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EVar "flatMap") (EVar "fileLines")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "key")) (EApp (EApp (EVar "items") (EVar "key")) (EApp (EVar "jObject") (EVar "more"))))) (EListLit (ELit (LString "new")))))))) (DoExpr (ERecordCreate "ToolReply" ((fa "body" (EApp (EApp (EVar "Worded") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "REFUSED (")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "."))) (EBinOp "++" (EVar "at") (EVar "found"))))) (EVar "doc"))) (fa "isError" (EVar "True")) (fa "notices" (EListLit)))))))
 (DTypeSig false "filesChanged" (TyCon "ToolReply"))
 (DFunDef false "filesChanged" () (EApp (EApp (EApp (EApp (EVar "refused") (ELit (LString "filesChanged"))) (ELit (LString "a file of the project changed while this call ran, so its answer is about sources that are gone; call again"))) (EListLit)) (EListLit)))
-(DTypeSig true "fileEditJson" (TyFun (TyCon "FileEdit") (TyCon "Json")))
+(DTypeSig false "fileEditJson" (TyFun (TyCon "FileEdit") (TyCon "Json")))
 (DFunDef false "fileEditJson" ((PVar "e")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EFieldAccess (EVar "e") "feBefore"))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EFieldAccess (EVar "e") "fePath"))) (ETuple (ELit (LString "digest")) (EApp (EVar "JString") (EFieldAccess (EVar "e") "feDigest"))) (ETuple (ELit (LString "edits")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EApp (EVar "textEditJson") (EVar "index"))) (EFieldAccess (EVar "e") "feEdits")))))))))
 (DTypeSig false "textEditJson" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "TextEdit") (TyCon "Json"))))
 (DFunDef false "textEditJson" ((PVar "index") (PVar "e")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EVar "index")) (EFieldAccess (EVar "e") "teAt"))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EFieldAccess (EVar "e") "teNew"))))))
-(DTypeSig true "fileEditLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "fileEditLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fileEditLines" ((PVar "file")) (EBlock (DoLet false true (PVar "text") (ELam ((PVar "key")) (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "file"))) (EVar "asString"))))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "text") (ELit (LString "file"))))) (ELit (LString " (sha256 "))) (EApp (EVar "$core.display") (EApp (EVar "text") (ELit (LString "digest"))))) (ELit (LString "):"))) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EVar "editText") (EVar "e")))) (ELit (LString ""))))) (EApp (EApp (EVar "items") (ELit (LString "edits"))) (EVar "file")))))))
 (DTypeSig true "findingFiles" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyCon "Json"))))
 (DFunDef false "findingFiles" ((PVar "textAt") (PVar "findings")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "findings") (EApp (EVar "groupBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EFieldAccess (EVar "a") "fdFile") (EFieldAccess (EVar "b") "fdFile"))))) (EApp (EVar "filterMap") (ELam ((PVar "group")) (EMatch (EVar "group") (arm (PCons (PVar "first") PWild) () (EBlock (DoLet false false (PVar "diags") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EFieldAccess (EVar "f") "fdDiag"))) (EVar "group"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "cjFileEntry") (EFieldAccess (EVar "first") "fdFile")) (EApp (EVar "textAt") (EFieldAccess (EVar "first") "fdFile"))) (EVar "diags")))))) (arm (PList) () (EVar "None")))))) (EVar "jArray")))
@@ -793,11 +791,11 @@ editedLine e = "  \{e.fePath} (\{intToString (length e.feEdits)})"
 (DFunDef false "refused" ((PVar "code") (PVar "why") (PVar "places") (PVar "more")) (EBlock (DoLet false false (PVar "doc") (EApp (EVar "jObject") (EBinOp "::" (ETuple (ELit (LString "refused")) (EApp (EVar "JBool") (EVar "True"))) (EBinOp "::" (ETuple (ELit (LString "code")) (EApp (EVar "JString") (EVar "code"))) (EBinOp "::" (ETuple (ELit (LString "reason")) (EApp (EVar "JString") (EVar "why"))) (EBinOp "::" (ETuple (ELit (LString "places")) (EApp (EVar "jArray") (EVar "places"))) (EVar "more"))))))) (DoLet false false (PVar "at") (EMatch (EVar "places") (arm (PList) () (EListLit)) (arm PWild () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "At ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "locationText")) (EVar "places"))))) (ELit (LString "."))))))) (DoLet false false (PVar "found") (EMatch (EVar "more") (arm (PList) () (EListLit)) (arm PWild () (EApp (EApp (EDictApp "flatMap") (EVar "fileLines")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "key")) (EApp (EApp (EVar "items") (EVar "key")) (EApp (EVar "jObject") (EVar "more"))))) (EListLit (ELit (LString "new")))))))) (DoExpr (ERecordCreate "ToolReply" ((fa "body" (EApp (EApp (EVar "Worded") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "REFUSED (")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "."))) (EBinOp "++" (EVar "at") (EVar "found"))))) (EVar "doc"))) (fa "isError" (EVar "True")) (fa "notices" (EListLit)))))))
 (DTypeSig false "filesChanged" (TyCon "ToolReply"))
 (DFunDef false "filesChanged" () (EApp (EApp (EApp (EApp (EVar "refused") (ELit (LString "filesChanged"))) (ELit (LString "a file of the project changed while this call ran, so its answer is about sources that are gone; call again"))) (EListLit)) (EListLit)))
-(DTypeSig true "fileEditJson" (TyFun (TyCon "FileEdit") (TyCon "Json")))
+(DTypeSig false "fileEditJson" (TyFun (TyCon "FileEdit") (TyCon "Json")))
 (DFunDef false "fileEditJson" ((PVar "e")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EFieldAccess (EVar "e") "feBefore"))) (DoExpr (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EFieldAccess (EVar "e") "fePath"))) (ETuple (ELit (LString "digest")) (EApp (EVar "JString") (EFieldAccess (EVar "e") "feDigest"))) (ETuple (ELit (LString "edits")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EApp (EVar "textEditJson") (EMethodRef "index"))) (EFieldAccess (EVar "e") "feEdits")))))))))
 (DTypeSig false "textEditJson" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "TextEdit") (TyCon "Json"))))
 (DFunDef false "textEditJson" ((PVar "index") (PVar "e")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EMethodRef "index")) (EFieldAccess (EVar "e") "teAt"))) (ETuple (ELit (LString "replacement")) (EApp (EVar "JString") (EFieldAccess (EVar "e") "teNew"))))))
-(DTypeSig true "fileEditLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "fileEditLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fileEditLines" ((PVar "file")) (EBlock (DoLet false true (PVar "text") (ELam ((PVar "key")) (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "file"))) (EVar "asString"))))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "text") (ELit (LString "file"))))) (ELit (LString " (sha256 "))) (EApp (EVar "$core.display") (EApp (EVar "text") (ELit (LString "digest"))))) (ELit (LString "):"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EApp (EVar "editText") (EVar "e")))) (ELit (LString ""))))) (EApp (EApp (EVar "items") (ELit (LString "edits"))) (EVar "file")))))))
 (DTypeSig true "findingFiles" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyCon "Json"))))
 (DFunDef false "findingFiles" ((PVar "textAt") (PVar "findings")) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EVar "findings") (EApp (EVar "groupBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EFieldAccess (EVar "a") "fdFile") (EFieldAccess (EVar "b") "fdFile"))))) (EApp (EMethodRef "filterMap") (ELam ((PVar "group")) (EMatch (EVar "group") (arm (PCons (PVar "first") PWild) () (EBlock (DoLet false false (PVar "diags") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EFieldAccess (EVar "f") "fdDiag"))) (EVar "group"))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "cjFileEntry") (EFieldAccess (EVar "first") "fdFile")) (EApp (EVar "textAt") (EFieldAccess (EVar "first") "fdFile"))) (EVar "diags")))))) (arm (PList) () (EVar "None")))))) (EVar "jArray")))

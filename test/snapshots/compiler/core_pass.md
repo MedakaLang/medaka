@@ -1,5 +1,5 @@
 # META
-source_lines=229
+source_lines=228
 stages=DESUGAR,MARK
 # SOURCE
 import list.{reverse}
@@ -118,7 +118,6 @@ wantsDump config which =
 
 -- The name a `LintLast` run gives the program it checks, as `input` names the
 -- program before the first pass.
-export
 outputLabel : String
 outputLabel = "output"
 
@@ -255,7 +254,7 @@ step config ctx acc pass =
 (DData Public "PassRun" () ((variant "PassRun" (ConNamed (field "program" (TyCon "CProgram")) (field "dumps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "faults" (TyApp (TyCon "List") (TyCon "PassFault")))))) ())
 (DTypeSig false "wantsDump" (TyFun (TyCon "PassConfig") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "wantsDump" ((PVar "config") (PVar "which")) (EBinOp "||" (EApp (EApp (EVar "elem") (ELit (LString "all"))) (EFieldAccess (EVar "config") "dumpAfter")) (EApp (EApp (EVar "elem") (EVar "which")) (EFieldAccess (EVar "config") "dumpAfter"))))
-(DTypeSig true "outputLabel" (TyCon "String"))
+(DTypeSig false "outputLabel" (TyCon "String"))
 (DFunDef false "outputLabel" () (ELit (LString "output")))
 (DTypeSig true "coreLintSwitch" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LintWhen"))))
 (DFunDef false "coreLintSwitch" ((PCon "None")) (EApp (EVar "Ok") (EVar "LintLast")))
@@ -311,7 +310,7 @@ step config ctx acc pass =
 (DData Public "PassRun" () ((variant "PassRun" (ConNamed (field "program" (TyCon "CProgram")) (field "dumps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "faults" (TyApp (TyCon "List") (TyCon "PassFault")))))) ())
 (DTypeSig false "wantsDump" (TyFun (TyCon "PassConfig") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "wantsDump" ((PVar "config") (PVar "which")) (EBinOp "||" (EApp (EApp (EDictApp "elem") (ELit (LString "all"))) (EFieldAccess (EVar "config") "dumpAfter")) (EApp (EApp (EDictApp "elem") (EVar "which")) (EFieldAccess (EVar "config") "dumpAfter"))))
-(DTypeSig true "outputLabel" (TyCon "String"))
+(DTypeSig false "outputLabel" (TyCon "String"))
 (DFunDef false "outputLabel" () (ELit (LString "output")))
 (DTypeSig true "coreLintSwitch" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LintWhen"))))
 (DFunDef false "coreLintSwitch" ((PCon "None")) (EApp (EVar "Ok") (EVar "LintLast")))

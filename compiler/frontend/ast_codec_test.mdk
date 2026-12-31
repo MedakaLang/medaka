@@ -5,6 +5,7 @@
 -- decoded from, and a second dump with a different shape (constructor names,
 -- every field, no compaction) is equal for the original and the decoded value.
 -- The same dump counts which constructors the corpora reach.
+import types.tc_drive.{Driven(..)}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTrue, fail, labelFail
 }
@@ -114,7 +115,7 @@ elaborated : List Decl ->
   List (String, List Decl) ->
   Option Elaborated
 elaborated rt core mods =
-  let (_, report, _) =
+  let Driven { report, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       False

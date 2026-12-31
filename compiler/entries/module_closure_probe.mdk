@@ -26,8 +26,10 @@
 -- line.  With no root given the entry's own directory is the home, so the default
 -- roots do not follow an entry that is a link into another package.
 
-import frontend.ast.{Decl}
-import driver.loader.{entrySearchRoots, loadProgramFilesE, loadErrorMessage}
+import driver.load_records.{LoadedDecls(..)}
+import driver.search_roots.{entrySearchRoots}
+import driver.loader.{loadProgramFilesE}
+import driver.load_error.{loadErrorMessage}
 import driver.package_graph.{entryDirOfRoots}
 import support.path.{dirOf}
 import string.{unlines}
@@ -46,16 +48,16 @@ rootsOrDefault : String -> List String -> List String
 rootsOrDefault entry [] = [dirOf entry]
 rootsOrDefault _ roots = roots
 
-pathOf : (String, String, List Decl) -> String
-pathOf (_, path, _) = path
+pathOf : LoadedDecls -> String
+pathOf m = m.path
 
 run : String -> List String -> <IO> Unit
 run entry roots = match loadProgramFilesE (_ => None) entry roots
   Err e => ePutStrLn (loadErrorMessage e)
   Ok mods => putStr (unlines (map pathOf mods))
 
-keyLine : (String, String, List Decl) -> String
-keyLine (key, path, _) = "\{key}\t\{path}"
+keyLine : LoadedDecls -> String
+keyLine m = "\{m.modId}\t\{m.path}"
 
 runKeys : String -> List String -> <IO> Unit
 runKeys entry extra =

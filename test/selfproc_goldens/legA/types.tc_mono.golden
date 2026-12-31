@@ -65,13 +65,13 @@ entryHeadMatches : Ty -> List Ty -> List Mono -> Bool
 evidenceHolds : List Mono -> List Mono -> Bool
 expectedParamTypes : Mono -> Int -> List Mono
 findTvName : Int -> List (String, Mono) -> Option String
-firstIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+firstIdConflict : Mono -> Mono -> Option HeadClash
 foldrFun : List Mono -> Mono -> Mono
 funArity : Mono -> Int
 groupArgUnboundIds : List Mono -> List Int
 hasDupI : List Int -> Bool
 hasHeadTycon : Mono -> Bool
-headIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+headIdConflict : Mono -> Mono -> Option HeadClash
 headMonoNode : Mono -> Mono
 headTyNode : Ty -> Ty
 headTySpineNode : Ty -> Ty
@@ -83,8 +83,6 @@ headsClash : Mono -> Mono -> Bool
 headsUnifier : GraphCtx -> Map String Unit -> List Mono -> List Mono -> Option (Ref (List (Int, Mono)))
 idSetInsertAll : List Int -> Map Int Unit -> Map Int Unit
 idsInEveryMember : List Mono -> List Int -> List Int
-implDeclWithReqs : Decl -> List (IfaceRef, List Ty, List Require)
-implDeclsWithReqs : List Decl -> List (IfaceRef, List Ty, List Require)
 indexDebts : Mono -> Mono -> List QualifierDebt
 instantiateFields : GraphCtx -> List Mono -> (List Mono, List Mono) -> List Mono
 instantiateNamedMonos : GraphCtx -> List (String, Mono) -> List (Int, Mono) -> List (String, Mono)
@@ -208,7 +206,7 @@ substOblArgs : GraphCtx -> List Int -> List Mono -> MethodInstantiationSubst -> 
 substRow : GraphCtx -> List (Int, Ref Effvar) -> List (Int, Authority) -> EffRow -> EffRow
 tconBuiltin : String -> Mono
 tconFrom : TyConOrigin -> String -> Mono
-tconIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+tconIdConflict : Mono -> Mono -> Option HeadClash
 tconTupleHead : Int -> Mono
 tconUnresolved : String -> Mono
 testExpectation : Mono

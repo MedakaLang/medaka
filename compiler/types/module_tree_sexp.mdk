@@ -1,6 +1,8 @@
 -- The tree arm's additional rows. Declarations and both evidence tables use
 -- the AST cursor reader so decoding a library never materialises a second AST
 -- made of S-expressions.
+import types.tc_types.{LocalAbs(..)}
+import types.tc_grant_state.{GrantBinder(..), GrantOcc(..)}
 import frontend.ast.{Decl, EvTable}
 import frontend.ast_codec.{declsSExp, evEntriesSExp, readDecls, readEvEntries}
 import support.sexp_value.{
@@ -26,7 +28,6 @@ import types.module_interface_sexp.{
 import types.prelude_interface.{joinKey}
 import types.effect_rows.{Atom}
 import types.module_tree_ids.{treeIdProblem}
-import types.tc_types.{GrantBinder(..), GrantOcc(..), LocalAbs(..)}
 
 grantBinderNode : GrantBinder -> SExp
 grantBinderNode (TopGrantBinder mid n) = tagged "top" [SAtom mid, SAtom n]

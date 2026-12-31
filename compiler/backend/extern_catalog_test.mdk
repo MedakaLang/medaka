@@ -1,3 +1,4 @@
+import types.tc_elab.{grantWholeDomain}
 import support.util.{sentinelExternName}
 import support.diag_codes.{codeText}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -36,7 +37,6 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.ast.{Decl(..), ExternDecl(..)}
 import types.annotate.{annotateProgram}
-import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
 import ir.method_facts.{ctorFieldTypeNames}
 import ir.core_ir_lower.{lowerProgramEmitWith}
@@ -57,7 +57,7 @@ import backend.extern_catalog.{
 import backend.wasm_emit.{emitProgramRecord, makeWasmEmitInput}
 import backend.wasm_symbols.{defectCode}
 
-import eval.eval.{externBindings, ioExternBindings}
+import eval.externs.{externBindings, ioExternBindings}
 import set as S
 
 runtimePath : String

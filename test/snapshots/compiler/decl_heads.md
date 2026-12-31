@@ -1,5 +1,5 @@
 # META
-source_lines=150
+source_lines=149
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's declarations as an importer sees them: every body it does not read
@@ -126,7 +126,6 @@ clauseHead : FunClause -> FunClause
 clauseHead (FunClause pats _) = FunClause pats headBody
 
 -- Whether [e] is the body a head holds in place of its own.
-export
 isHeadBody : Expr -> Bool
 isHeadBody (ELoc site inner) = site == declHeadSite || isHeadBody inner
 isHeadBody _ = False
@@ -175,7 +174,7 @@ headBody = ELoc declHeadSite (ELit LUnit)
 (DFunDef false "letBindHead" ((PCon "LetBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "binder"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "name")) (EApp (EApp (EVar "map") (EVar "clauseHead")) (EVar "clauses"))) (EVar "site")) (EVar "binder")))
 (DTypeSig false "clauseHead" (TyFun (TyCon "FunClause") (TyCon "FunClause")))
 (DFunDef false "clauseHead" ((PCon "FunClause" (PVar "pats") PWild)) (EApp (EApp (EVar "FunClause") (EVar "pats")) (EVar "headBody")))
-(DTypeSig true "isHeadBody" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DTypeSig false "isHeadBody" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isHeadBody" ((PCon "ELoc" (PVar "site") (PVar "inner"))) (EBinOp "||" (EBinOp "==" (EVar "site") (EVar "declHeadSite")) (EApp (EVar "isHeadBody") (EVar "inner"))))
 (DFunDef false "isHeadBody" (PWild) (EVar "False"))
 (DTypeSig true "hasHeadBody" (TyFun (TyCon "Decl") (TyCon "Bool")))
@@ -211,7 +210,7 @@ headBody = ELoc declHeadSite (ELit LUnit)
 (DFunDef false "letBindHead" ((PCon "LetBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "binder"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "clauseHead")) (EVar "clauses"))) (EVar "site")) (EVar "binder")))
 (DTypeSig false "clauseHead" (TyFun (TyCon "FunClause") (TyCon "FunClause")))
 (DFunDef false "clauseHead" ((PCon "FunClause" (PVar "pats") PWild)) (EApp (EApp (EVar "FunClause") (EVar "pats")) (EVar "headBody")))
-(DTypeSig true "isHeadBody" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DTypeSig false "isHeadBody" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isHeadBody" ((PCon "ELoc" (PVar "site") (PVar "inner"))) (EBinOp "||" (EBinOp "==" (EVar "site") (EVar "declHeadSite")) (EApp (EVar "isHeadBody") (EVar "inner"))))
 (DFunDef false "isHeadBody" (PWild) (EVar "False"))
 (DTypeSig true "hasHeadBody" (TyFun (TyCon "Decl") (TyCon "Bool")))

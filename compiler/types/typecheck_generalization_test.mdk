@@ -1,0 +1,430 @@
+-- What a binding's scheme quantifies: the value restriction, literals beside functions, and
+-- local names that shadow a top-level one.
+
+import types.tc_solve_test_support_test.{
+  numericPreludeSource, checkDiagsOver, rendered
+}
+import types.typecheck_test_support_test.{
+  arithmeticPreludeSource, twoNumsPreludeSource, numericErrorCodes, schemesOver
+}
+import test.{expectAll, expectEach, expectEqual}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
+import types.repr.{ppScheme}
+import frontend.resolve.{openWalk, resolveFile}
+import types.typecheck.{
+  checkOneDiags, checkOneSchemeFullK, defaultDriveInputs, tcMsg
+}
+import support.util.{joinNl, lookupAssoc}
+
+handlerDecls : String
+handlerDecls = joinNl [
+  "data Handler (e : Effect) = Handler (Unit -> <e> Unit)",
+  "run : Int -> Handler e -> <e> Unit",
+  "run _ (Handler f) = f ()",
+  "",
+]
+
+test "the value restriction covers a declared row and a declared authority" = expectEach
+  [
+    (
+      "row",
+      expectEqual
+        ["T-SIG-OVER-EXPANSIVE"]
+        (numericErrorCodes
+          (handlerDecls
+            ++ joinNl ["once : Handler e -> <e> Unit", "once = run 1"])),
+    ),
+    (
+      "authority",
+      expectEqual
+        ["T-SIG-OVER-EXPANSIVE"]
+        (numericErrorCodes
+          (joinNl [
+            "extern fetch : (p : String) -> <FileRead p> Int",
+            "pick : Int -> (p : String) -> <FileRead p> Int",
+            "pick _ p = fetch p",
+            "load : (p : String) -> <FileRead p> Int",
+            "load = pick 1",
+          ])),
+    ),
+    (
+      "a value at a declared row generalizes",
+      expectEqual
+        []
+        (numericErrorCodes
+          (handlerDecls
+            ++ joinNl ["idle : Handler e", "idle = Handler (_ => ())"])),
+    ),
+  ]
+
+test "a declared variable does not reach a binding evaluated once" = expectEach
+  [
+    (
+      "row",
+      expectEqual
+        ["T-TYPE-TOO-GENERAL"]
+        (numericErrorCodes
+          (handlerDecls
+            ++ joinNl [
+              "bus = run 1",
+              "send : Handler e -> <e> Unit",
+              "send h = bus h",
+            ])),
+    ),
+    (
+      "the shared evaluation behind a parameter",
+      expectEqual
+        []
+        (numericErrorCodes
+          (handlerDecls
+            ++ joinNl [
+              "bus : Int -> Handler e -> <e> Unit",
+              "bus n = run n",
+              "send : Handler e -> <e> Unit",
+              "send h = bus 1 h",
+            ])),
+    ),
+  ]
+
+test "each use of a record chooses its row parameter" =
+  expectEqual
+    []
+    (numericErrorCodes
+      (joinNl [
+        "data Job (e : Effect) = Job { start : Unit -> <e> Unit, tag : Int }",
+        "loud : Job <Stdout> -> Int",
+        "loud j = j.tag",
+        "warn : Job <Stderr> -> Int",
+        "warn j = j.tag",
+        "relabel : Job <Stderr> -> Int -> Job <Stderr>",
+        "relabel j n = { j | tag = n }",
+        "begin : Job <Stdout> -> <Stdout> Unit",
+        "begin (Job { start, tag }) = start ()",
+      ]))
+
+-- A local binder or parameter that shadows a top-level name is not a reference
+-- to it: the binding stays out of that name's recursive group and keeps its own
+-- generalized scheme, free of the constraint the top-level name's body adds, so
+-- `g` may use it at a type with no `Shout` impl.
+binderShadowSource : List String -> String
+binderShadowSource body =
+  joinNl
+    ([
+        "interface Shout a where",
+        "  shout : a -> Int",
+        "impl Shout Int where",
+        "  shout x = x",
+      ]
+      ++ body)
+
+binderShadowObserved : String -> List String -> (List String, Option String)
+binderShadowObserved name body =
+  let core = desugar (parse arithmeticPreludeSource)
+  let program = desugar (parseLocated (binderShadowSource body))
+  let (errors, _) =
+    checkOneDiags
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "binder_shadow" program)
+  let (_, schemes) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile (openWalk [] core) "binder_shadow" program)
+  (map tcMsg errors, map (p => ppScheme p.psScheme) (lookupAssoc name schemes))
+
+test "a let binder shadowing a top-level name keeps the enclosing scheme its own" =
+  expectEqual
+    ([], Some "a -> a")
+    (binderShadowObserved "f" [
+      "f x = let main = x + 1 in main * 2",
+      "main = shout (f 3)",
+      "g = f 1.5",
+    ])
+
+test "a where binder shadowing a top-level name keeps the enclosing scheme its own" =
+  expectEqual
+    ([], Some "a -> a")
+    (binderShadowObserved "f" [
+      "f x = main * 2",
+      "  where",
+      "    main = x + 1",
+      "main = shout (f 3)",
+      "g = f 1.5",
+    ])
+
+test "a let binder named like any top-level binding keeps the enclosing scheme its own" =
+  expectEqual
+    ([], Some "a -> a")
+    (binderShadowObserved "f" [
+      "f x = let h = x + 1 in h * 2",
+      "h = shout (f 3)",
+      "g = f 1.5",
+      "main = h",
+    ])
+
+test "a parameter shadowing a top-level name keeps the enclosing scheme its own" =
+  expectEqual
+    ([], Some "a -> a")
+    (binderShadowObserved "f" [
+      "f h = h * 2",
+      "h = shout (f 3)",
+      "g = f 1.5",
+      "main = h",
+    ])
+
+test "a match-arm pattern shadowing a top-level name keeps the enclosing scheme its own" =
+  expectEqual
+    ([], Some "(a, b) -> a")
+    (binderShadowObserved "f" [
+      "f x = match x",
+      "  (h, _) => h * 2",
+      "h = shout (f (3, 0))",
+      "g = f (1.5, 0)",
+      "main = h",
+    ])
+
+test "a pattern-guard binder shadowing a top-level name keeps the enclosing scheme its own" =
+  expectEqual
+    ([], Some "Opt a -> a")
+    (binderShadowObserved "f" [
+      "data Opt a = No | Yes a",
+      "f x = match x",
+      "  y if (Yes h) <- y => h * 2",
+      "  _ => 0",
+      "h = shout (f (Yes 3))",
+      "g = f (Yes 1.5)",
+      "main = h",
+    ])
+
+test "a lambda parameter shadowing a top-level name keeps the enclosing scheme its own" =
+  expectEqual
+    ([], Some "a -> a")
+    (binderShadowObserved "f" [
+      "f x = (h => h * 2) x",
+      "h = shout (f 3)",
+      "g = f 1.5",
+      "main = h",
+    ])
+
+test "a block-statement let shadowing a top-level name keeps the enclosing scheme its own" =
+  expectEqual
+    ([], Some "a -> a")
+    (binderShadowObserved "f" [
+      "f x =",
+      "  let h = x + 1",
+      "  h * 2",
+      "h = shout (f 3)",
+      "g = f 1.5",
+      "main = h",
+    ])
+
+test "a let binder shadowing a where sibling keeps the sibling's group apart" =
+  expectEqual
+    ([], Some "Float -> Float")
+    (binderShadowObserved "k" [
+      "k : Float -> Float",
+      "k z = p z + p 1.5",
+      "  where",
+      "    p x = let q = x + 1 in q * 2",
+      "    q = p (3 : Int)",
+    ])
+
+test "mutually recursive top-level and where bindings still form one group" =
+  expectEqual
+    [([], Some "a -> Int"), ([], Some "a -> Int")]
+    [
+      binderShadowObserved "ping" ["ping x = pong x + 1", "pong y = ping y"],
+      binderShadowObserved "outer" [
+        "outer z = ev z",
+        "  where",
+        "    ev n = od n + 1",
+        "    od n = ev n",
+      ],
+    ]
+
+-- The codes of [source] over the two-instance `Num` prelude.
+numericCodes : List String -> List String
+numericCodes source =
+  map fst (checkDiagsOver twoNumsPreludeSource (joinNl source))
+
+test "a tuple holding a literal generalizes its function and keeps the literal at Int" =
+  let source = joinNl ["pair = (1, x => x)", "main = let p = (2, x => x) in p"]
+  let (_, own) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        "probe"
+        (desugar (parseLocated source)))
+  expectEqual ["pair : (Int, a -> a)", "main : (Int, a -> a)"] (rendered own)
+
+test "the function beside a literal is used at two types at every binder" = expectEach
+  [
+    (
+      "top level",
+      expectEqual
+        []
+        (numericCodes [
+          "g = (1, x => x)", "main = (snd g True, snd g 'c')", sndDef
+        ]),
+    ),
+    (
+      "signed",
+      expectEqual
+        []
+        (numericCodes [
+          "g : (Int, a -> a)",
+          "g = (1, x => x)",
+          "main = (snd g True, snd g 'c')",
+          sndDef,
+        ]),
+    ),
+    (
+      "let",
+      expectEqual
+        []
+        (numericCodes [
+          "main =",
+          "  let p = (1, x => x)",
+          "  (snd p True, snd p 'c')",
+          sndDef,
+        ]),
+    ),
+    (
+      "where",
+      expectEqual
+        []
+        (numericCodes [
+          "main = (snd p True, snd p 'c')",
+          "  where",
+          "    p = (1, x => x)",
+          sndDef,
+        ]),
+    ),
+  ]
+
+sndDef : String
+sndDef = "snd (_, y) = y\nfst (x, _) = x"
+
+test "a signature that drops the literal's Num is a missing constraint, not a value restriction" = expectAll
+  [
+    expectEqual ["T-MISSING-CONSTRAINT"] (numericCodes ["g : a", "g = 1"]),
+    expectEqual
+      ["T-MISSING-CONSTRAINT"]
+      (numericCodes ["g : (a, b -> b)", "g = (1, x => x)"]),
+  ]
+
+test "a numeral a where value holds takes the one type its uses fix" = expectEach
+  [
+    (
+      "at N",
+      expectEqual
+        []
+        (numericCodes [
+          "f : N -> N",
+          "f n = pick n (fst p)",
+          "  where",
+          "    p = (100, x => x)",
+          "pick : a -> a -> a",
+          "pick x _ = x",
+          sndDef,
+        ]),
+    ),
+    (
+      "at N and Int",
+      expectEqual
+        ["T-TYPE-MISMATCH"]
+        (numericCodes [
+          "f : N -> Int -> (N, Int)",
+          "f n i = (pick n (fst p), pick i (fst p))",
+          "  where",
+          "    p = (100, x => x)",
+          "pick : a -> a -> a",
+          "pick x _ = x",
+          sndDef,
+        ]),
+    ),
+  ]
+
+test "a cell beside a literal keeps the tuple at one type" =
+  let body =
+    tail =>
+      numericCodes
+        ([
+            "extern Ref : a -> Ref a",
+            "same : a -> a -> Int",
+            "same _ _ = 1",
+          ]
+          ++ tail
+          ++ [sndDef])
+  expectEach [
+    (
+      "let",
+      expectEqual
+        ["T-TYPE-MISMATCH"]
+        (body [
+          "main =",
+          "  let p = (1, Ref [])",
+          "  (same (snd p) (Ref [True]), same (snd p) (Ref ['c']))",
+        ]),
+    ),
+    (
+      "where",
+      expectEqual
+        ["T-TYPE-MISMATCH"]
+        (body [
+          "main = (same (snd p) (Ref [True]), same (snd p) (Ref ['c']))",
+          "  where",
+          "    p = (1, Ref [])",
+        ]),
+    ),
+    (
+      "signed",
+      expectEqual
+        ["T-SIG-OVER-EXPANSIVE"]
+        (body ["p : (Int, Ref (List a))", "p = (1, Ref [])"]),
+    ),
+  ]
+
+test "a body that needs Num its signature omits is rejected as a missing constraint" =
+  expectEqual
+    ["T-MISSING-CONSTRAINT"]
+    (map
+      fst
+      (checkDiagsOver numericPreludeSource (joinNl ["f : a -> a", "f x = 1"])))
+
+test "a body whose signature declares Num is accepted" =
+  expectEqual
+    []
+    (map
+      fst
+      (checkDiagsOver
+        numericPreludeSource
+        (joinNl ["f : Num a => a -> a", "f x = 1"])))
+
+test "a local literal is defaulted at its own boundary and checks" =
+  expectEqual
+    []
+    (map
+      fst
+      (checkDiagsOver numericPreludeSource (joinNl ["main = let z = 2 in z"])))
+
+test "with no prelude an operator checks, and constrains nothing" =
+  expectEqual
+    (
+      [],
+      [
+        "plus : a -> a -> a",
+        "same : a -> a -> Bool",
+        "less : a -> a -> Bool",
+        "join : a -> a -> a",
+      ],
+    )
+    (schemesOver
+      ""
+      (joinNl [
+        "plus x y = x + y",
+        "same x y = x == y",
+        "less x y = x < y",
+        "join x y = x ++ y",
+      ]))
