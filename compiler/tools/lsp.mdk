@@ -1,165 +1,104 @@
-import support.diag_codes.{DiagCode(..), codeText}
-import tools.request_id.{requestIdIn}
-import tools.syntax_queries.{
-  symbolsFromRecovered, innerDecl, jPosition, jRange
-}
-import tools.snapshot_syntax.{
-  PreparedSyntax, parseSnapshotSyntax, prepareSnapshotSyntaxWithCheckedDecls,
-  defaultParseOptions, snapshotSyntaxSource
-}
-import tools.syntax_cache.{
-  SyntaxCache, emptySyntaxCache, defaultSyntaxCacheLimits, lookupSyntax,
-  insertSyntax, invalidateSyntax
-}
-import frontend.syntax_source.{
-  syntaxStructural, syntaxIndex, syntaxTokens, syntaxTokenSpans, SourceSpan(..)
-}
-import frontend.parse_result.{parsedDecls, parsedPositions}
-
-import tools.lsp_diagnostics.{
-  diagnosticJsonOr, diagnosticWithRange, parseDiagnosticJson,
-  parseDiagnosticActions, snapshotJson
-}
-import tools.source_snapshot.{
-  SourceSnapshot, SourceRevision(..), SnapshotId(..), makeSnapshot
-}
-import frontend.parse_diagnostic.{
-  ParseDiagnostic, diagnosticCode, diagnosticLoc
-}
-import driver.errors_beside.{errorsBeside}
-import driver.parse_failures.{parseFailures}
--- lint-disable-file rule-duplicate-body
--- (A handful of small pure cursor/env helpers here — identifierAt/
---  prefixBefore/jHover/… — are intentionally mirrored in
---  compiler/entries/playground_main.mdk, which cannot import this module: doing so
---  drags tools.fmt + io into that entry's graph and trips a pre-existing
---  multi-module flat-union conflation.  The duplication is deliberate; see the
---  note atop playground_main.mdk.)
 -- compiler/tools/lsp.mdk — the language server `medaka lsp`: JSON-RPC over stdio, the
--- open documents with what the last check of each kept, and a handler for each request.
--- `initializeResultFor` lists what is advertised.  Every change of a document sends its
--- whole text.
+-- capabilities `initializeResultFor` lists, the handler of each request and the session
+-- loop.  Every change of a document sends its whole text.
 --
--- The runtime/core prelude sources are threaded in from the driver
--- (lsp_main.mdk reads them once at startup) so `analyze` can run the full
--- resolve+typecheck pipeline per document.
+-- The runtime and core prelude sources are threaded in from the driver, which reads them
+-- once at startup.
 
-import json.{
-  Json(..),
-  jObject,
-  jArray,
-  render,
-  parse,
-  get,
-  asString,
-  asInt,
-  asArray,
-}
-import driver.interface_files.{
-  PreludeInputs(..), FactReceipt, stdlibModuleParser, seedSessionFacts
-}
+import driver.check_json.{judgeQuery}
 import driver.diagnostics.{
   Diag(..), DiagId(..), diagIdIsSyntax, eachPlace, Severity(..), mkDiag,
-  fileFront, InternalExterns(..), FrontOutput(..), analyzeProjectKeyedSources,
-  SourcesAnalysis(..), loadErrorDiag, withOverrideNotes, projectEntryAnalysisOr,
-  ProjectLoad(..), rootsOwnership, checkQuery, GraphId, graphIdSame,
-  internalFrontWalk
+  fileFront, InternalExterns(..), analyzeProjectKeyedSources, loadErrorDiag,
+  withOverrideNotes, projectEntryAnalysisOr, ProjectLoad(..), rootsOwnership,
+  checkQuery, GraphId, graphIdSame
 }
-import driver.stdlib_exports.{stdlibExportsReader}
-import driver.pass_cache.{clearProjectPassEntries}
-import driver.check_json.{judgeQuery}
+import driver.errors_beside.{errorsBeside}
+import driver.interface_files.{
+  PreludeInputs, FactReceipt, stdlibModuleParser, seedSessionFacts
+}
 import driver.loader.{
-  LoadError(..), isPreludeFile, stdlibHolds, entryFileFrom, parseCachedLocated,
-  retainParsed, clearLoadedSourceRecords, GraphJudged, judgeGraphFrom,
-  overrideNotesOf, targetSearchRootsOf, loadErrorMessage, EntryTrust(..),
-  entryTrustFrom, DerivedProject(..), deriveProject, projectDirOf,
-  projectRootFrom, textEntry, namesPrelude
+  LoadError(..), stdlibHolds, entryFileFrom, parseCachedLocated, retainParsed,
+  clearLoadedSourceRecords, GraphJudged, judgeGraphFrom, overrideNotesOf,
+  targetSearchRootsOf, loadErrorMessage, projectDirOf, projectRootFrom,
+  textEntry, namesPrelude
 }
 import driver.package_graph.{
   PackageError, faultSites, faultManifests, rootDependent, graphPackages,
   rootPackageDir
 }
+import driver.parse_failures.{parseFailures}
+import driver.pass_cache.{clearProjectPassEntries}
+import driver.stdlib_exports.{stdlibExportsReader}
+import frontend.ast.{Decl(..), Loc(..), LetBind(..)}
+import frontend.desugar_cache.{desugaredPrelude}
+import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
+import frontend.parse_diagnostic.{
+  ParseDiagnostic, diagnosticCode, diagnosticLoc
+}
+import frontend.parse_result.{parsedDecls, parsedPositions}
+import frontend.parser.{
+  ParseError, parseLocatedResult, parseWithPositionsOpt, positionsDecls,
+  Positions, DeclPos, declPosLine, declPosNameLoc
+}
+import frontend.resolve.{fileDriveName}
+import frontend.resolve_trust.{internalExterns}
+import frontend.syntax_source.{
+  syntaxStructural, syntaxIndex, syntaxTokens, syntaxTokenSpans, SourceSpan(..)
+}
+import frontend.visibility.{corePrivateNames}
+import int as Int
+import json.{Json(..), jObject, jArray, get, asInt, asArray}
+import list.{
+  dropWhile, head, take, unique, zip, uniqueOn, maximumBy, findMap, reverse,
+  lookup
+}
+import string.{endsWith, split, splitOnce, stripPrefix}
+import support.char.{isIdentChar}
+import support.diag_codes.{DiagCode(..), codeText}
+import support.display_text.{displayText}
+import support.manifest.{manifestThere}
 import support.ordmap.{
   OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
-import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
-import support.manifest.{manifestThere}
-import tools.lsp_actions.{
-  KeptLint, codeActionKinds, documentActions, kindAsked, quickFixKind
-}
-import tools.lsp_imports.{importActions}
-import tools.format_range.{rangeEdits}
-import tools.source_edits.{Replacement(..)}
-import tools.lsp_client.{
-  Client(..), actionFor, clientOf, plainClient, watchRegistration, workspaceEdit
-}
-import tools.lsp_folding.{foldingRanges}
-import tools.lsp_signature.{signatureHelp}
-import tools.lsp_symbols.{workspaceSymbols}
-import tools.signature_site.{CallSite(..), callSiteAt}
-import tools.lsp_publish.{
-  notUnder, Owner(..), Ledger, emptyLedger, withOwned, homing, closing,
-  publications, readersOf, fileUri, uriLocalPath, uriSpellings, projectOwners,
-  shownTo
-}
+import support.path.{canonicalOrSelf}
+import support.pinned_paths.{pinnedRefusal}
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
   offsetToUtf16Position
 }
-import tools.lsp_positions.{jRangeOfLoc, locToLspRange, lspPositionToOffset}
-import tools.lsp_rename.{documentEdit, renamable, renameEdits}
-import tools.text_edits.{FileEdit(..)}
-import driver.profile_select.{carryManifestProfileIn}
-import frontend.parser.{
-  ParseError,
-  parseLocatedResult,
-  parseWithPositionsOpt,
-  positionsDecls,
-  Positions,
-  DeclPos,
-  declPosLine,
-  declPosNameLoc,
-}
-import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import frontend.resolve.{fileDriveName, resolveFile}
-import frontend.resolve_trust.{internalExterns, TrustClass(..)}
-import support.char.{isIdentChar}
-import support.display_text.{displayText}
-import support.util.{utf8Len, startsWith, allList, preludeModuleId}
-import string.{endsWith, split, splitOnce, stripCR, stripPrefix, indexOf}
-import int as Int
-import array.{get as arrayAt}
-import regex.{Regex, compileOrPanic, find}
-import frontend.desugar.{desugarStamped}
-import frontend.desugar_cache.{desugaredPrelude}
-import frontend.visibility.{corePrivateNames}
-import types.repr.{Mono(..), Scheme(..)}
-import types.tc_mono.{headMonoNode}
-import types.type_spelling.{TypeScope, scopeOfFile}
-import types.publish.{
-  PubScheme(..),
-  PartialAnalysis(..),
-  ScopeNames(..),
-  TcReport(..),
-  ppPubScheme,
-  pubSchemeIn,
-  publishedEntrySchemes,
-}
-import tools.target_gate.{withTargetRefusal}
-import types.typecheck.{driveInputsFor, checkOneReportK, entrySplit}
-import types.target_profile.{selectedProfile}
-import tools.fmt.{formatSourceChecked}
-import support.pinned_paths.{pinnedRefusal}
-import tools.lint_scope.{
-  Binder(..), BinderKind(..), FileScopes, bindersNamed, binderOf, buildScopes,
-  isLocalBinder
-}
-import tools.name_places.{NamePlace(..), isUpperName}
-import tools.doctest_code.{placedCode}
-import tools.doc.{docsAbove}
-import tools.source_tokens.{Tok(..)}
+import support.util.{startsWith, allList}
 import tools.agent_symbols.{
   Session, Site(..), SymbolKind(..), flushStores, newSession
+}
+import tools.completion_site.{
+  CompletionSite, Wanted(..), completionSiteAt, localsInScope, receiverText
+}
+import tools.doc.{docsAbove}
+import tools.doctest_code.{placedCode}
+import tools.fmt.{formatSourceChecked}
+import tools.format_range.{rangeEdits}
+import tools.lint_scope.{Binder, bindersNamed}
+import tools.lsp_actions.{
+  KeptLint, codeActionKinds, documentActions, kindAsked, quickFixKind
+}
+import tools.lsp_client.{
+  Client, actionFor, clientOf, plainClient, watchRegistration, workspaceEdit
+}
+import tools.lsp_diagnostics.{
+  diagnosticWithRange, parseDiagnosticJson, parseDiagnosticActions,
+  snapshotJson, wholeDocRange, diagsToJson
+}
+import tools.lsp_env.{
+  docEnv, reportEnv, HoverEnv, hoverEnvOf, HoverHit(..), NameSort(..),
+  writtenNameAt, scopesOf, hoverSchemeAt, binderScheme, ppHoverScheme,
+  recordTypeOf, recordOf, scopesOfSource
+}
+import tools.lsp_folding.{foldingRanges}
+import tools.lsp_imports.{importActions}
+import tools.lsp_message.{
+  requestUri, logLine, writeMessage, responseMsg, errorMsg, notificationMsg,
+  lastChangeText, fieldOr, fieldStr, methodOf, changedDocument, waitingMessages,
+  takenBack, requestIdOf
 }
 import tools.lsp_names.{
   Asked, ProjectDocument(..), askedAt, askedLoc, askedPath, askedText,
@@ -167,30 +106,50 @@ import tools.lsp_names.{
   moduleMembers, recordFields, referenceSites, snapshotOfDocument,
   undecidedReads, withReads
 }
+import tools.lsp_placement.{
+  mcpDocumentKey, documentId, pathOfUri, Placement(..), placementOf, placedName,
+  placedTrust, placedRoots, selectProfileOf, ledgerKey, documentKey, openNames,
+  openTable, ownFirst, nameOfPath, openDocumentAt
+}
+import tools.lsp_positions.{
+  jRangeOfLoc, locToLspRange, lspPositionToOffset, sourceCursor,
+  sourceCursorIndexed
+}
+import tools.lsp_publish.{
+  notUnder, Owner(..), Ledger, emptyLedger, withOwned, homing, closing,
+  publications, readersOf, projectOwners, shownTo
+}
+import tools.lsp_rename.{documentEdit, renamable, renameEdits}
+import tools.lsp_signature.{signatureHelp}
+import tools.lsp_symbols.{workspaceSymbols}
+import tools.name_places.{NamePlace(..), isUpperName}
 import tools.receivers.{
   Receiver(..), boundReceiver, receivedValue, withReceivers
 }
+import tools.request_id.{requestIdIn}
+import tools.signature_site.{CallSite, callSiteAt}
+import tools.snapshot_syntax.{
+  PreparedSyntax, parseSnapshotSyntax, prepareSnapshotSyntaxWithCheckedDecls,
+  defaultParseOptions, snapshotSyntaxSource
+}
+import tools.source_edits.{Replacement(..)}
 import tools.source_repair.{namesText, repairedText, signaturesBut}
-import types.type_spelling.{anyScope}
-import tools.completion_site.{
-  CompletionSite(..), Wanted(..), completionSiteAt, localsInScope, receiverText
+import tools.source_snapshot.{
+  SourceSnapshot, SourceRevision(..), SnapshotId(..), makeSnapshot
 }
-import list.{
-  dropWhile, head, take, unique, zip, uniqueOn, maximumBy, partition, findMap,
-  reverse, lookup
+import tools.syntax_cache.{
+  SyntaxCache, emptySyntaxCache, defaultSyntaxCacheLimits, lookupSyntax,
+  insertSyntax, invalidateSyntax
 }
-import frontend.ast.{
-  TyConOrigin(..),
-  locLine,
-  Decl(..),
-  ExternDecl(..),
-  Ty(..),
-  Loc(..),
-  Variant(..),
-  ConPayload(..),
-  LetBind(..),
-  UsePath(..),
+import tools.syntax_queries.{symbolsFromRecovered, innerDecl, jPosition, jRange}
+import tools.target_gate.{withTargetRefusal}
+import types.publish.{
+  PubScheme, PartialAnalysis, ScopeNames, TcReport, ppPubScheme, pubSchemeIn,
+  publishedEntrySchemes
 }
+import types.target_profile.{selectedProfile}
+import types.type_spelling.{TypeScope, anyScope}
+import types.typecheck.{driveInputsFor}
 
 -- ── open-document store ─────────────────────────────────────────────────────
 -- uri → source text.  A plain association list; LSP sessions open a handful of
@@ -248,21 +207,6 @@ docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs
   { cache |
     ecSyntax = invalidateSyntax uri cache.ecSyntax,
   }
-
--- The key an MCP door gives a caller's `file` path as a document's uri.  The
--- LSP reads a uri by RFC 3986 section 3.1, so a relative path whose text before
--- its first `/` holds a `:` would name a scheme, and a path with no `/` would
--- name no directory.  Those two get `./` in front; an absolute path, a path
--- already starting `./` or `../`, and any other relative path keep their text.
-export
-mcpDocumentKey : String -> String
-mcpDocumentKey path
-  | startsWith "/" path || startsWith "./" path || startsWith "../" path = path
-  | otherwise = match indexOf "/" path
-    None => "./" ++ path
-    Some slash => match indexOf ":" path
-      Some colon => if colon < slash then "./" ++ path else path
-      None => path
 
 -- Replace what `uri`'s publish kept; `None` drops the previous entry.
 docsKeep : String -> Option Kept -> Docs -> Docs
@@ -358,20 +302,6 @@ parsedOr src prepared = match snapshotSyntaxSource prepared
   Some _ => structuralParsed prepared
   None => parseWithPositionsOpt src
 
--- ── JSON helpers ────────────────────────────────────────────────────────────
-
--- Loc-less diagnostics retain their whole-line range.
-wholeDocRange : String -> Json
-wholeDocRange src =
-  match offsetToUtf16Position (indexSource src) (stringLength src)
-    Some (line, _) => jRange 0 0 line 0
-    None => JNull
-
-diagsToJson : String -> List Diag -> List Json
-diagsToJson src diags =
-  let index = indexSource src
-  map (diagnosticJsonOr index (wholeDocRange src)) (flatMap eachPlace diags)
-
 -- ── document store accessor (request handlers) ──────────────────────────────
 -- Look up an open document's source by uri.  Request handlers (formatting/
 -- documentSymbol/definition/highlight) read the buffer the client last sent.
@@ -411,67 +341,6 @@ formattingEdits src = match tokenizeWithOffsetPairs src
             ("newText", JString formatted),
           ],
         ]
--- unparseable → no edits (client keeps buffer)
-
--- ── textDocument/documentSymbol ─────────────────────────────────────────────
--- parseWithPositions → zip decls with their DeclPos (1-based line..end_line) →
--- one DocumentSymbol per decl: { name, kind, range, selectionRange, children }.
--- Consecutive same-name decls (a signature + its clauses, or a multi-clause
--- function) COLLAPSE to a single outline symbol spanning them (#300 part 3), so a
--- 2-clause dirGo is one entry, not three.  `range` is decl-level: (line-1,
--- 0)..(end_line-1, 0).  selectionRange is the decl's real NAME-token span
--- (#331, `DeclPos`'s third field / `declPosNameLoc`) — for `DImpl` this is
--- its head TYPE's `TyCon` token, falling back to the `impl` keyword for a
--- fully-parametric head (F4/increment 5) — or the same col-0 `range` on the
--- rare miss.  Child symbols (variant ctors/fields/methods/let-binds) carry
--- their OWN name spans (increment 2).  SymbolKind codes are the LSP spec
--- integers (Struct=23,
--- Method=6, Field=8, Enum=10, EnumMember=22, Interface=11, Class=5,
--- Function=12, Variable=13, TypeParameter=26, Event=24).  Mirrors
--- symbol_of_decl's kind mapping + child nesting.
-
--- ── typecheck-env build (hover / completion / inlayHint) ────────────────────
--- The handlers run `checkProgram prog`
--- (which prepends the prelude) and look names up in the returned env.  The
--- handlers need the FULL visible env — a hover or a completion lands on a
--- prelude name (`map`, `println`) as readily as on one the buffer declares — so
--- this returns the prelude's schemes as well as the buffer's own.
---
--- This is the MODULE arm, via `checkOneSchemeFullK`
--- (the buffer is a degenerate one-module graph, `"__user__"` as its id, matching
--- `checkOneToLinesWithRuntime`'s own rootId convention).  It hands back
--- `(preludeSchemes, ownSchemes)` separately, and `HoverEnv` keeps them apart:
--- a lookup asks the buffer's own schemes first, so a buffer binding that shadows
--- a prelude name answers for it
--- (#2054's shape on the Flat arm; see `checkModulesEntryFullSplitK`'s note).
--- [userRaw] is the buffer parsed through `parseLocatedResult`, not `parseResult`: the
--- LOCATED entry is the only one that sets the parser's loc-state refs, so it is
--- the only one whose `PVar`/`PAs` binders carry a REAL `Loc`.  `recordLocalBind`
--- now keeps those spans (#2092) and the hover path selects a local by position,
--- so an unlocated parse here would silently degrade every single-file buffer's
--- binders to a placeholder span and put the prelude back in front of a local
--- that shadows it.  The import-bearing path already parses located (the loader
--- uses `parseLocatedResult`).  Prelude sources go through the S-1 memoized
--- `parsePrelude` (the cheap unlocated entry, cached) and are parsed FIRST, so
--- the live loc-state at typecheck time is this buffer's.
-docEnv : PreludeInputs -> String -> List Decl -> HoverEnv
-docEnv prelude docId userRaw =
-  -- Hover, completion and inlay hints report no faults, so the env is built
-  -- with the internal-extern guard off whatever the buffer's file is trusted for.
-  let walk = internalFrontWalk [] prelude.pnRuntimeSrc prelude.pnCoreSrc
-  let resolved =
-    resolveFile walk (fileDriveName docId) (desugarStamped docId "" userRaw)
-  reportEnv
-    docId
-    (checkOneReportK (driveInputsFor !selectedProfile False []) False resolved)
-
--- The single-document env of a drive's report: its own schemes and the
--- prelude's (see `docEnv`), with the locals and seed of its partial analysis.
-reportEnv : String -> TcReport -> HoverEnv
-reportEnv docId report =
-  let (preludeSchemes, entry) = entrySplit report
-  let env = hoverEnvOf entry.schemes preludeSchemes report.trPartial
-  { env | heTypeScope = scopeOfFile docId env.heTypeScope }
 
 -- `docEnv` answered from what the buffer's last publish kept, when that
 -- publish analyzed exactly `src`; otherwise a fresh drive over its declarations
@@ -489,41 +358,6 @@ docEnvFor prelude uri src decls docs = match docsKept uri docs
       prelude
       (documentId prelude.pnStdlibDir (placementOf prelude.pnStdlibDir uri))
       decls
-
--- The module id of a document analysed alone: the prelude's for the prelude's own
--- file, and none for any other.
-documentId : String -> Placement -> <IO> String
-documentId stdlibDir (OnDisk file _) =
-  if isPreludeFile stdlibDir file then preludeModuleId else ""
-documentId _ (NoFile _) = ""
-
--- The lookup tiers one drive gave a document: the entry's own schemes, then the
--- prelude's (a project's are in its seed), then the locals and the import seed
--- its `PartialAnalysis` holds, with the names an import binds and the capitalised
--- names the document can write.
-data HoverEnv = HoverEnv {
-  heSchemes : List (String, PubScheme),
-  hePrelude : List (String, PubScheme),
-  heLocals : List (String, PubScheme, Option Loc),
-  heSeed : List (String, PubScheme),
-  heImported : OrdMap Unit,
-  heTypeScope : TypeScope,
-  heNames : Unit -> ScopeNames,
-}
-
-hoverEnvOf : List (String, PubScheme) ->
-  List (String, PubScheme) ->
-  PartialAnalysis ->
-  HoverEnv
-hoverEnvOf schemes prelude pa = HoverEnv {
-  heSchemes = schemes,
-  hePrelude = prelude,
-  heLocals = pa.paLocals,
-  heSeed = pa.paSeed,
-  heImported = pa.paImported,
-  heTypeScope = pa.paTypeScope,
-  heNames = pa.paNames,
-}
 
 -- Lookup a name's Scheme in the env (mirror repl.mdk lookupScheme / OCaml
 -- List.assoc_opt).
@@ -746,152 +580,6 @@ keptGraph uri src docs current = match docsKept uri docs
     if keptSrc == src && graphIdSame keptId current then Some pa else None
   _ => None
 
--- A hover hit, tagged by the tier that answered it.  An env hit
--- carries the context its binding was published with, and so do a local and a
--- seed hit: each was frozen with its own context when the drive captured it.
--- The tag records which tier answered (F2, the #2054 family).
-data HoverHit = EnvHit PubScheme | LocalHit PubScheme | SeedHit PubScheme
-
--- An identifier under a cursor: its text and place, and as the source writes it,
--- with the qualifier in front when it has one.
--- [wnHead] marks the first name of a line, outside braces: where a clause of a
--- `where` or `let` helper is named.
-data WrittenName = WrittenName {
-  wnText : String,
-  wnLoc : Loc,
-  wnQualified : Option String,
-  wnHead : Bool,
-  wnSort : NameSort,
-}
-
--- What kind of thing a name stands for where it is written.  A field, after a `.` that no
--- qualifier is before or as a label, has no scheme here.
-data NameSort =
-  | SortValue
-  | SortConstructor
-  | SortType
-  | SortField
-  | SortQualifier
-  deriving (Eq)
-
-nameSort : Tok -> NamePlace -> NameSort
-nameSort tok place =
-  let upper = isUpperName tok.tkText
-  match place
-    _ if tok.tkQualifier => SortQualifier
-    PlaceType | PlaceTypeHead => SortType
-    PlaceField => SortField
-    PlaceImport if upper => SortType
-    _ if upper => SortConstructor
-    _ => SortValue
-
--- The name that covers the (0-based) line and column or ends there, or None on a
--- string's text, a comment, an operator or a blank.  No two names touch.
-writtenNameAt : List (Tok, NamePlace) -> (Int, Int) -> Option WrittenName
-writtenNameAt tokens = nameCovering (writtenNames tokens)
-
-nameCovering : List WrittenName -> (Int, Int) -> Option WrittenName
-nameCovering names (line, col) =
-  findMap
-    (name => match name.wnLoc
-      Loc _ l c _ ec if l == line + 1 && c <= col && col <= ec => Some name
-      _ => None)
-    names
-
-writtenNames : List (Tok, NamePlace) -> List WrittenName
-writtenNames tokens = go None 0 [] tokens
-  where
-    go _ _ names [] = reverse names
-    go before above names ((tok, place) :: rest) =
-      let line = locLine tok.tkLoc
-      let qualifier = if tok.tkAfterDot && not tok.tkPath then before else None
-      let name = WrittenName {
-        wnText = tok.tkText,
-        wnLoc = tok.tkLoc,
-        wnQualified = map (q => "\{q}.\{tok.tkText}") qualifier,
-        wnHead = above < line && not tok.tkInBrace,
-        wnSort =
-          if tok.tkAfterDot && not tok.tkPath && isNone qualifier then
-            SortField
-          else
-            nameSort tok place,
-      }
-      let next = if tok.tkQualifier then Some tok.tkText else None
-      go next line (name :: names) rest
-
--- The lexical scopes of a buffer that parses.
-scopesOf : Option (List Decl, Positions) -> Option FileScopes
-scopesOf = map ((decls, _) => buildScopes decls)
-
--- The scheme of the binding a name refers to where it stands.  A name a local
--- binder of the buffer binds has that binder's scheme, or none when the drive
--- captured none for it: another binding of the same spelling is not its type.
--- Any other name is a global, looked up as it is written.  A type, a variable of one and
--- a label have no scheme.
-hoverSchemeAt : Option FileScopes -> HoverEnv -> WrittenName -> Option HoverHit
-hoverSchemeAt scopes env name = match name.wnQualified
-  _ if name.wnSort == SortField || name.wnSort == SortType => None
-  _ if isUpperName name.wnText =>
-    if name.wnSort == SortConstructor then
-      (env.heNames ()).snCtors
-        |> lookup (optionOr name.wnText name.wnQualified)
-        |> map EnvHit
-    else
-      None
-  Some qualified => globalScheme qualified env
-  None => match flatMap (localBinderAt name) scopes
-    Some binder => map LocalHit (binderScheme binder env.heLocals)
-    None => globalScheme name.wnText env
-
--- The env carries neither the import seed's names nor `runtime.mdk`'s externs.
-globalScheme : String -> HoverEnv -> Option HoverHit
-globalScheme name env = match lookup name (env.heSchemes ++ env.hePrelude)
-  Some p => Some (EnvHit p)
-  None => map SeedHit (lookup name env.heSeed)
-
-localBinderAt : WrittenName -> FileScopes -> Option Binder
-localBinderAt name scopes = match binderOf scopes name.wnLoc
-  Some binder =>
-    if isLocalBinder binder && binder.binderName == name.wnText then
-      Some binder
-    else
-      None
-  None => if name.wnHead then clauseBinder name scopes else None
-
--- The helper whose later clause [name] heads, a place the scope model holds no
--- site for: layout puts it under the first clause, so it is the last binder of the
--- name above it in its own column.
-clauseBinder : WrittenName -> FileScopes -> Option Binder
-clauseBinder name scopes =
-  let (Loc _ line col _ _) = name.wnLoc
-  let above b = match b.binderSpan
-    Loc _ l c _ _ => b.binderKind == BWhere && c == col && l < line
-  maximumBy
-    (a b => compare (locLine a.binderSpan) (locLine b.binderSpan))
-    (filter above (bindersNamed scopes name.wnText))
-
--- The scheme the drive captured where [binder] stands.
-binderScheme : Binder ->
-  List (String, PubScheme, Option Loc) ->
-  Option PubScheme
-binderScheme binder locals =
-  findMap
-    ((name, scheme, loc) => match loc
-      Some at if name == binder.binderName && sameStart at binder.binderSpan =>
-        Some scheme
-      _ => None)
-    locals
-
-sameStart : Loc -> Loc -> Bool
-sameStart (Loc _ l1 c1 _ _) (Loc _ l2 c2 _ _) = l1 == l2 && c1 == c2
-
--- Render a hit with the context it was published with: an own binding never
--- takes the prelude's context, and a prelude binding takes its own.
-ppHoverScheme : TypeScope -> HoverHit -> String
-ppHoverScheme scope (EnvHit p) = ppPubScheme (pubSchemeIn scope p)
-ppHoverScheme scope (LocalHit p) = ppPubScheme (pubSchemeIn scope p)
-ppHoverScheme scope (SeedHit p) = ppPubScheme (pubSchemeIn scope p)
-
 -- Build the Hover { contents: MarkupContent{ kind:"markdown", value } } object.
 handleHover : PreludeInputs -> Json -> Json -> Docs -> <IO> Docs
 handleHover prelude idJson params docs =
@@ -1079,24 +767,6 @@ memberKind KindType = kindType
 memberKind KindInterface = kindInterface
 memberKind KindEffect = kindLabel
 memberKind _ = kindFunction
-
--- The type of the value [tok] names, without its arguments, when it may be a record's.
-recordTypeOf : Option FileScopes -> HoverEnv -> Tok -> Option RecordType
-recordTypeOf scopes env tok = do
-  name <- head (writtenNames [(tok, PlaceValue)])
-  hit <- hoverSchemeAt scopes env name
-  recordOf hit
-
-recordOf : HoverHit -> Option RecordType
-recordOf (EnvHit p | LocalHit p | SeedHit p) =
-  let (Forall _ _ _ _ _ t) = p.psScheme
-  match headMonoNode t
-    TCon name (OriginModule declarer) => Some (DeclaredIn declarer name)
-    TCon name _ => Some (Written name)
-    _ => None
-
-scopesOfSource : String -> Option FileScopes
-scopesOfSource text = scopesOf (parseWithPositionsOpt text)
 
 -- [ask] of the text [text] for the document [uri], which holds another when the text
 -- was made for the question.  Such a text is no source to fall back on later.
@@ -1357,128 +1027,6 @@ handleInlayHint prelude idJson params docs =
         readAs uri (repairedSource src) docs (text held =>
           jArray (inlayHints prelude uri text held))
   writeMessage (responseMsg idJson result)
-
--- ── request-position helpers ────────────────────────────────────────────────
-sourceCursor : String -> Json -> Option (Int, Int)
-sourceCursor src params = sourceCursorIndexed (indexSource src) params
-
-sourceCursorIndexed : SourceIndex -> Json -> Option (Int, Int)
-sourceCursorIndexed index params = do
-  pos <- get "position" params
-  off <- lspPositionToOffset index pos
-  map ((line, col) => (line - 1, col)) (offsetToSourcePosition index off)
-
--- params.textDocument.uri for a request.
-requestUri : Json -> Option String
-requestUri params = fieldStr "uri" (fieldOr "textDocument" params)
-
--- ── logging (crash diagnosis) ───────────────────────────────────────────────
---
--- Append-only session log so an unrecoverable panic leaves the CRASHING message
--- as the last line: each incoming body is logged BEFORE dispatch, and a
--- "handled" marker is logged AFTER dispatch returns.  A `recv` with no following
--- `handled` ⇒ the panic was in that message's dispatch.  Path: $MEDAKA_LSP_LOG,
--- else /tmp/medaka-lsp.log.  appendFile opens/appends/closes each call, so every
--- line is durable before the next step (no buffering to strand a pre-crash
--- entry).  Always on during the soak/dev phase; gate behind an env flag if noisy.
--- Each line is prefixed with the wall-clock epoch seconds (`wallTimeSec`, native
--- since the extern was wired) so log entries correlate to when a crash happened.
-logFilePath : Unit -> <IO> String
-logFilePath _ = match getEnv "MEDAKA_LSP_LOG"
-  Some v => if v == "" then "/tmp/medaka-lsp.log" else v
-  None => "/tmp/medaka-lsp.log"
-
-logLine : String -> <IO> Unit
-logLine s =
-  let ts = wallTimeSec ()
-  bestEffort
-    "the log is diagnostic only; a failed append must not take the language server down"
-    (appendFile
-      (logFilePath ())
-      (stringConcat [floatToString ts, " ", s, "\n"]))
-
--- ── JSON-RPC framing ────────────────────────────────────────────────────────
-
--- Write a JSON value as a Content-Length-framed JSON-RPC packet to stdout,
--- then flush (the buffered stdout would otherwise strand the response).
-writeMessage : Json -> <IO> Unit
-writeMessage j =
-  let body = render j
-  let n = utf8Len body
-  let header = stringConcat ["Content-Length: ", intToString n, "\r\n\r\n"]
-  putStr header
-  putStr body
-  flushStdout ()
-
--- Content-Length counts BYTES on the wire, but `stringLength` counts Unicode
--- CODEPOINTS.  Medaka source routinely carries multibyte UTF-8 (em-dashes,
--- arrows, box-drawing in comments), and any response embedding that text (a
--- diagnostic, a documentSymbol body) would otherwise under-declare its length —
--- the client then reads too few bytes and the frame boundary slips ("Header must
--- provide a Content-Length property", server shutdown).  utf8Len / utf8CharWidth
--- live in `compiler/support/util.mdk` (imported above).
-
--- A JSON-RPC response envelope: { jsonrpc, id, result }.
-export
-responseMsg : Json -> Json -> Json
-responseMsg idJson result =
-  jObject [("jsonrpc", JString "2.0"), ("id", idJson), ("result", result)]
-
--- A JSON-RPC error response: { jsonrpc, id, error: { code, message } }.
-export
-errorMsg : Json -> Int -> String -> Json
-errorMsg idJson code message = jObject [
-  ("jsonrpc", JString "2.0"),
-  ("id", idJson),
-  ("error", jObject [("code", JInt code), ("message", JString message)]),
-]
-
--- A JSON-RPC notification envelope: { jsonrpc, method, params }.
-notificationMsg : String -> Json -> Json
-notificationMsg meth params = jObject [
-  ("jsonrpc", JString "2.0"),
-  ("method", JString meth),
-  ("params", params),
-]
-
--- ── header reading ──────────────────────────────────────────────────────────
---
--- Read header lines via readLineOpt until a blank line, accumulating the
--- Content-Length.  readLineOpt strips the trailing '\n'; a CRLF line therefore
--- arrives as "...\r", so we trim a trailing '\r'.  Returns the byte length, or
--- None at EOF (clean shutdown of the input stream).
-
-public export data Headers = Headers Int
-
-readHeaders : Int -> <IO> Option Int
-readHeaders lenAcc = match readLineOpt ()
-  None => None
-  Some raw =>
-    let line = stripCR raw
-    if line == "" then
-      Some lenAcc
-    else
-      let lenAcc2 = optionOr lenAcc (parseContentLength line)
-      readHeaders lenAcc2
--- EOF mid-stream
-
--- blank line ends the header block
-
--- Parse "Content-Length: <n>" (case-sensitive, as clients emit it).  Returns
--- the integer N or None if this header line is something else. Not anchored
--- at the end: the hand-rolled parser this replaces stopped at the first
--- non-digit and returned what it had, so trailing text after the digits
--- (there never is any, in practice) is tolerated rather than rejected —
--- preserved here by `find` rather than `isFullMatch`.
-contentLengthRe : Regex
-contentLengthRe = compileOrPanic "^Content-Length: *([0-9]+)"
-
-parseContentLength : String -> Option Int
-parseContentLength line = do
-  m <- find contentLengthRe line
-  match m.groups
-    [Some g] => Int.parse g.text
-    _ => None
 
 {- ── textDocument/semanticTokens/full ────────────────────────────────────────
 
@@ -1857,49 +1405,6 @@ clearSessionSourceOwners () =
   clearLoadedSourceRecords ()
   clearProjectPassEntries ()
 
--- The local file a URI names (`tools.lsp_publish`), or `None` when it names
--- none; the loader works in plain paths. A raw `%` in a client's spelling is
--- ambiguous, so the decoded path wins when it exists on disk, else the text as
--- spelled when that exists, else the decoded path.
-pathOfUri : String -> <FileRead> Option String
-pathOfUri uri = match filter fileExists (uriSpellings uri)
-  path :: _ => Some path
-  [] => uriLocalPath uri
-
--- Where the document open under a URI is analysed: as the file at a local
--- path, in the project derived from it; or, when its URI names no local file,
--- as a text of no project whose imports resolve over the stdlib alone.
-data Placement = OnDisk String DerivedProject | NoFile String
-
-placementOf : String -> String -> <IO> Placement
-placementOf stdlibDir uri = match pathOfUri uri
-  Some path => OnDisk path (deriveProject stdlibDir path)
-  None => NoFile uri
-
--- The name the document's own diagnostics are stated under: its file's path,
--- or the URI that names no file.
-placedName : Placement -> String
-placedName (OnDisk path _) = path
-placedName (NoFile uri) = uri
-
--- What the internal-extern guard trusts the document for: one under the
--- stdlib, or in a project that grants `allow-internal`; a document in no
--- project is trusted for nothing.
-placedTrust : String -> Placement -> <IO> EntryTrust
-placedTrust stdlibDir (OnDisk file derived) =
-  entryTrustFrom (projectRootFrom derived) file stdlibDir
-placedTrust _ (NoFile _) =
-  EntryTrust { etTrusted = False, etClass = TrustNoFile }
-
--- The search roots of the document's imports, the stdlib last.
-placedRoots : String -> Placement -> List String
-placedRoots stdlibDir (OnDisk _ derived) = targetSearchRootsOf derived stdlibDir
-placedRoots stdlibDir (NoFile _) = [stdlibDir]
-
-export
-uriOfPath : String -> String
-uriOfPath path = fileUri path
-
 -- The declarations of a buffer, from the parse memo when it has them.  A buffer with
 -- imports is put in the memo for the load that comes next, which narrows it to the
 -- graph; one without is not, since no load would take it out.
@@ -2076,18 +1581,6 @@ lspEntryReadIn stdlibDir (NoFile uri) = (
 bufferPath : String -> String -> String -> String
 bufferPath rootFile entryFile path =
   if path == entryFile then rootFile else path
-
--- Put the profile of the project holding a document in force, chosen afresh per
--- drive because one server serves many projects.  A manifest whose `[target]`
--- cannot be read leaves the file under no profile; the fault is the package
--- graph's, which the document's analysis states.  A document in no project is
--- under no profile.
-selectProfileOf : Placement -> <IO> Unit
-selectProfileOf (OnDisk _ derived) =
-  bestEffort
-    "the package graph states the fault the profile could not be read for"
-    (carryManifestProfileIn derived)
-selectProfileOf (NoFile _) = selectedProfile := None
 
 -- Analyze a freshly-edited buffer under its project's profile and publish
 -- what changed.
@@ -2279,64 +1772,8 @@ leftProject uri ledger judged = match filterMap projectDirOfJudgement judged
           (map (owner => (owner, [])) (projectOwners prev), homed)
       None => ([], homed)
 
--- The ledger's key for the file at [path]: its real path, or, when it has none
--- (a dangling link), its directory's real path joined with its own name, so a
--- later live file at that path is the same entry.
-ledgerKey : (path : String) -> <FileRead> String
-ledgerKey path = match canonicalizePath path
-  Ok real => real
-  Err _ => joinPath (canonicalOrSelf (dirOf path)) (baseName path)
-
--- The ledger's key for the document open under [uri]: its file's, or, when
--- [uri] names no local file, [uri] itself.
-documentKey : String -> <FileRead> String
-documentKey uri = match pathOfUri uri
-  Some path => ledgerKey path
-  None => uri
-
--- The ledger key and URI of each open document, the one open under [own] first:
--- a file open under two URIs is named by the first.
-openNames : String -> List (String, a) -> <FileRead> List (String, String)
-openNames own xs = ownFirst own (openTable xs)
-
--- The ledger key and URI of each document in [xs]: one canonicalisation each,
--- read once per message and ordered for each analysis the message runs by
--- `ownFirst`.
-openTable : List (String, a) -> <FileRead> List (String, String)
-openTable xs = map ((uri, _) => (documentKey uri, uri)) xs
-
--- [table] with the entry open under [own] first.
-ownFirst : String -> List (String, String) -> List (String, String)
-ownFirst own table =
-  let (ownNames, rest) = partition ((_, uri) => uri == own) table
-  ownNames ++ rest
-
 openNamesOf : String -> Docs -> <FileRead> List (String, String)
 openNamesOf own (Docs xs _ _ _ _ _ _) = openNames own xs
-
--- Whether [key] is a path the MCP doors pass as a document key, not a URI.
-isSchemeLessKey : String -> Bool
-isSchemeLessKey key = uriLocalPath key == Some key
-
--- The URI [path] is named by: that of the open document whose file it is, as
--- its client spelled it, else its ledger key's `file:` URI. A path that is not
--- absolute, and a document keyed by a scheme-less string, belong to
--- medaka_find, whose goldens pin `uriOfPath`: no publication names them.
-nameOfPath : List (String, String) -> String -> <FileRead> String
-nameOfPath opens path
-  | not (startsWith "/" path) = uriOfPath path
-  | otherwise = match openDocumentAt opens path
-    (_, Some uri) => if isSchemeLessKey uri then uriOfPath uri else uri
-    (key, None) => fileUri key
-
--- The ledger key of the file at [path], and the URI of the open document of
--- that file [opens] lists first, if one is open.
-openDocumentAt : List (String, String) ->
-  String ->
-  <FileRead> (String, Option String)
-openDocumentAt opens path =
-  let key = ledgerKey path
-  (key, lookup key opens)
 
 -- The open buffer of the file at [path], by the open document [opens] names it
 -- by.  A path under [stdlibDir] is read from disk without a lookup when no
@@ -3120,28 +2557,6 @@ handleSemanticTokens idJson params docs =
           ),
         ])
 
--- The `.text` of the LAST element of a contentChanges JArray (Full sync).
-lastChangeText : Json -> Option String
-lastChangeText (JArray arr)
-  | arrayLength arr == 0 = None
-  | otherwise = fieldStr "text" (arrayGetUnsafe (arrayLength arr - 1) arr)
-lastChangeText _ = None
-
--- json field accessors specialized to the shapes we read.
-export
-fieldOr : String -> Json -> Json
-fieldOr key j = optionOr JNull (get key j)
-
-export
-fieldStr : String -> Json -> Option String
-fieldStr key j = do
-  v <- get key j
-  asString v
-
-export
-methodOf : Json -> Option String
-methodOf msg = fieldStr "method" msg
-
 -- One decoded message's effect on the session: the (possibly updated) Docs
 -- store and a flag, True = keep looping, False = `exit` was received (stop).
 public export data Step = Step Docs Bool
@@ -3274,34 +2689,6 @@ preparedFor params docs = match requestUri params
   Some uri => docsPrepare uri docs
   None => docs
 
--- ── the framed read/dispatch loop ───────────────────────────────────────────
-
--- The body of the next message with what it parses to, or None at the end of the input
--- and at a message it cuts short.
-readMessage : Unit -> <IO> Option (String, Result String Json)
-readMessage _ = do
-  length <- readHeaders 0
-  body <- readExactly length
-  let _ = logLine (stringConcat ["recv ", body])
-  Some (body, parse body)
-
--- Whether more input has come: what a buffer of the C library holds is not seen.
-inputWaiting : Unit -> <IO> Bool
-inputWaiting _ = match ioPoll [|0|] [|1|] 0
-  Ok ready => arrayAt 0 ready /= Some 0
-  Err _ => False
-
--- The document a message gives a whole new text.
-changedDocument : Result String Json -> Option String
-changedDocument (Err _) = None
-changedDocument (Ok msg) =
-  if methodOf msg /= Some "textDocument/didChange" then
-    None
-  else do
-    params <- get "params" msg
-    _ <- lastChangeText (fieldOr "contentChanges" params)
-    requestUri params
-
 -- Handle one message: a body that is no JSON is answered, and the session goes on.
 handled : PreludeInputs ->
   String ->
@@ -3342,38 +2729,6 @@ serve prelude serverVersion docs0 = go docs0 []
       else match handled prelude serverVersion docs message
         Step _ False => ()
         Step after True => go after rest
-
--- The messages that have come, or the next one when [wait] and none has.  None is the
--- end of the input.
-waitingMessages : Bool -> <IO> List (String, Result String Json)
-waitingMessages wait =
-  if wait || inputWaiting () then match readMessage ()
-    None => []
-    Some message => message :: waitingMessages False
-  else
-    []
-
--- Whether a message is a request that one of [later] takes back, or takes one back.
-takenBack : List (String, Result String Json) -> Result String Json -> Bool
-takenBack later =
-  let ids = filterMap (cancelledId << snd) later
-  message => match requestIdOf message
-    Some id => elem id ids
-    None => isSome (cancelledId message)
-
-requestIdOf : Result String Json -> Option Json
-requestIdOf message = do
-  request <- toOption message
-  _ <- methodOf request
-  get "id" request
-
-cancelledId : Result String Json -> Option Json
-cancelledId message = do
-  notice <- toOption message
-  if methodOf notice == Some "$/cancelRequest" then
-    get "id" (fieldOr "params" notice)
-  else
-    None
 
 -- Public entry point for the driver.  `serverVersion` is reported in the
 -- `initialize` response's serverInfo; see `initializeResultFor`.

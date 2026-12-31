@@ -33,7 +33,8 @@ import tools.agent_symbols.{
   unaccounted, allSymbols, hasIdentifier, othersWith
 }
 import tools.doc.{docsAbove}
-import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
+import tools.lsp_message.{fieldStr}
+import tools.lsp_placement.{mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{jRangeOfLoc}
 import tools.mcp_schema.{objectSchema, property}
 import tools.word_search.{WordMatch(..), isTypeQuery, queryTerms, searchWords}

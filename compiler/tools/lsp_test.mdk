@@ -2,7 +2,7 @@ import driver.diagnostic_value.{
   Diag(..), DiagId(..), Fix(..), Places(..), Severity(..)
 }
 import frontend.ast.{Loc(..)}
-import tools.lsp.{diagsToJson}
+import tools.lsp_diagnostics.{diagsToJson}
 import json.{Json(..), get, jObject}
 import test.{expectEqual}
 

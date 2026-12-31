@@ -2,7 +2,9 @@ import driver.diag_json.{fixEditsJson}
 import driver.diagnostic_value.{
   Diag(..), Places(..), Fix(..), DiagId(..), diagIdText, Severity(..), shownDiag
 }
-import support.source_index.{SourceIndex, sourcePositionToOffset}
+import support.source_index.{
+  SourceIndex, sourcePositionToOffset, indexSource, offsetToUtf16Position
+}
 import tools.lsp_positions.{locToLspRange, jRangeOfLoc}
 import tools.source_snapshot.{SourceSnapshot(..), SnapshotId(..), snapshotId}
 import tools.source_edits.{SourceEdit(..), validateSourceEdits}
@@ -183,3 +185,22 @@ parseDiagnosticActions snapshot diagnostics =
   flatMap
     (d => flatMap (actionForEdit snapshot) (diagnosticEdits d))
     diagnostics
+
+import driver.diagnostics.{Diag, eachPlace}
+import tools.syntax_queries.{jRange}
+
+-- ── JSON helpers ────────────────────────────────────────────────────────────
+
+-- Loc-less diagnostics retain their whole-line range.
+export
+wholeDocRange : String -> Json
+wholeDocRange src =
+  match offsetToUtf16Position (indexSource src) (stringLength src)
+    Some (line, _) => jRange 0 0 line 0
+    None => JNull
+
+export
+diagsToJson : String -> List Diag -> List Json
+diagsToJson src diags =
+  let index = indexSource src
+  map (diagnosticJsonOr index (wholeDocRange src)) (flatMap eachPlace diags)

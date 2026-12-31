@@ -29,7 +29,8 @@ import tools.agent_explain.{
   Answer(..), Failure(..), Finding(..), Observation(..), Place(..), Verdict(..),
   explainAll, explainAt
 }
-import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
+import tools.lsp_message.{fieldStr}
+import tools.lsp_placement.{mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{locToLspRange}
 import tools.mcp_schema.{objectSchema, property}
 import tools.target_gate.{entryTargetRefusal}
