@@ -1,7 +1,8 @@
 -- Sibling tests for value rendering (render.mdk).
 
 import test.{expectAll, expectEqual}
-import eval.eval.{Value(..), ppValue}
+import eval.eval.{ppValue}
+import eval.value.{Value(..)}
 
 -- The REPL printer parenthesizes nested payloads the way `Debug`/`Display`
 -- do: negatives, constructor applications and records get parens, tuples and

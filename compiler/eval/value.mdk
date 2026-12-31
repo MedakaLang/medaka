@@ -1,0 +1,111 @@
+-- What an evaluated expression is (`Value`), the environment a closure carries
+-- (`EvalEnv`) and its frames.  The three are one type: a closure holds an
+-- environment and a frame holds cells of values.
+
+import frontend.ast.{Loc, Pat, Expr}
+import hash_map as HM
+import types.program_facts.{ProgramFacts}
+
+-- ── values & environment (mutually recursive) ─────────────────────────────
+-- B2 (RUN-EFFECTS): `Value` is EFFECT-POLYMORPHIC — `e` is the row its stored
+-- arrows (VPrim / VThunk / VClosureF bodies) may perform.  The differential
+-- oracle instantiates `e` at a row with no I/O externs installed, so it stays
+-- pure regardless of internal mutation; `medaka run` instantiates `e` at the I/O row its installed extern prims
+-- need (see `ioExternBindings`).  `e` is kind-inferred KRow from the `<e>`
+-- tails below.  NOTE: `EvalEnv` is deliberately parameterized over the VALUE
+-- type `v` (kind *), not over the row — data-decl kind inference is
+-- non-transitive (a param used only as another type's row argument is inferred
+-- KType and mis-elaborates), so wrapper types thread `Value e` whole.
+public export data Value (e : Effect) =
+  | VInt Int
+  | VFloat Float
+  | VString String
+  | VChar String
+  | VBool Bool
+  | VUnit
+  | VTuple (List (Value e))
+  | VList (List (Value e))
+  | VArray (Array (Value e))
+  -- the `ByteBlock` builtin: a mutable buffer of bytes, each element held in
+  -- 0..255.  The native cell is packed one byte per byte; here the backing is
+  -- an `Array Int` and the packing is unobservable, so what the two engines
+  -- have to agree on is the 0..255 domain -- every write masks, exactly as the
+  -- native store truncates.
+  | VByteBlock (Array Int)
+  -- a `U64` as its high and low 32-bit halves, each `0 .. 2^32 - 1`: this program
+  -- is compiled with a 63-bit `Int`, so it cannot hold the value in one word
+  -- (INTEGER-TYPES-DESIGN §6.2).  Its arithmetic is `eval/u64_halves.mdk`'s.
+  | VU64 Int Int
+  -- an `I64`, as the halves of its two's complement pattern: `VU64`'s carrier
+  -- with its own constructor, so an untyped path can never read one as the other.
+  | VI64 Int Int
+  | VCon String (List (Value e))
+  | VRecord String (List (String, Value e))
+  | VRef (Ref (Value e))
+  -- env params body site.  The site is the first clause of the function the
+  -- closure belongs to, where a call whose clauses all fall through is
+  -- reported; `noTrapLoc` for a lambda or an impl method.
+  | VClosure (EvalEnv (Value e)) (List Pat) Expr Loc
+  -- like VClosure, but the body is an opaque host function over the fully-
+  -- extended env rather than an AST `Expr` — the closure form the Core IR
+  -- evaluator (core_ir_eval.mdk) builds, so it can reuse this runtime's apply /
+  -- dispatch / fall-through machinery without eval.mdk depending on core_ir.mdk.
+  -- A multi-param VClosureF threads param binds through `env` exactly as
+  -- VClosure does (partial application keeps the same body fn, growing env).
+  | VClosureF (EvalEnv (Value e)) (List Pat) (EvalEnv (Value e) -> <e> Value e)
+  | VPrim (Value e -> <e> Value e)
+  | VMulti (List (Value e))
+  -- a deferred expression, run each time it is forced and never memoised: a
+  -- module's `main` (never initialised, I4) and a nullary impl method, which is
+  -- evaluated at every occurrence as a function of its dictionary
+  | VThunk (Unit -> <e> Value e)
+  -- the content of a top-level value's cell between installation and its
+  -- initialiser; a read of it is an internal error naming the value
+  | VUninit
+  -- sentinel for the fall-through call (`fallthroughName`): a guard chain fell through, so the
+  -- enclosing clause "did not match" and dispatch should try the next one
+  -- (stands in for the reference's Impl_no_match exception)
+  | VFallthrough
+  -- an impl method tagged for typeclass dispatch: head type, impl key, the arg
+  -- positions that discriminate, args applied so far, and the underlying value
+  | VTypedImpl String String (List Int) Int (Value e)
+  -- a runtime dictionary: the impl head tag a constrained function was called at,
+  -- passed as a leading argument (EDictAt builds it, dict_pass binds it as a
+  -- parameter); an in-body EMethodAt routed RDict reads it to narrow its method.
+  -- Phase 83/84 #5: the value list carries this impl's own requires dicts (each
+  -- itself a VDict), so a recursive instance (def : List (List Int)) unfolds
+  -- level by level — the inner return-position `def` reads its element dict from
+  -- the forwarded requires rather than failing arg-tag dispatch.  The second list
+  -- is the dictionary's direct superinterface dicts, in declaration order.  A
+  -- projection (`RProj`) indexes the supers, then the requires, as one sequence.
+  | VDict String (List (Value e)) (List (Value e))
+
+-- an environment is a stack of frames; each frame maps names to mutable cells
+-- (so letrec / mutual recursion can back-patch a closure's own binding).
+-- Parameterized over the VALUE type (`v := Value e`), not the row — see the
+-- kind-inference note on `Value`.
+public export data EvalEnv v = EvalEnv ProgramFacts (List (EnvFrame v))
+
+-- A call frame is a short list, scanned by name.  A module-level frame (a
+-- module's own top-level names, its imports, the shared global and runtime
+-- frames) holds hundreds of names and nearly every non-local reference misses
+-- its way through all of them, so it also carries a name index.  The
+-- index is built from the frame's own list, first entry winning, so a lookup
+-- answers exactly what the scan would; cells are shared, so a later
+-- back-patch or thunk force is seen through either.
+public export data EnvFrame v =
+  | ScanFrame (List (String, Ref v))
+  | IndexedFrame (List (String, Ref v)) (HM.HashMap String (Ref v))
+
+export
+force : Value e -> <e> Value e
+force (VThunk f) = f ()
+force v = v
+
+export
+u64Value : (Int, Int) -> Value e
+u64Value (hi, lo) = VU64 hi lo
+
+export
+i64Value : (Int, Int) -> Value e
+i64Value (hi, lo) = VI64 hi lo

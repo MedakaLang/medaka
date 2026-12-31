@@ -2,9 +2,9 @@
 
 import test.{expectAll, expectEqual, expectNotEqual}
 import eval.eval.{
-  Value(..), ppValue, externBindings, ioExternBindings, testCapableExterns,
-  seedRunRng
+  ppValue, externBindings, ioExternBindings, testCapableExterns, seedRunRng
 }
+import eval.value.{Value(..)}
 import list.{lookup}
 
 applyPrim : Value <IO> -> Value <IO> -> <IO> Value <IO>

@@ -15,9 +15,10 @@ import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
 import eval.eval.{
-  Value, EvalEnv, evalModulesRootEvalEnvFacts, currentEvalFile, readOutput,
-  resetOutput, testCapableExterns, seedRunRng
+  evalModulesRootEvalEnvFacts, currentEvalFile, readOutput, resetOutput,
+  testCapableExterns, seedRunRng
 }
+import eval.value.{Value, EvalEnv}
 import tools.doctest.{
   ExResult(..), withPrinted, Engine(..), DoctestBatch, Example, RunResult,
   exampleLabel, exampleLine, hasUseDecls, judgeExample, runResultOf

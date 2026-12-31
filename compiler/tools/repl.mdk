@@ -55,14 +55,10 @@ import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}
 import eval.eval.{
-  Value(..),
-  evalModulesRootEnvFacts,
-  testCapableExterns,
-  renderValue,
-  lookupBinding,
-  force,
-  applyValue,
+  evalModulesRootEnvFacts, testCapableExterns, renderValue, lookupBinding,
+  applyValue
 }
+import eval.value.{Value(..), force}
 import support.ordmap.{OrdMap, omEmpty}
 import support.path.{canonicalOrSelf, joinPath}
 import tools.doctest.{hasUseDecls}

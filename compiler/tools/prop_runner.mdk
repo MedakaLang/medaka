@@ -22,10 +22,10 @@ import frontend.ast.{
   Ty(..),
 }
 import eval.eval.{
-  Value(..), EvalEnv(..), EnvFrame(..), apply, eval, extendEnv, envFrameCells,
-  force, lookupEnv, lookupRuntimeBinding, ppValue, readOutput,
-  recordCreateValue, resetOutput
+  apply, eval, extendEnv, envFrameCells, lookupEnv, lookupRuntimeBinding,
+  ppValue, readOutput, recordCreateValue, resetOutput
 }
+import eval.value.{Value(..), EvalEnv(..), EnvFrame(..), force}
 import tools.doctest.{printedUnder}
 import support.util.{joinWith, listLen, lookupAssoc, isEmptyL, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}

@@ -30,15 +30,8 @@ import tools.prop_runner.{
   runPreparedPropRequestsResults,
 }
 import types.program_facts.{emptyFacts}
-import eval.eval.{
-  EvalEnv(..),
-  EnvFrame(..),
-  Value(..),
-  indexedFrame,
-  lookupEnv,
-  lookupRuntimeBinding,
-  runtimeCellsOf,
-}
+import eval.eval.{indexedFrame, lookupEnv, lookupRuntimeBinding, runtimeCellsOf}
+import eval.value.{EvalEnv(..), EnvFrame(..), Value(..)}
 import list.{unique}
 import support.ordmap.{omEmpty}
 import support.util.{joinWith}

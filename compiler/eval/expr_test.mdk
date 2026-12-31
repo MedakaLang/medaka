@@ -5,9 +5,10 @@ import frontend.ast.{noBinderId, unplaced, Addr(..), Lit(..), Pat(..), Expr(..)}
 import types.expr_loc.{noTrapLoc}
 import types.program_facts.{emptyFacts}
 import eval.eval.{
-  EvalEnv(..), EnvFrame(..), Value(..), applyValue, narrowMethod, applyOpt,
-  lookupEnv, lookupAtAddr, applyClosure, ppValue
+  applyValue, narrowMethod, applyOpt, lookupEnv, lookupAtAddr, applyClosure,
+  ppValue
 }
+import eval.value.{EvalEnv(..), EnvFrame(..), Value(..)}
 
 test "variable parameters keep curried frames and independent partial applications" =
   let env = EvalEnv emptyFacts [ScanFrame [("x", Ref (VInt 99))]]

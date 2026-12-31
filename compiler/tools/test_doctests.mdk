@@ -11,9 +11,10 @@ import frontend.resolve.{ResolvedProgram}
 import types.typecheck.{elaborateModules}
 import types.program_facts.{factsOfElab}
 import eval.eval.{
-  Value(..), evalOneRootEnvFacts, evalModulesRootEnvFacts, modulePathMap,
-  testCapableExterns, lookupBinding, force, applyValue, ppValue
+  evalOneRootEnvFacts, evalModulesRootEnvFacts, modulePathMap,
+  testCapableExterns, lookupBinding, applyValue, ppValue
 }
+import eval.value.{Value(..), force}
 import tools.doctest.{
   Example, RunResult(..), Engine, DoctestBatch, buildSynthDecls, exampleLabel,
   exampleLines, exampleNamed, synthBinderName
