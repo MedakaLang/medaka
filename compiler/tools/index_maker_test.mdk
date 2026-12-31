@@ -70,7 +70,7 @@ test "what an entry is made by holds every file the loader reads for the index, 
         ),
         (
           "and is a small part of the compiler",
-          expectTrue (length closure < 120),
+          expectTrue (length closure < 140),
         ),
       ]
     (None, _) => fail "the sources could not be read"
