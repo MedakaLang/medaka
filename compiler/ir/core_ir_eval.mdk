@@ -57,12 +57,7 @@ import support.util.{dedup, contains, filterList, preludeModuleId}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
 import types.dispatch_keys.{buildCtorToType}
-import eval.eval.{
-  externBindings, readOutput, resetOutput, moduleExports, importsMapFor,
-  withSubjectFull, importFrameOf, ModExports(..), preludeShadowNames,
-  globalFramesWith, moduleGlobalFrames, coreImportExports, moduleCoreExports,
-  CoreSurface(..), foreignCells
-}
+import eval.eval.{externBindings, readOutput, resetOutput}
 import eval.value.{Value(..), EvalEnv(..), EnvFrame, force}
 import eval.constructors.{
   makeCtor, boolSeeds, ctorToTypeRef, collectCtors, installCtorFieldOrders
@@ -89,6 +84,11 @@ import eval.dicts.{methodAtNarrow, requireMethodRoute}
 import eval.expr.{applyDicts, applyMethodDicts, applyValues}
 import eval.impls.{coalesceImpls, implMethodNames}
 import eval.top_groups.{oneModuleFacts, initScope}
+import eval.module_frames.{
+  moduleExports, importsMapFor, withSubjectFull, importFrameOf, ModExports(..),
+  preludeShadowNames, globalFramesWith, moduleGlobalFrames, coreImportExports,
+  moduleCoreExports, CoreSurface(..), foreignCells
+}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export

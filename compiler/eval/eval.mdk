@@ -22,9 +22,8 @@ import eval.constructors.{
 }
 import eval.dict_params.{installDispatchTables}
 import eval.env.{
-  indexedFrame, frameCells, envFrameCells, ffiExternNamesRef,
-  externDeclNamesOfDecls, foreignCallMessage, cellResult, evalFileTagName,
-  installFrameConsts, runtimeCellsOf, lookupBinding
+  indexedFrame, envFrameCells, ffiExternNamesRef, externDeclNamesOfDecls,
+  cellResult, evalFileTagName, installFrameConsts, runtimeCellsOf, lookupBinding
 }
 import eval.expr.{apply}
 import eval.file_place.{
@@ -38,6 +37,11 @@ import eval.marshal.{
   unitResultToValue, mapResultOk, vStringList, vIntArray, unIntArray,
   vOptionString
 }
+import eval.module_frames.{
+  preludeShadowNames, globalFramesWith, moduleGlobalFrames, coreImportExports,
+  CoreSurface, moduleCoreExports, moduleExports, importsMapFor, withSubjectFull,
+  foreignCells, ModExports, importFrameOf
+}
 import eval.operators.{signExtend32}
 import eval.render.{ppValue}
 import eval.top_groups.{
@@ -46,30 +50,20 @@ import eval.top_groups.{
 }
 import eval.u64_halves as H
 import eval.value.{Value(..), EvalEnv(..), EnvFrame(..), force, u64Value}
+import frontend.ast.{Decl}
 import frontend.ast.{SiblingPair}
-import frontend.ast.{
-  variantName, implMethodName, IfaceMethod(..), UsePath(..), UseMember(..),
-  useMemberOrigin, useMemberLocal, qualifiedLocal, Decl(..)
-}
-import frontend.visibility.{
-  ExportView(..), directUnder, carriedPaths, carriedRows, nsValues,
-  nsIfaceMethods, nsTypeCtors, declExportsCtors, subjectOf, isSubjectIn,
-  explicitOverWild
-}
+import frontend.visibility.{ExportView(..)}
 import hash_map as HM
 import list.{drop, last, take}
 import support.diag_codes.{DiagCode(..)}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import support.util.{
-  dedup, preludeModuleId, contains, listLen, reverseL, anyList, allList,
-  lookupAssoc, joinWith, fallthroughName, setRefName, isEmptyL, isNonEmptyL,
-  filterList, splitOnChar, initList, mapOption, joinDot, dedup, startsWith,
-  endsWith
+  preludeModuleId, contains, listLen, reverseL, anyList, allList, lookupAssoc,
+  joinWith, fallthroughName, setRefName, isEmptyL, isNonEmptyL, filterList,
+  splitOnChar, initList, mapOption, startsWith, endsWith
 }
 import types.dispatch_keys.{buildCtorToType}
 import types.private_mangle.{mangleCtorCollisions}
 import types.program_facts.{ProgramFacts, emptyFacts}
-import types.runtime_abi.{runtimeAbi}
 import u64 as U64
 
 -- A file extern whose path is an authority takes, after its value arguments,
@@ -1793,22 +1787,6 @@ runMainForEffect binds = match lookupBinding "main" binds
 data ModInfo v =
   ModInfo String (List Decl) (List (String, List SitedClause)) (List (String, Ref v)) (EvalEnv v)
 
--- ── prelude functions named as a user's interface method ──────────────────
--- The names the program's interfaces and impls give methods.  A prelude function of one
--- of these names does not shadow the method (docs/spec/SHADOW-SEMANTICS.md), but the
--- shared global frame has one cell for a name.  The method's dispatcher takes that
--- cell, and the prelude's function a private frame ahead of it, which the prelude's own
--- bodies read (`moduleGlobalFrames` says when a user module does).
---
--- `lookupMethod` passes over a binding that is no dispatcher, so an occurrence in a
--- prelude body that elaboration made a method site reaches the user's dispatcher.
---
--- The private frame exists only when some name needs it, because one more frame would
--- shift every `ALocal` address.
-export
-preludeShadowNames : List Decl -> List String
-preludeShadowNames moduleDecls = implMethodNames moduleDecls
-
 groupsNamedIn : List String ->
   List (String, List SitedClause) ->
   List (String, List SitedClause)
@@ -1818,79 +1796,6 @@ groupsNotNamedIn : List String ->
   List (String, List SitedClause) ->
   List (String, List SitedClause)
 groupsNotNamedIn names gs = filterList (g => not (contains (fst g) names)) gs
-
--- the frame list the prelude's environment is built from: the private prelude frame first when it is
--- non-empty, and NOTHING extra when it is empty (see the lexical-address note above).
-export
-globalFramesWith : List (String, Ref (Value e)) ->
-  EnvFrame (Value e) ->
-  List (EnvFrame (Value e))
-globalFramesWith [] globalFrame = [globalFrame]
-globalFramesWith privateCells globalFrame =
-  [indexedFrame privateCells, globalFrame]
-
--- The frames under a user module's imports.  A bare name the module neither
--- declares nor imports is the prelude's binding (docs/spec/SHADOW-SEMANTICS.md
--- L2, rung 5), so the prelude's own value for a name a user method took from the
--- shared global frame sits ahead of that frame; a method occurrence still reaches
--- the dispatcher past it (`lookupMethod`).  A name the module's own interface
--- declares is that method, so its prelude value is left out.
-export
-moduleGlobalFrames : List (String, Ref (Value e)) ->
-  EnvFrame (Value e) ->
-  List Decl ->
-  List (EnvFrame (Value e))
-moduleGlobalFrames privateCells globalFrame decls =
-  let own =
-    omFromNames
-      (flatMap snd (directUnder FullView nsIfaceMethods decls))
-      omEmpty
-  globalFramesWith
-    (filterList (c => not (omHasKey (fst c) own)) privateCells)
-    globalFrame
-
--- The prelude's surface as an IMPORT resolves it — what `import core as C` and
--- `import core.{n as p}` bind, which is NOT the shared global frame.  A prelude
--- standalone the user shadowed with an interface method has been moved out of
--- `globalCells` into `privateCells` (see `preludeShadowNames`), so reading core's
--- surface off `globalCells` alone hands an aliased spelling the user's method
--- DISPATCHER under core's name — the alias then answers with the local impl at
--- exit 0.  The private cells go FIRST: for a shadowed name they are the only cell
--- that denotes core's own binding, and for every other name they are absent.
--- The shared global frame holds the dispatcher under that name; which of the
--- two a module's bare occurrence reads is `moduleGlobalFrames`'s answer.
--- A program given no prelude carries it, if it has one, among its own
--- declarations (`CoreWithin`).
-export
-coreImportExports : List (String, Ref (Value e)) ->
-  List (String, Ref (Value e)) ->
-  List Decl ->
-  CoreSurface (Value e)
-coreImportExports _ globalCells [] = CoreWithin (ModExports globalCells [])
-coreImportExports privateCells globalCells preludeDecls =
-  CoreBeside
-    (ModExports (privateCells ++ globalCells) (ctorsByTypeOf preludeDecls))
-
--- What `import core` reads, by where the driver was given the prelude: beside the
--- program's modules, which all bind the one shared surface; or within the one
--- module, a flat program the prelude and its user are spliced into, which holds
--- core's cells as its own.  Neither is a failure.
--- lint-disable-next-line rule-clone-type
-public export data CoreSurface v =
-  | CoreBeside (ModExports v)
-  | CoreWithin (ModExports v)
-
--- The prelude surface one module's `import core` binds.  Within a flat program its
--- own [localCells] answer ahead of the shared cells; desugar's reserved
--- `import core as $core` reaches the prelude through them.
-export
-moduleCoreExports : CoreSurface (Value e) ->
-  List (String, Ref (Value e)) ->
-  List Decl ->
-  ModExports (Value e)
-moduleCoreExports (CoreBeside shared) _ _ = shared
-moduleCoreExports (CoreWithin (ModExports shared ctors)) localCells decls =
-  ModExports (localCells ++ shared) (ctorsByTypeOf decls ++ ctors)
 
 -- B2 (RUN-EFFECTS): evalModulesWith with EXTRA extern bindings installed alongside
 -- externBindings — the seam `medaka run` uses to install real-I/O prims
@@ -1973,119 +1878,6 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreSurface sibling fu
           ((mid, exportsUnder ExportedView) :: exportsSoFar)
           rest
   go fulls exportsMap mods
-
--- What a module offers its importers: the names the visibility producer exports,
--- not every cell the module's own env holds.  `localCells` carries private groups
--- and constructors too, and the global method cells carry impl-only methods; none of
--- those may bind through `import m.*` or `import m.{x}`.  Both module drivers build
--- their `ModExports` here so they cannot disagree.
-export
-moduleExports : ExportView ->
-  ModExports (Value e) ->
-  List (String, ModExports (Value e)) ->
-  EnvFrame (Value e) ->
-  List (String, Ref (Value e)) ->
-  List Decl ->
-  ModExports (Value e)
-moduleExports view coreExports exportsMap globalFrame localCells decls =
-  let ctorsByType = ctorsByTypeUnder view decls
-  let valueNames = omFromNames (directUnder view nsValues decls) omEmpty
-  let ctorNames = omFromNames (flatMap snd ctorsByType) omEmpty
-  let methodNames =
-    omFromNames (flatMap snd (directUnder view nsIfaceMethods decls)) omEmpty
-  let visible = c => omHasKey (fst c) valueNames || omHasKey (fst c) ctorNames
-  let carriedCells = reexport coreExports exportsMap
-  ModExports
-    (filterList visible localCells
-      ++ methodCellsOf (frameCells globalFrame) methodNames decls
-      ++ carriedRows
-        fst
-        (map fst << carriedCells)
-        carriedCells
-        (carriedPaths view decls))
-    ctorsByType
-
--- The exports map the module [mid] imports against: its subject's full view
--- (from [fulls], the full views of the graph's subjects) ahead of [exportsMap]
--- when [mid] is a test sibling, so the sibling reads its own subject's private
--- cells and every other module is untouched.  Both module drivers call this, so
--- they cannot disagree.
-export
-importsMapFor : List SiblingPair ->
-  String ->
-  List (String, ModExports (Value e)) ->
-  List (String, ModExports (Value e)) ->
-  List (String, ModExports (Value e))
-importsMapFor siblings mid fulls exportsMap = match subjectOf siblings mid
-  Some subj => match lookupAssoc subj fulls
-    Some full => (subj, full) :: exportsMap
-    None => exportsMap
-  None => exportsMap
-
--- [fulls] extended with module [mid]'s full view when [mid] is a subject.
-export
-withSubjectFull : List SiblingPair ->
-  String ->
-  ModExports (Value e) ->
-  List (String, ModExports (Value e)) ->
-  List (String, ModExports (Value e))
-withSubjectFull siblings mid full fulls =
-  if isSubjectIn siblings mid then (mid, full) :: fulls else fulls
-
--- The cells of the externs module [mid] declares under a built-in's name, ahead of
--- the shared frame that holds the built-in: such an extern is a foreign call, which
--- this engine cannot make.  An extern of any other name has no cell, and
--- `lookupFrames` refuses it with the same message.  The module `runtime` declares
--- the built-ins themselves.
-export
-foreignCells : String -> List Decl -> List (String, Ref (Value e))
-foreignCells "runtime" _ = []
-foreignCells _ decls =
-  externDeclNamesOfDecls decls
-    |> filterList (n => isSome (runtimeAbi n))
-    |> map (n => (n, Ref (VPrim (_ => panic (foreignCallMessage n)))))
-
--- A module exports the methods of its own exported interfaces.
---
--- Methods are not in `localCells`: they are coalesced into ONE GLOBAL cell per bare name
--- (`coalesceImpls`), because impl dispatch is global-by-name.
--- So they are absent from every module's `exports` unless added here — the list
--- resolveMembers / importFrameOf consult to bind an import.  Without them, a local name
--- that diverges from the origin name (`import shapes.{area as computeArea}`) binds nowhere.
---
--- The exported entry is the SAME global cell, never a copy: that cell holds the
--- coalesced dispatcher, so an alias is a second name for one dispatcher and impl
--- coalescing is untouched.
-methodCellsOf : List (String, Ref (Value e)) ->
-  OrdMap Unit ->
-  List Decl ->
-  List (String, Ref (Value e))
-methodCellsOf globalCells exported decls =
-  flatMap
-    (methodCell globalCells)
-    (filterList (n => omHasKey n exported) (moduleMethodNames decls))
-
-methodCell : List (String, Ref (Value e)) ->
-  String ->
-  List (String, Ref (Value e))
-methodCell globalCells n = match lookupAssoc n globalCells
-  Some cell => [(n, cell)]
-  None => []
-
--- every interface/impl method name THIS module declares (unlike implMethodNames, an
--- interface method with NO default counts — it still has a global dispatch cell, put
--- there by whichever module impls it).
-moduleMethodNames : List Decl -> List String
-moduleMethodNames decls = dedup (flatMap moduleMethodNamesOf decls)
-
-moduleMethodNamesOf : Decl -> List String
-moduleMethodNamesOf (DImpl { methods, ... }) = map implMethodName methods
-moduleMethodNamesOf (DInterface { methods, ... }) = map ifaceMethodNmE methods
-moduleMethodNamesOf (DAttrib _ d) = moduleMethodNamesOf d
-moduleMethodNamesOf _ = []
-
-ifaceMethodNmE : IfaceMethod -> String
-ifaceMethodNmE (IfaceMethod n _ _ _) = n
 
 -- pass 2: install each module's funDef groups into its own cells (its env)
 installModGroups : List (ModInfo (Value e)) -> <e> Unit
@@ -2259,199 +2051,6 @@ flattenEnv env = map cellResult (concatList (envFrameCells env))
 
 concatList : List (List a) -> List a
 concatList xss = flatMap identity xss
-
--- ── a module's export surface, as an import frame consumes it ───────────────
--- ONE record rather than two slot-parallel lists (#994): expanding a `T(..)`
--- member needs BOTH halves and they are only correct together, so every writer of
--- the cells is a writer of the index.
---
--- Why the index is needed at all: a constructor cell is keyed by its OWN name, so
--- the cell list alone cannot answer *"which constructors does type `T` own?"* —
--- and `T(..)` names a TYPE, which has no value cell.  Without the index a `T(..)`
--- member bound NOTHING and its constructors fell through to the bare-name global
--- frame, which is populated from every module's decls and is last-write-wins.
---
--- parameterized over the value type (v := Value e), like ModInfo / EvalEnv
-public export data ModExports v =
-  ModExports (List (String, Ref v)) (List (String, List String))
-
--- type name -> the constructors a `T(..)` member of an import may bind, for one
--- module's decls.  Same predicate as the scope layer (`frontend/visibility`
--- `declExportsCtors`): `public export data` only; abstract data, private data and a
--- newtype's constructor are not importable.  The import frame out-ranks
--- `globalCells`, so an over-indexed name would shadow the binding resolve chose.
-export
-ctorsByTypeOf : List Decl -> List (String, List String)
-ctorsByTypeOf decls = ctorsByTypeUnder ExportedView decls
-
--- The same index under [view]: the full view lists every type's constructors,
--- abstract data and newtypes included.
-ctorsByTypeUnder : ExportView -> List Decl -> List (String, List String)
-ctorsByTypeUnder ExportedView decls = flatMap ctorNamesOfDecl decls
-ctorsByTypeUnder FullView decls = directUnder FullView nsTypeCtors decls
-
-ctorNamesOfDecl : Decl -> List (String, List String)
-ctorNamesOfDecl (DAttrib _ d) = ctorNamesOfDecl d
-ctorNamesOfDecl (d@(DData { dataName = tyname, dataCtors = variants })) =
-  if declExportsCtors d then [(tyname, map variantName variants)] else []
-ctorNamesOfDecl _ = []
-
--- value names a DUse binds, resolved to the exporting module's exported cells
--- names resolving to a ctor/global are
--- omitted (reached via the global frame instead).  The frame is read first
--- match, so a wildcard's cell for a name an explicit import binds is left out
--- (`explicitOverWild`), not merely ordered after it.
-export
-importFrameOf : ModExports (Value e) ->
-  List (String, ModExports (Value e)) ->
-  List Decl ->
-  List (String, Ref (Value e))
-importFrameOf coreExports exportsMap decls =
-  explicitOverWild fst (_ => True) (useImports coreExports exportsMap) decls
-
-useImports : ModExports (Value e) ->
-  List (String, ModExports (Value e)) ->
-  Decl ->
-  List (String, Ref (Value e))
-useImports coreExports exportsMap (DUse _ path _) =
-  if useModuleId path == "core" then
-    coreAliasCells path coreExports
-  else match lookupAssoc (useModuleId path) exportsMap
-    None => []
-    Some exports => resolveMembers path exports
-useImports _ _ _ = []
-
--- `core` is not in `exportsMap` — the prelude is installed straight into the GLOBAL
--- frame, which is why a core reference through no import needs no frame entry.  An
--- ALIAS needs one: `C.isEven` and a member rename's new name are spellings the global
--- frame does not hold.  A plain member or dotted name gets one too, pointing at the
--- global frame's own cell: it is an explicit import, so a wildcard's cell of that name
--- is left out of the frame (`explicitOverWild`).  A core wildcard binds nothing here;
--- the global frame already holds every one of its names.  `resolve.coreAliasNames`
--- decides the alias forms at the scope layer, and the engine may not bind a spelling
--- that layer refuses.
-coreAliasCells : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
-coreAliasCells (UseWild _) _ = []
-coreAliasCells p me = resolveMembers p me
-
--- cells re-exported by a `pub import`.
---
--- `core` re-exports resolve against `globalCells`, not `exportsMap`: core is the
--- implicit prelude, so it is installed straight into the GLOBAL frame and never
--- appears in exportsMap as a module.  Matches resolve's `coreExports` — the two must
--- agree on core's surface or a name resolve accepts would be unbound at eval.
---
--- The re-exporter's export list must really CONTAIN the cell, not merely tolerate the
--- name: an importer that ALIASES it (`import list.{filter as keep}` — legal; it is the
--- `export import` side that may not alias) is bound by `resolveMembers`, which looks the
--- ORIGIN up in this list and enters it under the LOCAL name.  With core absent from
--- exportsMap that lookup missed, `keep` bound nothing, and only an unaliased reference
--- survived — by falling through to the global frame, which is not binding, just luck.
-reexport : ModExports (Value e) ->
-  List (String, ModExports (Value e)) ->
-  UsePath ->
-  List (String, Ref (Value e))
-reexport coreExports exportsMap path =
-  let src =
-    if useModuleId path == "core" then
-      Some coreExports
-    else
-      lookupAssoc (useModuleId path) exportsMap
-  match src
-    None => []
-    Some exports => resolveMembers path exports
-
--- The cells an import binds into the importing module's frame, keyed by the LOCAL name.
--- The origin module's cell is shared by REFERENCE, so an alias is a second name for the
--- very same cell — never a copy.
-resolveMembers : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
-resolveMembers (UseName ns) (ModExports exports ctorsByType) =
-  if listLen ns > 1 then
-    plainBind ctorsByType (selfBind (optionOr "" (last ns))) exports
-  else
-    []
-resolveMembers (UseGroup _ ms) me = flatMap (memberCells me) ms
-resolveMembers (UseWild _) (ModExports exports _) = exports
--- `import m as A` → every export of m, under `A.name`.  This is what makes two modules
--- exporting the SAME name importable at once: their cells land under distinct keys, so
--- the importing frame's first-match lookup can no longer collapse them.
-resolveMembers (UseAlias _ a) (ModExports exports _) =
-  map (qualifyCell a) exports
-
--- ONE UseGroup member → the cells it binds.
---
--- `T(..)` names a TYPE, so it binds every constructor of `T` under the
--- constructor's OWN name — one alias cannot rename N constructors, which is the
--- rule `frontend/visibility.expandMemberNames` states and applies at the scope layer,
--- and `types/private_mangle.ctorMemberEntry` applies at the symbol layer.  This
--- is the third realization of that one rule, one per engine family; the three are
--- diffed by `test/lib_engines_differential.sh`.
---
--- An index MISS keeps the plain origin→local bind, which is the pre-A-2.7 meaning
--- of every member and still the right answer for `import m.{C(..)}` where `C` is
--- only a CONSTRUCTOR, and for a `(..)` on a type `m` does not declare.
---
--- On a HIT the plain bind is deliberately NOT also emitted, and the difference from
--- `expandMemberNames` — which does emit `(name, local)` next to the expanded ctors
--- — is only apparent.  Its extra entry exists to bind the TYPE into type scope and
--- to carry a member ALIAS; a type has no value cell, and a `(..)` member cannot be
--- aliased (`import m.{Cfg(..) as U}` is refused: *"`Cfg` is a type or constructor
--- and cannot be aliased"*, measured, not assumed).  The one case where the type's
--- spelling IS a value — a RECORD, whose sole variant carries the type's name — the
--- index already carries under that spelling, so the plain bind would be a duplicate
--- naming the same cell.
-memberCells : ModExports (Value e) -> UseMember -> List (String, Ref (Value e))
-memberCells (ModExports exports ctorsByType) (m@(UseMember n True _ _)) =
-  match lookupAssoc n ctorsByType
-    Some cs => bindNames (map selfBind cs) exports
-    None => bindNames [memberBind m] exports
-memberCells (ModExports exports ctorsByType) m =
-  plainBind ctorsByType (memberBind m) exports
-
--- A plain member or a dotted name: the cell its ORIGIN names, unless that is a
--- constructor of the module's index.  Such an import binds the type alone, a
--- self-named one's included (docs/spec/SYNTAX.md's import table), so no
--- occurrence of a constructor reads the cell of the spelling: resolve rejects a
--- constructor spelling the scope binds to none (`ctorOccurrenceErrs`).
-plainBind : List (String, List String) ->
-  (String, String) ->
-  List (String, Ref (Value e)) ->
-  List (String, Ref (Value e))
-plainBind ctorsByType (origin, local) exports =
-  if any (t => contains origin (snd t)) ctorsByType then
-    []
-  else
-    bindNames [(origin, local)] exports
-
-qualifyCell : String -> (String, Ref (Value e)) -> (String, Ref (Value e))
-qualifyCell a (n, cell) = (qualifiedLocal a n, cell)
-
--- bind (origin, local) pairs: look the cell up by ORIGIN, enter it under LOCAL.
-bindNames : List (String, String) ->
-  List (String, Ref (Value e)) ->
-  List (String, Ref (Value e))
-bindNames names exports =
-  filterMap
-    ((origin, local) =>
-      map (cell => (local, cell)) (lookupAssoc origin exports))
-    names
-
-memberBind : UseMember -> (String, String)
-memberBind m = (useMemberOrigin m, useMemberLocal m)
-
-selfBind : String -> (String, String)
-selfBind n = (n, n)
-
-useModuleId : UsePath -> String
-useModuleId (UseName ns) =
-  if listLen ns > 1 then joinDot (initList ns) else firstOrEmpty ns
-useModuleId (UseGroup ns _) = joinDot ns
-useModuleId (UseWild ns) = joinDot ns
-useModuleId (UseAlias ns _) = joinDot ns
-
-firstOrEmpty : List String -> String
-firstOrEmpty [] = ""
-firstOrEmpty (x :: _) = x
 
 export
 evalModulesOutputFacts : ProgramFacts ->
