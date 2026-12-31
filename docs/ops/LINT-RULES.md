@@ -768,7 +768,7 @@ a program of several lines that a test file writes as one line with `\n` escapes
 
 A program in a test is read by people, and its layout is part of its meaning. Written as one line with `\n` escapes neither its lines nor their indentation can be seen. A `"""` block drops the line break after its opening quotes and the indentation its lines share, so it can stand at the depth of the code around it.
 
-The rule reads files that hold a `test`. It reports a string without interpolation whose text is two lines or more, each of them ended, and parses as Medaka. A text that starts or ends with a blank line, or leaves its last line open, is taken for a piece of a program and is not reported. `--fix` writes the block where the block has the same text.
+The rule reads files that hold a `test`. It reports a string without interpolation whose text is two lines or more, each of them ended, and parses as Medaka. A text that starts or ends with a blank line, starts indented or leaves its last line open, is taken for a piece of a program and is not reported, nor is one with a carriage return. `--fix` writes the block where the block has the same text.
 
 ```
 Before:

@@ -1211,10 +1211,7 @@ test "mcp repeats symbols and local definition in one session" = withScratchDir
       coordinateCall 4 "medaka_find" definition,
     ]
     match (
-      writeOk path """
-        -- 😀
-        main = 1
-        """,
+      writeOk path "-- 😀\r\nmain = 1\r\n",
       writeOk request (join "\n" calls ++ "\n"),
     )
       (Ok _, Ok _) => match mcpRun 30 request "" []

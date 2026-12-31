@@ -15,10 +15,7 @@ value (Ok s) = s
 value (Err _) = "error"
 
 test "edits preserve source and validate the whole batch" =
-  let snapshot = makeSnapshot "a" None 1 """
-    -- é
-    main = 12
-    """
+  let snapshot = makeSnapshot "a" None 1 "-- é\r\nmain = 12\r\n"
   let id = snapshotId snapshot
   let one = SourceEdit id (SourceSpan 13 15) "12" "34"
   let insert = SourceEdit id (SourceSpan 15 15) "" "!"
@@ -31,15 +28,9 @@ test "edits preserve source and validate the whole batch" =
     expectEqual
       "-- é\r\nmain = 34!\r\n"
       (value (applySourceEdits snapshot [insert, one])),
-    expectEqual """
-      -- é
-      main = 12
-      """ (value (applySourceEdits snapshot [])),
+    expectEqual "-- é\r\nmain = 12\r\n" (value (applySourceEdits snapshot [])),
     expectEqual
-      """
-      -- é
-      main = 12
-      """
+      "-- é\r\nmain = 12\r\n"
       (value
         (applySourceEdits snapshot [
           SourceEdit id (SourceSpan 13 15) "12" "12",

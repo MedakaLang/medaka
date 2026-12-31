@@ -644,10 +644,7 @@ lexedSamples =
       g = [1, 2,
         3]
       """,
-      """
-      main =
-        println "é\\{1}😀"
-      """,
+      "main =\r\n  println \"é\\{1}😀\"\r\n",
       "a = 1\rb = 2\r",
       "x = \"never closed\n",
       """

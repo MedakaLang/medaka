@@ -1034,11 +1034,7 @@ locTuple loc = map ((Loc _ l c el ec) => (l, c, el, ec)) loc
 
 test "position and immutable result projections preserve CRLF and Unicode" =
   let (decls, positions) =
-    P.parseWithPositions """
-      -- λ
-      data Foo = Bar | Baz
-      x = 1
-      """
+    P.parseWithPositions "-- λ\r\ndata Foo = Bar | Baz\r\nx = 1\r\n"
   let metadata = R.makeParseMetadata [(2, 3)] [(3, 0, 1)]
   let result = R.makeParsedSource decls positions metadata
   expectAll [

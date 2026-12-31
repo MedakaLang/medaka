@@ -274,10 +274,7 @@ test "checked and syntax modes agree on complete source details" =
           _ => expectTrue False,
       ))
       [
-        """
-        -- 😀
-        main = (1, 2,)
-        """,
+        "-- 😀\r\nmain = (1, 2,)\r\n",
         """f () = 1
 main = f ()
 """,
