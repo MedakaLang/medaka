@@ -63,7 +63,11 @@ loadAll () = match !loadAllCell
       tcDiagText <- readFile (underRoot "compiler/types/tc_diag_text.mdk")
       tcDiag <- readFile (underRoot "compiler/types/tc_diag.mdk")
       tcScope <- readFile (underRoot "compiler/types/tc_scope.mdk")
-      tcUnify <- readFile (underRoot "compiler/types/tc_unify.mdk")
+      tcUnify <- readChecker [
+        "vars", "recording", "whole_labels", "authority_report", "mismatch",
+        "slot_variance", "unify_authority", "unify_rows", "unify", "joins",
+        "unify_into", "deferred"
+      ]
       tcScheme <- readFile (underRoot "compiler/types/tc_scheme.mdk")
       tcDeclsVariance <- readFile
         (underRoot "compiler/types/tc_decls_variance.mdk")
@@ -75,7 +79,10 @@ loadAll () = match !loadAllCell
       tcSolveGivens <- readFile (underRoot "compiler/types/tc_solve_givens.mdk")
       tcSolveEntail <- readFile (underRoot "compiler/types/tc_solve_entail.mdk")
       tcSolve <- readFile (underRoot "compiler/types/tc_solve.mdk")
-      tcSolveCheck <- readFile (underRoot "compiler/types/tc_solve_check.mdk")
+      tcSolveCheck <- readChecker [
+        "goal_preds", "residual", "ambiguity", "num_default", "undetermined",
+        "written_context", "solve_check"
+      ]
       tcShadow <- readFile (underRoot "compiler/types/tc_shadow.mdk")
       tcGrants <- readFile (underRoot "compiler/types/tc_grants.mdk")
       tcCarried <- readFile (underRoot "compiler/types/tc_carried.mdk")
@@ -105,6 +112,13 @@ loadAll () = match !loadAllCell
       )
     loadAllCell := Some v
     v
+
+-- The sources of the `tc_*` modules named, one after another.
+readChecker : List String -> <IO> Result String String
+readChecker names =
+  map
+    (join "\n")
+    (traverse (n => readFile (underRoot "compiler/types/tc_\{n}.mdk")) names)
 
 siteCheck : Unit -> <IO, FileRead> Expectation
 siteCheck () = match loadAll ()

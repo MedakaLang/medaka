@@ -105,6 +105,7 @@ TC="$ROOT/compiler/types/typecheck.mdk"
 TCENV="$ROOT/compiler/types/tc_env.mdk"
 TCSTATE="$ROOT/compiler/types/tc_state.mdk"
 TCT="$ROOT/compiler/types/tc_types.mdk"
+TCD="$ROOT/compiler/types/tc_decl_envs.mdk"
 EV="$ROOT/compiler/eval/eval.mdk"
 CIE="$ROOT/compiler/ir/core_ir_eval.mdk"
 # Every module of the tree evaluator, for a count that must find a writer wherever
@@ -373,12 +374,12 @@ driver_actual=$(sed -n '/^public export data GraphCtx = GraphCtx {$/,/^}$/p' "$T
   | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' \
   | LC_ALL=C sort)
 
-declenvs_actual=$(sed -n '/^public export data DeclEnvs = DeclEnvs {$/,/^}$/p' "$TCT" \
+declenvs_actual=$(sed -n '/^public export data DeclEnvs = DeclEnvs {$/,/^}$/p' "$TCD" \
   | strip_comments \
   | sed -E 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*:.*/\1/' \
   | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' \
   | LC_ALL=C sort)
-declenvmodule_actual=$(sed -n '/^public export data DeclEnvModule = DeclEnvModule {$/,/^}$/p' "$TCT" \
+declenvmodule_actual=$(sed -n '/^public export data DeclEnvModule = DeclEnvModule {$/,/^}$/p' "$TCD" \
   | strip_comments \
   | sed -E 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*:.*/\1/' \
   | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' \

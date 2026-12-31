@@ -767,7 +767,7 @@ public export data GroupCtx = GroupCtx {
 -- of the first unification that fixed one or made it another's.  A variable bound to
 -- one the body introduced is followed under the new id.  [pwRows] are the row
 -- variables of an impl's head: a unification no other row can absorb fixes one of
--- them (`fixesHeadRow`, compiler/types/tc_unify.mdk), and the impl is refused for it
+-- them (`fixesHeadRow`, compiler/types/tc_unify_rows.mdk), and the impl is refused for it
 -- once its body is checked (`checkImplHeadRigidity`, compiler/types/tc_global.mdk).
 public export data PinWatch = PinWatch {
   pwVars : Ref (List (Int, String)),

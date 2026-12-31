@@ -1151,7 +1151,7 @@ ieRowsOwnedBy cur env = optionOr [] (ScopeMap.get cur env.ieOwned)
 
 -- ═══ IE-BLOCK-END ═════════════════════════════════════════════════
 
--- ═══ THE `CE` REGISTRY — CE-BLOCK-BEGIN (its data declarations are in compiler/types/tc_types.mdk) ═══
+-- ═══ THE `CE` REGISTRY — CE-BLOCK-BEGIN (its data declarations are in compiler/types/tc_decl_envs.mdk) ═══
 
 ceRowKey : CeRow -> RegKey
 ceRowKey (CeRow k _ _ _ _ _ _ _ _) = k

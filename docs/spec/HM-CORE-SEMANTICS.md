@@ -143,7 +143,7 @@ others are pinned by
 `test/typecheck_error_fixtures/value_restriction.mdk`, `value_restriction_scc.mdk` and
 `value_restriction_sig_pointfree.mdk`, `value_restriction_sig_expansive.mdk`,
 `value_restriction_sig_row.mdk` (clause 4), `value_restriction_sig_row_escapes.mdk`,
-`value_restriction_method_escapes.mdk` (clause 5, `escapedVariables` in `tc_unify.mdk`) and
+`value_restriction_method_escapes.mdk` (clause 5, `escapedVariables` in `tc_vars.mdk`) and
 `value_restriction_sig_variable_ok.mdk` (the positive control: a bare variable under a
 constrained signature generalizes), `value_restriction_sig_instance.mdk` (a variable
 evaluated at an instance), gate `test/diff_compiler_fmt_test.mdk`'s
@@ -190,7 +190,7 @@ join or a held field read makes one as unification does, and it is an error ther
 the scope may still be bound to such a term. The implementation gives a closed variable a level
 above that of every open scope (`closedLevel`, `compiler/types/effect_authority.mdk`), so the
 level lowering that every binding of an older variable does is where the rule is checked
-(`loweredLevel`, `compiler/types/tc_unify.mdk`), and a closed variable is itself bound to
+(`loweredLevel`, `compiler/types/tc_vars.mdk`), and a closed variable is itself bound to
 nothing (`bindVar`, `bindRow`, `substituteIndexLinked`, the same module).
 `test/dict_fixtures/opened-goal-stored-rejected.mdk`,
 `test/dict_fixtures/goal-names-declared-row-rejected.mdk` and

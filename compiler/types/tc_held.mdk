@@ -1,6 +1,7 @@
 -- tc_held: what inference holds until a type is known or a scope closes: field reads,
 -- literals and joins that wait for their type, file-bound candidates, and the effects and
--- escapes of an open scope.  Data only: `tc_unify` settles them.
+-- escapes of an open scope.  Data only: `tc_deferred`, `tc_joins` and
+-- `tc_effects` settle them.
 --
 -- Closure rule: this module imports no other `tc_*` module.
 
