@@ -8,7 +8,7 @@
    side has an entry in `formal/effect-core/EffectCore/Corpus.lean`;
    `test/formal_effect_core.sh` holds those rows to the entries Lean lists.
 
-   Runs under `medaka test --native`: it spawns `medaka`. -}
+   Runs under `medaka test --native`: it starts the compiler under test. -}
 
 import fs.{listDir}
 import list.{sort, unique}

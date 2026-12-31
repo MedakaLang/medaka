@@ -83,10 +83,10 @@ RULES="$(rule_names --ratchet=baselined | csv)"
 GATED="$(rule_names --ratchet=gated | csv)"
 [ -n "$GATED" ] || { echo "could not list the gated lint rules from $MEDAKA"; exit 2; }
 
-# Every .mdk outside test/, by name and not by directory: `medaka lint <dir>` walks
+# Every .mdk but those in a directory of test/, by name and not by directory: `medaka lint <dir>` walks
 # what is on disk, build output under playground/dist/ included (#4941). An untracked
 # file is linted, an ignored one is not.
-targets="$(git ls-files -co --exclude-standard -- '*.mdk' ':(exclude)test/**' | LC_ALL=C sort -u |
+targets="$(git ls-files -co --exclude-standard -- '*.mdk' ':(exclude,glob)test/*/**' | LC_ALL=C sort -u |
   while IFS= read -r t; do [ ! -f "$t" ] || printf '%s ' "$t"; done)"
 roots="$(printf '%s' "$targets" | tr ' ' '\n' | sed -n 's,/.*,,p' | sort -u | tr '\n' ' ')"
 [ -n "$targets" ] || { echo "no lint targets found under $ROOT"; exit 2; }
@@ -167,7 +167,7 @@ SETTINGS_REL="medaka-lint.toml"
 settings_want='internal = true
 baseline = "test/lint_baseline.toml"
 exempt = "test/lint_path_exempt.toml"
-outside = ["test"]'
+outside = ["test/*"]'
 settings_got="$(grep -v '^[[:space:]]*#' "$SETTINGS_REL" 2>/dev/null | grep -v '^[[:space:]]*$')"
 if [ "$settings_got" != "$settings_want" ]; then
   echo "FAIL: $SETTINGS_REL does not say what the lint floor needs"

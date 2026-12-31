@@ -13,7 +13,7 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import support.path.{canonicalOrSelf, dirOf, hostTextAt}
 import support.util.{joinWith}
 import list.{lookup}
-import string.{startsWith}
+import string.{contains, startsWith, stripPrefix, stripSuffix}
 import toml.{Toml(..), TomlValue(..), parse}
 import tools.lint.{allRuleNames}
 import tools.lint_baseline.{
@@ -54,8 +54,17 @@ settingsLeavingOut target =
 holding : String -> LintSettings -> Option LintSettings
 holding path settings =
   let key = settingsKey settings path
-  let isLeftOut dir = key == dir || startsWith "\{dir}/" key
-  if any isLeftOut settings.lsOutside then None else Some settings
+  if any (leavesOut key) settings.lsOutside then None else Some settings
+
+-- Whether an `outside` entry covers the file [key]: a path covers itself and all below
+-- it, and `dir/*` all below the directories in `dir`, but no file that is in `dir`.
+export
+leavesOut : String -> String -> Bool
+leavesOut key entry = match stripSuffix "/*" entry
+  Some dir => match stripPrefix "\{dir}/" key
+    Some below => contains "/" below
+    None => False
+  None => key == entry || startsWith "\{entry}/" key
 
 -- The key of a file, given its canonical path, in the tables of [settings].
 export

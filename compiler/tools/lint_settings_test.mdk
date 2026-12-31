@@ -1,0 +1,17 @@
+-- Which files an `outside` entry of `medaka-lint.toml` leaves out.
+
+import tools.lint_settings.{leavesOut}
+import test.{expectEqual}
+
+test "an outside entry covers a path, or with `/*` the directories in it" =
+  expectEqual
+    [True, True, False, True, True, False, False]
+    [
+      leavesOut "test" "test",
+      leavesOut "test/a.mdk" "test",
+      leavesOut "testing/a.mdk" "test",
+      leavesOut "test/fixtures/a.mdk" "test/*",
+      leavesOut "test/fixtures/deep/a.mdk" "test/*",
+      leavesOut "test/a_test.mdk" "test/*",
+      leavesOut "other/fixtures/a.mdk" "test/*",
+    ]

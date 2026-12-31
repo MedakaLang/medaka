@@ -284,15 +284,19 @@ if [ -n "$FROZEN_TAG" ]; then
     lint_fix)
       # Each fixture runs with `--only=<its rules>` from ONLY.txt, the file the
       # gate reads, so a golden holds no edit by a rule the fixture is not about.
+      # The probe prints source, whose last line may end in `()`: no strip_unit. It
+      # builds its stdlib index from $MEDAKA_ROOT, as lint_main does below.
       LFIX="$BIN/lint_fix_main"
       [ -x "$LFIX" ] || { echo "missing $LFIX — run: sh test/build_oracles.sh --build-one lint_fix_main"; exit 2; }
+      MEDAKA_ROOT="$ROOT"
+      export MEDAKA_ROOT
       for f in "$ROOT"/test/lint_fix_fixtures/*.mdk; do
         [ -f "$f" ] || continue
         only_match "$(basename "$f" .mdk)" || continue
         rules="$(awk -v n="$(basename "$f" .mdk)" '$1 == n { print $2 }' "$ROOT/test/lint_fix_fixtures/ONLY.txt")"
         [ -n "$rules" ] || { echo "no row for $(basename "$f") in test/lint_fix_fixtures/ONLY.txt"; exit 2; }
         lf_tmp="$(mktemp)"
-        "$LFIX" "--only=$rules" "$f" 2>/dev/null | strip_unit | sed "s#$ROOT/##g" > "$lf_tmp"
+        "$LFIX" "--only=$rules" "$f" 2>/dev/null | sed "s#$ROOT/##g" > "$lf_tmp"
         fwrote=$((fwrote+1))
         finish_write "${f%.mdk}.fixed" "$lf_tmp"
         rm -f "$lf_tmp"

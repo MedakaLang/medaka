@@ -183,7 +183,7 @@ lintHelpText = stringConcat [
   "\n",
   "Settings: the nearest medaka-lint.toml at or above a file holds it, with the\n",
   "keys internal (true or false), baseline and exempt (the paths of those flags'\n",
-  "files) and outside (paths it leaves alone), all relative to it. With a baseline,\n",
+  "files) and outside (paths it leaves alone; `dir/*` is dir's directories), all relative to it. With a baseline,\n",
   "a rule of the `gated` ratchet may not fire at all. A flag replaces its key.\n",
   "\n", "Target resolution: explicit file args are linted in order; a single\n",
   "directory arg lints every .mdk under it, recursively (dot-entries skipped);\n",

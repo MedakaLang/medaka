@@ -175,6 +175,7 @@ import tools.lint_shared.{
   ruleNameDirectiveReason,
 }
 import tools.lint_fix.{demoteOverComments}
+import tools.literal_spelling.{respell}
 import tools.lint_dup.{dupClauseOfDecl}
 import tools.lint_registry.{
   allProjectRules, allRules, projectRuleActive, selectRules
@@ -1288,7 +1289,11 @@ applyFixes limit only disable src prog pos =
   let allFacts = mkFileFacts src prog pos
   let facts = if anyList ruleNeedsScopes rules then Some allFacts else None
   let live = liveFindingLines allFacts rules pos prog
-  let tagged = collectSplices facts live cmtLines orc rules declPos
+  let lines = splitNl src
+  let tagged =
+    filterMap
+      (respellSplice lines)
+      (collectSplices facts live cmtLines orc rules declPos)
   let (kept, widen) = reconcileTestImport cmts declPos tagged
   (applySplices src (withWiden widen kept), listLen kept)
 
@@ -1483,6 +1488,15 @@ insertSpliceAsc sp [] = [sp]
 insertSpliceAsc sp (next :: rest)
   | sp.first < next.first = sp :: next :: rest
   | otherwise = next :: insertSpliceAsc sp rest
+
+-- A splice whose literals are spelled as the lines it replaces spell them, or `None`
+-- when it would put one that is kept as written inside another literal.
+respellSplice : List String ->
+  (Splice, List String) ->
+  Option (Splice, List String)
+respellSplice lines (sp, started) =
+  let old = joinNl (take (sp.last - sp.first + 1) (drop (sp.first - 1) lines))
+  map (text => ({ sp | text = text }, started)) (respell old sp.text)
 
 -- The lines of a declaration, replaced.
 spliceOver : DeclPos -> String -> Splice

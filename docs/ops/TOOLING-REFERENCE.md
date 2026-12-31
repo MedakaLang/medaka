@@ -469,7 +469,7 @@ A `medaka-lint.toml` says what the files under its directory are held to, so tha
 internal = true                    # run the internal-scope rules
 baseline = "lint/baseline.toml"     # as --baseline; `gated` rules may not fire
 exempt = "lint/exempt.toml"         # as --exempt
-outside = ["fixtures"]              # paths these settings do not reach
+outside = ["fixtures"]              # paths these settings do not reach; `dir/*` is the directories in dir
 ```
 
 Every key may be left out, and the paths are relative to the file. The nearest one

@@ -1101,3 +1101,8 @@ file = "stdlib/toml.mdk"
 rule = "rule-param-clump"
 count = 1
 
+[[entry]]
+file = "test/compiler_cli_test_support.mdk"
+rule = "rule-tuple-result"
+count = 1
+

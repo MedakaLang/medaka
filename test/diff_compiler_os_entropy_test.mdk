@@ -428,7 +428,7 @@ test "os_entropy: excluded from the deterministic externBindings table" =
     Err e => fail "\{path}: \{e}"
     Ok src =>
       let sectionResult =
-        sectionAfter "externBindings _ = [" (l => l == "]") (lines src)
+        sectionAfter "externBindings _ = [" (== "]") (lines src)
       match sectionResult
         Err e => fail "\{path}: \{e}"
         Ok section =>

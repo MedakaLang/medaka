@@ -13,6 +13,7 @@ baseline = "test/lint_baseline.toml"
 # Findings in source whose bytes another gate pins.
 exempt = "test/lint_path_exempt.toml"
 
-# Left alone: fixtures break rules on purpose. A file here is linted by the
-# universal rules when it is named, and nothing about it stops a commit.
-outside = ["test"]
+# Left alone: the directories of test/ hold fixtures, which break rules on purpose. A
+# file there is linted by the universal rules when it is named, and nothing about it
+# stops a commit. The test files that are in test/ itself are held.
+outside = ["test/*"]

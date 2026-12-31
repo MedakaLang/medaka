@@ -2,7 +2,8 @@
 # Medaka pre-commit hook — reject commits containing unformatted or lint-failing .mdk
 # source, or a snapshot suite the author forgot to re-run.
 #
-# Checks 1–2 run over every staged .mdk (added/copied/modified); `test/` fixtures are
+# Checks 1–2 run over every staged .mdk (added/copied/modified); fixtures, in the
+# directories of `test/`, are
 # deliberately excluded from BOTH — they are golden inputs kept intentionally unformatted
 # and often violate style rules on purpose. Check 4 has a wider trigger (see below).
 #
@@ -141,7 +142,7 @@ if [ ! -f "$ROOT/$LINT_SETTINGS_FILE" ]; then
 fi
 
 # Staged .mdk files, excluding test/ fixtures (checks 1–3).
-files="$(git diff --cached --name-only --diff-filter=ACM -- '*.mdk' ':(exclude)test/**')"
+files="$(git diff --cached --name-only --diff-filter=ACM -- '*.mdk' ':(exclude,glob)test/*/**')"
 # Anything that can move a snapshot (check 4): ANY staged .mdk — test/ fixtures included,
 # they are in the corpus — plus the snapshots themselves.
 snapfiles="$(git diff --cached --name-only --diff-filter=ACMD -- '*.mdk' 'test/snapshots/*.md')"
@@ -233,7 +234,7 @@ others=""
 if [ -n "$outfiles" ]; then
   # The pathspecs are relative to the directory git runs in, so ask from the root.
   others="$(
-    set -- '*.mdk' ':(exclude)test/**'
+    set -- '*.mdk' ':(exclude,glob)test/*/**'
     for r in $CROSS_ROOTS; do set -- "$@" ":(exclude)$r/**"; done
     cd "$ROOT" && git ls-files -- "$@" | while IFS= read -r f; do
       case "$lintfiles " in *" $f "*) continue ;; esac
