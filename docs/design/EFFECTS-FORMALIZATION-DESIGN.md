@@ -265,7 +265,7 @@ put a proved checker inside the product.
 GHC does a version of this (Core Lint re-checks the typed intermediate tree after each pass).
 What it would take here, checked in the source at `main` 09fcb4abfc:
 
-- `infer : TcEnv -> Expr -> Mono` (`compiler/types/tc_infer.mdk:424`) returns a type and
+- `infer : TcEnv -> Expr -> Mono` (`compiler/types/tc_infer.mdk`) returns a type and
   records nothing per expression. After the check only schemes by name and local binders for
   hover survive.
 - `instantiate` (`compiler/types/tc_unify.mdk:2798`) builds the substitution for a use and

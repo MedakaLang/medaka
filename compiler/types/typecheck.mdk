@@ -7,9 +7,9 @@
 -- Everything else the typechecker does is a `tc_*` module's: the per-module check is
 -- `types/tc_module.mdk`'s, interfaces, impls and coherence are `types/tc_global.mdk`'s, the
 -- dict-passing elaboration the backends consume is `types/tc_elab.mdk`'s, the expression
--- recursion and exhaustiveness are `types/tc_infer.mdk`'s and `types/tc_infer_records.mdk`'s,
+-- recursion is `types/tc_infer.mdk`'s, exhaustiveness is `types/tc_match_checks.mdk`'s,
 -- and the solver lives in the `tc_solve*` modules. `checkMatchExhaustive`
--- (`compiler/frontend/exhaust.mdk`) is called once per `EMatch` from `tc_infer`
+-- (`compiler/frontend/exhaust.mdk`) is called once per `EMatch` from `tc_match_checks`
 -- ([P-EXHAUST-IN-TYPECHECK]). Architecture doc: `compiler/types/ARCHITECTURE.md`.
 --
 -- Spec: TYPECHECK-CONTRACTS section 4, section 5; DICT section 7.1, section 8.
@@ -306,10 +306,25 @@ import types.tc_mono.{
   tconBuiltin,
 }
 import types.tc_state.{
-  builtinCtors, callUOblsWindow, checkRunResidue, currentScopeStore,
-  emptyDataEnv, freshGraphRun, graphLineageRun, initialGraphCtx,
-  initialModuleCtx, interners, internersOf, mctxAt, tcConfigOf, mintGraphCtx,
-  noteHighWater, noteInterners, raiseToHighWater, wMark, emptyDeclEnvAcc
+  builtinCtors,
+  callUOblsWindow,
+  checkRunResidue,
+  currentScopeStore,
+  emptyDataEnv,
+  freshGraphRun,
+  graphLineageRun,
+  initialGraphCtx,
+  initialModuleCtx,
+  interners,
+  internersOf,
+  mctxAt,
+  tcConfigOf,
+  mintGraphCtx,
+  noteHighWater,
+  noteInterners,
+  raiseToHighWater,
+  wMark,
+  emptyDeclEnvAcc,
 }
 import types.tc_env.{
   aliasOwnAt, aliasUniverseAt, funDefs, ifaceTabKey, namesToSet, ordOfIndex,

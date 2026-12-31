@@ -310,7 +310,7 @@ polarityEq PPhantom PPhantom = True
 polarityEq _ _ = False
 
 -- The population half, with the `DAttrib` unwrap of the kinds
--- (`tc_env.kindHeadOf`).  It is a FOLD, not a `map`: each decl's entry is
+-- (`tc_param_kinds.kindHeadOf`).  It is a FOLD, not a `map`: each decl's entry is
 -- prepended to the table the NEXT decl composes against, so a wrapper declared
 -- after the type it wraps sees it.  A wrapper declared BEFORE finds no
 -- row in one pass, so `declEnvPolarityEntriesFix` above, its only caller, iterates it to

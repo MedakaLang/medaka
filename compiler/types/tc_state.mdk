@@ -203,7 +203,6 @@ emptyDeclEnvs = DeclEnvs {
   deOverlayIdx = omEmpty,
 }
 
-export
 emptyDeclEnvSeedAcc : DeclEnvSeedAcc
 emptyDeclEnvSeedAcc = DeclEnvSeedAcc {
   dsKAcc = [],

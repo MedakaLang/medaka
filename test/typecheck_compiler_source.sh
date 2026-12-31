@@ -287,9 +287,8 @@ compiler/tools/prop_runner_test.mdk"
 # same sprint. A filename entry granted on "nothing calls this file" cannot survive
 # the file acquiring callers, so the exemption is pinned to its four actual lines
 # the way the typecheck family's is.
-# `types/tc_env_test.mdk` holds the impl-environment probe corpus (the `ieByHead` immunity
-# probe row carries an unresolved impl origin) that used to sit in `tc_env.mdk` beside the
-# doctests it served; the fixture is a test input and the file feeds no pipeline stage.
+# `types/tc_impl_env_test.mdk` holds the impl-environment probe corpus (the `ieByHead` immunity
+# probe row carries an unresolved impl origin); the fixture is a test input and the file feeds no pipeline stage.
 # The scope and typecheck sibling tests observe unresolved default-owner origins
 # in total matches. Their sole eliminator lines are pinned below; this grants no
 # new constructor mint.
@@ -356,7 +355,7 @@ compiler/types/route_key.mdk
 compiler/types/scopes_test.mdk
 compiler/types/tc_decls_types.mdk
 compiler/types/tc_dispatch_evidence.mdk
-compiler/types/tc_env_test.mdk
+compiler/types/tc_impl_env_test.mdk
 compiler/types/tc_mono.mdk
 compiler/types/tc_solve.mdk
 compiler/types/tc_stamp.mdk
@@ -595,7 +594,7 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # ⚠️ ARCH B-2.1-a3 (Stage B sprint) ADDED ONE LINE, AND IT IS THE FIRST ENTRY ON THIS
 # LIST THAT *CONSTRUCTS* — stated plainly because that is a stronger claim than every
 # entry above it. `implOrigin = OriginUnresolved,` is inside `ieLooseImplIn`, a
-# TEST FIXTURE in `compiler/types/tc_env_test.mdk` (grep `ieLooseImplIn`), not a production
+# TEST FIXTURE in `compiler/types/tc_impl_env_test.mdk` (grep `ieLooseImplIn`), not a production
 # mint: the #1519 entries above have `OriginUnresolved` on the LEFT of an eliminator
 # arm, whereas this one puts it on the right.
 #
@@ -829,7 +828,7 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     two bare heads. It words a mismatch that `unify` has already refused (the whole
 #     types, not an argument pair) and decides nothing about acceptance.
 #   `TCon "Expectation" (OriginModule "test") => True`  — `isTestExpectation`
-#     (`compiler/types/tc_infer.mdk`): a discarded value of the stdlib `test`
+#     (`compiler/types/tc_discard.mdk`): a discarded value of the stdlib `test`
 #     module's type is answered with `expectAll`. It READS the origin against a
 #     literal, as `mainIsAsyncNow` does, so a program's own `Expectation` keeps the
 #     general help; it only chooses the wording of an error already raised.
@@ -1003,7 +1002,8 @@ echo "  ok: $prim_n distinct tconBuiltin head(s), all in resolve's primitiveType
 predicate_slot_src="$ROOT/compiler/types/typecheck.mdk"
 tc_types_src="$ROOT/compiler/types/tc_types.mdk"
 eval_src="$ROOT/compiler/eval/dict_params.mdk"
-tc_env_src="$ROOT/compiler/types/tc_env.mdk"
+tc_term_env_src="$ROOT/compiler/types/tc_term_env.mdk"
+tc_class_env_src="$ROOT/compiler/types/tc_class_env.mdk"
 tc_trace_sink_src="$ROOT/compiler/types/tc_solve_test_support_test.mdk"
 # Absence anchors read every declaration of the former single file: typecheck.mdk plus the tc_*.mdk layer modules.
 tc_union_src="$RESULTS/tc_union.mdk"
@@ -1011,7 +1011,7 @@ cat "$predicate_slot_src" "$ROOT"/compiler/types/tc_*.mdk > "$tc_union_src"
 # The predicate-slot pins read typecheck.mdk, the declaration layer and the solver layer together: rows of the
 # former single file that moved to tc_decls or a tc_solve_* module stay pinned by the same text.
 predicate_slot_rows_src="$RESULTS/predicate_slot_rows.mdk"
-predicate_slot_row_files="$predicate_slot_src $ROOT/compiler/types/tc_decls.mdk $ROOT/compiler/types/tc_solve_givens.mdk $ROOT/compiler/types/tc_solve_entail.mdk $ROOT/compiler/types/tc_solve.mdk $ROOT/compiler/types/tc_solve_check.mdk $ROOT/compiler/types/tc_shadow.mdk $ROOT/compiler/types/tc_grants.mdk $ROOT/compiler/types/tc_carried.mdk $ROOT/compiler/types/tc_effects.mdk $ROOT/compiler/types/tc_occurrence.mdk $ROOT/compiler/types/tc_mark.mdk $ROOT/compiler/types/tc_groups.mdk $ROOT/compiler/types/tc_pat.mdk $ROOT/compiler/types/tc_infer_records.mdk $ROOT/compiler/types/tc_infer.mdk $ROOT/compiler/types/tc_elab.mdk $ROOT/compiler/types/tc_global.mdk $ROOT/compiler/types/tc_stamp.mdk $ROOT/compiler/types/tc_module.mdk"
+predicate_slot_row_files="$predicate_slot_src $ROOT/compiler/types/tc_decls.mdk $ROOT/compiler/types/tc_solve_givens.mdk $ROOT/compiler/types/tc_solve_entail.mdk $ROOT/compiler/types/tc_solve.mdk $ROOT/compiler/types/tc_solve_check.mdk $ROOT/compiler/types/tc_shadow.mdk $ROOT/compiler/types/tc_grants.mdk $ROOT/compiler/types/tc_carried.mdk $ROOT/compiler/types/tc_effects.mdk $ROOT/compiler/types/tc_occurrence.mdk $ROOT/compiler/types/tc_mark.mdk $ROOT/compiler/types/tc_groups.mdk $ROOT/compiler/types/tc_pat.mdk $ROOT/compiler/types/tc_infer_records.mdk $ROOT/compiler/types/tc_application.mdk $ROOT/compiler/types/tc_operators.mdk $ROOT/compiler/types/tc_slots.mdk $ROOT/compiler/types/tc_infer_names.mdk $ROOT/compiler/types/tc_signatures.mdk $ROOT/compiler/types/tc_local_binding.mdk $ROOT/compiler/types/tc_match_checks.mdk $ROOT/compiler/types/tc_literal_ranges.mdk $ROOT/compiler/types/tc_discard.mdk $ROOT/compiler/types/tc_infer.mdk $ROOT/compiler/types/tc_elab.mdk $ROOT/compiler/types/tc_global.mdk $ROOT/compiler/types/tc_stamp.mdk $ROOT/compiler/types/tc_module.mdk"
 cat $predicate_slot_row_files > "$predicate_slot_rows_src"
 # The method-return trace publisher lives in tc_solve_test.mdk; its rows are sliced like the layer's but stay out of the concatenated source above.
 predicate_slot_row_files="$predicate_slot_row_files $ROOT/compiler/types/tc_solve_test.mdk"
@@ -1144,7 +1144,7 @@ printf '%s\n' "$method_row_required" | while IFS= read -r required; do
   fi
 done || exit 1
 
-if ! grep -Fq 'legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)' "$tc_env_src"; then
+if ! grep -Fq 'legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)' "$tc_term_env_src"; then
   echo "FAIL: #2549 method-row preparation is missing required source: legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)"
   exit 1
 fi
@@ -1587,7 +1587,7 @@ ce_method_env_required='ceMethodTyAt : IfaceRef ->
   row <- ceLookupAt key cur ce
     ceMethodTyIn (ceRowTyparams row) mname (ceRowMethods row)'
 printf '%s\n' "$ce_method_env_required" | while IFS= read -r required; do
-  if ! grep -Fq "$required" "$tc_env_src"; then
+  if ! grep -Fq "$required" "$tc_class_env_src"; then
     echo "FAIL: impl-body ClassEnv lookup is missing required source: $required"
     exit 1
   fi

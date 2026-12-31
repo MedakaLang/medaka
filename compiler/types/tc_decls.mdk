@@ -492,7 +492,7 @@ isEffectKind (Some KindEffect) = True
 isEffectKind _ = False
 
 -- The population half, with the `DAttrib` unwrap and the arms of the kinds
--- (`tc_env.kindHeadOf`) save the one for a `DTypeAlias`.  That omission
+-- (`tc_param_kinds.kindHeadOf`) save the one for a `DTypeAlias`.  That omission
 -- is deliberate and matches the WRITER: `recordParamRowAtoms` is reached only
 -- through `registerVariants`, which `registerData` calls from its `DData` and
 -- `DNewtype` arms only (its alias arm writes `aliasTableRef` instead), so an

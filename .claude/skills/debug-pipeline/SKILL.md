@@ -25,7 +25,7 @@ will bisect in the wrong half of the compiler:
   A misbehaviour that needs the *sugar shape* to explain it is a `desugar.mdk` bug,
   and it cannot be downstream of typecheck.
 - **`exhaust` is NOT a stage in the chain.** `compiler/frontend/exhaust.mdk` is
-  called *from inside* `compiler/types/tc_infer.mdk` — once per `EMatch`, with the
+  called *from inside* `compiler/types/tc_match_checks.mdk` — once per `EMatch`, with the
   scrutinee type known (`checkMatchExhaustive` / `checkMatchRedundant`). (The one exception is
   `checkGuardExhaustivenessWith` (`exhaust.mdk`), a standalone pass on the RAW
   pre-desugar AST.)
@@ -68,7 +68,7 @@ Reason about which stage owns the failure:
   `compiler/frontend/parser.mdk`.
 - **Resolve/Typecheck** (`R-*` / `T-*` / `W-*`) — unbound name, type mismatch, or
   non-exhaustive-match warning → `compiler/frontend/resolve.mdk`,
-  `compiler/types/tc_infer.mdk`, `compiler/frontend/exhaust.mdk`. Errors are
+  `compiler/types/tc_match_checks.mdk`, `compiler/frontend/exhaust.mdk`. Errors are
   collected by `compiler/driver/diagnostics.mdk` (no exit-on-error), so a later
   message can be downstream of an earlier real cause — **fix the first one.**
 - For a wrong runtime result, compare the engines on the same input.
