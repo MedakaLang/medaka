@@ -1,7 +1,7 @@
 -- Sibling test for `compiler/backend/wasm_preamble.mdk` ([P-TEST-SIBLING]).
 --
 -- The registry declares each planned helper block from its manifest row
--- (`helperManifest`, wasm_demand.mdk), never from the block's text.  This file
+-- (`helperManifest`, wasm_helper_manifest.mdk), never from the block's text.  This file
 -- is where the two meet: for every block, under every plan input that changes
 -- its text, the functions the text defines (with the parameters each declares)
 -- and its counted named type/global uses must agree with its row. The mutation
@@ -11,15 +11,12 @@
 import backend.wasm_closures.{
   ClosureUse(..), closureReach, closureTypes, everyClosureUse, isDirectArity
 }
-import backend.wasm_demand.{
-  HelperManifest(..),
-  JsImport(..),
-  jsWrapperUses,
-  WasmDemand(..),
-  WasmDemandPlan(..),
-  helperManifest,
-  helperOrder,
+import backend.wasm_demand_plan.{WasmDemandPlan(..)}
+import backend.wasm_source_demand.{WasmDemand(..)}
+import backend.wasm_helper_manifest.{
+  HelperManifest(..), helperManifest, helperOrder
 }
+import backend.wasm_host_imports.{JsImport(..), jsWrapperUses}
 import backend.wasm_preamble.{declarePlannedHelpers, plannedHelperBlock}
 import backend.wasm_preamble_js.{jsffiWrapperLines}
 import backend.wasm_text_coverage.{namedUses}
@@ -103,7 +100,7 @@ showDefines ds = joinWith " " (map ((n, k) => "\{n}/\{intToString k}") ds)
 
 -- Where [text] and its manifest row disagree, one line for each half.
 blockDrift : HelperManifest -> List String -> List String
-blockDrift (HelperManifest defines calls uses) text =
+blockDrift (HelperManifest { defines, calls, namedUses }) text =
   let found = textDefines text
   let own = omFromNames (map fst found) omEmpty
   let outside = filter (n => not (omHasKey n own)) (textCalls text)
@@ -111,7 +108,7 @@ blockDrift (HelperManifest defines calls uses) text =
       []
     else
       ["defines \{showDefines found}; the row says \{showDefines defines}"])
-    ++ usesDrift uses text
+    ++ usesDrift namedUses text
     ++ (if outside == setOf calls then
       []
     else
@@ -234,9 +231,7 @@ closuresUnder use = { planOf ["closApplyLines"] [] True | closureUse = use }
 -- what the closure runtime defines when a module makes and applies [use]
 closureFunctions : ClosureUse -> List String
 closureFunctions use =
-  let (HelperManifest defines _ _) =
-    helperManifest (closuresUnder use) "closApplyLines"
-  map fst defines
+  map fst (helperManifest (closuresUnder use) "closApplyLines").defines
 
 test "the closure runtime holds what the closures made and the applications reach" = expectAll
   [
@@ -335,7 +330,7 @@ test "the closure runtime's text agrees with its row for every set of closures a
             plan
             []
             "closApplyLines"
-        let (HelperManifest defines _ _) = helperManifest plan "closApplyLines"
+        let defines = (helperManifest plan "closApplyLines").defines
         let own = map fst defines
         (if textDefines text == defines then
             []
@@ -347,12 +342,16 @@ test "the closure runtime's text agrees with its row for every set of closures a
           ++ undeclaredUnder use text)
       uses)
 
+functionsOnly : List (String, Int) -> List String -> HelperManifest
+functionsOnly defines calls =
+  HelperManifest { defines = defines, calls = calls, namedUses = [] }
+
 test "a block whose text and row disagree is reported" = expectAll [
   labelFail
     "agreeing"
     (expectEqual
       []
-      (blockDrift (HelperManifest [("f", 1)] ["g"] []) [
+      (blockDrift (functionsOnly [("f", 1)] ["g"]) [
         "  (func $f (param $a i32)", "    (call $g (local.get $a))",
         "    (call $f (local.get $a)))"
       ])),
@@ -363,16 +362,14 @@ test "a block whose text and row disagree is reported" = expectAll [
         "defines f/1; the row says f/2",
         "calls g h; the row says g",
       ]
-      (blockDrift (HelperManifest [("f", 2)] ["g"] []) [
+      (blockDrift (functionsOnly [("f", 2)] ["g"]) [
         "  (func $f (param $a i32)", "    (call $g (call $h (local.get $a))))"
       ])),
   labelFail
     "a parameter written without a name"
     (expectEqual
       ["defines f/-1; the row says f/1"]
-      (blockDrift (HelperManifest [("f", 1)] [] []) [
-        "  (func $f (param i32))",
-      ])),
+      (blockDrift (functionsOnly [("f", 1)] []) ["  (func $f (param i32))"])),
 ]
 
 -- ── the seeded registry ──────────────────────────────────────────────────────
@@ -514,13 +511,12 @@ importSteps : WasmDemandPlan ->
   List (SymbolRegistry -> Result SymbolDefect SymbolRegistry)
 importSteps plan =
   let rows = map (helperManifest plan) helperOrder
-  let defined =
-    omFromNames (flatMap ((HelperManifest ds _ _) => map fst ds) rows) omEmpty
+  let defined = omFromNames (flatMap (row => map fst row.defines) rows) omEmpty
   map
     (f => declareSymbol (WasmFunc f) (FuncImported 0) (at "module"))
     (filter
       (f => not (omHasKey f defined))
-      (setOf (flatMap ((HelperManifest _ cs _) => cs) rows)))
+      (setOf (flatMap (row => row.calls) rows)))
 
 test "a helper defined twice is refused" = expectAll [
   labelFail
@@ -576,9 +572,7 @@ helperCallArityDrift : WasmDemandPlan -> List String
 helperCallArityDrift plan =
   let defs =
     omFromPairs
-      (flatMap
-        ((HelperManifest ds _ _) => ds)
-        (map (helperManifest plan) helperOrder))
+      (flatMap (name => (helperManifest plan name).defines) helperOrder)
       omEmpty
   let bad = Ref []
   let check =
@@ -675,7 +669,7 @@ manifestUseMutation : WasmDemandPlan ->
   String ->
   Expectation
 manifestUseMutation plan name from to =
-  let (HelperManifest _ _ uses) = helperManifest plan name
+  let uses = (helperManifest plan name).namedUses
   let text =
     plannedHelperBlock
       (n _ => "call $" ++ n)

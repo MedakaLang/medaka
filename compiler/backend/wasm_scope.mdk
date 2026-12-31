@@ -1,0 +1,96 @@
+-- The names in scope at a point of a body, and what each denotes there.
+
+import frontend.ast.{Pat(..), BinderId(..)}
+import ir.core_ir.{CBind(..)}
+import ir.core_walk as CW
+import types.runtime_types.{binderOrdinal}
+import support.ordmap.{
+  OrdMap, omEmpty, omInsert, omLookup, omHasKey, omRestrict
+}
+
+-- The lexical scope of a function body: each visible local name mapped to what it
+-- denotes.  An indexed map rather than a list, so a variable read costs one lookup
+-- however many locals precede it.  An inner binding of a name replaces the outer
+-- one in the inner scope only: the outer scope keeps its own map, so leaving the
+-- inner scope restores the outer binding without any explicit unwinding.
+export type Env = OrdMap EnvRef
+
+-- what a name denotes inside `env`
+public export data EnvRef =
+  | NotLocal
+  | LocalUnstamped
+  | LocalBinder String
+  | LocalSynthetic Int
+  -- a binder whose value is a closure of the lifted function of that name and that
+  -- many parameters
+  | LocalFunction String String Int
+
+export
+envEmpty : Env
+envEmpty = omEmpty
+
+-- [env] extended with the stamped binder [x]
+export
+envBind : String -> BinderId -> Env -> Env
+envBind x bid env =
+  omInsert x (LocalBinder (intToString (binderOrdinal bid))) env
+
+-- [env] extended with the stamped binder [x] of a closure of [symbol], which takes
+-- [arity] parameters
+export
+envBindFunction : String -> BinderId -> String -> Int -> Env -> Env
+envBindFunction x bid symbol arity env =
+  omInsert x (LocalFunction (intToString (binderOrdinal bid)) symbol arity) env
+
+-- [env] extended with [x] as a local no binder row describes: a compiler-minted
+-- local, or a lifted body's synthetic parameter
+export
+envBindUnstamped : String -> Env -> Env
+envBindUnstamped x env = omInsert x LocalUnstamped env
+
+export
+envHas : String -> Env -> Bool
+envHas = omHasKey
+
+export
+envLookup : String -> Env -> EnvRef
+envLookup x env = optionOr NotLocal (omLookup x env)
+
+-- [base] extended with a function's plain parameters; a wildcard or a
+-- destructuring parameter binds nothing here (its variables are bound by the
+-- clause's pattern code)
+export
+paramEnvOver : List Pat -> Env -> Env
+paramEnvOver pats base = fold (acc p => paramBind p acc) base pats
+
+export
+paramEnv : List Pat -> Env
+paramEnv pats = paramEnvOver pats envEmpty
+
+paramBind : Pat -> Env -> Env
+paramBind (PVar x _ bid) env = envBind x bid env
+paramBind _ env = env
+
+-- the part of [env] a lifted body captures: the binders behind [names], stamps kept
+export
+envRestrict : List String -> Env -> Env
+envRestrict = omRestrict
+
+-- [env] with each of [names] bound as an unstamped local where it is not bound yet
+export
+envExtendUnstamped : List String -> Env -> Env
+envExtendUnstamped names env =
+  fold (acc x => if envHas x acc then acc else envBindUnstamped x acc) env names
+
+-- [env] extended with every variable [pat] binds
+export
+envBindPat : Pat -> Env -> Env
+envBindPat pat env =
+  fold (acc b => envBind (fst b) (snd b) acc) env (CW.patBinderIds pat)
+
+envBindGroup : CBind -> Env -> Env
+envBindGroup (CBind name _ _ bid) env = envBind name bid env
+
+export
+envBindGroups : List CBind -> Env -> Env
+envBindGroups binds env = fold (acc g => envBindGroup g acc) env binds

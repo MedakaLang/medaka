@@ -1,0 +1,633 @@
+-- The runtime helper blocks a program needs: those its bodies and its source demand
+-- need, and those those blocks need in turn.
+
+import backend.package_identity.{sitePackable}
+import frontend.ast.{Lit(..), Pat(..), Loc(..), noDeclLoc, isTaggedFixedHead}
+import ir.core_ir.{
+  CProgram(..), DeclFacts(..), EntryFact(..), CBind(..), CClause(..), CExpr(..),
+  CField(..), CGuard(..), CImplEntry(..), CImplBody(..), CStmt(..), CArm(..),
+  CHead(..), CTree(..), CTBranch(..), CallSite(..), FailSite(..)
+}
+import ir.extern_lower.{externRuntimeKey}
+import backend.extern_catalog.{WasmUse(..), wasmFamily, isWasmExternFamily}
+import backend.trmc_analysis.{clauseBodyOf}
+import types.runtime_types.{RuntimeType(..)}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey, omKeys}
+import support.util.{contains, filterList, lenKey, listLen}
+import backend.wasm_core_shapes.{
+  exprHasFallthrough, isPlainParam, multiOrPatternClauses
+}
+import backend.wasm_helper_manifest.{helperBlockIndex, helperDependencies}
+import backend.wasm_host_imports.{JsImport(..)}
+import backend.wasm_program_modes.{appUsesClosures}
+import backend.wasm_scope.{Env, envBindGroups, envBindPat, envEmpty, envHas}
+import backend.wasm_source_demand.{WasmDemand(..), hasUse}
+import backend.wasm_static_types.{
+  WasmBin(..), WasmTypeContext(..), cexprStamp, negationStamp, selectWasmBin,
+  varStamp
+}
+
+public export data HelperAcc = HelperAcc {
+  helpers : OrdMap Unit,
+  ints : OrdMap Unit,
+  site : Bool,
+  nonexh : Bool,
+  patternTuples : OrdMap Int,
+  patternList : Bool,
+  refRead : Bool,
+}
+
+export
+emptyHelpers : HelperAcc
+emptyHelpers = HelperAcc {
+  helpers = omEmpty,
+  ints = omEmpty,
+  site = False,
+  nonexh = False,
+  patternTuples = omEmpty,
+  patternList = False,
+  refRead = False,
+}
+
+export
+need : HelperAcc -> String -> HelperAcc
+need acc name = { acc | helpers = omInsert name () acc.helpers }
+
+needMany : HelperAcc -> List String -> HelperAcc
+needMany = fold need
+
+needTrap : HelperAcc -> HelperAcc
+needTrap acc = needMany acc ["stderrWordLines", "stderrByteImportLines"]
+
+needSite : HelperAcc -> HelperAcc
+needSite acc = { needMany (needTrap acc) ["siteRuntimeLines", "trapIntRuntimeLines"] |
+  site = True,
+}
+
+needInt : HelperAcc -> String -> HelperAcc
+needInt acc name = { needSite (need acc "intRuntimeLines") |
+  ints = omInsert name () acc.ints,
+}
+
+-- [acc] with the blocks the source demand names: [str] is whether the program has
+-- strings, [keys] the host functions its externs call and [js] its `js` bindings.
+export
+sourceRoots : WasmDemand ->
+  Bool ->
+  List String ->
+  List JsImport ->
+  HelperAcc ->
+  HelperAcc
+sourceRoots source str keys js acc =
+  let used = hasUse source
+  let calls key = contains key keys
+  let heads = flatMap (imp => imp.params) js
+  let results = map (imp => imp.result) js
+  let readsBytes = calls "mdk_read_file" && used UseFileBytes
+  let writesBytes = calls "mdk_write_file_commit"
+  [
+        (str, "ioStrRuntimeLines"),
+        (used UseStrLeaf && used UseList, "strConcatRuntimeLines"),
+        (used UseStrLeaf && used UseList, "appendRuntimeLines"),
+        (used UseHash && str, "hashStringRuntimeLines"),
+        (readsBytes, "readFileBytesLines"),
+        (writesBytes, "writeFileBytesLines"),
+        (readsBytes && writesBytes, "copyFileLines"),
+        (
+          contains "String" heads || contains "Array" heads,
+          "ioPushPathMoreLines",
+        ),
+        (contains "Array" heads, "jsffiArrayLines"),
+        (contains "String" results, "jsffiResultStrLines"),
+        (
+          contains "Array" heads
+            || contains "Int" results
+            || contains "Char" results,
+          "stderrWordLines",
+        ),
+      ]
+      ++ map ((use, block) => (used use, block)) useBlocks
+      ++ map ((key, block) => (calls key, block)) hostKeyBlocks
+    |> fold (a (wanted, block) => if wanted then need a block else a) acc
+
+-- the block each demand of the source brings in
+useBlocks : List (WasmUse, String)
+useBlocks = [
+  (UseStrLeaf, "strLeafRuntimeLines"),
+  (UseRng, "rngRuntimeLines"),
+  (UseHash, "hashRuntimeLines"),
+  (UseFloatHash, "hashFloatRuntimeLines"),
+  (UseFloatRng, "randomFloatRuntimeLines"),
+  (UseFloat, "floatRuntimeLines"),
+  (UseFloat, "floatRemRuntimeLines"),
+  (UseU64, "u64RuntimeLines"),
+  (UseI64, "i64RuntimeLines"),
+  (UseStrSearch, "strSearchRuntimeLines"),
+  (UseStrToInt, "strToIntRuntimeLines"),
+  (UseStrReverse, "strReverseRuntimeLines"),
+  (UseStrJoin, "strJoinRuntimeLines"),
+  (UseStrCodec, "strCodecRuntimeLines"),
+  (UseByteBlock, "byteBlockRuntimeLines"),
+  (UseCharFromCode, "charFromCodeRuntimeLines"),
+  (UseCharClass, "charClassRuntimeLines"),
+  (UseEPut, "stderrRuntimeLines"),
+  (UseStdinBytes, "ioReadAllBytesLines"),
+  (UseReadJob, "readJobRuntimeLines"),
+]
+
+-- the blocks a host function of the source brings in
+hostKeyBlocks : List (String, String)
+hostKeyBlocks = [
+  ("mdk_path_push", "ioPushPathLines"),
+  ("mdk_rename", "ioPushPathMoreLines"),
+  ("mdk_create_symlink", "ioPushPathMoreLines"),
+  ("mdk_grant_push", "ioPushGrantLines"),
+  ("mdk_rename", "ioPushGrantMoreLines"),
+  ("mdk_result_len", "ioResultLines"),
+  ("mdk_read_file", "ioReadFileLines"),
+  ("mdk_fetch_text", "ioFetchTextLines"),
+  ("mdk_file_exists", "ioFileExistsLines"),
+  ("mdk_path_entry_exists", "ioPathEntryExistsLines"),
+  ("mdk_canonicalize_path", "ioCanonicalizeLines"),
+  ("mdk_write_file", "ioWriteFileLines"),
+  ("mdk_append_file", "ioAppendFileLines"),
+  ("mdk_rename", "ioRenameLines"),
+  ("mdk_list_dir", "ioListDirLines"),
+  ("mdk_stat_file", "ioStatFileLines"),
+  ("mdk_make_dir", "ioMakeDirLines"),
+  ("mdk_create_private_entry", "ioCreatePrivateEntryLines"),
+  ("mdk_remove_file", "ioRemoveFileLines"),
+  ("mdk_remove_dir", "ioRemoveDirLines"),
+  ("mdk_fsync", "ioFsyncLines"),
+  ("mdk_file_mode", "ioFileModeLines"),
+  ("mdk_write_file_mode", "ioWriteFileModeLines"),
+  ("mdk_is_symlink", "ioIsSymlinkLines"),
+  ("mdk_set_file_mode", "ioSetFileModeLines"),
+  ("mdk_make_temp_dir", "ioMakeTempDirLines"),
+  ("mdk_read_link", "ioReadLinkLines"),
+  ("mdk_create_symlink", "ioCreateSymlinkLines"),
+  ("mdk_set_modified_time", "ioSetModifiedTimeLines"),
+  ("mdk_get_env", "ioGetEnvLines"),
+  ("mdk_read_line", "ioReadLineLines"),
+  ("mdk_read_all", "ioReadAllLines"),
+  ("mdk_read_exactly", "ioReadExactlyLines"),
+  ("mdk_executable_path", "ioExecutablePathLines"),
+  ("mdk_args_count", "ioArgsLines"),
+  ("mdk_str_to_float", "floatStrLines"),
+  ("mdk_float_fixed", "floatFixedLines"),
+  ("mdk_float_sig", "floatSigLines"),
+  ("mdk_os_entropy", "osEntropyLines"),
+  ("mdk_write_err_byte", "stderrByteImportLines"),
+  ("mdk_os_entropy", "osEntropyLines"),
+  ("mdk_write_err_byte", "stderrByteImportLines"),
+]
+
+-- What the walk for runtime helpers knows of the program: its types, whether its values
+-- are references, and whether it has strings.
+public export data HelperWalk = HelperWalk {
+  types : WasmTypeContext,
+  refMode : Bool,
+  strings : Bool,
+}
+
+-- [acc] with the blocks the bodies of [program] need
+export
+bodyHelpers : HelperWalk -> CProgram -> HelperAcc -> HelperAcc
+bodyHelpers walk (CProgram groups _ _ impls _ _) acc =
+  fold (hImpl walk) (fold (hBind walk envEmpty) acc groups) impls
+
+-- `bodyHelpers`, and in a program whose values are references what no expression of a
+-- body shows: the trap of a method no clause of which matched, and the printing of
+-- `main`'s value
+export
+programHelpers : HelperWalk -> CProgram -> HelperAcc -> HelperAcc
+programHelpers walk (program@(CProgram groups _ _ impls _ facts)) acc =
+  let acc = bodyHelpers walk program acc
+  if walk.refMode then
+    printRoots
+      walk.types
+      facts.factEntryOutcome
+      groups
+      (implFailureRoots acc impls)
+  else
+    acc
+
+hBind : HelperWalk -> Env -> HelperAcc -> CBind -> HelperAcc
+hBind walk env acc (CBind name clauses loc _) =
+  let acc =
+    if walk.refMode
+      && name /= "main"
+      && (multiOrPatternClauses clauses
+        || any (c => exprHasFallthrough (clauseBodyOf c)) clauses) then
+      locatedNonexh acc loc
+    else
+      acc
+  fold (hClause walk env) acc clauses
+
+hClause : HelperWalk -> Env -> HelperAcc -> CClause -> HelperAcc
+hClause walk env acc (CClause pats body) =
+  hExpr
+    walk
+    (fold (hPat walk.refMode) acc pats)
+    (fold (flip envBindPat) env pats)
+    body
+
+hImpl : HelperWalk -> HelperAcc -> CImplEntry -> HelperAcc
+hImpl walk acc (CImplEntry _ _ _ body) = match body
+  CImplTagged _ _ _ _ _ pats b => hClause walk envEmpty acc (CClause pats b)
+  CImplDefault _ _ _ _ _ pats b => hClause walk envEmpty acc (CClause pats b)
+
+implFailureRoots : HelperAcc -> List CImplEntry -> HelperAcc
+implFailureRoots acc entries =
+  let groups =
+    fold
+      (index (CImplEntry method _ _ body) =>
+        let (key, clause) = match body
+          CImplTagged _ key _ _ _ pats b => (key, CClause pats b)
+          CImplDefault _ _ key _ _ pats b => (key, CClause pats b)
+        let groupKey = lenKey method ++ key
+        omInsert
+          groupKey
+          (clause :: optionOr [] (omLookup groupKey index))
+          index)
+      omEmpty
+      entries
+  fold
+    (a key =>
+      let clauses = optionOr [] (omLookup key groups)
+      if multiOrPatternClauses clauses
+        || any (c => exprHasFallthrough (clauseBodyOf c)) clauses then
+        needTrap a
+      else
+        a)
+    acc
+    (omKeys groups)
+
+-- A lambda's parameters are tested ahead of its body, and a miss traps.
+lamParamTrap : HelperAcc -> List Pat -> HelperAcc
+lamParamTrap acc pats = if any isTestedParam pats then needTrap acc else acc
+
+-- Whether matching a parameter against the pattern reads a tag or a literal: a
+-- tuple has one shape, so only its elements can miss.
+isTestedParam : Pat -> Bool
+isTestedParam (PTuple ps) = any isTestedParam ps
+isTestedParam (PAs _ _ _ p) = isTestedParam p
+isTestedParam p = not (isPlainParam p)
+
+localFunctionRoots : Bool -> HelperAcc -> List Pat -> CExpr -> HelperAcc
+localFunctionRoots refMode acc pats body =
+  if refMode
+    && (multiOrPatternClauses [CClause pats body]
+      || exprHasFallthrough body) then
+    needTrap acc
+  else
+    acc
+
+hPat : Bool -> HelperAcc -> Pat -> HelperAcc
+hPat True acc (PLit (LString _)) = needMany acc [
+  "strSearchRuntimeLines", "strLeafRuntimeLines", "ioStrRuntimeLines"
+]
+hPat refMode acc (PCon _ _ ps) = fold (hPat refMode) acc ps
+hPat refMode acc (PTuple ps) =
+  fold
+    (hPat refMode)
+    { acc |
+      patternTuples =
+        omInsert (intToString (listLen ps)) (listLen ps) acc.patternTuples,
+    }
+    ps
+hPat refMode acc (PList ps) =
+  fold (hPat refMode) { acc | patternList = True } ps
+hPat refMode acc (PCons a b) =
+  hPat refMode (hPat refMode { acc | patternList = True } a) b
+hPat refMode acc (PAs _ _ _ p) = hPat refMode acc p
+-- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
+-- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
+-- out, so none of them reaches a backend.
+hPat _ acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _ | PLoc _ _) =
+  acc
+
+hExpr : HelperWalk -> HelperAcc -> Env -> CExpr -> HelperAcc
+hExpr walk acc0 env0 ex0 = go acc0 env0 ex0
+  where
+    go acc env (CBinPrim op l r tag loc) =
+      let bin =
+        if walk.refMode then
+          selectWasmBin walk.types walk.strings env op l r tag
+        else
+          BinInt
+      go (go (hBinop acc bin op tag loc) env l) env r
+    go acc env (CUnOp "-" x tag _) =
+      let acc =
+        if walk.refMode && negationStamp walk.types env tag x == RTFloat then
+          acc
+        else
+          needInt acc "neg"
+      go acc env x
+    go acc env (app@(CApp f args (CallSite _ _ loc))) =
+      let acc =
+        if walk.refMode
+          && appUsesClosures
+            walk.types.fnNames
+            walk.types.ctorArities
+            env
+            app then
+          need acc "closApplyLines"
+        else
+          acc
+      let acc = match f
+        CVar name _ => runtimeRoots walk.types acc loc name args
+        _ => acc
+      fold
+        (a x => go a env x)
+        (match f
+          CVar _ _ => acc
+          _ => go acc env f)
+        args
+    go acc env (CVar name _) =
+      let acc =
+        if walk.refMode
+          && not (envHas name env)
+          && (omHasKey name walk.types.fnNames
+            || externNeedsClosure walk.types name) then
+          need acc "closApplyLines"
+        else
+          acc
+      runtimeRoots walk.types acc noDeclLoc name []
+    go acc _ (CMethod _ _)
+      | walk.refMode = need acc "closApplyLines"
+    go acc _ (CDict _ _)
+      | walk.refMode = need acc "closApplyLines"
+    go acc env (CLam pats b) =
+      go
+        (fold
+          (hPat walk.refMode)
+          (if walk.refMode then
+            need (lamParamTrap acc pats) "closApplyLines"
+          else
+            acc)
+          pats)
+        (fold (flip envBindPat) env pats)
+        b
+    go acc env (CIf c t f) = fold (a x => go a env x) acc [c, t, f]
+    go acc env (CLet recFlag pat a b) =
+      let inner = envBindPat pat env
+      let acc = match (recFlag, pat, a)
+        (True, PVar _ _ _, CLam pats body) =>
+          localFunctionRoots walk.refMode acc pats body
+        _ => acc
+      go
+        (go (hPat walk.refMode acc pat) (if recFlag then inner else env) a)
+        inner
+        b
+    go acc env (CLetGroup binds b) =
+      let inner = envBindGroups binds env
+      let acc =
+        fold
+          (a (CBind _ cs loc bid) =>
+            hBind walk inner a (CBind "$local" cs loc bid))
+          acc
+          binds
+      go acc inner b
+    go acc env (CBlock stmts) = hStmts walk acc env stmts
+    go acc env (CDecision scrut arms tree) =
+      hTree walk.refMode (fold (hArm walk env) (go acc env scrut) arms) tree
+    go acc env (CMatch scrut arms) =
+      fold (hArm walk env) (go acc env scrut) arms
+    go acc env (CTuple xs) = fold (a x => go a env x) acc xs
+    go acc env (CList xs) = fold (a x => go a env x) acc xs
+    go acc env (CArray xs) = fold (a x => go a env x) acc xs
+    go acc env (CRangeList lo hi _) = fold (a x => go a env x) acc [lo, hi]
+    go acc env (CRangeArray lo hi _) = fold (a x => go a env x) acc [lo, hi]
+    go acc env (CRecord _ fs) = fold (a (CField _ _ x) => go a env x) acc fs
+    go acc env (CFieldAccess x "value" "" _) = go { acc | refRead = True } env x
+    go acc env (CFieldAccess x _ _ _) = go acc env x
+    go acc env (CRecordUpdate _ x fs) =
+      fold (a (CField _ _ e) => go a env e) (go acc env x) fs
+    go acc env (CVariantUpdate _ x fs) =
+      fold (a (CField _ _ e) => go a env e) (go acc env x) fs
+    go acc env (CUnOp _ x _ _) = go acc env x
+    go acc env (CStatic e) = go acc env e
+    go acc _ (CLit _ | CMethod _ _ | CDict _ _) = acc
+-- what the operator [op] with the tag [tag] needs besides its operands
+hBinop : HelperAcc -> WasmBin -> String -> String -> Loc -> HelperAcc
+hBinop acc bin op tag loc =
+  let acc = match bin
+    BinValueCmp => need acc "valueEqRuntimeLines"
+    BinNumberCmp => need acc "valueCmpNumRuntimeLines"
+    BinString => need acc "strSearchRuntimeLines"
+    BinValueArith => need acc "value\{valueOpBlock op}RuntimeLines"
+    BinInt | BinFixed | BinU64 | BinI64 | BinFloat => acc
+  let checked =
+    bin == BinValueArith || bin == BinInt && not (isTaggedFixedHead tag)
+  let acc =
+    if checked && contains op ["+", "-", "*", "/"] then
+      needInt acc (intOpName op)
+    else
+      acc
+  if (op == "/" || op == "%") && bin /= BinFloat then
+    locatedTrap acc loc
+  else
+    acc
+
+externNeedsClosure : WasmTypeContext -> String -> Bool
+externNeedsClosure ctx symbol = match omLookup symbol ctx.externFacts
+  Some fact => match (
+    externRuntimeKey ctx.externFacts symbol,
+    fact.callableShape,
+  )
+    (Some key, Some shape) =>
+      shape.loweredCoreArity > 0
+        && (match wasmFamily key
+          Some family => isWasmExternFamily family
+          None => False)
+    (None, _) => True
+    _ => False
+  None => False
+
+hStmts : HelperWalk -> HelperAcc -> Env -> List CStmt -> HelperAcc
+hStmts walk acc0 env0 xs0 = go acc0 env0 xs0
+  where
+    go acc _ [] = acc
+    go acc env ((CSLet recFlag (pat@(PVar _ _ _)) (lam@(CLam pats body))) :: rest) =
+      let inner = envBindPat pat env
+      go
+        (hExpr
+          walk
+          (localFunctionRoots walk.refMode acc pats body)
+          (if recFlag then inner else env)
+          lam)
+        inner
+        rest
+    go acc env ((CSLet recFlag pat x) :: rest) =
+      let inner = envBindPat pat env
+      go
+        (hExpr
+          walk
+          (hPat walk.refMode acc pat)
+          (if recFlag then inner else env)
+          x)
+        inner
+        rest
+    go acc env ((CSExpr x) :: rest) = go (hExpr walk acc env x) env rest
+    go acc env ((CSAssign _ x) :: rest) = go (hExpr walk acc env x) env rest
+
+hArm : HelperWalk -> Env -> HelperAcc -> CArm -> HelperAcc
+hArm walk env acc (CArm pat guards b) =
+  let (acc, inner) = hGuards walk env acc pat guards
+  hExpr walk acc inner b
+hArm walk env acc (CArmAlt pat guards _) = fst (hGuards walk env acc pat guards)
+
+-- an arm's pattern and guards, and the scope its body sees
+hGuards : HelperWalk ->
+  Env ->
+  HelperAcc ->
+  Pat ->
+  List CGuard ->
+  (HelperAcc, Env)
+hGuards walk env acc pat guards =
+  fold
+    ((a, scope) g => match g
+      CGBool x => (hExpr walk a scope x, scope)
+      CGBind p x => (
+        hExpr walk (hPat walk.refMode a p) scope x,
+        envBindPat p scope,
+      ))
+    (hPat walk.refMode acc pat, envBindPat pat env)
+    guards
+
+hTree : Bool -> HelperAcc -> CTree -> HelperAcc
+hTree True acc (CTFail (LetRefuted loc)) = locatedTrap acc loc
+hTree True acc (CTFail (VariantMiss loc _)) = locatedTrap acc loc
+hTree True acc (CTFail (NoArm loc)) = locatedNonexh acc loc
+hTree refMode acc (CTGuard _ t) = hTree refMode acc t
+hTree refMode acc (CTDrop t) = hTree refMode acc t
+hTree refMode acc (CTSwitch branches dft) =
+  hTree refMode (fold (hBranch refMode) acc branches) dft
+hTree _ acc (CTFail _ | CTLeaf _) = acc
+
+hBranch : Bool -> HelperAcc -> CTBranch -> HelperAcc
+hBranch refMode acc (CTBranch head tree) =
+  let acc = match head
+    HLit lit => hPat refMode acc (PLit lit)
+    HCons => { acc | patternList = True }
+    HNil => { acc | patternList = True }
+    HTuple n =>
+      { acc | patternTuples = omInsert (intToString n) n acc.patternTuples }
+    _ => acc
+  hTree refMode acc tree
+
+locatedTrap : HelperAcc -> Loc -> HelperAcc
+locatedTrap acc loc = if sitePackable loc then needSite acc else needTrap acc
+
+locatedNonexh : HelperAcc -> Loc -> HelperAcc
+locatedNonexh acc loc =
+  if sitePackable loc then { needSite acc | nonexh = True } else needTrap acc
+
+-- The externs whose size or offset argument `argCheckRuntimeLines` checks.
+argCheckedExterns : List String
+argCheckedExterns = [
+  "arrayMake",
+  "arrayMakeWith",
+  "byteBlockMake",
+  "byteBlockCopyUnsafe",
+  "bytesToFloat64",
+]
+
+-- The externs with an `Int` argument `$mdk_int_i32` narrows (`AsI32`);
+-- `stringSliceBytes` is one too, named by its own arm of `runtimeRoots`.
+i32ArgExterns : List String
+i32ArgExterns = [
+  "stringSlice",
+  "stringCodepointAtByte",
+  "stringFindBytesFrom",
+  "floatToFixed",
+  "floatToSignificant",
+  "byteBlockGetUnsafe",
+  "byteBlockSetUnsafe",
+  "byteBlockBlit",
+]
+
+runtimeRoots : WasmTypeContext ->
+  HelperAcc ->
+  Loc ->
+  String ->
+  List CExpr ->
+  HelperAcc
+runtimeRoots ctx acc loc symbol args =
+  match externRuntimeKey ctx.externFacts symbol
+    Some key if contains key ["shiftLeft", "intShiftLeft"] => needInt acc "left"
+    Some key if contains key ["shiftRight", "intShiftRight"] =>
+      needInt acc "right"
+    Some "panic" => locatedTrap acc loc
+    Some key if contains key argCheckedExterns =>
+      need (needTrap acc) "argCheckRuntimeLines"
+    Some key if contains key i32ArgExterns => need acc "intI32RuntimeLines"
+    Some "stringSliceBytes" =>
+      needMany (needSite acc) ["strSliceAtRuntimeLines", "intI32RuntimeLines"]
+    Some "indexError" => locatedTrap acc loc
+    Some key if key == "indexErrorAt" || key == "sliceError" =>
+      need (locatedTrap acc loc) "trapIntRuntimeLines"
+    Some key if key == "indexErrorAtSite" || key == "panicAt" =>
+      let acc =
+        if key == "indexErrorAtSite" then
+          need (needTrap acc) "trapIntRuntimeLines"
+        else
+          needTrap acc
+      match args
+        (CLit (LInt 0)) :: _ => acc
+        _ => needSite acc
+    _ => acc
+
+intOpName : String -> String
+intOpName "+" = "add"
+intOpName "-" = "sub"
+intOpName "*" = "mul"
+intOpName _ = "div"
+
+valueOpBlock : String -> String
+valueOpBlock "+" = "Add"
+valueOpBlock "-" = "Sub"
+valueOpBlock "*" = "Mul"
+valueOpBlock "/" = "Div"
+valueOpBlock _ = "Mod"
+
+printRoots : WasmTypeContext ->
+  Option EntryFact ->
+  List CBind ->
+  HelperAcc ->
+  HelperAcc
+printRoots ctx outcome groups acc =
+  let body = filterMap mainBodyD groups
+  match body
+    e :: _ =>
+      let own = varStamp ctx envEmpty "main"
+      let stamp = match outcome
+        Some fact if fact.entryMainIsUnit => RTUnit
+        Some fact if fact.entryMainIsFloat => RTFloat
+        _ => if own == RTValue then cexprStamp ctx envEmpty e else own
+      if stamp == RTFloat then
+        needMany acc ["floatRuntimeLines", "ioStrRuntimeLines"]
+      else if stamp == RTChar then
+        needMany acc ["ioStrRuntimeLines", "strLeafRuntimeLines"]
+      else
+        acc
+    [] => acc
+
+mainBodyD : CBind -> Option CExpr
+mainBodyD (CBind "main" [CClause [] e] _ _) = Some e
+mainBodyD _ = None
+
+-- [acc] with the blocks its blocks call into, and those they call into in turn
+export
+closeHelpers : Bool -> HelperAcc -> HelperAcc
+closeHelpers wide acc0 = go acc0 (omKeys acc0.helpers)
+  where
+    blocks = helperBlockIndex ()
+    go acc [] = acc
+    go acc (name :: rest) =
+      let called =
+        filterList
+          (block => not (omHasKey block acc.helpers))
+          (helperDependencies blocks wide name)
+      go (needMany acc called) (called ++ rest)

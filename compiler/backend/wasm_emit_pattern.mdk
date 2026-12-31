@@ -1,7 +1,6 @@
 -- Patterns: the instructions that test a value against one and bind its variables.
 
-import backend.wasm_demand.{Env, envEmpty}
-import backend.wasm_demand as WD
+import backend.wasm_scope.{Env, envBind, envEmpty}
 import frontend.ast.{BinderId(..), Lit(..), Pat(..)}
 import support.util.{listLen}
 import backend.emit_support.{rngBound}
@@ -233,11 +232,6 @@ patTestBindCon prog c xs0 occ clLabel env0 i0 = go xs0 env0 i0
 -- types.  So `env` maps each name to the binder it currently denotes
 -- (`envBind`), scoped exactly as the name is: an inner binding replaces the
 -- outer one in its own scope only.  A fact is never stored under a name.
-
--- [env] extended with the stamped binder [x]
-export
-envBind : String -> BinderId -> Env -> Env
-envBind = WD.envBind
 
 -- the instructions that bind a pattern's names to the value [v] pushes, and the scope
 -- with them

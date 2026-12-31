@@ -87,7 +87,7 @@ import backend.extern_catalog.{
   fileBoundHostKeys,
   wasmHostKeys,
 }
-import backend.wasm_demand.{hostImportSigOf}
+import backend.wasm_host_imports.{hostImportSigOf}
 import fs.{makeDirAll}
 import list.{span}
 import string.{

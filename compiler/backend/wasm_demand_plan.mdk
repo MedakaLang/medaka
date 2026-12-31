@@ -1,0 +1,48 @@
+-- The plan of a Wasm module: the modes, representations, types, helper blocks and
+-- imports it has.  `planWasmDemand` (`wasm_demand.mdk`) makes one.
+
+import backend.wasm_closures.{ClosureUse(..)}
+import backend.extern_catalog.{WasmFamily(..)}
+import support.ordmap.{OrdMap}
+import support.util.{contains}
+import backend.wasm_host_imports.{JsImport(..), PlannedImport(..)}
+import backend.wasm_source_demand.{WasmDemand(..)}
+
+public export data WasmDemandPlan = WasmDemandPlan {
+  sourceDemand : WasmDemand,
+  sourceHostKeys : List String,
+  jsImports : List JsImport,
+  useRef : Bool,
+  useClos : Bool,
+  stringOps : Bool,
+  representation : WasmDemand,
+  representationTypes : List String,
+  helpers : List String,
+  intHelpers : List String,
+  censusHelpers : List String,
+  censusIntHelpers : List String,
+  siteRuntime : Bool,
+  nonexhaustiveRuntime : Bool,
+  imports : List PlannedImport,
+  catalogFamilies : List (String, WasmFamily),
+  fnValues : OrdMap Unit,
+  -- the slot function types of the program's own method tables
+  methodSlotTypes : List String,
+  -- What the closure runtime's text covers.  The plan covers every arity; emission
+  -- narrows it to what the bodies it wrote make and apply.
+  closureUse : ClosureUse,
+}
+
+export
+wasmFamilyTag : WasmFamily -> String
+wasmFamilyTag WasmStr = "str"
+wasmFamilyTag WasmLeaf = "leaf"
+wasmFamilyTag WasmArray = "array"
+wasmFamilyTag WasmByteBlock = "bytes"
+wasmFamilyTag WasmRefCell = "ref"
+wasmFamilyTag WasmConstant = "constant"
+wasmFamilyTag WasmFallthrough = "fallthrough"
+
+export
+hasWasmHelper : WasmDemandPlan -> String -> Bool
+hasWasmHelper plan name = contains name plan.helpers

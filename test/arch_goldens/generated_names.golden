@@ -49,10 +49,6 @@ backend.package_identity kindName "file" spellable	1
 backend.package_identity kindName "type" spellable	1
 backend.trmc_analysis ctorTailName "Cons" unspellable	1
 backend.wasm_closures slotTypeName "slot" spellable	1
-backend.wasm_demand intOpName "add" spellable	1
-backend.wasm_demand intOpName "div" spellable	1
-backend.wasm_demand intOpName "mul" spellable	1
-backend.wasm_demand intOpName "sub" spellable	1
 backend.wasm_demand reservedTypeRootName "T_" unspellable	1
 backend.wasm_emit_ctors headCtorStructName "C_Cons" unspellable	1
 backend.wasm_emit_ctors headCtorStructName "C_Nil" unspellable	1
@@ -75,6 +71,10 @@ backend.wasm_emit_prim valueRelName "ge" spellable	1
 backend.wasm_emit_prim valueRelName "gt" spellable	1
 backend.wasm_emit_prim valueRelName "le" spellable	1
 backend.wasm_emit_prim valueRelName "lt" spellable	1
+backend.wasm_helper_demand intOpName "add" spellable	1
+backend.wasm_helper_demand intOpName "div" spellable	1
+backend.wasm_helper_demand intOpName "mul" spellable	1
+backend.wasm_helper_demand intOpName "sub" spellable	1
 backend.wasm_loader edgeProfileName "wasmgc/edge" unspellable	1
 backend.wasm_symbol_names constGlobalPrefix "g.const." unspellable	1
 backend.wasm_symbol_names wasmName "f.init." unspellable	1

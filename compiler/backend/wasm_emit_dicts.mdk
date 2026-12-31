@@ -5,7 +5,7 @@ import frontend.route.{
   RouteMemo, noteRoute, routeAnswer, routeMemo, routeOnce, sharedRoutes
 }
 import backend.wasm_symbol_names as WN
-import backend.wasm_demand.{Env, envHas}
+import backend.wasm_scope.{Env, envHas}
 import backend.wasm_closures as WC
 import frontend.ast.{Route(..)}
 import ir.core_ir.{CallMode(..), ifaceWordOfKey}

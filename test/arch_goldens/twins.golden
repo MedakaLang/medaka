@@ -51,7 +51,6 @@ leafArm
 methodValueArity
 noteGap
 noteGapAt
-paramEnv
 ptag
 reservedCtorArity
 resolveImplGroup

@@ -5,10 +5,10 @@ import backend.package_identity.{
 import backend.impl_groups.{ImplClauseGroup, groupImplEntries}
 import ir.constructor_facts.{ConstructorFacts, planConstructors}
 import support.symbol_encoding.{encodePair}
-import backend.wasm_demand.{
-  JsImport(..), WasmDemand(..), WasmDemandInputs(..), WasmDemandPlan,
-  planWasmDemand
-}
+import backend.wasm_demand.{WasmDemandInputs(..), planWasmDemand}
+import backend.wasm_demand_plan.{WasmDemandPlan}
+import backend.wasm_source_demand.{WasmDemand(..)}
+import backend.wasm_host_imports.{JsImport(..)}
 import backend.wasm_names.{uniqueBinders}
 -- The per-emission plan: facts about the lowered program that both backends read
 -- and neither recomputes.  Built once, right after lowering, from the program an

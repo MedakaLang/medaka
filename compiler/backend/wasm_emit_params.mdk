@@ -2,8 +2,8 @@
 -- code: its opening line, its operands, and where it finds its parameters and captures.
 
 import backend.wasm_symbol_names as WN
-import backend.wasm_demand.{Env, isPlainParam}
-import backend.wasm_demand as WD
+import backend.wasm_core_shapes.{isPlainParam}
+import backend.wasm_scope.{Env, EnvRef(..)}
 import backend.wasm_closures as WC
 import frontend.ast.{Pat(..)}
 import list.{range}
@@ -146,7 +146,7 @@ export
 syntheticEnv : List String -> Int -> Env -> Env
 syntheticEnv [] _ env = env
 syntheticEnv (name :: rest) i env =
-  syntheticEnv rest (i + 1) (omInsert name (WD.LocalSynthetic i) env)
+  syntheticEnv rest (i + 1) (omInsert name (LocalSynthetic i) env)
 
 argLoadPosition : Int -> List String
 argLoadPosition i = [

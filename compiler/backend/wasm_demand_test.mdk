@@ -1,12 +1,15 @@
 import backend.package_identity.{sitePackable}
 import frontend.ast.{Loc(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
-import backend.wasm_demand.{
-  WasmDemandPlan, WasmDemand(..), censusWasmDemand, wasmTypeContext,
-  helperFunctionNames, returnStamp, cexprStamp, EnvRef(..), envEmpty, envBind,
-  envBindFunction, envBindUnstamped, envExtendUnstamped, envRestrict, envLookup,
-  envHas, selectedFallthroughSymbols
+import backend.wasm_demand.{censusWasmDemand, selectedFallthroughSymbols}
+import backend.wasm_demand_plan.{WasmDemandPlan}
+import backend.wasm_scope.{
+  EnvRef(..), envBind, envBindFunction, envBindUnstamped, envEmpty,
+  envExtendUnstamped, envHas, envLookup, envRestrict
 }
+import backend.wasm_static_types.{cexprStamp, returnStamp, wasmTypeContext}
+import backend.wasm_source_demand.{WasmDemand(..)}
+import backend.wasm_helper_manifest.{helperFunctionNames}
 import frontend.ast.{BinderId(..)}
 import backend.emit_plan.{EmitPlan, prepareWasmPlan}
 import backend.emit_target.{Backend(..)}

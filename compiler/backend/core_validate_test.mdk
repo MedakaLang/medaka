@@ -130,7 +130,8 @@ import backend.llvm_emit_units.{emitUnit as llvmUnitChecked}
 import backend.llvm_emit_gaps.{emitProgramGaps as llvmCensusChecked}
 import backend.llvm_symbols as LlvmSymbols
 import backend.emit_plan.{EmitPlan(..), buildEmitPlan}
-import backend.wasm_demand as WasmDemand
+import backend.wasm_demand_plan.{WasmDemandPlan(..)}
+import backend.wasm_host_imports.{PlannedImport(..)}
 import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
 
 import types.target_profile.{lookupProfile}

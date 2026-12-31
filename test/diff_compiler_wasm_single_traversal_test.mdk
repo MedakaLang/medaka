@@ -1058,7 +1058,7 @@ test "wrapped gate exec failure remains observable through the native test runne
 
 manifestProbe : String
 manifestProbe = join "\n" [
-  "import backend.wasm_demand.{helperManifest, HelperManifest(..)}",
+  "import backend.wasm_helper_manifest.{helperManifest, HelperManifest(..)}",
   "import backend.emit_plan.{prepareWasmPlan}",
   "import backend.extern_catalog.{RuntimeExternDomain(..)}",
   "import frontend.parser.{parse}",
@@ -1071,8 +1071,7 @@ manifestProbe = join "\n" [
   "  let cp = lowerProgramEmitWith emptyFacts (annotateProgram (desugar (parse \"main = 1\")))",
   "  let (plan, _) = prepareWasmPlan PreludeFreeRuntime omEmpty cp",
   "  let physical = optionOrPanic \"missing plan\" plan.wasmPhysical",
-  "  match helperManifest physical \"notAHelper\"",
-  "    HelperManifest defs _ _ => length defs",
+  "  length (helperManifest physical \"notAHelper\").defines",
 ]
 
 test "unknown helper manifests refuse by name" = withScratchDir

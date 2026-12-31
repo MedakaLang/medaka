@@ -3,8 +3,8 @@
 
 import backend.wasm_symbol_names as WN
 import support.diag_codes.{DiagCode(..)}
-import backend.wasm_demand.{JsImport(..)}
-import backend.wasm_demand as WD
+import backend.wasm_demand_plan.{wasmFamilyTag}
+import backend.wasm_host_imports.{JsImport(..), jsWrapperUses}
 import types.extern_source.{ExternBindingKind(..)}
 import frontend.ast.{hostSymbol}
 import ir.extern_lower.{externRuntimeKey}
@@ -150,7 +150,7 @@ jsffiWrapperW prog imp =
     if emit.closureChecked then
       each
         ((sym, _) => registerW emit (checkRef sym (progFnCtx prog).origin))
-        (WD.jsWrapperUses imp)
+        (jsWrapperUses imp)
   addLiftedNamed
     prog
     ("$" ++ name)
@@ -201,5 +201,5 @@ hasFamilyW prog symbol tag =
   match (lookupAssoc
     (runtimeNameW prog symbol)
     (emitDemandW (progEmit prog)).catalogFamilies)
-    Some family => WD.wasmFamilyTag family == tag
+    Some family => wasmFamilyTag family == tag
     None => False
