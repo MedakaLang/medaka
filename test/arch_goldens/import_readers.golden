@@ -6,7 +6,7 @@ driver.main_autoprint UseMember	2
 driver.main_shape DUse	1
 driver.main_shape UseMember	6
 entries.entry_support DUse	2
-eval.module_frames DUse	2
+eval.module_frames DUse	1
 eval.module_frames UseMember	4
 ir.core_ir_eval DUse	1
 ir.dce DUse	2

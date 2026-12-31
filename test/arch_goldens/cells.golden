@@ -20,7 +20,7 @@ eval.expr	1
 eval.host_externs	1
 eval.output	1
 eval.performed_log	1
-eval.random_externs	4
+eval.random_externs	3
 frontend.desugar	1
 frontend.desugar_cache	2
 frontend.exhaust	1

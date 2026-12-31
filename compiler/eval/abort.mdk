@@ -12,7 +12,7 @@ import support.diag_codes.{DiagCode(..)}
 import types.expr_loc.{isNoLoc, exprStartLoc}
 
 -- The position and the file a runtime error names
--- (docs/design/RUNTIME-DIAGNOSTIC-CHANNEL-DESIGN.md).  `ELoc` nodes set the first and a
+-- (archive/design/RUNTIME-DIAGNOSTIC-CHANNEL-DESIGN.md).  `ELoc` nodes set the first and a
 -- driver the second, which is needed because the parser leaves a location's file empty.
 export
 currentEvalLoc : Ref Loc

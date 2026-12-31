@@ -48,7 +48,7 @@ In dependency order: a module imports only modules above it.
 Three things are kept whole. `expr.mdk`'s functions call one another, and a primitive reaches
 them by the callback `marshal.mdk`'s forms give it, not by a global hook. The rules of a file
 check are in `file_place.mdk`, `canonical_path.mdk` and `confine.mdk`, and an extern that names
-a file is listed in `externs.mdk` under a `granted*` form. `ir/core_ir_eval.mdk` evaluates Core
+a path is listed in `externs.mdk` under a `granted*` form. `ir/core_ir_eval.mdk` evaluates Core
 IR with the same values, dispatch and frames, and imports them from here.
 
 ## Laws that bind it
