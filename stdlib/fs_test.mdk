@@ -15,8 +15,8 @@ import list.{sort}
 import string.{contains, drop, endsWith, repeat, startsWith}
 import path.{dirname, join, matchGlob}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectErrContains,
-  expectFalse, expectOkThen, expectTrue, fail, pass
+  Expectation, expectAll, expectEach, expectEqual, expectNone,
+  expectErrContains, expectFalse, expectOkThen, expectTrue, fail, pass
 }
 import io.{ownerOnlyMode}
 import test_process.{makeSymlink, scratchDir, withScratchDir}
@@ -1354,15 +1354,15 @@ test "findProgram finds sh as an absolute path to a regular file" =
     ]
 
 test "findProgram answers None for a name no PATH directory holds" = expectAll [
-  expectEqual None (findProgram "no-such-program-fs-test"),
-  expectEqual None (findProgram ""),
+  expectNone (findProgram "no-such-program-fs-test"),
+  expectNone (findProgram ""),
 ]
 
 test "findProgram returns an absolute name as given when it names a program" = expectAll
   [
     expectEqual (Some "/bin/sh") (findProgram "/bin/sh"),
-    expectEqual None (findProgram "/bin/no-such-program-fs-test"),
-    expectEqual None (findProgram "/bin"),
+    expectNone (findProgram "/bin/no-such-program-fs-test"),
+    expectNone (findProgram "/bin"),
   ]
 
 -- Enough `..` to reach the root from any directory a test runs in: the root's
@@ -1377,10 +1377,8 @@ test "findProgram takes a relative name with a slash from the current directory"
       expectEqual
         (Some (join here (upToRoot ++ "bin/sh")))
         (findProgram (upToRoot ++ "bin/sh")),
-      expectEqual
-        None
-        (findProgram (upToRoot ++ "bin/no-such-program-fs-test")),
-      expectEqual None (findProgram "./no-such-program-fs-test"),
+      expectNone (findProgram (upToRoot ++ "bin/no-such-program-fs-test")),
+      expectNone (findProgram "./no-such-program-fs-test"),
     ]
 
 test "findProgram needs an execute permission bit" = withScratchDir (dir =>

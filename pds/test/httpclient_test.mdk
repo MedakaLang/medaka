@@ -24,6 +24,7 @@ import string.{repeat}
 import test.{
   expectAtMost,
   expectEqual,
+  expectNone,
   expectOkThen,
   expectTrue,
   fail,
@@ -122,11 +123,10 @@ test "a declared body one byte short of its length has not ended" =
   -- what a still-filling buffer looks like: a scan that read it would
   -- report a response its caller has not received.
   let bytes = encodeUtf8 (declaredResponse "hello")
-  expectEqual None (responseBoundaryWithin (thaw bytes) (B.length bytes - 1))
+  expectNone (responseBoundaryWithin (thaw bytes) (B.length bytes - 1))
 
 test "a header section that has not arrived has not ended" =
-  expectEqual
-    None
+  expectNone
     (responseBoundary (encodeUtf8 "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n"))
 
 test "a declared empty body ends at the end of the header section" =
@@ -150,13 +150,13 @@ test "a chunked response still short of its terminator has not ended" =
   let bytes = encodeUtf8 chunkedBody
   -- Everything but the trailer section's final CRLF: the terminating chunk
   -- has arrived and the message has not.
-  expectEqual None (responseBoundaryWithin (thaw bytes) (B.length bytes - 2))
+  expectNone (responseBoundaryWithin (thaw bytes) (B.length bytes - 2))
 
 test "a chunked response missing its terminating chunk has not ended" =
   let bytes =
     encodeUtf8
       "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n"
-  expectEqual None (responseBoundary bytes)
+  expectNone (responseBoundary bytes)
 
 test "decoding a chunked response at its boundary yields the whole body" =
   let bytes = encodeUtf8 chunkedBody
@@ -173,4 +173,4 @@ test "a response declaring no length of its own ends only at the close" =
   -- until its peer closes.
   let bytes =
     encodeUtf8 "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n\r\nhello"
-  expectEqual None (responseBoundary bytes)
+  expectNone (responseBoundary bytes)

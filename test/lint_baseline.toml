@@ -1012,6 +1012,11 @@ rule = "rule-comment-shout"
 count = 1
 
 [[entry]]
+file = "sqlite/test/roundtrip_test.mdk"
+rule = "rule-test-equal-none"
+count = 1
+
+[[entry]]
 file = "sqlite/test/writer_oracle_test.mdk"
 rule = "rule-comment-shout"
 count = 1

@@ -1,6 +1,6 @@
 -- Sibling tests for the environment (env.mdk).
 
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import eval.value.{EvalEnv(..), EnvFrame(..), Value(..)}
 import eval.render.{ppValue}
 import eval.env.{
@@ -41,5 +41,5 @@ test "file attribution lookup skips ordinary indexed frames" =
     expectEqual (Some "module.mdk") file,
     expectEqual 1 ops,
     expectEqual (Some "7") (map ppValue (lookupEnvOpt env "x")),
-    expectEqual None (map ppValue (lookupEnvOpt env "missing")),
+    expectNone (map ppValue (lookupEnvOpt env "missing")),
   ]

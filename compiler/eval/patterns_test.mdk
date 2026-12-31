@@ -1,6 +1,6 @@
 -- Sibling tests for pattern matching (patterns.mdk).
 
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import frontend.ast.{noBinderId, unplaced, Lit(..), Pat(..), TyConOrigin(..)}
 import eval.value.{Value(..)}
 import eval.render.{ppValue}
@@ -16,36 +16,32 @@ test "sequence patterns require exact arity and preserve bindings" =
   let y = PVar "y" unplaced noBinderId
   expectAll [
     expectEqual (Some []) (matchedBindings (PList []) (VList [])),
-    expectEqual None (matchedBindings (PList []) (VList [VInt 1])),
-    expectEqual None (matchedBindings (PList [x]) (VList [])),
-    expectEqual None (matchedBindings (PList [x]) (VList [VInt 1, VInt 2])),
-    expectEqual None (matchedBindings (PList [x, y]) (VList [VInt 1])),
+    expectNone (matchedBindings (PList []) (VList [VInt 1])),
+    expectNone (matchedBindings (PList [x]) (VList [])),
+    expectNone (matchedBindings (PList [x]) (VList [VInt 1, VInt 2])),
+    expectNone (matchedBindings (PList [x, y]) (VList [VInt 1])),
     expectEqual
       (Some [("x", "1"), ("y", "2")])
       (matchedBindings (PList [x, y]) (VList [VInt 1, VInt 2])),
-    expectEqual
-      None
+    expectNone
       (matchedBindings (PList [PLit (LInt 9), y]) (VList [VInt 1, VInt 2])),
     expectEqual
       (Some [("x", "1"), ("y", "2")])
       (matchedBindings (PTuple [x, y]) (VTuple [VInt 1, VInt 2])),
-    expectEqual None (matchedBindings (PTuple [x]) (VTuple [VInt 1, VInt 2])),
-    expectEqual None (matchedBindings (PTuple [x, y]) (VTuple [VInt 1])),
+    expectNone (matchedBindings (PTuple [x]) (VTuple [VInt 1, VInt 2])),
+    expectNone (matchedBindings (PTuple [x, y]) (VTuple [VInt 1])),
     expectEqual
       (Some [("x", "1")])
       (matchedBindings (PCon "Box" OriginUnresolved [x]) (VCon "Box" [VInt 1])),
-    expectEqual
-      None
+    expectNone
       (matchedBindings
         (PCon "Box" OriginUnresolved [x])
         (VCon "Other" [VInt 1])),
-    expectEqual
-      None
+    expectNone
       (matchedBindings
         (PCon "Box" OriginUnresolved [x])
         (VCon "Box" [VInt 1, VInt 2])),
-    expectEqual
-      None
+    expectNone
       (matchedBindings
         (PCon "Box" OriginUnresolved [x, y])
         (VCon "Box" [VInt 1])),

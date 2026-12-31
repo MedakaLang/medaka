@@ -6,7 +6,8 @@ import toml.{
 }
 import int.{floorMod}
 import test.{
-  expectAll, expectEach, expectEqual, expectErrContains, expectOkThen
+  expectAll, expectEach, expectEqual, expectNone, expectErrContains,
+  expectOkThen
 }
 
 multi : String
@@ -102,10 +103,10 @@ test "tableEntry of the largest index an Int holds is present" =
       (load "[gate.4611686018427387903]\nname = \"x\""))
 
 test "tableEntry of a negative index is None" =
-  expectEqual None (tableEntry "gate" (0 - 1) (load multi))
+  expectNone (tableEntry "gate" (0 - 1) (load multi))
 
 test "tableEntry one past the last entry is None" =
-  expectEqual None (tableEntry "gate" 3 (load multi))
+  expectNone (tableEntry "gate" 3 (load multi))
 
 test "tableEntry of the last entry is present" =
   expectEqual

@@ -26,8 +26,8 @@ import string.{contains}
 import time.{nowEpochSeconds}
 import time.date_time.{DateTime, parseRfc3339, toEpochSeconds}
 import test.{
-  Expectation, expectAll, expectAtLeast, expectAtMost, expectEqual, expectFalse,
-  expectTrue, fail
+  Expectation, expectAll, expectAtLeast, expectAtMost, expectEqual, expectNone,
+  expectFalse, expectTrue, fail
 }
 
 -- # Helpers
@@ -95,7 +95,7 @@ test "parseLevel reads the four names and warning in any case" = expectAll [
 test "parseLevel refuses every other text" =
   expectAll
     (map
-      (s => expectEqual None (parseLevel s))
+      (s => expectNone (parseLevel s))
       [
         "", "verbose", "trace", "fatal", "inf", " info", "info ", "warnings",
         "err"

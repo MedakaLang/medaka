@@ -12,7 +12,7 @@ import io_error.{IoError, Kind(..), toHostText}
 import list.{sort}
 import path.{join}
 import string.{endsWith, startsWith}
-import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
+import test.{Expectation, expectAll, expectEqual, expectNone, expectTrue, fail}
 import test_process.{withScratchDir}
 
 -- The kind of an `fs` function's error, `None` for a success.
@@ -108,7 +108,7 @@ test "readFileBytes gives a whole file of many blocks, and the empty bytes of an
       Ok
         (expectAll [
           expectEqual (B.length payload) (B.length whole),
-          expectEqual None (firstDifference payload whole),
+          expectNone (firstDifference payload whole),
           expectEqual 0 (B.length none),
         ])
     settled run)

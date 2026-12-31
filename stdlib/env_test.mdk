@@ -3,7 +3,7 @@
 
 import env.{Arch(..), Os(..), arch, nonEmpty, os, override}
 import list.{lookup, reverse, unique}
-import test.{expectAll, expectEqual, expectNotEqual}
+import test.{expectAll, expectEqual, expectNone, expectNotEqual}
 
 names : List (String, String) -> List String
 names variables = map fst variables
@@ -35,8 +35,8 @@ prop "override keeps the order of base and what is not changed" (cs : List Int) 
 
 test "a variable set to the empty text counts as unset" = expectAll [
   expectEqual (Some "/srv") (nonEmpty (Some "/srv")),
-  expectEqual None (nonEmpty (Some "")),
-  expectEqual None (nonEmpty None),
+  expectNone (nonEmpty (Some "")),
+  expectNone (nonEmpty None),
 ]
 
 test "the platform is one the runtime names" = expectAll [

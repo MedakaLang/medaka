@@ -10,7 +10,7 @@
 import hash_map as HM
 import list.{reverse, sort, sortOn}
 import map as M
-import test.{Expectation, expectAll, expectEqual, expectFalse, fail}
+import test.{Expectation, expectAll, expectEqual, expectNone, expectFalse, fail}
 
 prop "foldUntil on a HashMap calls f on what foldUntil on its toList calls f on" (xs : List Int) (limit : Int) =
   let m = HM.fromList (map (x => (x, x * 2)) xs)
@@ -242,7 +242,7 @@ test "filterWithKey draws once per entry and calls the predicate once per entry"
     expectEqual [1..=50] (sort !visits),
     expectEqual 25 (HM.size kept),
     expectEqual (Some 40) (HM.get 4 kept),
-    expectEqual None (HM.get 5 kept),
+    expectNone (HM.get 5 kept),
   ]
 
 test "mapWithKey draws once per entry and calls the function once per entry" =

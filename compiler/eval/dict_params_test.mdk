@@ -1,6 +1,6 @@
 -- Sibling tests for the counts of leading dictionaries (dict_params.mdk).
 
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import frontend.ast.{
   ImplSource(..),
   noBinderId,
@@ -65,8 +65,8 @@ test "method requires counts are keyed by the canonical route word only" =
     [
       -- A dictionary word names one instance row, so the type's bare word
       -- answers nothing: two interfaces' rows at one head stay apart.
-      expectEqual None (lookup ("fromInt", "fixture.Box") counts),
+      expectNone (lookup ("fromInt", "fixture.Box") counts),
       expectEqual (Some 1) (lookup ("fromInt", numKey) counts),
       expectEqual (Some 2) (lookup ("fromInt", forgeKey) counts),
-      expectEqual None (lookup ("missing", numKey) counts),
+      expectNone (lookup ("missing", numKey) counts),
     ]

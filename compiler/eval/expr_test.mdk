@@ -1,6 +1,6 @@
 -- Sibling tests for application (expr.mdk).
 
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import frontend.ast.{noBinderId, unplaced, Addr(..), Lit(..), Pat(..), Expr(..)}
 import types.expr_loc.{noTrapLoc}
 import types.program_facts.{emptyFacts}
@@ -33,8 +33,7 @@ test "variable parameters keep curried frames and independent partial applicatio
     expectEqual "(3, 20)" (ppValue right),
     expectEqual "(4, 5)" (ppValue hostResult),
     expectEqual "99" (ppValue (lookupEnv env "x")),
-    expectEqual
-      None
+    expectNone
       (map
         ppValue
         (applyClosure env [PLit (LInt 7)] (ELit LUnit) noTrapLoc (VInt 8))),
@@ -59,6 +58,6 @@ test "selecting an instance keeps its partial method clauses together" =
   expectAll [
     expectEqual "11" (ppValue (applyValue selected (VInt 1))),
     expectEqual "12" (ppValue (applyValue selected (VInt 2))),
-    expectEqual None (map ppValue (applyOpt selected (VInt 3))),
+    expectNone (map ppValue (applyOpt selected (VInt 3))),
     expectEqual "99" (ppValue (applyValue (partial "other") (VInt 3))),
   ]

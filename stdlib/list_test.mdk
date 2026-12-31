@@ -11,8 +11,8 @@ import list.{
   unzip, windows, zip, zipExact, zipLongest, zipWithExact
 }
 import test.{
-  Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectFalse,
-  expectTrue, fail
+  Expectation, expectAll, expectAtMost, expectEach, expectEqual, expectNone,
+  expectFalse, expectTrue, fail
 }
 
 -- # Ordering
@@ -342,7 +342,7 @@ test "zipWithExact calls nothing when the lengths differ" =
   let refused = zipWithExact add [1, 2, 3] [10, 20]
   let combined = zipWithExact add [1, 2] [10, 20]
   expectAll [
-    expectEqual None refused,
+    expectNone refused,
     expectEqual (Some [11, 22]) combined,
     expectEqual 2 !calls,
   ]
@@ -519,7 +519,7 @@ test "findLast returns the last match" =
     )
 
 test "findLast of an empty list is None" =
-  expectEqual None (findLast (> 0) ([] : List Int))
+  expectNone (findLast (> 0) ([] : List Int))
 
 test "findLast tries elements from the end and stops at the first match" =
   let seen : Ref (List Int) = Ref []

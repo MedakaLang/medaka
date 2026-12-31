@@ -729,3 +729,6 @@ archive/perf/2026-12-17-float-worker-any-result.d0Cs1D/suite_fw   measurement: i
 archive/perf/2026-12-17-float-worker-any-result.d0Cs1D/floatfix   measurement: instructions and output identity of the float bench fixtures built by two trees. Grades nothing.
 archive/perf/2026-12-18-sigaltstack-root.qmc6uf/suite_ab   measurement: median instructions and output identity of the benchmark programs built by two trees. Grades nothing.
 archive/perf/2026-12-18-sigaltstack-root.qmc6uf/bench_renames   measurement helper: rewrites a benchmark source to the current stdlib names. Grades nothing.
+test/lint_rule_lists           shell library, not a script: sourced by commit hooks installed
+                               before medaka-lint.toml (.githooks/pre-commit no longer reads it).
+                               Defines functions only; running it does nothing observable.

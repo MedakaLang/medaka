@@ -17,7 +17,7 @@ import random.{
 }
 import test.{
   Expectation, expectAll, expectAtLeast, expectAtMost, expectEach, expectEqual,
-  expectNotEqual, expectTrue, fail
+  expectNone, expectNotEqual, expectTrue, fail
 }
 
 -- Runs `f` from the stream that `setSeed s` starts, and leaves the stream of
@@ -216,7 +216,7 @@ test "bool gives each answer about half the draws" =
 
 test "choice of the empty list is None, and of one element that element" = expectAll
   [
-    expectEqual None (choice ([] : List Int)),
+    expectNone (choice ([] : List Int)),
     expectEqual (Some 7) (choice [7]),
   ]
 

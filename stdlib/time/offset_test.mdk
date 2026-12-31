@@ -2,7 +2,7 @@
 
 import time.offset.{fromMinutes, toMinutes, utc}
 import int.{floorMod}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 
 -- A generated Int reduced to the minutes an offset can hold.
 someMinutes : Int -> Int
@@ -13,9 +13,9 @@ test "fromMinutes accepts up to 23 hours and 59 minutes on each side" = expectAl
     expectEqual (Some 1439) (map toMinutes (fromMinutes 1439)),
     expectEqual (Some (-1439)) (map toMinutes (fromMinutes (-1439))),
     expectEqual (Some 0) (map toMinutes (fromMinutes 0)),
-    expectEqual None (fromMinutes 1440),
-    expectEqual None (fromMinutes (-1440)),
-    expectEqual None (fromMinutes 4000000000000000000),
+    expectNone (fromMinutes 1440),
+    expectNone (fromMinutes (-1440)),
+    expectNone (fromMinutes 4000000000000000000),
   ]
 
 test "utc is the offset of 0 minutes" =

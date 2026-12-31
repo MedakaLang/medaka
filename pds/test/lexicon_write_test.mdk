@@ -16,7 +16,7 @@ import hex.{decode}
 import http.{parseRequest, responseStatus, serializeResponse}
 import json.{Json(..), get, jArray, jObject, parse, render}
 import string.{repeat, startsWith}
-import test.{expectEach, expectEqual, expectTrue}
+import test.{expectEach, expectEqual, expectNone, expectTrue}
 import lib.handlers.{pdsServer, recordServer, serverLinksEmpty}
 import lib.jwt.{Mint, mintAccessToken}
 import lib.repo.{repoInitFromKeyBytes}
@@ -807,23 +807,21 @@ test "updateHandle charges the DID once handle syntax passes, and not before" = 
   [
     (
       "no credential",
-      expectEqual None (updateHandleCharge "" (updateHandleJson currentHandle)),
+      expectNone (updateHandleCharge "" (updateHandleJson currentHandle)),
     ),
     (
       "a credential that does not verify",
-      expectEqual
-        None
+      expectNone
         (updateHandleCharge "not-a-token" (updateHandleJson currentHandle)),
     ),
-    ("no handle field", expectEqual None (updateHandleCharge (token ()) "{}")),
+    ("no handle field", expectNone (updateHandleCharge (token ()) "{}")),
     (
       "a handle that is not a string",
-      expectEqual None (updateHandleCharge (token ()) "{\"handle\":5}"),
+      expectNone (updateHandleCharge (token ()) "{\"handle\":5}"),
     ),
     (
       "a handle that fails syntax",
-      expectEqual
-        None
+      expectNone
         (updateHandleCharge (token ()) (updateHandleJson "\{currentHandle}.")),
     ),
     (
