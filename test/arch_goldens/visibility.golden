@@ -15,7 +15,7 @@ visibility.tools.prop_plan	3
 visibility.tools.refindex_defs	7
 visibility.tools.refindex_exports	1
 visibility.tools.refindex_prelude	4
-visibility.tools.repl_session	12
+visibility.tools.repl_session	11
 visibility.types.interface_sexp	2
 visibility.types.tc_decls	2
 visibility.types.tc_decls_types	4

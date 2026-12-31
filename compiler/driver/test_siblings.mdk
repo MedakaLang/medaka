@@ -22,7 +22,6 @@ import driver.search_roots.{findProjectRootOrSelf}
 -- one project).  Answers the subject's key (`canonicalPathId`).  The relation is
 -- physical, never a module-id comparison: stdlib ids are bare names, so a user root's
 -- `net_test.mdk` is not the sibling of stdlib `net`.
-export
 siblingSubjectId : List (String, String) ->
   List String ->
   String ->

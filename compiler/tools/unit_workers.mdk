@@ -126,7 +126,6 @@ data Pass = Pass {
   passMoved : Bool,
 }
 
-export
 attempt : UnitRun -> String -> Pass -> (String, List Decl) -> <IO> Pass
 attempt run claims pass (mid, decls) =
   let state = pass.passState

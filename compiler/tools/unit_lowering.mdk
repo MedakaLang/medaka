@@ -71,7 +71,6 @@ unitDeclarations mid units =
     units
 
 -- Whether a declaration has no function or method body a unit would lower.
-export
 bodiless : Decl -> Bool
 bodiless (DAttrib _ inner) = bodiless inner
 bodiless (DData { ... }) = True
