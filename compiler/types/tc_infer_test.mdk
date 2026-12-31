@@ -76,9 +76,9 @@ import types.tc_mono.{
   tconFrom,
   tconUnresolved,
 }
-import types.tc_unify.{
-  captureScope, freshVar, closeScope, openScope, settleFieldReads
-}
+import types.tc_vars.{freshVar}
+import types.tc_recording.{captureScope, closeScope, openScope}
+import types.tc_deferred.{settleFieldReads}
 import types.tc_test_support_test.{
   at, boolM, codesOf, envWithData, fst3, intM, genKinds, kindLit, kindName,
   nthInt, messagesOf, pvar, stamped, scoped, scopedWith, varM, recordShapes,

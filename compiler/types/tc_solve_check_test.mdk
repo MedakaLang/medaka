@@ -40,7 +40,8 @@ import types.tc_slot_tables.{
   predicateSlotIndexLookup, predicateSlotSeed, predicateSlotsWithoutArgs
 }
 import types.tc_types.{ModuleCtx(..)}
-import types.tc_unify.{freshVar, unify}
+import types.tc_vars.{freshVar}
+import types.tc_unify.{unify}
 import list.{drop, lookup}
 import string.{join}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}

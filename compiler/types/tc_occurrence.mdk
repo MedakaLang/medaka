@@ -73,9 +73,9 @@ import types.tc_scope.{
   methodIfaceHere,
   reportAmbiguousAliasUse,
 }
-import types.tc_unify.{
-  captureScope, freshVar, openRow, recordObl, recordOblAt, unifyIn
-}
+import types.tc_vars.{freshVar, openRow}
+import types.tc_recording.{captureScope, recordObl, recordOblAt}
+import types.tc_unify.{unifyIn}
 import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
 import types.tc_solve_entail.{noteNumericPredicateTrace}
 import types.tc_solve.{

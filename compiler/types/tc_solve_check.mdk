@@ -153,10 +153,11 @@ import types.tc_diag.{
   pushUndeterminedNoImpl,
   writtenIfaceHere,
 }
-import types.tc_unify.{
-  freshVar, isPoisoned, lowerOwnedRoot, monoUnboundVarLevels, poisonVars,
-  recordOblAt, unifyIn
+import types.tc_vars.{
+  freshVar, isPoisoned, lowerOwnedRoot, monoUnboundVarLevels, poisonVars
 }
+import types.tc_recording.{recordOblAt}
+import types.tc_unify.{unifyIn}
 import types.tc_decls_types.{fromAstTypeE}
 import types.tc_decls.{ImplHeadVars(..), methodDictArityOf}
 import types.tc_solve_givens.{

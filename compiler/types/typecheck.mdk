@@ -332,10 +332,10 @@ import types.tc_scope.{
   seedExplicitOverWild,
   seedFromBindings,
 }
-import types.tc_unify.{
-  openScope, ambiguousImportTyvarId, enterLevel, exitLevel, freshVar, recordObl,
-  unify, closeScope
-}
+import types.tc_vars.{ambiguousImportTyvarId, enterLevel, freshVar}
+import types.tc_recording.{openScope, recordObl, closeScope}
+import types.tc_deferred.{exitLevel}
+import types.tc_unify.{unify}
 import types.tc_decls_types.{
   populateEffectDomainsGraph,
 }

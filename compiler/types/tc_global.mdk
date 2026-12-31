@@ -141,11 +141,14 @@ import types.tc_diag.{
   pushTypeErrorOncePerSite,
   writtenIfaceHere,
 }
-import types.tc_unify.{
-  openScope, captureScope, closeScope, enterLevel, closeDeclared,
-  escapedVariables, exitLevel, freshTvMap, poisonVars, resolvePendingJoins,
-  rowInto, settlePatLitsDeclared, unifyInto
+import types.tc_vars.{
+  enterLevel, closeDeclared, escapedVariables, freshTvMap, poisonVars
 }
+import types.tc_recording.{openScope, captureScope, closeScope}
+import types.tc_joins.{resolvePendingJoins}
+import types.tc_unify_into.{unifyInto}
+import types.tc_deferred.{exitLevel, settlePatLitsDeclared}
+import types.tc_unify_rows.{rowInto}
 import types.tc_decls_types.{
   bindingForceFromAst, fromAstTypeE, kindsEq, refuseImplHeadRows,
   reportMixedVariables, rowArgNamesIn, sigConstraintsOf

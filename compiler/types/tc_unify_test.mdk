@@ -42,10 +42,10 @@ import types.tc_mark_sets.{MarkSets(..)}
 import types.tc_types.{
   ArgumentRead(..), DynCtx(..), GraphCtx(..), ModuleCtx(..), dynFor
 }
-import types.tc_unify.{
-  bindFrom, builtinPolarities, enterLevel, exitLevel, freshVar, lowerToCurrent,
-  unify, unifyIn
-}
+import types.tc_vars.{enterLevel, freshVar, lowerToCurrent}
+import types.tc_slot_variance.{builtinPolarities}
+import types.tc_deferred.{exitLevel}
+import types.tc_unify.{bindFrom, unify, unifyIn}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 

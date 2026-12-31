@@ -92,27 +92,19 @@ import types.tc_env.{
 import types.tc_diag.{
   pushTypeError, pushTypeErrorAt, pushTypeErrorHelp, pushTypeErrorOnceAt
 }
-import types.tc_unify.{
-  postponePendingJoins,
-  settlePendingJoins,
-  atomsEscape,
-  authorityFailureMsg,
-  effectLeakIn,
-  keepUnheldRead,
-  keepWholeLabelRead,
-  readConfirmed,
-  wholeLabelCause,
-  effectLeakMsg,
-  effectSiteKey,
-  enterLevel,
-  exitLevel,
-  freshEffvarAt,
-  freshVar,
-  producedSlotCovariants,
-  reportIndexFailure,
-  resolvePendingJoins,
-  widenOpenedFor,
+import types.tc_vars.{enterLevel, freshEffvarAt, freshVar}
+import types.tc_recording.{effectSiteKey}
+import types.tc_whole_labels.{
+  keepUnheldRead, keepWholeLabelRead, readConfirmed, wholeLabelCause
 }
+import types.tc_authority_report.{authorityFailureMsg, reportIndexFailure}
+import types.tc_slot_variance.{producedSlotCovariants}
+import types.tc_joins.{
+  postponePendingJoins, settlePendingJoins, resolvePendingJoins
+}
+import types.tc_deferred.{exitLevel}
+import types.tc_unify_authority.{widenOpenedFor}
+import types.tc_unify_rows.{atomsEscape, effectLeakIn, effectLeakMsg}
 import types.tc_decls_types.{atomsOfWritten, rowArgNames, rowArgNamesIn}
 import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
 import types.tc_solve_check.{

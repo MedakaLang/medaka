@@ -200,12 +200,15 @@ import types.tc_global.{
 import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_error_causes.{importedInt, reportsByCause}
 import types.tc_lambda_hint.{lambdaParamHelps}
-import types.tc_unify.{
-  openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
-  isPoisoned, resolvePendingJoins, rowInto, settleFieldReads,
-  settlePatLitsDeclared, unify, unifyIn, unifyInto, widenOpenedFor, bindRow,
-  freshEffvar, producedSlotCovariants, refusedVar
-}
+import types.tc_vars.{enterLevel, freshVar, isPoisoned, freshEffvar, refusedVar}
+import types.tc_recording.{openScope, captureScope, closeScope}
+import types.tc_slot_variance.{producedSlotCovariants}
+import types.tc_joins.{resolvePendingJoins}
+import types.tc_unify_into.{unifyInto}
+import types.tc_deferred.{exitLevel, settleFieldReads, settlePatLitsDeclared}
+import types.tc_unify_authority.{widenOpenedFor}
+import types.tc_unify_rows.{rowInto, bindRow}
+import types.tc_unify.{unify, unifyIn}
 import types.tc_decls_types.{
   checkDeclaredKinds, checkDeclAuthorityUses, checkEffectParams,
   checkExternAliases, refuseBinderRow

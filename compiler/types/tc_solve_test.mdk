@@ -32,7 +32,8 @@ import types.tc_goals.{
 import types.tc_boundary_goals.{GoalWindow(..)}
 import types.tc_trace.{MethodReturnMemoView(..), MethodReturnTraceEntry(..)}
 import types.tc_types.{CrossRun(..), GraphCtx(..), ModuleCtx(..), TraceSink}
-import types.tc_unify.{freshEffvar, freshVar, unify}
+import types.tc_vars.{freshEffvar, freshVar}
+import types.tc_unify.{unify}
 import types.tc_mono.{monoVecSameGiven, tyvarId}
 import map as IdMap
 import types.tc_state.{initialModuleCtx, probeGraphCtx}

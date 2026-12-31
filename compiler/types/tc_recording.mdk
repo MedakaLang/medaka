@@ -1,0 +1,155 @@
+-- tc_recording: what inference records for a later judgment: the effects a body performs with
+-- their sites, the row relations a scope defers, class obligations, file values and
+-- absorptions; and the opening and closing of the scope that collects them.
+--
+-- Spec: EFFECTS section 2.4, section 5; DICT section 4 (the goals a use poses).
+--
+-- Closure rule: this module may not import `tc_unify` or a module above it.
+
+import types.tc_goals.{
+  ObligationSite(..), OblProjection(..), Predicate(..), Provenance(..),
+  UObligation(..)
+}
+import types.tc_held.{AbsorptionEvent(..)}
+import types.tc_types.{ModuleCtx}
+import types.tc_state.{wPush, currentScopeStore}
+import types.effect_rows.{
+  Atom(..), EffRow(..), Effvar(..), atomAuth, atomKey, rowFlat
+}
+import types.repr.{Mono(..)}
+import frontend.ast.{Loc(..)}
+import types.evidence.{ScopeId(..)}
+import support.ordmap.{omInsert, omLookup}
+import types.effect_infer.{recordEffect}
+import types.effect_solver as EffectSolver
+import types.scopes as Scopes
+
+-- Accumulation records what ran. It never solves the performed row's variables:
+-- two independently effectful computations contribute their join, not equality.
+export
+performEffect : ModuleCtx -> Ref (List EffRow) -> EffRow -> Unit
+performEffect mctx cur eff =
+  recordEffectSites mctx eff
+  recordEffect cur eff
+
+-- Most performed rows carry no atom of their own: a pure call costs nothing
+-- here, and a row that is one open tail is kept as it is, since the key is built
+-- only for an atom that is present.  A row that is only a tail already solved
+-- carries the atoms it was solved to, as `async.run`'s row does once its
+-- argument has fixed it, and is followed.
+recordEffectSites : ModuleCtx -> EffRow -> Unit
+recordEffectSites _mctx (EffRow [] None) = ()
+recordEffectSites mctx (eff@(EffRow [] (Some cell))) = match cell.value
+  EUnbound _ _ => match mctx.mcLoc
+    Some loc =>
+      mctx.mcCells.openRowSites :=
+        (mctx.mcCells.currentFn.value, eff, loc)
+          :: mctx.mcCells.openRowSites.value
+    None => ()
+  _ => recordAtomSites mctx eff
+recordEffectSites mctx eff = recordAtomSites mctx eff
+
+recordAtomSites : ModuleCtx -> EffRow -> Unit
+recordAtomSites mctx eff =
+  fold
+    (_ atom =>
+      let key = effectSiteKey mctx.mcCells.currentFn.value (atomKey atom)
+      let sites = optionOr [] (omLookup key mctx.mcCells.effectSitesRef.value)
+      mctx.mcCells.effectSitesRef :=
+        omInsert
+          key
+          ((atomAuth atom, mctx.mcLoc) :: sites)
+          mctx.mcCells.effectSitesRef.value)
+    ()
+    (fst (rowFlat eff))
+
+export
+effectSiteKey : String -> String -> String
+effectSiteKey fn label = "\{fn}\t\{label}"
+
+export
+obligationSiteHere : ModuleCtx -> Bool -> ObligationSite
+obligationSiteHere mctx covering = ObligationSite {
+  osLoc = mctx.mcLoc,
+  osBody = mctx.mcJudged,
+  osFn = mctx.mcCells.currentFn.value,
+  osCovering = covering,
+}
+
+export
+deferEffectRelation : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
+deferEffectRelation mctx exact lower upper =
+  EffectSolver.recordRelation
+    mctx.mcCells.effectSummaries
+    exact
+    (obligationSiteHere mctx False)
+    lower
+    upper
+
+-- The single recorder for the (now-ported) call channel: every producer becomes a
+-- thin caller stamping its own provenance.
+export
+recordObl : ModuleCtx -> Predicate -> Int -> Provenance -> Option Loc -> Unit
+recordObl mctx p originId prov loc =
+  recordOblAt mctx p originId prov loc (captureScope mctx ())
+
+export
+recordOblAt : ModuleCtx ->
+  Predicate ->
+  Int ->
+  Provenance ->
+  Option Loc ->
+  ScopeId ->
+  Unit
+recordOblAt mctx p originId prov loc scope = wPush
+  mctx.mcCells.obls
+  UObligation {
+    pred = p,
+    originId = originId,
+    prov = prov,
+    loc = loc,
+    uoScope = scope,
+    oblProj = OpProjected,
+  }
+
+-- #839 increment 2a: append one AbsorptionEvent per absorbed/discarded atom onto
+-- the (write-only in 2a) trail, keyed on the surviving/absorbing tail [cell].
+-- Recursive + []-short-circuits so the hot self-unify path (empty prefixes ⇒
+-- empty diff) pushes NOTHING and allocates nothing.  Records the cell Ref, not
+-- effvarId (see AbsorptionEvent), and snapshots the enclosing construct's span.
+export
+recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit
+recordAbsorptions mctx xs0 cell = go xs0
+  where
+    go [] = ()
+    go (a :: rest) =
+      wPush mctx.mcCells.absorptions AbsorptionEvent {
+        atom = a,
+        cell = cell,
+        loc = mctx.mcLoc,
+      }
+      go rest
+
+export
+captureScope : ModuleCtx -> Unit -> ScopeId
+captureScope mctx _ = Scopes.captureScopeCursor mctx.mcCells.currentScope.value
+
+export
+closeScope : ModuleCtx -> Unit -> Unit
+closeScope mctx _ =
+  mctx.mcCells.currentScope :=
+    Scopes.closeScopeCursor
+      (currentScopeStore mctx.mcGraph ())
+      mctx.mcCells.currentScope.value
+
+export
+openScope : ModuleCtx -> ScopeId -> Unit
+openScope mctx sid = mctx.mcCells.currentScope := Scopes.openScopeCursor sid
+
+-- Container covariance cannot install a confinement wrapper on a function
+-- already packed inside the value. Retain the directed flows until the row
+-- solver closes, including the lower rows of produced-value joins.
+export
+recordFileValueFlow : ModuleCtx -> Option Loc -> Mono -> Mono -> Unit
+recordFileValueFlow mctx loc upper lower =
+  wPush mctx.mcCells.fileValueFlows (loc, upper, lower)

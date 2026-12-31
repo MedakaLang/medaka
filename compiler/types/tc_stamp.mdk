@@ -59,7 +59,7 @@ import support.ordmap.{
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), Behind(..), tcLoc}
 import types.tc_diag.{recordTypeError, typeErrorsArmed}
-import types.tc_unify.{isPoisoned}
+import types.tc_vars.{isPoisoned}
 import types.tc_env.{ieUniverse}
 import types.tc_mono.{monoUnboundIds, monoVectorClosed, resultAfterArrows}
 import support.util.{

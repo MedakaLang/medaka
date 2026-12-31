@@ -1,0 +1,370 @@
+-- tc_unify_authority: unification over authorities and the indices of a type: equating two,
+-- requiring one to cover another, and widening or substituting an authority variable, with the
+-- domain patterns of a path taken apart where a demand reaches one half.
+--
+-- Spec: EFFECTS section 5, section 6.6.
+--
+-- Closure rule: this module may not import `tc_unify` or a module above it.
+
+import support.diag_codes.{DiagCode(..)}
+import types.tc_types.{ModuleCtx}
+import types.tc_mono.{newEffvarId, substAuth}
+import types.tc_diag.{pushTypeError}
+import types.tc_diag_text.{authorityOrderMsg, patternIndexMsg}
+import types.effect_authority.{
+  Authority(..), Authvar(..), authConsts, authDomainTop, authHasVars,
+  authIsPattern, authIsTop, isClosedLevel, scopeLevel, authJoinAll, authNorm,
+  authOrder, authRetag, authSplit, authSub, authHolds, authTop, authvarDomain,
+  authvarId, authvarIsPattern, authvarLevel, authvarBinder, withoutBound,
+  authvarName, authVars, linkAuthvar, markAuthvarPattern, authElements
+}
+import types.effect_domain.{Param(..)}
+import support.util.{anyList, filterList, isEmptyL, orElseOpt}
+import types.effect_solver as EffectSolver
+import map as IdMap
+import types.tc_vars.{lowerAuthLevels, reportClosedVariable}
+import types.tc_recording.{obligationSiteHere}
+import types.tc_whole_labels.{keepWholeLabelCandidate}
+import types.tc_authority_report.{
+  indexOrders, reportAuthorityFailure, reportIndexFailure
+}
+
+-- An index slot is invariant.  A flexible variable on either side takes the
+-- other side as its solution outright — a substitution, as an alias
+-- parameter's or an impl head's variable is — so a match or an improvement
+-- loop that unifies indices sees progress rather than a pair of pending
+-- obligations; two determined terms (constants, rigids, joins) record the
+-- equality as the pair of obligations the scope checks.
+-- Two terms of different orders are never one authority, since one pattern
+-- admits different strings in each (EFFECTS-SEMANTICS §4.1): the equation is
+-- refused before a variable can take a solution its domain cannot read.
+export
+unifyIndex : ModuleCtx -> Authority -> Authority -> Unit
+unifyIndex mctx qa qb = unifyIndexAt mctx None qa qb
+
+-- [label]: the row label whose atoms the two authorities are, in two index
+-- rows.  A row compares in its label's order alone, where an index that is an
+-- authority is held as a path too (EFFECTS-SEMANTICS §2.3, §4.1).
+export
+unifyIndexAt : ModuleCtx -> Option String -> Authority -> Authority -> Unit
+unifyIndexAt mctx label qa qb =
+  let a = authNorm qa
+  let b = authNorm qb
+  match indexOrders a b
+    Some orders =>
+      pushTypeError mctx TAuthorityDomain (authorityOrderMsg a b orders)
+    None => unifyIndexInOrder mctx label a b
+
+unifyIndexInOrder : ModuleCtx -> Option String -> Authority -> Authority -> Unit
+unifyIndexInOrder mctx label qa qb = match (qa, qb)
+  (AVar a, b) if flexibleIndex mctx a b && not (keptBeside mctx a b) =>
+    substituteIndex mctx a b
+  (a, AVar b) if flexibleIndex mctx b a => substituteIndex mctx b a
+  (a, b) =>
+    wantIndexHalf mctx label False a b
+    wantIndexHalf mctx label False b a
+
+-- Of two flexible variables made one, the variable whose scope ended is the one kept:
+-- the other may still take it, at the level its scope had.
+keptBeside : ModuleCtx -> Ref Authvar -> Authority -> Bool
+keptBeside mctx cell (AVar other) =
+  isClosedLevel (authvarLevel cell)
+    && not (isClosedLevel (authvarLevel other))
+    && flexibleAuthvar mctx other
+keptBeside _ _ _ = False
+
+-- Two qualifiers in an invariant slot are one authority: each lies within the
+-- other.  Two written bounds of different orders never are (`unifyIndex`),
+-- and that refusal names both, where the half that failed would name one as
+-- the bound of the other.  A variable is left to the solver, which gives each
+-- side of such an equation its own domain's top (`linkAuthvar`).  A written
+-- Product authority and a written pattern are the same case: neither half
+-- holds, whatever the two spell.
+export
+unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
+unifyQualifiers mctx qa qb =
+  let a = authNorm qa
+  let b = authNorm qb
+  let written t = not (authHasVars t) && not (authIsTop t)
+  match orElseOpt (indexOrders a b) (axesBesidePattern a b)
+    Some orders if written a && written b =>
+      pushTypeError mctx TAuthorityDomain (authorityOrderMsg a b orders)
+    _ =>
+      keepWholeLabelCandidate mctx a b
+      keepWholeLabelCandidate mctx b a
+      wantAuthority mctx qa qb
+      wantAuthority mctx qb qa
+
+-- The same pair when one of [a] and [b] is a Product's authority, compared
+-- axis by axis, and the other a pattern of one order.
+axesBesidePattern : Authority -> Authority -> Option (String, String)
+axesBesidePattern a b = match (
+  authDomainTop a,
+  authOrder a,
+  authDomainTop b,
+  authOrder b,
+)
+  (PProduct _, _, _, Some ob) => Some ("axes", ob)
+  (_, Some oa, PProduct _, _) => Some (oa, "axes")
+  _ => None
+
+-- A pattern-ranging cell takes only a pattern-ranging term (EFFECTS-SEMANTICS
+-- §4.1): the term's flexible variables are narrowed to patterns with it,
+-- since the equation makes them one authority, but an exact element or a
+-- variable a caller chooses over the whole domain cannot be, and the
+-- equation is refused.
+export
+substituteIndex : ModuleCtx -> Ref Authvar -> Authority -> Unit
+substituteIndex mctx cell term =
+  if authvarIsPattern cell && not (authIsPattern term) then
+    let fixed = indexOutsidePatterns mctx term
+    if isEmptyL fixed then
+      fold
+        (_ v => if authvarIsPattern v then () else markAuthvarPattern v)
+        ()
+        (authVars term)
+    else
+      pushTypeError mctx TAuthorityPattern (patternIndexMsg term)
+  substituteIndexLinked mctx cell term
+
+-- The operands of [term] no narrowing brings into the pattern range: a
+-- constant that is not a pattern, and a rigid variable that is not
+-- pattern-ranging.
+indexOutsidePatterns : ModuleCtx -> Authority -> List Authority
+indexOutsidePatterns mctx term =
+  filterList
+    (m => match m
+      AVar c =>
+        not (authvarIsPattern c)
+          && IdMap.has (authvarId c) mctx.mcCells.rigidAuthvarsRef.value
+      other => not (authIsPattern other))
+    (authElements term)
+
+substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
+substituteIndexLinked mctx cell term =
+  let level = authvarLevel cell
+  if isClosedLevel level then
+    reportClosedVariable mctx (authvarId cell) (authvarName cell)
+  lowerAuthLevels mctx level term
+  if authHasVars term then
+    ()
+  else
+    mctx.mcCells.indexSubstitutedRef :=
+      IdMap.insert (authvarId cell) () mctx.mcCells.indexSubstitutedRef.value
+  linkAuthvar cell term
+
+export
+flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
+flexibleIndex mctx cell other =
+  flexibleAuthvar mctx cell
+    && not (anyList (c => authvarId c == authvarId cell) (authVars other))
+
+export
+flexibleAuthvar : ModuleCtx -> Ref Authvar -> Bool
+flexibleAuthvar mctx cell =
+  not (IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value)
+
+export
+equateAuthorities : ModuleCtx -> Authority -> Authority -> Unit
+equateAuthorities mctx p q =
+  let solves term other = match authNorm term
+    AVar cell =>
+      flexibleIndex mctx cell other && not (isClosedLevel (authvarLevel cell))
+    _ => False
+  if solves p (authNorm q) || solves q (authNorm p) then
+    unifyIndex mctx p q
+  else
+    absorbElements mctx p q
+    absorbElements mctx q p
+
+-- Solves `v = (e | v)`, which holds where [v] covers `e`: [v] becomes `(e | w)`, `w` a new
+-- variable, so it may still take more.  Two terms that are no such equation stay as they are.
+absorbElements : ModuleCtx -> Authority -> Authority -> Unit
+absorbElements mctx variable joined = match (authNorm variable, authNorm joined)
+  (AVar cell, AJoin members) if flexibleAuthvar mctx cell
+    && not (isClosedLevel (authvarLevel cell) || authvarIsPattern cell) =>
+    let isCell m = match m
+      AVar c => authvarId c == authvarId cell
+      _ => False
+    let others = filterList (m => not (isCell m)) members
+    let rest =
+      Ref
+        (AUnbound
+          (newEffvarId mctx.mcGraph ())
+          (authvarLevel cell)
+          (authvarDomain cell)
+          False
+          (map withoutBound (authvarBinder cell)))
+    if anyList isCell members && isNone (indexOrders variable joined) then
+      substituteIndexLinked mctx cell (authJoinAll (AVar rest :: others))
+  _ => ()
+
+-- `lower ⊑ upper`, as an obligation of the open inference scope, or decided
+-- on the spot outside one (an annotation checked at top level).
+-- The terms are recorded normalised: a cell already linked when the
+-- obligation is recorded (an alias parameter standing for a written index)
+-- is the written term it stands for, and only a cell the scope solves
+-- afterwards reads as a solved bound in a report (`esfWrittenUpper`).
+export
+wantAuthority : ModuleCtx -> Authority -> Authority -> Unit
+wantAuthority mctx lower upper = wantAuthorityWith mctx False lower upper
+
+-- [exact]: this obligation is one half of an index equality, so its failure
+-- is reported as an index mismatch, once for both halves.
+export
+wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
+wantAuthorityWith mctx exact lower upper =
+  wantAuthorityFrom mctx None exact lower upper
+
+-- [origin]: the binding whose scheme carried this obligation as a residual,
+-- when it is one re-emitted at a use of that binding.
+-- Against a Product tuple that holds variables the obligation is one per axis
+-- (`authSplit`), so a variable on an axis is solved from its own axis.
+export
+wantAuthorityFrom : ModuleCtx ->
+  Option String ->
+  Bool ->
+  Authority ->
+  Authority ->
+  Unit
+wantAuthorityFrom mctx origin exact lower upper =
+  let demand = if exact then IndexMatch else Inclusion
+  let want =
+    pair => wantAuthorityOne mctx None origin demand (fst pair) (snd pair)
+  fold
+    (_ pair =>
+      want pair
+      if not exact then each want (pathReading pair))
+    ()
+    (authSplit lower upper)
+
+-- A qualifier written with no label can be read at a label that takes a path,
+-- where `..` climbs, as well as at one that takes text, so a value lies within
+-- its elements only when it does in both orders.  The path order's half, unless
+-- the text order's already says as much.
+pathReading : (Authority, Authority) -> List (Authority, Authority)
+pathReading (lower, upper) =
+  let asPath = authRetag (PPath None) upper
+  let textAdmits = authSub lower upper || isNone (authConsts (authNorm lower))
+  match authConsts (authNorm upper)
+    Some ((PPrefix (Some _)) :: _) =>
+      if textAdmits && not (authSub lower asPath) then [(lower, asPath)] else []
+    _ => []
+
+-- One half of an index equality, [label] its row label when the two sides
+-- are atoms of two index rows.  [covering]: an index row's atom that its
+-- other side must cover, having no tail to take it, which is an obligation in
+-- one direction only, so a failure reads as the atom not covered rather than
+-- as two indices that differ.
+export
+wantIndexHalf : ModuleCtx ->
+  Option String ->
+  Bool ->
+  Authority ->
+  Authority ->
+  Unit
+wantIndexHalf mctx label covering lower upper =
+  let demand = if covering then IndexCover else IndexMatch
+  fold
+    (_ pair => wantAuthorityOne mctx label None demand (fst pair) (snd pair))
+    ()
+    (authSplit lower upper)
+
+-- What an authority obligation asks: that the lower bound lie within the upper,
+-- or one half of an index equality, which an uncovered row atom ([IndexCover])
+-- states in one direction only.
+data AuthorityDemand = Inclusion | IndexMatch | IndexCover
+
+isIndexHalf : AuthorityDemand -> Bool
+isIndexHalf Inclusion = False
+isIndexHalf _ = True
+
+isCovering : AuthorityDemand -> Bool
+isCovering IndexCover = True
+isCovering _ = False
+
+-- [label]: the row label the obligation is an atom's, which compares in the
+-- label's order alone; a value's or an index authority's is held as a path
+-- too.  A value's path half is its own obligation (`pathReading`); an index
+-- equality's is decided with it.
+wantAuthorityOne : ModuleCtx ->
+  Option String ->
+  Option String ->
+  AuthorityDemand ->
+  Authority ->
+  Authority ->
+  Unit
+wantAuthorityOne mctx label origin demand lower upper
+  | EffectSolver.hasSummaryScope mctx.mcCells.effectSummaries =
+    EffectSolver.recordAuthorityAt
+      mctx.mcCells.effectSummaries
+      label
+      origin
+      (isIndexHalf demand)
+      (obligationSiteHere mctx (isCovering demand))
+      (authNorm lower)
+      (authNorm upper)
+  | isNone label && isIndexHalf demand && authHolds lower upper = ()
+  | (isSome label || not (isIndexHalf demand)) && authSub lower upper = ()
+  | otherwise = match solveFlexibleUpper mctx lower upper
+    True => ()
+    False =>
+      if isIndexHalf demand then
+        reportIndexFailure mctx (isCovering demand) mctx.mcLoc lower upper
+      else
+        reportAuthorityFailure mctx mctx.mcLoc origin lower upper
+
+-- Outside a scope, a flexible upper variable takes the lower bound as its
+-- solution, widened as the scoped solver widens a solution
+-- (`widenOpenedFor`).  Once solved it is no longer a variable, so a later
+-- obligation is checked against that solution; a variable is never linked to
+-- a join containing itself, which normalisation would follow forever.  A
+-- rigid or concrete upper that does not cover fails.
+solveFlexibleUpper : ModuleCtx -> Authority -> Authority -> Bool
+solveFlexibleUpper mctx lower upper = match authNorm upper
+  AVar cell =>
+    if IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value then
+      False
+    else match withoutVar cell lower
+      [] => True
+      rest =>
+        linkAuthvar
+          cell
+          (widenOpenedFor mctx (authvarLevel cell) (authJoinAll rest))
+        True
+  _ => False
+
+-- A term's join members other than [cell] (`κ ⊔ x ⊑ κ` asks only `x ⊑ κ`).
+withoutVar : Ref Authvar -> Authority -> List Authority
+withoutVar cell q =
+  let members = match authNorm q
+    AJoin ms => ms
+    other => [other]
+  filterList
+    (m => match m
+      AVar c => authvarId c /= authvarId cell
+      _ => True)
+    members
+
+-- An existential a pattern opened is scoped to its arm or clause, which runs
+-- one level deeper than anything older (`openExistentialScope`).  The arm's
+-- own close checks what the arm's inference bound to it, but a relation between
+-- authorities or rows is solved later, at the binding's close, and its solution can
+-- name the opened authority for a variable older than the arm (a clause
+-- parameter's index, a binding's row).  Such a solution is widened: the
+-- opened authority becomes its domain's top, the §4 over-approximation a
+-- sourceless opened authority publishes as.  A variable as young as the arm
+-- keeps it, since it cannot leave the arm.
+export
+widenOpenedFor : ModuleCtx -> Int -> Authority -> Authority
+widenOpenedFor mctx level q =
+  let asub =
+    flatMap
+      (c =>
+        if IdMap.has (authvarId c) mctx.mcCells.openedAuthvarsRef.value
+          && scopeLevel (authvarLevel c) > level then
+          [(authvarId c, authTop (authvarDomain c))]
+        else
+          [])
+      (authVars q)
+  substAuth asub q

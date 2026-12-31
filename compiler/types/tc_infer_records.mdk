@@ -58,9 +58,9 @@ import types.tc_diag.{
   ppTypeHere, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
   pushTypeErrorHelpFixAt
 }
-import types.tc_unify.{
-  freshVar, poisonMismatchVars, producedSlotCovariants, unifyIn
-}
+import types.tc_vars.{freshVar, poisonMismatchVars}
+import types.tc_slot_variance.{producedSlotCovariants}
+import types.tc_unify.{unifyIn}
 import types.effect_authority.{
   Authority(..), Authvar(..), authIsTop, authTop, authvarDomain, authvarId
 }

@@ -33,7 +33,7 @@ import types.tc_env.{
 import types.tc_mono.{tyAppSpine, tyVarNames}
 import types.tc_decl_envs.{Kind(..)}
 import types.tc_types.{ModuleCtx}
-import types.tc_unify.{refusedTvMap}
+import types.tc_vars.{refusedTvMap}
 
 -- ── Written-type kinds (EFFECTS-SEMANTICS §6.2, §6.4) ───────────────────
 -- Every written type agrees with the kinds of what it applies: a head's

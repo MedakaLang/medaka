@@ -101,11 +101,12 @@ import types.effect_authority.{
   authvarId, authvarLevel, authvarName, isClosedLevel, unboundAuthvar,
   Authority(..), Authvar
 }
-import types.tc_unify.{
+import types.tc_vars.{
   isPoisoned, dropLiveVars, escapedVariables, freeGenVars, poisonVars,
-  lowerAuthLevels, monoUnboundVarLevels, lowerRowLevels, lowerToCurrent,
-  unifyInto, wantAuthorityWith
+  lowerAuthLevels, monoUnboundVarLevels, lowerRowLevels, lowerToCurrent
 }
+import types.tc_unify_into.{unifyInto}
+import types.tc_unify_authority.{wantAuthorityWith}
 import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
 import types.tc_decls.{constraintNameMonos}
 import types.tc_solve_givens.{

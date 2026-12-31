@@ -1,0 +1,256 @@
+-- tc_joins: the type of a value that one of several branches gives: deferring the join while
+-- the branches leave its shape open, and settling the pending ones as shapes arrive or a level
+-- closes.
+--
+-- Spec: EFFECTS section 6.8 (covariant joins).
+--
+-- Closure rule: this module may not import `tc_unify_into` or a module above it.
+
+import types.tc_held.{JoinContext(..)}
+import types.tc_types.{DynCtx(..), PendingJoin(..), ModuleCtx}
+import types.tc_mono.{
+  monoClosed, joinCellOf, monoUnboundIds, rootIdOf, tyvarId, isUnboundTvar
+}
+import types.effect_authority.{Authority(..), authDomainTop}
+import types.effect_rows.{EffRow(..), collectRows}
+import types.repr.{Mono(..), normalize}
+import frontend.ast.{Loc(..)}
+import map.{Map}
+import types.effect_domain.{Param(..)}
+import types.effect_values.{ValueJoinOps(..), joinProduced, resolveDeferredJoin}
+import support.util.{allList, anyList, isNonEmptyL, listLen, reverseL}
+import list.{partition}
+import types.effect_solver as EffectSolver
+import map as IdMap
+import types.tc_vars.{
+  optionOrFresh, freshAuthvar, freshVar, openRow, lowerTyvarLevel, tyvarLevel
+}
+import types.tc_recording.{recordFileValueFlow}
+import types.tc_slot_variance.{producedSlotCovariants}
+import types.tc_unify_authority.{wantAuthority}
+import types.tc_unify.{settleShapedJoins, unifyIn, joinDyn}
+
+-- Inference owns source locations and variance metadata; effect_values owns
+-- the structural join. Unknown constructor slots remain exact.
+export
+joinValueTypes : DynCtx -> JoinContext -> List (Option Loc, Mono) -> Mono
+joinValueTypes dyn context values =
+  let upper =
+    optionOrFresh
+      dyn.dcModule
+      (joinProduced
+        (valueJoinOps dyn context (_ =>
+          collectRows (joinCellOf dyn.dcModule.mcGraph)))
+        values)
+  let _ =
+    map
+      ((loc, lower) => recordFileValueFlow dyn.dcModule loc upper lower)
+      values
+  upper
+
+export
+valueJoinOps : DynCtx ->
+  JoinContext ->
+  (DynCtx -> List EffRow -> EffRow) ->
+  ValueJoinOps (Option Loc)
+valueJoinOps dyn context collector =
+  let ops = decidingJoinOps dyn context collector
+  { ops | vjoDefer = values => deferJoin dyn.dcModule context collector values }
+
+-- The join services that decide on the spot: resolving a recorded join
+-- must not record it again.
+decidingJoinOps : DynCtx ->
+  JoinContext ->
+  (DynCtx -> List EffRow -> EffRow) ->
+  ValueJoinOps (Option Loc)
+decidingJoinOps dyn context collector = ValueJoinOps {
+  vjoEqual = joinValueEqual dyn context,
+  vjoCovariants = producedSlotCovariants dyn.dcModule,
+  vjoFreshType = freshVar dyn.dcModule,
+  vjoFreshRow = openRow dyn.dcModule,
+  vjoCollectRows = collector dyn,
+  vjoFreshAuth = top => AVar (freshAuthvar dyn.dcModule top None),
+  vjoCollectAuth = collectAuthAllowance dyn.dcModule,
+  vjoDefer = _ => None,
+}
+
+-- Alternatives with no shape yet (`if c then f else g` over two parameters)
+-- are not equated: equality would give both the same latent row before a
+-- later use shapes one of them.  Inside a binding scope the join is recorded
+-- and decided when the scope closes (§6.8); outside one it is decided now.
+deferJoin : ModuleCtx ->
+  JoinContext ->
+  (DynCtx -> List EffRow -> EffRow) ->
+  List (Option Loc, Mono) ->
+  Option Mono
+deferJoin mctx context collector values =
+  if EffectSolver.hasSummaryScope mctx.mcCells.effectSummaries
+    && distinctVariables values then
+    let result = freshVar mctx ()
+    mctx.mcCells.pendingJoinsRef :=
+      PendingJoin {
+          pjResult = result,
+          pjValues = values,
+          pjLevel = mctx.mcCells.currentLevel.value,
+          pjContext = context,
+          pjCollector = collector,
+        }
+        :: mctx.mcCells.pendingJoinsRef.value
+    mctx.mcCells.pendingJoinRoots :=
+      IdMap.insert (rootIdOf result) () mctx.mcCells.pendingJoinRoots.value
+    Some result
+  else
+    None
+
+-- At least two different unshaped alternatives: a single alternative, or one
+-- variable met on every branch, has nothing to join.
+distinctVariables : List (Option Loc, Mono) -> Bool
+distinctVariables values =
+  let roots =
+    fold
+      (acc (_, value) => match normalize value
+        TVar cell => IdMap.insert (tyvarId cell) () acc
+        _ => acc)
+      Map.empty
+      values
+  listLen (IdMap.keys roots) >= 2
+
+-- Decide every join recorded at this level or deeper: the ones the closing
+-- scope owns, which sit at the front of the list.  A top-level group decides
+-- all of its joins, since the routes of the methods it uses are fixed when it
+-- closes.  Newest first, so an outer join shapes its alternatives before an
+-- inner join whose result is one of them is decided from that shape.
+export
+resolvePendingJoins : DynCtx -> Int -> Unit
+resolvePendingJoins dyn level = go ()
+  where
+    go () = match dyn.dcModule.mcCells.pendingJoinsRef.value
+      pj :: rest =>
+        if pj.pjLevel >= level then
+          dyn.dcModule.mcCells.pendingJoinsRef := rest
+          resolvePendingJoin dyn pj
+          go ()
+      [] => ()
+
+-- Decide the joins of the closing scope that have an alternative with a shape by now,
+-- keeping the others.
+export
+resolveShapedJoins : DynCtx -> Unit
+resolveShapedJoins dyn =
+  let mctx = dyn.dcModule
+  let level = mctx.mcCells.currentLevel.value
+  let (shaped, kept) =
+    partition
+      (pj =>
+        pj.pjLevel >= level
+          && anyList (value => not (isUnboundTvar (snd value))) pj.pjValues)
+      mctx.mcCells.pendingJoinsRef.value
+  mctx.mcCells.pendingJoinsRef := kept
+  each (resolvePendingJoin dyn) shaped
+
+-- Decide the joins of the closing scope whose every alternative is closed, answering
+-- the variables of their results.  What a closed alternative's rows and qualifiers come
+-- to hold is collected by the join whenever it is decided; an open alternative could
+-- still become a type with a row or qualifier of its own, so its join waits.
+export
+resolveClosedJoins : DynCtx -> List Int
+resolveClosedJoins dyn =
+  let mctx = dyn.dcModule
+  let level = mctx.mcCells.currentLevel.value
+  let (closed, kept) =
+    partition
+      (pj =>
+        pj.pjLevel >= level
+          && allList (value => monoClosed (snd value)) pj.pjValues)
+      mctx.mcCells.pendingJoinsRef.value
+  let reached = flatMap (pj => monoUnboundIds pj.pjResult) closed
+  if isNonEmptyL closed then
+    mctx.mcCells.pendingJoinsRef := kept
+    each (resolvePendingJoin dyn) closed
+  reached
+
+-- Settle the joins a local binding scope recorded before the binding
+-- generalizes.  A join whose alternatives are all still unshaped variables of
+-- an enclosing level (the enclosing function's parameters) is handed to the
+-- enclosing scope, its result lowered to that level so the binding cannot
+-- generalize over it, exactly as equating it with those variables would; a
+-- later use there may still shape an alternative.  Any other join is decided
+-- now, including one whose result is already outer but which has a local
+-- alternative: handing it out would let the binding generalize that
+-- alternative while the join still constrains it.
+export
+settlePendingJoins : DynCtx -> Int -> Unit
+settlePendingJoins dyn level =
+  let postponed = settlePending dyn level []
+  dyn.dcModule.mcCells.pendingJoinsRef :=
+    reverseL postponed ++ dyn.dcModule.mcCells.pendingJoinsRef.value
+
+settlePending : DynCtx -> Int -> List PendingJoin -> List PendingJoin
+settlePending dyn level postponed0 = go postponed0
+  where
+    go postponed = match dyn.dcModule.mcCells.pendingJoinsRef.value
+      pj :: rest =>
+        if pj.pjLevel >= level then
+          dyn.dcModule.mcCells.pendingJoinsRef := rest
+          if joinOfOuterVariables level pj then
+            lowerTyvarLevel dyn.dcModule (level - 1) pj.pjResult
+            go ({ pj | pjLevel = level - 1 } :: postponed)
+          else
+            resolvePendingJoin dyn pj
+            go postponed
+        else
+          postponed
+      [] => postponed
+
+joinOfOuterVariables : Int -> PendingJoin -> Bool
+joinOfOuterVariables level pj =
+  isUnboundTvar pj.pjResult
+    && allList (value => isOuterVariable level (snd value)) pj.pjValues
+
+isOuterVariable : Int -> Mono -> Bool
+isOuterVariable level t = match normalize t
+  TVar cell => tyvarLevel cell < level
+  _ => False
+
+-- A scope whose bindings do not generalize hands its recorded joins to the
+-- enclosing scope.
+export
+postponePendingJoins : ModuleCtx -> Int -> Unit
+postponePendingJoins mctx level =
+  mctx.mcCells.pendingJoinsRef :=
+    lowerPending level mctx.mcCells.pendingJoinsRef.value
+
+lowerPending : Int -> List PendingJoin -> List PendingJoin
+lowerPending level (pj :: rest)
+  | pj.pjLevel >= level =
+    { pj | pjLevel = level - 1 } :: lowerPending level rest
+lowerPending _ pending = pending
+
+-- Decide a join at the close of its scope.  A result a unification shaped
+-- was decided then (`takeJoinsShapedBy`); one still shaped here is decided
+-- the same way.
+resolvePendingJoin : DynCtx -> PendingJoin -> Unit
+resolvePendingJoin dyn pj = match normalize pj.pjResult
+  TVar _ =>
+    unifyIn
+      dyn
+      pj.pjResult
+      (resolveDeferredJoin
+        (decidingJoinOps dyn pj.pjContext pj.pjCollector)
+        pj.pjValues)
+  _ => settleShapedJoins dyn [pj]
+
+-- A receiving qualified slot's allowance: one flexible variable of the
+-- current scope, bounded below by every value that reaches the slot.
+collectAuthAllowance : ModuleCtx -> List Authority -> Authority
+collectAuthAllowance mctx lowers =
+  let top = match lowers
+    q :: _ => authDomainTop q
+    [] => PUnit
+  let cell = freshAuthvar mctx top None
+  fold (_ q => wantAuthority mctx q (AVar cell)) () lowers
+  AVar cell
+
+joinValueEqual : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> Unit
+joinValueEqual outer context loc left right =
+  unifyIn (joinDyn outer context loc left right) left right

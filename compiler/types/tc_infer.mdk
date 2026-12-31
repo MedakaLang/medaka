@@ -117,14 +117,22 @@ import types.tc_diag.{
   erredDuring, noteExprPart, noteTypeErrorDetected, pushTypeError,
   pushTypeErrorHelpFixAt, ppTypeHere, recordTypeError, wholeExprOf
 }
+import types.tc_vars.{
+  enterLevel, freshVar, openRow, optionOrFresh, poisonMismatchVars,
+  lowerToCurrent, monoUnboundVarLevels
+}
+import types.tc_recording.{
+  openScope, captureScope, performEffect, recordFileValueFlow, closeScope
+}
+import types.tc_slot_variance.{monoHasNonCovariantSlot}
+import types.tc_joins.{joinValueTypes, settlePendingJoins, valueJoinOps}
+import types.tc_unify_into.{
+  applicationRowTyped, operandSlot, unknownAtSlot, OperandOrder(..),
+  unifyIntoOrd, unifySourceDomains, wantSlotAuthority
+}
+import types.tc_deferred.{exitLevel, settleFieldReads, settlePatLitsSince}
 import types.tc_unify.{
-  openScope, applicationRowTyped, bindFrom, calleeArrow, captureScope,
-  enterLevel, exitLevel, freshVar, joinValueTypes, monoHasNonCovariantSlot,
-  noteNumlitCtx, openRow, operandSlot, optionOrFresh, performEffect,
-  poisonMismatchVars, unknownAtSlot, recordFileValueFlow, refStored,
-  settleFieldReads, settlePatLitsSince, settlePendingJoins, unify, unifyIn,
-  OperandOrder(..), unifyIntoOrd, unifySourceDomains, valueJoinOps,
-  wantSlotAuthority, closeScope, lowerToCurrent, monoUnboundVarLevels
+  bindFrom, calleeArrow, noteNumlitCtx, refStored, unify, unifyIn
 }
 import types.tc_decls.{
   astTypeFreshTbl,

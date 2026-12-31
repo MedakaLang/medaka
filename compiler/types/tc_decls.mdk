@@ -111,21 +111,13 @@ import types.tc_env.{
 }
 import types.tc_diag.{pushTypeErrorOncePerSite}
 import types.tc_scope.{importFormRows}
-import types.tc_unify.{
-  atomsEscape,
-  freshAuthBinderRanged,
-  freshAuthvar,
-  freshAuthvarRanged,
-  withWrittenDomain,
-  freshEffMap,
-  freshEffvar,
-  freshTvMap,
-  refusedTvMap,
-  freshVar,
-  namedArgDomains,
-  wantAuthority,
-  freshVars,
+import types.tc_vars.{
+  freshAuthBinderRanged, freshAuthvar, freshAuthvarRanged, withWrittenDomain,
+  freshEffMap, freshEffvar, freshTvMap, refusedTvMap, freshVar, freshVars
 }
+import types.tc_authority_report.{namedArgDomains}
+import types.tc_unify_authority.{wantAuthority}
+import types.tc_unify_rows.{atomsEscape}
 import types.invocation_basis.{setPolarityTable}
 import types.tc_decls_variance.{
   declEnvPolarityChain,

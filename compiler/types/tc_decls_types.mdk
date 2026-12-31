@@ -119,9 +119,11 @@ import types.tc_diag.{
   pushTypeErrorOncePerSite,
   leavingSaidErrors,
 }
-import types.tc_unify.{
-  atomBindersIn, authSlotNamesIn, freshAuthBinderRanged, freshAuthvarRanged,
-  freshEffMap, freshTvMap, freshVar, namedArgDomains
+import types.tc_vars.{
+  freshAuthBinderRanged, freshAuthvarRanged, freshEffMap, freshTvMap, freshVar
+}
+import types.tc_authority_report.{
+  atomBindersIn, authSlotNamesIn, namedArgDomains
 }
 import types.tc_decls_variance.{payloadAstTypes, variantPayload}
 import types.effect_authority.{

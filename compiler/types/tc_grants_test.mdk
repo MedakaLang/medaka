@@ -40,7 +40,8 @@ import types.tc_slots.{MethodPredicateTemplate(..), MethodSchemeRow(..)}
 import types.tc_grant_state.{GrantOcc(..), MethodGrant(..)}
 import types.tc_types.{GraphCtx, GroupCtx(..), ModuleCtx(..)}
 import types.tc_effects.{beginEffectSummaryScope}
-import types.tc_unify.{freshVar, unify}
+import types.tc_vars.{freshVar}
+import types.tc_unify.{unify}
 import types.tc_grants.{
   appSpineArgCount,
   clausesAt,

@@ -126,7 +126,8 @@ import types.tc_diag.{
   typesHere,
 }
 import types.tc_scope.{methodAdmissionHere, methodEntryHere, methodIfaceHere}
-import types.tc_unify.{atomsEscape, wantAuthority}
+import types.tc_unify_authority.{wantAuthority}
+import types.tc_unify_rows.{atomsEscape}
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_decls.{ImplHeadVars(..), implHeadScope}
 import types.tc_solve_givens.{

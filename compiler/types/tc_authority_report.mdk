@@ -1,0 +1,386 @@
+-- tc_authority_report: the report of an authority a bound does not cover, or an index two uses
+-- fix apart: which binder of the signature is meant, the bound as it was written, and the advice
+-- that fits.  Text that needs no checker context is `tc_diag_text`'s.
+--
+-- Spec: EFFECTS section 5, section 6.6.
+--
+-- Closure rule: this module may not import `tc_unify` or a module above it.
+
+import support.diag_codes.{DiagCode(..)}
+import types.tc_decl_envs.{Kind(..)}
+import types.tc_types.{ModuleCtx}
+import types.tc_mono.{tyAppSpine}
+import types.tc_env.{appliedKinds, domainHasPatterns, tyTabKey}
+import types.tc_diag.{pushTypeErrorAt}
+import types.tc_diag_text.{
+  authorityCoverMsg, authorityIndexMsg, authorityOrderMsg, authorityPathRefusal,
+  orderRefusal, orderRefusalMsg, namePatternRefusal, namePatternRefusalMsg,
+  refusalSubject, authorityTermTextIn, pathRefusalText, residualFailureMsg,
+  starSpelling
+}
+import types.effect_domain.{PathRefusal(..), orderKey}
+import types.effect_authority.{
+  Authority(..), Authvar(..), authConsts, authDomainTop, authHasVars, authIsTop,
+  authOrder, authvarDomain, authvarId, authvarIsPattern, authvarBound,
+  renderQualifierWith, authvarName, authVars
+}
+import types.effect_rows.{effLabelName}
+import types.repr.{noTypeNames, ppAuthority}
+import frontend.ast.{
+  EffAtomTy(..), authTermNames, EffParamTy(..), Loc(..), Ty(..)
+}
+import map.{Map}
+import support.util.{
+  allList, anyList, filterList, isNonEmptyL, listLen, lookupAssoc, orElseOpt
+}
+import list.{head}
+import support.ordmap.{omLookup}
+import map as IdMap
+import types.tc_whole_labels.{labelKeyName}
+
+-- The two orders of [a] and [b] when they differ.
+export
+indexOrders : Authority -> Authority -> Option (String, String)
+indexOrders a b = match (authOrder a, authOrder b)
+  (Some oa, Some ob) if oa /= ob => Some (oa, ob)
+  _ => None
+
+export
+reportAuthorityFailure : ModuleCtx ->
+  Option Loc ->
+  Option String ->
+  Authority ->
+  Authority ->
+  Unit
+reportAuthorityFailure mctx loc origin lower upper =
+  pushTypeErrorAt
+    mctx
+    TAuthority
+    loc
+    (authorityFailureMsg
+      mctx
+      mctx.mcCells.currentFn.value
+      None
+      origin
+      lower
+      upper
+      (Some upper))
+
+-- Both halves of one index equality render the same message (the two terms
+-- in one order), so the second is the same (code, span, message) and is
+-- recorded once.  [covering]: the obligation is an index row's coverage of
+-- an atom, which has one direction.
+export
+reportIndexFailure : ModuleCtx ->
+  Bool ->
+  Option Loc ->
+  Authority ->
+  Authority ->
+  Unit
+reportIndexFailure mctx covering loc a b = pushTypeErrorAt
+  mctx
+  TAuthorityIndexMismatch
+  loc
+  (if covering then
+    authorityCoverMsg a b
+  else match indexOrders a b
+    Some orders => authorityOrderMsg a b orders
+    None => authorityIndexMsg a b)
+
+-- Against a named authority the remedy is to derive the value from the
+-- argument; against a written bound it is to stay within, or widen, the
+-- bound; against a bound the scope SOLVED — an upper term recorded as a
+-- flexible variable that this binding's other uses determined — the remedy
+-- is to make every use lie within one bound, since nothing was written.
+-- [label]: the key of the label the obligation came from, when it came from
+-- a row's atom.
+export
+authorityFailureMsg : ModuleCtx ->
+  String ->
+  Option String ->
+  Option String ->
+  Authority ->
+  Authority ->
+  Option Authority ->
+  String
+authorityFailureMsg mctx name label origin lower upper written =
+  let ctx = Ref noTypeNames
+  let cnt = Ref 0
+  let lo = authorityTermTextIn ctx cnt lower
+  let hi = ppAuthority ctx cnt (boundAsWritten upper written)
+  match origin
+    Some callee => residualFailureMsg callee lo hi
+    None => boundFailureMsg mctx name label lower lo hi upper written
+
+-- The bound a refusal prints.  [upper] may be a written text bound as a path
+-- reads it (`unprovenFailure`, compiler/types/effect_solver.mdk), which is not
+-- what the program wrote: as a path, `"https://a.com/*"` has one slash.
+boundAsWritten : Authority -> Option Authority -> Authority
+boundAsWritten upper (Some bound)
+  | authOrder upper == Some "path"
+    && authOrder bound == Some ""
+    && not (authHasVars bound) = bound
+boundAsWritten upper _ = upper
+
+-- What keeps a value within the pattern-ranging binder it was read through.
+-- A path's may be a directory spelled with no `/` at its end, so only a text
+-- that begins with one extends it; a program's pattern may be a name's or a
+-- directory's, and no text extends both.
+patternExtendAdvice : Authority -> String
+patternExtendAdvice upper =
+  let order = orderKey (authDomainTop upper)
+  if order == "path" then
+    "build the value from the named argument and a text that begins with a `/` written at the append and holds no `..`, `root ++ \"/\" ++ name`, since the argument may be a directory spelled with no `/` at its end"
+  else if order == "program" then
+    "use the named argument as it is, since a text appended to it may leave a program's name or a directory"
+  else
+    "build the value by appending to the named argument, `root ++ suffix`"
+
+-- A bound over binders the caller chooses says what a body may do with
+-- them.  A `*` is offered only where it would help: the body extends a
+-- binder on the right, reaching the whole domain, and the binder's domain has
+-- patterns.  An interpolation through a `display` other than the prelude's
+-- is named as the cause, since the value is built as the advice says.
+boundFailureMsg : ModuleCtx ->
+  String ->
+  Option String ->
+  Authority ->
+  String ->
+  String ->
+  Authority ->
+  Option Authority ->
+  String
+boundFailureMsg mctx name label lower lo hi upper written =
+  if mentionsOpened mctx upper then
+    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, the authority of the value this arm or clause opened; derive the operation from the opened value, or widen the declared row to the label bare"
+  else if authHasVars upper
+    && binderIn mctx.mcCells.displayHiddenBindersRef upper then
+    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted: the `display` call written here is this module's own, not the prelude's, so the string is not known to derive from \{hi}; build it with `++` from the named argument"
+  else if authHasVars upper && allList authvarIsPattern (authVars upper) then
+    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, a pattern-ranging authority the caller chooses; \{patternExtendAdvice upper}, or widen the declared row to the label bare"
+  else if authHasVars upper then
+    ordinaryBoundFailureMsg mctx name label lower lo hi upper
+  else if solvedUpper mctx written then match authorityPathRefusal lower upper
+    Some why =>
+      let remedy = match why
+        ClimbsOut => "write the path without the `..`"
+        FinalDots _ => "end the path with a `/`"
+        NoSeparator => "begin what is appended to the directory with a `/`"
+      "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted; \{pathRefusalText why}, so \{remedy}"
+    None =>
+      "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, the bound this binding's other uses of the same authority determined; make every use lie within one bound, or write the bound"
+  else match (
+    orderRefusal lower upper,
+    authConsts upper,
+    namePatternRefusal lower upper,
+  )
+    (Some p, Some (bound :: _), _) => orderRefusalMsg name hi bound p
+    (_, _, Some p) => namePatternRefusalMsg name hi p
+    _ =>
+      let why = match authorityPathRefusal lower upper
+        Some refusal => "; \{pathRefusalText refusal}"
+        None => ""
+      if indexFixedUpper mctx written
+        && not (signatureWritesIndex mctx name) then
+        "\{refusalSubject name} reaches \{lo} where the value's type has the index \{hi}; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from\{why}"
+      else match boundedBinderIn lower
+        Some (binder, bound) =>
+          "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, and its signature bounds `\{binder}` by `@\{bound}`, which is wider; narrow the bound written on `\{binder}`, or widen the bound it is passed to\{why}"
+        None =>
+          "\{refusalSubject name} reaches \{lo} where its declared bound admits only \{hi}; stay within the bound, or widen it\{why}"
+
+-- The first binder of [lower] that its signature writes a bound on, by name,
+-- with the bound as a qualifier spells it.
+boundedBinderIn : Authority -> Option (String, String)
+boundedBinderIn lower =
+  head
+    (filterMap
+      (cell => match (authvarName cell, authvarBound cell)
+        (Some n, Some bound) => Some (n, renderQualifierWith (_ => "_") bound)
+        _ => None)
+      (authVars lower))
+
+-- An ordinary binder: an extension of it is the whole domain.  The `*` is
+-- offered, spelled with the program's own label, only when the body
+-- extended one whose domain has patterns.
+ordinaryBoundFailureMsg : ModuleCtx ->
+  String ->
+  Option String ->
+  Authority ->
+  String ->
+  String ->
+  Authority ->
+  String
+ordinaryBoundFailureMsg mctx name label lower lo hi upper =
+  let head =
+    "\{refusalSubject name} reaches \{lo} where only \{hi} is admitted, an authority the caller chooses"
+  let extended =
+    filterList
+      (c => IdMap.has (authvarId c) mctx.mcCells.extendedBindersRef.value)
+      (authVars upper)
+  if authIsTop lower && isNonEmptyL extended then
+    let tail = "; an extension of it is the whole domain, so "
+    match filterList (c => domainHasPatterns (authvarDomain c)) extended
+      c :: _ =>
+        let n = optionOr hi (authvarName c)
+        let star = starSpelling n (binderLabel mctx name n label)
+        "\{head}\{tail}declare \{star}"
+      [] =>
+        "\{head}\{tail}perform the operation on the named argument and extend the value at the call site"
+  else
+    "\{head}; perform the operation on the named argument, or widen the declared row to the label bare"
+
+-- The label binder [n] of binding [fn] is written under: the binding's
+-- signature says, else the label of the atom the failed obligation came from
+-- ([key]).
+binderLabel : ModuleCtx -> String -> String -> Option String -> Option String
+binderLabel mctx fn n key =
+  let written = do
+    ty <- omLookup fn mctx.mcCells.sigTyMapRef.value
+    binderLabelIn mctx n ty
+  orElseOpt written (map labelKeyName key)
+
+-- The label a signature writes binder [n] under: its written domain
+-- (`(n : String @L)`), else the first atom naming it (`<L n>`), else the
+-- first `Authority L` index slot it fills.
+binderLabelIn : ModuleCtx -> String -> Ty -> Option String
+binderLabelIn mctx n ty = match lookupAssoc n (namedArgDomains ty)
+  Some (Some d) => Some d.eatLabel
+  _ =>
+    match (atomBindersIn (a => atomNaming n a) ty
+      ++ authSlotNamesIn mctx [] (slotLabelsNaming n) ty)
+      l :: _ => Some l
+      [] => None
+
+slotLabelsNaming : String -> List Kind -> List Ty -> List String
+slotLabelsNaming n ((KAuth l _) :: ks) ((TyVar m) :: as2) =
+  if m == n then
+    effLabelName l :: slotLabelsNaming n ks as2
+  else
+    slotLabelsNaming n ks as2
+slotLabelsNaming n (_ :: ks) (_ :: as2) = slotLabelsNaming n ks as2
+slotLabelsNaming _ _ _ = []
+
+atomNaming : String -> EffAtomTy -> List String
+atomNaming n a = match a.eatParam
+  EPName m => if m == n then [a.eatLabel] else []
+  _ => []
+
+binderIn : Ref (Map Int Unit) -> Authority -> Bool
+binderIn table q =
+  anyList (c => IdMap.has (authvarId c) table.value) (authVars q)
+
+mentionsOpened : ModuleCtx -> Authority -> Bool
+mentionsOpened mctx q =
+  anyList
+    (cell => IdMap.has (authvarId cell) mctx.mcCells.openedAuthvarsRef.value)
+    (authVars q)
+
+-- The upper term was recorded as a variable and has since been solved by
+-- the scope — not substituted by an index equality with a written term,
+-- which reads as the written bound it is.
+solvedUpper : ModuleCtx -> Option Authority -> Bool
+solvedUpper mctx (Some (AVar cell)) = match !cell
+  ALink _ _ _ _ =>
+    not (IdMap.has (authvarId cell) mctx.mcCells.indexSubstitutedRef.value)
+  AUnbound _ _ _ _ _ => False
+solvedUpper _mctx _ = False
+
+-- The upper term was recorded as a variable and an index equality has since
+-- given it a determined term: the bound is the index of the type the value is
+-- used at, written there or inferred for another value of that type.
+indexFixedUpper : ModuleCtx -> Option Authority -> Bool
+indexFixedUpper mctx (Some (AVar cell)) = match !cell
+  ALink _ _ _ _ =>
+    IdMap.has (authvarId cell) mctx.mcCells.indexSubstitutedRef.value
+  AUnbound _ _ _ _ _ => False
+indexFixedUpper _mctx _ = False
+
+-- Whether the signature of [fn] writes a constant in an `Authority` index
+-- slot: an index that failed under it is then read as the bound [fn] declared.
+signatureWritesIndex : ModuleCtx -> String -> Bool
+signatureWritesIndex mctx fn = match omLookup fn mctx.mcCells.sigTyMapRef.value
+  Some ty => isNonEmptyL (authSlotNamesIn mctx [] writtenIndexSlots ty)
+  None => False
+
+writtenIndexSlots : List Kind -> List Ty -> List Unit
+writtenIndexSlots ((KAuth _ _) :: ks) ((TyAuth ps _) :: as2) =
+  if listLen (authTermNames ps) < listLen ps then
+    () :: writtenIndexSlots ks as2
+  else
+    writtenIndexSlots ks as2
+writtenIndexSlots (_ :: ks) (_ :: as2) = writtenIndexSlots ks as2
+writtenIndexSlots _ _ = []
+
+-- Every named argument with its written domain, if any.
+export
+namedArgDomains : Ty -> List (String, Option EffAtomTy)
+namedArgDomains (TyFun (TyNamed n _ d) b) = (n, d) :: namedArgDomains b
+namedArgDomains (TyFun _ b) = namedArgDomains b
+namedArgDomains (TyConstrained _ t) = namedArgDomains t
+namedArgDomains _ = []
+
+-- What [readSlots] reads off the argument list of every registered head, given its
+-- declared kinds, and of every abstract head [scope] gives kinds to.
+export
+authSlotNamesIn : ModuleCtx ->
+  List (String, List Kind) ->
+  (List Kind -> List Ty -> List a) ->
+  Ty ->
+  List a
+-- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level.
+-- lint-disable-next-line rule-threaded-invariant
+authSlotNamesIn mctx scope readSlots (TyApp a b) = match tyAppSpine (TyApp a b)
+  (TyCon { tyConName = n, tyConOrigin = o }, args) =>
+    match (appliedKinds
+      mctx.mcCells.dataParamNameIndexRef.value
+      (tyTabKey o n)
+      args)
+      Some kinds =>
+        readSlots kinds args
+          ++ flatMap (authSlotNamesIn mctx scope readSlots) args
+      _ =>
+        authSlotNamesIn mctx scope readSlots a
+          ++ authSlotNamesIn mctx scope readSlots b
+  (TyVar h, args) => match lookupAssoc h scope
+    Some kinds =>
+      readSlots kinds args
+        ++ flatMap (authSlotNamesIn mctx scope readSlots) args
+    None =>
+      authSlotNamesIn mctx scope readSlots a
+        ++ authSlotNamesIn mctx scope readSlots b
+  _ =>
+    authSlotNamesIn mctx scope readSlots a
+      ++ authSlotNamesIn mctx scope readSlots b
+authSlotNamesIn mctx scope readSlots (TyFun a b) =
+  authSlotNamesIn mctx scope readSlots a
+    ++ authSlotNamesIn mctx scope readSlots b
+authSlotNamesIn mctx scope readSlots (TyTuple ts) =
+  flatMap (authSlotNamesIn mctx scope readSlots) ts
+authSlotNamesIn mctx scope readSlots (TyEffect _ _ t) =
+  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyConstrained _ t) =
+  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyNamed _ t _) =
+  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn mctx scope readSlots (TyQual t _ _) =
+  authSlotNamesIn mctx scope readSlots t
+authSlotNamesIn _mctx _ _ (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+
+-- What [readAtom] reads off every effect atom a written type holds.
+export
+atomBindersIn : (EffAtomTy -> List a) -> Ty -> List a
+atomBindersIn _ (TyVar _) = []
+atomBindersIn _ (TyCon { tyConName = _ }) = []
+atomBindersIn readAtom (TyApp a b) =
+  atomBindersIn readAtom a ++ atomBindersIn readAtom b
+atomBindersIn readAtom (TyFun a b) =
+  atomBindersIn readAtom a ++ atomBindersIn readAtom b
+atomBindersIn readAtom (TyTuple ts) = flatMap (atomBindersIn readAtom) ts
+atomBindersIn readAtom (TyEffect atoms _ t) =
+  flatMap readAtom atoms ++ atomBindersIn readAtom t
+atomBindersIn readAtom (TyRow atoms _ _) = flatMap readAtom atoms
+atomBindersIn _ (TyAuth _ _) = []
+atomBindersIn readAtom (TyConstrained _ t) = atomBindersIn readAtom t
+atomBindersIn readAtom (TyNamed _ t _) = atomBindersIn readAtom t
+atomBindersIn readAtom (TyQual t _ _) = atomBindersIn readAtom t

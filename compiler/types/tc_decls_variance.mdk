@@ -21,7 +21,7 @@ import types.tc_held.{Windowed(..)}
 import types.tc_types.{ModuleCtx}
 import types.tc_mono.{tyAppSpine}
 import types.tc_env.{declEnvVisibleTo, padAnns, tyTabKey}
-import types.tc_unify.{builtinPolarities, polarityAt}
+import types.tc_slot_variance.{builtinPolarities, polarityAt}
 import frontend.visibility.{declExportsIn, nsTypes}
 import frontend.ast.{
   ConPayload(..),

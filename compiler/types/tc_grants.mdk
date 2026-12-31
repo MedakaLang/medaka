@@ -35,7 +35,7 @@ import types.tc_mono.{
 import types.tc_state.{currentScopeStore, wPushAll, wRestore, wWindow}
 import types.tc_env.{lookupBinding}
 import types.tc_diag.{pushTypeErrorOncePerSite}
-import types.tc_unify.{captureScope}
+import types.tc_recording.{captureScope}
 import types.tc_solve.{isLocalAbsName}
 import types.expr_loc.{isNoLoc}
 import types.effect_authority.{

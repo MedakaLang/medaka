@@ -80,7 +80,9 @@ import types.tc_test_support_test.{
   methodSlotArgumentIds, methodSlotBoundIds, methodSlotIdsAtPositions,
   methodSlotPositions, envFor
 }
-import types.tc_unify.{freshVar, noteNumlitCtx, unify, unifyIn, openScope}
+import types.tc_vars.{freshVar}
+import types.tc_recording.{openScope}
+import types.tc_unify.{noteNumlitCtx, unify, unifyIn}
 import types.tc_decl_envs.{BuiltinClass(..), MethodEntry(..)}
 import types.tc_slots.{PredicateSlot}
 import types.tc_goals.{

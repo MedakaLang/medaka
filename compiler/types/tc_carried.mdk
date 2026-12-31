@@ -24,10 +24,11 @@ import types.tc_solve.{goalsCarried, uOblArgs}
 import types.tc_solve_check.{connectedIds}
 import types.tc_solve_entail.{undecidedGoals}
 import types.tc_state.{mctxAt, wLive, wWindow}
-import types.tc_unify.{
-  bindRow, closeVariables, lowerAuthLevels, lowerRowLevels,
-  monoUnboundVarLevels, unify
+import types.tc_vars.{
+  closeVariables, lowerAuthLevels, lowerRowLevels, monoUnboundVarLevels
 }
+import types.tc_unify_rows.{bindRow}
+import types.tc_unify.{unify}
 import types.effect_authority.{
   Authority(..), Authvar(..), authVars, authvarId, authvarLevel, isClosedLevel,
   linkAuthvar

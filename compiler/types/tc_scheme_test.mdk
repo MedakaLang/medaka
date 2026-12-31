@@ -12,7 +12,9 @@ import types.tc_test_support_test.{codesOf, fresh, placeholderMarkSets}
 import types.tc_slot_tables.{qualTableOf}
 import types.tc_mark_sets.{MarkSets(..)}
 import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
-import types.tc_unify.{enterLevel, exitLevel, unify}
+import types.tc_vars.{enterLevel}
+import types.tc_deferred.{exitLevel}
+import types.tc_unify.{unify}
 import types.tc_unify_test.{buildFresh, shapes}
 
 -- ── generalization and instantiation ──────────────────────────────────────

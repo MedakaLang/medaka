@@ -101,11 +101,11 @@ import types.tc_env.{
   methodRowIface, methodSlotKey, originMethodName, sameIfaceDecl
 }
 import types.tc_scope.{methodAdmittedHere, methodVisibleHere}
-import types.tc_unify.{
-  atDepthOf, enterLevel, equateIndices, equateHead, exitLevel, freshVar,
-  monoUnboundVarLevels, resolveClosedJoins, resolveShapedJoins,
-  settleFieldReads, settleReadyReads, unifyIn
-}
+import types.tc_vars.{atDepthOf, enterLevel, freshVar, monoUnboundVarLevels}
+import types.tc_joins.{resolveClosedJoins, resolveShapedJoins}
+import types.tc_deferred.{exitLevel, settleFieldReads, settleReadyReads}
+import types.tc_unify_rows.{equateIndices, equateHead}
+import types.tc_unify.{unifyIn}
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_solve_givens.{
   annotatedTypesAt,
