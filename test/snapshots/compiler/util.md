@@ -1,5 +1,5 @@
 # META
-source_lines=711
+source_lines=709
 stages=DESUGAR,MARK
 # SOURCE
 -- Shared internal helpers for the self-hosted compiler stages.  compiler
@@ -274,7 +274,7 @@ escFrom cs i
 
 escOne : Char -> String
 -- Escapes NUL and every other C0 control char rather than passing it through
--- raw. `escSOne` in compiler/tools/printer.mdk writes source text and escapes
+-- raw. `escSOne` in compiler/tools/printer_literals.mdk writes source text and escapes
 -- more: every character a reader of the source cannot see. Neither may write
 -- a raw control: a raw NUL in a `.mdk` file makes it binary to grep.
 escOne c
@@ -287,7 +287,7 @@ escOne c
   | charCode c < 32 = "\\u{\{escOneHex2 (charCode c)}}"
   | otherwise = charToStr c
 
--- Shared with the escapes of compiler/tools/printer.mdk, which imports it.
+-- Shared with the escapes of compiler/tools/printer_literals.mdk, which imports it.
 export
 escOneHex2 : Int -> String
 escOneHex2 b = escOneHexDigit (b / 16) ++ escOneHexDigit (b % 16)
@@ -617,7 +617,6 @@ fallthroughName = "$fallthrough"
 -- How stdlib/runtime.mdk spells the sentinel's extern declaration.  Desugar
 -- renames that declaration to `fallthroughName`; a reader of the raw
 -- runtime.mdk text applies `sentinelExternName` to match.
-export
 fallthroughExternDecl : String
 fallthroughExternDecl = "__fallthrough__"
 
@@ -629,7 +628,6 @@ export
 setRefName : String
 setRefName = "$setRef"
 
-export
 setRefExternDecl : String
 setRefExternDecl = "__setRef__"
 
@@ -878,11 +876,11 @@ envOr name dflt = match getEnv name
 (DFunDef false "parseDecChecked" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoLet false false (PVar "digs") (EApp (EApp (EApp (EVar "decDigitsNoUs") (EVar "cs")) (EVar "n")) (ELit (LInt 0)))) (DoLet false false (PVar "ds") (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EVar "digs")))) (DoExpr (EIf (EBinOp "==" (EApp (EApp (EVar "compareDecMag") (EVar "ds")) (ELit (LString "4611686018427387903"))) (EVar "Gt")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "decFold") (EVar "digs")) (ELit (LInt 0))))))))
 (DTypeSig true "fallthroughName" (TyCon "String"))
 (DFunDef false "fallthroughName" () (ELit (LString "$fallthrough")))
-(DTypeSig true "fallthroughExternDecl" (TyCon "String"))
+(DTypeSig false "fallthroughExternDecl" (TyCon "String"))
 (DFunDef false "fallthroughExternDecl" () (ELit (LString "__fallthrough__")))
 (DTypeSig true "setRefName" (TyCon "String"))
 (DFunDef false "setRefName" () (ELit (LString "$setRef")))
-(DTypeSig true "setRefExternDecl" (TyCon "String"))
+(DTypeSig false "setRefExternDecl" (TyCon "String"))
 (DFunDef false "setRefExternDecl" () (ELit (LString "__setRef__")))
 (DTypeSig true "sentinelExternName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "sentinelExternName" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "fallthroughExternDecl")) (EVar "fallthroughName") (EIf (EBinOp "==" (EVar "n") (EVar "setRefExternDecl")) (EVar "setRefName") (EVar "n"))))
@@ -1071,11 +1069,11 @@ envOr name dflt = match getEnv name
 (DFunDef false "parseDecChecked" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoLet false false (PVar "digs") (EApp (EApp (EApp (EVar "decDigitsNoUs") (EVar "cs")) (EVar "n")) (ELit (LInt 0)))) (DoLet false false (PVar "ds") (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EVar "digs")))) (DoExpr (EIf (EBinOp "==" (EApp (EApp (EVar "compareDecMag") (EVar "ds")) (ELit (LString "4611686018427387903"))) (EVar "Gt")) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "decFold") (EVar "digs")) (ELit (LInt 0))))))))
 (DTypeSig true "fallthroughName" (TyCon "String"))
 (DFunDef false "fallthroughName" () (ELit (LString "$fallthrough")))
-(DTypeSig true "fallthroughExternDecl" (TyCon "String"))
+(DTypeSig false "fallthroughExternDecl" (TyCon "String"))
 (DFunDef false "fallthroughExternDecl" () (ELit (LString "__fallthrough__")))
 (DTypeSig true "setRefName" (TyCon "String"))
 (DFunDef false "setRefName" () (ELit (LString "$setRef")))
-(DTypeSig true "setRefExternDecl" (TyCon "String"))
+(DTypeSig false "setRefExternDecl" (TyCon "String"))
 (DFunDef false "setRefExternDecl" () (ELit (LString "__setRef__")))
 (DTypeSig true "sentinelExternName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "sentinelExternName" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "fallthroughExternDecl")) (EVar "fallthroughName") (EIf (EBinOp "==" (EVar "n") (EVar "setRefExternDecl")) (EVar "setRefName") (EVar "n"))))

@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 -- of every path comparison, and refuses rows whose file no longer exists.
 
 import support.path.{hostTextAt, dirOf, joinPath, canonicalOrSelf}
-import driver.loader.{findProjectRoot}
+import driver.search_roots.{findProjectRoot}
 import fs.{isFile}
 import support.util.{contains, filterList}
 import tools.test_pins.{TestPin, parsePins}
@@ -132,7 +132,7 @@ validatePinFiles root (pin :: rest) = do
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false))))
 (DUse false (UseGroup ("fs") ((mem "isFile" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TestPin" false) (mem "parsePins" false))))
@@ -157,7 +157,7 @@ validatePinFiles root (pin :: rest) = do
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false))))
 (DUse false (UseGroup ("fs") ((mem "isFile" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "filterList" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TestPin" false) (mem "parsePins" false))))

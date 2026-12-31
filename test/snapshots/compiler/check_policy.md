@@ -1,5 +1,5 @@
 # META
-source_lines=1343
+source_lines=1327
 stages=DESUGAR,MARK
 # SOURCE
 import list.{lookup}
@@ -16,7 +16,7 @@ import map.{Map}
 import types.target_profile.{isGatedLabel}
 import types.effect_domain.{renderAxisVal}
 import frontend.ast.{TyConOrigin(..), bareDecl}
-import driver.loader.{moduleNameOf}
+import driver.load_records.{moduleNameOf}
 import string.{
   chars, contains as hasText, lines, split, splitOnce, trimAscii, trimLeft,
   unlines
@@ -46,12 +46,12 @@ import ir.dce.{
 -- plugin file, a policy (`--allow L1,L2,…` or `--policy <file>`) and an entry
 -- function (`--fn name`):
 --   1. the CLI loads the file and its imports as `medaka check` does and refuses
---      what `check` refuses; `analyzeProgram` elaborates the loaded program once,
+--      what `check` refuses; `analyzeProgramReport` elaborates the loaded program once,
 --      and `manifest` reads its row from the same analysis;
 --   2. build a call graph (name → set of called top-level names) from the
 --      DESUGARED ASTs of the program's own modules (conservative EVar collection);
 --   3. the inferred schemes include prelude names -- `--fn <name>` is arbitrary
---      user input looked up DIRECTLY in the effect table (see `analyzeProgram`);
+--      user input looked up DIRECTLY in the effect table (see `analyzeProgramReport`);
 --   4. read each fn's inferred effect row → its concrete labels
 --      (effrowLabels/atomLabel);
 --   5. policy compare: a label is forbidden iff it is NOT in the policy set
@@ -127,7 +127,6 @@ askedPolicy (PolicyFile file text) =
 -- An entry is a label or `module.label`.  A grant with a value is a line of
 -- a policy file, which `--policy` reads and nothing here does: one syntax
 -- says what a key, a string and a table mean.
-export
 allowedPolicy : String -> Result String RunPolicy
 allowedPolicy text
   | any (mark => hasText mark text) ["\n", "\"", "[", "{"] = Err valuedText
@@ -217,7 +216,6 @@ isNamed text = go False (chars text)
 -- written to grant, a table as one entry with its axes.  The domain [domainOf]
 -- gives a key shapes the text only (a Set's members are shown together); a
 -- verdict reads each label's own (`decidingEntries`).
-export
 grantLabels : (String -> Option Param) -> RunPolicy -> List String
 grantLabels domainOf policy =
   flatMap
@@ -426,7 +424,7 @@ noSampleRun why = NoSample "   no sample run: \{why}\n"
 -- the effect domains and the grants flag are read from.
 --
 -- A verdict, a manifest and a policy speak of a label as the project names its
--- module (`driver.loader.moduleNameOf`), and a drive keys a module by its
+-- module (`driver.load_records.moduleNameOf`), and a drive keys a module by its
 -- file's identity, so the manifests and the domains of `tiOutputs` are named
 -- here, once (`namedOutputs`).  `tiEffectModules` is the names of the modules
 -- that declare a label, by key.
@@ -454,7 +452,6 @@ effectModules modules =
     omEmpty
 
 -- The labels [decls] declare.
-export
 declaredEffects : List Decl -> List String
 declaredEffects = flatMap (d => match bareDecl d
   DEffect _ name _ _ _ _ => [name]
@@ -589,24 +586,11 @@ public export data EntryAnalysis = EntryAnalysis {
   eaLinked : List LinkedLibrary,
 }
 
--- [inputs] is the drive's configuration, which the caller decided.  [valueMain]
--- is the drive's value-main candidate: a caller that reports the analysis'
--- diagnostics passes `valueMainCandidate`, so they carry a value `main`'s
--- auto-print obligation.  [executes] names the `async` driver of a caller that
--- runs or emits the elaborated program (`elaborateModulesWithReport`).  [resolved]
--- is the program the drive reads: the prelude it was resolved against and its
--- modules.
-export
-analyzeProgram : DriveInputs ->
-  Bool ->
-  Option String ->
-  ResolvedProgram ->
-  EntryAnalysis
-analyzeProgram inputs valueMain executes resolved =
-  (analyzeProgramReport inputs valueMain executes resolved).made
-
--- `analyzeProgram` handing back its drive's whole report and outputs beside the
--- analysis.
+-- The analysis of one entry, beside its drive's whole report and outputs.
+-- [valueMain] is the drive's value-main candidate: a caller that reports the
+-- analysis' diagnostics passes `valueMainCandidate`, so they carry a value `main`'s
+-- auto-print obligation.  [executes] names the `async` driver of a caller that runs
+-- or emits the elaborated program (`elaborateModulesWithReport`).
 export
 analyzeProgramReport : DriveInputs ->
   Bool ->
@@ -962,7 +946,7 @@ joinTomlLines [] = ""
 joinTomlLines (x :: xs) = "\{x}\n\{joinTomlLines xs}"
 
 -- The manifest for `fnName`, read from the same analysis `check-policy`
--- decides its verdict from (`analyzeProgram`), over an analysis the caller
+-- decides its verdict from (`analyzeProgramReport`), over an analysis the caller
 -- already found free of diagnostics.  A name absent from the scheme list is
 -- refused; a name whose scheme carries no effect row (a pure/value binding)
 -- still emits the bare `[package.capabilities]` header.
@@ -1356,7 +1340,7 @@ manifestHelpText = stringConcat [
 (DUse false (UseGroup ("types" "target_profile") ((mem "isGatedLabel" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "renderAxisVal" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "bareDecl" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "moduleNameOf" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "moduleNameOf" false))))
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false "hasText") (mem "lines" false) (mem "split" false) (mem "splitOnce" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "unlines" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "AxisGrants" false) (mem "Grant" true) (mem "RunPolicy" true) (mem "decidingEntries" false) (mem "grantEntries" false) (mem "policyKey" false) (mem "qualifiedKeys" false) (mem "readGrantLines" false) (mem "readPolicy" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "tomlQuoted" false))))
@@ -1392,7 +1376,7 @@ manifestHelpText = stringConcat [
 (DTypeSig true "askedPolicy" (TyFun (TyCon "PolicyAsked") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))
 (DFunDef false "askedPolicy" ((PCon "AllowLabels" (PVar "text"))) (EApp (EVar "allowedPolicy") (EVar "text")))
 (DFunDef false "askedPolicy" ((PCon "PolicyFile" (PVar "file") (PVar "text"))) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "the policy ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EApp (EApp (EVar "readPolicy") (EVar "file")) (EVar "text"))))
-(DTypeSig true "allowedPolicy" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))
+(DTypeSig false "allowedPolicy" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))
 (DFunDef false "allowedPolicy" ((PVar "text")) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "mark")) (EApp (EApp (EVar "hasText") (EVar "mark")) (EVar "text")))) (EListLit (ELit (LString "\n")) (ELit (LString "\"")) (ELit (LString "[")) (ELit (LString "{")))) (EApp (EVar "Err") (EVar "valuedText")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "map") (EVar "trimAscii")) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "text"))))) (DoExpr (EIf (EApp (EApp (EVar "all") (EVar "isNamed")) (EVar "entries")) (EApp (EVar "wholeGrants") (EVar "entries")) (EApp (EApp (EVar "andThen") (EApp (EVar "allOk") (EApp (EApp (EVar "map") (EVar "allowedEntry")) (EVar "entries")))) (ELam ((PVar "asked")) (EApp (EVar "Err") (EApp (EVar "valuedLines") (EVar "asked")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "wholeGrants" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))
 (DFunDef false "wholeGrants" ((PVar "labels")) (EApp (EVar "readGrantLines") (EApp (EVar "unlines") (EApp (EApp (EVar "map") (ELam ((PVar "label")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "label")))) (ELit (LString " = true"))))) (EApp (EVar "unique") (EVar "labels"))))))
@@ -1408,7 +1392,7 @@ manifestHelpText = stringConcat [
 (DFunDef false "labelChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "charIsAlpha") (EVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9"))))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
 (DTypeSig false "isNamed" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isNamed" ((PVar "text")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "True")) (clause ((PVar "inName") (PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "'"))) (EBinOp "&&" (EVar "inName") (EApp (EApp (EVar "go") (EVar "True")) (EVar "rest"))) (EIf (EVar "otherwise") (EBinOp "&&" (EApp (EVar "labelChar") (EVar "c")) (EApp (EApp (EVar "go") (EBinOp "/=" (EVar "c") (ELit (LChar ".")))) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "False")) (EApp (EVar "chars") (EVar "text")))))
-(DTypeSig true "grantLabels" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig false "grantLabels" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "grantLabels" ((PVar "domainOf") (PVar "policy")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "key") (PVar "grant"))) (EApp (EApp (EApp (EVar "grantTexts") (EApp (EApp (EVar "optionOr") (EVar "PUnit")) (EApp (EVar "domainOf") (EVar "key")))) (EVar "key")) (EVar "grant")))) (EFieldAccess (EVar "policy") "grants")))
 (DTypeSig false "grantTexts" (TyFun (TyCon "Param") (TyFun (TyCon "String") (TyFun (TyCon "Grant") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "grantTexts" ((PVar "domain") (PVar "key") (PVar "grant")) (EBlock (DoLet false false (PVar "shown") (EApp (EVar "shownKey") (EVar "key"))) (DoExpr (EMatch (EVar "grant") (arm (PCon "Whole") () (EListLit (EVar "shown"))) (arm (PCon "Elements" (PList)) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " {}"))))) (arm (PCon "Elements" (PVar "elements")) () (EApp (EVar "policyLabels") (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (ETuple (EVar "shown") (EVar "entry")))) (EApp (EApp (EVar "grantEntries") (EVar "domain")) (EApp (EVar "Elements") (EVar "elements")))))) (arm (PCon "Axes" (PVar "axes")) () (EListLit (EBinOp "++" (EVar "shown") (EApp (EApp (EVar "tableText") (EVar "domain")) (EVar "axes"))))) (arm (PCon "Tables" (PVar "tables")) () (EApp (EApp (EVar "map") (ELam ((PVar "axes")) (EBinOp "++" (EVar "shown") (EApp (EApp (EVar "tableText") (EVar "domain")) (EVar "axes"))))) (EApp (EVar "FV.values") (EVar "tables"))))))))
@@ -1440,7 +1424,7 @@ manifestHelpText = stringConcat [
 (DData Public "TargetInputs" () ((variant "TargetInputs" (ConNamed (field "tiSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "tiEntryDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiAutoPrintCall" (TyApp (TyCon "Option") (TyCon "Scheme"))) (field "tiCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "tiRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiOutputs" (TyCon "DriveOutputs")) (field "tiEffectModules" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "tiStdlibOwned" (TyApp (TyCon "List") (TyCon "String"))) (field "tiModuleSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))) ())
 (DTypeSig true "effectModules" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "OrdMap") (TyCon "String"))))
 (DFunDef false "effectModules" ((PVar "modules")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EVar "mid") (EApp (EVar "moduleNameOf") (EVar "mid"))))) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "decls"))) (EApp (EVar "isNonEmptyL") (EApp (EVar "declaredEffects") (EVar "decls"))))) (EVar "modules")))) (EVar "omEmpty")))
-(DTypeSig true "declaredEffects" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "declaredEffects" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declaredEffects" () (EApp (EVar "flatMap") (ELam ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DEffect" PWild (PVar "name") PWild PWild PWild PWild) () (EListLit (EVar "name"))) (arm PWild () (EListLit))))))
 (DTypeSig true "namedOutputs" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "DriveOutputs") (TyCon "DriveOutputs")))))
 (DFunDef false "namedOutputs" ((PVar "names") (PVar "modules") (PVar "outputs")) (EBlock (DoLet false true (PVar "namedAtom") (ELam ((PVar "a")) (ERecordUpdate (EVar "a") ((fa "origin" (EApp (EApp (EVar "namedOrigin") (EVar "names")) (EFieldAccess (EVar "a") "origin"))))))) (DoLet false false (PVar "namedDomains") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EVar "filterMap") (ELam ((PVar "label")) (EApp (EApp (EVar "map") (ELam ((PVar "domain")) (ETuple (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EVar "label")) (EApp (EApp (EVar "namedOrigin") (EVar "names")) (EApp (EVar "OriginModule") (EVar "mid"))))) (EVar "domain")))) (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EVar "label")) (EApp (EVar "OriginModule") (EVar "mid"))))) (EFieldAccess (EVar "outputs") "doEffectDomains"))))) (EApp (EVar "declaredEffects") (EVar "decls"))))) (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "names")) (EApp (EVar "Some") (EVar "mid"))))) (EVar "modules")))) (DoExpr (ERecordUpdate (EVar "outputs") ((fa "doManifests" (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ERecordUpdate (EVar "m") ((fa "atoms" (EApp (EApp (EVar "map") (EVar "namedAtom")) (EFieldAccess (EVar "m") "atoms"))))))) (EFieldAccess (EVar "outputs") "doManifests"))) (fa "doEffectDomains" (EBinOp "++" (EVar "namedDomains") (EFieldAccess (EVar "outputs") "doEffectDomains"))))))))
@@ -1459,8 +1443,6 @@ manifestHelpText = stringConcat [
 (DFunDef false "stepText" ((PTuple (PVar "mid") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DData Public "LinkedLibrary" () ((variant "LinkedLibrary" (ConNamed (field "llName" (TyCon "String")) (field "llDir" (TyCon "String")) (field "llManifest" (TyCon "String")) (field "llLine" (TyCon "Int"))))) ())
 (DData Public "EntryAnalysis" () ((variant "EntryAnalysis" (ConNamed (field "eaElab" (TyCon "ElabResult")) (field "eaStdlibDecls" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "eaTarget" (TyCon "TargetInputs")) (field "eaLinked" (TyApp (TyCon "List") (TyCon "LinkedLibrary")))))) ())
-(DTypeSig true "analyzeProgram" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyCon "EntryAnalysis"))))))
-(DFunDef false "analyzeProgram" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EFieldAccess (EApp (EApp (EApp (EApp (EVar "analyzeProgramReport") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")) "made"))
 (DTypeSig true "analyzeProgramReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "Driven") (TyCon "EntryAnalysis")))))))
 (DFunDef false "analyzeProgramReport" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeKeyedReport") (EVar "None")) (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")))
 (DTypeSig true "analyzeKeyedReport" (TyFun (TyApp (TyCon "Option") (TyCon "StepKeys")) (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "Driven") (TyCon "EntryAnalysis"))))))))
@@ -1622,7 +1604,7 @@ manifestHelpText = stringConcat [
 (DUse false (UseGroup ("types" "target_profile") ((mem "isGatedLabel" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "renderAxisVal" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "bareDecl" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "moduleNameOf" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "moduleNameOf" false))))
 (DUse false (UseGroup ("string") ((mem "chars" false) (mem "contains" false "hasText") (mem "lines" false) (mem "split" false) (mem "splitOnce" false) (mem "trimAscii" false) (mem "trimLeft" false) (mem "unlines" false))))
 (DUse false (UseGroup ("tools" "run_policy") ((mem "AxisGrants" false) (mem "Grant" true) (mem "RunPolicy" true) (mem "decidingEntries" false) (mem "grantEntries" false) (mem "policyKey" false) (mem "qualifiedKeys" false) (mem "readGrantLines" false) (mem "readPolicy" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "tomlQuoted" false))))
@@ -1658,7 +1640,7 @@ manifestHelpText = stringConcat [
 (DTypeSig true "askedPolicy" (TyFun (TyCon "PolicyAsked") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))
 (DFunDef false "askedPolicy" ((PCon "AllowLabels" (PVar "text"))) (EApp (EVar "allowedPolicy") (EVar "text")))
 (DFunDef false "askedPolicy" ((PCon "PolicyFile" (PVar "file") (PVar "text"))) (EApp (EApp (EVar "mapErr") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "the policy ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EApp (EApp (EVar "readPolicy") (EVar "file")) (EVar "text"))))
-(DTypeSig true "allowedPolicy" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))
+(DTypeSig false "allowedPolicy" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))
 (DFunDef false "allowedPolicy" ((PVar "text")) (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "mark")) (EApp (EApp (EVar "hasText") (EVar "mark")) (EVar "text")))) (EListLit (ELit (LString "\n")) (ELit (LString "\"")) (ELit (LString "[")) (ELit (LString "{")))) (EApp (EVar "Err") (EVar "valuedText")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EMethodRef "map") (EVar "trimAscii")) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "text"))))) (DoExpr (EIf (EApp (EApp (EDictApp "all") (EVar "isNamed")) (EVar "entries")) (EApp (EVar "wholeGrants") (EVar "entries")) (EApp (EApp (EMethodRef "andThen") (EApp (EVar "allOk") (EApp (EApp (EMethodRef "map") (EVar "allowedEntry")) (EVar "entries")))) (ELam ((PVar "asked")) (EApp (EVar "Err") (EApp (EVar "valuedLines") (EVar "asked")))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "wholeGrants" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "RunPolicy"))))
 (DFunDef false "wholeGrants" ((PVar "labels")) (EApp (EVar "readGrantLines") (EApp (EVar "unlines") (EApp (EApp (EMethodRef "map") (ELam ((PVar "label")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "tomlQuoted") (EVar "label")))) (ELit (LString " = true"))))) (EApp (EVar "unique") (EVar "labels"))))))
@@ -1674,7 +1656,7 @@ manifestHelpText = stringConcat [
 (DFunDef false "labelChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "charIsAlpha") (EVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9"))))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))))
 (DTypeSig false "isNamed" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isNamed" ((PVar "text")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EVar "True")) (clause ((PVar "inName") (PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "'"))) (EBinOp "&&" (EVar "inName") (EApp (EApp (EVar "go") (EVar "True")) (EVar "rest"))) (EIf (EVar "otherwise") (EBinOp "&&" (EApp (EVar "labelChar") (EVar "c")) (EApp (EApp (EVar "go") (EBinOp "/=" (EVar "c") (ELit (LChar ".")))) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "False")) (EApp (EVar "chars") (EVar "text")))))
-(DTypeSig true "grantLabels" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig false "grantLabels" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Param"))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "grantLabels" ((PVar "domainOf") (PVar "policy")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "key") (PVar "grant"))) (EApp (EApp (EApp (EVar "grantTexts") (EApp (EApp (EVar "optionOr") (EVar "PUnit")) (EApp (EVar "domainOf") (EVar "key")))) (EVar "key")) (EVar "grant")))) (EFieldAccess (EVar "policy") "grants")))
 (DTypeSig false "grantTexts" (TyFun (TyCon "Param") (TyFun (TyCon "String") (TyFun (TyCon "Grant") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "grantTexts" ((PVar "domain") (PVar "key") (PVar "grant")) (EBlock (DoLet false false (PVar "shown") (EApp (EVar "shownKey") (EVar "key"))) (DoExpr (EMatch (EVar "grant") (arm (PCon "Whole") () (EListLit (EVar "shown"))) (arm (PCon "Elements" (PList)) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString " {}"))))) (arm (PCon "Elements" (PVar "elements")) () (EApp (EVar "policyLabels") (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (ETuple (EVar "shown") (EVar "entry")))) (EApp (EApp (EVar "grantEntries") (EVar "domain")) (EApp (EVar "Elements") (EVar "elements")))))) (arm (PCon "Axes" (PVar "axes")) () (EListLit (EBinOp "++" (EVar "shown") (EApp (EApp (EVar "tableText") (EVar "domain")) (EVar "axes"))))) (arm (PCon "Tables" (PVar "tables")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "axes")) (EBinOp "++" (EVar "shown") (EApp (EApp (EVar "tableText") (EVar "domain")) (EVar "axes"))))) (EApp (EVar "FV.values") (EVar "tables"))))))))
@@ -1706,7 +1688,7 @@ manifestHelpText = stringConcat [
 (DData Public "TargetInputs" () ((variant "TargetInputs" (ConNamed (field "tiSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "tiEntryDecls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiAutoPrintCall" (TyApp (TyCon "Option") (TyCon "Scheme"))) (field "tiCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "tiRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "tiOutputs" (TyCon "DriveOutputs")) (field "tiEffectModules" (TyApp (TyCon "OrdMap") (TyCon "String"))) (field "tiStdlibOwned" (TyApp (TyCon "List") (TyCon "String"))) (field "tiModuleSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))))))))) ())
 (DTypeSig true "effectModules" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "OrdMap") (TyCon "String"))))
 (DFunDef false "effectModules" ((PVar "modules")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") PWild)) (ETuple (EVar "mid") (EApp (EVar "moduleNameOf") (EVar "mid"))))) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "decls"))) (EApp (EVar "isNonEmptyL") (EApp (EVar "declaredEffects") (EVar "decls"))))) (EVar "modules")))) (EVar "omEmpty")))
-(DTypeSig true "declaredEffects" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "declaredEffects" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declaredEffects" () (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DEffect" PWild (PVar "name") PWild PWild PWild PWild) () (EListLit (EVar "name"))) (arm PWild () (EListLit))))))
 (DTypeSig true "namedOutputs" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "DriveOutputs") (TyCon "DriveOutputs")))))
 (DFunDef false "namedOutputs" ((PVar "names") (PVar "modules") (PVar "outputs")) (EBlock (DoLet false true (PVar "namedAtom") (ELam ((PVar "a")) (ERecordUpdate (EVar "a") ((fa "origin" (EApp (EApp (EVar "namedOrigin") (EVar "names")) (EFieldAccess (EVar "a") "origin"))))))) (DoLet false false (PVar "namedDomains") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "decls"))) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "label")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "domain")) (ETuple (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EVar "label")) (EApp (EApp (EVar "namedOrigin") (EVar "names")) (EApp (EVar "OriginModule") (EVar "mid"))))) (EVar "domain")))) (EApp (EApp (EVar "lookupAssoc") (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EVar "label")) (EApp (EVar "OriginModule") (EVar "mid"))))) (EFieldAccess (EVar "outputs") "doEffectDomains"))))) (EApp (EVar "declaredEffects") (EVar "decls"))))) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") PWild)) (EBinOp "/=" (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "names")) (EApp (EVar "Some") (EVar "mid"))))) (EVar "modules")))) (DoExpr (ERecordUpdate (EVar "outputs") ((fa "doManifests" (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ERecordUpdate (EVar "m") ((fa "atoms" (EApp (EApp (EMethodRef "map") (EVar "namedAtom")) (EFieldAccess (EVar "m") "atoms"))))))) (EFieldAccess (EVar "outputs") "doManifests"))) (fa "doEffectDomains" (EBinOp "++" (EVar "namedDomains") (EFieldAccess (EVar "outputs") "doEffectDomains"))))))))
@@ -1725,8 +1707,6 @@ manifestHelpText = stringConcat [
 (DFunDef false "stepText" ((PTuple (PVar "mid") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))))
 (DData Public "LinkedLibrary" () ((variant "LinkedLibrary" (ConNamed (field "llName" (TyCon "String")) (field "llDir" (TyCon "String")) (field "llManifest" (TyCon "String")) (field "llLine" (TyCon "Int"))))) ())
 (DData Public "EntryAnalysis" () ((variant "EntryAnalysis" (ConNamed (field "eaElab" (TyCon "ElabResult")) (field "eaStdlibDecls" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (field "eaTarget" (TyCon "TargetInputs")) (field "eaLinked" (TyApp (TyCon "List") (TyCon "LinkedLibrary")))))) ())
-(DTypeSig true "analyzeProgram" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyCon "EntryAnalysis"))))))
-(DFunDef false "analyzeProgram" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EFieldAccess (EApp (EApp (EApp (EApp (EVar "analyzeProgramReport") (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")) "made"))
 (DTypeSig true "analyzeProgramReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "Driven") (TyCon "EntryAnalysis")))))))
 (DFunDef false "analyzeProgramReport" ((PVar "inputs") (PVar "valueMain") (PVar "executes") (PVar "resolved")) (EApp (EApp (EApp (EApp (EApp (EVar "analyzeKeyedReport") (EVar "None")) (EVar "inputs")) (EVar "valueMain")) (EVar "executes")) (EVar "resolved")))
 (DTypeSig true "analyzeKeyedReport" (TyFun (TyApp (TyCon "Option") (TyCon "StepKeys")) (TyFun (TyCon "DriveInputs") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "Driven") (TyCon "EntryAnalysis"))))))))

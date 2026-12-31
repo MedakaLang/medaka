@@ -8,7 +8,7 @@ stages=DESUGAR,MARK
 -- A module before the entry that the store holds no heads of has been edited
 -- since it was checked.  Whether its importers are served is known only once it
 -- is checked, and a load chooses between a module's heads and its source before
--- any check runs, so `medaka_cli.storePlan` reads each importer whole, however
+-- any check runs, so `check_plan.storePlan` reads each importer whole, however
 -- far up it is.  `checkEditedFirst` starts a second `medaka check` of the
 -- edited modules alone, which is an ordinary check and keeps what it finds as
 -- one does (`driver.module_store`): the plan then finds the edited modules
@@ -22,7 +22,7 @@ stages=DESUGAR,MARK
 -- entry's text replaced by imports of the edited modules.  It says nothing of
 -- the entry, so it prints no report and never exits 0 (`endEditedFirst`): a
 -- variable left set in a shell cannot pass for a check.
-import driver.loader.{LoadedDecls(..)}
+import driver.load_records.{LoadedDecls(..)}
 import driver.interface_files.{PartLoad, partialPaths}
 import frontend.visibility.{useModuleIds}
 import list.{zipWith}
@@ -141,7 +141,7 @@ checkEditedFirst allowInternal target named inputs parts missed first =
       Err _ => ()
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PartLoad" false) (mem "partialPaths" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "zipWith" false))))
@@ -162,7 +162,7 @@ checkEditedFirst allowInternal target named inputs parts missed first =
 (DFunDef false "checkEditedFirst" ((PVar "allowInternal") (PVar "target") (PVar "named") (PVar "inputs") (PVar "parts") (PVar "missed") (PVar "first")) (EBlock (DoLet false false (PVar "before") (EApp (EVar "initList") (EVar "first"))) (DoLet false false (PVar "part") (EApp (EApp (EVar "omFromNames") (EApp (EVar "partialPaths") (EVar "parts"))) (EVar "omEmpty"))) (DoLet false false (PVar "edited") (EApp (EApp (EVar "filterMap") (ELam ((PRec "LoadedDecls" ((rf "modId" (PVar "mid")) (rf "path" None)) true)) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "missed")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "named")))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "inputs") "diStdlibOwned")))) (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "_test"))) (EVar "mid")))) (EApp (EVar "Some") (EVar "mid")) (EVar "None")))) (EVar "before"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EVar "edited")) (EVar "omEmpty"))) (DoLet false false (PTuple PWild (PVar "importers")) (EApp (EApp (EApp (EVar "fold") (ELam ((PTuple (PVar "reach") (PVar "n")) (PRec "LoadedDecls" ((rf "modId" (PVar "mid")) (rf "path" None) (rf "decls" None)) false)) (EIf (EApp (EApp (EVar "any") (ELam ((PVar "i")) (EApp (EApp (EVar "omHasKey") (EVar "i")) (EVar "reach")))) (EApp (EVar "useModuleIds") (EVar "decls"))) (ETuple (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (ELit LUnit)) (EVar "reach")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "path")) (EVar "part")) (EBinOp "+" (EVar "n") (ELit (LInt 1))) (EVar "n"))) (ETuple (EVar "reach") (EVar "n"))))) (ETuple (EVar "own") (ELit (LInt 0)))) (EVar "before"))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "reach") (PRec "LoadedDecls" ((rf "modId" (PVar "mid")) (rf "decls" None)) true)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "reach")) (EApp (EApp (EVar "omFromNames") (EApp (EVar "useModuleIds") (EVar "decls"))) (EVar "reach")) (EVar "reach")))) (EVar "own")) (EApp (EVar "reverseL") (EVar "before")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "edited"))) (EBinOp ">=" (EVar "importers") (EApp (EVar "listLen") (EVar "edited")))) (EBinOp ">=" (EBinOp "*" (ELit (LInt 2)) (EVar "importers")) (EBinOp "+" (EApp (EVar "omSize") (EVar "imported")) (EVar "editedFirstMargin")))) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "check.edited.first")))) (DoLet false false (PVar "started") (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "editedFirstEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "edited")))) (ELit (LString ""))) (EApp (EVar "executablePath") (ELit LUnit)) (ELit (LString "check"))) (EIf (EVar "allowInternal") (EListLit (ELit (LString "--allow-internal"))) (EListLit))) (EListLit (EVar "target"))))) (DoExpr (EMatch (EVar "started") (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (ELit LUnit))))) (ELit LUnit)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PartLoad" false) (mem "partialPaths" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "zipWith" false))))

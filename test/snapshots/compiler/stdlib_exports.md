@@ -1,5 +1,5 @@
 # META
-source_lines=172
+source_lines=173
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/stdlib_exports.mdk — which modules of the standard library export a name
@@ -16,7 +16,8 @@ import frontend.import_qualifier.{moduleQualifier}
 import list.{last, partition}
 import support.char.{isIdentChar, containsAnyWord, containsWord, wordSetOf}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import driver.loader.{readsStdlib, availableModuleIds, moduleFileOf}
+import driver.import_spelling.{readsStdlib, moduleFileOf}
+import driver.missing_module.{availableModuleIds}
 import support.util.{listLen, filterList, contains}
 import backend.llvm_symbols as LlvmSymbols
 
@@ -185,7 +186,8 @@ hintResErrorPairs exportsFor pairs =
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsAnyWord" false) (mem "containsWord" false) (mem "wordSetOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readsStdlib" false) (mem "availableModuleIds" false) (mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "readsStdlib" false) (mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "missing_module") ((mem "availableModuleIds" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "contains" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DTypeSig true "hintResErrors" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "ResError"))))))
@@ -233,7 +235,8 @@ hintResErrorPairs exportsFor pairs =
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "partition" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false) (mem "containsAnyWord" false) (mem "containsWord" false) (mem "wordSetOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readsStdlib" false) (mem "availableModuleIds" false) (mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "readsStdlib" false) (mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "missing_module") ((mem "availableModuleIds" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "contains" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
 (DTypeSig true "hintResErrors" (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (TyFun (TyApp (TyCon "List") (TyCon "ResError")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "ResError"))))))

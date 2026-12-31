@@ -1,0 +1,7 @@
+depSpelling : String -> (String, String) -> <IO> List (List String)
+importSpellingOf : List (String, String) -> List String -> String -> <IO> Result String String
+moduleFileOf : List (String, String) -> List String -> String -> <IO> Option String
+readsFile : List (String, String) -> List String -> String -> String -> <IO> Bool
+readsOther : List (String, String) -> List String -> String -> <IO> String
+readsStdlib : List String -> String -> <IO> Bool
+rootSpelling : String -> String -> <IO> List (List String)

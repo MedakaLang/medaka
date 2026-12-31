@@ -1,5 +1,5 @@
 # META
-source_lines=367
+source_lines=358
 stages=DESUGAR,MARK
 # SOURCE
 -- The multi-module LLVM emitter as a program: the body of
@@ -43,7 +43,7 @@ import backend.llvm_emit_impls.{preludeImplSymbols}
 import ir.dce.{dceFilter, valueRoots}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emitter_stamp.{sayEmitterStamp}
-import driver.loader.{LoadedDecls(..), idAndDecls}
+import driver.load_records.{LoadedDecls(..), idAndDecls}
 import entries.entry_support.{
   driveEmitLocatedFirst,
   failWith,
@@ -62,23 +62,14 @@ import support.util.{filterList}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import driver.main_autoprint.{autoPrintPinName}
 import tools.package_build.{buildPackageAt}
-import tools.emit_units.{
-  PartPlan,
-  againUnserved,
-  attemptPart,
-  bodiesWanted,
-  emitPart,
-  emitRecorded,
-  emitUnits,
-  loadedDigests,
-  nothingChanged,
-  partEntryText,
-  partUnserved,
-  partWithout,
-  partPlanOf,
-  standsIn,
-  unitStoreOfEnv,
+import tools.part_plan.{
+  PartPlan, nothingChanged, partEntryText, partWithout, partPlanOf
 }
+import tools.emit_again.{againUnserved}
+import tools.part_emit.{attemptPart, emitPart, emitRecorded, partUnserved}
+import tools.unit_bodies.{bodiesWanted}
+import tools.emit_units.{emitUnits}
+import tools.unit_store.{loadedDigests, standsIn, unitStoreOfEnv}
 import support.stage_count.{stageCountInit, stageDump}
 import types.program_facts.{ProgramFacts(..)}
 import driver.confine_profile.{confineEmitEnv, programProfile}
@@ -115,7 +106,7 @@ emitFirst texts mods part =
   let dir = optionOr "." (getEnv "MEDAKA_UNIT_DIR")
   -- A scratch program of `medaka test` leaves no record: its own modules have
   -- no key.  So it has no part to emit from, and is forecast from the record
-  -- the tree was handed (`tools.emit_units.handedRecord`).
+  -- the tree was handed (`tools.program_record.handedRecord`).
   let plan =
     if standsIn () then
       None
@@ -152,7 +143,7 @@ emitFirst texts mods part =
     }
 
 -- The modules of [mods] the drive of the whole program need not hold the
--- bodies of (`tools.emit_units.bodiesWanted`), said on standard error when
+-- bodies of (`tools.unit_bodies.bodiesWanted`), said on standard error when
 -- there are any.  The emission of a test's probe says so only under
 -- `MEDAKA_PERF`: a test run prints nothing else of its probe's build.
 withoutBodiesOf : (String, String) -> List LoadedDecls -> <IO> OrdMap Unit
@@ -392,14 +383,19 @@ packageMain () = match args ()
 (DUse false (UseGroup ("ir" "dce") ((mem "dceFilter" false) (mem "valueRoots" false))))
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "emitter_stamp") ((mem "sayEmitterStamp" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
 (DUse false (UseGroup ("entries" "entry_support") ((mem "driveEmitLocatedFirst" false) (mem "failWith" false) (mem "passConfigOfEnv" false) (mem "emitAuditOfEnv" false) (mem "lowerForEmit" false) (mem "stampSiteFiles" false) (mem "siteFilesOf" false) (mem "emitPreludeSources" false) (mem "EmitHeads" true) (mem "FirstLook" true) (mem "PartAsk" true))))
 (DUse false (UseGroup ("support" "timer") ((mem "statsEnabled" false) (mem "emitStats" false) (mem "perfEnabled" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "autoPrintPinName" false))))
 (DUse false (UseGroup ("tools" "package_build") ((mem "buildPackageAt" false))))
-(DUse false (UseGroup ("tools" "emit_units") ((mem "PartPlan" false) (mem "againUnserved" false) (mem "attemptPart" false) (mem "bodiesWanted" false) (mem "emitPart" false) (mem "emitRecorded" false) (mem "emitUnits" false) (mem "loadedDigests" false) (mem "nothingChanged" false) (mem "partEntryText" false) (mem "partUnserved" false) (mem "partWithout" false) (mem "partPlanOf" false) (mem "standsIn" false) (mem "unitStoreOfEnv" false))))
+(DUse false (UseGroup ("tools" "part_plan") ((mem "PartPlan" false) (mem "nothingChanged" false) (mem "partEntryText" false) (mem "partWithout" false) (mem "partPlanOf" false))))
+(DUse false (UseGroup ("tools" "emit_again") ((mem "againUnserved" false))))
+(DUse false (UseGroup ("tools" "part_emit") ((mem "attemptPart" false) (mem "emitPart" false) (mem "emitRecorded" false) (mem "partUnserved" false))))
+(DUse false (UseGroup ("tools" "unit_bodies") ((mem "bodiesWanted" false))))
+(DUse false (UseGroup ("tools" "emit_units") ((mem "emitUnits" false))))
+(DUse false (UseGroup ("tools" "unit_store") ((mem "loadedDigests" false) (mem "standsIn" false) (mem "unitStoreOfEnv" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageCountInit" false) (mem "stageDump" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
 (DUse false (UseGroup ("driver" "confine_profile") ((mem "confineEmitEnv" false) (mem "programProfile" false))))
@@ -455,14 +451,19 @@ packageMain () = match args ()
 (DUse false (UseGroup ("ir" "dce") ((mem "dceFilter" false) (mem "valueRoots" false))))
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
 (DUse false (UseGroup ("driver" "emitter_stamp") ((mem "sayEmitterStamp" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
 (DUse false (UseGroup ("entries" "entry_support") ((mem "driveEmitLocatedFirst" false) (mem "failWith" false) (mem "passConfigOfEnv" false) (mem "emitAuditOfEnv" false) (mem "lowerForEmit" false) (mem "stampSiteFiles" false) (mem "siteFilesOf" false) (mem "emitPreludeSources" false) (mem "EmitHeads" true) (mem "FirstLook" true) (mem "PartAsk" true))))
 (DUse false (UseGroup ("support" "timer") ((mem "statsEnabled" false) (mem "emitStats" false) (mem "perfEnabled" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "autoPrintPinName" false))))
 (DUse false (UseGroup ("tools" "package_build") ((mem "buildPackageAt" false))))
-(DUse false (UseGroup ("tools" "emit_units") ((mem "PartPlan" false) (mem "againUnserved" false) (mem "attemptPart" false) (mem "bodiesWanted" false) (mem "emitPart" false) (mem "emitRecorded" false) (mem "emitUnits" false) (mem "loadedDigests" false) (mem "nothingChanged" false) (mem "partEntryText" false) (mem "partUnserved" false) (mem "partWithout" false) (mem "partPlanOf" false) (mem "standsIn" false) (mem "unitStoreOfEnv" false))))
+(DUse false (UseGroup ("tools" "part_plan") ((mem "PartPlan" false) (mem "nothingChanged" false) (mem "partEntryText" false) (mem "partWithout" false) (mem "partPlanOf" false))))
+(DUse false (UseGroup ("tools" "emit_again") ((mem "againUnserved" false))))
+(DUse false (UseGroup ("tools" "part_emit") ((mem "attemptPart" false) (mem "emitPart" false) (mem "emitRecorded" false) (mem "partUnserved" false))))
+(DUse false (UseGroup ("tools" "unit_bodies") ((mem "bodiesWanted" false))))
+(DUse false (UseGroup ("tools" "emit_units") ((mem "emitUnits" false))))
+(DUse false (UseGroup ("tools" "unit_store") ((mem "loadedDigests" false) (mem "standsIn" false) (mem "unitStoreOfEnv" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageCountInit" false) (mem "stageDump" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
 (DUse false (UseGroup ("driver" "confine_profile") ((mem "confineEmitEnv" false) (mem "programProfile" false))))

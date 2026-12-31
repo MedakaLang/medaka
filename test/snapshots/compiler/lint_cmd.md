@@ -1,5 +1,5 @@
 # META
-source_lines=1289
+source_lines=1282
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_cmd.mdk — the `medaka lint` engine.
@@ -36,13 +36,9 @@ import json.{Json(..), jArray, jObject, render}
 import frontend.ast.{Decl, Loc(..)}
 import driver.parse_failures.{parseFailureDiags}
 import frontend.parser.{ParseError, Positions}
-import driver.loader.{
-  findProjectRoot,
-  findProjectRootOrSelf,
-  manifestLintInternal,
-  readKeptTarget,
-  readVerbTarget,
-}
+import driver.search_roots.{findProjectRoot, findProjectRootOrSelf}
+import driver.project_manifest.{manifestLintInternal}
+import driver.source_read.{readKeptTarget, readVerbTarget}
 import driver.diagnostics.{FileDiags(..), diagIsError}
 import driver.diag_text.{ppSeverity, ppDiagCliLines, ppDiagCliSrc, srcLinesArr}
 import driver.diag_json.{cjAllToJson}
@@ -504,7 +500,6 @@ activeProjectFindings run summaries =
     |> dropExemptFindings run
 
 -- A parsed file's project-rule summaries, from the parse alone.
-export
 quadSummaries : List String ->
   List String ->
   LintedSource ->
@@ -514,7 +509,6 @@ quadSummaries only disable (LintedSource { path, source, positions, decls, ... }
     withCanonPath (canonicalOrSelf path) (mkFileFacts source decls positions)
   (path, fileSummaries only disable path facts positions decls)
 
-export
 quadToSrc : LintedSource -> (String, String)
 quadToSrc file = (file.path, file.source)
 
@@ -1229,7 +1223,6 @@ lintOneFileFix idx unsafeMode onlyNames disableNames target =
 -- Why the findings `--fix` left were left, one count per reason, or `None` when it
 -- left none.  Under `--unsafe-fixes` an unsafe fix left behind is one that could
 -- not be applied, as is a safe one.
-export
 leftoversText : Bool -> String -> List (Option Applicability) -> Option String
 leftoversText _ _ [] = None
 leftoversText unsafeMode target left =
@@ -1304,7 +1297,9 @@ writeFixedSource target src newSrc n =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
 (DUse false (UseGroup ("driver" "parse_failures") ((mem "parseFailureDiags" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "Positions" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "manifestLintInternal" false) (mem "readKeptTarget" false) (mem "readVerbTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "manifestLintInternal" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false) (mem "readVerbTarget" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "FileDiags" true) (mem "diagIsError" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppSeverity" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliSrc" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false))))
@@ -1406,9 +1401,9 @@ writeFixedSource target src newSrc n =
 (DFunDef false "projectJsonFindings" ((PVar "run") (PVar "quads")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "activeProjectFindings") (EVar "run")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "quadSummaries") (EFieldAccess (EVar "run") "lrOnly")) (EFieldAccess (EVar "run") "lrDisable"))) (EVar "quads"))) (EApp (EVar "applySuppressionsMulti") (EApp (EApp (EVar "map") (EVar "quadToSrc")) (EVar "quads")))) (EApp (EVar "applyFindingDeny") (EFieldAccess (EVar "run") "lrDeny"))))
 (DTypeSig false "activeProjectFindings" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Summary"))))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding"))))))
 (DFunDef false "activeProjectFindings" ((PVar "run") (PVar "summaries")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "runProjectRules") (EFieldAccess (EVar "run") "lrOnly")) (EFieldAccess (EVar "run") "lrDisable")) (EFieldAccess (EVar "run") "lrIndex")) (EVar "summaries")) (EApp (EApp (EVar "dropInactiveInternalProject") (EVar "allProjectRules")) (EFieldAccess (EVar "run") "lrInternal"))) (EApp (EVar "dropExemptFindings") (EVar "run"))))
-(DTypeSig true "quadSummaries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "LintedSource") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Summary")))))))))
+(DTypeSig false "quadSummaries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "LintedSource") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Summary")))))))))
 (DFunDef false "quadSummaries" ((PVar "only") (PVar "disable") (PRec "LintedSource" ((rf "path" None) (rf "source" None) (rf "positions" None) (rf "decls" None)) true)) (EBlock (DoLet false false (PVar "facts") (EApp (EApp (EVar "withCanonPath") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EApp (EApp (EApp (EVar "mkFileFacts") (EVar "source")) (EVar "decls")) (EVar "positions")))) (DoExpr (ETuple (EVar "path") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fileSummaries") (EVar "only")) (EVar "disable")) (EVar "path")) (EVar "facts")) (EVar "positions")) (EVar "decls"))))))
-(DTypeSig true "quadToSrc" (TyFun (TyCon "LintedSource") (TyTuple (TyCon "String") (TyCon "String"))))
+(DTypeSig false "quadToSrc" (TyFun (TyCon "LintedSource") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "quadToSrc" ((PVar "file")) (ETuple (EFieldAccess (EVar "file") "path") (EFieldAccess (EVar "file") "source")))
 (DTypeSig true "dropQuadParse" (TyFun (TyCon "LintedSource") (TyCon "FileDiags")))
 (DFunDef false "dropQuadParse" ((PVar "file")) (ERecordCreate "FileDiags" ((fa "path" (EFieldAccess (EVar "file") "path")) (fa "source" (EFieldAccess (EVar "file") "source")) (fa "diags" (EFieldAccess (EVar "file") "diags")))))
@@ -1542,7 +1537,7 @@ writeFixedSource target src newSrc n =
 (DFunDef false "cachedEntryFrom" ((PVar "roster") (PVar "key") (PVar "view") PWild (PVar "target") (PVar "src") (PVar "hash") (PVar "decls") (PVar "pos")) (EBlock (DoLet false false (PTuple (PVar "idx") (PVar "facts")) (EApp (EApp (EApp (EApp (EApp (EVar "mkFileFactsIn") (EVar "view")) (EVar "target")) (EVar "src")) (EVar "decls")) (EVar "pos"))) (DoLet false false (PVar "all") (EApp (EApp (EApp (EVar "lintProgramRanked") (EVar "idx")) (EApp (EVar "indexed") (EVar "roster"))) (EApp (EApp (EApp (EApp (EVar "LintedFile") (EVar "target")) (EVar "facts")) (EVar "pos")) (EVar "decls")))) (DoLet false false (PTuple (PVar "free") (PVar "indexed")) (EApp (EApp (EVar "splitByIndex") (EVar "roster")) (EVar "all"))) (DoExpr (ERecordCreate "LintEntry" ((fa "path" (EVar "target")) (fa "contentHash" (EVar "hash")) (fa "freeFindings" (EVar "free")) (fa "indexFindings" (EVar "indexed")) (fa "indexKey" (EVar "key")) (fa "indexAnswers" (EApp (EVar "stdlibRecorded") (EVar "idx"))) (fa "summaries" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fileSummaries") (EListLit)) (EListLit)) (EVar "target")) (EVar "facts")) (EVar "pos")) (EVar "decls"))) (fa "directives" (EApp (EVar "factDirectives") (EVar "facts"))) (fa "dirty" (EVar "True")))))))
 (DTypeSig false "lintOneFileFix" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))))
 (DFunDef false "lintOneFileFix" ((PVar "idx") (PVar "unsafeMode") (PVar "onlyNames") (PVar "disableNames") (PVar "target")) (EMatch (EApp (EApp (EVar "readKeptTarget") (ELit (LString "lint"))) (EVar "target")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EVar "True")))) (arm (PCon "Ok" (PVar "src")) () (EBlock (DoLet false false (PVar "limit") (EIf (EVar "unsafeMode") (EVar "Unsafe") (EVar "Safe"))) (DoLet false false (PVar "place") (EApp (EApp (EVar "fixPlaceOf") (EVar "target")) (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fixSource") (EVar "idx")) (EVar "limit")) (EVar "onlyNames")) (EVar "disableNames")) (EVar "place")) (EVar "target")) (EVar "src")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EVar "True")))) (arm (PCon "Ok" (PVar "run")) () (EIf (EApp (EApp (EApp (EVar "writeFixed") (EVar "target")) (EVar "src")) (EVar "run")) (EVar "True") (EBlock (DoLet false false (PVar "fixed") (EApp (EVar "fst") (EApp (EVar "runParts") (EVar "run")))) (DoLet false false (PVar "left") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fixLeftovers") (EVar "idx")) (EVar "onlyNames")) (EVar "disableNames")) (EVar "place")) (EVar "target")) (EVar "fixed"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "leftoversText") (EVar "unsafeMode")) (EVar "target")) (EVar "left")) (arm (PCon "Some" (PVar "line")) () (EApp (EVar "putStrLn") (EVar "line"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EVar "False")))))))))))
-(DTypeSig true "leftoversText" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig false "leftoversText" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "leftoversText" (PWild PWild (PList)) (EVar "None"))
 (DFunDef false "leftoversText" ((PVar "unsafeMode") (PVar "target") (PVar "left")) (EBlock (DoLet false false (PVar "total") (EApp (EVar "listLen") (EVar "left"))) (DoLet false false (PVar "noFix") (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (EVar "isNone")) (EVar "left")))) (DoLet false false (PVar "unsafe") (EIf (EVar "unsafeMode") (ELit (LInt 0)) (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "Some") (EVar "Unsafe"))))) (EVar "left"))))) (DoLet false false (PVar "byHand") (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "Some") (EVar "Suggest"))))) (EVar "left")))) (DoLet false false (PVar "parts") (EApp (EApp (EVar "filterMap") (EVar "identity")) (EListLit (EApp (EApp (EApp (EVar "countPart") (EVar "noFix")) (ELit (LString "has no automatic fix"))) (ELit (LString "have no automatic fix"))) (EApp (EApp (EApp (EVar "countPart") (EVar "unsafe")) (ELit (LString "needs `--unsafe-fixes`"))) (ELit (LString "need `--unsafe-fixes`"))) (EApp (EApp (EApp (EVar "countPart") (EVar "byHand")) (ELit (LString "has a fix to apply by hand"))) (ELit (LString "have a fix to apply by hand"))) (EApp (EApp (EApp (EVar "countPart") (EBinOp "-" (EBinOp "-" (EBinOp "-" (EVar "total") (EVar "noFix")) (EVar "unsafe")) (EVar "byHand"))) (ELit (LString "has a fix this run could not apply"))) (ELit (LString "have a fix this run could not apply")))))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString " finding(s) left in "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "parts")))) (ELit (LString "; `medaka lint` lists them")))))))
 (DTypeSig false "countPart" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
@@ -1564,7 +1559,9 @@ writeFixedSource target src newSrc n =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Loc" true))))
 (DUse false (UseGroup ("driver" "parse_failures") ((mem "parseFailureDiags" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "Positions" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false) (mem "manifestLintInternal" false) (mem "readKeptTarget" false) (mem "readVerbTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "manifestLintInternal" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false) (mem "readVerbTarget" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "FileDiags" true) (mem "diagIsError" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppSeverity" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliSrc" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJson" false))))
@@ -1666,9 +1663,9 @@ writeFixedSource target src newSrc n =
 (DFunDef false "projectJsonFindings" ((PVar "run") (PVar "quads")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "activeProjectFindings") (EVar "run")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "quadSummaries") (EFieldAccess (EVar "run") "lrOnly")) (EFieldAccess (EVar "run") "lrDisable"))) (EVar "quads"))) (EApp (EVar "applySuppressionsMulti") (EApp (EApp (EMethodRef "map") (EVar "quadToSrc")) (EVar "quads")))) (EApp (EVar "applyFindingDeny") (EFieldAccess (EVar "run") "lrDeny"))))
 (DTypeSig false "activeProjectFindings" (TyFun (TyCon "LintRun") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Summary"))))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Finding"))))))
 (DFunDef false "activeProjectFindings" ((PVar "run") (PVar "summaries")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EApp (EVar "runProjectRules") (EFieldAccess (EVar "run") "lrOnly")) (EFieldAccess (EVar "run") "lrDisable")) (EFieldAccess (EVar "run") "lrIndex")) (EVar "summaries")) (EApp (EApp (EVar "dropInactiveInternalProject") (EVar "allProjectRules")) (EFieldAccess (EVar "run") "lrInternal"))) (EApp (EVar "dropExemptFindings") (EVar "run"))))
-(DTypeSig true "quadSummaries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "LintedSource") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Summary")))))))))
+(DTypeSig false "quadSummaries" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "LintedSource") (TyEffect ("IO") None (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Summary")))))))))
 (DFunDef false "quadSummaries" ((PVar "only") (PVar "disable") (PRec "LintedSource" ((rf "path" None) (rf "source" None) (rf "positions" None) (rf "decls" None)) true)) (EBlock (DoLet false false (PVar "facts") (EApp (EApp (EVar "withCanonPath") (EApp (EVar "canonicalOrSelf") (EVar "path"))) (EApp (EApp (EApp (EVar "mkFileFacts") (EVar "source")) (EVar "decls")) (EVar "positions")))) (DoExpr (ETuple (EVar "path") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fileSummaries") (EVar "only")) (EVar "disable")) (EVar "path")) (EVar "facts")) (EVar "positions")) (EVar "decls"))))))
-(DTypeSig true "quadToSrc" (TyFun (TyCon "LintedSource") (TyTuple (TyCon "String") (TyCon "String"))))
+(DTypeSig false "quadToSrc" (TyFun (TyCon "LintedSource") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "quadToSrc" ((PVar "file")) (ETuple (EFieldAccess (EVar "file") "path") (EFieldAccess (EVar "file") "source")))
 (DTypeSig true "dropQuadParse" (TyFun (TyCon "LintedSource") (TyCon "FileDiags")))
 (DFunDef false "dropQuadParse" ((PVar "file")) (ERecordCreate "FileDiags" ((fa "path" (EFieldAccess (EVar "file") "path")) (fa "source" (EFieldAccess (EVar "file") "source")) (fa "diags" (EFieldAccess (EVar "file") "diags")))))
@@ -1802,7 +1799,7 @@ writeFixedSource target src newSrc n =
 (DFunDef false "cachedEntryFrom" ((PVar "roster") (PVar "key") (PVar "view") PWild (PVar "target") (PVar "src") (PVar "hash") (PVar "decls") (PVar "pos")) (EBlock (DoLet false false (PTuple (PVar "idx") (PVar "facts")) (EApp (EApp (EApp (EApp (EApp (EVar "mkFileFactsIn") (EVar "view")) (EVar "target")) (EVar "src")) (EVar "decls")) (EVar "pos"))) (DoLet false false (PVar "all") (EApp (EApp (EApp (EVar "lintProgramRanked") (EVar "idx")) (EApp (EVar "indexed") (EVar "roster"))) (EApp (EApp (EApp (EApp (EVar "LintedFile") (EVar "target")) (EVar "facts")) (EVar "pos")) (EVar "decls")))) (DoLet false false (PTuple (PVar "free") (PVar "indexed")) (EApp (EApp (EVar "splitByIndex") (EVar "roster")) (EDictApp "all"))) (DoExpr (ERecordCreate "LintEntry" ((fa "path" (EVar "target")) (fa "contentHash" (EMethodRef "hash")) (fa "freeFindings" (EVar "free")) (fa "indexFindings" (EVar "indexed")) (fa "indexKey" (EVar "key")) (fa "indexAnswers" (EApp (EVar "stdlibRecorded") (EVar "idx"))) (fa "summaries" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fileSummaries") (EListLit)) (EListLit)) (EVar "target")) (EVar "facts")) (EVar "pos")) (EVar "decls"))) (fa "directives" (EApp (EVar "factDirectives") (EVar "facts"))) (fa "dirty" (EVar "True")))))))
 (DTypeSig false "lintOneFileFix" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))))))
 (DFunDef false "lintOneFileFix" ((PVar "idx") (PVar "unsafeMode") (PVar "onlyNames") (PVar "disableNames") (PVar "target")) (EMatch (EApp (EApp (EVar "readKeptTarget") (ELit (LString "lint"))) (EVar "target")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EVar "True")))) (arm (PCon "Ok" (PVar "src")) () (EBlock (DoLet false false (PVar "limit") (EIf (EVar "unsafeMode") (EVar "Unsafe") (EVar "Safe"))) (DoLet false false (PVar "place") (EApp (EApp (EVar "fixPlaceOf") (EVar "target")) (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fixSource") (EVar "idx")) (EVar "limit")) (EVar "onlyNames")) (EVar "disableNames")) (EVar "place")) (EVar "target")) (EVar "src")) (arm (PCon "Err" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "msg"))) (DoExpr (EVar "True")))) (arm (PCon "Ok" (PVar "run")) () (EIf (EApp (EApp (EApp (EVar "writeFixed") (EVar "target")) (EVar "src")) (EVar "run")) (EVar "True") (EBlock (DoLet false false (PVar "fixed") (EApp (EVar "fst") (EApp (EVar "runParts") (EVar "run")))) (DoLet false false (PVar "left") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "fixLeftovers") (EVar "idx")) (EVar "onlyNames")) (EVar "disableNames")) (EVar "place")) (EVar "target")) (EVar "fixed"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "leftoversText") (EVar "unsafeMode")) (EVar "target")) (EVar "left")) (arm (PCon "Some" (PVar "line")) () (EApp (EVar "putStrLn") (EVar "line"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EVar "False")))))))))))
-(DTypeSig true "leftoversText" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))) (TyApp (TyCon "Option") (TyCon "String"))))))
+(DTypeSig false "leftoversText" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Applicability"))) (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "leftoversText" (PWild PWild (PList)) (EVar "None"))
 (DFunDef false "leftoversText" ((PVar "unsafeMode") (PVar "target") (PVar "left")) (EBlock (DoLet false false (PVar "total") (EApp (EVar "listLen") (EVar "left"))) (DoLet false false (PVar "noFix") (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (EVar "isNone")) (EVar "left")))) (DoLet false false (PVar "unsafe") (EIf (EVar "unsafeMode") (ELit (LInt 0)) (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "Some") (EVar "Unsafe"))))) (EVar "left"))))) (DoLet false false (PVar "byHand") (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "Some") (EVar "Suggest"))))) (EVar "left")))) (DoLet false false (PVar "parts") (EApp (EApp (EMethodRef "filterMap") (EVar "identity")) (EListLit (EApp (EApp (EApp (EVar "countPart") (EVar "noFix")) (ELit (LString "has no automatic fix"))) (ELit (LString "have no automatic fix"))) (EApp (EApp (EApp (EVar "countPart") (EVar "unsafe")) (ELit (LString "needs `--unsafe-fixes`"))) (ELit (LString "need `--unsafe-fixes`"))) (EApp (EApp (EApp (EVar "countPart") (EVar "byHand")) (ELit (LString "has a fix to apply by hand"))) (ELit (LString "have a fix to apply by hand"))) (EApp (EApp (EApp (EVar "countPart") (EBinOp "-" (EBinOp "-" (EBinOp "-" (EVar "total") (EVar "noFix")) (EVar "unsafe")) (EVar "byHand"))) (ELit (LString "has a fix this run could not apply"))) (ELit (LString "have a fix this run could not apply")))))) (DoExpr (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "total")))) (ELit (LString " finding(s) left in "))) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "parts")))) (ELit (LString "; `medaka lint` lists them")))))))
 (DTypeSig false "countPart" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))

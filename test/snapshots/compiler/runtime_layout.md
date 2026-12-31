@@ -1,5 +1,5 @@
 # META
-source_lines=143
+source_lines=139
 stages=DESUGAR,MARK
 # SOURCE
 -- Native physical ABI facts shared with the generated C header.
@@ -8,7 +8,6 @@ export
 abiVersion : Int
 abiVersion = 5
 
-export
 wordBytes : Int
 wordBytes = 8
 
@@ -20,7 +19,6 @@ export
 reservedTypeBase : Int
 reservedTypeBase = 65536
 
-export
 papHeader : Int
 papHeader = -1
 
@@ -32,11 +30,9 @@ export
 closureCaptureStart : Int
 closureCaptureStart = 3
 
-export
 closureVectorSlot : Int
 closureVectorSlot = 2
 
-export
 applyBufferArity : Int
 applyBufferArity = 16
 
@@ -149,21 +145,21 @@ renderAbiHeader _ = stringConcat [
 (DUse false (UseAlias ("core") "$core"))
 (DTypeSig true "abiVersion" (TyCon "Int"))
 (DFunDef false "abiVersion" () (ELit (LInt 5)))
-(DTypeSig true "wordBytes" (TyCon "Int"))
+(DTypeSig false "wordBytes" (TyCon "Int"))
 (DFunDef false "wordBytes" () (ELit (LInt 8)))
 (DTypeSig true "ctorTagShift" (TyCon "Int"))
 (DFunDef false "ctorTagShift" () (ELit (LInt 4294967296)))
 (DTypeSig true "reservedTypeBase" (TyCon "Int"))
 (DFunDef false "reservedTypeBase" () (ELit (LInt 65536)))
-(DTypeSig true "papHeader" (TyCon "Int"))
+(DTypeSig false "papHeader" (TyCon "Int"))
 (DFunDef false "papHeader" () (EUnOp "-" (ELit (LInt 1))))
 (DTypeSig true "closureCodeSlot" (TyCon "Int"))
 (DFunDef false "closureCodeSlot" () (ELit (LInt 1)))
 (DTypeSig true "closureCaptureStart" (TyCon "Int"))
 (DFunDef false "closureCaptureStart" () (ELit (LInt 3)))
-(DTypeSig true "closureVectorSlot" (TyCon "Int"))
+(DTypeSig false "closureVectorSlot" (TyCon "Int"))
 (DFunDef false "closureVectorSlot" () (ELit (LInt 2)))
-(DTypeSig true "applyBufferArity" (TyCon "Int"))
+(DTypeSig false "applyBufferArity" (TyCon "Int"))
 (DFunDef false "applyBufferArity" () (ELit (LInt 16)))
 (DTypeSig true "siteFileShift" (TyCon "Int"))
 (DFunDef false "siteFileShift" () (ELit (LInt 44)))
@@ -187,21 +183,21 @@ renderAbiHeader _ = stringConcat [
 (DUse false (UseAlias ("core") "$core"))
 (DTypeSig true "abiVersion" (TyCon "Int"))
 (DFunDef false "abiVersion" () (ELit (LInt 5)))
-(DTypeSig true "wordBytes" (TyCon "Int"))
+(DTypeSig false "wordBytes" (TyCon "Int"))
 (DFunDef false "wordBytes" () (ELit (LInt 8)))
 (DTypeSig true "ctorTagShift" (TyCon "Int"))
 (DFunDef false "ctorTagShift" () (ELit (LInt 4294967296)))
 (DTypeSig true "reservedTypeBase" (TyCon "Int"))
 (DFunDef false "reservedTypeBase" () (ELit (LInt 65536)))
-(DTypeSig true "papHeader" (TyCon "Int"))
+(DTypeSig false "papHeader" (TyCon "Int"))
 (DFunDef false "papHeader" () (EUnOp "-" (ELit (LInt 1))))
 (DTypeSig true "closureCodeSlot" (TyCon "Int"))
 (DFunDef false "closureCodeSlot" () (ELit (LInt 1)))
 (DTypeSig true "closureCaptureStart" (TyCon "Int"))
 (DFunDef false "closureCaptureStart" () (ELit (LInt 3)))
-(DTypeSig true "closureVectorSlot" (TyCon "Int"))
+(DTypeSig false "closureVectorSlot" (TyCon "Int"))
 (DFunDef false "closureVectorSlot" () (ELit (LInt 2)))
-(DTypeSig true "applyBufferArity" (TyCon "Int"))
+(DTypeSig false "applyBufferArity" (TyCon "Int"))
 (DFunDef false "applyBufferArity" () (ELit (LInt 16)))
 (DTypeSig true "siteFileShift" (TyCon "Int"))
 (DFunDef false "siteFileShift" () (ELit (LInt 44)))

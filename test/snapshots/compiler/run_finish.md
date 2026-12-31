@@ -10,7 +10,7 @@ import tools.vm_run.{
 import tools.vm_report.{VmReportSpec(..)}
 import eval.eval.{evalModulesOutputRunFacts}
 import eval.abort.{currentEvalFile, runJsonMode, pendingRunDiags}
-import driver.loader.{clearLoadedSourceRecords}
+import driver.load_records.{clearLoadedSourceRecords}
 import types.module_interface.{retainModuleInterfaces}
 import driver.main_autoprint.{executedFromReport, heldEntryMain}
 import types.effect_domain.{Param}
@@ -209,7 +209,7 @@ finishRun options program entry warnings abort abortJson postPerf =
 (DUse false (UseGroup ("tools" "vm_report") ((mem "VmReportSpec" true))))
 (DUse false (UseGroup ("eval" "eval") ((mem "evalModulesOutputRunFacts" false))))
 (DUse false (UseGroup ("eval" "abort") ((mem "currentEvalFile" false) (mem "runJsonMode" false) (mem "pendingRunDiags" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "clearLoadedSourceRecords" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "clearLoadedSourceRecords" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedFromReport" false) (mem "heldEntryMain" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
@@ -243,7 +243,7 @@ finishRun options program entry warnings abort abortJson postPerf =
 (DUse false (UseGroup ("tools" "vm_report") ((mem "VmReportSpec" true))))
 (DUse false (UseGroup ("eval" "eval") ((mem "evalModulesOutputRunFacts" false))))
 (DUse false (UseGroup ("eval" "abort") ((mem "currentEvalFile" false) (mem "runJsonMode" false) (mem "pendingRunDiags" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "clearLoadedSourceRecords" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "clearLoadedSourceRecords" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "retainModuleInterfaces" false))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedFromReport" false) (mem "heldEntryMain" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))

@@ -1,5 +1,5 @@
 # META
-source_lines=307
+source_lines=306
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_options.mdk — what a caller asks one `medaka test` run to
@@ -116,8 +116,7 @@ testHelpText = stringConcat [
 -- `=`-form, which nothing parses as `--engines`) vanish, so the run would fall
 -- back to the default engine and exit 0 with no diagnostic.  The spec below
 -- rejects it instead.
--- Declaration order is the roster order, reproducing the old
--- `testBoolFlags ++ testValueFlags` rendering.
+-- Declaration order is the roster order.
 --
 -- `--seed`/`--cases` are `value`, not `intValue`, and `--engines` is `value`,
 -- not `oneOf`: their rejection sentences are `parseTestIntFlag`'s and

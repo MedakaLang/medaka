@@ -1,5 +1,5 @@
 # META
-source_lines=635
+source_lines=634
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scheme: type schemes at both ends: the quantification of a type at a binding boundary
@@ -471,7 +471,7 @@ instantiateLegacyVarTracked mctx x id s =
 --       prelude function the module's scope binds, and to none where a graph has no mark sets.
 --   (3) #1114/#845 — crossModuleSchemeOblsQualRef, the (module, name)-attributed
 --       snapshot of every USER module's own schemeObligationsRef.  Lookups (1) and (2)
---       between them cover only DECLARED contexts (funConstraintsRef, whose inferred
+--       between them cover only DECLARED contexts (funPredicateSlotsRef, whose inferred
 --       half is `dictEligibleSetRef`-gated and empty on the check path) and CORE.  An
 --       UNSIGNATURED constrained export of a user module — `export f x = go x where go
 --       n = n + 1`, whose `Num a =>` is inferred, not written — is in NEITHER, so its
@@ -490,7 +490,6 @@ instantiateLegacyVarTracked mctx x id s =
 -- prelude, so no arm of `importedSchemeOblEntries` ever emits one.  The populations are therefore
 -- disjoint by construction, and the one case where both could answer — a user module exporting a
 -- name core also defines — is exactly the case where the import-scoped answer is the right one.
-export
 declaredCrossModuleObls : ModuleCtx -> String -> Option (List VecObl)
 declaredCrossModuleObls mctx x = match qualConstraintDecl mctx x
   -- (1) needs the entry's vectors and not its slots alone: a slot without its vector is an
@@ -727,7 +726,7 @@ lookupSchemeOblsByName x rows =
 (DFunDef false "zipSlotVecs" ((PCons (PVar "s") (PVar "rest")) (PCons (PVar "v") (PVar "vs"))) (EBinOp "::" (ETuple (EVar "s") (EVar "v")) (EApp (EApp (EVar "zipSlotVecs") (EVar "rest")) (EVar "vs"))))
 (DTypeSig true "instantiateLegacyVarTracked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation"))))))
 (DFunDef false "instantiateLegacyVarTracked" ((PVar "mctx") (PVar "x") (PVar "id") (PVar "s")) (EMatch (EApp (EApp (EApp (EVar "lookupSchemeObls") (EVar "x")) (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value")) (arm (PCon "Some" (PVar "obs")) () (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EVar "instantiateValueTracked") (EVar "mctx")) (EVar "x")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeCallObligations") (EVar "mctx")) (EVar "id")) (EVar "obs")) (EFieldAccess (EVar "inst") "mtiSubstitution"))) (DoExpr (EVar "inst")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "declaredCrossModuleObls") (EVar "mctx")) (EVar "x")) (arm (PCon "Some" (PVar "obs")) () (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EVar "instantiateValueTracked") (EVar "mctx")) (EVar "x")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeCallObligations") (EVar "mctx")) (EVar "id")) (EVar "obs")) (EFieldAccess (EVar "inst") "mtiSubstitution"))) (DoExpr (EVar "inst")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "instantiateValueTracked") (EVar "mctx")) (EVar "x")) (EVar "s")))))))
-(DTypeSig true "declaredCrossModuleObls" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "VecObl"))))))
+(DTypeSig false "declaredCrossModuleObls" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "VecObl"))))))
 (DFunDef false "declaredCrossModuleObls" ((PVar "mctx") (PVar "x")) (EMatch (EApp (EApp (EVar "qualConstraintDecl") (EVar "mctx")) (EVar "x")) (arm (PCon "Some" (PVar "d")) () (EApp (EVar "Some") (EApp (EVar "vecOblsOfSlotVecs") (EApp (EApp (EVar "zipSlotVecs") (EFieldAccess (EVar "d") "cdSlots")) (EFieldAccess (EVar "d") "cdArgs"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "qualSchemeOblsFor") (EVar "mctx")) (EVar "x")) (arm (PCon "Some" (PVar "obs")) () (EApp (EVar "Some") (EVar "obs"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "x")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value")))))))
 (DTypeSig false "qualSchemeOblsFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "VecObl"))))))
 (DFunDef false "qualSchemeOblsFor" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "importedSchemeOblsRef") "value")))
@@ -834,7 +833,7 @@ lookupSchemeOblsByName x rows =
 (DFunDef false "zipSlotVecs" ((PCons (PVar "s") (PVar "rest")) (PCons (PVar "v") (PVar "vs"))) (EBinOp "::" (ETuple (EVar "s") (EVar "v")) (EApp (EApp (EVar "zipSlotVecs") (EVar "rest")) (EVar "vs"))))
 (DTypeSig true "instantiateLegacyVarTracked" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "MethodTrackedInstantiation"))))))
 (DFunDef false "instantiateLegacyVarTracked" ((PVar "mctx") (PVar "x") (PVar "id") (PVar "s")) (EMatch (EApp (EApp (EApp (EVar "lookupSchemeObls") (EVar "x")) (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value")) (arm (PCon "Some" (PVar "obs")) () (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EVar "instantiateValueTracked") (EVar "mctx")) (EVar "x")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeCallObligations") (EVar "mctx")) (EVar "id")) (EVar "obs")) (EFieldAccess (EVar "inst") "mtiSubstitution"))) (DoExpr (EVar "inst")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "declaredCrossModuleObls") (EVar "mctx")) (EVar "x")) (arm (PCon "Some" (PVar "obs")) () (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EVar "instantiateValueTracked") (EVar "mctx")) (EVar "x")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordSchemeCallObligations") (EVar "mctx")) (EVar "id")) (EVar "obs")) (EFieldAccess (EVar "inst") "mtiSubstitution"))) (DoExpr (EVar "inst")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "instantiateValueTracked") (EVar "mctx")) (EVar "x")) (EVar "s")))))))
-(DTypeSig true "declaredCrossModuleObls" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "VecObl"))))))
+(DTypeSig false "declaredCrossModuleObls" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "VecObl"))))))
 (DFunDef false "declaredCrossModuleObls" ((PVar "mctx") (PVar "x")) (EMatch (EApp (EApp (EVar "qualConstraintDecl") (EVar "mctx")) (EVar "x")) (arm (PCon "Some" (PVar "d")) () (EApp (EVar "Some") (EApp (EVar "vecOblsOfSlotVecs") (EApp (EApp (EVar "zipSlotVecs") (EFieldAccess (EVar "d") "cdSlots")) (EFieldAccess (EVar "d") "cdArgs"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "qualSchemeOblsFor") (EVar "mctx")) (EVar "x")) (arm (PCon "Some" (PVar "obs")) () (EApp (EVar "Some") (EVar "obs"))) (arm (PCon "None") () (EApp (EApp (EVar "omLookup") (EVar "x")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "coreSchemeObligationsRef") "value")))))))
 (DTypeSig false "qualSchemeOblsFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "VecObl"))))))
 (DFunDef false "qualSchemeOblsFor" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "importedSchemeOblsRef") "value")))

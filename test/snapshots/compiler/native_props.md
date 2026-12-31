@@ -1,5 +1,5 @@
 # META
-source_lines=2303
+source_lines=2305
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -24,10 +24,11 @@ import driver.build_request.{
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
-import driver.loader.{
-  findProjectRootOrSelf, importSpellingOf, readDeps, targetEntryRoots,
-  targetSearchRoots
+import driver.search_roots.{
+  findProjectRootOrSelf, targetEntryRoots, targetSearchRoots
 }
+import driver.import_spelling.{importSpellingOf}
+import driver.project_manifest.{readDeps}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{
   initList, joinNl, joinWith, setRefName, splitNl, listLen, preludeModuleId,
@@ -48,7 +49,8 @@ import tools.probe_transcript.{
   runtimeDependencyPrefix, runtimeShimModule, sentinelLine, startTag,
   tagsInOrder, valuePrintExprWith
 }
-import tools.printer.{defRhsToLexableString, ppTy}
+import tools.printer.{defRhsToLexableString}
+import tools.printer_types.{ppTy}
 import tools.prop_plan.{
   PlanModule(..), TypeKey(..), CustomPlan(..), PlanEnv(..), GenPlan(..),
   PlanDef(..), PlanCtor(..), PlanField(..), PlanError(..), PlanErrorReason(..),
@@ -2316,7 +2318,9 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
 (DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRootOrSelf" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "importSpellingOf" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "preludeModuleId" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "printedUnder" false))))
@@ -2324,7 +2328,8 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeLabel" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "ProbeRun" false) (mem "Section" true) (mem "abortLine" false) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "entryArms" false) (mem "resumeAfter" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "Region" false) (mem "Splice" false) (mem "declRegions" false) (mem "linesIn" false) (mem "noSplice" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false) (mem "coreAlias" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "defRhsToLexableString" false) (mem "ppTy" false))))
+(DUse false (UseGroup ("tools" "printer") ((mem "defRhsToLexableString" false))))
+(DUse false (UseGroup ("tools" "printer_types") ((mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "TypeKey" true) (mem "CustomPlan" true) (mem "PlanEnv" true) (mem "GenPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanField" true) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "PlanVisibility" true) (mem "planErrorText" false) (mem "buildPlanEnvModules" false) (mem "planFor" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "typeKeyWord" false) (mem "ctorWeights" false) (mem "listLengthBound" false) (mem "listBoundDecays" false) (mem "listLenMax" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "maxGenDepth" false) (mem "SoftWeight" true) (mem "softCtorWeights" false) (mem "builtinOrigin" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngModulus" false) (mem "structuralRngMultiplier" false) (mem "structuralRngIncrement" false) (mem "structuralRngMixMultiplier1" false) (mem "structuralRngMixMultiplier2" false) (mem "structuralRngWordModulus" false) (mem "structuralRngWordHalf" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false) (mem "shrinkFuel" false) (mem "noInputsDetail" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "filterProps" false) (mem "PropRequest" true) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))
@@ -2890,7 +2895,9 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
 (DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRootOrSelf" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "importSpellingOf" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "preludeModuleId" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "printedUnder" false))))
@@ -2898,7 +2905,8 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseAlias ("int") "Int"))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeLabel" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "ProbeRun" false) (mem "Section" true) (mem "abortLine" false) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "entryArms" false) (mem "resumeAfter" false) (mem "mintNonce" false) (mem "freshProbeNonce" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "Region" false) (mem "Splice" false) (mem "declRegions" false) (mem "linesIn" false) (mem "noSplice" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false) (mem "coreAlias" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "startTag" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "defRhsToLexableString" false) (mem "ppTy" false))))
+(DUse false (UseGroup ("tools" "printer") ((mem "defRhsToLexableString" false))))
+(DUse false (UseGroup ("tools" "printer_types") ((mem "ppTy" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" true) (mem "TypeKey" true) (mem "CustomPlan" true) (mem "PlanEnv" true) (mem "GenPlan" true) (mem "PlanDef" true) (mem "PlanCtor" true) (mem "PlanField" true) (mem "PlanError" true) (mem "PlanErrorReason" true) (mem "PlanVisibility" true) (mem "planErrorText" false) (mem "buildPlanEnvModules" false) (mem "planFor" false) (mem "planDef" false) (mem "instantiateCtor" false) (mem "typeKeyWord" false) (mem "ctorWeights" false) (mem "listLengthBound" false) (mem "listBoundDecays" false) (mem "listLenMax" false) (mem "optionWeights" false) (mem "resultWeights" false) (mem "maxGenDepth" false) (mem "SoftWeight" true) (mem "softCtorWeights" false) (mem "builtinOrigin" false) (mem "intMin" false) (mem "intMax" false) (mem "structuralRngModulus" false) (mem "structuralRngMultiplier" false) (mem "structuralRngIncrement" false) (mem "structuralRngMixMultiplier1" false) (mem "structuralRngMixMultiplier2" false) (mem "structuralRngWordModulus" false) (mem "structuralRngWordHalf" false) (mem "ShrinkAction" true) (mem "shrinkActions" false) (mem "IntShrinkStep" true) (mem "intShrinkSteps" false) (mem "shrinkFuel" false) (mem "noInputsDetail" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" true) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "filterProps" false) (mem "PropRequest" true) (mem "propRequestName" false) (mem "propRequestSeed" false) (mem "propRequestCases" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))

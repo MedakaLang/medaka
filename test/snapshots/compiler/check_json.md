@@ -1,5 +1,5 @@
 # META
-source_lines=375
+source_lines=379
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/check_json.mdk — `check` as a JSON report, from a file or from a text, for
@@ -32,12 +32,17 @@ import list.{last}
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..), TraceSink}
 import types.target_profile.{selectedProfile}
-import driver.loader.{
-  LoadError(..), LoadedDecls(..), ModuleParser, OverrideNote(..), textEntry,
-  loadProgramFilesUsing, idAndDecls, projectTrust, stdlibOwnership,
-  targetSearchRoots, availableModulesText, entryDirectory, importWritten,
-  missingModuleHelp, findProjectRootOrSelf, siblingPairsOf
+import driver.load_error.{LoadError(..)}
+import driver.load_records.{LoadedDecls(..), idAndDecls}
+import driver.loader.{ModuleParser, loadProgramFilesUsing}
+import driver.override_notes.{OverrideNote(..)}
+import driver.entry_file.{textEntry, entryDirectory}
+import driver.module_trust.{projectTrust, stdlibOwnership}
+import driver.search_roots.{targetSearchRoots, findProjectRootOrSelf}
+import driver.missing_module.{
+  availableModulesText, importWritten, missingModuleHelp
 }
+import driver.test_siblings.{siblingPairsOf}
 import support.path.{dirOf}
 import support.util.{lookupAssoc, anyList}
 import backend.llvm_symbols as LlvmSymbols
@@ -339,7 +344,6 @@ cjGraphParts target stdlibDir mods results =
 
 -- The envelope of a failed load, for an entry that parses.  A parse error of an
 -- imported module is under that module's file and rendered against its source.
-export
 checkJsonLoadErr : TextJudge ->
   String ->
   String ->
@@ -396,7 +400,15 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "TraceSink" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "LoadedDecls" true) (mem "ModuleParser" false) (mem "OverrideNote" true) (mem "textEntry" false) (mem "loadProgramFilesUsing" false) (mem "idAndDecls" false) (mem "projectTrust" false) (mem "stdlibOwnership" false) (mem "targetSearchRoots" false) (mem "availableModulesText" false) (mem "entryDirectory" false) (mem "importWritten" false) (mem "missingModuleHelp" false) (mem "findProjectRootOrSelf" false) (mem "siblingPairsOf" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "ModuleParser" false) (mem "loadProgramFilesUsing" false))))
+(DUse false (UseGroup ("driver" "override_notes") ((mem "OverrideNote" true))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "textEntry" false) (mem "entryDirectory" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "projectTrust" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "missing_module") ((mem "availableModulesText" false) (mem "importWritten" false) (mem "missingModuleHelp" false))))
+(DUse false (UseGroup ("driver" "test_siblings") ((mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "anyList" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
@@ -435,7 +447,7 @@ withModulesHelp _ _ d = d
 (DFunDef false "judgeQuery" ((PVar "exportsFor") (PVar "query")) (EBlock (DoLet false false (PVar "analysis") (EApp (EApp (EVar "analyzeProjectResolved") (EVar "exportsFor")) (EVar "query"))) (DoExpr (EMatch (EFieldAccess (EVar "analysis") "paDiags") (arm (PList) () (EListLit)) (arm (PVar "buckets") () (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "identity")) (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EFieldAccess (EVar "query") "pqLoad") "plEntry")) (EVar "buckets"))))))))
 (DTypeSig true "cjGraphParts" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool"))))))))
 (DFunDef false "cjGraphParts" ((PVar "target") (PVar "stdlibDir") (PVar "mods") (PVar "results")) (EBlock (DoLet false false (PVar "hasErr") (EApp (EVar "anyErrorIn") (EVar "results"))) (DoLet false false (PVar "mainWarns") (EMatch (ETuple (EVar "hasErr") (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "last") (EVar "mods")))) (arm (PTuple (PCon "False") (PCon "Some" (PVar "edecls"))) () (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "edecls"))) (arm PWild () (EListLit)))) (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (EVar "readDiagSrc")) (EVar "results"))) (DoLet false false (PVar "root") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (DoLet false false (PVar "relFiles") (EApp (EApp (EVar "map") (EApp (EVar "relFileDiags") (EVar "root"))) (EVar "files"))) (DoLet false false (PVar "entryKey") (EApp (EApp (EVar "relDiagPath") (EVar "root")) (EVar "target"))) (DoExpr (ETuple (EApp (EApp (EVar "CjParts") (EVar "entryKey")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EVar "entryKey")) (EVar "mainWarns")) (EVar "relFiles"))) (EVar "hasErr")))))
-(DTypeSig true "checkJsonLoadErr" (TyFun (TyCon "TextJudge") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool")))))))))
+(DTypeSig false "checkJsonLoadErr" (TyFun (TyCon "TextJudge") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool")))))))))
 (DFunDef false "checkJsonLoadErr" ((PVar "judge") (PVar "target") PWild PWild (PCon "LoadParseFailed" (PVar "mpath") (PVar "msrc") (PVar "pe"))) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "judgeInProject") (EVar "judge")) (EVar "target"))) (DoExpr (ETuple (EApp (EVar "CjRendered") (EApp (EApp (EApp (EApp (EVar "cjParseErrJson") (EVar "own")) (EVar "mpath")) (EVar "msrc")) (EVar "pe"))) (EVar "True")))))
 (DFunDef false "checkJsonLoadErr" (PWild (PVar "target") (PVar "src") (PVar "stdlibDir") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "fsrc") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "src")) (EVar "target")) (EVar "le"))) (DoExpr (ETuple (EApp (EApp (EVar "CjParts") (EVar "target")) (EListLit (ERecordCreate "FileDiags" ((fa "path" (EVar "file")) (fa "source" (EVar "fsrc")) (fa "diags" (EListLit (EApp (EApp (EApp (EVar "withModulesHelp") (EVar "stdlibDir")) (EVar "le")) (EVar "d")))))))) (EVar "True")))))
 (DTypeSig true "withModulesHelp" (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyFun (TyCon "Diag") (TyEffect ("IO") None (TyCon "Diag"))))))
@@ -460,7 +472,15 @@ withModulesHelp _ _ d = d
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "TraceSink" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "LoadedDecls" true) (mem "ModuleParser" false) (mem "OverrideNote" true) (mem "textEntry" false) (mem "loadProgramFilesUsing" false) (mem "idAndDecls" false) (mem "projectTrust" false) (mem "stdlibOwnership" false) (mem "targetSearchRoots" false) (mem "availableModulesText" false) (mem "entryDirectory" false) (mem "importWritten" false) (mem "missingModuleHelp" false) (mem "findProjectRootOrSelf" false) (mem "siblingPairsOf" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "ModuleParser" false) (mem "loadProgramFilesUsing" false))))
+(DUse false (UseGroup ("driver" "override_notes") ((mem "OverrideNote" true))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "textEntry" false) (mem "entryDirectory" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "projectTrust" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "missing_module") ((mem "availableModulesText" false) (mem "importWritten" false) (mem "missingModuleHelp" false))))
+(DUse false (UseGroup ("driver" "test_siblings") ((mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "anyList" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
@@ -499,7 +519,7 @@ withModulesHelp _ _ d = d
 (DFunDef false "judgeQuery" ((PVar "exportsFor") (PVar "query")) (EBlock (DoLet false false (PVar "analysis") (EApp (EApp (EVar "analyzeProjectResolved") (EVar "exportsFor")) (EVar "query"))) (DoExpr (EMatch (EFieldAccess (EVar "analysis") "paDiags") (arm (PList) () (EListLit)) (arm (PVar "buckets") () (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "identity")) (EApp (EApp (EVar "lookupAssoc") (EFieldAccess (EFieldAccess (EVar "query") "pqLoad") "plEntry")) (EVar "buckets"))))))))
 (DTypeSig true "cjGraphParts" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool"))))))))
 (DFunDef false "cjGraphParts" ((PVar "target") (PVar "stdlibDir") (PVar "mods") (PVar "results")) (EBlock (DoLet false false (PVar "hasErr") (EApp (EVar "anyErrorIn") (EVar "results"))) (DoLet false false (PVar "mainWarns") (EMatch (ETuple (EVar "hasErr") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "last") (EVar "mods")))) (arm (PTuple (PCon "False") (PCon "Some" (PVar "edecls"))) () (EApp (EApp (EApp (EApp (EVar "mainShapeWarnings") (EListLit)) (EListLit)) (EListLit)) (EVar "edecls"))) (arm PWild () (EListLit)))) (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (EVar "readDiagSrc")) (EVar "results"))) (DoLet false false (PVar "root") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (DoLet false false (PVar "relFiles") (EApp (EApp (EMethodRef "map") (EApp (EVar "relFileDiags") (EVar "root"))) (EVar "files"))) (DoLet false false (PVar "entryKey") (EApp (EApp (EVar "relDiagPath") (EVar "root")) (EVar "target"))) (DoExpr (ETuple (EApp (EApp (EVar "CjParts") (EVar "entryKey")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EVar "entryKey")) (EVar "mainWarns")) (EVar "relFiles"))) (EVar "hasErr")))))
-(DTypeSig true "checkJsonLoadErr" (TyFun (TyCon "TextJudge") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool")))))))))
+(DTypeSig false "checkJsonLoadErr" (TyFun (TyCon "TextJudge") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyEffect ("IO") None (TyTuple (TyCon "CheckJson") (TyCon "Bool")))))))))
 (DFunDef false "checkJsonLoadErr" ((PVar "judge") (PVar "target") PWild PWild (PCon "LoadParseFailed" (PVar "mpath") (PVar "msrc") (PVar "pe"))) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "judgeInProject") (EVar "judge")) (EVar "target"))) (DoExpr (ETuple (EApp (EVar "CjRendered") (EApp (EApp (EApp (EApp (EVar "cjParseErrJson") (EVar "own")) (EVar "mpath")) (EVar "msrc")) (EVar "pe"))) (EVar "True")))))
 (DFunDef false "checkJsonLoadErr" (PWild (PVar "target") (PVar "src") (PVar "stdlibDir") (PVar "le")) (EBlock (DoLet false false (PTuple (PVar "file") (PVar "fsrc") (PVar "d")) (EApp (EApp (EApp (EApp (EVar "loadErrorDiag") (EApp (EVar "Some") (EVar "stdlibDir"))) (EVar "src")) (EVar "target")) (EVar "le"))) (DoExpr (ETuple (EApp (EApp (EVar "CjParts") (EVar "target")) (EListLit (ERecordCreate "FileDiags" ((fa "path" (EVar "file")) (fa "source" (EVar "fsrc")) (fa "diags" (EListLit (EApp (EApp (EApp (EVar "withModulesHelp") (EVar "stdlibDir")) (EVar "le")) (EVar "d")))))))) (EVar "True")))))
 (DTypeSig true "withModulesHelp" (TyFun (TyCon "String") (TyFun (TyCon "LoadError") (TyFun (TyCon "Diag") (TyEffect ("IO") None (TyCon "Diag"))))))

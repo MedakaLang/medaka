@@ -1,5 +1,5 @@
 # META
-source_lines=545
+source_lines=544
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/call_modes.mdk - how each application calls its head: the arity a
@@ -76,7 +76,6 @@ entryArityRow ent =
   (entryArityKey (implEntryMethodName ent) (entryKey ent), entryValueArity ent)
 
 -- the parameters an entry or binding takes after its leading dictionaries
-export
 valueArity : List Pat -> Int
 valueArity pats = listLen pats - leadingDictParams pats
 
@@ -569,7 +568,7 @@ tailStmts tl (st :: rest) = mapStmt (tailExpr False) st :: tailStmts tl rest
 (DFunDef false "clausesArity" ((PList)) (ELit (LInt 0)))
 (DTypeSig true "entryArityRow" (TyFun (TyCon "CImplEntry") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "entryArityRow" ((PVar "ent")) (ETuple (EApp (EApp (EVar "entryArityKey") (EApp (EVar "implEntryMethodName") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent"))) (EApp (EVar "entryValueArity") (EVar "ent"))))
-(DTypeSig true "valueArity" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))
+(DTypeSig false "valueArity" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))
 (DFunDef false "valueArity" ((PVar "pats")) (EBinOp "-" (EApp (EVar "listLen") (EVar "pats")) (EApp (EVar "leadingDictParams") (EVar "pats"))))
 (DTypeSig false "leastEntryArities" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "leastEntryArities" ((PList) (PVar "acc")) (EVar "acc"))
@@ -739,7 +738,7 @@ tailStmts tl (st :: rest) = mapStmt (tailExpr False) st :: tailStmts tl rest
 (DFunDef false "clausesArity" ((PList)) (ELit (LInt 0)))
 (DTypeSig true "entryArityRow" (TyFun (TyCon "CImplEntry") (TyTuple (TyCon "String") (TyCon "Int"))))
 (DFunDef false "entryArityRow" ((PVar "ent")) (ETuple (EApp (EApp (EVar "entryArityKey") (EApp (EVar "implEntryMethodName") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent"))) (EApp (EVar "entryValueArity") (EVar "ent"))))
-(DTypeSig true "valueArity" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))
+(DTypeSig false "valueArity" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Int")))
 (DFunDef false "valueArity" ((PVar "pats")) (EBinOp "-" (EApp (EVar "listLen") (EVar "pats")) (EApp (EVar "leadingDictParams") (EVar "pats"))))
 (DTypeSig false "leastEntryArities" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "leastEntryArities" ((PList) (PVar "acc")) (EVar "acc"))

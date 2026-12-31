@@ -18,9 +18,9 @@ import support.stage_count.{stageExit}
 import support.path.{canonicalOrSelf}
 import args.{Args(..), flag, flagValue}
 import tools.target_parse.{parsedTarget, parseTargetResult}
-import driver.loader.{
-  readKeptTarget, typedFile, targetSearchRoots, findProjectRoot
-}
+import driver.source_read.{readKeptTarget}
+import driver.entry_file.{typedFile}
+import driver.search_roots.{targetSearchRoots, findProjectRoot}
 import driver.front_gate.{entryParseErrorText}
 import driver.run_envelope.{pendingEnvelopeExtras}
 import json.{Json(..), render}
@@ -250,7 +250,9 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("args") ((mem "Args" true) (mem "flag" false) (mem "flagValue" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parsedTarget" false) (mem "parseTargetResult" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readKeptTarget" false) (mem "typedFile" false) (mem "targetSearchRoots" false) (mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "typedFile" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false) (mem "findProjectRoot" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "entryParseErrorText" false))))
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingEnvelopeExtras" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
@@ -302,7 +304,9 @@ reportSupervisedTrees stdlibDir rtPath corePath = match (
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("args") ((mem "Args" true) (mem "flag" false) (mem "flagValue" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parsedTarget" false) (mem "parseTargetResult" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "readKeptTarget" false) (mem "typedFile" false) (mem "targetSearchRoots" false) (mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "typedFile" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false) (mem "findProjectRoot" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "entryParseErrorText" false))))
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingEnvelopeExtras" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))

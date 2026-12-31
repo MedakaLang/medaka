@@ -5,7 +5,7 @@ stages=DESUGAR,MARK
 -- compiler/tools/lint_scope.mdk — the per-file scope model of the lint rules: every
 -- binder of one file with its kind and span, and for every identifier use the
 -- binder it resolves to.  Built from the raw (pre-desugar) AST with a scope
--- it carries down, the walk `tools/refindex.mdk` runs for references, but without its
+-- it carries down, the walk `tools/refindex_walk.mdk` runs for references, but without its
 -- project-wide index tables: one file in, one immutable value out.
 --
 -- A use resolves to the innermost level that binds its name; a file's own
@@ -221,7 +221,7 @@ importUses fs =
 
 -- A name the walk meets where no expression variable stands counts as a use of
 -- the binder it resolves to, without becoming a `Use` (the position tables and
--- `allUses` keep describing expression variables only).
+-- `FileScopes`' list of uses keep describing expression variables only).
 noteMentions : W -> Scope -> List String -> Unit
 noteMentions w scope names = each (noteMention w scope) names
 

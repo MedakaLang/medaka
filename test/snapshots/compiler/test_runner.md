@@ -1,5 +1,5 @@
 # META
-source_lines=199
+source_lines=186
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted `test "…" = <expr>` runner (Phase 127 restored 2026-07-11).
@@ -81,7 +81,7 @@ runOneTestEnv evalEnv body =
 
 -- ── the externs a test may reach under the interpreter ──────────────────────
 -- The interpreter runs `test "…"` bodies with the externs of
--- `eval.testCapableExterns`: the clock, the GC counter, the random generator and
+-- `eval.externs.testCapableExterns`: the clock, the GC counter, the random generator and
 -- stderr.  Any other that touches the host is unbound there, and reaching one
 -- would panic in the middle of the run with a message about the interpreter.
 --
@@ -95,14 +95,7 @@ runOneTestEnv evalEnv body =
 -- misses the interpreter's own panic still reports.  Naming an extern the tests do
 -- not reach would refuse a file that runs, which is why local names are taken
 -- away: `runCommandOk cmd args` has a parameter `args`, which is also an extern.
-export
-uncapableExterns : List Decl ->
-  List (String, Value e) ->
-  List NamedTest ->
-  List String
-uncapableExterns corpus env tests =
-  uncapableExternNames corpus (boundNameSet env) tests
-
+--
 -- Capability prechecking needs only names.  Reading the environment frame
 -- shape avoids flattening or forcing the values in the root evaluator cells.
 export
@@ -130,12 +123,6 @@ uncapableExternNames corpus bound tests =
           (t => freeRefsOf (DFunDef False "" [] t.body noDeclLoc noBinderId))
           tests)
       filterList (n => has n seen) unbound
-
-boundNameSet : List (String, Value e) -> HashMap String Unit
-boundNameSet env =
-  let s = new ()
-  insertNames (map fst env) s
-  s
 
 boundFrameNameSet : List (List (String, Ref (Value e))) -> HashMap String Unit
 boundFrameNameSet frames =
@@ -226,14 +213,10 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DFunDef false "operandText" ((PVar "v")) (EMatch (EApp (EVar "force") (EVar "v")) (arm (PCon "VString" (PVar "s")) () (EVar "s")) (arm (PVar "other") () (EApp (EVar "ppValue") (EVar "other")))))
 (DTypeSig true "runOneTestEnv" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Expr") (TyEffect () (Some "e") (TyCon "ExResult")))))
 (DFunDef false "runOneTestEnv" ((PVar "evalEnv") (PVar "body")) (EBlock (DoLet false false (PVar "env") (EApp (EApp (EVar "extendEnv") (EVar "evalEnv")) (EListLit))) (DoExpr (EMatch (EApp (EVar "force") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "body"))) (arm (PCon "VCon" (PLit (LString "Pass")) (PList (PVar "e") (PVar "a"))) () (EApp (EApp (EVar "Pass") (EApp (EVar "operandText") (EVar "e"))) (EApp (EVar "operandText") (EVar "a")))) (arm (PCon "VCon" (PLit (LString "Fail")) (PList (PVar "m") (PVar "e") (PVar "a"))) () (EApp (EApp (EApp (EVar "Fail") (EApp (EVar "operandText") (EVar "m"))) (EApp (EVar "operandText") (EVar "e"))) (EApp (EVar "operandText") (EVar "a")))) (arm (PVar "other") () (EApp (EVar "Errored") (EBinOp "++" (ELit (LString "test body did not evaluate to an Expectation: ")) (EApp (EVar "ppValue") (EVar "other")))))))))
-(DTypeSig true "uncapableExterns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "uncapableExterns" ((PVar "corpus") (PVar "env") (PVar "tests")) (EApp (EApp (EApp (EVar "uncapableExternNames") (EVar "corpus")) (EApp (EVar "boundNameSet") (EVar "env"))) (EVar "tests")))
 (DTypeSig true "uncapableExternsEnv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "uncapableExternsEnv" ((PVar "corpus") (PVar "env") (PVar "tests")) (EApp (EApp (EApp (EVar "uncapableExternNames") (EVar "corpus")) (EApp (EVar "boundFrameNameSet") (EApp (EVar "envFrameCells") (EVar "env")))) (EVar "tests")))
 (DTypeSig false "uncapableExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "uncapableExternNames" ((PVar "corpus") (PVar "bound") (PVar "tests")) (EBlock (DoLet false false (PVar "unbound") (EApp (EApp (EVar "unboundExternNames") (EVar "corpus")) (EVar "bound"))) (DoExpr (EMatch (EVar "unbound") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "markReachable") (EApp (EVar "refGraph") (EVar "corpus"))) (EVar "seen")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "t")) (EApp (EVar "freeRefsOf") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (ELit (LString ""))) (EListLit)) (EFieldAccess (EVar "t") "body")) (EVar "noDeclLoc")) (EVar "noBinderId"))))) (EVar "tests")))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "seen")))) (EVar "unbound")))))))))
-(DTypeSig false "boundNameSet" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "boundNameSet" ((PVar "env")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "env"))) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig false "boundFrameNameSet" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "boundFrameNameSet" ((PVar "frames")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertFrameNames") (EVar "frames")) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig false "insertFrameNames" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
@@ -276,14 +259,10 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DFunDef false "operandText" ((PVar "v")) (EMatch (EApp (EVar "force") (EVar "v")) (arm (PCon "VString" (PVar "s")) () (EVar "s")) (arm (PVar "other") () (EApp (EVar "ppValue") (EVar "other")))))
 (DTypeSig true "runOneTestEnv" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Expr") (TyEffect () (Some "e") (TyCon "ExResult")))))
 (DFunDef false "runOneTestEnv" ((PVar "evalEnv") (PVar "body")) (EBlock (DoLet false false (PVar "env") (EApp (EApp (EVar "extendEnv") (EVar "evalEnv")) (EListLit))) (DoExpr (EMatch (EApp (EVar "force") (EApp (EApp (EVar "eval") (EVar "env")) (EVar "body"))) (arm (PCon "VCon" (PLit (LString "Pass")) (PList (PVar "e") (PVar "a"))) () (EApp (EApp (EVar "Pass") (EApp (EVar "operandText") (EVar "e"))) (EApp (EVar "operandText") (EVar "a")))) (arm (PCon "VCon" (PLit (LString "Fail")) (PList (PVar "m") (PVar "e") (PVar "a"))) () (EApp (EApp (EApp (EVar "Fail") (EApp (EVar "operandText") (EVar "m"))) (EApp (EVar "operandText") (EVar "e"))) (EApp (EVar "operandText") (EVar "a")))) (arm (PVar "other") () (EApp (EVar "Errored") (EBinOp "++" (ELit (LString "test body did not evaluate to an Expectation: ")) (EApp (EVar "ppValue") (EVar "other")))))))))
-(DTypeSig true "uncapableExterns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "uncapableExterns" ((PVar "corpus") (PVar "env") (PVar "tests")) (EApp (EApp (EApp (EVar "uncapableExternNames") (EVar "corpus")) (EApp (EVar "boundNameSet") (EVar "env"))) (EVar "tests")))
 (DTypeSig true "uncapableExternsEnv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "uncapableExternsEnv" ((PVar "corpus") (PVar "env") (PVar "tests")) (EApp (EApp (EApp (EVar "uncapableExternNames") (EVar "corpus")) (EApp (EVar "boundFrameNameSet") (EApp (EVar "envFrameCells") (EVar "env")))) (EVar "tests")))
 (DTypeSig false "uncapableExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "uncapableExternNames" ((PVar "corpus") (PVar "bound") (PVar "tests")) (EBlock (DoLet false false (PVar "unbound") (EApp (EApp (EVar "unboundExternNames") (EVar "corpus")) (EVar "bound"))) (DoExpr (EMatch (EVar "unbound") (arm (PList) () (EListLit)) (arm PWild () (EBlock (DoLet false false (PVar "seen") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "markReachable") (EApp (EVar "refGraph") (EVar "corpus"))) (EVar "seen")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "t")) (EApp (EVar "freeRefsOf") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (ELit (LString ""))) (EListLit)) (EFieldAccess (EVar "t") "body")) (EVar "noDeclLoc")) (EVar "noBinderId"))))) (EVar "tests")))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "seen")))) (EVar "unbound")))))))))
-(DTypeSig false "boundNameSet" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "boundNameSet" ((PVar "env")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "env"))) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig false "boundFrameNameSet" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "boundFrameNameSet" ((PVar "frames")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertFrameNames") (EVar "frames")) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig false "insertFrameNames" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))

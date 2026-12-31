@@ -1,5 +1,5 @@
 # META
-source_lines=1715
+source_lines=1696
 stages=DESUGAR,MARK
 # SOURCE
 -- The engine-neutral property planning layer.
@@ -125,12 +125,6 @@ prepend : a -> List a -> List a
 prepend x xs = x :: xs
 
 export
-replaceEach : (a -> List a) -> List a -> List (List a)
-replaceEach _ [] = []
-replaceEach smaller (x :: xs) =
-  map (prependBefore xs) (smaller x) ++ map (prepend x) (replaceEach smaller xs)
-
-export
 prependBefore : List a -> a -> List a
 prependBefore xs x = x :: xs
 
@@ -150,7 +144,7 @@ public export data PlanVisibility = PlanLocal | PlanPublicCtors | PlanAbstract
 
 public export data PlanField = PlanField (Option String) Ty
 
--- planCtorSource is what native source needs, while planCtorRuntime is the
+-- A `PlanCtor`'s first name is what native source needs, its second the
 -- collision-mangled tag an evaluator value carries.  The current one-graph
 -- builder sets both equal; paired raw/elaborated callers can preserve both.
 public export data PlanCtor = PlanCtor String String (List PlanField)
@@ -890,7 +884,6 @@ planSubstPair (n, p) = (n, planTy p)
 -- This is also the evaluator adapter's plain type substitution.  Keeping it
 -- here prevents a second, almost-identical recursive implementation from
 -- silently missing a new Ty constructor.
-export
 substTyRaw : List (String, Ty) -> Ty -> Ty
 substTyRaw subst (TyVar n) = match lookupAssoc n subst
   Some t => t
@@ -904,7 +897,6 @@ substTyRaw subst (TyQual t qs loc) = TyQual (substTyRaw subst t) qs loc
 substTyRaw subst (TyConstrained cs t) = TyConstrained cs (substTyRaw subst t)
 substTyRaw _ (t@(TyCon {} | TyRow _ _ _ | TyAuth _ _)) = t
 
-export
 planTy : GenPlan -> Ty
 planTy GInt = builtinTy "Int"
 planTy GBool = builtinTy "Bool"
@@ -937,18 +929,8 @@ export
 intMax : Int
 intMax = 1000
 export
-charMin : Int
-charMin = 32
-export
-charMax : Int
-charMax = 126
-export
-stringMaxLength : Int
-stringMaxLength = 10
-export
 listLenMax : Int
 listLenMax = 7
-export
 recWeight0 : Int
 recWeight0 = 6
 export
@@ -1602,7 +1584,6 @@ anyBoundCtor env nominal xs0 = go xs0
     go [] = False
     go (ctor :: rest) = ctorLowersFiniteHeight env nominal ctor || go rest
 
-export
 planCanDiverge : PlanEnv -> GenPlan -> Bool
 planCanDiverge _ GInt = False
 planCanDiverge _ GBool = False
@@ -1757,9 +1738,6 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "deleteEach" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "xs") (EApp (EApp (EVar "map") (EApp (EVar "prepend") (EVar "x"))) (EApp (EVar "deleteEach") (EVar "xs")))))
 (DTypeSig true "prepend" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "prepend" ((PVar "x") (PVar "xs")) (EBinOp "::" (EVar "x") (EVar "xs")))
-(DTypeSig true "replaceEach" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "replaceEach" (PWild (PList)) (EListLit))
-(DFunDef false "replaceEach" ((PVar "smaller") (PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "prependBefore") (EVar "xs"))) (EApp (EVar "smaller") (EVar "x"))) (EApp (EApp (EVar "map") (EApp (EVar "prepend") (EVar "x"))) (EApp (EApp (EVar "replaceEach") (EVar "smaller")) (EVar "xs")))))
 (DTypeSig true "prependBefore" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyVar "a") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "prependBefore" ((PVar "xs") (PVar "x")) (EBinOp "::" (EVar "x") (EVar "xs")))
 (DData Public "TypeKey" () ((variant "TypeKey" (ConPos (TyCon "String") (TyCon "TyConOrigin")))) ())
@@ -1978,7 +1956,7 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "substTy" ((PVar "subst") (PVar "t")) (EApp (EApp (EVar "substTyRaw") (EApp (EApp (EVar "map") (EVar "planSubstPair")) (EVar "subst"))) (EVar "t")))
 (DTypeSig false "planSubstPair" (TyFun (TyTuple (TyCon "String") (TyCon "GenPlan")) (TyTuple (TyCon "String") (TyCon "Ty"))))
 (DFunDef false "planSubstPair" ((PTuple (PVar "n") (PVar "p"))) (ETuple (EVar "n") (EApp (EVar "planTy") (EVar "p"))))
-(DTypeSig true "substTyRaw" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
+(DTypeSig false "substTyRaw" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
 (DFunDef false "substTyRaw" ((PVar "subst") (PCon "TyVar" (PVar "n"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "subst")) (arm (PCon "Some" (PVar "t")) () (EVar "t")) (arm (PCon "None") () (EApp (EVar "TyVar") (EVar "n")))))
 (DFunDef false "substTyRaw" ((PVar "subst") (PCon "TyApp" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyApp") (EApp (EApp (EVar "substTyRaw") (EVar "subst")) (EVar "a"))) (EApp (EApp (EVar "substTyRaw") (EVar "subst")) (EVar "b"))))
 (DFunDef false "substTyRaw" ((PVar "subst") (PCon "TyTuple" (PVar "ts"))) (EApp (EVar "TyTuple") (EApp (EApp (EVar "map") (EApp (EVar "substTyRaw") (EVar "subst"))) (EVar "ts"))))
@@ -1988,7 +1966,7 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "substTyRaw" ((PVar "subst") (PCon "TyQual" (PVar "t") (PVar "qs") (PVar "loc"))) (EApp (EApp (EApp (EVar "TyQual") (EApp (EApp (EVar "substTyRaw") (EVar "subst")) (EVar "t"))) (EVar "qs")) (EVar "loc")))
 (DFunDef false "substTyRaw" ((PVar "subst") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EVar "substTyRaw") (EVar "subst")) (EVar "t"))))
 (DFunDef false "substTyRaw" (PWild (PAs "t" (POr (PRec "TyCon" () false) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)))) (EVar "t"))
-(DTypeSig true "planTy" (TyFun (TyCon "GenPlan") (TyCon "Ty")))
+(DTypeSig false "planTy" (TyFun (TyCon "GenPlan") (TyCon "Ty")))
 (DFunDef false "planTy" ((PCon "GInt")) (EApp (EVar "builtinTy") (ELit (LString "Int"))))
 (DFunDef false "planTy" ((PCon "GBool")) (EApp (EVar "builtinTy") (ELit (LString "Bool"))))
 (DFunDef false "planTy" ((PCon "GFloat")) (EApp (EVar "builtinTy") (ELit (LString "Float"))))
@@ -2008,15 +1986,9 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "intMin" () (EUnOp "-" (ELit (LInt 1000))))
 (DTypeSig true "intMax" (TyCon "Int"))
 (DFunDef false "intMax" () (ELit (LInt 1000)))
-(DTypeSig true "charMin" (TyCon "Int"))
-(DFunDef false "charMin" () (ELit (LInt 32)))
-(DTypeSig true "charMax" (TyCon "Int"))
-(DFunDef false "charMax" () (ELit (LInt 126)))
-(DTypeSig true "stringMaxLength" (TyCon "Int"))
-(DFunDef false "stringMaxLength" () (ELit (LInt 10)))
 (DTypeSig true "listLenMax" (TyCon "Int"))
 (DFunDef false "listLenMax" () (ELit (LInt 7)))
-(DTypeSig true "recWeight0" (TyCon "Int"))
+(DTypeSig false "recWeight0" (TyCon "Int"))
 (DFunDef false "recWeight0" () (ELit (LInt 6)))
 (DTypeSig true "maxGenDepth" (TyCon "Int"))
 (DFunDef false "maxGenDepth" () (ELit (LInt 24)))
@@ -2191,7 +2163,7 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "planCanFinishAtBound" ((PVar "env") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild))) (EMatch (EApp (EApp (EVar "planDef") (EVar "env")) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild PWild PWild PWild (PVar "ctors"))) () (EApp (EApp (EApp (EVar "anyBoundCtor") (EVar "env")) (EVar "nominal")) (EVar "ctors"))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DTypeSig false "anyBoundCtor" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyCon "Bool")))))
 (DFunDef false "anyBoundCtor" ((PVar "env") (PVar "nominal") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "ctor") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "ctorLowersFiniteHeight") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "planCanDiverge" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyCon "Bool"))))
+(DTypeSig false "planCanDiverge" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyCon "Bool"))))
 (DFunDef false "planCanDiverge" (PWild (PCon "GInt")) (EVar "False"))
 (DFunDef false "planCanDiverge" (PWild (PCon "GBool")) (EVar "False"))
 (DFunDef false "planCanDiverge" (PWild (PCon "GFloat")) (EVar "False"))
@@ -2272,9 +2244,6 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "deleteEach" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "::" (EVar "xs") (EApp (EApp (EMethodRef "map") (EApp (EVar "prepend") (EVar "x"))) (EApp (EVar "deleteEach") (EVar "xs")))))
 (DTypeSig true "prepend" (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "prepend" ((PVar "x") (PVar "xs")) (EBinOp "::" (EVar "x") (EVar "xs")))
-(DTypeSig true "replaceEach" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "List") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "replaceEach" (PWild (PList)) (EListLit))
-(DFunDef false "replaceEach" ((PVar "smaller") (PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "prependBefore") (EVar "xs"))) (EApp (EVar "smaller") (EVar "x"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "prepend") (EVar "x"))) (EApp (EApp (EVar "replaceEach") (EVar "smaller")) (EVar "xs")))))
 (DTypeSig true "prependBefore" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyVar "a") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "prependBefore" ((PVar "xs") (PVar "x")) (EBinOp "::" (EVar "x") (EVar "xs")))
 (DData Public "TypeKey" () ((variant "TypeKey" (ConPos (TyCon "String") (TyCon "TyConOrigin")))) ())
@@ -2493,7 +2462,7 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "substTy" ((PVar "subst") (PVar "t")) (EApp (EApp (EVar "substTyRaw") (EApp (EApp (EMethodRef "map") (EVar "planSubstPair")) (EVar "subst"))) (EVar "t")))
 (DTypeSig false "planSubstPair" (TyFun (TyTuple (TyCon "String") (TyCon "GenPlan")) (TyTuple (TyCon "String") (TyCon "Ty"))))
 (DFunDef false "planSubstPair" ((PTuple (PVar "n") (PVar "p"))) (ETuple (EVar "n") (EApp (EVar "planTy") (EVar "p"))))
-(DTypeSig true "substTyRaw" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
+(DTypeSig false "substTyRaw" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
 (DFunDef false "substTyRaw" ((PVar "subst") (PCon "TyVar" (PVar "n"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "subst")) (arm (PCon "Some" (PVar "t")) () (EVar "t")) (arm (PCon "None") () (EApp (EVar "TyVar") (EVar "n")))))
 (DFunDef false "substTyRaw" ((PVar "subst") (PCon "TyApp" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyApp") (EApp (EApp (EVar "substTyRaw") (EVar "subst")) (EVar "a"))) (EApp (EApp (EVar "substTyRaw") (EVar "subst")) (EVar "b"))))
 (DFunDef false "substTyRaw" ((PVar "subst") (PCon "TyTuple" (PVar "ts"))) (EApp (EVar "TyTuple") (EApp (EApp (EMethodRef "map") (EApp (EVar "substTyRaw") (EVar "subst"))) (EVar "ts"))))
@@ -2503,7 +2472,7 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "substTyRaw" ((PVar "subst") (PCon "TyQual" (PVar "t") (PVar "qs") (PVar "loc"))) (EApp (EApp (EApp (EVar "TyQual") (EApp (EApp (EVar "substTyRaw") (EVar "subst")) (EVar "t"))) (EVar "qs")) (EVar "loc")))
 (DFunDef false "substTyRaw" ((PVar "subst") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EVar "substTyRaw") (EVar "subst")) (EVar "t"))))
 (DFunDef false "substTyRaw" (PWild (PAs "t" (POr (PRec "TyCon" () false) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)))) (EVar "t"))
-(DTypeSig true "planTy" (TyFun (TyCon "GenPlan") (TyCon "Ty")))
+(DTypeSig false "planTy" (TyFun (TyCon "GenPlan") (TyCon "Ty")))
 (DFunDef false "planTy" ((PCon "GInt")) (EApp (EVar "builtinTy") (ELit (LString "Int"))))
 (DFunDef false "planTy" ((PCon "GBool")) (EApp (EVar "builtinTy") (ELit (LString "Bool"))))
 (DFunDef false "planTy" ((PCon "GFloat")) (EApp (EVar "builtinTy") (ELit (LString "Float"))))
@@ -2523,15 +2492,9 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "intMin" () (EUnOp "-" (ELit (LInt 1000))))
 (DTypeSig true "intMax" (TyCon "Int"))
 (DFunDef false "intMax" () (ELit (LInt 1000)))
-(DTypeSig true "charMin" (TyCon "Int"))
-(DFunDef false "charMin" () (ELit (LInt 32)))
-(DTypeSig true "charMax" (TyCon "Int"))
-(DFunDef false "charMax" () (ELit (LInt 126)))
-(DTypeSig true "stringMaxLength" (TyCon "Int"))
-(DFunDef false "stringMaxLength" () (ELit (LInt 10)))
 (DTypeSig true "listLenMax" (TyCon "Int"))
 (DFunDef false "listLenMax" () (ELit (LInt 7)))
-(DTypeSig true "recWeight0" (TyCon "Int"))
+(DTypeSig false "recWeight0" (TyCon "Int"))
 (DFunDef false "recWeight0" () (ELit (LInt 6)))
 (DTypeSig true "maxGenDepth" (TyCon "Int"))
 (DFunDef false "maxGenDepth" () (ELit (LInt 24)))
@@ -2706,7 +2669,7 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DFunDef false "planCanFinishAtBound" ((PVar "env") (PAs "nominal" (PCon "GNominal" (PVar "key") PWild))) (EMatch (EApp (EApp (EVar "planDef") (EVar "env")) (EVar "key")) (arm (PCon "Ok" (PCon "PlanDef" PWild PWild PWild PWild (PVar "ctors"))) () (EApp (EApp (EApp (EVar "anyBoundCtor") (EVar "env")) (EVar "nominal")) (EVar "ctors"))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DTypeSig false "anyBoundCtor" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyCon "Bool")))))
 (DFunDef false "anyBoundCtor" ((PVar "env") (PVar "nominal") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "ctor") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "ctorLowersFiniteHeight") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "planCanDiverge" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyCon "Bool"))))
+(DTypeSig false "planCanDiverge" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyCon "Bool"))))
 (DFunDef false "planCanDiverge" (PWild (PCon "GInt")) (EVar "False"))
 (DFunDef false "planCanDiverge" (PWild (PCon "GBool")) (EVar "False"))
 (DFunDef false "planCanDiverge" (PWild (PCon "GFloat")) (EVar "False"))

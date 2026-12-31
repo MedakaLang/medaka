@@ -557,7 +557,6 @@ orCandidates p = if patHasOr p then orExpand p else [p]
 
 -- How many candidates `orCandidates` would build for [p], counted without
 -- building them; saturates at `orCountCeiling` so the count itself never overflows.
-export
 orCount : Pat -> Int
 orCount (POr ps) = fold (n p => satAdd n (orCount p)) 0 ps
 orCount (PCon _ _ ps) = orCountProduct ps
@@ -822,7 +821,6 @@ binderDomainSurface None = ""
 -- An authority term as an INDEX argument spells it (`Handle *`, `Handle
 -- "config/*"`): the atom-parameter spelling without its leading space, and
 -- `*` for the top a row would spell by omission.
-export
 authTermSurface : (String -> String) -> EffParamTy -> String
 authTermSurface _ EPTop = "*"
 authTermSurface esc p =
@@ -1040,7 +1038,6 @@ kindAnnArg (k@(KindArrow _ _)) = "(\{kindAnnSource k})"
 kindAnnArg k = kindAnnSource k
 
 -- One head parameter as it was written: `a`, or `(e : Effect)`.
-export
 tyParamSource : String -> Option KindAnn -> String
 tyParamSource p None = p
 tyParamSource p (Some k) = "(\{p} : \{kindAnnSource k})"
@@ -1208,7 +1205,6 @@ fixedWidthMask "U16" = Some 65535
 fixedWidthMask "U32" = Some 4294967295
 fixedWidthMask _ = None
 
-export
 isFixedWidthHead : String -> Bool
 isFixedWidthHead h = isSome (fixedWidthMask h)
 
@@ -1230,7 +1226,6 @@ isU64Head h = h == "U64"
 
 -- Every builtin unsigned head: an arithmetic or comparison operand grounded to one
 -- is lowered as a builtin rather than dispatched through its `Num`/`Ord` impl.
-export
 isUnsignedHead : String -> Bool
 isUnsignedHead h = isFixedWidthHead h || isU64Head h
 
@@ -2050,6 +2045,12 @@ bareDecl : Decl -> Decl
 bareDecl (DAttrib _ d) = bareDecl d
 bareDecl d = d
 
+export
+isImport : Decl -> Bool
+isImport d = match bareDecl d
+  DUse _ _ _ => True
+  _ => False
+
 -- Every attribute over a declaration, outermost first.
 export
 declAttrs : Decl -> List Attr
@@ -2449,7 +2450,6 @@ mapFunClausesB f ((FunClause ps e) :: rest) =
 -- change flag purely.  Site fields and the ids of
 -- EBinOp/EUnOp/ENumLit/EWideLit/EFieldAccess/ERecordUpdate/EMethodAt/EDictAt, are
 -- carried through unchanged.
-export
 mapTyInExpr : (Ty -> (Ty, Bool)) -> Expr -> (Expr, Bool)
 mapTyInExpr _ (ELit l) = (ELit l, False)
 mapTyInExpr _ (EVar n) = (EVar n, False)
@@ -2966,7 +2966,7 @@ unopMethod _ = None
 (DFunDef false "recFieldHasOr" (PWild) (EVar "False"))
 (DTypeSig true "orCandidates" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "orCandidates" ((PVar "p")) (EIf (EApp (EVar "patHasOr") (EVar "p")) (EApp (EVar "orExpand") (EVar "p")) (EListLit (EVar "p"))))
-(DTypeSig true "orCount" (TyFun (TyCon "Pat") (TyCon "Int")))
+(DTypeSig false "orCount" (TyFun (TyCon "Pat") (TyCon "Int")))
 (DFunDef false "orCount" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "n") (PVar "p")) (EApp (EApp (EVar "satAdd") (EVar "n")) (EApp (EVar "orCount") (EVar "p"))))) (ELit (LInt 0))) (EVar "ps")))
 (DFunDef false "orCount" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EVar "orCountProduct") (EVar "ps")))
 (DFunDef false "orCount" ((PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "satMul") (EApp (EVar "orCount") (EVar "h"))) (EApp (EVar "orCount") (EVar "t"))))
@@ -3090,7 +3090,7 @@ unopMethod _ = None
 (DTypeSig true "binderDomainSurface" (TyFun (TyApp (TyCon "Option") (TyCon "EffAtomTy")) (TyCon "String")))
 (DFunDef false "binderDomainSurface" ((PCon "Some" (PVar "a"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " @")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "eatLabel"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "patternMark") (EFieldAccess (EVar "a") "eatPattern")))) (ELit (LString ""))))
 (DFunDef false "binderDomainSurface" ((PCon "None")) (ELit (LString "")))
-(DTypeSig true "authTermSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffParamTy") (TyCon "String"))))
+(DTypeSig false "authTermSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffParamTy") (TyCon "String"))))
 (DFunDef false "authTermSurface" (PWild (PCon "EPTop")) (ELit (LString "*")))
 (DFunDef false "authTermSurface" ((PVar "esc") (PVar "p")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "effParamSurface") (EVar "esc")) (EVar "p"))) (DoExpr (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "authTermsSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String"))))
@@ -3152,7 +3152,7 @@ unopMethod _ = None
 (DTypeSig false "kindAnnArg" (TyFun (TyCon "KindAnn") (TyCon "String")))
 (DFunDef false "kindAnnArg" ((PAs "k" (PCon "KindArrow" PWild PWild))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EVar "k")))) (ELit (LString ")"))))
 (DFunDef false "kindAnnArg" ((PVar "k")) (EApp (EVar "kindAnnSource") (EVar "k")))
-(DTypeSig true "tyParamSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "KindAnn")) (TyCon "String"))))
+(DTypeSig false "tyParamSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "KindAnn")) (TyCon "String"))))
 (DFunDef false "tyParamSource" ((PVar "p") (PCon "None")) (EVar "p"))
 (DFunDef false "tyParamSource" ((PVar "p") (PCon "Some" (PVar "k"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EVar "k")))) (ELit (LString ")"))))
 (DTypeSig true "tyParamSources" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyCon "String")))))
@@ -3205,13 +3205,13 @@ unopMethod _ = None
 (DFunDef false "fixedWidthMask" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LInt 65535))))
 (DFunDef false "fixedWidthMask" ((PLit (LString "U32"))) (EApp (EVar "Some") (ELit (LInt 4294967295))))
 (DFunDef false "fixedWidthMask" (PWild) (EVar "None"))
-(DTypeSig true "isFixedWidthHead" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isFixedWidthHead" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isFixedWidthHead" ((PVar "h")) (EApp (EVar "isSome") (EApp (EVar "fixedWidthMask") (EVar "h"))))
 (DTypeSig true "negateLiteral" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "negateLiteral" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "intMinBound")) (EVar "n") (EBinOp "-" (ELit (LInt 0)) (EVar "n"))))
 (DTypeSig true "isU64Head" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isU64Head" ((PVar "h")) (EBinOp "==" (EVar "h") (ELit (LString "U64"))))
-(DTypeSig true "isUnsignedHead" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isUnsignedHead" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isUnsignedHead" ((PVar "h")) (EBinOp "||" (EApp (EVar "isFixedWidthHead") (EVar "h")) (EApp (EVar "isU64Head") (EVar "h"))))
 (DTypeSig true "isI32Head" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isI32Head" ((PVar "h")) (EBinOp "==" (EVar "h") (ELit (LString "I32"))))
@@ -3333,6 +3333,8 @@ unopMethod _ = None
 (DTypeSig true "bareDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "bareDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "bareDecl") (EVar "d")))
 (DFunDef false "bareDecl" ((PVar "d")) (EVar "d"))
+(DTypeSig true "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "isImport" ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DUse" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "declAttrs" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Attr"))))
 (DFunDef false "declAttrs" ((PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EBinOp "++" (EVar "attrs") (EApp (EVar "declAttrs") (EVar "d"))))
 (DFunDef false "declAttrs" (PWild) (EListLit))
@@ -3437,7 +3439,7 @@ unopMethod _ = None
 (DTypeSig false "mapFunClausesB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyTuple (TyApp (TyCon "List") (TyCon "FunClause")) (TyCon "Bool")))))
 (DFunDef false "mapFunClausesB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapFunClausesB" ((PVar "f") (PCons (PCon "FunClause" (PVar "ps") (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c1")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2")) (EApp (EApp (EVar "mapFunClausesB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EVar "FunClause") (EVar "ps")) (EVar "e2")) (EVar "rest2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
-(DTypeSig true "mapTyInExpr" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyCon "Expr") (TyTuple (TyCon "Expr") (TyCon "Bool")))))
+(DTypeSig false "mapTyInExpr" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyCon "Expr") (TyTuple (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "mapTyInExpr" (PWild (PCon "ELit" (PVar "l"))) (ETuple (EApp (EVar "ELit") (EVar "l")) (EVar "False")))
 (DFunDef false "mapTyInExpr" (PWild (PCon "EVar" (PVar "n"))) (ETuple (EApp (EVar "EVar") (EVar "n")) (EVar "False")))
 (DFunDef false "mapTyInExpr" ((PVar "f") (PCon "EApp" (PVar "a") (PVar "b"))) (EBlock (DoLet false false (PTuple (PVar "a2") (PVar "ca")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "a"))) (DoLet false false (PTuple (PVar "b2") (PVar "cb")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "b"))) (DoExpr (ETuple (EApp (EApp (EVar "EApp") (EVar "a2")) (EVar "b2")) (EBinOp "||" (EVar "ca") (EVar "cb"))))))
@@ -3736,7 +3738,7 @@ unopMethod _ = None
 (DFunDef false "recFieldHasOr" (PWild) (EVar "False"))
 (DTypeSig true "orCandidates" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "orCandidates" ((PVar "p")) (EIf (EApp (EVar "patHasOr") (EVar "p")) (EApp (EVar "orExpand") (EVar "p")) (EListLit (EVar "p"))))
-(DTypeSig true "orCount" (TyFun (TyCon "Pat") (TyCon "Int")))
+(DTypeSig false "orCount" (TyFun (TyCon "Pat") (TyCon "Int")))
 (DFunDef false "orCount" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "n") (PVar "p")) (EApp (EApp (EVar "satAdd") (EVar "n")) (EApp (EVar "orCount") (EVar "p"))))) (ELit (LInt 0))) (EVar "ps")))
 (DFunDef false "orCount" ((PCon "PCon" PWild PWild (PVar "ps"))) (EApp (EVar "orCountProduct") (EVar "ps")))
 (DFunDef false "orCount" ((PCon "PCons" (PVar "h") (PVar "t"))) (EApp (EApp (EVar "satMul") (EApp (EVar "orCount") (EVar "h"))) (EApp (EVar "orCount") (EVar "t"))))
@@ -3860,7 +3862,7 @@ unopMethod _ = None
 (DTypeSig true "binderDomainSurface" (TyFun (TyApp (TyCon "Option") (TyCon "EffAtomTy")) (TyCon "String")))
 (DFunDef false "binderDomainSurface" ((PCon "Some" (PVar "a"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " @")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "eatLabel"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "patternMark") (EFieldAccess (EVar "a") "eatPattern")))) (ELit (LString ""))))
 (DFunDef false "binderDomainSurface" ((PCon "None")) (ELit (LString "")))
-(DTypeSig true "authTermSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffParamTy") (TyCon "String"))))
+(DTypeSig false "authTermSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "EffParamTy") (TyCon "String"))))
 (DFunDef false "authTermSurface" (PWild (PCon "EPTop")) (ELit (LString "*")))
 (DFunDef false "authTermSurface" ((PVar "esc") (PVar "p")) (EBlock (DoLet false false (PVar "s") (EApp (EApp (EVar "effParamSurface") (EVar "esc")) (EVar "p"))) (DoExpr (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "s"))) (EVar "s")))))
 (DTypeSig true "authTermsSurface" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "String"))))
@@ -3922,7 +3924,7 @@ unopMethod _ = None
 (DTypeSig false "kindAnnArg" (TyFun (TyCon "KindAnn") (TyCon "String")))
 (DFunDef false "kindAnnArg" ((PAs "k" (PCon "KindArrow" PWild PWild))) (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EVar "k")))) (ELit (LString ")"))))
 (DFunDef false "kindAnnArg" ((PVar "k")) (EApp (EVar "kindAnnSource") (EVar "k")))
-(DTypeSig true "tyParamSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "KindAnn")) (TyCon "String"))))
+(DTypeSig false "tyParamSource" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "KindAnn")) (TyCon "String"))))
 (DFunDef false "tyParamSource" ((PVar "p") (PCon "None")) (EVar "p"))
 (DFunDef false "tyParamSource" ((PVar "p") (PCon "Some" (PVar "k"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "kindAnnSource") (EVar "k")))) (ELit (LString ")"))))
 (DTypeSig true "tyParamSources" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyCon "String")))))
@@ -3975,13 +3977,13 @@ unopMethod _ = None
 (DFunDef false "fixedWidthMask" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LInt 65535))))
 (DFunDef false "fixedWidthMask" ((PLit (LString "U32"))) (EApp (EVar "Some") (ELit (LInt 4294967295))))
 (DFunDef false "fixedWidthMask" (PWild) (EVar "None"))
-(DTypeSig true "isFixedWidthHead" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isFixedWidthHead" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isFixedWidthHead" ((PVar "h")) (EApp (EVar "isSome") (EApp (EVar "fixedWidthMask") (EVar "h"))))
 (DTypeSig true "negateLiteral" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "negateLiteral" ((PVar "n")) (EIf (EBinOp "==" (EVar "n") (EVar "intMinBound")) (EVar "n") (EBinOp "-" (ELit (LInt 0)) (EVar "n"))))
 (DTypeSig true "isU64Head" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isU64Head" ((PVar "h")) (EBinOp "==" (EVar "h") (ELit (LString "U64"))))
-(DTypeSig true "isUnsignedHead" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isUnsignedHead" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isUnsignedHead" ((PVar "h")) (EBinOp "||" (EApp (EVar "isFixedWidthHead") (EVar "h")) (EApp (EVar "isU64Head") (EVar "h"))))
 (DTypeSig true "isI32Head" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isI32Head" ((PVar "h")) (EBinOp "==" (EVar "h") (ELit (LString "I32"))))
@@ -4103,6 +4105,8 @@ unopMethod _ = None
 (DTypeSig true "bareDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "bareDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "bareDecl") (EVar "d")))
 (DFunDef false "bareDecl" ((PVar "d")) (EVar "d"))
+(DTypeSig true "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "isImport" ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DUse" PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig true "declAttrs" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Attr"))))
 (DFunDef false "declAttrs" ((PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EBinOp "++" (EVar "attrs") (EApp (EVar "declAttrs") (EVar "d"))))
 (DFunDef false "declAttrs" (PWild) (EListLit))
@@ -4207,7 +4211,7 @@ unopMethod _ = None
 (DTypeSig false "mapFunClausesB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyTuple (TyApp (TyCon "List") (TyCon "FunClause")) (TyCon "Bool")))))
 (DFunDef false "mapFunClausesB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapFunClausesB" ((PVar "f") (PCons (PCon "FunClause" (PVar "ps") (PVar "e")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "e2") (PVar "c1")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "e"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2")) (EApp (EApp (EVar "mapFunClausesB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EVar "FunClause") (EVar "ps")) (EVar "e2")) (EVar "rest2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
-(DTypeSig true "mapTyInExpr" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyCon "Expr") (TyTuple (TyCon "Expr") (TyCon "Bool")))))
+(DTypeSig false "mapTyInExpr" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyCon "Expr") (TyTuple (TyCon "Expr") (TyCon "Bool")))))
 (DFunDef false "mapTyInExpr" (PWild (PCon "ELit" (PVar "l"))) (ETuple (EApp (EVar "ELit") (EVar "l")) (EVar "False")))
 (DFunDef false "mapTyInExpr" (PWild (PCon "EVar" (PVar "n"))) (ETuple (EApp (EVar "EVar") (EVar "n")) (EVar "False")))
 (DFunDef false "mapTyInExpr" ((PVar "f") (PCon "EApp" (PVar "a") (PVar "b"))) (EBlock (DoLet false false (PTuple (PVar "a2") (PVar "ca")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "a"))) (DoLet false false (PTuple (PVar "b2") (PVar "cb")) (EApp (EApp (EVar "mapTyInExpr") (EVar "f")) (EVar "b"))) (DoExpr (ETuple (EApp (EApp (EVar "EApp") (EVar "a2")) (EVar "b2")) (EBinOp "||" (EVar "ca") (EVar "cb"))))))

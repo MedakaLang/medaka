@@ -3,7 +3,7 @@ source_lines=387
 stages=DESUGAR,MARK
 # SOURCE
 -- What a unit hands the units that see it, except what the emitter learned
--- (`backend.llvm_emit.UnitFacts`): its exact text codec and the renumbering of
+-- (`backend.llvm_emit_unit_facts.UnitFacts`): its exact text codec and the renumbering of
 -- the binder ids it carries, which are ordinals of the process that made them.
 --
 -- The text follows `ir.core_codec`'s token conventions under its own version,

@@ -1,5 +1,5 @@
 # META
-source_lines=315
+source_lines=314
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/method_facts.mdk - facts the lowering and the backends read off
@@ -159,7 +159,6 @@ methodArgTys (TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQua
 -- method name -- which is the whole of #1450 / #1668: two modules declaring
 -- same-spelled methods on unrelated interfaces collapse to ONE bare-name row, and
 -- whichever declaration lands last silently supplies BOTH impls' emitted arity.
-export
 methodIfaceTable : List Decl -> List (String, MethodArity)
 methodIfaceTable prog = flatMap ifaceMethodArityEntries prog
 
@@ -279,7 +278,7 @@ validateFfiExternTypeNames rows =
 -- a choice: Core IR lowering runs post-typecheck, where [T-ERRORS-ACCUM]'s
 -- accumulating pipeline is no longer available, and this is the same shape the
 -- existing whole-program injectivity guard in `backend.core_validate` uses
--- (`core_validate.validateImplSymbolInjectivity`) for the same reason.
+-- (`core_validate.implSymbolCollision`) for the same reason.
 --
 -- The three data lines are UNINDENTED on purpose, matching
 -- `core_validate.checkImplSymbolsInjective`: they are CONTENT-derived, so a
@@ -374,7 +373,7 @@ tyIsFunReturningSelf _ _ = False
 (DFunDef false "methodArgTys" ((PCon "TyFun" (PCon "TyNamed" PWild (PVar "a") PWild) (PVar "b"))) (EBinOp "::" (EVar "a") (EApp (EVar "methodArgTys") (EVar "b"))))
 (DFunDef false "methodArgTys" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "a") (EApp (EVar "methodArgTys") (EVar "b"))))
 (DFunDef false "methodArgTys" ((POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
-(DTypeSig true "methodIfaceTable" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "MethodArity")))))
+(DTypeSig false "methodIfaceTable" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "MethodArity")))))
 (DFunDef false "methodIfaceTable" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "ifaceMethodArityEntries")) (EVar "prog")))
 (DTypeSig false "ifaceMethodArityEntries" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "MethodArity")))))
 (DFunDef false "ifaceMethodArityEntries" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ifaceMethodArityEntries") (EVar "d")))
@@ -483,7 +482,7 @@ tyIsFunReturningSelf _ _ = False
 (DFunDef false "methodArgTys" ((PCon "TyFun" (PCon "TyNamed" PWild (PVar "a") PWild) (PVar "b"))) (EBinOp "::" (EVar "a") (EApp (EVar "methodArgTys") (EVar "b"))))
 (DFunDef false "methodArgTys" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "a") (EApp (EVar "methodArgTys") (EVar "b"))))
 (DFunDef false "methodArgTys" ((POr (PRec "TyCon" () false) (PCon "TyVar" PWild) (PCon "TyApp" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EListLit))
-(DTypeSig true "methodIfaceTable" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "MethodArity")))))
+(DTypeSig false "methodIfaceTable" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "MethodArity")))))
 (DFunDef false "methodIfaceTable" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "ifaceMethodArityEntries")) (EVar "prog")))
 (DTypeSig false "ifaceMethodArityEntries" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "MethodArity")))))
 (DFunDef false "ifaceMethodArityEntries" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "ifaceMethodArityEntries") (EVar "d")))

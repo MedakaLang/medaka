@@ -1,5 +1,5 @@
 # META
-source_lines=970
+source_lines=969
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
@@ -60,9 +60,8 @@ stages=DESUGAR,MARK
 -- the facts doors' reader (`factsSectionReader`) is the exception inside the two
 -- fields it steps over: there a malformed node is not seen, and it returns `Ok`
 -- with both fields empty.
--- What a section reader (`decodeModuleSectionGated`, over the full reader; the
--- facts doors serve through `factsSectionReader`) guarantees: the header, the
--- index, the file's length and the chosen section are intact.  It never hashes
+-- What reading one section (`decodeModuleSectionGatedWith`; the facts doors serve
+-- through `factsSectionReader`) guarantees: the header, the index, the file's length and the chosen section are intact.  It never hashes
 -- the other sections, so one whose bytes lie is not noticed there;
 -- `decodeModuleFileGated` verifies every section and refuses such a file.
 import frontend.ast.{BinderId(..), Loc(..)}
@@ -612,7 +611,7 @@ fullSectionReader key path text = mapErr Malformed (do
 -- `decInterface` gives a field no file holds:
 --   the diagnostics row's scheme list, read back as `[]`: its only readers are
 --   keyed by the entry module (`typecheck.setMainSchemeIfEntry`,
---   `diagnostics.publishedEntrySchemes`), which is never served from a file,
+--   `publish.publishedEntrySchemes`), which is never served from a file,
 --   and `publish.graphCells` finds no live cell in a scheme decoded from one;
 --   the binder rows (`miBinders`), read back as `[]`: their only reader is
 --   `cpBinders` (the tree drives and `interface write`), and the VM's policy

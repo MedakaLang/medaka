@@ -6,7 +6,7 @@ stages=DESUGAR,MARK
 -- conflicts, record instantiation, the record error emitters and the field-name suggestion, and the
 -- stamped record head (`stampedRecordHead`); the nine record arms themselves (`inferRecordCreate`,
 -- `inferFieldAccess`, `inferValueField`, `inferRecordUpdate*`) and their field-assignment helpers
--- (`unifyFieldAssignIdx`, `unifyFieldAssignsIdx`) are members of the `tc_infer` recursion.
+-- (`flowFieldAssign`, `unifyFieldAssignsIdx`) are members of the `tc_infer` recursion.
 --
 -- Spec: language-design Data Types, Sum Types (Variants with Named Fields), Product Types (record
 -- construction, access, update).

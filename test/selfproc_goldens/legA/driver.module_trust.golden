@@ -1,0 +1,22 @@
+entryDeps : List String -> String -> <IO> List (String, String)
+entryModIdOf : List (String, List Decl) -> String
+entryProjectRoot : List String -> String -> <IO> Option String
+entryTrust : String -> String -> <IO> EntryTrust
+entryTrustFrom : (String -> <IO> Option String) -> String -> String -> <IO> EntryTrust
+fileOwnership : String -> String -> String -> <IO> (Bool, List String)
+foreignFiles : String -> List String -> String -> List LoadedDecls -> <IO> Map String Unit
+heldEntryTrust : String -> String -> <IO> EntryTrust
+heldTrust : String -> List String -> String -> List (String, List Decl) -> <IO> (List String, TrustClasses)
+internalTrustedRoots : Bool -> List String -> String -> <IO> List String
+isPreludeFile : String -> String -> <IO> Bool
+judgedMods : List (String, String) -> List String -> String -> List String -> List String -> <IO> List ModuleJudgement
+moduleHomeOf : List (String, String) -> List String -> String -> <IO> Option (String, String)
+projectTrust : String -> List String -> String -> List (String, List Decl) -> <IO> (List String, TrustClasses)
+scratchOwnership : String -> Option String -> List (String, List Decl) -> (Bool, List String) -> <IO> (Bool, List String)
+standInOwnership : String -> List (String, String) -> (Bool, List String) -> <IO> (Bool, List String)
+stdlibHolds : String -> String -> <IO> Bool
+stdlibJudged : List (String, String) -> List String -> String -> List (String, List Decl) -> <IO> List ModuleJudgement
+stdlibOwnedMods : String -> List String -> String -> List (String, List Decl) -> <IO> List String
+stdlibOwnership : String -> List String -> String -> List (String, List Decl) -> <IO> (Bool, List String)
+trustAndClasses : TrustClass -> List ModuleJudgement -> (List String, TrustClasses)
+trustedNames : List ModuleJudgement -> List String

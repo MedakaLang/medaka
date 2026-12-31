@@ -26,7 +26,7 @@ import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{
   reportStaleLine, seedCheckedNotice, seedNamedLibraries, stdlibModuleParser,
   stdlibPartParser, readAsLoaded, noticeOnce, newPartLoad, loadAfter,
-  PartLoad(..), servedHeadsUnlessProfile, noStoredHeads
+  PartLoad(..), servedHeadsUnlessProfile, noStoredHeads, PreludeInputs(..)
 }
 import types.prelude_decls.{SyntaxPart(..)}
 import driver.module_store.{checkStoreOfEnv, storedHeads}
@@ -48,11 +48,12 @@ import args.{
 }
 import frontend.ast.{letBindName, Decl(..), ExternDecl(..), Loc(..)}
 import frontend.resolve_trust.{moduleTrusted}
-import driver.loader.{
-  LoadedDecls(..), loadProgramFilesUsing, heldSourceOverride, readTargetE,
-  readKeptTarget, typedFile, targetSearchRoots, idAndDecls, foreignFiles,
-  projectTrust, stdlibOwnership
-}
+import driver.load_records.{LoadedDecls(..), idAndDecls}
+import driver.loader.{loadProgramFilesUsing}
+import driver.entry_file.{heldSourceOverride, typedFile}
+import driver.source_read.{readTargetE, readKeptTarget}
+import driver.search_roots.{targetSearchRoots}
+import driver.module_trust.{foreignFiles, projectTrust, stdlibOwnership}
 import driver.front_gate.{loadFailureText, loadFailureTextBy}
 import driver.diagnostics.{
   CheckDrive(..), CheckDump(..), FrontProgram(..), FrontOutput(..), Diag(..),
@@ -61,7 +62,6 @@ import driver.diagnostics.{
 import driver.diag_text.{ppDiagCliLines, ppDiagBuckets, srcLinesArr}
 import driver.diag_report.{renderFileWarnings}
 import driver.main_shape.{mainShapeWarnings}
-import driver.interface_files.{PreludeInputs(..)}
 import driver.check_json.{
   CheckFiles(..), entryBucket, loadJudgement, checkJsonFileParts, CheckJson(..),
   ppCheckJson
@@ -69,7 +69,7 @@ import driver.check_json.{
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..)}
 import tools.test_options.{Report(..)}
-import tools.mcp.{checkChangedText}
+import tools.mcp_check.{checkChangedText}
 
 -- ── check ─────────────────────────────────────────────────────────────────
 
@@ -654,7 +654,7 @@ emitHiddenDiagNote n =
 (DUse false (UseGroup ("tools" "check") ((mem "checkModulesReport" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
 (DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "reportStaleLine" false) (mem "seedCheckedNotice" false) (mem "seedNamedLibraries" false) (mem "stdlibModuleParser" false) (mem "stdlibPartParser" false) (mem "readAsLoaded" false) (mem "noticeOnce" false) (mem "newPartLoad" false) (mem "loadAfter" false) (mem "PartLoad" true) (mem "servedHeadsUnlessProfile" false) (mem "noStoredHeads" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "reportStaleLine" false) (mem "seedCheckedNotice" false) (mem "seedNamedLibraries" false) (mem "stdlibModuleParser" false) (mem "stdlibPartParser" false) (mem "readAsLoaded" false) (mem "noticeOnce" false) (mem "newPartLoad" false) (mem "loadAfter" false) (mem "PartLoad" true) (mem "servedHeadsUnlessProfile" false) (mem "noStoredHeads" false) (mem "PreludeInputs" true))))
 (DUse false (UseGroup ("types" "prelude_decls") ((mem "SyntaxPart" true))))
 (DUse false (UseGroup ("driver" "module_store") ((mem "checkStoreOfEnv" false) (mem "storedHeads" false))))
 (DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "schemeLineName" false))))
@@ -671,18 +671,22 @@ emitHiddenDiagNote n =
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "flag" false) (mem "lastValue" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "resolve_trust") ((mem "moduleTrusted" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "loadProgramFilesUsing" false) (mem "heldSourceOverride" false) (mem "readTargetE" false) (mem "readKeptTarget" false) (mem "typedFile" false) (mem "targetSearchRoots" false) (mem "idAndDecls" false) (mem "foreignFiles" false) (mem "projectTrust" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesUsing" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "heldSourceOverride" false) (mem "typedFile" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readTargetE" false) (mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "foreignFiles" false) (mem "projectTrust" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "loadFailureText" false) (mem "loadFailureTextBy" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "CheckDump" true) (mem "FrontProgram" true) (mem "FrontOutput" true) (mem "Diag" true) (mem "emitOverrideNotes" false) (mem "siblingPairsOf" false) (mem "diagIsError" false) (mem "diagIsWarn" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "diag_report") ((mem "renderFileWarnings" false))))
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainShapeWarnings" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "CheckFiles" true) (mem "entryBucket" false) (mem "loadJudgement" false) (mem "checkJsonFileParts" false) (mem "CheckJson" true) (mem "ppCheckJson" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true))))
-(DUse false (UseGroup ("tools" "mcp") ((mem "checkChangedText" false))))
+(DUse false (UseGroup ("tools" "mcp_check") ((mem "checkChangedText" false))))
 (DTypeSig true "checkHelpText" (TyCon "String"))
 (DFunDef false "checkHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check — Type-check a file without running it\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check [--json] [--types] [--allow-internal] <file.mdk>\n")) (ELit (LString "  medaka check --changed [--since <rev>]\n")) (ELit (LString "\n")) (ELit (LString "  --json            emit the {\"files\":[...]} structured-diagnostics\n")) (ELit (LString "                    envelope instead of human text\n")) (ELit (LString "  --types           show the full inferred-scheme dump, prelude included\n")) (ELit (LString "                    (default: only your own top-level bindings; no effect\n")) (ELit (LString "                    under --json — the envelope carries diagnostics, not\n")) (ELit (LString "                    scheme dumps)\n")) (ELit (LString "  --allow-internal  permit internal-only externs outside stdlib/\n")) (ELit (LString "  --target <name>   refuse a program whose `main` performs a label this\n")) (ELit (LString "                    target profile does not grant (default: [target] in\n")) (ELit (LString "                    medaka.toml, else no target check)\n")) (ELit (LString "  --changed         check the .mdk files under this directory that differ\n")) (ELit (LString "                    from the last commit or are untracked, each with the\n")) (ELit (LString "                    files of its project that depend on it, every file\n")) (ELit (LString "                    of a project whose medaka.toml changed, and the\n")) (ELit (LString "                    files that import one that is gone; takes no file\n")) (ELit (LString "                    and no other flag than --since\n")) (ELit (LString "  --since <rev>     with --changed: the commit to compare with (default:\n")) (ELit (LString "                    HEAD)\n")) (ELit (LString "\n")) (ELit (LString "A check of one file keeps what it found of each module that checked clean,\n")) (ELit (LString "and the next check does not check that module again while its text and what\n")) (ELit (LString "it reads of its imports are unchanged. The store is check/ under\n")) (ELit (LString "$MEDAKA_CACHE_DIR, else $XDG_CACHE_HOME/medaka, else $HOME/.cache/medaka;\n")) (ELit (LString "MEDAKA_CHECK_STORE=<dir> names another, MEDAKA_NO_CHECK_STORE=1 turns it off.\n")))))
 (DTypeSig false "checkArgSpec" (TyCon "ArgSpec"))
@@ -736,7 +740,7 @@ emitHiddenDiagNote n =
 (DUse false (UseGroup ("tools" "check") ((mem "checkModulesReport" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
 (DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "reportStaleLine" false) (mem "seedCheckedNotice" false) (mem "seedNamedLibraries" false) (mem "stdlibModuleParser" false) (mem "stdlibPartParser" false) (mem "readAsLoaded" false) (mem "noticeOnce" false) (mem "newPartLoad" false) (mem "loadAfter" false) (mem "PartLoad" true) (mem "servedHeadsUnlessProfile" false) (mem "noStoredHeads" false))))
+(DUse false (UseGroup ("driver" "interface_files") ((mem "reportStaleLine" false) (mem "seedCheckedNotice" false) (mem "seedNamedLibraries" false) (mem "stdlibModuleParser" false) (mem "stdlibPartParser" false) (mem "readAsLoaded" false) (mem "noticeOnce" false) (mem "newPartLoad" false) (mem "loadAfter" false) (mem "PartLoad" true) (mem "servedHeadsUnlessProfile" false) (mem "noStoredHeads" false) (mem "PreludeInputs" true))))
 (DUse false (UseGroup ("types" "prelude_decls") ((mem "SyntaxPart" true))))
 (DUse false (UseGroup ("driver" "module_store") ((mem "checkStoreOfEnv" false) (mem "storedHeads" false))))
 (DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "schemeLineName" false))))
@@ -753,18 +757,22 @@ emitHiddenDiagNote n =
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" true) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "flag" false) (mem "lastValue" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "letBindName" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "Loc" true))))
 (DUse false (UseGroup ("frontend" "resolve_trust") ((mem "moduleTrusted" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "loadProgramFilesUsing" false) (mem "heldSourceOverride" false) (mem "readTargetE" false) (mem "readKeptTarget" false) (mem "typedFile" false) (mem "targetSearchRoots" false) (mem "idAndDecls" false) (mem "foreignFiles" false) (mem "projectTrust" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesUsing" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "heldSourceOverride" false) (mem "typedFile" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readTargetE" false) (mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "foreignFiles" false) (mem "projectTrust" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "loadFailureText" false) (mem "loadFailureTextBy" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "CheckDump" true) (mem "FrontProgram" true) (mem "FrontOutput" true) (mem "Diag" true) (mem "emitOverrideNotes" false) (mem "siblingPairsOf" false) (mem "diagIsError" false) (mem "diagIsWarn" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "ppDiagBuckets" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "diag_report") ((mem "renderFileWarnings" false))))
 (DUse false (UseGroup ("driver" "main_shape") ((mem "mainShapeWarnings" false))))
-(DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "CheckFiles" true) (mem "entryBucket" false) (mem "loadJudgement" false) (mem "checkJsonFileParts" false) (mem "CheckJson" true) (mem "ppCheckJson" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "Report" true))))
-(DUse false (UseGroup ("tools" "mcp") ((mem "checkChangedText" false))))
+(DUse false (UseGroup ("tools" "mcp_check") ((mem "checkChangedText" false))))
 (DTypeSig true "checkHelpText" (TyCon "String"))
 (DFunDef false "checkHelpText" () (EApp (EVar "stringConcat") (EListLit (ELit (LString "medaka check — Type-check a file without running it\n")) (ELit (LString "\n")) (ELit (LString "Usage:\n")) (ELit (LString "  medaka check [--json] [--types] [--allow-internal] <file.mdk>\n")) (ELit (LString "  medaka check --changed [--since <rev>]\n")) (ELit (LString "\n")) (ELit (LString "  --json            emit the {\"files\":[...]} structured-diagnostics\n")) (ELit (LString "                    envelope instead of human text\n")) (ELit (LString "  --types           show the full inferred-scheme dump, prelude included\n")) (ELit (LString "                    (default: only your own top-level bindings; no effect\n")) (ELit (LString "                    under --json — the envelope carries diagnostics, not\n")) (ELit (LString "                    scheme dumps)\n")) (ELit (LString "  --allow-internal  permit internal-only externs outside stdlib/\n")) (ELit (LString "  --target <name>   refuse a program whose `main` performs a label this\n")) (ELit (LString "                    target profile does not grant (default: [target] in\n")) (ELit (LString "                    medaka.toml, else no target check)\n")) (ELit (LString "  --changed         check the .mdk files under this directory that differ\n")) (ELit (LString "                    from the last commit or are untracked, each with the\n")) (ELit (LString "                    files of its project that depend on it, every file\n")) (ELit (LString "                    of a project whose medaka.toml changed, and the\n")) (ELit (LString "                    files that import one that is gone; takes no file\n")) (ELit (LString "                    and no other flag than --since\n")) (ELit (LString "  --since <rev>     with --changed: the commit to compare with (default:\n")) (ELit (LString "                    HEAD)\n")) (ELit (LString "\n")) (ELit (LString "A check of one file keeps what it found of each module that checked clean,\n")) (ELit (LString "and the next check does not check that module again while its text and what\n")) (ELit (LString "it reads of its imports are unchanged. The store is check/ under\n")) (ELit (LString "$MEDAKA_CACHE_DIR, else $XDG_CACHE_HOME/medaka, else $HOME/.cache/medaka;\n")) (ELit (LString "MEDAKA_CHECK_STORE=<dir> names another, MEDAKA_NO_CHECK_STORE=1 turns it off.\n")))))
 (DTypeSig false "checkArgSpec" (TyCon "ArgSpec"))

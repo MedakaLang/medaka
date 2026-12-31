@@ -17,7 +17,7 @@ import driver.interface_files.{
   PartLoad(..), PreludeInputs, headedAmong, headsBefore, partialPaths,
   servedFromHeads, servedHeadsUnlessProfile
 }
-import driver.loader.{
+import driver.load_records.{
   LoadedDecls(..), idAndPath, loadedSourceDigest, loadedSourceOf
 }
 import driver.module_store.{
@@ -329,7 +329,7 @@ checkedRows mods buckets =
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "ChainSteps" true) (mem "CheckDump" false) (mem "Diag" false) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "StoredModules" true) (mem "checkFrontDrive" false) (mem "checkFrontDriveWith" false) (mem "diagIsError" false) (mem "errorsOfRows" false) (mem "frontEnd" false) (mem "frontProgramOf" false) (mem "noStoredModules" false) (mem "rawPassRows" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PartLoad" true) (mem "PreludeInputs" false) (mem "headedAmong" false) (mem "headsBefore" false) (mem "partialPaths" false) (mem "servedFromHeads" false) (mem "servedHeadsUnlessProfile" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "idAndPath" false) (mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndPath" false) (mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("driver" "module_store") ((mem "CheckPending" true) (mem "Found" true) (mem "ModuleStore" false) (mem "ObservedAsk" true) (mem "keepHeads" false) (mem "persistBodies" false) (mem "persistChecked" false) (mem "savedObserved" false) (mem "seedCheckStore" false))))
 (DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClasses" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))
@@ -355,7 +355,7 @@ checkedRows mods buckets =
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "ChainSteps" true) (mem "CheckDump" false) (mem "Diag" false) (mem "FrontInput" true) (mem "FrontOutput" true) (mem "FrontPolicy" true) (mem "FrontProgram" true) (mem "StoredModules" true) (mem "checkFrontDrive" false) (mem "checkFrontDriveWith" false) (mem "diagIsError" false) (mem "errorsOfRows" false) (mem "frontEnd" false) (mem "frontProgramOf" false) (mem "noStoredModules" false) (mem "rawPassRows" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PartLoad" true) (mem "PreludeInputs" false) (mem "headedAmong" false) (mem "headsBefore" false) (mem "partialPaths" false) (mem "servedFromHeads" false) (mem "servedHeadsUnlessProfile" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "idAndPath" false) (mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndPath" false) (mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("driver" "module_store") ((mem "CheckPending" true) (mem "Found" true) (mem "ModuleStore" false) (mem "ObservedAsk" true) (mem "keepHeads" false) (mem "persistBodies" false) (mem "persistChecked" false) (mem "savedObserved" false) (mem "seedCheckStore" false))))
 (DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClasses" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModuleIds" false))))

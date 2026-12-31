@@ -1,5 +1,5 @@
 # META
-source_lines=93
+source_lines=92
 stages=DESUGAR,MARK
 # SOURCE
 -- The pieces of a destination-passing loop that both its header and its leaves name:
@@ -15,7 +15,6 @@ import ir.core_ir.{CExpr(..)}
 import support.symbol_encoding.{encodeComponent}
 import support.util.{contains, listLen}
 
-export
 gDispIsFn : Emit -> String -> Bool
 gDispIsFn e n = isKnownFn e n
 
@@ -106,7 +105,7 @@ gDispHooks e = FnHooks {
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false))))
-(DTypeSig true "gDispIsFn" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DTypeSig false "gDispIsFn" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "gDispIsFn" ((PVar "e") (PVar "n")) (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "n")))
 (DTypeSig true "gDispFnArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "gDispFnArity" ((PVar "e") (PVar "n")) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "n")) (EApp (EApp (EVar "optionOr") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EApp (EVar "definedArity") (EVar "e")) (EApp (EApp (EVar "CVar") (EVar "n")) (EVar "AGlobal")))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))))
@@ -133,7 +132,7 @@ gDispHooks e = FnHooks {
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false))))
-(DTypeSig true "gDispIsFn" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DTypeSig false "gDispIsFn" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "gDispIsFn" ((PVar "e") (PVar "n")) (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "n")))
 (DTypeSig true "gDispFnArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "gDispFnArity" ((PVar "e") (PVar "n")) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "n")) (EApp (EApp (EVar "optionOr") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EApp (EVar "definedArity") (EVar "e")) (EApp (EApp (EVar "CVar") (EVar "n")) (EVar "AGlobal")))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))))

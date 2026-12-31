@@ -1,14 +1,13 @@
 # META
-source_lines=478
+source_lines=477
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-stdlib-reimpl: a top-level function that reimplements an exported stdlib function under another name (same declared signature) (STYLE §7a).
 
 import frontend.ast.{
   Loc(..), Ty(..), EffAtomTy(..), Constraint(..), Pat(..), UsePath(..),
-  Expr(..), Decl(..)
+  Expr(..), Decl(..), isImport
 }
-import frontend.observed_decls.{isImport}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{anyList, filterList, startsWith, endsWith, isEmptyL}
@@ -482,8 +481,7 @@ stdlibFinding name modName stdName loc = Finding {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "Constraint" true) (mem "Pat" true) (mem "UsePath" true) (mem "Expr" true) (mem "Decl" true))))
-(DUse false (UseGroup ("frontend" "observed_decls") ((mem "isImport" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "Constraint" true) (mem "Pat" true) (mem "UsePath" true) (mem "Expr" true) (mem "Decl" true) (mem "isImport" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "startsWith" false) (mem "endsWith" false) (mem "isEmptyL" false))))
@@ -585,8 +583,7 @@ stdlibFinding name modName stdName loc = Finding {
 (DFunDef false "stdlibFinding" ((PVar "name") (PVar "modName") (PVar "stdName") (PVar "loc")) (ERecordCreate "Finding" ((fa "rule" (EVar "ruleNameStdlibReimpl")) (fa "message" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "top-level '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' has the declared signature of stdlib '"))) (EApp (EVar "$core.display") (EVar "modName"))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "stdName"))) (ELit (LString "' and a name built on it; if it does the same work, use the stdlib version")))) (fa "severity" (EVar "SevWarning")) (fa "loc" (EVar "loc")) (fa "fix" (EVar "noFix")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "Constraint" true) (mem "Pat" true) (mem "UsePath" true) (mem "Expr" true) (mem "Decl" true))))
-(DUse false (UseGroup ("frontend" "observed_decls") ((mem "isImport" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "Ty" true) (mem "EffAtomTy" true) (mem "Constraint" true) (mem "Pat" true) (mem "UsePath" true) (mem "Expr" true) (mem "Decl" true) (mem "isImport" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "startsWith" false) (mem "endsWith" false) (mem "isEmptyL" false))))

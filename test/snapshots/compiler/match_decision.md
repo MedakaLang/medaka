@@ -3,7 +3,7 @@ source_lines=406
 stages=DESUGAR,MARK
 # SOURCE
 -- A compiled match apart from the matrix its tree is made from
--- (`ir.core_ir_lower.compileTree`): the site its misses raise, its size, and its
+-- (`ir.match_tree.compileTree`): the site its misses raise, its size, and its
 -- patterns as Core holds them.
 
 import frontend.ast.{

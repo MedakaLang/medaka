@@ -221,7 +221,6 @@ storedAtHead : TcEnv -> Expr -> Mono -> Mono -> Unit
 tupleArgElems : Expr -> Option (List Expr)
 tupleCallShapeHint : Expr -> Expr -> Mono -> Option (String, Option (Loc, String))
 tupleCallSpanLoc : Expr -> Expr -> Option Loc
-unifyFieldAssignIdx : TcEnv -> String -> RecordInfo -> RecordSubst -> String -> Expr -> Unit
 unifyFieldAssignsIdx : TcEnv -> String -> RecordInfo -> RecordSubst -> List FieldAssign -> Unit
 unopSpanLoc : Loc -> Expr -> Option Loc
 valueSpanLoc : Expr -> Option Loc

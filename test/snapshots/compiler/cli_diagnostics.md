@@ -1,5 +1,5 @@
 # META
-source_lines=183
+source_lines=182
 stages=DESUGAR,MARK
 # SOURCE
 import driver.interface_files.{
@@ -16,9 +16,8 @@ import driver.diag_report.{
   readDiagSrc, joinedOrNone, projectWarnings, renderFileErrors
 }
 import support.ordmap.{OrdMap}
-import driver.loader.{sourceNotUtf8Message}
+import driver.source_read.{sourceNotUtf8Message}
 
-export
 reportTrees : Option (String -> Unit) ->
   (String -> <IO> Unit) ->
   FileVerdict ->
@@ -196,8 +195,8 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingStaleNotice" false) (mem "pendingPreludeNotices" false))))
 (DUse false (UseGroup ("driver" "diag_report") ((mem "readDiagSrc" false) (mem "joinedOrNone" false) (mem "projectWarnings" false) (mem "renderFileErrors" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "sourceNotUtf8Message" false))))
-(DTypeSig true "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Message" false))))
+(DTypeSig false "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportTrees" ((PVar "staging") (PVar "stop") (PVar "verdict")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "TreesFile")) (EVar "verdict"))))
 (DTypeSig true "reportDecls" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportDecls" ((PVar "staging") (PVar "stop") (PVar "prelude")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "DeclsFile")) (EApp (EVar "preludeDeclsVerdict") (EVar "prelude")))))
@@ -250,8 +249,8 @@ sourceReadLine file (Some msg) = "\{file}: \{msg}"
 (DUse false (UseGroup ("driver" "run_envelope") ((mem "pendingStaleNotice" false) (mem "pendingPreludeNotices" false))))
 (DUse false (UseGroup ("driver" "diag_report") ((mem "readDiagSrc" false) (mem "joinedOrNone" false) (mem "projectWarnings" false) (mem "renderFileErrors" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "sourceNotUtf8Message" false))))
-(DTypeSig true "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "sourceNotUtf8Message" false))))
+(DTypeSig false "reportTrees" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "FileVerdict") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportTrees" ((PVar "staging") (PVar "stop") (PVar "verdict")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "TreesFile")) (EVar "verdict"))))
 (DTypeSig true "reportDecls" (TyFun (TyApp (TyCon "Option") (TyFun (TyCon "String") (TyCon "Unit"))) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportDecls" ((PVar "staging") (PVar "stop") (PVar "prelude")) (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "staging")) (EApp (EApp (EVar "staleLine") (EVar "DeclsFile")) (EApp (EVar "preludeDeclsVerdict") (EVar "prelude")))))

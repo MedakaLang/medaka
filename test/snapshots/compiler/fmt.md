@@ -1,9 +1,9 @@
 # META
-source_lines=918
+source_lines=890
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted comment-preserving formatter — `formatParsed`, the driver over
--- compiler/tools/printer.mdk's comment-free Doc printer.
+-- the document printer of compiler/tools/printer_decl.mdk.
 --
 -- Walks the top-level declarations in source order, interleaving the lexer's
 -- captured comment side-channel (compiler/frontend/lexer.mdk `collectComments`
@@ -40,40 +40,24 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{
   DataVis(..), Variant(..), ConPayload(..), Decl(..), Loc(..), bareDecl,
-  declNameLoc
+  declNameLoc, isImport
 }
-import tools.printer.{
-  render,
-  printDecl,
-  printDataDeclCommented,
-  printNamedFieldData,
-  PComment(..),
-  setComments,
-  takeLeftoverComments,
-  commentsPlaced,
-  setTrailingCommas,
-  setImportForced,
-  setUnitStarts,
+import tools.printer_doc.{render}
+import tools.printer_decl.{
+  printDecl, printDataDeclCommented, printNamedFieldData, setImportForced
 }
+import tools.printer_comments.{
+  PComment(..), setComments, takeLeftoverComments, commentsPlaced
+}
+import tools.printer_pieces.{setTrailingCommas}
+import tools.printer_spans.{setUnitStarts}
 import frontend.lexer.{
-  Token(..),
-  Comment,
-  commentLine,
-  commentCol,
-  commentText,
-  collectComments,
-  tokenizeWithOffsetPairs,
+  Token(..), Comment, commentLine, commentCol, commentText, collectComments,
+  tokenizeWithOffsetPairs
 }
 import frontend.parser.{
-  parseSourceSyntaxPairs,
-  parseResultPairs,
-  prescanErrorPairs,
-  ParseError(..),
-  DeclPos,
-  positionsDecls,
-  positionsVariantLines,
-  declPosLine,
-  declPosEndLine,
+  parseSourceSyntaxPairs, parseResultPairs, prescanErrorPairs, ParseError(..),
+  DeclPos, positionsDecls, positionsVariantLines, declPosLine, declPosEndLine
 }
 import frontend.parse_result.{
   ParsedSource, parsedDecls, parsedPositions, parsedMetadata,
@@ -84,14 +68,7 @@ import tools.literal_spelling.{restoreVerbatimLiterals}
 import list.{head, last, span, zip, zipWith}
 import string.{trimLeft}
 import support.util.{
-  anyList,
-  listLen,
-  reverseL,
-  isEmptyL,
-  isNonEmptyL,
-  filterList,
-  splitNl,
-  joinNl,
+  anyList, listLen, reverseL, isEmptyL, isNonEmptyL, filterList, splitNl, joinNl
 }
 
 -- ── `medaka fmt`'s three output modes ─────────────
@@ -306,10 +283,6 @@ isDataDeclF : Decl -> Bool
 isDataDeclF (DData { dataOrigin = _ }) = True
 isDataDeclF (DAttrib _ inner) = isDataDeclF inner
 isDataDeclF _ = False
-
-isImportDecl : Decl -> Bool
-isImportDecl (DUse _ _ _) = True
-isImportDecl _ = False
 
 -- A single-variant record-style data decl (`data X = X { f : T, ... }`).  Its
 -- per-field trailing comments cannot be carried by the per-VARIANT vcommentsFor
@@ -637,7 +610,7 @@ stepExprDecl : FmtState ->
 stepExprDecl (FmtState pieces2 cs1 vlines1 _cursor1 _started1 placed1) srcLines commas decl line endLine =
   let interior = filterList (isInterior line endLine) cs1
   setComments (map (toPComment srcLines) interior) (endLine + 1)
-  setImportForced (isImportDecl decl && anyCommaWithin line endLine commas)
+  setImportForced (isImport decl && anyCommaWithin line endLine commas)
   let declStr0 = render (printDecl decl)
   let leftover = takeLeftoverComments ()
   let placedNow = commentsPlaced ()
@@ -813,7 +786,6 @@ formatSource src = match tokenizeWithOffsetPairs src
 -- `formatSource` over an ALREADY-tokenized stream (`tokenizeWithOffsetPairs
 -- src`), so a caller that lexed the source for its own parse does not lex it
 -- again. Panics on a parse failure, as `parseWithPositions` does.
-export
 formatSourcePairs : String -> List Token -> List (Int, Int) -> String
 formatSourcePairs src toks pairs = match parseSourceSyntaxPairs src toks pairs
   Some parsed => formatParsed src parsed
@@ -922,8 +894,12 @@ formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
     Ok _ => None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Loc" true) (mem "bareDecl" false) (mem "declNameLoc" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "render" false) (mem "printDecl" false) (mem "printDataDeclCommented" false) (mem "printNamedFieldData" false) (mem "PComment" true) (mem "setComments" false) (mem "takeLeftoverComments" false) (mem "commentsPlaced" false) (mem "setTrailingCommas" false) (mem "setImportForced" false) (mem "setUnitStarts" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Loc" true) (mem "bareDecl" false) (mem "declNameLoc" false) (mem "isImport" false))))
+(DUse false (UseGroup ("tools" "printer_doc") ((mem "render" false))))
+(DUse false (UseGroup ("tools" "printer_decl") ((mem "printDecl" false) (mem "printDataDeclCommented" false) (mem "printNamedFieldData" false) (mem "setImportForced" false))))
+(DUse false (UseGroup ("tools" "printer_comments") ((mem "PComment" true) (mem "setComments" false) (mem "takeLeftoverComments" false) (mem "commentsPlaced" false))))
+(DUse false (UseGroup ("tools" "printer_pieces") ((mem "setTrailingCommas" false))))
+(DUse false (UseGroup ("tools" "printer_spans") ((mem "setUnitStarts" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "Comment" false) (mem "commentLine" false) (mem "commentCol" false) (mem "commentText" false) (mem "collectComments" false) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseSourceSyntaxPairs" false) (mem "parseResultPairs" false) (mem "prescanErrorPairs" false) (mem "ParseError" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "parsedDecls" false) (mem "parsedPositions" false) (mem "parsedMetadata" false) (mem "metadataTrailingCommas" false) (mem "metadataUnitStarts" false) (mem "parseErrorMessage" false))))
@@ -982,9 +958,6 @@ formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
 (DFunDef false "isDataDeclF" ((PRec "DData" ((rf "dataOrigin" PWild)) false)) (EVar "True"))
 (DFunDef false "isDataDeclF" ((PCon "DAttrib" PWild (PVar "inner"))) (EApp (EVar "isDataDeclF") (EVar "inner")))
 (DFunDef false "isDataDeclF" (PWild) (EVar "False"))
-(DTypeSig false "isImportDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "isImportDecl" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "isImportDecl" (PWild) (EVar "False"))
 (DTypeSig false "isSingleNamedFieldData" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isSingleNamedFieldData" ((PRec "DData" ((rf "dataCtors" (PList (PCon "Variant" PWild (PCon "ConNamed" PWild PWild))))) false)) (EVar "True"))
 (DFunDef false "isSingleNamedFieldData" (PWild) (EVar "False"))
@@ -1062,7 +1035,7 @@ formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
 (DTypeSig false "verbatimDecl" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyCon "String"))))))))
 (DFunDef false "verbatimDecl" ((PVar "srcLines") (PVar "pieces") (PVar "cursor") (PVar "line") (PVar "endLine") (PVar "cs")) (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EApp (EApp (EVar "max") (EVar "endLine")) (EApp (EVar "lastCommentLine") (EVar "cs"))))) (DoExpr (EMatch (EVar "pieces") (arm (PCons PWild (PCons (PVar "comment") PWild)) ((GBool (EBinOp "==" (EVar "cursor") (EVar "line")))) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EApp (EVar "splitNl") (EVar "comment"))))) (DoExpr (EApp (EVar "trimLeft") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "shared"))) (EApp (EVar "stringLength") (EVar "whole"))) (EVar "whole")))))) (arm PWild () (EVar "whole"))))))
 (DTypeSig false "stepExprDecl" (TyFun (TyCon "FmtState") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "FmtState"))))))))
-(DFunDef false "stepExprDecl" ((PCon "FmtState" (PVar "pieces2") (PVar "cs1") (PVar "vlines1") (PVar "_cursor1") (PVar "_started1") (PVar "placed1")) (PVar "srcLines") (PVar "commas") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "interior") (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "isInterior") (EVar "line")) (EVar "endLine"))) (EVar "cs1"))) (DoExpr (EApp (EApp (EVar "setComments") (EApp (EApp (EVar "map") (EApp (EVar "toPComment") (EVar "srcLines"))) (EVar "interior"))) (EBinOp "+" (EVar "endLine") (ELit (LInt 1))))) (DoExpr (EApp (EVar "setImportForced") (EBinOp "&&" (EApp (EVar "isImportDecl") (EVar "decl")) (EApp (EApp (EApp (EVar "anyCommaWithin") (EVar "line")) (EVar "endLine")) (EVar "commas"))))) (DoLet false false (PVar "declStr0") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "leftover") (EApp (EVar "takeLeftoverComments") (ELit LUnit))) (DoLet false false (PVar "placedNow") (EApp (EVar "commentsPlaced") (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leftover")) (EBlock (DoLet false false (PVar "inSpan") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "<=" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "csRest") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp ">" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "pieces3") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces2")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces3")) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed1") (EApp (EVar "listLen") (EVar "inSpan")))))) (EBlock (DoLet false false (PVar "cs3") (EApp (EApp (EVar "dropConsumed") (EVar "cs1")) (EVar "interior"))) (DoExpr (EMatch (EApp (EApp (EVar "takeTrailing") (EVar "cs3")) (EVar "endLine")) (arm (PTuple (PVar "trailing") (PVar "csRest")) () (EBlock (DoLet false false (PVar "pieces4") (EApp (EApp (EVar "appendTrailing") (EBinOp "::" (EVar "declStr0") (EVar "pieces2"))) (EVar "trailing"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EVar "pieces4"))) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EBinOp "+" (EVar "placed1") (EVar "placedNow")) (EApp (EVar "listLen") (EVar "trailing"))))))))))))))
+(DFunDef false "stepExprDecl" ((PCon "FmtState" (PVar "pieces2") (PVar "cs1") (PVar "vlines1") (PVar "_cursor1") (PVar "_started1") (PVar "placed1")) (PVar "srcLines") (PVar "commas") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "interior") (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "isInterior") (EVar "line")) (EVar "endLine"))) (EVar "cs1"))) (DoExpr (EApp (EApp (EVar "setComments") (EApp (EApp (EVar "map") (EApp (EVar "toPComment") (EVar "srcLines"))) (EVar "interior"))) (EBinOp "+" (EVar "endLine") (ELit (LInt 1))))) (DoExpr (EApp (EVar "setImportForced") (EBinOp "&&" (EApp (EVar "isImport") (EVar "decl")) (EApp (EApp (EApp (EVar "anyCommaWithin") (EVar "line")) (EVar "endLine")) (EVar "commas"))))) (DoLet false false (PVar "declStr0") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "leftover") (EApp (EVar "takeLeftoverComments") (ELit LUnit))) (DoLet false false (PVar "placedNow") (EApp (EVar "commentsPlaced") (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leftover")) (EBlock (DoLet false false (PVar "inSpan") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "<=" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "csRest") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp ">" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "pieces3") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces2")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces3")) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed1") (EApp (EVar "listLen") (EVar "inSpan")))))) (EBlock (DoLet false false (PVar "cs3") (EApp (EApp (EVar "dropConsumed") (EVar "cs1")) (EVar "interior"))) (DoExpr (EMatch (EApp (EApp (EVar "takeTrailing") (EVar "cs3")) (EVar "endLine")) (arm (PTuple (PVar "trailing") (PVar "csRest")) () (EBlock (DoLet false false (PVar "pieces4") (EApp (EApp (EVar "appendTrailing") (EBinOp "::" (EVar "declStr0") (EVar "pieces2"))) (EVar "trailing"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EVar "pieces4"))) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EBinOp "+" (EVar "placed1") (EVar "placedNow")) (EApp (EVar "listLen") (EVar "trailing"))))))))))))))
 (DTypeSig false "stepAttributedData" (TyFun (TyCon "FmtState") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "FmtState")))))))
 (DFunDef false "stepAttributedData" ((PVar "st") (PVar "srcLines") (PAs "d" (PRec "DData" () false)) (PVar "line") (PVar "endLine")) (EApp (EApp (EApp (EApp (EApp (EVar "stepDataDecl") (EVar "st")) (EVar "srcLines")) (EVar "d")) (EVar "line")) (EVar "endLine")))
 (DFunDef false "stepAttributedData" ((PCon "FmtState" (PVar "pieces") (PVar "cs") (PVar "vlines") (PVar "cursor") (PVar "started") (PVar "placed")) (PVar "srcLines") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "bareDecl") (EVar "decl"))) (DoLet false false (PVar "nameLine") (EMatch (EApp (EVar "declNameLoc") (EVar "bare")) (arm (PCon "Some" (PCon "Loc" PWild (PVar "l") PWild PWild PWild)) () (EVar "l")) (arm (PCon "None") () (EVar "line")))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "<" (EApp (EVar "commentLine") (EVar "c")) (EVar "nameLine")))) (EVar "cs")) (EBlock (DoLet false false (PTuple (PVar "vlinesRest") PWild) (EApp (EApp (EVar "takeNVariantLines") (EVar "vlines")) (EApp (EVar "variantCount") (EVar "bare")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces")))) (EListLit)) (EVar "vlinesRest")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed") (EApp (EVar "listLen") (EVar "cs")))))) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "attrsLength") (EBinOp "-" (EApp (EVar "stringLength") (EVar "whole")) (EApp (EVar "stringLength") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "bare")))))) (DoLet false false (PVar "attrs") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "attrsLength")) (EVar "whole"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepDataDecl") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (EVar "attrs") (EVar "pieces"))) (EVar "cs")) (EVar "vlines")) (EVar "cursor")) (EVar "started")) (EVar "placed"))) (EVar "srcLines")) (EVar "bare")) (EVar "nameLine")) (EVar "endLine"))))))))
@@ -1084,7 +1057,7 @@ formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
 (DFunDef false "drainAll" ((PCon "FmtState" (PVar "pieces") (PCons (PVar "c") (PVar "rest")) (PVar "vlines") (PVar "cursor") (PVar "started") (PVar "placed"))) (EApp (EVar "drainAll") (EApp (EApp (EVar "emitComment") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces")) (EVar "rest")) (EVar "vlines")) (EVar "cursor")) (EVar "started")) (EVar "placed"))) (EVar "c"))))
 (DTypeSig true "formatSource" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "formatSource" ((PVar "src")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EApp (EApp (EApp (EVar "formatSourcePairs") (EVar "src")) (EVar "toks")) (EVar "pairs")))))
-(DTypeSig true "formatSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "String")))))
+(DTypeSig false "formatSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "String")))))
 (DFunDef false "formatSourcePairs" ((PVar "src") (PVar "toks") (PVar "pairs")) (EMatch (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Some" (PVar "parsed")) () (EApp (EApp (EVar "formatParsed") (EVar "src")) (EVar "parsed"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "parse error"))))))
 (DTypeSig true "formatParsed" (TyFun (TyCon "String") (TyFun (TyCon "ParsedSource") (TyCon "String"))))
 (DFunDef false "formatParsed" ((PVar "src0") (PVar "parsed0")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "src") (PVar "parsed")) (EBlock (DoLet false false (PVar "formatted") (EApp (EApp (EVar "formatOnce") (EVar "src")) (EVar "parsed"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EVar "formatted") (EVar "src"))) (EVar "formatted") (EBlock (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "formatted")) (EApp (EApp (EVar "map") (ELam ((PVar "again")) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "formatted")) (EVar "again")))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "formatted")) (EVar "toks")) (EVar "pairs")))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "passLimit")) (EVar "src0")) (EVar "parsed0"))))
@@ -1102,8 +1075,12 @@ formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
 (DFunDef false "formattedParseFault" ((PVar "formatted")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EMatch (EApp (EApp (EApp (EVar "parseResultPairs") (EVar "formatted")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EVar "parseErrorMessage") (EVar "e")))) (arm (PCon "Ok" PWild) () (EVar "None"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Loc" true) (mem "bareDecl" false) (mem "declNameLoc" false))))
-(DUse false (UseGroup ("tools" "printer") ((mem "render" false) (mem "printDecl" false) (mem "printDataDeclCommented" false) (mem "printNamedFieldData" false) (mem "PComment" true) (mem "setComments" false) (mem "takeLeftoverComments" false) (mem "commentsPlaced" false) (mem "setTrailingCommas" false) (mem "setImportForced" false) (mem "setUnitStarts" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "Decl" true) (mem "Loc" true) (mem "bareDecl" false) (mem "declNameLoc" false) (mem "isImport" false))))
+(DUse false (UseGroup ("tools" "printer_doc") ((mem "render" false))))
+(DUse false (UseGroup ("tools" "printer_decl") ((mem "printDecl" false) (mem "printDataDeclCommented" false) (mem "printNamedFieldData" false) (mem "setImportForced" false))))
+(DUse false (UseGroup ("tools" "printer_comments") ((mem "PComment" true) (mem "setComments" false) (mem "takeLeftoverComments" false) (mem "commentsPlaced" false))))
+(DUse false (UseGroup ("tools" "printer_pieces") ((mem "setTrailingCommas" false))))
+(DUse false (UseGroup ("tools" "printer_spans") ((mem "setUnitStarts" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "Comment" false) (mem "commentLine" false) (mem "commentCol" false) (mem "commentText" false) (mem "collectComments" false) (mem "tokenizeWithOffsetPairs" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseSourceSyntaxPairs" false) (mem "parseResultPairs" false) (mem "prescanErrorPairs" false) (mem "ParseError" true) (mem "DeclPos" false) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "declPosLine" false) (mem "declPosEndLine" false))))
 (DUse false (UseGroup ("frontend" "parse_result") ((mem "ParsedSource" false) (mem "parsedDecls" false) (mem "parsedPositions" false) (mem "parsedMetadata" false) (mem "metadataTrailingCommas" false) (mem "metadataUnitStarts" false) (mem "parseErrorMessage" false))))
@@ -1162,9 +1139,6 @@ formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
 (DFunDef false "isDataDeclF" ((PRec "DData" ((rf "dataOrigin" PWild)) false)) (EVar "True"))
 (DFunDef false "isDataDeclF" ((PCon "DAttrib" PWild (PVar "inner"))) (EApp (EVar "isDataDeclF") (EVar "inner")))
 (DFunDef false "isDataDeclF" (PWild) (EVar "False"))
-(DTypeSig false "isImportDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "isImportDecl" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "isImportDecl" (PWild) (EVar "False"))
 (DTypeSig false "isSingleNamedFieldData" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isSingleNamedFieldData" ((PRec "DData" ((rf "dataCtors" (PList (PCon "Variant" PWild (PCon "ConNamed" PWild PWild))))) false)) (EVar "True"))
 (DFunDef false "isSingleNamedFieldData" (PWild) (EVar "False"))
@@ -1242,7 +1216,7 @@ formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
 (DTypeSig false "verbatimDecl" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyCon "String"))))))))
 (DFunDef false "verbatimDecl" ((PVar "srcLines") (PVar "pieces") (PVar "cursor") (PVar "line") (PVar "endLine") (PVar "cs")) (EBlock (DoLet false false (PVar "whole") (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EApp (EApp (EMethodRef "max") (EVar "endLine")) (EApp (EVar "lastCommentLine") (EVar "cs"))))) (DoExpr (EMatch (EVar "pieces") (arm (PCons PWild (PCons (PVar "comment") PWild)) ((GBool (EBinOp "==" (EVar "cursor") (EVar "line")))) (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EApp (EVar "splitNl") (EVar "comment"))))) (DoExpr (EApp (EVar "trimLeft") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "shared"))) (EApp (EVar "stringLength") (EVar "whole"))) (EVar "whole")))))) (arm PWild () (EVar "whole"))))))
 (DTypeSig false "stepExprDecl" (TyFun (TyCon "FmtState") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "FmtState"))))))))
-(DFunDef false "stepExprDecl" ((PCon "FmtState" (PVar "pieces2") (PVar "cs1") (PVar "vlines1") (PVar "_cursor1") (PVar "_started1") (PVar "placed1")) (PVar "srcLines") (PVar "commas") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "interior") (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "isInterior") (EVar "line")) (EVar "endLine"))) (EVar "cs1"))) (DoExpr (EApp (EApp (EVar "setComments") (EApp (EApp (EMethodRef "map") (EApp (EVar "toPComment") (EVar "srcLines"))) (EVar "interior"))) (EBinOp "+" (EVar "endLine") (ELit (LInt 1))))) (DoExpr (EApp (EVar "setImportForced") (EBinOp "&&" (EApp (EVar "isImportDecl") (EVar "decl")) (EApp (EApp (EApp (EVar "anyCommaWithin") (EVar "line")) (EVar "endLine")) (EVar "commas"))))) (DoLet false false (PVar "declStr0") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "leftover") (EApp (EVar "takeLeftoverComments") (ELit LUnit))) (DoLet false false (PVar "placedNow") (EApp (EVar "commentsPlaced") (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leftover")) (EBlock (DoLet false false (PVar "inSpan") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "<=" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "csRest") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp ">" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "pieces3") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces2")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces3")) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed1") (EApp (EVar "listLen") (EVar "inSpan")))))) (EBlock (DoLet false false (PVar "cs3") (EApp (EApp (EVar "dropConsumed") (EVar "cs1")) (EVar "interior"))) (DoExpr (EMatch (EApp (EApp (EVar "takeTrailing") (EVar "cs3")) (EVar "endLine")) (arm (PTuple (PVar "trailing") (PVar "csRest")) () (EBlock (DoLet false false (PVar "pieces4") (EApp (EApp (EVar "appendTrailing") (EBinOp "::" (EVar "declStr0") (EVar "pieces2"))) (EVar "trailing"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EVar "pieces4"))) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EBinOp "+" (EVar "placed1") (EVar "placedNow")) (EApp (EVar "listLen") (EVar "trailing"))))))))))))))
+(DFunDef false "stepExprDecl" ((PCon "FmtState" (PVar "pieces2") (PVar "cs1") (PVar "vlines1") (PVar "_cursor1") (PVar "_started1") (PVar "placed1")) (PVar "srcLines") (PVar "commas") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "interior") (EApp (EApp (EVar "filterList") (EApp (EApp (EVar "isInterior") (EVar "line")) (EVar "endLine"))) (EVar "cs1"))) (DoExpr (EApp (EApp (EVar "setComments") (EApp (EApp (EMethodRef "map") (EApp (EVar "toPComment") (EVar "srcLines"))) (EVar "interior"))) (EBinOp "+" (EVar "endLine") (ELit (LInt 1))))) (DoExpr (EApp (EVar "setImportForced") (EBinOp "&&" (EApp (EVar "isImport") (EVar "decl")) (EApp (EApp (EApp (EVar "anyCommaWithin") (EVar "line")) (EVar "endLine")) (EVar "commas"))))) (DoLet false false (PVar "declStr0") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "leftover") (EApp (EVar "takeLeftoverComments") (ELit LUnit))) (DoLet false false (PVar "placedNow") (EApp (EVar "commentsPlaced") (ELit LUnit))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "leftover")) (EBlock (DoLet false false (PVar "inSpan") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp "<=" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "csRest") (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EBinOp ">" (EApp (EVar "commentLine") (EVar "c")) (EVar "endLine")))) (EVar "cs1"))) (DoLet false false (PVar "pieces3") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces2")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces3")) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed1") (EApp (EVar "listLen") (EVar "inSpan")))))) (EBlock (DoLet false false (PVar "cs3") (EApp (EApp (EVar "dropConsumed") (EVar "cs1")) (EVar "interior"))) (DoExpr (EMatch (EApp (EApp (EVar "takeTrailing") (EVar "cs3")) (EVar "endLine")) (arm (PTuple (PVar "trailing") (PVar "csRest")) () (EBlock (DoLet false false (PVar "pieces4") (EApp (EApp (EVar "appendTrailing") (EBinOp "::" (EVar "declStr0") (EVar "pieces2"))) (EVar "trailing"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EVar "pieces4"))) (EVar "csRest")) (EVar "vlines1")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EBinOp "+" (EVar "placed1") (EVar "placedNow")) (EApp (EVar "listLen") (EVar "trailing"))))))))))))))
 (DTypeSig false "stepAttributedData" (TyFun (TyCon "FmtState") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Decl") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "FmtState")))))))
 (DFunDef false "stepAttributedData" ((PVar "st") (PVar "srcLines") (PAs "d" (PRec "DData" () false)) (PVar "line") (PVar "endLine")) (EApp (EApp (EApp (EApp (EApp (EVar "stepDataDecl") (EVar "st")) (EVar "srcLines")) (EVar "d")) (EVar "line")) (EVar "endLine")))
 (DFunDef false "stepAttributedData" ((PCon "FmtState" (PVar "pieces") (PVar "cs") (PVar "vlines") (PVar "cursor") (PVar "started") (PVar "placed")) (PVar "srcLines") (PVar "decl") (PVar "line") (PVar "endLine")) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "bareDecl") (EVar "decl"))) (DoLet false false (PVar "nameLine") (EMatch (EApp (EVar "declNameLoc") (EVar "bare")) (arm (PCon "Some" (PCon "Loc" PWild (PVar "l") PWild PWild PWild)) () (EVar "l")) (arm (PCon "None") () (EVar "line")))) (DoExpr (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EBinOp "<" (EApp (EVar "commentLine") (EVar "c")) (EVar "nameLine")))) (EVar "cs")) (EBlock (DoLet false false (PTuple (PVar "vlinesRest") PWild) (EApp (EApp (EVar "takeNVariantLines") (EVar "vlines")) (EApp (EVar "variantCount") (EVar "bare")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (ELit (LString "\n")) (EBinOp "::" (EApp (EApp (EApp (EVar "verbatimSpan") (EVar "srcLines")) (EVar "line")) (EVar "endLine")) (EVar "pieces")))) (EListLit)) (EVar "vlinesRest")) (EVar "endLine")) (EVar "True")) (EBinOp "+" (EVar "placed") (EApp (EVar "listLen") (EVar "cs")))))) (EBlock (DoLet false false (PVar "whole") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "decl")))) (DoLet false false (PVar "attrsLength") (EBinOp "-" (EApp (EVar "stringLength") (EVar "whole")) (EApp (EVar "stringLength") (EApp (EVar "render") (EApp (EVar "printDecl") (EVar "bare")))))) (DoLet false false (PVar "attrs") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "attrsLength")) (EVar "whole"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepDataDecl") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EBinOp "::" (EVar "attrs") (EVar "pieces"))) (EVar "cs")) (EVar "vlines")) (EVar "cursor")) (EVar "started")) (EVar "placed"))) (EVar "srcLines")) (EVar "bare")) (EVar "nameLine")) (EVar "endLine"))))))))
@@ -1264,7 +1238,7 @@ formattedParseFault formatted = match tokenizeWithOffsetPairs formatted
 (DFunDef false "drainAll" ((PCon "FmtState" (PVar "pieces") (PCons (PVar "c") (PVar "rest")) (PVar "vlines") (PVar "cursor") (PVar "started") (PVar "placed"))) (EApp (EVar "drainAll") (EApp (EApp (EVar "emitComment") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "FmtState") (EVar "pieces")) (EVar "rest")) (EVar "vlines")) (EVar "cursor")) (EVar "started")) (EVar "placed"))) (EVar "c"))))
 (DTypeSig true "formatSource" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "formatSource" ((PVar "src")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EApp (EApp (EApp (EVar "formatSourcePairs") (EVar "src")) (EVar "toks")) (EVar "pairs")))))
-(DTypeSig true "formatSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "String")))))
+(DTypeSig false "formatSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyCon "String")))))
 (DFunDef false "formatSourcePairs" ((PVar "src") (PVar "toks") (PVar "pairs")) (EMatch (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "toks")) (EVar "pairs")) (arm (PCon "Some" (PVar "parsed")) () (EApp (EApp (EVar "formatParsed") (EVar "src")) (EVar "parsed"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "parse error"))))))
 (DTypeSig true "formatParsed" (TyFun (TyCon "String") (TyFun (TyCon "ParsedSource") (TyCon "String"))))
 (DFunDef false "formatParsed" ((PVar "src0") (PVar "parsed0")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PVar "src") (PVar "parsed")) (EBlock (DoLet false false (PVar "formatted") (EApp (EApp (EVar "formatOnce") (EVar "src")) (EVar "parsed"))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "n") (ELit (LInt 1))) (EBinOp "==" (EVar "formatted") (EVar "src"))) (EVar "formatted") (EBlock (DoLet false false (PTuple (PVar "toks") (PVar "pairs")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "formatted"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "formatted")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "again")) (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "formatted")) (EVar "again")))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "formatted")) (EVar "toks")) (EVar "pairs")))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "passLimit")) (EVar "src0")) (EVar "parsed0"))))

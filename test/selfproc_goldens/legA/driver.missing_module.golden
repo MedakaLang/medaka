@@ -1,0 +1,14 @@
+availableModuleIds : String -> <IO> List String
+availableModulesHint : String -> <IO> String
+availableModulesText : String -> <IO> String
+dottedImportOf : String -> List Decl -> Option (List String)
+entryModuleIds : List String -> String -> String -> List String -> <IO> List String
+holdsModules : String -> List String -> <IO> Bool
+importWritten : String -> List Decl -> String
+mdkBaseName : List String -> String -> Option String
+missingModuleHelp : Option String -> Option String -> String -> <IO> Option String
+moduleIdsUnder : List String -> String -> String -> <IO> List String
+nearModule : Option String -> List String -> String -> <IO> Option String
+nearName : List String -> String -> Option String
+nestedImportNote : List String -> String -> List Decl -> <IO> String
+plainName : String -> String

@@ -1,5 +1,5 @@
 # META
-source_lines=1454
+source_lines=1424
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_rename.mdk — renaming a symbol of one snapshot, or saying why
@@ -31,50 +31,21 @@ import support.source_index.{
   indexSource, offsetToSourcePosition, sourcePositionToOffset
 }
 import tools.agent_symbols.{
-  Coverage(..),
-  Implementation(..),
-  References(..),
-  Site(..),
-  Snapshot,
-  Source(..),
-  Symbol(..),
-  SymbolKind(..),
-  Target(..),
-  Tok(..),
-  allSymbols,
-  coverageOf,
-  declarationText,
-  definitionSite,
-  codeTokens,
-  implSites,
-  implementations,
-  isBuiltinName,
-  kindName,
-  followsDot,
-  leftOver,
-  ordered,
-  manifests,
-  packedIndexOf,
-  projectSources,
-  reachedWith,
-  refField,
-  readersOnce,
-  withTwin,
-  references,
-  snapshotRoot,
-  sourceText,
-  unaccounted,
-  unknownInExamples,
-  withTexts,
+  Coverage(..), Implementation(..), References(..), Site(..), Snapshot,
+  Source(..), Symbol(..), SymbolKind(..), Target(..), Tok(..), allSymbols,
+  coverageOf, declarationText, definitionSite, codeTokens, implSites,
+  implementations, isBuiltinName, kindName, followsDot, leftOver, ordered,
+  manifests, packedIndexOf, projectSources, reachedWith, refField, readersOnce,
+  withTwin, references, snapshotRoot, sourceText, unaccounted,
+  unknownInExamples, withTexts
 }
 import tools.field_uses.{FieldCheck(..), renamedAmong, settle, undecidedAll}
 import tools.diagnostic_delta.{Finding(..)}
 import tools.packed_index.{
   TokenRow(..), allLooseUses, looseUsesNamed, packedTexts, tokenRowsIn
 }
-import tools.refindex.{
-  ImplSite(..), LooseUse(..), nsCtor, nsEffect, nsField, nsTy
-}
+import tools.refindex_data.{ImplSite(..), LooseUse(..)}
+import tools.refindex_keys.{nsCtor, nsEffect, nsField, nsTy}
 import tools.source_edits.{Replacement(..)}
 import tools.text_edits.{FileEdit(..), TextEdit(..), editFile}
 
@@ -1342,7 +1313,6 @@ wordMentions snap name =
     (map snd named, length found - length named, 0)
 
 {- | The most files whose comments and strings one call reads for a name. -}
-export
 mostHolding : Int
 mostHolding = 40
 
@@ -1472,7 +1442,8 @@ offsetsFrom ident chars target last = go
 (DUse false (UseGroup ("tools" "field_uses") ((mem "FieldCheck" true) (mem "renamedAmong" false) (mem "settle" false) (mem "undecidedAll" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Finding" true))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "TokenRow" true) (mem "allLooseUses" false) (mem "looseUsesNamed" false) (mem "packedTexts" false) (mem "tokenRowsIn" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "ImplSite" true) (mem "LooseUse" true) (mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsTy" false))))
+(DUse false (UseGroup ("tools" "refindex_data") ((mem "ImplSite" true) (mem "LooseUse" true))))
+(DUse false (UseGroup ("tools" "refindex_keys") ((mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsTy" false))))
 (DUse false (UseGroup ("tools" "source_edits") ((mem "Replacement" true))))
 (DUse false (UseGroup ("tools" "text_edits") ((mem "FileEdit" true) (mem "TextEdit" true) (mem "editFile" false))))
 (DData Public "Refusal" () ((variant "Refusal" (ConNamed (field "rfCode" (TyCon "String")) (field "rfWhy" (TyCon "String")) (field "rfPlaces" (TyApp (TyCon "List") (TyCon "Site")))))) ())
@@ -1644,7 +1615,7 @@ offsetsFrom ident chars target last = go
 (DFunDef false "isBetween" ((PVar "opening") (PVar "text") (PVar "old") (PVar "from")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "stringLength") (EVar "old"))) (DoLet false false (PVar "before") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "from") (ELit (LInt 1)))) (EVar "from")) (EVar "text"))) (DoLet false false (PVar "after") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "from") (EVar "size"))) (EBinOp "+" (EBinOp "+" (EVar "from") (EVar "size")) (ELit (LInt 1)))) (EVar "text"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "elem") (EVar "before")) (EVar "opening")) (EBinOp "==" (EVar "after") (EIf (EBinOp "==" (EVar "before") (ELit (LString "["))) (ELit (LString "]")) (EVar "before")))))))
 (DTypeSig true "wordMentions" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Site")) (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "wordMentions" ((PVar "snap") (PVar "name")) (EBlock (DoLet false false (PVar "holding") (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "s") "scText")))) (EApp (EVar "projectSources") (EVar "snap")))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "length") (EVar "holding")) (EVar "mostHolding")) (ETuple (EListLit) (ELit (LInt 0)) (EApp (EVar "length") (EVar "holding"))) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EMatch (EApp (EApp (EVar "wordOffsets") (EVar "name")) (EFieldAccess (EVar "s") "scText")) (arm (PList) () (EListLit)) (arm (PVar "offsets") () (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "from") (PVar "site"))) (ETuple (EApp (EApp (EApp (EApp (EVar "isBetween") (EListLit (ELit (LString "`")) (ELit (LString "[")) (ELit (LString "\"")))) (EFieldAccess (EVar "s") "scText")) (EVar "name")) (EVar "from")) (EVar "site")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "proseAmong") (EApp (EVar "codeTokens") (EFieldAccess (EVar "s") "scText"))) (EApp (EApp (EApp (EVar "unknownInExamples") (EVar "snap")) (EFieldAccess (EVar "s") "scPath")) (EVar "name"))) (EFieldAccess (EVar "s") "scPath")) (EFieldAccess (EVar "s") "scText")) (EVar "name")) (EVar "offsets"))))))) (EVar "holding"))) (DoLet false false (PVar "named") (EIf (EApp (EVar "isCompound") (EVar "name")) (EVar "found") (EApp (EApp (EVar "filter") (EVar "fst")) (EVar "found")))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EVar "snd")) (EVar "named")) (EBinOp "-" (EApp (EVar "length") (EVar "found")) (EApp (EVar "length") (EVar "named"))) (ELit (LInt 0)))))))))
-(DTypeSig true "mostHolding" (TyCon "Int"))
+(DTypeSig false "mostHolding" (TyCon "Int"))
 (DFunDef false "mostHolding" () (ELit (LInt 40)))
 (DTypeSig false "isCompound" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isCompound" ((PVar "name")) (EMatch (EApp (EVar "toList") (EApp (EVar "stringToChars") (EVar "name"))) (arm (PCons PWild (PVar "rest")) () (EApp (EApp (EVar "any") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isUpper") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))) (EVar "rest"))) (arm (PList) () (EVar "False"))))
@@ -1674,7 +1645,8 @@ offsetsFrom ident chars target last = go
 (DUse false (UseGroup ("tools" "field_uses") ((mem "FieldCheck" true) (mem "renamedAmong" false) (mem "settle" false) (mem "undecidedAll" false))))
 (DUse false (UseGroup ("tools" "diagnostic_delta") ((mem "Finding" true))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "TokenRow" true) (mem "allLooseUses" false) (mem "looseUsesNamed" false) (mem "packedTexts" false) (mem "tokenRowsIn" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "ImplSite" true) (mem "LooseUse" true) (mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsTy" false))))
+(DUse false (UseGroup ("tools" "refindex_data") ((mem "ImplSite" true) (mem "LooseUse" true))))
+(DUse false (UseGroup ("tools" "refindex_keys") ((mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsTy" false))))
 (DUse false (UseGroup ("tools" "source_edits") ((mem "Replacement" true))))
 (DUse false (UseGroup ("tools" "text_edits") ((mem "FileEdit" true) (mem "TextEdit" true) (mem "editFile" false))))
 (DData Public "Refusal" () ((variant "Refusal" (ConNamed (field "rfCode" (TyCon "String")) (field "rfWhy" (TyCon "String")) (field "rfPlaces" (TyApp (TyCon "List") (TyCon "Site")))))) ())
@@ -1846,7 +1818,7 @@ offsetsFrom ident chars target last = go
 (DFunDef false "isBetween" ((PVar "opening") (PVar "text") (PVar "old") (PVar "from")) (EBlock (DoLet false false (PVar "size") (EApp (EVar "stringLength") (EVar "old"))) (DoLet false false (PVar "before") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "from") (ELit (LInt 1)))) (EVar "from")) (EVar "text"))) (DoLet false false (PVar "after") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "from") (EVar "size"))) (EBinOp "+" (EBinOp "+" (EVar "from") (EVar "size")) (ELit (LInt 1)))) (EVar "text"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "elem") (EVar "before")) (EVar "opening")) (EBinOp "==" (EVar "after") (EIf (EBinOp "==" (EVar "before") (ELit (LString "["))) (ELit (LString "]")) (EVar "before")))))))
 (DTypeSig true "wordMentions" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Site")) (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "wordMentions" ((PVar "snap") (PVar "name")) (EBlock (DoLet false false (PVar "holding") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EApp (EApp (EVar "contains") (EVar "name")) (EFieldAccess (EVar "s") "scText")))) (EApp (EVar "projectSources") (EVar "snap")))) (DoExpr (EIf (EBinOp ">" (EApp (EMethodRef "length") (EVar "holding")) (EVar "mostHolding")) (ETuple (EListLit) (ELit (LInt 0)) (EApp (EMethodRef "length") (EVar "holding"))) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EMatch (EApp (EApp (EVar "wordOffsets") (EVar "name")) (EFieldAccess (EVar "s") "scText")) (arm (PList) () (EListLit)) (arm (PVar "offsets") () (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "from") (PVar "site"))) (ETuple (EApp (EApp (EApp (EApp (EVar "isBetween") (EListLit (ELit (LString "`")) (ELit (LString "[")) (ELit (LString "\"")))) (EFieldAccess (EVar "s") "scText")) (EVar "name")) (EVar "from")) (EVar "site")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "proseAmong") (EApp (EVar "codeTokens") (EFieldAccess (EVar "s") "scText"))) (EApp (EApp (EApp (EVar "unknownInExamples") (EVar "snap")) (EFieldAccess (EVar "s") "scPath")) (EVar "name"))) (EFieldAccess (EVar "s") "scPath")) (EFieldAccess (EVar "s") "scText")) (EVar "name")) (EVar "offsets"))))))) (EVar "holding"))) (DoLet false false (PVar "named") (EIf (EApp (EVar "isCompound") (EVar "name")) (EVar "found") (EApp (EApp (EMethodRef "filter") (EVar "fst")) (EVar "found")))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "named")) (EBinOp "-" (EApp (EMethodRef "length") (EVar "found")) (EApp (EMethodRef "length") (EVar "named"))) (ELit (LInt 0)))))))))
-(DTypeSig true "mostHolding" (TyCon "Int"))
+(DTypeSig false "mostHolding" (TyCon "Int"))
 (DFunDef false "mostHolding" () (ELit (LInt 40)))
 (DTypeSig false "isCompound" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isCompound" ((PVar "name")) (EMatch (EApp (EMethodRef "toList") (EApp (EVar "stringToChars") (EVar "name"))) (arm (PCons PWild (PVar "rest")) () (EApp (EApp (EDictApp "any") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isUpper") (EVar "c")) (EApp (EVar "isDigit") (EVar "c"))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))))) (EVar "rest"))) (arm (PList) () (EVar "False"))))

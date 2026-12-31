@@ -1,5 +1,5 @@
 # META
-source_lines=156
+source_lines=158
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_gate.mdk — how a target is judged before any of its tests
@@ -13,9 +13,11 @@ import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
 import frontend.resolve.{ResolvedProgram, resolvedErrorsByFile}
 import frontend.resolve_trust.{TrustClasses}
-import driver.loader.{
-  LoadedDecls(..), idAndPath, LoadError, readSource, projectTrust, heldTrust,
-  EntryTrust, entryTrust, heldEntryTrust
+import driver.load_records.{LoadedDecls(..), idAndPath}
+import driver.load_error.{LoadError}
+import driver.source_read.{readSource}
+import driver.module_trust.{
+  projectTrust, heldTrust, EntryTrust, entryTrust, heldEntryTrust
 }
 import tools.probe_transcript.{testPolicyRef}
 import support.ordmap.{OrdMap, omLookup}
@@ -164,7 +166,10 @@ isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedErrorsByFile" false))))
 (DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClasses" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "idAndPath" false) (mem "LoadError" false) (mem "readSource" false) (mem "projectTrust" false) (mem "heldTrust" false) (mem "EntryTrust" false) (mem "entryTrust" false) (mem "heldEntryTrust" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSource" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "projectTrust" false) (mem "heldTrust" false) (mem "EntryTrust" false) (mem "entryTrust" false) (mem "heldEntryTrust" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testPolicyRef" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorDiags" false) (mem "FileDiags" true) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false))))
@@ -210,7 +215,10 @@ isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedErrorsByFile" false))))
 (DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClasses" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "idAndPath" false) (mem "LoadError" false) (mem "readSource" false) (mem "projectTrust" false) (mem "heldTrust" false) (mem "EntryTrust" false) (mem "entryTrust" false) (mem "heldEntryTrust" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readSource" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "projectTrust" false) (mem "heldTrust" false) (mem "EntryTrust" false) (mem "entryTrust" false) (mem "heldEntryTrust" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testPolicyRef" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorDiags" false) (mem "FileDiags" true) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false))))

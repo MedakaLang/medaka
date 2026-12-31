@@ -1,5 +1,5 @@
 # META
-source_lines=141
+source_lines=140
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/doctest_code.mdk — a file's doctests as code at the place the file has
@@ -19,7 +19,6 @@ import tools.name_places.{NamePlace, placedIdentifiers}
 import tools.source_tokens.{Tok(..), identifierTokens, recordHeads}
 
 -- The function an example's expression is parsed as the body of.
-export
 doctestHost : String
 doctestHost = "doctestHost"
 
@@ -152,7 +151,7 @@ withDoctests examples tokens =
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "extractExamples" false))))
 (DUse false (UseGroup ("tools" "name_places") ((mem "NamePlace" false) (mem "placedIdentifiers" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false) (mem "recordHeads" false))))
-(DTypeSig true "doctestHost" (TyCon "String"))
+(DTypeSig false "doctestHost" (TyCon "String"))
 (DFunDef false "doctestHost" () (ELit (LString "doctestHost")))
 (DTypeSig true "doctestSources" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "doctestSources" ((PVar "src")) (EIf (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "-- > "))) (EVar "src")) (EApp (EApp (EVar "contains") (ELit (LString "  > "))) (EVar "src")))) (EListLit) (EBlock (DoLet false false (PVar "fileLines") (EApp (EVar "arrayFromList") (EApp (EVar "lines") (EVar "src")))) (DoExpr (EApp (EApp (EVar "filterMap") (EApp (EVar "sourceOf") (EVar "fileLines"))) (EApp (EVar "extractExamples") (EApp (EVar "collectComments") (EVar "src"))))))))
@@ -186,7 +185,7 @@ withDoctests examples tokens =
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "exampleInput" false) (mem "exampleLine" false) (mem "extractExamples" false))))
 (DUse false (UseGroup ("tools" "name_places") ((mem "NamePlace" false) (mem "placedIdentifiers" false))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false) (mem "recordHeads" false))))
-(DTypeSig true "doctestHost" (TyCon "String"))
+(DTypeSig false "doctestHost" (TyCon "String"))
 (DFunDef false "doctestHost" () (ELit (LString "doctestHost")))
 (DTypeSig true "doctestSources" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "doctestSources" ((PVar "src")) (EIf (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "-- > "))) (EVar "src")) (EApp (EApp (EVar "contains") (ELit (LString "  > "))) (EVar "src")))) (EListLit) (EBlock (DoLet false false (PVar "fileLines") (EApp (EVar "arrayFromList") (EApp (EVar "lines") (EVar "src")))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "sourceOf") (EVar "fileLines"))) (EApp (EVar "extractExamples") (EApp (EVar "collectComments") (EVar "src"))))))))

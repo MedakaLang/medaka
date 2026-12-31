@@ -15,7 +15,7 @@ import driver.interface_files.{
   PreludeInputs, seedCheckedLibraries, seedStdlibTreeFiles
 }
 import driver.diagnostics.{FrontDriveIn(..), servingKeys, servingTreeKeys}
-import driver.loader.{LoadedDecls(..)}
+import driver.load_records.{LoadedDecls(..)}
 import driver.main_autoprint.{
   asyncMainShapeError, executedMainInputs, valueMainCandidate
 }
@@ -136,7 +136,7 @@ elaborateRun stop drive seeded d executionDriver =
 (DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" true) (mem "noServedLibraries" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false) (mem "seedCheckedLibraries" false) (mem "seedStdlibTreeFiles" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontDriveIn" true) (mem "servingKeys" false) (mem "servingTreeKeys" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "asyncMainShapeError" false) (mem "executedMainInputs" false) (mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "resolvedCore" false) (mem "resolvedModules" false))))
@@ -170,7 +170,7 @@ elaborateRun stop drive seeded d executionDriver =
 (DUse false (UseGroup ("types" "serve_policy") ((mem "ServedLibraries" true) (mem "noServedLibraries" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false) (mem "seedCheckedLibraries" false) (mem "seedStdlibTreeFiles" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontDriveIn" true) (mem "servingKeys" false) (mem "servingTreeKeys" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "asyncMainShapeError" false) (mem "executedMainInputs" false) (mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "resolvedCore" false) (mem "resolvedModules" false))))

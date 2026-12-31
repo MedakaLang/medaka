@@ -1,5 +1,5 @@
 # META
-source_lines=569
+source_lines=559
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/parser.mdk - from source text to declarations: the entry points
@@ -199,7 +199,6 @@ parseSource : String -> Result ParseDiagnostic ParsedSource
 parseSource src = match tokenizeWithOffsetPairs src
   (toks, pairs) => parseSourcePairs src toks pairs
 
-export
 parseSourcePairs : String ->
   List Token ->
   List (Int, Int) ->
@@ -480,16 +479,6 @@ export
 parseLocatedResult : String -> Result ParseError (List Decl)
 parseLocatedResult src = parseLexed LocatedChecked src (lexSource src)
 
-export
-prescanError : String ->
-  (Unit -> SourceIndex) ->
-  Array Token ->
-  Array Int ->
-  Array Int ->
-  Option ParseError
-prescanError src index toks offs ends =
-  prescanErrorWithEnds src index toks offs (() => ends)
-
 -- End offsets are needed only when a diagnostic is located, not by the scan.
 prescanErrorWithEnds : String ->
   (Unit -> SourceIndex) ->
@@ -501,7 +490,8 @@ prescanErrorWithEnds src index toks offs ends =
   stageBump "parse.prescan"
   map ParseError (prescanDiagnostic src index toks offs ends (stringLength src))
 
--- `prescanError` over the `tokenizeWithOffsetPairs` shape that `fmt` holds.
+-- The refusals found before parsing, over the `tokenizeWithOffsetPairs` shape that
+-- `fmt` holds.
 export
 prescanErrorPairs : String -> List Token -> List (Int, Int) -> Option ParseError
 prescanErrorPairs src tokList offPairs =
@@ -625,7 +615,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "publishSource" ((PVar "ctx") (PVar "spans")) (EBlock (DoLet false false (PTuple (PVar "commas") (PVar "units")) (EApp (EVar "contextCues") (EVar "ctx"))) (DoExpr (EApp (EApp (EApp (EVar "makeParsedSource") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "decl"))) (EVar "spans"))) (EApp (EApp (EApp (EApp (EVar "positionsFromSpans") (EApp (EVar "contextLineStarts") (EVar "ctx"))) (EApp (EVar "contextTokens") (EVar "ctx"))) (EApp (EVar "contextOffsets") (EVar "ctx"))) (EVar "spans"))) (EApp (EApp (EVar "makeParseMetadata") (EVar "commas")) (EVar "units"))))))
 (DTypeSig true "parseSource" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource"))))
 (DFunDef false "parseSource" ((PVar "src")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EApp (EApp (EApp (EVar "parseSourcePairs") (EVar "src")) (EVar "toks")) (EVar "pairs")))))
-(DTypeSig true "parseSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource"))))))
+(DTypeSig false "parseSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource"))))))
 (DFunDef false "parseSourcePairs" ((PVar "src") (PVar "tokList") (PVar "offPairs")) (EApp (EApp (EApp (EApp (EVar "parseSourcePairsWithIndex") (EVar "src")) (EVar "tokList")) (EVar "offPairs")) (ELam ((PLit LUnit)) (EApp (EVar "indexSource") (EVar "src")))))
 (DTypeSig true "parseSourcePairsWithIndex" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyFun (TyCon "Unit") (TyCon "SourceIndex")) (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource")))))))
 (DFunDef false "parseSourcePairsWithIndex" ((PVar "src") (PVar "tokList") (PVar "offPairs") (PVar "index")) (EBlock (DoLet false false (PVar "toks") (EApp (EVar "arrayFromList") (EVar "tokList"))) (DoLet false false (PVar "offs") (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "offPairs")))) (DoLet false true (PVar "ends") (ELam ((PLit LUnit)) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "offPairs"))))) (DoLet false false (PVar "text") (ERecordCreate "LexedText" ((fa "src" (EVar "src")) (fa "index" (EVar "index")) (fa "toks" (EVar "toks")) (fa "offs" (EVar "offs")) (fa "ends" (EVar "ends"))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "prescanErrorWithEnds") (EVar "src")) (EVar "index")) (EVar "toks")) (EVar "offs")) (EVar "ends")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "parseErrorDiagnostic") (EVar "e")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EVar "newParseContext") (EVar "src")) (EVar "toks")) (EApp (EVar "arrayFromList") (EVar "offPairs")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "programWithSpans")) (ELit (LInt 0))) (arm (PCon "POk" (PVar "spans") (PVar "pos")) ((GBool (EApp (EVar "isEofTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "pos"))))) (EApp (EVar "Ok") (EApp (EApp (EVar "publishSource") (EVar "ctx")) (EVar "spans")))) (arm (PCon "POk" PWild (PVar "pos")) () (EApp (EVar "Err") (EApp (EVar "parseErrorDiagnostic") (EApp (EApp (EApp (EVar "deepenLeftover") (EVar "ctx")) (EVar "text")) (EVar "pos"))))) (arm (PCon "PErr" (PVar "f") (PVar "pos")) () (EBlock (DoLet false false (PTuple (PVar "said") (PVar "at")) (EApp (EApp (EApp (EVar "reportedFailure") (EVar "ctx")) (EVar "f")) (EVar "pos"))) (DoExpr (EApp (EVar "Err") (EApp (EVar "parseErrorDiagnostic") (EApp (EApp (EApp (EVar "mkLocated") (EVar "text")) (EApp (EVar "failProblem") (EVar "said"))) (EVar "at"))))))) (arm (PCon "PFatal" (PVar "f") (PVar "pos")) () (EBlock (DoLet false false (PTuple (PVar "said") (PVar "at")) (EApp (EApp (EApp (EVar "reportedFatal") (EVar "ctx")) (EVar "f")) (EVar "pos"))) (DoExpr (EApp (EVar "Err") (EApp (EVar "parseErrorDiagnostic") (EApp (EApp (EApp (EVar "mkLocated") (EVar "text")) (EApp (EVar "failProblem") (EVar "said"))) (EVar "at")))))))))))))))
@@ -674,8 +664,6 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "parseResultPairs" ((PVar "src") (PVar "tokList") (PVar "offPairs")) (EApp (EApp (EApp (EApp (EVar "parseResultWith") (EVar "UnlocatedChecked")) (EVar "src")) (EVar "tokList")) (EVar "offPairs")))
 (DTypeSig true "parseLocatedResult" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "parseLocatedResult" ((PVar "src")) (EApp (EApp (EApp (EVar "parseLexed") (EVar "LocatedChecked")) (EVar "src")) (EApp (EVar "lexSource") (EVar "src"))))
-(DTypeSig true "prescanError" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyCon "SourceIndex")) (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "ParseError"))))))))
-(DFunDef false "prescanError" ((PVar "src") (PVar "index") (PVar "toks") (PVar "offs") (PVar "ends")) (EApp (EApp (EApp (EApp (EApp (EVar "prescanErrorWithEnds") (EVar "src")) (EVar "index")) (EVar "toks")) (EVar "offs")) (ELam ((PLit LUnit)) (EVar "ends"))))
 (DTypeSig false "prescanErrorWithEnds" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyCon "SourceIndex")) (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "Array") (TyCon "Int"))) (TyApp (TyCon "Option") (TyCon "ParseError"))))))))
 (DFunDef false "prescanErrorWithEnds" ((PVar "src") (PVar "index") (PVar "toks") (PVar "offs") (PVar "ends")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "parse.prescan")))) (DoExpr (EApp (EApp (EVar "map") (EVar "ParseError")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prescanDiagnostic") (EVar "src")) (EVar "index")) (EVar "toks")) (EVar "offs")) (EVar "ends")) (EApp (EVar "stringLength") (EVar "src")))))))
 (DTypeSig true "prescanErrorPairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "Option") (TyCon "ParseError"))))))
@@ -742,7 +730,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "publishSource" ((PVar "ctx") (PVar "spans")) (EBlock (DoLet false false (PTuple (PVar "commas") (PVar "units")) (EApp (EVar "contextCues") (EVar "ctx"))) (DoExpr (EApp (EApp (EApp (EVar "makeParsedSource") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "decl"))) (EVar "spans"))) (EApp (EApp (EApp (EApp (EVar "positionsFromSpans") (EApp (EVar "contextLineStarts") (EVar "ctx"))) (EApp (EVar "contextTokens") (EVar "ctx"))) (EApp (EVar "contextOffsets") (EVar "ctx"))) (EVar "spans"))) (EApp (EApp (EVar "makeParseMetadata") (EVar "commas")) (EVar "units"))))))
 (DTypeSig true "parseSource" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource"))))
 (DFunDef false "parseSource" ((PVar "src")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EApp (EApp (EApp (EVar "parseSourcePairs") (EVar "src")) (EVar "toks")) (EVar "pairs")))))
-(DTypeSig true "parseSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource"))))))
+(DTypeSig false "parseSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource"))))))
 (DFunDef false "parseSourcePairs" ((PVar "src") (PVar "tokList") (PVar "offPairs")) (EApp (EApp (EApp (EApp (EVar "parseSourcePairsWithIndex") (EVar "src")) (EVar "tokList")) (EVar "offPairs")) (ELam ((PLit LUnit)) (EApp (EVar "indexSource") (EVar "src")))))
 (DTypeSig true "parseSourcePairsWithIndex" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyFun (TyCon "Unit") (TyCon "SourceIndex")) (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource")))))))
 (DFunDef false "parseSourcePairsWithIndex" ((PVar "src") (PVar "tokList") (PVar "offPairs") (PVar "index")) (EBlock (DoLet false false (PVar "toks") (EApp (EVar "arrayFromList") (EVar "tokList"))) (DoLet false false (PVar "offs") (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "offPairs")))) (DoLet false true (PVar "ends") (ELam ((PLit LUnit)) (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "offPairs"))))) (DoLet false false (PVar "text") (ERecordCreate "LexedText" ((fa "src" (EVar "src")) (fa "index" (EMethodRef "index")) (fa "toks" (EVar "toks")) (fa "offs" (EVar "offs")) (fa "ends" (EVar "ends"))))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "prescanErrorWithEnds") (EVar "src")) (EMethodRef "index")) (EVar "toks")) (EVar "offs")) (EVar "ends")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "parseErrorDiagnostic") (EVar "e")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EVar "newParseContext") (EVar "src")) (EVar "toks")) (EApp (EVar "arrayFromList") (EVar "offPairs")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "programWithSpans")) (ELit (LInt 0))) (arm (PCon "POk" (PVar "spans") (PVar "pos")) ((GBool (EApp (EVar "isEofTok") (EApp (EApp (EVar "peekTok") (EVar "toks")) (EVar "pos"))))) (EApp (EVar "Ok") (EApp (EApp (EVar "publishSource") (EVar "ctx")) (EVar "spans")))) (arm (PCon "POk" PWild (PVar "pos")) () (EApp (EVar "Err") (EApp (EVar "parseErrorDiagnostic") (EApp (EApp (EApp (EVar "deepenLeftover") (EVar "ctx")) (EVar "text")) (EVar "pos"))))) (arm (PCon "PErr" (PVar "f") (PVar "pos")) () (EBlock (DoLet false false (PTuple (PVar "said") (PVar "at")) (EApp (EApp (EApp (EVar "reportedFailure") (EVar "ctx")) (EVar "f")) (EVar "pos"))) (DoExpr (EApp (EVar "Err") (EApp (EVar "parseErrorDiagnostic") (EApp (EApp (EApp (EVar "mkLocated") (EVar "text")) (EApp (EVar "failProblem") (EVar "said"))) (EVar "at"))))))) (arm (PCon "PFatal" (PVar "f") (PVar "pos")) () (EBlock (DoLet false false (PTuple (PVar "said") (PVar "at")) (EApp (EApp (EApp (EVar "reportedFatal") (EVar "ctx")) (EVar "f")) (EVar "pos"))) (DoExpr (EApp (EVar "Err") (EApp (EVar "parseErrorDiagnostic") (EApp (EApp (EApp (EVar "mkLocated") (EVar "text")) (EApp (EVar "failProblem") (EVar "said"))) (EVar "at")))))))))))))))
@@ -791,8 +779,6 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "parseResultPairs" ((PVar "src") (PVar "tokList") (PVar "offPairs")) (EApp (EApp (EApp (EApp (EVar "parseResultWith") (EVar "UnlocatedChecked")) (EVar "src")) (EVar "tokList")) (EVar "offPairs")))
 (DTypeSig true "parseLocatedResult" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "parseLocatedResult" ((PVar "src")) (EApp (EApp (EApp (EVar "parseLexed") (EVar "LocatedChecked")) (EVar "src")) (EApp (EVar "lexSource") (EVar "src"))))
-(DTypeSig true "prescanError" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyCon "SourceIndex")) (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "ParseError"))))))))
-(DFunDef false "prescanError" ((PVar "src") (PVar "index") (PVar "toks") (PVar "offs") (PVar "ends")) (EApp (EApp (EApp (EApp (EApp (EVar "prescanErrorWithEnds") (EVar "src")) (EMethodRef "index")) (EVar "toks")) (EVar "offs")) (ELam ((PLit LUnit)) (EVar "ends"))))
 (DTypeSig false "prescanErrorWithEnds" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyCon "SourceIndex")) (TyFun (TyApp (TyCon "Array") (TyCon "Token")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyFun (TyCon "Unit") (TyApp (TyCon "Array") (TyCon "Int"))) (TyApp (TyCon "Option") (TyCon "ParseError"))))))))
 (DFunDef false "prescanErrorWithEnds" ((PVar "src") (PVar "index") (PVar "toks") (PVar "offs") (PVar "ends")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "parse.prescan")))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "ParseError")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "prescanDiagnostic") (EVar "src")) (EMethodRef "index")) (EVar "toks")) (EVar "offs")) (EVar "ends")) (EApp (EVar "stringLength") (EVar "src")))))))
 (DTypeSig true "prescanErrorPairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "Option") (TyCon "ParseError"))))))

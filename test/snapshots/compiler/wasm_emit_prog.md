@@ -58,7 +58,7 @@ public export data WasmProgramIndex = WasmProgramIndex {
   fnNames : OrdMap Unit,
   valNames : OrdMap Unit,
   -- the defined arity of every top-level binding, constructor and impl entry
-  -- (`core_ir_lower.programArities`)
+  -- (`call_modes.programArities`)
   arities : ArityEnv,
   implBuckets : OrdMap (List CImplEntry),
   -- the super count of each interface word (`DeclFacts.factSupers`); a word
@@ -276,7 +276,7 @@ siteEntriesW prog method tag =
 
 -- The defined arity of a callee reached outside an application (a value-position
 -- occurrence, a dispatch-group member), read from the program as
--- `core_ir_lower.stampCallModes` reads it for an application.
+-- `call_modes.stampCallModes` reads it for an application.
 export
 definedArityW : Prog -> CExpr -> Option Int
 definedArityW prog hd = definedArityOf (progIndex prog).arities omEmpty hd
@@ -331,7 +331,7 @@ methodValueArityW prog (node@(CMethod _ (MethodEvidence _ siteArity _ _ _))) =
     None => siteArity
 methodValueArityW _ _ = 0
 
--- [hd] applied to [args], stamped with the mode `core_ir_lower.stampCallModes` would
+-- [hd] applied to [args], stamped with the mode `call_modes.stampCallModes` would
 -- give it: the application an eta-value closure's body makes.  It is that body's
 -- tail call, so it is flagged as one unless it is a partial application.
 export

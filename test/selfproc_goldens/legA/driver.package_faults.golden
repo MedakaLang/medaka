@@ -1,0 +1,13 @@
+citedManifests : PackageError -> List String
+clashNote : Option String -> String -> DepLine -> DepLine -> <IO> List (String, LineNote)
+clashNotesIn : Option String -> String -> PackageError -> <IO> List (String, LineNote)
+copyNote : Option String -> DepLine -> <IO> List (String, LineNote)
+isKeyFaultAt : DepLine -> PackageError -> Bool
+keyFaultDeclaring : DepLine -> String -> PackageError -> Bool
+keyHolder : List PackageError -> DepLine -> DepLine -> <IO> KeyHolder
+keyRing : List PackageError -> DepLine -> Option (List (DepLine, String))
+lineNotesIn : Option String -> PackageError -> <IO> List (String, LineNote)
+notKeyIn : Option String -> String -> List PackageError -> PackageError -> <IO> List (String, NotKey)
+ownKey : Option String -> String -> DepLine -> String -> <IO> OwnKey
+packageNotes : String -> List PackageError -> <IO> PackageNotes
+withNotKeys : Option String -> String -> List PackageError -> PackageNotes -> <IO> PackageNotes

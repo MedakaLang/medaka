@@ -1,5 +1,5 @@
 # META
-source_lines=598
+source_lines=575
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/index_entry.mdk — what the symbol index keeps of one file, and that
@@ -22,39 +22,16 @@ import crypto.sha256_fast as Sha256Fast
 import frontend.ast.{Loc(..)}
 import hash_map.{HashMap, insertInPlace as hmSet, keys as hmKeys, new as hmNew}
 import tools.index_wire.{
-  Reader,
-  Writer,
-  failed,
-  finished,
-  getBool,
-  getInt,
-  getList,
-  getNatural,
-  getOption,
-  getText,
-  newReaderBelow,
-  newWriter,
-  putBool,
-  putInt,
-  putList,
-  putNatural,
-  putOption,
-  putText,
-  refuse,
-  writtenBelow,
+  Reader, Writer, failed, finished, getBool, getInt, getList, getNatural,
+  getOption, getText, newReaderBelow, newWriter, putBool, putInt, putList,
+  putNatural, putOption, putText, refuse, writtenBelow
 }
 import tools.packed_index.{FilePack, getPack, putPack}
-import tools.refindex.{
-  Answer(..),
-  DeclForm(..),
-  Declared(..),
-  Held(..),
-  ImplSite(..),
-  Indexed(..),
-  NameRow(..),
-  ScopeRead(..),
-  ScopeWrite(..),
+import tools.refindex_context.{
+  Answer(..), NameRow(..), ScopeRead(..), ScopeWrite(..)
 }
+import tools.refindex_data.{DeclForm(..), Declared(..), ImplSite(..)}
+import tools.refindex_held.{Held(..), Indexed(..)}
 import tools.source_tokens.{Tok(..)}
 
 -- A use in a file of a name that no source declares, by namespace and name.
@@ -608,7 +585,9 @@ getKeyed get r =
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false "hmSet") (mem "keys" false "hmKeys") (mem "new" false "hmNew"))))
 (DUse false (UseGroup ("tools" "index_wire") ((mem "Reader" false) (mem "Writer" false) (mem "failed" false) (mem "finished" false) (mem "getBool" false) (mem "getInt" false) (mem "getList" false) (mem "getNatural" false) (mem "getOption" false) (mem "getText" false) (mem "newReaderBelow" false) (mem "newWriter" false) (mem "putBool" false) (mem "putInt" false) (mem "putList" false) (mem "putNatural" false) (mem "putOption" false) (mem "putText" false) (mem "refuse" false) (mem "writtenBelow" false))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "FilePack" false) (mem "getPack" false) (mem "putPack" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "Answer" true) (mem "DeclForm" true) (mem "Declared" true) (mem "Held" true) (mem "ImplSite" true) (mem "Indexed" true) (mem "NameRow" true) (mem "ScopeRead" true) (mem "ScopeWrite" true))))
+(DUse false (UseGroup ("tools" "refindex_context") ((mem "Answer" true) (mem "NameRow" true) (mem "ScopeRead" true) (mem "ScopeWrite" true))))
+(DUse false (UseGroup ("tools" "refindex_data") ((mem "DeclForm" true) (mem "Declared" true) (mem "ImplSite" true))))
+(DUse false (UseGroup ("tools" "refindex_held") ((mem "Held" true) (mem "Indexed" true))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true))))
 (DData Public "ExternalUse" () ((variant "ExternalUse" (ConNamed (field "xuNs" (TyCon "String")) (field "xuName" (TyCon "String")) (field "xuPath" (TyCon "String")) (field "xuLoc" (TyCon "Loc"))))) ())
 (DData Public "Extra" () ((variant "Extra" (ConNamed (field "exSite" (TyCon "String")) (field "exEntry" (TyCon "Bool")) (field "exAsked" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))) (field "exWritten" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))) (field "exBelow" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (field "exLeft" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Tok")))) (field "exExampleLines" (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Unit")))) (field "exPack" (TyCon "FilePack")) (field "exDeclared" (TyApp (TyCon "List") (TyCon "Declared"))) (field "exImpls" (TyApp (TyCon "List") (TyCon "ImplSite"))) (field "exModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "exAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "exRenames" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "exExternal" (TyApp (TyCon "List") (TyCon "ExternalUse")))))) ())
@@ -709,7 +688,9 @@ getKeyed get r =
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "insertInPlace" false "hmSet") (mem "keys" false "hmKeys") (mem "new" false "hmNew"))))
 (DUse false (UseGroup ("tools" "index_wire") ((mem "Reader" false) (mem "Writer" false) (mem "failed" false) (mem "finished" false) (mem "getBool" false) (mem "getInt" false) (mem "getList" false) (mem "getNatural" false) (mem "getOption" false) (mem "getText" false) (mem "newReaderBelow" false) (mem "newWriter" false) (mem "putBool" false) (mem "putInt" false) (mem "putList" false) (mem "putNatural" false) (mem "putOption" false) (mem "putText" false) (mem "refuse" false) (mem "writtenBelow" false))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "FilePack" false) (mem "getPack" false) (mem "putPack" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "Answer" true) (mem "DeclForm" true) (mem "Declared" true) (mem "Held" true) (mem "ImplSite" true) (mem "Indexed" true) (mem "NameRow" true) (mem "ScopeRead" true) (mem "ScopeWrite" true))))
+(DUse false (UseGroup ("tools" "refindex_context") ((mem "Answer" true) (mem "NameRow" true) (mem "ScopeRead" true) (mem "ScopeWrite" true))))
+(DUse false (UseGroup ("tools" "refindex_data") ((mem "DeclForm" true) (mem "Declared" true) (mem "ImplSite" true))))
+(DUse false (UseGroup ("tools" "refindex_held") ((mem "Held" true) (mem "Indexed" true))))
 (DUse false (UseGroup ("tools" "source_tokens") ((mem "Tok" true))))
 (DData Public "ExternalUse" () ((variant "ExternalUse" (ConNamed (field "xuNs" (TyCon "String")) (field "xuName" (TyCon "String")) (field "xuPath" (TyCon "String")) (field "xuLoc" (TyCon "Loc"))))) ())
 (DData Public "Extra" () ((variant "Extra" (ConNamed (field "exSite" (TyCon "String")) (field "exEntry" (TyCon "Bool")) (field "exAsked" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))) (field "exWritten" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))) (field "exBelow" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (field "exLeft" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Tok")))) (field "exExampleLines" (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Unit")))) (field "exPack" (TyCon "FilePack")) (field "exDeclared" (TyApp (TyCon "List") (TyCon "Declared"))) (field "exImpls" (TyApp (TyCon "List") (TyCon "ImplSite"))) (field "exModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "exAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "exRenames" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "exExternal" (TyApp (TyCon "List") (TyCon "ExternalUse")))))) ())

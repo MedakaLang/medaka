@@ -1,11 +1,11 @@
 # META
-source_lines=894
+source_lines=892
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
   EvEntry(..), EvId(..), EvTable, Decl(..), Expr(..), Lit(..), Pat(..), Loc,
   UsePath(..), UseMember(..), DataVis(..), Variant(..), ConPayload(..),
-  IfaceMethod(..), noDeclLoc, noBinderId, variantName
+  IfaceMethod(..), noDeclLoc, noBinderId, isImport, variantName
 }
 import frontend.desugar.{desugarIn}
 import frontend.import_qualifier.{importedModule, qualifierImport}
@@ -167,14 +167,23 @@ prepareInput state source parsed =
 resultName : String
 resultName = "$replValue"
 
+-- An expression typed at the prompt: its text, what that text parses to, and where
+-- the parse places it.
+public export data PromptExpr = PromptExpr {
+  text : String,
+  site : Loc,
+  body : Expr,
+}
+
+-- The declaration that holds the value of [e].
+resultDecl : PromptExpr -> Decl
+resultDecl e = DFunDef True resultName [PLit LUnit] e.body e.site noBinderId
+
 export
 prepareExpression : ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
+  PromptExpr ->
   Result (List ResError) ReplInput
-prepareExpression state source site body =
-  let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
+prepareExpression state e =
   -- The called name alone holds the span, as in parsed source. File bounds are
   -- placed by span, so one on the call as well would have the function's bound
   -- placed on the call's result.
@@ -183,24 +192,19 @@ prepareExpression state source site body =
       True
       "main"
       []
-      (EApp (ELoc site (EVar resultName)) (ELit LUnit))
-      site
+      (EApp (ELoc e.site (EVar resultName)) (ELit LUnit))
+      e.site
       noBinderId
-  prepare True state source [compute, enter]
+  prepare True state e.text [resultDecl e, enter]
 
 -- The expression wrapped as `prepareExpression` wraps it, under an entry that
 -- does not evaluate it: no use fixes its type, so its scheme is as general
 -- as the text is.
 export
-prepareQuery : ReplSession ->
-  String ->
-  Loc ->
-  Expr ->
-  Result (List ResError) ReplInput
-prepareQuery state source site body =
-  let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
-  let enter = DFunDef True "main" [] (ELit LUnit) site noBinderId
-  prepare True state source [compute, enter]
+prepareQuery : ReplSession -> PromptExpr -> Result (List ResError) ReplInput
+prepareQuery state e =
+  let enter = DFunDef True "main" [] (ELit LUnit) e.site noBinderId
+  prepare True state e.text [resultDecl e, enter]
 
 prepare : Bool ->
   ReplSession ->
@@ -437,7 +441,6 @@ linkedWith instances identity state = { state |
   typeIdentity = Some identity,
 }
 
-export
 loadInput : ReplSession -> BytecodeObject -> <IO> Result String VmProgram
 loadInput state object = do
   bytes <- mapErr display (encodeObject object)
@@ -788,13 +791,8 @@ importing state _ = state
 qualifying : ReplSession -> List String -> ReplSession
 qualifying state path = opening state (qualifierImport path noDeclLoc)
 
-isImport : Decl -> Bool
-isImport (DUse _ _ _) = True
-isImport _ = False
-
 -- An input sees the latest value of each name, except where it declares its own.
 -- A previously compiled function keeps the module imports under which it was built.
-export
 inputDecls : ReplSession -> List Decl -> List Decl
 inputDecls state local =
   let (values, methods) = declaredValueSets local
@@ -898,7 +896,7 @@ exportValue (DEffect _ name domain axes origin loc) =
 exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EvEntry" true) (mem "EvId" true) (mem "EvTable" false) (mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Loc" false) (mem "UsePath" true) (mem "UseMember" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "IfaceMethod" true) (mem "noDeclLoc" false) (mem "noBinderId" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EvEntry" true) (mem "EvId" true) (mem "EvTable" false) (mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Loc" false) (mem "UsePath" true) (mem "UseMember" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "IfaceMethod" true) (mem "noDeclLoc" false) (mem "noBinderId" false) (mem "isImport" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "importedModule" false) (mem "qualifierImport" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "assembleResolved" false) (mem "resolveModuleIn" false) (mem "resolvedModuleErrors" false) (mem "resolvedExports" false))))
@@ -932,10 +930,13 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 (DFunDef false "prepareInput" ((PVar "state") (PVar "source") (PVar "parsed")) (EBlock (DoLet false false (PTuple (PVar "values") PWild) (EApp (EVar "declaredValueSets") (EVar "parsed"))) (DoLet false false (PVar "decls") (EIf (EApp (EApp (EVar "omHasKey") (ELit (LString "main"))) (EVar "values")) (EVar "parsed") (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "noDeclLoc")) (EVar "noBinderId")) (EVar "parsed")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "False")) (EVar "state")) (EVar "source")) (EVar "decls")))))
 (DTypeSig false "resultName" (TyCon "String"))
 (DFunDef false "resultName" () (ELit (LString "$replValue")))
-(DTypeSig true "prepareExpression" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
-(DFunDef false "prepareExpression" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "ELoc") (EVar "site")) (EApp (EVar "EVar") (EVar "resultName")))) (EApp (EVar "ELit") (EVar "LUnit")))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
-(DTypeSig true "prepareQuery" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
-(DFunDef false "prepareQuery" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
+(DData Public "PromptExpr" () ((variant "PromptExpr" (ConNamed (field "text" (TyCon "String")) (field "site" (TyCon "Loc")) (field "body" (TyCon "Expr"))))) ())
+(DTypeSig false "resultDecl" (TyFun (TyCon "PromptExpr") (TyCon "Decl")))
+(DFunDef false "resultDecl" ((PVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EFieldAccess (EVar "e") "body")) (EFieldAccess (EVar "e") "site")) (EVar "noBinderId")))
+(DTypeSig true "prepareExpression" (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))
+(DFunDef false "prepareExpression" ((PVar "state") (PVar "e")) (EBlock (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "ELoc") (EFieldAccess (EVar "e") "site")) (EApp (EVar "EVar") (EVar "resultName")))) (EApp (EVar "ELit") (EVar "LUnit")))) (EFieldAccess (EVar "e") "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EFieldAccess (EVar "e") "text")) (EListLit (EApp (EVar "resultDecl") (EVar "e")) (EVar "enter"))))))
+(DTypeSig true "prepareQuery" (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))
+(DFunDef false "prepareQuery" ((PVar "state") (PVar "e")) (EBlock (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EFieldAccess (EVar "e") "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EFieldAccess (EVar "e") "text")) (EListLit (EApp (EVar "resultDecl") (EVar "e")) (EVar "enter"))))))
 (DTypeSig false "prepare" (TyFun (TyCon "Bool") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
 (DFunDef false "prepare" ((PVar "expressionOnly") (PVar "state") (PVar "source") (PVar "parsed")) (EBlock (DoLet false false (PVar "h") (EFieldAccess (EVar "state") "history")) (DoLet false false (PVar "owner") (EBinOp "++" (ELit (LString "@repl")) (EApp (EVar "intToString") (EApp (EVar "freshModuleSerial") (ELit LUnit))))) (DoLet false false (PVar "aliases") (EApp (EApp (EVar "filter") (EVar "aliasImport")) (EFieldAccess (EVar "state") "importedModules"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "desugarIn") (EVar "owner")) (EBinOp "++" (EVar "aliases") (EVar "parsed")))) (DoLet false false (PVar "local") (EApp (EApp (EVar "inputDecls") (EVar "state")) (EVar "own"))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EFieldAccess (EVar "h") "walk")) (EVar "None")) (EFieldAccess (EVar "h") "known")) (EVar "owner")) (EVar "local"))) (DoExpr (EMatch (EApp (EVar "resolvedModuleErrors") (EVar "m")) (arm (PList) () (EBlock (DoLet false false (PVar "surface") (EIf (EApp (EApp (EVar "all") (EVar "definesOnlyValues")) (EVar "own")) (EApp (EApp (EVar "map") (EVar "exportValue")) (EVar "own")) (EVar "local"))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ReplInput") (EVar "state")) (EVar "owner")) (EVar "m")) (EVar "surface")) (EVar "source")) (EVar "expressionOnly")) (EVar "None")))))) (arm (PVar "errors") () (EApp (EVar "Err") (EVar "errors")))))))
 (DTypeSig false "definesOnlyValues" (TyFun (TyCon "Decl") (TyCon "Bool")))
@@ -979,7 +980,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 (DFunDef false "sessionTypeIdentity" ((PVar "state")) (EFieldAccess (EVar "state") "typeIdentity"))
 (DTypeSig true "linkedWith" (TyFun (TyApp (TyCon "List") (TyCon "LinkedInstance")) (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "ReplSession") (TyCon "ReplSession")))))
 (DFunDef false "linkedWith" ((PVar "instances") (PVar "identity") (PVar "state")) (ERecordUpdate (EVar "state") ((fa "linkedInstances" (EBinOp "++" (EFieldAccess (EVar "state") "linkedInstances") (EVar "instances"))) (fa "typeIdentity" (EApp (EVar "Some") (EVar "identity"))))))
-(DTypeSig true "loadInput" (TyFun (TyCon "ReplSession") (TyFun (TyCon "BytecodeObject") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
+(DTypeSig false "loadInput" (TyFun (TyCon "ReplSession") (TyFun (TyCon "BytecodeObject") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
 (DFunDef false "loadInput" ((PVar "state") (PVar "object")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "encodeObject") (EVar "object")))) (ELam ((PVar "bytes")) (EApp (EApp (EApp (EVar "vmLoadInput") (EFieldAccess (EVar "state") "machine")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "filterMap") (EApp (EVar "inputBinding") (EVar "state"))) (EFieldAccess (EVar "object") "references")))))))
 (DTypeSig false "inputBinding" (TyFun (TyCon "ReplSession") (TyFun (TyCon "Reference") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String") (TyCon "VmValue"))))))
 (DFunDef false "inputBinding" ((PVar "state") (PCon "GlobalImport" (PVar "owner") (PVar "name"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "state") "symbols")) (arm (PCon "Some" (PVar "b")) ((GBool (EBinOp "==" (EFieldAccess (EVar "b") "owner") (EVar "owner")))) (EApp (EVar "Some") (ETuple (EVar "owner") (EVar "name") (EFieldAccess (EVar "b") "savedValue")))) (arm PWild () (EVar "None"))))
@@ -1051,10 +1052,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 (DFunDef false "importing" ((PVar "state") PWild) (EVar "state"))
 (DTypeSig false "qualifying" (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "ReplSession"))))
 (DFunDef false "qualifying" ((PVar "state") (PVar "path")) (EApp (EApp (EVar "opening") (EVar "state")) (EApp (EApp (EVar "qualifierImport") (EVar "path")) (EVar "noDeclLoc"))))
-(DTypeSig false "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "isImport" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "isImport" (PWild) (EVar "False"))
-(DTypeSig true "inputDecls" (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DTypeSig false "inputDecls" (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "inputDecls" ((PVar "state") (PVar "local")) (EBlock (DoLet false false (PTuple (PVar "values") (PVar "methods")) (EApp (EVar "declaredValueSets") (EVar "local"))) (DoLet false true (PVar "add") (ELam ((PVar "grouped")) (ELam ((PVar "name")) (ELam ((PVar "binding")) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "values")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "methods"))) (EVar "grouped") (EBlock (DoLet false false (PVar "origin") (EFieldAccess (EAnnot (EVar "binding") (TyCon "Binding")) "declaredAs")) (DoLet false false (PVar "alias") (EIf (EBinOp "==" (EVar "name") (EVar "origin")) (EVar "None") (EApp (EVar "Some") (EVar "name")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EVar "binding") "owner")) (EListLit (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "origin")) (EVar "False")) (EVar "noDeclLoc")) (EVar "alias")))) (EVar "grouped"))))))))) (DoLet false false (PVar "grouped") (EApp (EApp (EApp (EVar "M.foldRightWithKey") (ELam ((PVar "name") (PVar "b") (PVar "acc")) (EApp (EApp (EApp (EVar "add") (EVar "acc")) (EVar "name")) (EVar "b")))) (EVar "omEmpty")) (EFieldAccess (EVar "state") "scope"))) (DoLet false false (PVar "ownTypes") (EApp (EApp (EVar "flatMap") (EApp (EVar "declaredTypes") (ELit (LString "")))) (EVar "local"))) (DoLet false false (PVar "ownCtors") (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PVar "d"))) (EFieldAccess (EAnnot (EVar "d") (TyCon "Declared")) "declaredCtors"))) (EVar "ownTypes"))) (DoLet false true (PVar "visible") (ELam ((PVar "name")) (ELam ((PVar "d")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "t")) (EBinOp "==" (EApp (EVar "fst") (EVar "t")) (EVar "name")))) (EVar "ownTypes"))) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "c")) (EApp (EApp (EVar "elem") (EVar "c")) (EVar "ownCtors")))) (EFieldAccess (EAnnot (EVar "d") (TyCon "Declared")) "declaredCtors"))))))) (DoLet false false (PVar "typed") (EApp (EApp (EApp (EVar "M.foldRightWithKey") (ELam ((PVar "name") (PVar "d") (PVar "acc")) (EIf (EApp (EApp (EVar "visible") (EVar "name")) (EVar "d")) (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EAnnot (EVar "d") (TyCon "Declared")) "declaredIn")) (EListLit (EFieldAccess (EVar "d") "declaredMember"))) (EVar "acc")) (EVar "acc")))) (EVar "grouped")) (EFieldAccess (EVar "state") "sessionTypes"))) (DoLet false false (PVar "named") (EApp (EApp (EApp (EVar "M.foldRightWithKey") (ELam ((PVar "name") (PVar "owner") (PVar "acc")) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "values")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "methods"))) (EVar "acc") (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "owner")) (EListLit (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "name")) (EVar "False")) (EVar "noDeclLoc")) (EVar "None")))) (EVar "acc"))))) (EVar "typed")) (EFieldAccess (EVar "state") "sessionMethods"))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EVar "M.foldRightWithKey") (ELam ((PVar "owner") (PVar "members") (PVar "ds")) (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EListLit (EVar "owner"))) (EVar "members"))) (EVar "noDeclLoc")) (EVar "ds")))) (EListLit)) (EVar "named"))) (DoLet false false (PVar "instances") (EApp (EApp (EVar "map") (ELam ((PVar "owner")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EVar "UseName") (EListLit (EVar "owner")))) (EVar "noDeclLoc")))) (EFieldAccess (EVar "state") "sessionInstances"))) (DoLet false false (PVar "ownImports") (EApp (EApp (EVar "filter") (EVar "libraryImport")) (EVar "local"))) (DoLet false false (PVar "ownMembers") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "DUse" PWild (PCon "UseGroup" PWild (PVar "members")) PWild) () (EApp (EApp (EVar "map") (EVar "memberName")) (EVar "members"))) (arm PWild () (EListLit))))) (EVar "ownImports"))) (DoLet false false (PVar "opened") (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "any") (EApp (EVar "sameImport") (EVar "d"))) (EVar "ownImports"))))) (EFieldAccess (EVar "state") "importedModules"))) (DoLet false false (PVar "carried") (EApp (EApp (EApp (EVar "M.foldRightWithKey") (ELam ((PVar "name") (PTuple (PVar "path") (PVar "member")) (PVar "acc")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "values")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "methods"))) (EApp (EApp (EVar "any") (ELam ((PVar "t")) (EBinOp "==" (EApp (EVar "fst") (EVar "t")) (EVar "name")))) (EVar "ownTypes"))) (EApp (EApp (EVar "elem") (EVar "name")) (EVar "ownMembers"))) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EListLit (EVar "member")))) (EVar "noDeclLoc")) (EVar "acc"))))) (EListLit)) (EFieldAccess (EVar "state") "importedNames"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "instances") (EVar "opened")) (EVar "carried")) (EVar "imported")) (EApp (EApp (EVar "map") (EVar "exportValue")) (EVar "local"))))))
 (DTypeSig false "exportValue" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "exportValue" ((PCon "DTypeSig" PWild (PVar "name") (PVar "ty") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "True")) (EVar "name")) (EVar "ty")) (EVar "loc")))
@@ -1070,7 +1068,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 (DFunDef false "exportValue" ((PAs "d" (POr (PCon "DExtern" PWild) (PCon "DUse" PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild PWild)))) (EVar "d"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "EvEntry" true) (mem "EvId" true) (mem "EvTable" false) (mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Loc" false) (mem "UsePath" true) (mem "UseMember" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "IfaceMethod" true) (mem "noDeclLoc" false) (mem "noBinderId" false) (mem "variantName" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "EvEntry" true) (mem "EvId" true) (mem "EvTable" false) (mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Loc" false) (mem "UsePath" true) (mem "UseMember" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "IfaceMethod" true) (mem "noDeclLoc" false) (mem "noBinderId" false) (mem "isImport" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "importedModule" false) (mem "qualifierImport" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "assembleResolved" false) (mem "resolveModuleIn" false) (mem "resolvedModuleErrors" false) (mem "resolvedExports" false))))
@@ -1104,10 +1102,13 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 (DFunDef false "prepareInput" ((PVar "state") (PVar "source") (PVar "parsed")) (EBlock (DoLet false false (PTuple (PVar "values") PWild) (EApp (EVar "declaredValueSets") (EVar "parsed"))) (DoLet false false (PVar "decls") (EIf (EApp (EApp (EVar "omHasKey") (ELit (LString "main"))) (EVar "values")) (EVar "parsed") (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "noDeclLoc")) (EVar "noBinderId")) (EVar "parsed")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "False")) (EVar "state")) (EVar "source")) (EVar "decls")))))
 (DTypeSig false "resultName" (TyCon "String"))
 (DFunDef false "resultName" () (ELit (LString "$replValue")))
-(DTypeSig true "prepareExpression" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
-(DFunDef false "prepareExpression" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "ELoc") (EVar "site")) (EApp (EVar "EVar") (EVar "resultName")))) (EApp (EVar "ELit") (EVar "LUnit")))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
-(DTypeSig true "prepareQuery" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
-(DFunDef false "prepareQuery" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
+(DData Public "PromptExpr" () ((variant "PromptExpr" (ConNamed (field "text" (TyCon "String")) (field "site" (TyCon "Loc")) (field "body" (TyCon "Expr"))))) ())
+(DTypeSig false "resultDecl" (TyFun (TyCon "PromptExpr") (TyCon "Decl")))
+(DFunDef false "resultDecl" ((PVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EFieldAccess (EVar "e") "body")) (EFieldAccess (EVar "e") "site")) (EVar "noBinderId")))
+(DTypeSig true "prepareExpression" (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))
+(DFunDef false "prepareExpression" ((PVar "state") (PVar "e")) (EBlock (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "ELoc") (EFieldAccess (EVar "e") "site")) (EApp (EVar "EVar") (EVar "resultName")))) (EApp (EVar "ELit") (EVar "LUnit")))) (EFieldAccess (EVar "e") "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EFieldAccess (EVar "e") "text")) (EListLit (EApp (EVar "resultDecl") (EVar "e")) (EVar "enter"))))))
+(DTypeSig true "prepareQuery" (TyFun (TyCon "ReplSession") (TyFun (TyCon "PromptExpr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))
+(DFunDef false "prepareQuery" ((PVar "state") (PVar "e")) (EBlock (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EFieldAccess (EVar "e") "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EFieldAccess (EVar "e") "text")) (EListLit (EApp (EVar "resultDecl") (EVar "e")) (EVar "enter"))))))
 (DTypeSig false "prepare" (TyFun (TyCon "Bool") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
 (DFunDef false "prepare" ((PVar "expressionOnly") (PVar "state") (PVar "source") (PVar "parsed")) (EBlock (DoLet false false (PVar "h") (EFieldAccess (EVar "state") "history")) (DoLet false false (PVar "owner") (EBinOp "++" (ELit (LString "@repl")) (EApp (EVar "intToString") (EApp (EVar "freshModuleSerial") (ELit LUnit))))) (DoLet false false (PVar "aliases") (EApp (EApp (EMethodRef "filter") (EVar "aliasImport")) (EFieldAccess (EVar "state") "importedModules"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "desugarIn") (EVar "owner")) (EBinOp "++" (EVar "aliases") (EVar "parsed")))) (DoLet false false (PVar "local") (EApp (EApp (EVar "inputDecls") (EVar "state")) (EVar "own"))) (DoLet false false (PVar "m") (EApp (EApp (EApp (EApp (EApp (EVar "resolveModuleIn") (EFieldAccess (EVar "h") "walk")) (EVar "None")) (EFieldAccess (EVar "h") "known")) (EVar "owner")) (EVar "local"))) (DoExpr (EMatch (EApp (EVar "resolvedModuleErrors") (EVar "m")) (arm (PList) () (EBlock (DoLet false false (PVar "surface") (EIf (EApp (EApp (EDictApp "all") (EVar "definesOnlyValues")) (EVar "own")) (EApp (EApp (EMethodRef "map") (EVar "exportValue")) (EVar "own")) (EVar "local"))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ReplInput") (EVar "state")) (EVar "owner")) (EVar "m")) (EVar "surface")) (EVar "source")) (EVar "expressionOnly")) (EVar "None")))))) (arm (PVar "errors") () (EApp (EVar "Err") (EVar "errors")))))))
 (DTypeSig false "definesOnlyValues" (TyFun (TyCon "Decl") (TyCon "Bool")))
@@ -1151,7 +1152,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 (DFunDef false "sessionTypeIdentity" ((PVar "state")) (EFieldAccess (EVar "state") "typeIdentity"))
 (DTypeSig true "linkedWith" (TyFun (TyApp (TyCon "List") (TyCon "LinkedInstance")) (TyFun (TyCon "PackageIdentity") (TyFun (TyCon "ReplSession") (TyCon "ReplSession")))))
 (DFunDef false "linkedWith" ((PVar "instances") (PVar "identity") (PVar "state")) (ERecordUpdate (EVar "state") ((fa "linkedInstances" (EBinOp "++" (EFieldAccess (EVar "state") "linkedInstances") (EVar "instances"))) (fa "typeIdentity" (EApp (EVar "Some") (EVar "identity"))))))
-(DTypeSig true "loadInput" (TyFun (TyCon "ReplSession") (TyFun (TyCon "BytecodeObject") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
+(DTypeSig false "loadInput" (TyFun (TyCon "ReplSession") (TyFun (TyCon "BytecodeObject") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
 (DFunDef false "loadInput" ((PVar "state") (PVar "object")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "encodeObject") (EVar "object")))) (ELam ((PVar "bytes")) (EApp (EApp (EApp (EVar "vmLoadInput") (EFieldAccess (EVar "state") "machine")) (EApp (EVar "B.lendByteBlockUnsafe") (EVar "bytes"))) (EApp (EVar "arrayFromList") (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "inputBinding") (EVar "state"))) (EFieldAccess (EVar "object") "references")))))))
 (DTypeSig false "inputBinding" (TyFun (TyCon "ReplSession") (TyFun (TyCon "Reference") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String") (TyCon "VmValue"))))))
 (DFunDef false "inputBinding" ((PVar "state") (PCon "GlobalImport" (PVar "owner") (PVar "name"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "state") "symbols")) (arm (PCon "Some" (PVar "b")) ((GBool (EBinOp "==" (EFieldAccess (EVar "b") "owner") (EVar "owner")))) (EApp (EVar "Some") (ETuple (EVar "owner") (EVar "name") (EFieldAccess (EVar "b") "savedValue")))) (arm PWild () (EVar "None"))))
@@ -1223,10 +1224,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 (DFunDef false "importing" ((PVar "state") PWild) (EVar "state"))
 (DTypeSig false "qualifying" (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "ReplSession"))))
 (DFunDef false "qualifying" ((PVar "state") (PVar "path")) (EApp (EApp (EVar "opening") (EVar "state")) (EApp (EApp (EVar "qualifierImport") (EVar "path")) (EVar "noDeclLoc"))))
-(DTypeSig false "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
-(DFunDef false "isImport" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "isImport" (PWild) (EVar "False"))
-(DTypeSig true "inputDecls" (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
+(DTypeSig false "inputDecls" (TyFun (TyCon "ReplSession") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "inputDecls" ((PVar "state") (PVar "local")) (EBlock (DoLet false false (PTuple (PVar "values") (PVar "methods")) (EApp (EVar "declaredValueSets") (EVar "local"))) (DoLet false true (PVar "add") (ELam ((PVar "grouped")) (ELam ((PVar "name")) (ELam ((PVar "binding")) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "values")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "methods"))) (EVar "grouped") (EBlock (DoLet false false (PVar "origin") (EFieldAccess (EAnnot (EVar "binding") (TyCon "Binding")) "declaredAs")) (DoLet false false (PVar "alias") (EIf (EBinOp "==" (EVar "name") (EVar "origin")) (EVar "None") (EApp (EVar "Some") (EVar "name")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EVar "binding") "owner")) (EListLit (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "origin")) (EVar "False")) (EVar "noDeclLoc")) (EVar "alias")))) (EVar "grouped"))))))))) (DoLet false false (PVar "grouped") (EApp (EApp (EApp (EVar "M.foldRightWithKey") (ELam ((PVar "name") (PVar "b") (PVar "acc")) (EApp (EApp (EApp (EMethodRef "add") (EVar "acc")) (EVar "name")) (EVar "b")))) (EVar "omEmpty")) (EFieldAccess (EVar "state") "scope"))) (DoLet false false (PVar "ownTypes") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declaredTypes") (ELit (LString "")))) (EVar "local"))) (DoLet false false (PVar "ownCtors") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PVar "d"))) (EFieldAccess (EAnnot (EVar "d") (TyCon "Declared")) "declaredCtors"))) (EVar "ownTypes"))) (DoLet false true (PVar "visible") (ELam ((PVar "name")) (ELam ((PVar "d")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "t")) (EBinOp "==" (EApp (EVar "fst") (EVar "t")) (EVar "name")))) (EVar "ownTypes"))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "c")) (EApp (EApp (EDictApp "elem") (EVar "c")) (EVar "ownCtors")))) (EFieldAccess (EAnnot (EVar "d") (TyCon "Declared")) "declaredCtors"))))))) (DoLet false false (PVar "typed") (EApp (EApp (EApp (EVar "M.foldRightWithKey") (ELam ((PVar "name") (PVar "d") (PVar "acc")) (EIf (EApp (EApp (EVar "visible") (EVar "name")) (EVar "d")) (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EFieldAccess (EAnnot (EVar "d") (TyCon "Declared")) "declaredIn")) (EListLit (EFieldAccess (EVar "d") "declaredMember"))) (EVar "acc")) (EVar "acc")))) (EVar "grouped")) (EFieldAccess (EVar "state") "sessionTypes"))) (DoLet false false (PVar "named") (EApp (EApp (EApp (EVar "M.foldRightWithKey") (ELam ((PVar "name") (PVar "owner") (PVar "acc")) (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "values")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "methods"))) (EVar "acc") (EApp (EApp (EApp (EApp (EVar "M.insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "++" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "owner")) (EListLit (EApp (EApp (EApp (EApp (EVar "UseMember") (EVar "name")) (EVar "False")) (EVar "noDeclLoc")) (EVar "None")))) (EVar "acc"))))) (EVar "typed")) (EFieldAccess (EVar "state") "sessionMethods"))) (DoLet false false (PVar "imported") (EApp (EApp (EApp (EVar "M.foldRightWithKey") (ELam ((PVar "owner") (PVar "members") (PVar "ds")) (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EListLit (EVar "owner"))) (EVar "members"))) (EVar "noDeclLoc")) (EVar "ds")))) (EListLit)) (EVar "named"))) (DoLet false false (PVar "instances") (EApp (EApp (EMethodRef "map") (ELam ((PVar "owner")) (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EVar "UseName") (EListLit (EVar "owner")))) (EVar "noDeclLoc")))) (EFieldAccess (EVar "state") "sessionInstances"))) (DoLet false false (PVar "ownImports") (EApp (EApp (EMethodRef "filter") (EVar "libraryImport")) (EVar "local"))) (DoLet false false (PVar "ownMembers") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EMatch (EVar "d") (arm (PCon "DUse" PWild (PCon "UseGroup" PWild (PVar "members")) PWild) () (EApp (EApp (EMethodRef "map") (EVar "memberName")) (EVar "members"))) (arm PWild () (EListLit))))) (EVar "ownImports"))) (DoLet false false (PVar "opened") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EApp (EVar "sameImport") (EVar "d"))) (EVar "ownImports"))))) (EFieldAccess (EVar "state") "importedModules"))) (DoLet false false (PVar "carried") (EApp (EApp (EApp (EVar "M.foldRightWithKey") (ELam ((PVar "name") (PTuple (PVar "path") (PVar "member")) (PVar "acc")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "values")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "methods"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "t")) (EBinOp "==" (EApp (EVar "fst") (EVar "t")) (EVar "name")))) (EVar "ownTypes"))) (EApp (EApp (EDictApp "elem") (EVar "name")) (EVar "ownMembers"))) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseGroup") (EVar "path")) (EListLit (EVar "member")))) (EVar "noDeclLoc")) (EVar "acc"))))) (EListLit)) (EFieldAccess (EVar "state") "importedNames"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "instances") (EVar "opened")) (EVar "carried")) (EVar "imported")) (EApp (EApp (EMethodRef "map") (EVar "exportValue")) (EVar "local"))))))
 (DTypeSig false "exportValue" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "exportValue" ((PCon "DTypeSig" PWild (PVar "name") (PVar "ty") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "True")) (EVar "name")) (EVar "ty")) (EVar "loc")))

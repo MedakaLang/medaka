@@ -1,5 +1,5 @@
 # META
-source_lines=468
+source_lines=467
 stages=DESUGAR,MARK
 # SOURCE
 -- The runtime functions every LLVM module declares ahead of its own code: the C
@@ -40,7 +40,6 @@ fn ret name params = RuntimeDecl "" ret name params ""
 noReturn : String -> List String -> RuntimeDecl
 noReturn name params = RuntimeDecl "" "void" name params " noreturn"
 
-export
 runtimeName : RuntimeDecl -> String
 runtimeName (RuntimeDecl _ _ name _ _) = name
 
@@ -482,7 +481,7 @@ runtimeDecls = [
 (DFunDef false "fn" ((PVar "ret") (PVar "name") (PVar "params")) (EApp (EApp (EApp (EApp (EApp (EVar "RuntimeDecl") (ELit (LString ""))) (EVar "ret")) (EVar "name")) (EVar "params")) (ELit (LString ""))))
 (DTypeSig false "noReturn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "RuntimeDecl"))))
 (DFunDef false "noReturn" ((PVar "name") (PVar "params")) (EApp (EApp (EApp (EApp (EApp (EVar "RuntimeDecl") (ELit (LString ""))) (ELit (LString "void"))) (EVar "name")) (EVar "params")) (ELit (LString " noreturn"))))
-(DTypeSig true "runtimeName" (TyFun (TyCon "RuntimeDecl") (TyCon "String")))
+(DTypeSig false "runtimeName" (TyFun (TyCon "RuntimeDecl") (TyCon "String")))
 (DFunDef false "runtimeName" ((PCon "RuntimeDecl" PWild PWild (PVar "name") PWild PWild)) (EVar "name"))
 (DTypeSig true "runtimePrototype" (TyFun (TyCon "RuntimeDecl") (TyCon "Prototype")))
 (DFunDef false "runtimePrototype" ((PCon "RuntimeDecl" PWild (PVar "ret") (PVar "name") (PVar "params") (PVar "attrs"))) (EBlock (DoLet false true (PVar "parameter") (ELam ((PVar "t")) (EApp (EApp (EVar "LlvmParam") (EVar "t")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "__mdk_apply"))) (EBinOp "==" (EVar "t") (ELit (LString "ptr")))) (ELit (LString "nocapture readonly")) (ELit (LString "")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "CCall")) (EVar "ret")) (EApp (EApp (EVar "map") (EVar "parameter")) (EVar "params"))) (EVar "attrs")))))
@@ -520,7 +519,7 @@ runtimeDecls = [
 (DFunDef false "fn" ((PVar "ret") (PVar "name") (PVar "params")) (EApp (EApp (EApp (EApp (EApp (EVar "RuntimeDecl") (ELit (LString ""))) (EVar "ret")) (EVar "name")) (EVar "params")) (ELit (LString ""))))
 (DTypeSig false "noReturn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "RuntimeDecl"))))
 (DFunDef false "noReturn" ((PVar "name") (PVar "params")) (EApp (EApp (EApp (EApp (EApp (EVar "RuntimeDecl") (ELit (LString ""))) (ELit (LString "void"))) (EVar "name")) (EVar "params")) (ELit (LString " noreturn"))))
-(DTypeSig true "runtimeName" (TyFun (TyCon "RuntimeDecl") (TyCon "String")))
+(DTypeSig false "runtimeName" (TyFun (TyCon "RuntimeDecl") (TyCon "String")))
 (DFunDef false "runtimeName" ((PCon "RuntimeDecl" PWild PWild (PVar "name") PWild PWild)) (EVar "name"))
 (DTypeSig true "runtimePrototype" (TyFun (TyCon "RuntimeDecl") (TyCon "Prototype")))
 (DFunDef false "runtimePrototype" ((PCon "RuntimeDecl" PWild (PVar "ret") (PVar "name") (PVar "params") (PVar "attrs"))) (EBlock (DoLet false true (PVar "parameter") (ELam ((PVar "t")) (EApp (EApp (EVar "LlvmParam") (EVar "t")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "__mdk_apply"))) (EBinOp "==" (EVar "t") (ELit (LString "ptr")))) (ELit (LString "nocapture readonly")) (ELit (LString "")))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "FuncProto") (EVar "CCall")) (EVar "ret")) (EApp (EApp (EMethodRef "map") (EVar "parameter")) (EVar "params"))) (EVar "attrs")))))

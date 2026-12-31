@@ -1,5 +1,5 @@
 # META
-source_lines=629
+source_lines=632
 stages=DESUGAR,MARK
 # SOURCE
 import tools.vm_run.{
@@ -52,11 +52,14 @@ import types.capability_manifest.{
   EntryKey(..), ManifestRequirement(..), ManifestSelector(..),
   InvocationProtocol(..)
 }
-import driver.loader.{
-  loadProgramFilesLocatedE, loadErrorMessage, idAndDecls, LoadedDecls(..),
-  stdlibOwnership, idAndPath, moduleFileOf, canonicalPathId, readDeps,
-  findProjectRootOrSelf
-}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.load_error.{loadErrorMessage}
+import driver.load_records.{idAndDecls, LoadedDecls(..), idAndPath}
+import driver.module_trust.{stdlibOwnership}
+import driver.import_spelling.{moduleFileOf}
+import driver.module_mint.{canonicalPathId}
+import driver.project_manifest.{readDeps}
+import driver.search_roots.{findProjectRootOrSelf}
 import support.path.{dirOf}
 import list.{last, init}
 import string.{join, lines, startsWith, replaceFirst, trim}
@@ -669,7 +672,14 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseGroup ("types" "publish") ((mem "CheckedProgram" false) (mem "PubScheme" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequirement" true) (mem "ManifestSelector" true) (mem "InvocationProtocol" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadErrorMessage" false) (mem "idAndDecls" false) (mem "LoadedDecls" true) (mem "stdlibOwnership" false) (mem "idAndPath" false) (mem "moduleFileOf" false) (mem "canonicalPathId" false) (mem "readDeps" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "idAndDecls" false) (mem "LoadedDecls" true) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "module_mint") ((mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRootOrSelf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "init" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "lines" false) (mem "startsWith" false) (mem "replaceFirst" false) (mem "trim" false))))
@@ -766,7 +776,14 @@ runVmPackage entryPath host interfacePath arguments = do
 (DUse false (UseGroup ("types" "publish") ((mem "CheckedProgram" false) (mem "PubScheme" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequirement" true) (mem "ManifestSelector" true) (mem "InvocationProtocol" true))))
-(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadErrorMessage" false) (mem "idAndDecls" false) (mem "LoadedDecls" true) (mem "stdlibOwnership" false) (mem "idAndPath" false) (mem "moduleFileOf" false) (mem "canonicalPathId" false) (mem "readDeps" false) (mem "findProjectRootOrSelf" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "idAndDecls" false) (mem "LoadedDecls" true) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "module_mint") ((mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRootOrSelf" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "init" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "lines" false) (mem "startsWith" false) (mem "replaceFirst" false) (mem "trim" false))))

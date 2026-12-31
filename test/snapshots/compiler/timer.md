@@ -1,5 +1,5 @@
 # META
-source_lines=211
+source_lines=210
 stages=DESUGAR,MARK
 # SOURCE
 -- Per-stage wall-clock timing helpers for the self-hosted pipeline.
@@ -107,7 +107,6 @@ statsEnabled () = isSome (getEnv "MEDAKA_STATS")
 
 -- Emit one named table cardinality to stderr. No-op when on = False.
 -- Format: [stats] <label>\t<count>
-export
 emitStat : Bool -> String -> Int -> <IO> Unit
 emitStat False _ _ = ()
 emitStat True label count =
@@ -234,7 +233,7 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DFunDef false "perfEnabled" ((PLit LUnit)) (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF")))))
 (DTypeSig true "statsEnabled" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "statsEnabled" ((PLit LUnit)) (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_STATS")))))
-(DTypeSig true "emitStat" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DTypeSig false "emitStat" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "emitStat" ((PCon "False") PWild PWild) (ELit LUnit))
 (DFunDef false "emitStat" ((PCon "True") (PVar "label") (PVar "count")) (EApp (EVar "emitTimerLine") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[stats] ")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "count")))) (ELit (LString "")))))
 (DTypeSig true "emitStats" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -286,7 +285,7 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DFunDef false "perfEnabled" ((PLit LUnit)) (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF")))))
 (DTypeSig true "statsEnabled" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "statsEnabled" ((PLit LUnit)) (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_STATS")))))
-(DTypeSig true "emitStat" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))))
+(DTypeSig false "emitStat" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "emitStat" ((PCon "False") PWild PWild) (ELit LUnit))
 (DFunDef false "emitStat" ((PCon "True") (PVar "label") (PVar "count")) (EApp (EVar "emitTimerLine") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[stats] ")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EDictApp "count")))) (ELit (LString "")))))
 (DTypeSig true "emitStats" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyEffect ("IO") None (TyCon "Unit")))))

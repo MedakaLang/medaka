@@ -1,5 +1,5 @@
 # META
-source_lines=664
+source_lines=661
 stages=DESUGAR,MARK
 # SOURCE
 -- The evaluator proper.  A closure holds an expression and an expression applies
@@ -101,7 +101,6 @@ refusingLast [] = []
 refusingLast [_] = [POr []]
 refusingLast (_ :: ps) = PWild :: refusingLast ps
 
-export
 applyOpt : Value e -> Value e -> <e> Option (Value e)
 applyOpt (VClosure env pats body site) arg = applyClosure env pats body site arg
 applyOpt (VClosureF env pats f) arg = applyClosureF env pats f arg
@@ -184,7 +183,6 @@ withCallFile env thunk =
   currentEvalLoc := loc
   value
 
-export
 applyClosure : EvalEnv (Value e) ->
   List Pat ->
   Expr ->
@@ -205,7 +203,6 @@ applyClosure env (p :: ps) body site arg =
   map (binds => VClosure (extendEnv env binds) ps body site) (matchPat p arg)
 
 -- `applyClosure` for a `VClosureF`.
-export
 applyClosureF : EvalEnv (Value e) ->
   List Pat ->
   (EvalEnv (Value e) -> <e> Value e) ->
@@ -703,7 +700,7 @@ evalDepthLimit = 25000
 (DFunDef false "refusingLast" ((PList)) (EListLit))
 (DFunDef false "refusingLast" ((PList PWild)) (EListLit (EApp (EVar "POr") (EListLit))))
 (DFunDef false "refusingLast" ((PCons PWild (PVar "ps"))) (EBinOp "::" (EVar "PWild") (EApp (EVar "refusingLast") (EVar "ps"))))
-(DTypeSig true "applyOpt" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))))
+(DTypeSig false "applyOpt" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "applyOpt" ((PCon "VClosure" (PVar "env") (PVar "pats") (PVar "body") (PVar "site")) (PVar "arg")) (EApp (EApp (EApp (EApp (EApp (EVar "applyClosure") (EVar "env")) (EVar "pats")) (EVar "body")) (EVar "site")) (EVar "arg")))
 (DFunDef false "applyOpt" ((PCon "VClosureF" (PVar "env") (PVar "pats") (PVar "f")) (PVar "arg")) (EApp (EApp (EApp (EApp (EVar "applyClosureF") (EVar "env")) (EVar "pats")) (EVar "f")) (EVar "arg")))
 (DFunDef false "applyOpt" ((PCon "VPrim" (PVar "f")) (PVar "arg")) (EApp (EVar "Some") (EApp (EVar "f") (EVar "arg"))))
@@ -730,13 +727,13 @@ evalDepthLimit = 25000
 (DFunDef false "applyValues" ((PVar "v") (PVar "args")) (EApp (EApp (EApp (EVar "fold") (EVar "apply")) (EVar "v")) (EVar "args")))
 (DTypeSig false "withCallFile" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "withCallFile" ((PVar "env") (PVar "thunk")) (EBlock (DoLet false false (PVar "file") (EUnOp "!" (EVar "currentEvalFile"))) (DoLet false false (PVar "loc") (EUnOp "!" (EVar "currentEvalLoc"))) (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoLet false false (PVar "value") (EApp (EVar "thunk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EVar "file"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalLoc")) (EVar "loc"))) (DoExpr (EVar "value"))))
-(DTypeSig true "applyClosure" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e"))))))))))
+(DTypeSig false "applyClosure" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "applyClosure" (PWild (PList) PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "applied closure with no parameters"))))
 (DFunDef false "applyClosure" ((PVar "env") (PList (PCon "PVar" (PVar "name") PWild PWild)) (PVar "body") PWild (PVar "arg")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EApp (EVar "eval") (EApp (EApp (EVar "pushFrame") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EVar "Ref") (EVar "arg")))))) (EVar "body"))))))
 (DFunDef false "applyClosure" ((PVar "env") (PList (PVar "p")) (PVar "body") PWild (PVar "arg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "matchPat") (EVar "p")) (EVar "arg"))) (ELam ((PVar "binds")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EApp (EVar "eval") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "body"))))))))
 (DFunDef false "applyClosure" ((PVar "env") (PCons (PCon "PVar" (PVar "name") PWild PWild) (PVar "ps")) (PVar "body") (PVar "site") (PVar "arg")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "VClosure") (EApp (EApp (EVar "pushFrame") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EVar "Ref") (EVar "arg")))))) (EVar "ps")) (EVar "body")) (EVar "site"))))
 (DFunDef false "applyClosure" ((PVar "env") (PCons (PVar "p") (PVar "ps")) (PVar "body") (PVar "site") (PVar "arg")) (EApp (EApp (EVar "map") (ELam ((PVar "binds")) (EApp (EApp (EApp (EApp (EVar "VClosure") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "ps")) (EVar "body")) (EVar "site")))) (EApp (EApp (EVar "matchPat") (EVar "p")) (EVar "arg"))))
-(DTypeSig true "applyClosureF" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DTypeSig false "applyClosureF" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "applyClosureF" (PWild (PList) PWild PWild) (EApp (EVar "panic") (ELit (LString "applied closure with no parameters"))))
 (DFunDef false "applyClosureF" ((PVar "env") (PList (PCon "PVar" (PVar "name") PWild PWild)) (PVar "f") (PVar "arg")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EVar "f") (EApp (EApp (EVar "pushFrame") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EVar "Ref") (EVar "arg"))))))))))
 (DFunDef false "applyClosureF" ((PVar "env") (PList (PVar "p")) (PVar "f") (PVar "arg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "matchPat") (EVar "p")) (EVar "arg"))) (ELam ((PVar "binds")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EVar "f") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds")))))))))
@@ -957,7 +954,7 @@ evalDepthLimit = 25000
 (DFunDef false "refusingLast" ((PList)) (EListLit))
 (DFunDef false "refusingLast" ((PList PWild)) (EListLit (EApp (EVar "POr") (EListLit))))
 (DFunDef false "refusingLast" ((PCons PWild (PVar "ps"))) (EBinOp "::" (EVar "PWild") (EApp (EVar "refusingLast") (EVar "ps"))))
-(DTypeSig true "applyOpt" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))))
+(DTypeSig false "applyOpt" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "applyOpt" ((PCon "VClosure" (PVar "env") (PVar "pats") (PVar "body") (PVar "site")) (PVar "arg")) (EApp (EApp (EApp (EApp (EApp (EVar "applyClosure") (EVar "env")) (EVar "pats")) (EVar "body")) (EVar "site")) (EVar "arg")))
 (DFunDef false "applyOpt" ((PCon "VClosureF" (PVar "env") (PVar "pats") (PVar "f")) (PVar "arg")) (EApp (EApp (EApp (EApp (EVar "applyClosureF") (EVar "env")) (EVar "pats")) (EVar "f")) (EVar "arg")))
 (DFunDef false "applyOpt" ((PCon "VPrim" (PVar "f")) (PVar "arg")) (EApp (EVar "Some") (EApp (EVar "f") (EVar "arg"))))
@@ -984,13 +981,13 @@ evalDepthLimit = 25000
 (DFunDef false "applyValues" ((PVar "v") (PVar "args")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "apply")) (EVar "v")) (EVar "args")))
 (DTypeSig false "withCallFile" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "withCallFile" ((PVar "env") (PVar "thunk")) (EBlock (DoLet false false (PVar "file") (EUnOp "!" (EVar "currentEvalFile"))) (DoLet false false (PVar "loc") (EUnOp "!" (EVar "currentEvalLoc"))) (DoExpr (EApp (EVar "stampDefiningFile") (EVar "env"))) (DoLet false false (PVar "value") (EApp (EVar "thunk") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalFile")) (EVar "file"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "currentEvalLoc")) (EVar "loc"))) (DoExpr (EVar "value"))))
-(DTypeSig true "applyClosure" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e"))))))))))
+(DTypeSig false "applyClosure" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e"))))))))))
 (DFunDef false "applyClosure" (PWild (PList) PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "applied closure with no parameters"))))
 (DFunDef false "applyClosure" ((PVar "env") (PList (PCon "PVar" (PVar "name") PWild PWild)) (PVar "body") PWild (PVar "arg")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EApp (EVar "eval") (EApp (EApp (EVar "pushFrame") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EVar "Ref") (EVar "arg")))))) (EVar "body"))))))
 (DFunDef false "applyClosure" ((PVar "env") (PList (PVar "p")) (PVar "body") PWild (PVar "arg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "matchPat") (EVar "p")) (EVar "arg"))) (ELam ((PVar "binds")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EApp (EVar "eval") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "body"))))))))
 (DFunDef false "applyClosure" ((PVar "env") (PCons (PCon "PVar" (PVar "name") PWild PWild) (PVar "ps")) (PVar "body") (PVar "site") (PVar "arg")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "VClosure") (EApp (EApp (EVar "pushFrame") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EVar "Ref") (EVar "arg")))))) (EVar "ps")) (EVar "body")) (EVar "site"))))
 (DFunDef false "applyClosure" ((PVar "env") (PCons (PVar "p") (PVar "ps")) (PVar "body") (PVar "site") (PVar "arg")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "binds")) (EApp (EApp (EApp (EApp (EVar "VClosure") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "ps")) (EVar "body")) (EVar "site")))) (EApp (EApp (EVar "matchPat") (EVar "p")) (EVar "arg"))))
-(DTypeSig true "applyClosureF" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))))))
+(DTypeSig false "applyClosureF" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "Value") (TyVar "e")))))))))
 (DFunDef false "applyClosureF" (PWild (PList) PWild PWild) (EApp (EVar "panic") (ELit (LString "applied closure with no parameters"))))
 (DFunDef false "applyClosureF" ((PVar "env") (PList (PCon "PVar" (PVar "name") PWild PWild)) (PVar "f") (PVar "arg")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EVar "f") (EApp (EApp (EVar "pushFrame") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EVar "Ref") (EVar "arg"))))))))))
 (DFunDef false "applyClosureF" ((PVar "env") (PList (PVar "p")) (PVar "f") (PVar "arg")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "matchPat") (EVar "p")) (EVar "arg"))) (ELam ((PVar "binds")) (EApp (EVar "fallthroughToNone") (EApp (EApp (EVar "withCallFile") (EVar "env")) (ELam ((PLit LUnit)) (EApp (EVar "f") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds")))))))))

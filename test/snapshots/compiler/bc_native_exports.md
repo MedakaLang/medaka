@@ -1,5 +1,5 @@
 # META
-source_lines=626
+source_lines=625
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
@@ -387,7 +387,6 @@ splitCensus libs program =
 
 -- Every L-owned binding and impl entry, and every L-owned type that code outside
 -- L constructs or matches.
-export
 censusItems : List String -> CProgram -> List CensusItem
 censusItems libs (program@(CProgram binds _ ctorTypes impls _ facts)) =
   flatMap (classifyBind libs facts) binds
@@ -701,7 +700,7 @@ stmtRefs _ = []
 (DData Public "CensusItem" () ((variant "CensusItem" (ConNamed (field "rule" (TyCon "String")) (field "key" (TyCon "String")) (field "label" (TyCon "String"))))) ())
 (DTypeSig true "splitCensus" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
 (DFunDef false "splitCensus" ((PVar "libs") (PVar "program")) (EBlock (DoLet false false (PVar "items") (EApp (EApp (EVar "censusItems") (EVar "libs")) (EVar "program"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "rule")) (EMatch (EApp (EApp (EVar "count") (ELam ((PVar "item")) (EBinOp "==" (EFieldAccess (EVar "item") "rule") (EVar "rule")))) (EVar "items")) (arm (PLit (LInt 0)) () (EListLit)) (arm (PVar "n") () (EListLit (ETuple (EVar "rule") (EVar "n"))))))) (EListLit (ELit (LString "C1")) (ELit (LString "C2")) (ELit (LString "C3")) (ELit (LString "C4")) (ELit (LString "C5")) (ELit (LString "C6")))))))
-(DTypeSig true "censusItems" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CensusItem")))))
+(DTypeSig false "censusItems" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CensusItem")))))
 (DFunDef false "censusItems" ((PVar "libs") (PAs "program" (PCon "CProgram" (PVar "binds") PWild (PVar "ctorTypes") (PVar "impls") PWild (PVar "facts")))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "classifyBind") (EVar "libs")) (EVar "facts"))) (EVar "binds")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "classifyImpl") (EVar "libs")) (EVar "facts"))) (EVar "impls"))) (EApp (EApp (EApp (EApp (EVar "typeItems") (EVar "libs")) (EVar "facts")) (EVar "ctorTypes")) (EApp (EApp (EVar "outsideRefs") (EVar "libs")) (EVar "program")))))
 (DTypeSig true "censusBlockers" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CensusItem")))))
 (DFunDef false "censusBlockers" ((PVar "libs") (PVar "program")) (EBlock (DoLet false false (PVar "refs") (EApp (EApp (EVar "outsideRefs") (EVar "libs")) (EVar "program"))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PVar "item")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "item") "rule") (ELit (LString "C5"))) (EApp (EApp (EVar "elem") (EFieldAccess (EVar "item") "key")) (EVar "refs"))))) (EApp (EApp (EVar "censusItems") (EVar "libs")) (EVar "program"))))))
@@ -847,7 +846,7 @@ stmtRefs _ = []
 (DData Public "CensusItem" () ((variant "CensusItem" (ConNamed (field "rule" (TyCon "String")) (field "key" (TyCon "String")) (field "label" (TyCon "String"))))) ())
 (DTypeSig true "splitCensus" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
 (DFunDef false "splitCensus" ((PVar "libs") (PVar "program")) (EBlock (DoLet false false (PVar "items") (EApp (EApp (EVar "censusItems") (EVar "libs")) (EVar "program"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "rule")) (EMatch (EApp (EApp (EDictApp "count") (ELam ((PVar "item")) (EBinOp "==" (EFieldAccess (EVar "item") "rule") (EVar "rule")))) (EVar "items")) (arm (PLit (LInt 0)) () (EListLit)) (arm (PVar "n") () (EListLit (ETuple (EVar "rule") (EVar "n"))))))) (EListLit (ELit (LString "C1")) (ELit (LString "C2")) (ELit (LString "C3")) (ELit (LString "C4")) (ELit (LString "C5")) (ELit (LString "C6")))))))
-(DTypeSig true "censusItems" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CensusItem")))))
+(DTypeSig false "censusItems" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CensusItem")))))
 (DFunDef false "censusItems" ((PVar "libs") (PAs "program" (PCon "CProgram" (PVar "binds") PWild (PVar "ctorTypes") (PVar "impls") PWild (PVar "facts")))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "classifyBind") (EVar "libs")) (EVar "facts"))) (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "classifyImpl") (EVar "libs")) (EVar "facts"))) (EVar "impls"))) (EApp (EApp (EApp (EApp (EVar "typeItems") (EVar "libs")) (EVar "facts")) (EVar "ctorTypes")) (EApp (EApp (EVar "outsideRefs") (EVar "libs")) (EVar "program")))))
 (DTypeSig true "censusBlockers" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "CensusItem")))))
 (DFunDef false "censusBlockers" ((PVar "libs") (PVar "program")) (EBlock (DoLet false false (PVar "refs") (EApp (EApp (EVar "outsideRefs") (EVar "libs")) (EVar "program"))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PVar "item")) (EBinOp "||" (EBinOp "==" (EFieldAccess (EVar "item") "rule") (ELit (LString "C5"))) (EApp (EApp (EDictApp "elem") (EFieldAccess (EVar "item") "key")) (EVar "refs"))))) (EApp (EApp (EVar "censusItems") (EVar "libs")) (EVar "program"))))))

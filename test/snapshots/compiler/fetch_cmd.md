@@ -20,9 +20,9 @@ stages=DESUGAR,MARK
    (`fetchEntry`). -}
 
 import support.path.{hostText, baseOf, dirOf, canonicalOrSelf}
-import driver.loader.{
-  LoadError(..), loadErrorMessage, packageFaultsOf, targetSearchRoots
-}
+import driver.load_error.{LoadError(..), loadErrorMessage}
+import driver.load_graph.{packageFaultsOf}
+import driver.search_roots.{targetSearchRoots}
 import driver.package_graph.{
   DepLine(..),
   DepSource(..),
@@ -466,7 +466,9 @@ gitConfig = [
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "gitCacheEntry" false) (mem "packageCacheRoot" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "reverse" false) (mem "zip" false))))
@@ -569,7 +571,9 @@ gitConfig = [
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "baseOf" false) (mem "dirOf" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "loadErrorMessage" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "load_error") ((mem "LoadError" true) (mem "loadErrorMessage" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "PackageError" true) (mem "entryFetched" false) (mem "gitCacheEntry" false) (mem "packageCacheRoot" false))))
 (DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "spec" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "reverse" false) (mem "zip" false))))

@@ -1,0 +1,34 @@
+becomesPackage : DepLine -> String -> String
+cannotBeText : String -> String
+copyClause : PackageNotes -> DepLine -> String -> String
+copyStep : PackageNotes -> DepLine -> String -> String -> String
+formFaultText : DepLine -> FormFault -> String
+hasNote : LineNote -> PackageNotes -> DepLine -> Bool
+isGitLine : DepLine -> Bool
+isRefused : OwnKey -> Bool
+keyOfNeither : List LineNote -> Option (OwnName, OwnName)
+lineNotes : PackageNotes -> DepLine -> List LineNote
+lineRef : DepLine -> String
+nameStep : DepLine -> Unnamed -> String -> String
+namesNoPackageText : PackageNotes -> DepLine -> Unnamed -> String
+notKeyStep : PackageNotes -> DepLine -> String -> NotKey -> String
+openedKey : Opener -> String
+openedWhat : Opener -> String
+ownNameStep : PackageNotes -> DepLine -> OwnName -> String
+packageErrorBody : PackageNotes -> PackageError -> String
+packageErrorText : PackageNotes -> PackageError -> String
+packageOf : PackageNotes -> DepLine -> String
+packageText : String -> String
+renameEither : DepLine -> DepLine -> String
+renameOwn : DepLine -> String
+renameOwnStep : DepLine -> String
+renamed : DepLine -> String
+ringItem : (DepLine, String) -> String
+rootPackageOf : PackageNotes -> String -> String
+sameNameStep : PackageNotes -> DepLine -> OwnName -> OwnName -> String
+shadowRemedy : PackageNotes -> DepLine -> Shadowed -> String
+shadowText : PackageNotes -> String -> Shadowed -> String
+shadowedManifest : String -> String
+shadowedText : Shadowed -> String
+sourceText : DepLine -> String
+twoWhat : DepLine -> DepLine -> String

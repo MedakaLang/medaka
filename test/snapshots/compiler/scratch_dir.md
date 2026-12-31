@@ -1,5 +1,5 @@
 # META
-source_lines=172
+source_lines=171
 stages=DESUGAR,MARK
 # SOURCE
 -- A build's private scratch directory: where it is made, how it is removed, and the sweep
@@ -75,7 +75,6 @@ scratchDirIn root = do
 
 -- `mktemp -d` ignores TMPDIR once its template names a directory, so the root
 -- is spelled into the template.  Mirrors test/lib_scratch.sh's routing.
-export
 defaultScratchRoot : String
 defaultScratchRoot = "/var/tmp/medaka-scratch"
 
@@ -195,7 +194,7 @@ sweepRoot root = match listDir root
 (DFunDef false "makeRootedScratch" ((PVar "root")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }")) (ELit (LString "sh")) (EVar "root"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "scratchDirIn") (EVar "root"))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err"))))))
 (DTypeSig false "scratchDirIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "scratchDirIn" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_build_XXXXXX")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "dir") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EApp (EVar "rootedDir") (EVar "dir"))))))))))
-(DTypeSig true "defaultScratchRoot" (TyCon "String"))
+(DTypeSig false "defaultScratchRoot" (TyCon "String"))
 (DFunDef false "defaultScratchRoot" () (ELit (LString "/var/tmp/medaka-scratch")))
 (DTypeSig false "isTmpRoot" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isTmpRoot" ((PVar "dir")) (EBinOp "||" (EBinOp "==" (EVar "dir") (ELit (LString "/tmp"))) (EBinOp "==" (EVar "dir") (ELit (LString "/tmp/")))))
@@ -236,7 +235,7 @@ sweepRoot root = match listDir root
 (DFunDef false "makeRootedScratch" ((PVar "root")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (ELit (LString "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }")) (ELit (LString "sh")) (EVar "root"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (EApp (EVar "scratchDirIn") (EVar "root"))) (arm (PCon "Ok" (PTuple PWild PWild (PVar "err"))) () (EApp (EVar "Err") (EApp (EVar "trimAscii") (EVar "err"))))))
 (DTypeSig false "scratchDirIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "scratchDirIn" ((PVar "root")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "runCommandOk") (ELit (LString "mktemp"))) (EListLit (ELit (LString "-d")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka_build_XXXXXX")))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "out") PWild) () (ELet false (PVar "dir") (EApp (EVar "trimAscii") (EVar "out")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString ""))) (EApp (EVar "Err") (ELit (LString "mktemp -d printed no path"))) (EApp (EVar "Ok") (EApp (EVar "rootedDir") (EVar "dir"))))))))))
-(DTypeSig true "defaultScratchRoot" (TyCon "String"))
+(DTypeSig false "defaultScratchRoot" (TyCon "String"))
 (DFunDef false "defaultScratchRoot" () (ELit (LString "/var/tmp/medaka-scratch")))
 (DTypeSig false "isTmpRoot" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isTmpRoot" ((PVar "dir")) (EBinOp "||" (EBinOp "==" (EVar "dir") (ELit (LString "/tmp"))) (EBinOp "==" (EVar "dir") (ELit (LString "/tmp/")))))

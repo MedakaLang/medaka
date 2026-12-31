@@ -193,9 +193,9 @@ filterReachable reach (d :: rest) = d :: filterReachable reach rest
 -- a synthesized bare reference is renamed with everything else and arrives here
 -- already spelled `core__<name>`: the defect this bridges cannot arise on the emit
 -- path any more.  It is accommodation 12 of the census in
--- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` SA-10a item 20 — four mirrored copies
--- of one canonicalization (here, `llvm_emit.canonFnName`, `wasm_emit.canonFn`,
--- `wasm_reach`) — and retires with it; each copy owes its own measurement of which
+-- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` SA-10a item 20 — mirrored copies of
+-- one canonicalization (here, `llvm_emit_sigs.canonFnName`, `wasm_emit_prog.canonFn`,
+-- `global_plan.mentionTarget`) — and retires with it; each copy owes its own measurement of which
 -- callers still reach it, so none is deleted here.
 canonRef : HashMap String Unit -> String -> String
 canonRef defined n
@@ -418,7 +418,7 @@ isEmittingDecl _ = False
 -- ── the interpreter's reach ────────────────────────────────────────────────
 -- The interpreter installs every impl method and inherited default under its
 -- bare method name and runs one only when a call names that method
--- (`eval.declImplEntries`, `eval.coalesceImpls`).  A top-level let group's
+-- (`eval.impls.declImplEntries`, `eval.impls.coalesceImpls`).  A top-level let group's
 -- binding is reached when its binder is.  So the roots are `main` and, until
 -- nothing new fires, the impls and defaults of each interface a module
 -- declares, once a reached body of a module names one of its method names

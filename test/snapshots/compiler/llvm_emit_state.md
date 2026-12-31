@@ -191,7 +191,7 @@ public export data Emit = Emit {
   implEntries : Ref (List CImplEntry),
   implGroups : Ref (List ImplGroup),
   -- the defined arity of every top-level binding, constructor and impl entry of
-  -- the program being emitted (`core_ir_lower.programArities`)
+  -- the program being emitted (`call_modes.programArities`)
   arities : ArityEnv,
   globalsReg : Ref (OrdMap (Bool, LTy)),
   gapMode : GapMode,

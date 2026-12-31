@@ -22,20 +22,17 @@ checkModulesAllLines : DriveInputs -> ResolvedProgram -> String
 checkModulesChainReportFor : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> (TcReport, DriveOutputs)
 checkModulesChainReportForGraph : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> ((TcReport, DriveOutputs), GraphCtx)
 checkModulesDiagsChain : DriveInputs -> String -> StepKeys -> ResolvedProgram -> List ModDiags
-checkModulesDiagsChainFor : DriveInputs -> Bool -> String -> StepKeys -> ResolvedProgram -> List ModDiags
 checkModulesEntryFromDiags : List ModDiags -> ModDiags
 checkModulesEntryFull : DriveInputs -> ResolvedProgram -> ModDiags
 checkModulesEntryFullK : DriveInputs -> Option (Int, Int) -> ResolvedProgram -> ModDiags
 checkModulesEntryFullReportK : DriveInputs -> Bool -> ResolvedProgram -> (TcReport, DriveOutputs)
 checkModulesEntryFullReportKGraph : DriveArgs -> ((TcReport, DriveOutputs), GraphCtx)
 checkModulesEntryFullSplitK : DriveInputs -> Bool -> Option (Int, Int) -> ResolvedProgram -> (List (String, PubScheme), ModDiags)
-checkModulesEntryHasErrors : DriveInputs -> ResolvedProgram -> Bool
 checkModulesEntryLines : DriveInputs -> ResolvedProgram -> String
 checkModulesEntryReportOut : DriveInputs -> ResolvedProgram -> (String, DriveOutputs)
 checkModulesPartialK : DriveInputs -> ResolvedProgram -> PartialAnalysis
 checkModulesPartialLast : DriveInputs -> ResolvedProgram -> (PartialAnalysis, ModuleCtx)
 checkOneDiags : DriveInputs -> ResolvedProgram -> (List TcDiag, List TcDiag)
-checkOneErrorsWithRuntime : DriveInputs -> ResolvedProgram -> Bool
 checkOneMatchToLines : DriveInputs -> ResolvedProgram -> String
 checkOneReportK : DriveInputs -> Bool -> ResolvedProgram -> TcReport
 checkOneReportKGraph : DriveArgs -> (TcReport, GraphCtx)

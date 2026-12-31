@@ -700,7 +700,7 @@ joinMismatch mctx isIndex fa fb =
 -- atom; whether that loss is load-bearing subtyping-via-reopen or accidental
 -- leniency decides whether a downstream soundness check must RACE this unifier
 -- (run pre-unify) or may inspect its result.  This records that relevance AT
--- the arm rather than only ~12k lines away in checkImplEffectLaunder's comment.
+-- the arm.
 -- Per-arm verdicts inline.  The eventual fix (#839 increments 2a-2c) is an
 -- absorption event trail so a post-unify QUERY can substitute for the pre-unify
 -- races; a post-unify cell inspection alone CANNOT recover an absorbed atom

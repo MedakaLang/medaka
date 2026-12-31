@@ -1,5 +1,5 @@
 # META
-source_lines=111
+source_lines=109
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/support/pinned_paths.mdk — the one reader of `test/pinned_paths.txt`.
@@ -31,12 +31,10 @@ import support.path.{hostTextAt, canonicalOrSelf, parentDir}
 import string.{lines, stripPrefix, trim}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 
-export
 pinnedListPath : String
 pinnedListPath = "test/pinned_paths.txt"
 
 -- One repo-relative path per non-blank line.  The file has no comment syntax.
-export
 parsePinnedList : String -> List String
 parsePinnedList text = filter (/= "") (map trim (lines text))
 
@@ -118,9 +116,9 @@ unresolvedMessage target =
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "canonicalOrSelf" false) (mem "parentDir" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
-(DTypeSig true "pinnedListPath" (TyCon "String"))
+(DTypeSig false "pinnedListPath" (TyCon "String"))
 (DFunDef false "pinnedListPath" () (ELit (LString "test/pinned_paths.txt")))
-(DTypeSig true "parsePinnedList" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "parsePinnedList" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "parsePinnedList" ((PVar "text")) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "map") (EVar "trim")) (EApp (EVar "lines") (EVar "text")))))
 (DTypeSig false "pinnedSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "pinnedSet" ((PVar "paths")) (EApp (EApp (EVar "omFromNames") (EVar "paths")) (EVar "omEmpty")))
@@ -149,9 +147,9 @@ unresolvedMessage target =
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "canonicalOrSelf" false) (mem "parentDir" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "stripPrefix" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
-(DTypeSig true "pinnedListPath" (TyCon "String"))
+(DTypeSig false "pinnedListPath" (TyCon "String"))
 (DFunDef false "pinnedListPath" () (ELit (LString "test/pinned_paths.txt")))
-(DTypeSig true "parsePinnedList" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig false "parsePinnedList" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "parsePinnedList" ((PVar "text")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EMethodRef "map") (EVar "trim")) (EApp (EVar "lines") (EVar "text")))))
 (DTypeSig false "pinnedSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "pinnedSet" ((PVar "paths")) (EApp (EApp (EVar "omFromNames") (EVar "paths")) (EVar "omEmpty")))

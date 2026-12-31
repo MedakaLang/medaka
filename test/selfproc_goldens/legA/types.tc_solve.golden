@@ -43,7 +43,7 @@ equateGoalIndices : DynCtx -> Map String Unit -> List UObligation -> Unit
 evCell : EvDest -> Ref Route
 exactReturnBlockers : List Mono -> List SolverBlocker
 exactReturnDefers : ModuleCtx -> Wanted -> List Mono -> Bool
-exactReturnRoutes : SiteCtx -> String -> String -> ScopeId -> Bool -> MethodReturnResolution -> (Route, List Route)
+exactReturnRoutes : SiteCtx -> String -> ScopeId -> Bool -> MethodReturnResolution -> (Route, List Route)
 fileDeterminedRow : ModuleCtx -> ImplRow -> List Mono -> Unit
 fileGoal : GraphCtx -> Int -> UObligation -> Map Int (Map Int Unit) -> Map Int (Map Int Unit)
 fileGoalsAt : Map Int Unit -> Map Int (Map Int Unit) -> Int -> Map Int (Map Int Unit)
@@ -92,8 +92,8 @@ methodPredicateTemplateMatchesRow : MethodPredicateTemplate -> ImplRow -> Bool
 methodPredicateTemplateMatchesSlot : MethodPredicateTemplate -> PredicateSlot -> Bool
 methodReturnAmbiguousWithoutGiven : ModuleCtx -> MethodReturnRequest -> Bool
 methodReturnArgs : GraphCtx -> MethodReturnRequest -> Option (List Mono)
-methodReturnEvidenceRoute : SiteCtx -> String -> ScopeId -> PrerequisiteEvidence -> Route
-methodReturnEvidenceRoutes : SiteCtx -> String -> ScopeId -> List PrerequisiteEvidence -> List Route
+methodReturnEvidenceRoute : SiteCtx -> ScopeId -> PrerequisiteEvidence -> Route
+methodReturnEvidenceRoutes : SiteCtx -> ScopeId -> List PrerequisiteEvidence -> List Route
 methodReturnInstanceMatches : RequestInstanceId -> ImplRow -> Bool
 methodReturnInstantiation : ModuleCtx -> MethodReturnRequest -> Option Instantiation
 methodReturnOrigin : ModuleCtx -> Option Loc -> GoalOrigin
@@ -135,9 +135,9 @@ returnPosOfDecl : Decl -> List String
 rigidArgs : SiteCtx -> Map String Unit -> List Mono -> List Mono
 rigidHeadInstanceContext : SiteCtx -> Map String Unit -> IfaceRef -> List Mono -> Option (List (IfaceRef, List Mono))
 routableSelection : ModuleCtx -> String -> AdmittedAnswer -> AdmittedAnswer
-routeOf : SiteCtx -> IfaceRef -> String -> ScopeId -> Undetermined -> Mono -> Route
-routesOfMonosTop : SiteCtx -> String -> ScopeId -> List Mono -> List IfaceRef -> List Route
-routesOfMonosTopV : SiteCtx -> String -> ScopeId -> List Mono -> List IfaceRef -> List (List Mono) -> List Route
+routeOf : SiteCtx -> IfaceRef -> ScopeId -> Undetermined -> Mono -> Route
+routesOfMonosTop : SiteCtx -> ScopeId -> List Mono -> List IfaceRef -> List Route
+routesOfMonosTopV : SiteCtx -> ScopeId -> List Mono -> List IfaceRef -> List (List Mono) -> List Route
 rowBindsNone : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Bool
 rowHeadSubstRigid : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (Int, Mono))
 rowHeadUnifies : ModuleCtx -> List Mono -> ImplRow -> Bool
@@ -152,15 +152,15 @@ siblingsStayReachable : ModuleCtx -> Map String Unit -> List GoalWindow -> List 
 siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> List (Int, Mono) -> Bool
 siteEntry : Obligation -> List PendingEntry
 siteKindMonos : SiteKind -> List Mono
-slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
-slotRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
+slotRoute : SiteCtx -> ScopeId -> PredicateSlot -> Route
+slotRoutes : SiteCtx -> ScopeId -> List PredicateSlot -> List Route
 solveExactReturn : SiteCtx -> MethodReturnRequest -> MethodReturnResolution
 solveExactReturnInstance : SiteCtx -> MethodReturnRequest -> Wanted -> List Mono -> MethodReturnResolution
 solveExactReturnOnce : SiteCtx -> MethodReturnRequest -> MethodReturnResolution
 solvedOnWalk : ModuleCtx -> ReqWalk -> IfaceRef -> List Mono -> (Unit -> List (IfaceRef, List Mono)) -> List (IfaceRef, List Mono)
 solvedReusably : ModuleCtx -> (a -> List Mono) -> (Unit -> a) -> (Bool, a)
 superGoalClosure : GraphCtx -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
-topRouteV : SiteCtx -> String -> ScopeId -> IfaceRef -> Mono -> List Mono -> Route
+topRouteV : SiteCtx -> ScopeId -> IfaceRef -> Mono -> List Mono -> Route
 uOblArgs : GraphCtx -> UObligation -> List Mono
 uniqueMethodTemplateGiven : MethodPredicateTemplate -> List GivenEntry -> Option GivenEntry
 variableBecame : (Int, Ref Tyvar) -> Option (Int, List Int)

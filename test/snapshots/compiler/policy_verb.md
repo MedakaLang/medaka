@@ -1,5 +1,5 @@
 # META
-source_lines=453
+source_lines=455
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka check-policy` and `medaka manifest`: the verbs that read an entry's inferred
@@ -33,10 +33,12 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
 import tools.target_parse.{parseTargetResult, targetExamples}
 import tools.test_manifest.{testsRefusal, testsSource}
-import driver.loader.{
-  LoadedDecls(..), loadProgramFilesLocatedE, heldSourceOverride, readKeptTarget,
-  targetSearchRoots, idAndDecls, idAndPath, heldTrust, stdlibOwnership
-}
+import driver.load_records.{LoadedDecls(..), idAndDecls, idAndPath}
+import driver.loader.{loadProgramFilesLocatedE}
+import driver.entry_file.{heldSourceOverride}
+import driver.source_read.{readKeptTarget}
+import driver.search_roots.{targetSearchRoots}
+import driver.module_trust.{heldTrust, stdlibOwnership}
 import driver.front_gate.{loadFailureText}
 import driver.diagnostics.{
   frontEnd, FrontProgram(..), FrontInput(..), FrontPolicy(..), siblingPairsOf
@@ -479,7 +481,12 @@ remarkManifest target toml =
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parseTargetResult" false) (mem "targetExamples" false))))
 (DUse false (UseGroup ("tools" "test_manifest") ((mem "testsRefusal" false) (mem "testsSource" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "loadProgramFilesLocatedE" false) (mem "heldSourceOverride" false) (mem "readKeptTarget" false) (mem "targetSearchRoots" false) (mem "idAndDecls" false) (mem "idAndPath" false) (mem "heldTrust" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "heldSourceOverride" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "heldTrust" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "loadFailureText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "frontEnd" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))
@@ -553,7 +560,12 @@ remarkManifest target toml =
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "parseTargetResult" false) (mem "targetExamples" false))))
 (DUse false (UseGroup ("tools" "test_manifest") ((mem "testsRefusal" false) (mem "testsSource" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "loadProgramFilesLocatedE" false) (mem "heldSourceOverride" false) (mem "readKeptTarget" false) (mem "targetSearchRoots" false) (mem "idAndDecls" false) (mem "idAndPath" false) (mem "heldTrust" false) (mem "stdlibOwnership" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndDecls" false) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false))))
+(DUse false (UseGroup ("driver" "entry_file") ((mem "heldSourceOverride" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "heldTrust" false) (mem "stdlibOwnership" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "loadFailureText" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "frontEnd" false) (mem "FrontProgram" true) (mem "FrontInput" true) (mem "FrontPolicy" true) (mem "siblingPairsOf" false))))
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "stdlibExportsReader" false))))

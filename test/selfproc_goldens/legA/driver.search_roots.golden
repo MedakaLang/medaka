@@ -1,0 +1,11 @@
+deriveProject : String -> String -> <IO> DerivedProject
+entrySearchRoots : String -> <IO> List String
+findProjectRoot : String -> <IO> Option String
+findProjectRootOrSelf : String -> <IO> String
+projectDirOf : DerivedProject -> String
+projectRootFrom : DerivedProject -> String -> <IO> Option String
+projectRootOfPath : String -> String -> <IO> String
+searchRootsAt : String -> String -> List String
+targetEntryRoots : String -> String -> <IO> List String
+targetSearchRoots : String -> String -> <IO> List String
+targetSearchRootsOf : DerivedProject -> String -> List String

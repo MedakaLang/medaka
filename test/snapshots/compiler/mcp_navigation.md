@@ -1,5 +1,5 @@
 # META
-source_lines=1216
+source_lines=1217
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_navigation.mdk — the MCP server's navigation tools: their input
@@ -37,7 +37,8 @@ import tools.agent_symbols.{
   unaccounted, allSymbols, hasIdentifier, othersWith
 }
 import tools.doc.{docsAbove}
-import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
+import tools.lsp_message.{fieldStr}
+import tools.lsp_placement.{mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{jRangeOfLoc}
 import tools.mcp_schema.{objectSchema, property}
 import tools.word_search.{WordMatch(..), isTypeQuery, queryTerms, searchWords}
@@ -1230,7 +1231,8 @@ symbolFields snap uri s site =
 (DUse false (UseGroup ("tools" "mcp_summary") ((mem "incompleteLines" false) (mem "intField" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Answer" true) (mem "Coverage" true) (mem "Detail" true) (mem "Filter" true) (mem "HandleError" true) (mem "Implementation" true) (mem "References" true) (mem "Scope" true) (mem "Session" false) (mem "Site" true) (mem "Snapshot" false) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "coverageOf" false) (mem "declarationText" false) (mem "codeTokens" false) (mem "definitionSite" false) (mem "detailsOf" false) (mem "handleOf" false) (mem "implementations" false) (mem "implSubjects" false) (mem "isUnaccounted" false) (mem "manifests" false) (mem "kindName" false) (mem "lineAt" false) (mem "named" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "references" false) (mem "resolveHandle" false) (mem "search" false) (mem "siteOrder" false) (mem "snapshotId" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "symbolKinds" false) (mem "targetAt" false) (mem "tokenAt" false) (mem "tokensOnLine" false) (mem "unaccounted" false) (mem "allSymbols" false) (mem "hasIdentifier" false) (mem "othersWith" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "docsAbove" false))))
-(DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
+(DUse false (UseGroup ("tools" "lsp_message") ((mem "fieldStr" false))))
+(DUse false (UseGroup ("tools" "lsp_placement") ((mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "jRangeOfLoc" false))))
 (DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DUse false (UseGroup ("tools" "word_search") ((mem "WordMatch" true) (mem "isTypeQuery" false) (mem "queryTerms" false) (mem "searchWords" false))))
@@ -1420,7 +1422,8 @@ symbolFields snap uri s site =
 (DUse false (UseGroup ("tools" "mcp_summary") ((mem "incompleteLines" false) (mem "intField" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Answer" true) (mem "Coverage" true) (mem "Detail" true) (mem "Filter" true) (mem "HandleError" true) (mem "Implementation" true) (mem "References" true) (mem "Scope" true) (mem "Session" false) (mem "Site" true) (mem "Snapshot" false) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "coverageOf" false) (mem "declarationText" false) (mem "codeTokens" false) (mem "definitionSite" false) (mem "detailsOf" false) (mem "handleOf" false) (mem "implementations" false) (mem "implSubjects" false) (mem "isUnaccounted" false) (mem "manifests" false) (mem "kindName" false) (mem "lineAt" false) (mem "named" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "references" false) (mem "resolveHandle" false) (mem "search" false) (mem "siteOrder" false) (mem "snapshotId" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "symbolKinds" false) (mem "targetAt" false) (mem "tokenAt" false) (mem "tokensOnLine" false) (mem "unaccounted" false) (mem "allSymbols" false) (mem "hasIdentifier" false) (mem "othersWith" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "docsAbove" false))))
-(DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
+(DUse false (UseGroup ("tools" "lsp_message") ((mem "fieldStr" false))))
+(DUse false (UseGroup ("tools" "lsp_placement") ((mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "jRangeOfLoc" false))))
 (DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DUse false (UseGroup ("tools" "word_search") ((mem "WordMatch" true) (mem "isTypeQuery" false) (mem "queryTerms" false) (mem "searchWords" false))))

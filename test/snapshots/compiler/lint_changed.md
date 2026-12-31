@@ -1,5 +1,5 @@
 # META
-source_lines=279
+source_lines=280
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_changed.mdk — `medaka lint --changed`: the findings a change
@@ -14,7 +14,8 @@ stages=DESUGAR,MARK
 -- were; there the file stands for the line.
 
 import array.{fromList, get as arrayGet}
-import driver.loader.{findProjectRoot, readVerbTarget}
+import driver.search_roots.{findProjectRoot}
+import driver.source_read.{readVerbTarget}
 import driver.diag_text.{ppDiagCliSrc}
 import driver.diagnostics.{Severity(..)}
 import driver.parse_failures.{parseFailureDiags}
@@ -284,7 +285,8 @@ wordsOf f = filter (/= "") (flatMap (split ",") (split " " f.message))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "fromList" false) (mem "get" false "arrayGet"))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "readVerbTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readVerbTarget" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliSrc" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("driver" "parse_failures") ((mem "parseFailureDiags" false))))
@@ -348,7 +350,8 @@ wordsOf f = filter (/= "") (flatMap (split ",") (split " " f.message))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "fromList" false) (mem "get" false "arrayGet"))))
-(DUse false (UseGroup ("driver" "loader") ((mem "findProjectRoot" false) (mem "readVerbTarget" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "findProjectRoot" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readVerbTarget" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliSrc" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("driver" "parse_failures") ((mem "parseFailureDiags" false))))

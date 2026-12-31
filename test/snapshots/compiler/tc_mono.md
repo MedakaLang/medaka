@@ -1,5 +1,5 @@
 # META
-source_lines=2526
+source_lines=2520
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -606,10 +606,9 @@ isUnboundTvar m = match normalize m
 -- a genuine interface-method occurrence — every real method quantifies at least
 -- its interface parameter — so a mono scheme reaching a `recordImplObligation`
 -- guard denotes a value-restricted local (a lambda/pattern var, or a
--- value-restricted simple `let`) and must NOT record a method obligation.  This
--- arm is retained verbatim; the old `(name, schemeIds) ∈ bodyLocalSchemesRef`
--- membership arm (generalized locals) is now the ENV is-local flag
--- (`lookupLocalFlag`, §TcEnv), which is lexically scoped and cannot go stale.
+-- value-restricted simple `let`) and must NOT record a method obligation.  A
+-- generalized local is told by the ENV is-local flag instead (`lookupLocalFlag`),
+-- which is lexically scoped.
 export
 isMonoScheme : Scheme -> Bool
 isMonoScheme (Forall [] [] [] _ _ _) = True
@@ -1125,7 +1124,7 @@ export
 schemeAuthIds : Scheme -> List Int
 schemeAuthIds (Forall _ _ avars _ _ _) = avars
 
--- The arrows a written type spells, as `core_ir_lower.methodArgTys` counts them.
+-- The arrows a written type spells, as `method_facts.methodArgTys` counts them.
 export
 tyArrowCount : Ty -> Int
 tyArrowCount (TyConstrained _ t) = tyArrowCount t
@@ -1770,12 +1769,7 @@ cohPpEach ctx cnt ms = map (ppGo ctx cnt 0) ms
 -- [generals]?  Only the GENERAL side's TyVars act as wildcards; the SPECIFIC side's
 -- are rigid and match only the same name.
 --
--- n=1 reduction is ALGEBRAIC, not a fixture claim: a single-param impl's head vector
--- has one type, and `zipL [g] [s] == [(g, s)]`, so
---     tySubsumesV [g] [s] == matchOneSided tyStep eqStr tyStructEq [(g, s)] []
--- which is the REMOVED `tySubsumes g s` body term for term.  Every single-param
--- decision is therefore unchanged by construction, not by fixture census.  A length
--- mismatch is not a match (no σ can equate vectors of different arity); it is
+-- A length mismatch is not a match (no σ can equate vectors of different arity); it is
 -- unreachable between two impls of ONE interface, which share that interface's arity.
 export
 tySubsumesV : List Ty -> List Ty -> Bool
@@ -1799,8 +1793,8 @@ tyStrictlyMoreSpecificV a b = tySubsumesV b a && not (tySubsumesV a b)
 
 -- AST-space step: rigid structural, NO normalize (raw AST patterns).  A TyEffect/
 -- TyConstrained wrapper on the general side is transparent — recurse into its body
--- with the specific side's own wrappers stripped (stripTyWrap), preserving the old
--- tySubsumeGo behaviour.  Exhaustive over every `Ty` constructor (ast.mdk), so
+-- with the specific side's own wrappers stripped (stripTyWrap).  Exhaustive
+-- over every `Ty` constructor (ast.mdk), so
 -- no catch-all — a new constructor must add an arm here, not rely on a
 -- wildcard (a hand-maintained count here would rot; see `TyRow`'s own arm
 -- below for why: a bare row atom has no wrapped type to recurse into, so it

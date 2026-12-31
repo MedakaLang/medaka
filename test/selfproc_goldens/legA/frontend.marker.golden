@@ -57,7 +57,6 @@ markProgram : Map String Unit -> Map String Unit -> List Decl -> List Decl
 markVar : Map String Unit -> Map String Unit -> String -> Expr
 markWith : List String -> List String -> List String -> List Decl -> List Decl
 markWithPrelude : List Decl -> List Decl -> List Decl
-markerFor : List Decl -> List Decl -> List Decl
 patsBindName : String -> List Pat -> Bool
 preludePlainFnNames : List Decl -> List String
 preludeStandaloneSet : List Decl -> Map String Unit

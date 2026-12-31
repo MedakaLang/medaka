@@ -1,5 +1,5 @@
 # META
-source_lines=2229
+source_lines=2209
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_symbols.mdk — symbol search and navigation over one snapshot
@@ -23,16 +23,11 @@ stages=DESUGAR,MARK
 -- through its imports, and is a certain answer only when there is one.
 
 import array.{get as arrayAt}
-import driver.loader.{
-  DerivedProject(..),
-  canonicalPathId,
-  deriveProject,
-  importSpellings,
-  moduleFileOf,
-  projectDirOf,
-  readDeps,
-  rekeyImports,
-}
+import driver.search_roots.{DerivedProject(..), deriveProject, projectDirOf}
+import driver.module_mint.{canonicalPathId}
+import driver.import_edges.{importSpellings, rekeyImports}
+import driver.import_spelling.{moduleFileOf}
+import driver.project_manifest.{readDeps}
 import driver.diagnostic_value.{Diag}
 import frontend.ast.{
   Decl(..), Loc(..), binopDispatchMethod, locLine, unopMethod
@@ -58,11 +53,8 @@ import support.char.{isIdentChar}
 import support.path.{canonicalOrSelf, dirOf}
 import support.manifest.{manifestThere}
 import support.source_index.{
-  SourceIndex,
-  indexSource,
-  offsetToSourcePosition,
-  sourcePositionToOffset,
-  utf16PositionToOffset,
+  SourceIndex, indexSource, offsetToSourcePosition, sourcePositionToOffset,
+  utf16PositionToOffset
 }
 import tools.index_entry.{ExternalUse(..), Extra(..)}
 import tools.index_store.{Store, loadEntry, openStore, pruneStore, saveEntry}
@@ -71,26 +63,14 @@ import tools.packed_index.{
   PackedIndex, assemble, bindersAtToken, defsOf, importSitesOf, looseUsesNamed,
   looseUsesOf, packFile, usesOf
 }
-import tools.refindex.{
-  DeclForm(..),
-  Declared(..),
-  ImplSite(..),
-  LooseUse(..),
-  RefIndex(..),
-  SymbolSources(..),
-  Held,
-  binaryKey,
-  buildSymbolIndex,
-  doctestDecls,
-  unaryKey,
-  enumerateWithin,
-  mkKey,
-  nsCtor,
-  nsEffect,
-  nsField,
-  nsMethod,
-  nsTy,
+import tools.refindex_data.{
+  DeclForm(..), Declared(..), ImplSite(..), LooseUse(..), RefIndex(..)
 }
+import tools.refindex_held.{SymbolSources(..), Held, buildSymbolIndex}
+import tools.refindex_module.{doctestDecls}
+import tools.refindex_order.{enumerateWithin}
+import tools.refindex_walk.{binaryKey, unaryKey}
+import tools.refindex_keys.{mkKey, nsCtor, nsEffect, nsField, nsMethod, nsTy}
 export import tools.source_tokens.{Tok(..), identifierTokens}
 export import tools.doctest_code.{codeTokens}
 import tools.name_places.{isUpperName}
@@ -2234,7 +2214,11 @@ sliceLines rows first last =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayAt"))))
-(DUse false (UseGroup ("driver" "loader") ((mem "DerivedProject" true) (mem "canonicalPathId" false) (mem "deriveProject" false) (mem "importSpellings" false) (mem "moduleFileOf" false) (mem "projectDirOf" false) (mem "readDeps" false) (mem "rekeyImports" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "DerivedProject" true) (mem "deriveProject" false) (mem "projectDirOf" false))))
+(DUse false (UseGroup ("driver" "module_mint") ((mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "import_edges") ((mem "importSpellings" false) (mem "rekeyImports" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "binopDispatchMethod" false) (mem "locLine" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
@@ -2252,7 +2236,12 @@ sliceLines rows first last =
 (DUse false (UseGroup ("tools" "index_store") ((mem "Store" false) (mem "loadEntry" false) (mem "openStore" false) (mem "pruneStore" false) (mem "saveEntry" false))))
 (DUse false (UseGroup ("tools" "load_reach") ((mem "reachLines" false))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "PackedIndex" false) (mem "assemble" false) (mem "bindersAtToken" false) (mem "defsOf" false) (mem "importSitesOf" false) (mem "looseUsesNamed" false) (mem "looseUsesOf" false) (mem "packFile" false) (mem "usesOf" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "DeclForm" true) (mem "Declared" true) (mem "ImplSite" true) (mem "LooseUse" true) (mem "RefIndex" true) (mem "SymbolSources" true) (mem "Held" false) (mem "binaryKey" false) (mem "buildSymbolIndex" false) (mem "doctestDecls" false) (mem "unaryKey" false) (mem "enumerateWithin" false) (mem "mkKey" false) (mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsMethod" false) (mem "nsTy" false))))
+(DUse false (UseGroup ("tools" "refindex_data") ((mem "DeclForm" true) (mem "Declared" true) (mem "ImplSite" true) (mem "LooseUse" true) (mem "RefIndex" true))))
+(DUse false (UseGroup ("tools" "refindex_held") ((mem "SymbolSources" true) (mem "Held" false) (mem "buildSymbolIndex" false))))
+(DUse false (UseGroup ("tools" "refindex_module") ((mem "doctestDecls" false))))
+(DUse false (UseGroup ("tools" "refindex_order") ((mem "enumerateWithin" false))))
+(DUse false (UseGroup ("tools" "refindex_walk") ((mem "binaryKey" false) (mem "unaryKey" false))))
+(DUse false (UseGroup ("tools" "refindex_keys") ((mem "mkKey" false) (mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsMethod" false) (mem "nsTy" false))))
 (DUse true (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false))))
 (DUse true (UseGroup ("tools" "doctest_code") ((mem "codeTokens" false))))
 (DUse false (UseGroup ("tools" "name_places") ((mem "isUpperName" false))))
@@ -2633,7 +2622,11 @@ sliceLines rows first last =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayAt"))))
-(DUse false (UseGroup ("driver" "loader") ((mem "DerivedProject" true) (mem "canonicalPathId" false) (mem "deriveProject" false) (mem "importSpellings" false) (mem "moduleFileOf" false) (mem "projectDirOf" false) (mem "readDeps" false) (mem "rekeyImports" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "DerivedProject" true) (mem "deriveProject" false) (mem "projectDirOf" false))))
+(DUse false (UseGroup ("driver" "module_mint") ((mem "canonicalPathId" false))))
+(DUse false (UseGroup ("driver" "import_edges") ((mem "importSpellings" false) (mem "rekeyImports" false))))
+(DUse false (UseGroup ("driver" "import_spelling") ((mem "moduleFileOf" false))))
+(DUse false (UseGroup ("driver" "project_manifest") ((mem "readDeps" false))))
 (DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "binopDispatchMethod" false) (mem "locLine" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "moduleQualifier" false))))
@@ -2651,7 +2644,12 @@ sliceLines rows first last =
 (DUse false (UseGroup ("tools" "index_store") ((mem "Store" false) (mem "loadEntry" false) (mem "openStore" false) (mem "pruneStore" false) (mem "saveEntry" false))))
 (DUse false (UseGroup ("tools" "load_reach") ((mem "reachLines" false))))
 (DUse false (UseGroup ("tools" "packed_index") ((mem "PackedIndex" false) (mem "assemble" false) (mem "bindersAtToken" false) (mem "defsOf" false) (mem "importSitesOf" false) (mem "looseUsesNamed" false) (mem "looseUsesOf" false) (mem "packFile" false) (mem "usesOf" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "DeclForm" true) (mem "Declared" true) (mem "ImplSite" true) (mem "LooseUse" true) (mem "RefIndex" true) (mem "SymbolSources" true) (mem "Held" false) (mem "binaryKey" false) (mem "buildSymbolIndex" false) (mem "doctestDecls" false) (mem "unaryKey" false) (mem "enumerateWithin" false) (mem "mkKey" false) (mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsMethod" false) (mem "nsTy" false))))
+(DUse false (UseGroup ("tools" "refindex_data") ((mem "DeclForm" true) (mem "Declared" true) (mem "ImplSite" true) (mem "LooseUse" true) (mem "RefIndex" true))))
+(DUse false (UseGroup ("tools" "refindex_held") ((mem "SymbolSources" true) (mem "Held" false) (mem "buildSymbolIndex" false))))
+(DUse false (UseGroup ("tools" "refindex_module") ((mem "doctestDecls" false))))
+(DUse false (UseGroup ("tools" "refindex_order") ((mem "enumerateWithin" false))))
+(DUse false (UseGroup ("tools" "refindex_walk") ((mem "binaryKey" false) (mem "unaryKey" false))))
+(DUse false (UseGroup ("tools" "refindex_keys") ((mem "mkKey" false) (mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsMethod" false) (mem "nsTy" false))))
 (DUse true (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false))))
 (DUse true (UseGroup ("tools" "doctest_code") ((mem "codeTokens" false))))
 (DUse false (UseGroup ("tools" "name_places") ((mem "isUpperName" false))))

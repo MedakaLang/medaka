@@ -1,5 +1,5 @@
 # META
-source_lines=2811
+source_lines=2793
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -254,7 +254,6 @@ pushDictApp gctx app = pushGoal gctx Obligation {
   oDest = EvRoutes app.pdaRoutesRef,
   oEv = app.pdaEv,
   oNode = app.pdaEv,
-  oEncl = app.pdaEncl,
   oLoc = app.pdaLoc,
   oScope = app.pdaScope,
   oPayload = GPDictApp app,
@@ -275,8 +274,17 @@ goalsOfKindIn k gs = filterList (o => goalKindTag o.oKind == goalKindTag k) gs
 export
 siteEntry : Obligation -> List PendingEntry
 siteEntry o = match o.oPayload
-  GPSite name m site =>
-    [PendingEntry name (evCell o.oDest) m o.oEncl site o.oLoc o.oScope o.oEv]
+  GPSite name m site => [
+    PendingEntry {
+      peName = name,
+      peRoute = evCell o.oDest,
+      peMono = m,
+      peKind = site,
+      peLoc = o.oLoc,
+      peScope = o.oScope,
+      peEv = o.oEv,
+    },
+  ]
   _ => []
 
 evCell : EvDest -> Ref Route
@@ -650,7 +658,6 @@ pushLocalDictApp mctx name ev la subst useScope at occurrence =
     pdaMonos = monos,
     pdaIfaces = map (s => s.psIface) la.laSlots,
     pdaArgVecs = map (localSlotArgs mctx subst) la.laSlots,
-    pdaEncl = mctx.mcCells.currentFn.value,
     pdaLoc = mctx.mcLoc,
     pdaAt = at,
     pdaScope = useScope,
@@ -1104,12 +1111,11 @@ returnPosMethod typarams (IfaceMethod mname mty _ _)
 export
 exactReturnRoutes : SiteCtx ->
   String ->
-  String ->
   ScopeId ->
   Bool ->
   MethodReturnResolution ->
   (Route, List Route)
-exactReturnRoutes sx name encl scope isReturnPosition resolution = match (
+exactReturnRoutes sx name scope isReturnPosition resolution = match (
   resolution.mrrOutcome,
   resolution.mrrSelectedRow,
 )
@@ -1125,8 +1131,8 @@ exactReturnRoutes sx name encl scope isReturnPosition resolution = match (
     instanceRoute
       (rowRouteKey row)
       []
-      (selectedCallSupers sx name (Some row) encl scope args),
-    methodReturnEvidenceRoutes sx encl scope prerequisites,
+      (selectedCallSupers sx name (Some row) scope args),
+    methodReturnEvidenceRoutes sx scope prerequisites,
   )
   -- No instance was selected: the site keeps no route, never the occurrence's head
   -- tag, which names no instance.
@@ -1135,25 +1141,19 @@ exactReturnRoutes sx name encl scope isReturnPosition resolution = match (
   _ => panic "ordinary return outcome and selected row disagree"
 
 methodReturnEvidenceRoutes : SiteCtx ->
-  String ->
   ScopeId ->
   List PrerequisiteEvidence ->
   List Route
-methodReturnEvidenceRoutes sx encl scope prerequisites =
-  map (methodReturnEvidenceRoute sx encl scope) prerequisites
+methodReturnEvidenceRoutes sx scope prerequisites =
+  map (methodReturnEvidenceRoute sx scope) prerequisites
 
-methodReturnEvidenceRoute : SiteCtx ->
-  String ->
-  ScopeId ->
-  PrerequisiteEvidence ->
-  Route
-methodReturnEvidenceRoute sx encl scope prerequisite =
+methodReturnEvidenceRoute : SiteCtx -> ScopeId -> PrerequisiteEvidence -> Route
+methodReturnEvidenceRoute sx scope prerequisite =
   match prerequisite.prerequisiteArguments
     first :: more =>
       routeOfD
         sx
         prerequisite.prerequisiteInterface
-        encl
         scope
         KeepNone
         first
@@ -1280,19 +1280,12 @@ declaredHeadInstance sx headIds iface args
     Some context => DeclaredContext context
     None => DeclaredNoMatch
 
--- ONE constrained-call-arg route resolver — collapses routeOfMono (encl="",
--- KeepNone) / routeOfMonoEncl (KeepNone) / routeOfMonoTop (encl="", CountImpls).
--- Only a non-empty [encl] can supply an active dict, and only from that owner's
--- constraint-var slots.  [policy] decides the undetermined arm (see Undetermined).
-routeOf : SiteCtx ->
-  IfaceRef ->
-  String ->
-  ScopeId ->
-  Undetermined ->
-  Mono ->
-  Route
-routeOf sx iface encl useScope policy m =
-  routeOfD sx iface encl useScope policy m [] (reqWalkStart sx.sxModule.mcGraph)
+-- The route of a constrained call's argument predicate `iface m`, posed at the scope
+-- [useScope]: the givens visible there are what can answer it with a dictionary
+-- parameter.  [policy] decides the undetermined arm (see Undetermined).
+routeOf : SiteCtx -> IfaceRef -> ScopeId -> Undetermined -> Mono -> Route
+routeOf sx iface useScope policy m =
+  routeOfD sx iface useScope policy m [] (reqWalkStart sx.sxModule.mcGraph)
 
 -- TOP-LEVEL constraint routes (a constrained-fn CALL site, e.g. `roundtrip 10`).
 -- Like routesOfMonos but passes the CountImpls policy to routeOf, so the UNDETERMINED
@@ -1325,22 +1318,21 @@ routeOf sx iface encl useScope policy m =
 -- absence-of-regression, never correctness of the new path — as before.
 export
 routesOfMonosTopV : SiteCtx ->
-  String ->
   ScopeId ->
   List Mono ->
   List IfaceRef ->
   List (List Mono) ->
   List Route
 -- no vectors at all (a caller with nothing to offer) ⇒ the scalar router, unchanged.
-routesOfMonosTopV sx encl useScope monos0 ifaces0 vectors0 = go monos0 ifaces0 vectors0
+routesOfMonosTopV sx useScope monos0 ifaces0 vectors0 = go monos0 ifaces0 vectors0
   where
-    go monos ifaces [] = routesOfMonosTop sx encl useScope monos ifaces
+    go monos ifaces [] = routesOfMonosTop sx useScope monos ifaces
     go [] _ _ = []
     go (m :: rest) [] (_ :: vs) =
-      routeOf sx ifaceRefNone encl useScope (CountImpls ifaceRefNone) m
+      routeOf sx ifaceRefNone useScope (CountImpls ifaceRefNone) m
         :: go rest [] vs
     go (m :: rest) (iface :: ifacesRest) (v :: vs) =
-      topRouteV sx encl useScope iface m v :: go rest ifacesRest vs
+      topRouteV sx useScope iface m v :: go rest ifacesRest vs
 
 -- one slot.  A multi-argument predicate hands `routeOfD` the goal TAIL (arg 0 stays in
 -- `routeOfD`'s own `m`, exactly as EKNestedTop documents), so the selector sees
@@ -1351,25 +1343,18 @@ routesOfMonosTopV sx encl useScope monos0 ifaces0 vectors0 = go monos0 ifaces0 v
 -- slot the mono of `b`, while the predicate's arg 0 is `a`'s): both slots are evidence
 -- for the SAME predicate, so both must select on the same goal.  That is what
 -- `vectorGoal` returning the head separately encodes; the scalar arm keeps [m].
-topRouteV : SiteCtx ->
-  String ->
-  ScopeId ->
-  IfaceRef ->
-  Mono ->
-  List Mono ->
-  Route
-topRouteV sx encl useScope iface m goals = match vectorGoal iface goals
+topRouteV : SiteCtx -> ScopeId -> IfaceRef -> Mono -> List Mono -> Route
+topRouteV sx useScope iface m goals = match vectorGoal iface goals
   Some (g0, gs) =>
     routeOfD
       sx
       iface
-      encl
       useScope
       (CountImpls iface)
       g0
       gs
       (reqWalkStart sx.sxModule.mcGraph)
-  None => routeOf sx iface encl useScope (CountImpls iface) m
+  None => routeOf sx iface useScope (CountImpls iface) m
 
 -- `Some (arg0, tail)` exactly when the widening applies: a NON-EMPTY argument vector
 -- under a KNOWN interface.  Everything else is None ⇒ the scalar route.
@@ -1388,31 +1373,28 @@ vectorGoal _ [] = None
 vectorGoal iface (g0 :: gs) = if iface.irName == "" then None else Some (g0, gs)
 
 routesOfMonosTop : SiteCtx ->
-  String ->
   ScopeId ->
   List Mono ->
   List IfaceRef ->
   List Route
-routesOfMonosTop sx encl useScope monos0 ifaces0 = go monos0 ifaces0
+routesOfMonosTop sx useScope monos0 ifaces0 = go monos0 ifaces0
   where
     go [] _ = []
     go (m :: rest) [] =
-      routeOf sx ifaceRefNone encl useScope (CountImpls ifaceRefNone) m
-        :: go rest []
+      routeOf sx ifaceRefNone useScope (CountImpls ifaceRefNone) m :: go rest []
     go (m :: rest) (iface :: ifacesRest) =
-      routeOf sx iface encl useScope (CountImpls iface) m :: go rest ifacesRest
+      routeOf sx iface useScope (CountImpls iface) m :: go rest ifacesRest
 
 export
-slotRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
-slotRoutes sx encl scope slots = map (slotRoute sx encl scope) slots
+slotRoutes : SiteCtx -> ScopeId -> List PredicateSlot -> List Route
+slotRoutes sx scope slots = map (slotRoute sx scope) slots
 
-slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
-slotRoute sx encl scope slot = match slot.psArgs
+slotRoute : SiteCtx -> ScopeId -> PredicateSlot -> Route
+slotRoute sx scope slot = match slot.psArgs
   PSArgsKnown (g0 :: gs) =>
     routeOfD
       sx
       slot.psIface
-      encl
       scope
       KeepNone
       g0
@@ -2856,13 +2838,13 @@ siteKindMonos (SKPredicateOp _) = []
 (DTypeSig true "pushGoal" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Obligation") (TyCon "Unit"))))
 (DFunDef false "pushGoal" ((PVar "gctx") (PVar "o")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "goals")) (EBinOp "::" (EVar "o") (EFieldAccess (EFieldAccess (EVar "g") "goals") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "goalsN")) (EBinOp "+" (EFieldAccess (EFieldAccess (EVar "g") "goalsN") "value") (ELit (LInt 1)))))))
 (DTypeSig true "pushDictApp" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PendingDictApp") (TyCon "Unit"))))
-(DFunDef false "pushDictApp" ((PVar "gctx") (PVar "app")) (EApp (EApp (EVar "pushGoal") (EVar "gctx")) (ERecordCreate "Obligation" ((fa "oKind" (EVar "GKDictApp")) (fa "oDest" (EApp (EVar "EvRoutes") (EFieldAccess (EVar "app") "pdaRoutesRef"))) (fa "oEv" (EFieldAccess (EVar "app") "pdaEv")) (fa "oNode" (EFieldAccess (EVar "app") "pdaEv")) (fa "oEncl" (EFieldAccess (EVar "app") "pdaEncl")) (fa "oLoc" (EFieldAccess (EVar "app") "pdaLoc")) (fa "oScope" (EFieldAccess (EVar "app") "pdaScope")) (fa "oPayload" (EApp (EVar "GPDictApp") (EVar "app"))) (fa "oInner" (EApp (EVar "Ref") (EVar "innerNone")))))))
+(DFunDef false "pushDictApp" ((PVar "gctx") (PVar "app")) (EApp (EApp (EVar "pushGoal") (EVar "gctx")) (ERecordCreate "Obligation" ((fa "oKind" (EVar "GKDictApp")) (fa "oDest" (EApp (EVar "EvRoutes") (EFieldAccess (EVar "app") "pdaRoutesRef"))) (fa "oEv" (EFieldAccess (EVar "app") "pdaEv")) (fa "oNode" (EFieldAccess (EVar "app") "pdaEv")) (fa "oLoc" (EFieldAccess (EVar "app") "pdaLoc")) (fa "oScope" (EFieldAccess (EVar "app") "pdaScope")) (fa "oPayload" (EApp (EVar "GPDictApp") (EVar "app"))) (fa "oInner" (EApp (EVar "Ref") (EVar "innerNone")))))))
 (DTypeSig true "goalsSince" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Obligation")))))
 (DFunDef false "goalsSince" ((PVar "gctx") (PVar "mark")) (EApp (EApp (EApp (EVar "moduleWindow") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goalsN") "value")) (EVar "mark")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goals") "value")))
 (DTypeSig true "goalsOfKindIn" (TyFun (TyCon "GoalKind") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyApp (TyCon "List") (TyCon "Obligation")))))
 (DFunDef false "goalsOfKindIn" ((PVar "k") (PVar "gs")) (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EBinOp "==" (EApp (EVar "goalKindTag") (EFieldAccess (EVar "o") "oKind")) (EApp (EVar "goalKindTag") (EVar "k"))))) (EVar "gs")))
 (DTypeSig true "siteEntry" (TyFun (TyCon "Obligation") (TyApp (TyCon "List") (TyCon "PendingEntry"))))
-(DFunDef false "siteEntry" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "oPayload") (arm (PCon "GPSite" (PVar "name") (PVar "m") (PVar "site")) () (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PendingEntry") (EVar "name")) (EApp (EVar "evCell") (EFieldAccess (EVar "o") "oDest"))) (EVar "m")) (EFieldAccess (EVar "o") "oEncl")) (EVar "site")) (EFieldAccess (EVar "o") "oLoc")) (EFieldAccess (EVar "o") "oScope")) (EFieldAccess (EVar "o") "oEv")))) (arm PWild () (EListLit))))
+(DFunDef false "siteEntry" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "oPayload") (arm (PCon "GPSite" (PVar "name") (PVar "m") (PVar "site")) () (EListLit (ERecordCreate "PendingEntry" ((fa "peName" (EVar "name")) (fa "peRoute" (EApp (EVar "evCell") (EFieldAccess (EVar "o") "oDest"))) (fa "peMono" (EVar "m")) (fa "peKind" (EVar "site")) (fa "peLoc" (EFieldAccess (EVar "o") "oLoc")) (fa "peScope" (EFieldAccess (EVar "o") "oScope")) (fa "peEv" (EFieldAccess (EVar "o") "oEv")))))) (arm PWild () (EListLit))))
 (DTypeSig false "evCell" (TyFun (TyCon "EvDest") (TyApp (TyCon "Ref") (TyCon "Route"))))
 (DFunDef false "evCell" ((PCon "EvRoute" (PVar "r"))) (EVar "r"))
 (DFunDef false "evCell" ((PCon "EvRoutes" PWild)) (EApp (EVar "Ref") (EVar "RNone")))
@@ -2931,7 +2913,7 @@ siteKindMonos (SKPredicateOp _) = []
 (DTypeSig true "localSourceName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "localSourceName" ((PVar "name")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "name")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EVar "name"))) (EIf (EVar "otherwise") (EVar "name") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "pushLocalDictApp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyFun (TyCon "LocalAbs") (TyFun (TyCon "MethodInstantiationSubst") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Mono") (TyCon "Unit"))))))))))
-(DFunDef false "pushLocalDictApp" ((PVar "mctx") (PVar "name") (PVar "ev") (PVar "la") (PVar "subst") (PVar "useScope") (PVar "at") (PVar "occurrence")) (EBlock (DoLet false false (PVar "monos") (EApp (EApp (EVar "map") (EApp (EApp (EVar "localSlotLead") (EVar "mctx")) (EVar "subst"))) (EFieldAccess (EVar "la") "laSlots"))) (DoExpr (EApp (EApp (EVar "pushDictApp") (EFieldAccess (EVar "mctx") "mcGraph")) (ERecordCreate "PendingDictApp" ((fa "pdaRoutesRef" (EApp (EVar "Ref") (EListLit))) (fa "pdaEv" (EVar "ev")) (fa "pdaMonos" (EVar "monos")) (fa "pdaIfaces" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "psIface"))) (EFieldAccess (EVar "la") "laSlots"))) (fa "pdaArgVecs" (EApp (EApp (EVar "map") (EApp (EApp (EVar "localSlotArgs") (EVar "mctx")) (EVar "subst"))) (EFieldAccess (EVar "la") "laSlots"))) (fa "pdaEncl" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "pdaLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "pdaAt" (EVar "at")) (fa "pdaScope" (EVar "useScope")) (fa "pdaCallee" (EApp (EVar "localSourceName") (EVar "name"))) (fa "pdaOccurrence" (EVar "occurrence"))))))))
+(DFunDef false "pushLocalDictApp" ((PVar "mctx") (PVar "name") (PVar "ev") (PVar "la") (PVar "subst") (PVar "useScope") (PVar "at") (PVar "occurrence")) (EBlock (DoLet false false (PVar "monos") (EApp (EApp (EVar "map") (EApp (EApp (EVar "localSlotLead") (EVar "mctx")) (EVar "subst"))) (EFieldAccess (EVar "la") "laSlots"))) (DoExpr (EApp (EApp (EVar "pushDictApp") (EFieldAccess (EVar "mctx") "mcGraph")) (ERecordCreate "PendingDictApp" ((fa "pdaRoutesRef" (EApp (EVar "Ref") (EListLit))) (fa "pdaEv" (EVar "ev")) (fa "pdaMonos" (EVar "monos")) (fa "pdaIfaces" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "psIface"))) (EFieldAccess (EVar "la") "laSlots"))) (fa "pdaArgVecs" (EApp (EApp (EVar "map") (EApp (EApp (EVar "localSlotArgs") (EVar "mctx")) (EVar "subst"))) (EFieldAccess (EVar "la") "laSlots"))) (fa "pdaLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "pdaAt" (EVar "at")) (fa "pdaScope" (EVar "useScope")) (fa "pdaCallee" (EApp (EVar "localSourceName") (EVar "name"))) (fa "pdaOccurrence" (EVar "occurrence"))))))))
 (DTypeSig false "localSlotArgs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodInstantiationSubst") (TyFun (TyCon "PredicateSlot") (TyApp (TyCon "List") (TyCon "Mono"))))))
 (DFunDef false "localSlotArgs" ((PVar "mctx") (PVar "subst") (PVar "slot")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsKnown" (PVar "args")) () (EApp (EApp (EVar "map") (EApp (EApp (EVar "atInstantiation") (EVar "mctx")) (EVar "subst"))) (EVar "args"))) (arm (PCon "PSArgsUnknown") () (EListLit (EApp (EApp (EApp (EVar "localSlotLead") (EVar "mctx")) (EVar "subst")) (EVar "slot"))))))
 (DTypeSig false "atInstantiation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodInstantiationSubst") (TyFun (TyCon "Mono") (TyCon "Mono")))))
@@ -3001,12 +2983,12 @@ siteKindMonos (SKPredicateOp _) = []
 (DFunDef false "returnPosOfDecl" (PWild) (EListLit))
 (DTypeSig false "returnPosMethod" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "returnPosMethod" ((PVar "typarams") (PCon "IfaceMethod" (PVar "mname") (PVar "mty") PWild PWild)) (EIf (EApp (EVar "not") (EApp (EApp (EVar "anyArgMentions") (EApp (EVar "dispatchTyparams") (EVar "typarams"))) (EApp (EVar "methodArgs") (EVar "mty")))) (EListLit (EVar "mname")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "exactReturnRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Bool") (TyFun (TyCon "MethodReturnResolution") (TyTuple (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))))))))
-(DFunDef false "exactReturnRoutes" ((PVar "sx") (PVar "name") (PVar "encl") (PVar "scope") (PVar "isReturnPosition") (PVar "resolution")) (EMatch (ETuple (EFieldAccess (EVar "resolution") "mrrOutcome") (EFieldAccess (EVar "resolution") "mrrSelectedRow")) (arm (PTuple (PCon "Solved" (PCon "GivenEvidence" (PVar "binder"))) (PCon "None")) () (ETuple (EApp (EApp (EApp (EVar "givenRoute") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "isReturnPosition")) (EVar "binder")) (EListLit))) (arm (PTuple (PCon "Solved" (PCon "SuperclassEvidence" (PVar "parent") (PVar "path"))) (PCon "None")) () (ETuple (EApp (EApp (EVar "RProj") (EApp (EApp (EApp (EVar "givenRoute") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "isReturnPosition")) (EVar "parent"))) (EVar "path")) (EListLit))) (arm (PTuple (PCon "Solved" (PCon "InstanceEvidence" PWild (PVar "args") (PVar "prerequisites") PWild)) (PCon "Some" (PVar "row"))) () (ETuple (EApp (EApp (EApp (EVar "instanceRoute") (EApp (EVar "rowRouteKey") (EVar "row"))) (EListLit)) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "selectedCallSupers") (EVar "sx")) (EVar "name")) (EApp (EVar "Some") (EVar "row"))) (EVar "encl")) (EVar "scope")) (EVar "args"))) (EApp (EApp (EApp (EApp (EVar "methodReturnEvidenceRoutes") (EVar "sx")) (EVar "encl")) (EVar "scope")) (EVar "prerequisites")))) (arm (PTuple (PCon "Deferred" PWild PWild) (PCon "None")) () (ETuple (EVar "RNone") (EListLit))) (arm (PTuple (PCon "Insoluble" PWild PWild) (PCon "None")) () (ETuple (EVar "RNone") (EListLit))) (arm PWild () (EApp (EVar "panic") (ELit (LString "ordinary return outcome and selected row disagree"))))))
-(DTypeSig false "methodReturnEvidenceRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PrerequisiteEvidence")) (TyApp (TyCon "List") (TyCon "Route")))))))
-(DFunDef false "methodReturnEvidenceRoutes" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "prerequisites")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "methodReturnEvidenceRoute") (EVar "sx")) (EVar "encl")) (EVar "scope"))) (EVar "prerequisites")))
-(DTypeSig false "methodReturnEvidenceRoute" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "PrerequisiteEvidence") (TyCon "Route"))))))
-(DFunDef false "methodReturnEvidenceRoute" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "prerequisite")) (EMatch (EFieldAccess (EVar "prerequisite") "prerequisiteArguments") (arm (PCons (PVar "first") (PVar "more")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EFieldAccess (EVar "prerequisite") "prerequisiteInterface")) (EVar "encl")) (EVar "scope")) (EVar "KeepNone")) (EVar "first")) (EVar "more")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm (PList) () (EVar "RNone"))))
+(DTypeSig true "exactReturnRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Bool") (TyFun (TyCon "MethodReturnResolution") (TyTuple (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")))))))))
+(DFunDef false "exactReturnRoutes" ((PVar "sx") (PVar "name") (PVar "scope") (PVar "isReturnPosition") (PVar "resolution")) (EMatch (ETuple (EFieldAccess (EVar "resolution") "mrrOutcome") (EFieldAccess (EVar "resolution") "mrrSelectedRow")) (arm (PTuple (PCon "Solved" (PCon "GivenEvidence" (PVar "binder"))) (PCon "None")) () (ETuple (EApp (EApp (EApp (EVar "givenRoute") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "isReturnPosition")) (EVar "binder")) (EListLit))) (arm (PTuple (PCon "Solved" (PCon "SuperclassEvidence" (PVar "parent") (PVar "path"))) (PCon "None")) () (ETuple (EApp (EApp (EVar "RProj") (EApp (EApp (EApp (EVar "givenRoute") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "isReturnPosition")) (EVar "parent"))) (EVar "path")) (EListLit))) (arm (PTuple (PCon "Solved" (PCon "InstanceEvidence" PWild (PVar "args") (PVar "prerequisites") PWild)) (PCon "Some" (PVar "row"))) () (ETuple (EApp (EApp (EApp (EVar "instanceRoute") (EApp (EVar "rowRouteKey") (EVar "row"))) (EListLit)) (EApp (EApp (EApp (EApp (EApp (EVar "selectedCallSupers") (EVar "sx")) (EVar "name")) (EApp (EVar "Some") (EVar "row"))) (EVar "scope")) (EVar "args"))) (EApp (EApp (EApp (EVar "methodReturnEvidenceRoutes") (EVar "sx")) (EVar "scope")) (EVar "prerequisites")))) (arm (PTuple (PCon "Deferred" PWild PWild) (PCon "None")) () (ETuple (EVar "RNone") (EListLit))) (arm (PTuple (PCon "Insoluble" PWild PWild) (PCon "None")) () (ETuple (EVar "RNone") (EListLit))) (arm PWild () (EApp (EVar "panic") (ELit (LString "ordinary return outcome and selected row disagree"))))))
+(DTypeSig false "methodReturnEvidenceRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PrerequisiteEvidence")) (TyApp (TyCon "List") (TyCon "Route"))))))
+(DFunDef false "methodReturnEvidenceRoutes" ((PVar "sx") (PVar "scope") (PVar "prerequisites")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "methodReturnEvidenceRoute") (EVar "sx")) (EVar "scope"))) (EVar "prerequisites")))
+(DTypeSig false "methodReturnEvidenceRoute" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "PrerequisiteEvidence") (TyCon "Route")))))
+(DFunDef false "methodReturnEvidenceRoute" ((PVar "sx") (PVar "scope") (PVar "prerequisite")) (EMatch (EFieldAccess (EVar "prerequisite") "prerequisiteArguments") (arm (PCons (PVar "first") (PVar "more")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EFieldAccess (EVar "prerequisite") "prerequisiteInterface")) (EVar "scope")) (EVar "KeepNone")) (EVar "first")) (EVar "more")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm (PList) () (EVar "RNone"))))
 (DTypeSig true "numericReturnRoute" (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "Route"))))
 (DFunDef false "numericReturnRoute" ((PCon "RKey" PWild (PVar "key") PWild (PVar "sups")) (PVar "routes")) (EApp (EApp (EApp (EVar "instanceRoute") (EVar "key")) (EVar "routes")) (EVar "sups")))
 (DFunDef false "numericReturnRoute" ((PVar "route") PWild) (EVar "route"))
@@ -3034,21 +3016,21 @@ siteKindMonos (SKPredicateOp _) = []
 (DData Public "DeclaredHeadInstance" () ((variant "DeclaredContext" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")))))) (variant "DeclaredHeadDiffers" (ConPos)) (variant "DeclaredNoMatch" (ConPos))) ())
 (DTypeSig true "declaredHeadInstance" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "DeclaredHeadInstance"))))))
 (DFunDef false "declaredHeadInstance" ((PVar "sx") (PVar "headIds") (PVar "iface") (PVar "args")) (EIf (EApp (EApp (EApp (EVar "selectedHeadDiffers") (EVar "sx")) (EVar "iface")) (EApp (EApp (EApp (EVar "rigidArgs") (EVar "sx")) (EVar "headIds")) (EVar "args"))) (EVar "DeclaredHeadDiffers") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "rigidHeadInstanceContext") (EVar "sx")) (EVar "headIds")) (EVar "iface")) (EVar "args")) (arm (PCon "Some" (PVar "context")) () (EApp (EVar "DeclaredContext") (EVar "context"))) (arm (PCon "None") () (EVar "DeclaredNoMatch"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "routeOf" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Undetermined") (TyFun (TyCon "Mono") (TyCon "Route"))))))))
-(DFunDef false "routeOf" ((PVar "sx") (PVar "iface") (PVar "encl") (PVar "useScope") (PVar "policy") (PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EVar "iface")) (EVar "encl")) (EVar "useScope")) (EVar "policy")) (EVar "m")) (EListLit)) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph"))))
-(DTypeSig true "routesOfMonosTopV" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Route")))))))))
-(DFunDef false "routesOfMonosTopV" ((PVar "sx") (PVar "encl") (PVar "useScope") (PVar "monos0") (PVar "ifaces0") (PVar "vectors0")) (ELetGroup ((lgb "go" (clause ((PVar "monos") (PVar "ifaces") (PList)) (EApp (EApp (EApp (EApp (EApp (EVar "routesOfMonosTop") (EVar "sx")) (EVar "encl")) (EVar "useScope")) (EVar "monos")) (EVar "ifaces"))) (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PVar "m") (PVar "rest")) (PList) (PCons PWild (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "ifaceRefNone")) (EVar "encl")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "ifaceRefNone"))) (EVar "m")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)) (EVar "vs")))) (clause ((PCons (PVar "m") (PVar "rest")) (PCons (PVar "iface") (PVar "ifacesRest")) (PCons (PVar "v") (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "topRouteV") (EVar "sx")) (EVar "encl")) (EVar "useScope")) (EVar "iface")) (EVar "m")) (EVar "v")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ifacesRest")) (EVar "vs")))))) (EApp (EApp (EApp (EVar "go") (EVar "monos0")) (EVar "ifaces0")) (EVar "vectors0"))))
-(DTypeSig false "topRouteV" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Route"))))))))
-(DFunDef false "topRouteV" ((PVar "sx") (PVar "encl") (PVar "useScope") (PVar "iface") (PVar "m") (PVar "goals")) (EMatch (EApp (EApp (EVar "vectorGoal") (EVar "iface")) (EVar "goals")) (arm (PCon "Some" (PTuple (PVar "g0") (PVar "gs"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EVar "iface")) (EVar "encl")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "g0")) (EVar "gs")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "iface")) (EVar "encl")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "m")))))
+(DTypeSig false "routeOf" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Undetermined") (TyFun (TyCon "Mono") (TyCon "Route")))))))
+(DFunDef false "routeOf" ((PVar "sx") (PVar "iface") (PVar "useScope") (PVar "policy") (PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EVar "iface")) (EVar "useScope")) (EVar "policy")) (EVar "m")) (EListLit)) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph"))))
+(DTypeSig true "routesOfMonosTopV" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Route"))))))))
+(DFunDef false "routesOfMonosTopV" ((PVar "sx") (PVar "useScope") (PVar "monos0") (PVar "ifaces0") (PVar "vectors0")) (ELetGroup ((lgb "go" (clause ((PVar "monos") (PVar "ifaces") (PList)) (EApp (EApp (EApp (EApp (EVar "routesOfMonosTop") (EVar "sx")) (EVar "useScope")) (EVar "monos")) (EVar "ifaces"))) (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PVar "m") (PVar "rest")) (PList) (PCons PWild (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "ifaceRefNone")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "ifaceRefNone"))) (EVar "m")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)) (EVar "vs")))) (clause ((PCons (PVar "m") (PVar "rest")) (PCons (PVar "iface") (PVar "ifacesRest")) (PCons (PVar "v") (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "topRouteV") (EVar "sx")) (EVar "useScope")) (EVar "iface")) (EVar "m")) (EVar "v")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ifacesRest")) (EVar "vs")))))) (EApp (EApp (EApp (EVar "go") (EVar "monos0")) (EVar "ifaces0")) (EVar "vectors0"))))
+(DTypeSig false "topRouteV" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Route")))))))
+(DFunDef false "topRouteV" ((PVar "sx") (PVar "useScope") (PVar "iface") (PVar "m") (PVar "goals")) (EMatch (EApp (EApp (EVar "vectorGoal") (EVar "iface")) (EVar "goals")) (arm (PCon "Some" (PTuple (PVar "g0") (PVar "gs"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EVar "iface")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "g0")) (EVar "gs")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "iface")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "m")))))
 (DTypeSig false "vectorGoal" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))))))
 (DFunDef false "vectorGoal" (PWild (PList)) (EVar "None"))
 (DFunDef false "vectorGoal" ((PVar "iface") (PCons (PVar "g0") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "iface") "irName") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "g0") (EVar "gs")))))
-(DTypeSig false "routesOfMonosTop" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyApp (TyCon "List") (TyCon "Route"))))))))
-(DFunDef false "routesOfMonosTop" ((PVar "sx") (PVar "encl") (PVar "useScope") (PVar "monos0") (PVar "ifaces0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause ((PCons (PVar "m") (PVar "rest")) (PList)) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "ifaceRefNone")) (EVar "encl")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "ifaceRefNone"))) (EVar "m")) (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)))) (clause ((PCons (PVar "m") (PVar "rest")) (PCons (PVar "iface") (PVar "ifacesRest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "iface")) (EVar "encl")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "m")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ifacesRest")))))) (EApp (EApp (EVar "go") (EVar "monos0")) (EVar "ifaces0"))))
-(DTypeSig true "slotRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "Route")))))))
-(DFunDef false "slotRoutes" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "slots")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "slotRoute") (EVar "sx")) (EVar "encl")) (EVar "scope"))) (EVar "slots")))
-(DTypeSig false "slotRoute" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "PredicateSlot") (TyCon "Route"))))))
-(DFunDef false "slotRoute" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "slot")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsKnown" (PCons (PVar "g0") (PVar "gs"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EFieldAccess (EVar "slot") "psIface")) (EVar "encl")) (EVar "scope")) (EVar "KeepNone")) (EVar "g0")) (EVar "gs")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm PWild () (EVar "RNone"))))
+(DTypeSig false "routesOfMonosTop" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyApp (TyCon "List") (TyCon "Route")))))))
+(DFunDef false "routesOfMonosTop" ((PVar "sx") (PVar "useScope") (PVar "monos0") (PVar "ifaces0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause ((PCons (PVar "m") (PVar "rest")) (PList)) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "ifaceRefNone")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "ifaceRefNone"))) (EVar "m")) (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)))) (clause ((PCons (PVar "m") (PVar "rest")) (PCons (PVar "iface") (PVar "ifacesRest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "iface")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "m")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ifacesRest")))))) (EApp (EApp (EVar "go") (EVar "monos0")) (EVar "ifaces0"))))
+(DTypeSig true "slotRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "Route"))))))
+(DFunDef false "slotRoutes" ((PVar "sx") (PVar "scope") (PVar "slots")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "slotRoute") (EVar "sx")) (EVar "scope"))) (EVar "slots")))
+(DTypeSig false "slotRoute" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "PredicateSlot") (TyCon "Route")))))
+(DFunDef false "slotRoute" ((PVar "sx") (PVar "scope") (PVar "slot")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsKnown" (PCons (PVar "g0") (PVar "gs"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EFieldAccess (EVar "slot") "psIface")) (EVar "scope")) (EVar "KeepNone")) (EVar "g0")) (EVar "gs")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm PWild () (EVar "RNone"))))
 (DTypeSig true "solveExactReturnOnce" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "MethodReturnRequest") (TyCon "MethodReturnResolution"))))
 (DFunDef false "solveExactReturnOnce" ((PVar "sx") (PVar "request")) (EMatch (EFieldAccess (EFieldAccess (EVar "request") "mrrResolution") "value") (arm (PCon "Some" (PVar "resolution")) () (EVar "resolution")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "resolution") (EApp (EApp (EVar "solveExactReturn") (EVar "sx")) (EVar "request"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "request") "mrrResolution")) (EApp (EVar "Some") (EVar "resolution")))) (DoExpr (EVar "resolution"))))))
 (DTypeSig true "methodReturnAmbiguousWithoutGiven" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodReturnRequest") (TyCon "Bool"))))
@@ -3295,13 +3277,13 @@ siteKindMonos (SKPredicateOp _) = []
 (DTypeSig true "pushGoal" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Obligation") (TyCon "Unit"))))
 (DFunDef false "pushGoal" ((PVar "gctx") (PVar "o")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "goals")) (EBinOp "::" (EVar "o") (EFieldAccess (EFieldAccess (EVar "g") "goals") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "goalsN")) (EBinOp "+" (EFieldAccess (EFieldAccess (EVar "g") "goalsN") "value") (ELit (LInt 1)))))))
 (DTypeSig true "pushDictApp" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PendingDictApp") (TyCon "Unit"))))
-(DFunDef false "pushDictApp" ((PVar "gctx") (PVar "app")) (EApp (EApp (EVar "pushGoal") (EVar "gctx")) (ERecordCreate "Obligation" ((fa "oKind" (EVar "GKDictApp")) (fa "oDest" (EApp (EVar "EvRoutes") (EFieldAccess (EVar "app") "pdaRoutesRef"))) (fa "oEv" (EFieldAccess (EVar "app") "pdaEv")) (fa "oNode" (EFieldAccess (EVar "app") "pdaEv")) (fa "oEncl" (EFieldAccess (EVar "app") "pdaEncl")) (fa "oLoc" (EFieldAccess (EVar "app") "pdaLoc")) (fa "oScope" (EFieldAccess (EVar "app") "pdaScope")) (fa "oPayload" (EApp (EVar "GPDictApp") (EVar "app"))) (fa "oInner" (EApp (EVar "Ref") (EVar "innerNone")))))))
+(DFunDef false "pushDictApp" ((PVar "gctx") (PVar "app")) (EApp (EApp (EVar "pushGoal") (EVar "gctx")) (ERecordCreate "Obligation" ((fa "oKind" (EVar "GKDictApp")) (fa "oDest" (EApp (EVar "EvRoutes") (EFieldAccess (EVar "app") "pdaRoutesRef"))) (fa "oEv" (EFieldAccess (EVar "app") "pdaEv")) (fa "oNode" (EFieldAccess (EVar "app") "pdaEv")) (fa "oLoc" (EFieldAccess (EVar "app") "pdaLoc")) (fa "oScope" (EFieldAccess (EVar "app") "pdaScope")) (fa "oPayload" (EApp (EVar "GPDictApp") (EVar "app"))) (fa "oInner" (EApp (EVar "Ref") (EVar "innerNone")))))))
 (DTypeSig true "goalsSince" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Obligation")))))
 (DFunDef false "goalsSince" ((PVar "gctx") (PVar "mark")) (EApp (EApp (EApp (EVar "moduleWindow") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goalsN") "value")) (EVar "mark")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goals") "value")))
 (DTypeSig true "goalsOfKindIn" (TyFun (TyCon "GoalKind") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyApp (TyCon "List") (TyCon "Obligation")))))
 (DFunDef false "goalsOfKindIn" ((PVar "k") (PVar "gs")) (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EBinOp "==" (EApp (EVar "goalKindTag") (EFieldAccess (EVar "o") "oKind")) (EApp (EVar "goalKindTag") (EVar "k"))))) (EVar "gs")))
 (DTypeSig true "siteEntry" (TyFun (TyCon "Obligation") (TyApp (TyCon "List") (TyCon "PendingEntry"))))
-(DFunDef false "siteEntry" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "oPayload") (arm (PCon "GPSite" (PVar "name") (PVar "m") (PVar "site")) () (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PendingEntry") (EVar "name")) (EApp (EVar "evCell") (EFieldAccess (EVar "o") "oDest"))) (EVar "m")) (EFieldAccess (EVar "o") "oEncl")) (EVar "site")) (EFieldAccess (EVar "o") "oLoc")) (EFieldAccess (EVar "o") "oScope")) (EFieldAccess (EVar "o") "oEv")))) (arm PWild () (EListLit))))
+(DFunDef false "siteEntry" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "oPayload") (arm (PCon "GPSite" (PVar "name") (PVar "m") (PVar "site")) () (EListLit (ERecordCreate "PendingEntry" ((fa "peName" (EVar "name")) (fa "peRoute" (EApp (EVar "evCell") (EFieldAccess (EVar "o") "oDest"))) (fa "peMono" (EVar "m")) (fa "peKind" (EVar "site")) (fa "peLoc" (EFieldAccess (EVar "o") "oLoc")) (fa "peScope" (EFieldAccess (EVar "o") "oScope")) (fa "peEv" (EFieldAccess (EVar "o") "oEv")))))) (arm PWild () (EListLit))))
 (DTypeSig false "evCell" (TyFun (TyCon "EvDest") (TyApp (TyCon "Ref") (TyCon "Route"))))
 (DFunDef false "evCell" ((PCon "EvRoute" (PVar "r"))) (EVar "r"))
 (DFunDef false "evCell" ((PCon "EvRoutes" PWild)) (EApp (EVar "Ref") (EVar "RNone")))
@@ -3370,7 +3352,7 @@ siteKindMonos (SKPredicateOp _) = []
 (DTypeSig true "localSourceName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "localSourceName" ((PVar "name")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "name")) (arm (PCons (PVar "first") PWild) () (EVar "first")) (arm (PList) () (EVar "name"))) (EIf (EVar "otherwise") (EVar "name") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "pushLocalDictApp" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "EvId") (TyFun (TyCon "LocalAbs") (TyFun (TyCon "MethodInstantiationSubst") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Mono") (TyCon "Unit"))))))))))
-(DFunDef false "pushLocalDictApp" ((PVar "mctx") (PVar "name") (PVar "ev") (PVar "la") (PVar "subst") (PVar "useScope") (PVar "at") (PVar "occurrence")) (EBlock (DoLet false false (PVar "monos") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "localSlotLead") (EVar "mctx")) (EVar "subst"))) (EFieldAccess (EVar "la") "laSlots"))) (DoExpr (EApp (EApp (EVar "pushDictApp") (EFieldAccess (EVar "mctx") "mcGraph")) (ERecordCreate "PendingDictApp" ((fa "pdaRoutesRef" (EApp (EVar "Ref") (EListLit))) (fa "pdaEv" (EVar "ev")) (fa "pdaMonos" (EVar "monos")) (fa "pdaIfaces" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "psIface"))) (EFieldAccess (EVar "la") "laSlots"))) (fa "pdaArgVecs" (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "localSlotArgs") (EVar "mctx")) (EVar "subst"))) (EFieldAccess (EVar "la") "laSlots"))) (fa "pdaEncl" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentFn") "value")) (fa "pdaLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "pdaAt" (EVar "at")) (fa "pdaScope" (EVar "useScope")) (fa "pdaCallee" (EApp (EVar "localSourceName") (EVar "name"))) (fa "pdaOccurrence" (EVar "occurrence"))))))))
+(DFunDef false "pushLocalDictApp" ((PVar "mctx") (PVar "name") (PVar "ev") (PVar "la") (PVar "subst") (PVar "useScope") (PVar "at") (PVar "occurrence")) (EBlock (DoLet false false (PVar "monos") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "localSlotLead") (EVar "mctx")) (EVar "subst"))) (EFieldAccess (EVar "la") "laSlots"))) (DoExpr (EApp (EApp (EVar "pushDictApp") (EFieldAccess (EVar "mctx") "mcGraph")) (ERecordCreate "PendingDictApp" ((fa "pdaRoutesRef" (EApp (EVar "Ref") (EListLit))) (fa "pdaEv" (EVar "ev")) (fa "pdaMonos" (EVar "monos")) (fa "pdaIfaces" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "psIface"))) (EFieldAccess (EVar "la") "laSlots"))) (fa "pdaArgVecs" (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "localSlotArgs") (EVar "mctx")) (EVar "subst"))) (EFieldAccess (EVar "la") "laSlots"))) (fa "pdaLoc" (EFieldAccess (EVar "mctx") "mcLoc")) (fa "pdaAt" (EVar "at")) (fa "pdaScope" (EVar "useScope")) (fa "pdaCallee" (EApp (EVar "localSourceName") (EVar "name"))) (fa "pdaOccurrence" (EVar "occurrence"))))))))
 (DTypeSig false "localSlotArgs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodInstantiationSubst") (TyFun (TyCon "PredicateSlot") (TyApp (TyCon "List") (TyCon "Mono"))))))
 (DFunDef false "localSlotArgs" ((PVar "mctx") (PVar "subst") (PVar "slot")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsKnown" (PVar "args")) () (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "atInstantiation") (EVar "mctx")) (EVar "subst"))) (EVar "args"))) (arm (PCon "PSArgsUnknown") () (EListLit (EApp (EApp (EApp (EVar "localSlotLead") (EVar "mctx")) (EVar "subst")) (EVar "slot"))))))
 (DTypeSig false "atInstantiation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodInstantiationSubst") (TyFun (TyCon "Mono") (TyCon "Mono")))))
@@ -3440,12 +3422,12 @@ siteKindMonos (SKPredicateOp _) = []
 (DFunDef false "returnPosOfDecl" (PWild) (EListLit))
 (DTypeSig false "returnPosMethod" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "IfaceMethod") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "returnPosMethod" ((PVar "typarams") (PCon "IfaceMethod" (PVar "mname") (PVar "mty") PWild PWild)) (EIf (EApp (EVar "not") (EApp (EApp (EVar "anyArgMentions") (EApp (EVar "dispatchTyparams") (EVar "typarams"))) (EApp (EVar "methodArgs") (EVar "mty")))) (EListLit (EVar "mname")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "exactReturnRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Bool") (TyFun (TyCon "MethodReturnResolution") (TyTuple (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))))))))
-(DFunDef false "exactReturnRoutes" ((PVar "sx") (PVar "name") (PVar "encl") (PVar "scope") (PVar "isReturnPosition") (PVar "resolution")) (EMatch (ETuple (EFieldAccess (EVar "resolution") "mrrOutcome") (EFieldAccess (EVar "resolution") "mrrSelectedRow")) (arm (PTuple (PCon "Solved" (PCon "GivenEvidence" (PVar "binder"))) (PCon "None")) () (ETuple (EApp (EApp (EApp (EVar "givenRoute") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "isReturnPosition")) (EVar "binder")) (EListLit))) (arm (PTuple (PCon "Solved" (PCon "SuperclassEvidence" (PVar "parent") (PVar "path"))) (PCon "None")) () (ETuple (EApp (EApp (EVar "RProj") (EApp (EApp (EApp (EVar "givenRoute") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "isReturnPosition")) (EVar "parent"))) (EVar "path")) (EListLit))) (arm (PTuple (PCon "Solved" (PCon "InstanceEvidence" PWild (PVar "args") (PVar "prerequisites") PWild)) (PCon "Some" (PVar "row"))) () (ETuple (EApp (EApp (EApp (EVar "instanceRoute") (EApp (EVar "rowRouteKey") (EVar "row"))) (EListLit)) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "selectedCallSupers") (EVar "sx")) (EVar "name")) (EApp (EVar "Some") (EVar "row"))) (EVar "encl")) (EVar "scope")) (EVar "args"))) (EApp (EApp (EApp (EApp (EVar "methodReturnEvidenceRoutes") (EVar "sx")) (EVar "encl")) (EVar "scope")) (EVar "prerequisites")))) (arm (PTuple (PCon "Deferred" PWild PWild) (PCon "None")) () (ETuple (EVar "RNone") (EListLit))) (arm (PTuple (PCon "Insoluble" PWild PWild) (PCon "None")) () (ETuple (EVar "RNone") (EListLit))) (arm PWild () (EApp (EVar "panic") (ELit (LString "ordinary return outcome and selected row disagree"))))))
-(DTypeSig false "methodReturnEvidenceRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PrerequisiteEvidence")) (TyApp (TyCon "List") (TyCon "Route")))))))
-(DFunDef false "methodReturnEvidenceRoutes" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "prerequisites")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "methodReturnEvidenceRoute") (EVar "sx")) (EVar "encl")) (EVar "scope"))) (EVar "prerequisites")))
-(DTypeSig false "methodReturnEvidenceRoute" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "PrerequisiteEvidence") (TyCon "Route"))))))
-(DFunDef false "methodReturnEvidenceRoute" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "prerequisite")) (EMatch (EFieldAccess (EVar "prerequisite") "prerequisiteArguments") (arm (PCons (PVar "first") (PVar "more")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EFieldAccess (EVar "prerequisite") "prerequisiteInterface")) (EVar "encl")) (EVar "scope")) (EVar "KeepNone")) (EVar "first")) (EVar "more")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm (PList) () (EVar "RNone"))))
+(DTypeSig true "exactReturnRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Bool") (TyFun (TyCon "MethodReturnResolution") (TyTuple (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")))))))))
+(DFunDef false "exactReturnRoutes" ((PVar "sx") (PVar "name") (PVar "scope") (PVar "isReturnPosition") (PVar "resolution")) (EMatch (ETuple (EFieldAccess (EVar "resolution") "mrrOutcome") (EFieldAccess (EVar "resolution") "mrrSelectedRow")) (arm (PTuple (PCon "Solved" (PCon "GivenEvidence" (PVar "binder"))) (PCon "None")) () (ETuple (EApp (EApp (EApp (EVar "givenRoute") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "isReturnPosition")) (EVar "binder")) (EListLit))) (arm (PTuple (PCon "Solved" (PCon "SuperclassEvidence" (PVar "parent") (PVar "path"))) (PCon "None")) () (ETuple (EApp (EApp (EVar "RProj") (EApp (EApp (EApp (EVar "givenRoute") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "isReturnPosition")) (EVar "parent"))) (EVar "path")) (EListLit))) (arm (PTuple (PCon "Solved" (PCon "InstanceEvidence" PWild (PVar "args") (PVar "prerequisites") PWild)) (PCon "Some" (PVar "row"))) () (ETuple (EApp (EApp (EApp (EVar "instanceRoute") (EApp (EVar "rowRouteKey") (EVar "row"))) (EListLit)) (EApp (EApp (EApp (EApp (EApp (EVar "selectedCallSupers") (EVar "sx")) (EVar "name")) (EApp (EVar "Some") (EVar "row"))) (EVar "scope")) (EVar "args"))) (EApp (EApp (EApp (EVar "methodReturnEvidenceRoutes") (EVar "sx")) (EVar "scope")) (EVar "prerequisites")))) (arm (PTuple (PCon "Deferred" PWild PWild) (PCon "None")) () (ETuple (EVar "RNone") (EListLit))) (arm (PTuple (PCon "Insoluble" PWild PWild) (PCon "None")) () (ETuple (EVar "RNone") (EListLit))) (arm PWild () (EApp (EVar "panic") (ELit (LString "ordinary return outcome and selected row disagree"))))))
+(DTypeSig false "methodReturnEvidenceRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PrerequisiteEvidence")) (TyApp (TyCon "List") (TyCon "Route"))))))
+(DFunDef false "methodReturnEvidenceRoutes" ((PVar "sx") (PVar "scope") (PVar "prerequisites")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "methodReturnEvidenceRoute") (EVar "sx")) (EVar "scope"))) (EVar "prerequisites")))
+(DTypeSig false "methodReturnEvidenceRoute" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "PrerequisiteEvidence") (TyCon "Route")))))
+(DFunDef false "methodReturnEvidenceRoute" ((PVar "sx") (PVar "scope") (PVar "prerequisite")) (EMatch (EFieldAccess (EVar "prerequisite") "prerequisiteArguments") (arm (PCons (PVar "first") (PVar "more")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EFieldAccess (EVar "prerequisite") "prerequisiteInterface")) (EVar "scope")) (EVar "KeepNone")) (EVar "first")) (EVar "more")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm (PList) () (EVar "RNone"))))
 (DTypeSig true "numericReturnRoute" (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyCon "Route"))))
 (DFunDef false "numericReturnRoute" ((PCon "RKey" PWild (PVar "key") PWild (PVar "sups")) (PVar "routes")) (EApp (EApp (EApp (EVar "instanceRoute") (EVar "key")) (EVar "routes")) (EVar "sups")))
 (DFunDef false "numericReturnRoute" ((PVar "route") PWild) (EVar "route"))
@@ -3473,21 +3455,21 @@ siteKindMonos (SKPredicateOp _) = []
 (DData Public "DeclaredHeadInstance" () ((variant "DeclaredContext" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")))))) (variant "DeclaredHeadDiffers" (ConPos)) (variant "DeclaredNoMatch" (ConPos))) ())
 (DTypeSig true "declaredHeadInstance" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "DeclaredHeadInstance"))))))
 (DFunDef false "declaredHeadInstance" ((PVar "sx") (PVar "headIds") (PVar "iface") (PVar "args")) (EIf (EApp (EApp (EApp (EVar "selectedHeadDiffers") (EVar "sx")) (EVar "iface")) (EApp (EApp (EApp (EVar "rigidArgs") (EVar "sx")) (EVar "headIds")) (EVar "args"))) (EVar "DeclaredHeadDiffers") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "rigidHeadInstanceContext") (EVar "sx")) (EVar "headIds")) (EVar "iface")) (EVar "args")) (arm (PCon "Some" (PVar "context")) () (EApp (EVar "DeclaredContext") (EVar "context"))) (arm (PCon "None") () (EVar "DeclaredNoMatch"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "routeOf" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Undetermined") (TyFun (TyCon "Mono") (TyCon "Route"))))))))
-(DFunDef false "routeOf" ((PVar "sx") (PVar "iface") (PVar "encl") (PVar "useScope") (PVar "policy") (PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EVar "iface")) (EVar "encl")) (EVar "useScope")) (EVar "policy")) (EVar "m")) (EListLit)) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph"))))
-(DTypeSig true "routesOfMonosTopV" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Route")))))))))
-(DFunDef false "routesOfMonosTopV" ((PVar "sx") (PVar "encl") (PVar "useScope") (PVar "monos0") (PVar "ifaces0") (PVar "vectors0")) (ELetGroup ((lgb "go" (clause ((PVar "monos") (PVar "ifaces") (PList)) (EApp (EApp (EApp (EApp (EApp (EVar "routesOfMonosTop") (EVar "sx")) (EVar "encl")) (EVar "useScope")) (EVar "monos")) (EVar "ifaces"))) (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PVar "m") (PVar "rest")) (PList) (PCons PWild (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "ifaceRefNone")) (EVar "encl")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "ifaceRefNone"))) (EVar "m")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)) (EVar "vs")))) (clause ((PCons (PVar "m") (PVar "rest")) (PCons (PVar "iface") (PVar "ifacesRest")) (PCons (PVar "v") (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "topRouteV") (EVar "sx")) (EVar "encl")) (EVar "useScope")) (EVar "iface")) (EVar "m")) (EVar "v")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ifacesRest")) (EVar "vs")))))) (EApp (EApp (EApp (EVar "go") (EVar "monos0")) (EVar "ifaces0")) (EVar "vectors0"))))
-(DTypeSig false "topRouteV" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Route"))))))))
-(DFunDef false "topRouteV" ((PVar "sx") (PVar "encl") (PVar "useScope") (PVar "iface") (PVar "m") (PVar "goals")) (EMatch (EApp (EApp (EVar "vectorGoal") (EVar "iface")) (EVar "goals")) (arm (PCon "Some" (PTuple (PVar "g0") (PVar "gs"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EVar "iface")) (EVar "encl")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "g0")) (EVar "gs")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "iface")) (EVar "encl")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "m")))))
+(DTypeSig false "routeOf" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Undetermined") (TyFun (TyCon "Mono") (TyCon "Route")))))))
+(DFunDef false "routeOf" ((PVar "sx") (PVar "iface") (PVar "useScope") (PVar "policy") (PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EVar "iface")) (EVar "useScope")) (EVar "policy")) (EVar "m")) (EListLit)) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph"))))
+(DTypeSig true "routesOfMonosTopV" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Route"))))))))
+(DFunDef false "routesOfMonosTopV" ((PVar "sx") (PVar "useScope") (PVar "monos0") (PVar "ifaces0") (PVar "vectors0")) (ELetGroup ((lgb "go" (clause ((PVar "monos") (PVar "ifaces") (PList)) (EApp (EApp (EApp (EApp (EVar "routesOfMonosTop") (EVar "sx")) (EVar "useScope")) (EVar "monos")) (EVar "ifaces"))) (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PVar "m") (PVar "rest")) (PList) (PCons PWild (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "ifaceRefNone")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "ifaceRefNone"))) (EVar "m")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)) (EVar "vs")))) (clause ((PCons (PVar "m") (PVar "rest")) (PCons (PVar "iface") (PVar "ifacesRest")) (PCons (PVar "v") (PVar "vs"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "topRouteV") (EVar "sx")) (EVar "useScope")) (EVar "iface")) (EVar "m")) (EVar "v")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ifacesRest")) (EVar "vs")))))) (EApp (EApp (EApp (EVar "go") (EVar "monos0")) (EVar "ifaces0")) (EVar "vectors0"))))
+(DTypeSig false "topRouteV" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Route")))))))
+(DFunDef false "topRouteV" ((PVar "sx") (PVar "useScope") (PVar "iface") (PVar "m") (PVar "goals")) (EMatch (EApp (EApp (EVar "vectorGoal") (EVar "iface")) (EVar "goals")) (arm (PCon "Some" (PTuple (PVar "g0") (PVar "gs"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EVar "iface")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "g0")) (EVar "gs")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "iface")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "m")))))
 (DTypeSig false "vectorGoal" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Mono")))))))
 (DFunDef false "vectorGoal" (PWild (PList)) (EVar "None"))
 (DFunDef false "vectorGoal" ((PVar "iface") (PCons (PVar "g0") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "iface") "irName") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (ETuple (EVar "g0") (EVar "gs")))))
-(DTypeSig false "routesOfMonosTop" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyApp (TyCon "List") (TyCon "Route"))))))))
-(DFunDef false "routesOfMonosTop" ((PVar "sx") (PVar "encl") (PVar "useScope") (PVar "monos0") (PVar "ifaces0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause ((PCons (PVar "m") (PVar "rest")) (PList)) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "ifaceRefNone")) (EVar "encl")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "ifaceRefNone"))) (EVar "m")) (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)))) (clause ((PCons (PVar "m") (PVar "rest")) (PCons (PVar "iface") (PVar "ifacesRest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "iface")) (EVar "encl")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "m")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ifacesRest")))))) (EApp (EApp (EVar "go") (EVar "monos0")) (EVar "ifaces0"))))
-(DTypeSig true "slotRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "Route")))))))
-(DFunDef false "slotRoutes" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "slots")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "slotRoute") (EVar "sx")) (EVar "encl")) (EVar "scope"))) (EVar "slots")))
-(DTypeSig false "slotRoute" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "PredicateSlot") (TyCon "Route"))))))
-(DFunDef false "slotRoute" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "slot")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsKnown" (PCons (PVar "g0") (PVar "gs"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EFieldAccess (EVar "slot") "psIface")) (EVar "encl")) (EVar "scope")) (EVar "KeepNone")) (EVar "g0")) (EVar "gs")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm PWild () (EVar "RNone"))))
+(DTypeSig false "routesOfMonosTop" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceRef")) (TyApp (TyCon "List") (TyCon "Route")))))))
+(DFunDef false "routesOfMonosTop" ((PVar "sx") (PVar "useScope") (PVar "monos0") (PVar "ifaces0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause ((PCons (PVar "m") (PVar "rest")) (PList)) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "ifaceRefNone")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "ifaceRefNone"))) (EVar "m")) (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)))) (clause ((PCons (PVar "m") (PVar "rest")) (PCons (PVar "iface") (PVar "ifacesRest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "routeOf") (EVar "sx")) (EVar "iface")) (EVar "useScope")) (EApp (EVar "CountImpls") (EVar "iface"))) (EVar "m")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ifacesRest")))))) (EApp (EApp (EVar "go") (EVar "monos0")) (EVar "ifaces0"))))
+(DTypeSig true "slotRoutes" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "Route"))))))
+(DFunDef false "slotRoutes" ((PVar "sx") (PVar "scope") (PVar "slots")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "slotRoute") (EVar "sx")) (EVar "scope"))) (EVar "slots")))
+(DTypeSig false "slotRoute" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "PredicateSlot") (TyCon "Route")))))
+(DFunDef false "slotRoute" ((PVar "sx") (PVar "scope") (PVar "slot")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsKnown" (PCons (PVar "g0") (PVar "gs"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EFieldAccess (EVar "slot") "psIface")) (EVar "scope")) (EVar "KeepNone")) (EVar "g0")) (EVar "gs")) (EApp (EVar "reqWalkStart") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")))) (arm PWild () (EVar "RNone"))))
 (DTypeSig true "solveExactReturnOnce" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "MethodReturnRequest") (TyCon "MethodReturnResolution"))))
 (DFunDef false "solveExactReturnOnce" ((PVar "sx") (PVar "request")) (EMatch (EFieldAccess (EFieldAccess (EVar "request") "mrrResolution") "value") (arm (PCon "Some" (PVar "resolution")) () (EVar "resolution")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "resolution") (EApp (EApp (EVar "solveExactReturn") (EVar "sx")) (EVar "request"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "request") "mrrResolution")) (EApp (EVar "Some") (EVar "resolution")))) (DoExpr (EVar "resolution"))))))
 (DTypeSig true "methodReturnAmbiguousWithoutGiven" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "MethodReturnRequest") (TyCon "Bool"))))

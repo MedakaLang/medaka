@@ -86,7 +86,7 @@ withProgramProfile : Option String -> EmitInput -> EmitInput
 withProgramProfile profile input = { input | programProfile = profile }
 
 -- The input with the top-level functions a `@noinline` attribute marks, by bind
--- name (`ir.core_ir_lower.noInlineFnNames`).
+-- name (`ir.lower_passes.noInlineFnNames`).
 export
 withNoInlineFns : List String -> EmitInput -> EmitInput
 withNoInlineFns names input =

@@ -1,5 +1,5 @@
 # META
-source_lines=725
+source_lines=724
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_doctest.mdk — runs a module's doctests in a compiled
@@ -38,7 +38,8 @@ import driver.build_request.{
 import driver.scratch_project.{
   ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
-import driver.loader.{isPreludeFile, targetEntryRoots}
+import driver.module_trust.{isPreludeFile}
+import driver.search_roots.{targetEntryRoots}
 import support.util.{joinNl, splitNl}
 import tools.probe_backend.{
   ProbeBackend,
@@ -414,7 +415,6 @@ blameAt probe blames i rendered = match M.get i blames
 -- The example each line of a probe belongs to, by line number from 1: the
 -- lines from an example's binding up to the next binding or the first runner.
 -- [count] is the number of examples.
-export
 bindingLines : String -> Int -> List String -> M.Map Int Int
 bindingLines nonce count lines =
   -- An example of several lines has a binding for its value too.
@@ -452,7 +452,6 @@ firstWord line = match indexOf " " line
 -- The examples a failed build's [report] blames, each with its errors:
 -- [owners] is `bindingLines` of the probe written at [entry].  `None` when the
 -- report has no error, or one that does not stand in an example's binding.
-export
 exampleBlames : M.Map Int Int -> String -> String -> Option (M.Map Int String)
 exampleBlames owners entry report = match errorBlocks (splitNl report)
   [] => None
@@ -735,7 +734,8 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
 (DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "isPreludeFile" false) (mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "isPreludeFile" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeBuiltHow" false) (mem "probeLabel" false) (mem "probeLineIn" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("list") ((mem "dropWhile" false) (mem "mapWithIndex" false) (mem "span" false) (mem "unzip" false) (mem "zip" false))))
@@ -781,13 +781,13 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DFunDef false "isBuilt" ((PCon "Err" PWild)) (EVar "False"))
 (DTypeSig false "blameAt" (TyFun (TyCon "DoctestProbe") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "blameAt" ((PVar "probe") (PVar "blames") (PVar "i") (PVar "rendered")) (EMatch (EApp (EApp (EVar "M.get") (EVar "i")) (EVar "blames")) (arm (PCon "Some" (PVar "text")) () (EBlock (DoLet false false (PVar "said") (EApp (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "probe") "dpEntry")) (EFieldAccess (EVar "probe") "dpSplice")) (EFieldAccess (EVar "probe") "dpTarget")) (EVar "text"))) (DoLet false false (PVar "named") (EApp (EApp (EVar "exampleNamed") (EApp (EApp (EVar "probeBindingName") (EFieldAccess (EVar "probe") "dpNonce")) (EVar "i"))) (EVar "said"))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EFieldAccess (EVar "probe") "dpBackend")))) (ELit (LString " doctest runner: could not build this example "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EFieldAccess (EVar "probe") "dpBackend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ""))))))) (arm (PCon "None") () (EVar "rendered"))))
-(DTypeSig true "bindingLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))))
+(DTypeSig false "bindingLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))))
 (DFunDef false "bindingLines" ((PVar "nonce") (PVar "count") (PVar "lines")) (ELetGroup ((lgb "go" (clause (PWild PWild PWild (PList) (PVar "out")) (EVar "out")) (clause ((PVar "names") (PVar "n") (PVar "owner") (PCons (PVar "line") (PVar "rest")) (PVar "out")) (EBlock (DoLet false false (PVar "now") (EApp (EApp (EApp (EApp (EVar "lineOwner") (EVar "nonce")) (EVar "names")) (EVar "owner")) (EVar "line"))) (DoLet false false (PVar "marked") (EMatch (EVar "now") (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "M.insert") (EVar "n")) (EVar "i")) (EVar "out"))) (arm (PCon "None") () (EVar "out")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "names")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "now")) (EVar "rest")) (EVar "marked"))))))) (EBlock (DoLet false false (PVar "names") (EApp (EVar "M.fromList") (EApp (EApp (EVar "flatMap") (ELam ((PVar "i")) (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "probeBindingName") (EVar "nonce")) (EVar "i"))) (DoExpr (EListLit (ETuple (EVar "name") (EVar "i")) (ETuple (EApp (EVar "valueBinder") (EVar "name")) (EVar "i"))))))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EVar "count") (ELit (LInt 1))) true)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "names")) (ELit (LInt 1))) (EVar "None")) (EVar "lines")) (EApp (EVar "M.fromList") (EListLit)))))))
 (DTypeSig false "lineOwner" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))))
 (DFunDef false "lineOwner" ((PVar "nonce") (PVar "names") (PVar "owner") (PVar "line")) (EBlock (DoLet false false (PVar "word") (EApp (EVar "firstWord") (EVar "line"))) (DoExpr (EIf (EBinOp "==" (EVar "word") (EApp (EApp (EVar "runnerName") (EVar "nonce")) (ELit (LInt 0)))) (EVar "None") (EMatch (EApp (EApp (EVar "M.get") (EVar "word")) (EVar "names")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Some") (EVar "i"))) (arm (PCon "None") () (EVar "owner")))))))
 (DTypeSig false "firstWord" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "firstWord" ((PVar "line")) (EMatch (EApp (EApp (EVar "indexOf") (ELit (LString " "))) (EVar "line")) (arm (PCon "Some" (PVar "at")) () (EApp (EApp (EVar "take") (EVar "at")) (EVar "line"))) (arm (PCon "None") () (EVar "line"))))
-(DTypeSig true "exampleBlames" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")))))))
+(DTypeSig false "exampleBlames" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")))))))
 (DFunDef false "exampleBlames" ((PVar "owners") (PVar "entry") (PVar "report")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "out")) (EApp (EVar "Some") (EVar "out"))) (clause ((PCons (PVar "block") (PVar "rest")) (PVar "out")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "blockLine") (EVar "entry")) (EVar "block"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (EVar "line")) (EVar "owners"))) (ELam ((PVar "example")) (ELet false (PVar "text") (EMatch (EApp (EApp (EVar "M.get") (EVar "example")) (EVar "out")) (arm (PCon "Some" (PVar "before")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "before"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "joinNl") (EVar "block")))) (ELit (LString "")))) (arm (PCon "None") () (EApp (EVar "joinNl") (EVar "block")))) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "M.insert") (EVar "example")) (EVar "text")) (EVar "out"))))))))))) (EMatch (EApp (EVar "errorBlocks") (EApp (EVar "splitNl") (EVar "report"))) (arm (PList) () (EVar "None")) (arm (PVar "blocks") () (EApp (EApp (EVar "go") (EVar "blocks")) (EApp (EVar "M.fromList") (EListLit)))))))
 (DTypeSig false "blockLine" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "blockLine" (PWild (PList)) (EVar "None"))
@@ -854,7 +854,8 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
 (DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
 (DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "isPreludeFile" false) (mem "targetEntryRoots" false))))
+(DUse false (UseGroup ("driver" "module_trust") ((mem "isPreludeFile" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetEntryRoots" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "ProbeSubject" true) (mem "buildProbe" false) (mem "probeBuildFailure" false) (mem "probeBuiltHow" false) (mem "probeLabel" false) (mem "probeLineIn" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("list") ((mem "dropWhile" false) (mem "mapWithIndex" false) (mem "span" false) (mem "unzip" false) (mem "zip" false))))
@@ -900,13 +901,13 @@ renderOne chunks note i (Ok _) = match lookupChunk (valueTag i) chunks
 (DFunDef false "isBuilt" ((PCon "Err" PWild)) (EVar "False"))
 (DTypeSig false "blameAt" (TyFun (TyCon "DoctestProbe") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
 (DFunDef false "blameAt" ((PVar "probe") (PVar "blames") (PVar "i") (PVar "rendered")) (EMatch (EApp (EApp (EVar "M.get") (EVar "i")) (EVar "blames")) (arm (PCon "Some" (PVar "text")) () (EBlock (DoLet false false (PVar "said") (EApp (EApp (EApp (EApp (EVar "probeNamed") (EFieldAccess (EVar "probe") "dpEntry")) (EFieldAccess (EVar "probe") "dpSplice")) (EFieldAccess (EVar "probe") "dpTarget")) (EVar "text"))) (DoLet false false (PVar "named") (EApp (EApp (EVar "exampleNamed") (EApp (EApp (EVar "probeBindingName") (EFieldAccess (EVar "probe") "dpNonce")) (EVar "i"))) (EVar "said"))) (DoExpr (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EFieldAccess (EVar "probe") "dpBackend")))) (ELit (LString " doctest runner: could not build this example "))) (EApp (EVar "$core.display") (EApp (EVar "probeBuiltHow") (EFieldAccess (EVar "probe") "dpBackend")))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "named"))) (ELit (LString ""))))))) (arm (PCon "None") () (EVar "rendered"))))
-(DTypeSig true "bindingLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))))
+(DTypeSig false "bindingLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int"))))))
 (DFunDef false "bindingLines" ((PVar "nonce") (PVar "count") (PVar "lines")) (ELetGroup ((lgb "go" (clause (PWild PWild PWild (PList) (PVar "out")) (EVar "out")) (clause ((PVar "names") (PVar "n") (PVar "owner") (PCons (PVar "line") (PVar "rest")) (PVar "out")) (EBlock (DoLet false false (PVar "now") (EApp (EApp (EApp (EApp (EVar "lineOwner") (EVar "nonce")) (EVar "names")) (EVar "owner")) (EVar "line"))) (DoLet false false (PVar "marked") (EMatch (EVar "now") (arm (PCon "Some" (PVar "i")) () (EApp (EApp (EApp (EVar "M.insert") (EVar "n")) (EVar "i")) (EVar "out"))) (arm (PCon "None") () (EVar "out")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "names")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "now")) (EVar "rest")) (EVar "marked"))))))) (EBlock (DoLet false false (PVar "names") (EApp (EVar "M.fromList") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "i")) (EBlock (DoLet false false (PVar "name") (EApp (EApp (EVar "probeBindingName") (EVar "nonce")) (EVar "i"))) (DoExpr (EListLit (ETuple (EVar "name") (EVar "i")) (ETuple (EApp (EVar "valueBinder") (EVar "name")) (EVar "i"))))))) (ERangeList (ELit (LInt 0)) (EBinOp "-" (EDictApp "count") (ELit (LInt 1))) true)))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "go") (EVar "names")) (ELit (LInt 1))) (EVar "None")) (EVar "lines")) (EApp (EVar "M.fromList") (EListLit)))))))
 (DTypeSig false "lineOwner" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Int")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))))
 (DFunDef false "lineOwner" ((PVar "nonce") (PVar "names") (PVar "owner") (PVar "line")) (EBlock (DoLet false false (PVar "word") (EApp (EVar "firstWord") (EVar "line"))) (DoExpr (EIf (EBinOp "==" (EVar "word") (EApp (EApp (EVar "runnerName") (EVar "nonce")) (ELit (LInt 0)))) (EVar "None") (EMatch (EApp (EApp (EVar "M.get") (EVar "word")) (EVar "names")) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Some") (EVar "i"))) (arm (PCon "None") () (EVar "owner")))))))
 (DTypeSig false "firstWord" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "firstWord" ((PVar "line")) (EMatch (EApp (EApp (EVar "indexOf") (ELit (LString " "))) (EVar "line")) (arm (PCon "Some" (PVar "at")) () (EApp (EApp (EVar "take") (EVar "at")) (EVar "line"))) (arm (PCon "None") () (EVar "line"))))
-(DTypeSig true "exampleBlames" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")))))))
+(DTypeSig false "exampleBlames" (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "M.Map") (TyCon "Int")) (TyCon "String")))))))
 (DFunDef false "exampleBlames" ((PVar "owners") (PVar "entry") (PVar "report")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "out")) (EApp (EVar "Some") (EVar "out"))) (clause ((PCons (PVar "block") (PVar "rest")) (PVar "out")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "blockLine") (EVar "entry")) (EVar "block"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (EVar "line")) (EVar "owners"))) (ELam ((PVar "example")) (ELet false (PVar "text") (EMatch (EApp (EApp (EVar "M.get") (EVar "example")) (EVar "out")) (arm (PCon "Some" (PVar "before")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "before"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "joinNl") (EVar "block")))) (ELit (LString "")))) (arm (PCon "None") () (EApp (EVar "joinNl") (EVar "block")))) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "M.insert") (EVar "example")) (EVar "text")) (EVar "out"))))))))))) (EMatch (EApp (EVar "errorBlocks") (EApp (EVar "splitNl") (EVar "report"))) (arm (PList) () (EVar "None")) (arm (PVar "blocks") () (EApp (EApp (EVar "go") (EVar "blocks")) (EApp (EVar "M.fromList") (EListLit)))))))
 (DTypeSig false "blockLine" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "blockLine" (PWild (PList)) (EVar "None"))

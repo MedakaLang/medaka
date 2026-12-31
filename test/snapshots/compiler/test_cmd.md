@@ -1,5 +1,5 @@
 # META
-source_lines=613
+source_lines=614
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` of one file, from its path to its
@@ -17,9 +17,10 @@ import tools.target_parse.{
   TestTarget(..), parseTargetResult, targetExamples, targetPropLines,
   targetUnder
 }
-import driver.loader.{
-  namelessFault, packageFaultsOf, targetSearchRoots, readKeptTarget
-}
+import driver.loader.{namelessFault}
+import driver.load_graph.{packageFaultsOf}
+import driver.search_roots.{targetSearchRoots}
+import driver.source_read.{readKeptTarget}
 import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
@@ -618,7 +619,10 @@ runTestOne options report target =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "parseTargetResult" false) (mem "targetExamples" false) (mem "targetPropLines" false) (mem "targetUnder" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
 (DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
@@ -703,7 +707,10 @@ runTestOne options report target =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" true) (mem "parseTargetResult" false) (mem "targetExamples" false) (mem "targetPropLines" false) (mem "targetUnder" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false) (mem "packageFaultsOf" false) (mem "targetSearchRoots" false) (mem "readKeptTarget" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "namelessFault" false))))
+(DUse false (UseGroup ("driver" "load_graph") ((mem "packageFaultsOf" false))))
+(DUse false (UseGroup ("driver" "search_roots") ((mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "source_read") ((mem "readKeptTarget" false))))
 (DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
 (DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))

@@ -1,5 +1,5 @@
 # META
-source_lines=31
+source_lines=26
 stages=DESUGAR,MARK
 # SOURCE
 import support.source_index.{SourceIndex, indexSource}
@@ -28,11 +28,6 @@ public export data SourceRevision =
 export
 revisionId : SourceRevision -> SnapshotId
 revisionId (SourceRevision uri _ generation _) = SnapshotId uri generation
-
-export
-snapshotFromRevision : SourceRevision -> SourceSnapshot
-snapshotFromRevision (SourceRevision uri version generation text) =
-  makeSnapshot uri version generation text
 # DESUGAR
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false))))
 (DData Public "SourceSnapshot" () ((variant "SourceSnapshot" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int") (TyCon "String") (TyCon "SourceIndex")))) ())
@@ -46,8 +41,6 @@ snapshotFromRevision (SourceRevision uri version generation text) =
 (DData Public "SourceRevision" () ((variant "SourceRevision" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int") (TyCon "String")))) ())
 (DTypeSig true "revisionId" (TyFun (TyCon "SourceRevision") (TyCon "SnapshotId")))
 (DFunDef false "revisionId" ((PCon "SourceRevision" (PVar "uri") PWild (PVar "generation") PWild)) (EApp (EApp (EVar "SnapshotId") (EVar "uri")) (EVar "generation")))
-(DTypeSig true "snapshotFromRevision" (TyFun (TyCon "SourceRevision") (TyCon "SourceSnapshot")))
-(DFunDef false "snapshotFromRevision" ((PCon "SourceRevision" (PVar "uri") (PVar "version") (PVar "generation") (PVar "text"))) (EApp (EApp (EApp (EApp (EVar "makeSnapshot") (EVar "uri")) (EVar "version")) (EVar "generation")) (EVar "text")))
 # MARK
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false))))
 (DData Public "SourceSnapshot" () ((variant "SourceSnapshot" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int") (TyCon "String") (TyCon "SourceIndex")))) ())
@@ -61,5 +54,3 @@ snapshotFromRevision (SourceRevision uri version generation text) =
 (DData Public "SourceRevision" () ((variant "SourceRevision" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int") (TyCon "String")))) ())
 (DTypeSig true "revisionId" (TyFun (TyCon "SourceRevision") (TyCon "SnapshotId")))
 (DFunDef false "revisionId" ((PCon "SourceRevision" (PVar "uri") PWild (PVar "generation") PWild)) (EApp (EApp (EVar "SnapshotId") (EVar "uri")) (EVar "generation")))
-(DTypeSig true "snapshotFromRevision" (TyFun (TyCon "SourceRevision") (TyCon "SourceSnapshot")))
-(DFunDef false "snapshotFromRevision" ((PCon "SourceRevision" (PVar "uri") (PVar "version") (PVar "generation") (PVar "text"))) (EApp (EApp (EApp (EApp (EVar "makeSnapshot") (EVar "uri")) (EVar "version")) (EVar "generation")) (EVar "text")))

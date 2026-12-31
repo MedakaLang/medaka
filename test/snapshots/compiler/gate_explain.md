@@ -1,5 +1,5 @@
 # META
-source_lines=412
+source_lines=411
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka gate explain <path>`: the rows a changed path selects, and through which field.
@@ -69,7 +69,6 @@ export
 blastHit : List String -> String -> Option String
 blastHit prefixes path = find (p => globMatch p path) prefixes
 
-export
 {- | Layer 1b: is this path PROSE?  The same allowlist
    `.github/workflows/ci.yml`'s `detect` job applies (its nondoc case), kept
    in the same order for the same reason its own comment gives: `test/**` is
@@ -428,7 +427,7 @@ explainCmdBody argv = emit (do
 (DFunDef false "blastRadiusPrefixes" () (EListLit (ELit (LString "compiler/support/*")) (ELit (LString "compiler/entries/*")) (ELit (LString "stdlib/*")) (ELit (LString "runtime/*"))))
 (DTypeSig true "blastHit" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "blastHit" ((PVar "prefixes") (PVar "path")) (EApp (EApp (EVar "find") (ELam ((PVar "p")) (EApp (EApp (EVar "globMatch") (EVar "p")) (EVar "path")))) (EVar "prefixes")))
-(DTypeSig true "isProsePath" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isProsePath" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isProsePath" ((PVar "p")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "test/"))) (EVar "p")) (EVar "False") (EIf (EBinOp "==" (EVar "p") (ELit (LString "docs/spec/SYNTAX.md"))) (EVar "False") (EIf (EBinOp "==" (EVar "p") (ELit (LString "compiler/DIAGNOSTIC-CODES-DESIGN.md"))) (EVar "False") (EIf (EBinOp "==" (EVar "p") (ELit (LString "docs/ops/LINT-RULES.md"))) (EVar "False") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "docs/guide/"))) (EVar "p")) (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p"))) (EVar "False") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "docs/advanced/"))) (EVar "p")) (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p"))) (EVar "False") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "docs/"))) (EVar "p")) (EVar "True") (EIf (EBinOp "==" (EVar "p") (ELit (LString "LICENSE"))) (EVar "True") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "LICENSE."))) (EVar "p")) (EVar "True") (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p")) (EVar "True") (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit))))))))))))))
 (DTypeSig false "proseVerdict" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "proseVerdict" ((PVar "p")) (EIf (EApp (EVar "isProsePath") (EVar "p")) (ELit (LString "PROSE\n")) (ELit (LString "NONDOC\n"))))
@@ -525,7 +524,7 @@ explainCmdBody argv = emit (do
 (DFunDef false "blastRadiusPrefixes" () (EListLit (ELit (LString "compiler/support/*")) (ELit (LString "compiler/entries/*")) (ELit (LString "stdlib/*")) (ELit (LString "runtime/*"))))
 (DTypeSig true "blastHit" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "blastHit" ((PVar "prefixes") (PVar "path")) (EApp (EApp (EDictApp "find") (ELam ((PVar "p")) (EApp (EApp (EVar "globMatch") (EVar "p")) (EVar "path")))) (EVar "prefixes")))
-(DTypeSig true "isProsePath" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "isProsePath" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isProsePath" ((PVar "p")) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "test/"))) (EVar "p")) (EVar "False") (EIf (EBinOp "==" (EVar "p") (ELit (LString "docs/spec/SYNTAX.md"))) (EVar "False") (EIf (EBinOp "==" (EVar "p") (ELit (LString "compiler/DIAGNOSTIC-CODES-DESIGN.md"))) (EVar "False") (EIf (EBinOp "==" (EVar "p") (ELit (LString "docs/ops/LINT-RULES.md"))) (EVar "False") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "docs/guide/"))) (EVar "p")) (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p"))) (EVar "False") (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "docs/advanced/"))) (EVar "p")) (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p"))) (EVar "False") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "docs/"))) (EVar "p")) (EVar "True") (EIf (EBinOp "==" (EVar "p") (ELit (LString "LICENSE"))) (EVar "True") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "LICENSE."))) (EVar "p")) (EVar "True") (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".md"))) (EVar "p")) (EVar "True") (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit))))))))))))))
 (DTypeSig false "proseVerdict" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "proseVerdict" ((PVar "p")) (EIf (EApp (EVar "isProsePath") (EVar "p")) (ELit (LString "PROSE\n")) (ELit (LString "NONDOC\n"))))

@@ -1,0 +1,2 @@
+overrideNote : (DepLine, DepLine) -> <IO> OverrideNote
+overrideNotesOf : PackageGraph -> <IO> List OverrideNote

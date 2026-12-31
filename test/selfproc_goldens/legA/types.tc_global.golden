@@ -93,14 +93,13 @@ inferDefaultBodies : TcEnv -> List Decl -> Unit
 inferDefaultClauses : TcEnv -> IfaceRef -> MethodTy -> String -> List FunClause -> Unit
 inferDefaultMethod : TcEnv -> IfaceRef -> List (String, List Kind) -> List String -> IfaceMethod -> Unit
 inferDefaultMethods : TcEnv -> IfaceRef -> List (String, List Kind) -> List String -> List IfaceMethod -> Unit
+inferImpl : TcEnv -> ClassEnv -> Int -> IfaceRef -> List Ty -> List Require -> List ImplMethod -> ImplSource -> Unit
 inferImplBodies : TcEnv -> ClassEnv -> Int -> List (Option Loc, Decl) -> Unit
-inferImplMethod : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -> SigVars -> List Mono -> List Require -> ScopedImplMethod -> Unit
-inferImplMethods : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -> SigVars -> List Mono -> List Require -> List ScopedImplMethod -> Unit
+inferImplMethod : TcEnv -> ClassEnv -> Int -> IfaceRef -> ImplHeadVars -> List Require -> ScopedImplMethod -> Unit
+inferImplMethods : TcEnv -> ClassEnv -> Int -> IfaceRef -> ImplHeadVars -> List Require -> List ScopedImplMethod -> Unit
 inferMethodBody : TcEnv -> IfaceRef -> MethodBodyKind -> MethodTy -> String -> List Pat -> Expr -> Unit
 inferOneIfaceDefaults : TcEnv -> Decl -> Unit
 inferOneImpl : TcEnv -> ClassEnv -> Int -> Decl -> Unit
-inferPlainImpl : TcEnv -> ClassEnv -> Int -> IfaceRef -> List Ty -> List ImplMethod -> ImplSource -> Unit
-inferRequiresImpl : TcEnv -> ClassEnv -> Int -> IfaceRef -> List Ty -> List Require -> List ImplMethod -> ImplSource -> Unit
 inferUserImplBodies : TcEnv -> ClassEnv -> Int -> List Decl -> Unit
 instantiateMethodBody : ModuleCtx -> MethodBodyKind -> List String -> Ty -> List (String, List Kind) -> MethodBodyInstance
 instantiateSigVars : SigVars -> MethodInstantiationSubst -> SigVars

@@ -1,5 +1,5 @@
 # META
-source_lines=104
+source_lines=105
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/emit_child.mdk — what the process that starts an emitter tells it: the real
@@ -11,7 +11,8 @@ import frontend.ast.{Decl(..), SiblingPair(..)}
 import list.{last}
 import string.{split}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import driver.loader.{LoadedDecls(..), idAndPath, siblingPairFor}
+import driver.load_records.{LoadedDecls(..), idAndPath}
+import driver.test_siblings.{siblingPairFor}
 import support.path.{canonicalOrSelf}
 import support.util.{joinNl, splitNl, anyList, filterList}
 import backend.llvm_symbols as LlvmSymbols
@@ -29,7 +30,7 @@ emitDiagExitCode = 3
 
 -- `MEDAKA_EMIT_WARNED=1` tells an emitter that the process that started it has
 -- written the warnings of this program's front end: an emission that is run
--- again with every body (`tools.emit_units.againWithBodies`) says them once.
+-- again with every body (`tools.emit_again.againWithBodies`) says them once.
 -- Errors are written all the same.
 export
 emitWarnedEnv : String
@@ -112,7 +113,8 @@ standInRows text = go (filterList (/= "") (splitNl text)) omEmpty
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "idAndPath" false) (mem "siblingPairFor" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "test_siblings") ((mem "siblingPairFor" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitNl" false) (mem "anyList" false) (mem "filterList" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
@@ -140,7 +142,8 @@ standInRows text = go (filterList (/= "") (splitNl text)) omEmpty
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" true) (mem "idAndPath" false) (mem "siblingPairFor" false))))
+(DUse false (UseGroup ("driver" "load_records") ((mem "LoadedDecls" true) (mem "idAndPath" false))))
+(DUse false (UseGroup ("driver" "test_siblings") ((mem "siblingPairFor" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitNl" false) (mem "anyList" false) (mem "filterList" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))

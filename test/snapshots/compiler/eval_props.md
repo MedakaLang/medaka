@@ -1,5 +1,5 @@
 # META
-source_lines=379
+source_lines=375
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/eval_props.mdk — nonce-framed property and test rows for the
@@ -157,7 +157,6 @@ emitRows nonce i (row :: rest) = do
   let _ = emitEvalPropRow nonce i row
   emitRows nonce (i + 1) rest
 
-export
 propResultJson : PropResult -> Json
 propResultJson (PropResult engine name status failure detail seed cases) = jObject
   [
@@ -170,14 +169,12 @@ propResultJson (PropResult engine name status failure detail seed cases) = jObje
     ("cases", JInt cases),
   ]
 
-export
 testResultJson : String -> Int -> ExResult -> Json
 testResultJson name line result =
   jObject
     ([("kind", JString "test"), ("name", JString name), ("line", JInt line)]
       ++ exResultJsonFields result)
 
-export
 propStatusText : PropStatus -> String
 propStatusText PropPassedResult = "pass"
 propStatusText PropFailedResult = "fail"
@@ -188,7 +185,6 @@ propFailureKindJson : Option PropFailureKind -> Json
 propFailureKindJson None = JNull
 propFailureKindJson (Some kind) = JString (propFailureKindText kind)
 
-export
 propFailureKindText : PropFailureKind -> String
 propFailureKindText PropLawFalse = "law-false"
 propFailureKindText PropCapabilityError = "capability"
@@ -420,18 +416,18 @@ validateFailure _ _ =
 (DTypeSig false "emitRows" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "emitRows" (PWild PWild (PList)) (ELit LUnit))
 (DFunDef false "emitRows" ((PVar "nonce") (PVar "i") (PCons (PVar "row") (PVar "rest"))) (ELet false PWild (EApp (EApp (EApp (EVar "emitEvalPropRow") (EVar "nonce")) (EVar "i")) (EVar "row")) (EApp (EApp (EApp (EVar "emitRows") (EVar "nonce")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
-(DTypeSig true "propResultJson" (TyFun (TyCon "PropResult") (TyCon "Json")))
+(DTypeSig false "propResultJson" (TyFun (TyCon "PropResult") (TyCon "Json")))
 (DFunDef false "propResultJson" ((PCon "PropResult" (PVar "engine") (PVar "name") (PVar "status") (PVar "failure") (PVar "detail") (PVar "seed") (PVar "cases"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "engine")) (EApp (EVar "JString") (EVar "engine"))) (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "status")) (EApp (EVar "JString") (EApp (EVar "propStatusText") (EVar "status")))) (ETuple (ELit (LString "failureKind")) (EApp (EVar "propFailureKindJson") (EVar "failure"))) (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))) (ETuple (ELit (LString "seed")) (EApp (EVar "JInt") (EVar "seed"))) (ETuple (ELit (LString "cases")) (EApp (EVar "JInt") (EVar "cases"))))))
-(DTypeSig true "testResultJson" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "ExResult") (TyCon "Json")))))
+(DTypeSig false "testResultJson" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "ExResult") (TyCon "Json")))))
 (DFunDef false "testResultJson" ((PVar "name") (PVar "line") (PVar "result")) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (ELit (LString "test")))) (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line")))) (EApp (EVar "exResultJsonFields") (EVar "result")))))
-(DTypeSig true "propStatusText" (TyFun (TyCon "PropStatus") (TyCon "String")))
+(DTypeSig false "propStatusText" (TyFun (TyCon "PropStatus") (TyCon "String")))
 (DFunDef false "propStatusText" ((PCon "PropPassedResult")) (ELit (LString "pass")))
 (DFunDef false "propStatusText" ((PCon "PropFailedResult")) (ELit (LString "fail")))
 (DFunDef false "propStatusText" ((PCon "PropErroredResult")) (ELit (LString "error")))
 (DTypeSig true "propFailureKindJson" (TyFun (TyApp (TyCon "Option") (TyCon "PropFailureKind")) (TyCon "Json")))
 (DFunDef false "propFailureKindJson" ((PCon "None")) (EVar "JNull"))
 (DFunDef false "propFailureKindJson" ((PCon "Some" (PVar "kind"))) (EApp (EVar "JString") (EApp (EVar "propFailureKindText") (EVar "kind"))))
-(DTypeSig true "propFailureKindText" (TyFun (TyCon "PropFailureKind") (TyCon "String")))
+(DTypeSig false "propFailureKindText" (TyFun (TyCon "PropFailureKind") (TyCon "String")))
 (DFunDef false "propFailureKindText" ((PCon "PropLawFalse")) (ELit (LString "law-false")))
 (DFunDef false "propFailureKindText" ((PCon "PropCapabilityError")) (ELit (LString "capability")))
 (DFunDef false "propFailureKindText" ((PCon "PropBuildError")) (ELit (LString "build")))
@@ -537,18 +533,18 @@ validateFailure _ _ =
 (DTypeSig false "emitRows" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "emitRows" (PWild PWild (PList)) (ELit LUnit))
 (DFunDef false "emitRows" ((PVar "nonce") (PVar "i") (PCons (PVar "row") (PVar "rest"))) (ELet false PWild (EApp (EApp (EApp (EVar "emitEvalPropRow") (EVar "nonce")) (EVar "i")) (EVar "row")) (EApp (EApp (EApp (EVar "emitRows") (EVar "nonce")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
-(DTypeSig true "propResultJson" (TyFun (TyCon "PropResult") (TyCon "Json")))
+(DTypeSig false "propResultJson" (TyFun (TyCon "PropResult") (TyCon "Json")))
 (DFunDef false "propResultJson" ((PCon "PropResult" (PVar "engine") (PVar "name") (PVar "status") (PVar "failure") (PVar "detail") (PVar "seed") (PVar "cases"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "engine")) (EApp (EVar "JString") (EVar "engine"))) (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "status")) (EApp (EVar "JString") (EApp (EVar "propStatusText") (EVar "status")))) (ETuple (ELit (LString "failureKind")) (EApp (EVar "propFailureKindJson") (EVar "failure"))) (ETuple (ELit (LString "detail")) (EApp (EVar "JString") (EVar "detail"))) (ETuple (ELit (LString "seed")) (EApp (EVar "JInt") (EVar "seed"))) (ETuple (ELit (LString "cases")) (EApp (EVar "JInt") (EVar "cases"))))))
-(DTypeSig true "testResultJson" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "ExResult") (TyCon "Json")))))
+(DTypeSig false "testResultJson" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "ExResult") (TyCon "Json")))))
 (DFunDef false "testResultJson" ((PVar "name") (PVar "line") (PVar "result")) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (ELit (LString "test")))) (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "line")) (EApp (EVar "JInt") (EVar "line")))) (EApp (EVar "exResultJsonFields") (EVar "result")))))
-(DTypeSig true "propStatusText" (TyFun (TyCon "PropStatus") (TyCon "String")))
+(DTypeSig false "propStatusText" (TyFun (TyCon "PropStatus") (TyCon "String")))
 (DFunDef false "propStatusText" ((PCon "PropPassedResult")) (ELit (LString "pass")))
 (DFunDef false "propStatusText" ((PCon "PropFailedResult")) (ELit (LString "fail")))
 (DFunDef false "propStatusText" ((PCon "PropErroredResult")) (ELit (LString "error")))
 (DTypeSig true "propFailureKindJson" (TyFun (TyApp (TyCon "Option") (TyCon "PropFailureKind")) (TyCon "Json")))
 (DFunDef false "propFailureKindJson" ((PCon "None")) (EVar "JNull"))
 (DFunDef false "propFailureKindJson" ((PCon "Some" (PVar "kind"))) (EApp (EVar "JString") (EApp (EVar "propFailureKindText") (EVar "kind"))))
-(DTypeSig true "propFailureKindText" (TyFun (TyCon "PropFailureKind") (TyCon "String")))
+(DTypeSig false "propFailureKindText" (TyFun (TyCon "PropFailureKind") (TyCon "String")))
 (DFunDef false "propFailureKindText" ((PCon "PropLawFalse")) (ELit (LString "law-false")))
 (DFunDef false "propFailureKindText" ((PCon "PropCapabilityError")) (ELit (LString "capability")))
 (DFunDef false "propFailureKindText" ((PCon "PropBuildError")) (ELit (LString "build")))

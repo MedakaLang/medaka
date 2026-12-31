@@ -1,5 +1,5 @@
 # META
-source_lines=571
+source_lines=561
 stages=DESUGAR,MARK
 # SOURCE
 -- What the LLVM and WasmGC emitters share: analyses and tables over Core that do not
@@ -57,7 +57,6 @@ import support.symbol_origin.{SymbolOrigin(..)}
 --
 -- `b` is a set because it is asked at every variable while the scope grows by a frame
 -- per `let`: as a list the walk is quadratic in the number of nested `let`s (#1031).
-export
 eagerVars : OrdMap Unit -> CExpr -> List String
 eagerVars _ (CLam _ _) = []
 eagerVars b (CVar x _) = if omHasKey x b then [] else [x]
@@ -378,15 +377,6 @@ lastReach (_ :: rest) m = lastReach rest m
 reachListOf : String -> OrdMap (List String, OrdMap Unit) -> List String
 reachListOf n m = fst (optionOr ([], omEmpty) (omLookup n m))
 
--- the value globals a value binding depends on EAGERLY, transitively through
--- calls — the COMPLETE init-order edge set the topo sort consumes on both
--- backends.
-export
-bindEagerReach : OrdMap (List String) -> CBind -> List String
-bindEagerReach rm (CBind name [CClause [] _] _ _) =
-  optionOr [] (omLookup name rm)
-bindEagerReach _ _ = []
-
 -- The program's bindings by name.  The first of a name wins: the insert comes after
 -- the recursion, and a later insert replaces an earlier one.
 export
@@ -555,7 +545,7 @@ isExactCall CallExact = True
 isExactCall _ = False
 
 -- Whether an expression is the tail call of its function: an application the
--- lowering flagged from its position (`core_ir_lower.markTailSites`).
+-- lowering flagged from its position (`call_modes.markTailSites`).
 export
 isTailCall : CExpr -> Bool
 isTailCall (CApp _ _ (CallSite _ flag _)) = flag
@@ -583,7 +573,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
-(DTypeSig true "eagerVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig false "eagerVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "eagerVars" (PWild (PCon "CLam" PWild PWild)) (EListLit))
 (DFunDef false "eagerVars" ((PVar "b") (PCon "CVar" (PVar "x") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EVar "x"))))
 (DFunDef false "eagerVars" (PWild (PCon "CLit" PWild)) (EListLit))
@@ -710,9 +700,6 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "lastReach" ((PCons PWild (PVar "rest")) (PVar "m")) (EApp (EApp (EVar "lastReach") (EVar "rest")) (EVar "m")))
 (DTypeSig false "reachListOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "reachListOf" ((PVar "n") (PVar "m")) (EApp (EVar "fst") (EApp (EApp (EVar "optionOr") (ETuple (EListLit) (EVar "omEmpty"))) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "m")))))
-(DTypeSig true "bindEagerReach" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "bindEagerReach" ((PVar "rm") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) PWild)) PWild PWild)) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "rm"))))
-(DFunDef false "bindEagerReach" (PWild PWild) (EListLit))
 (DTypeSig true "bindNameMap" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "CBind"))))
 (DFunDef false "bindNameMap" ((PList)) (EVar "omEmpty"))
 (DFunDef false "bindNameMap" ((PCons (PVar "b") (PVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "bindName") (EVar "b"))) (EVar "b")) (EApp (EVar "bindNameMap") (EVar "rest"))))
@@ -785,7 +772,7 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
-(DTypeSig true "eagerVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
+(DTypeSig false "eagerVars" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "eagerVars" (PWild (PCon "CLam" PWild PWild)) (EListLit))
 (DFunDef false "eagerVars" ((PVar "b") (PCon "CVar" (PVar "x") PWild)) (EIf (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "b")) (EListLit) (EListLit (EVar "x"))))
 (DFunDef false "eagerVars" (PWild (PCon "CLit" PWild)) (EListLit))
@@ -912,9 +899,6 @@ bindingOrigin name (Loc f line col _ _) = SymbolOrigin name f line col
 (DFunDef false "lastReach" ((PCons PWild (PVar "rest")) (PVar "m")) (EApp (EApp (EVar "lastReach") (EVar "rest")) (EVar "m")))
 (DTypeSig false "reachListOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "reachListOf" ((PVar "n") (PVar "m")) (EApp (EVar "fst") (EApp (EApp (EVar "optionOr") (ETuple (EListLit) (EVar "omEmpty"))) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "m")))))
-(DTypeSig true "bindEagerReach" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "CBind") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "bindEagerReach" ((PVar "rm") (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) PWild)) PWild PWild)) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "rm"))))
-(DFunDef false "bindEagerReach" (PWild PWild) (EListLit))
 (DTypeSig true "bindNameMap" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "CBind"))))
 (DFunDef false "bindNameMap" ((PList)) (EVar "omEmpty"))
 (DFunDef false "bindNameMap" ((PCons (PVar "b") (PVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "bindName") (EVar "b"))) (EVar "b")) (EApp (EVar "bindNameMap") (EVar "rest"))))

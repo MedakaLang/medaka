@@ -1,5 +1,5 @@
 # META
-source_lines=742
+source_lines=740
 stages=DESUGAR,MARK
 # SOURCE
 -- A file call's place, as the tree evaluator reads it.  `mdk_judge` and the
@@ -105,7 +105,6 @@ appendComponent dir name = if dir == "/" then "/" ++ name else "\{dir}/\{name}"
 -- `mdk_path_text`: [p] as an absolute path by its text alone, over [cwd] when
 -- relative.  A `..` removes the name before it only while that name is one of
 -- [cwd]'s own; any other `..` stays.
-export
 pathText : String -> String -> Option String
 pathText cwd p =
   let own = if startsWith "/" p then [] else reverseL (pathComponents cwd)
@@ -144,7 +143,6 @@ textBeneath text root =
     None
 
 -- `mdk_text_names_directory`: the path ends in `/` or in the name `.`.
-export
 namesDirectory : String -> Bool
 namesDirectory p = endsWith "/" p || p == "." || endsWith "/." p
 
@@ -767,7 +765,7 @@ askAll cwd path text leaf reads authorities = go None None authorities
 (DFunDef false "fromRoot" ((PVar "names")) (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "names"))))
 (DTypeSig true "appendComponent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "appendComponent" ((PVar "dir") (PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (ELit (LString "/")) (EVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
-(DTypeSig true "pathText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DTypeSig false "pathText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "pathText" ((PVar "cwd") (PVar "p")) (EBlock (DoLet false false (PVar "own") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (EListLit) (EApp (EVar "reverseL") (EApp (EVar "pathComponents") (EVar "cwd"))))) (DoLet false false (PVar "count") (EApp (EVar "listSize") (EVar "own"))) (DoLet false false (PTuple (PVar "stack") PWild PWild) (EApp (EApp (EVar "foldNames") (ETuple (EVar "own") (EVar "count") (EVar "count"))) (EApp (EVar "pathComponents") (EVar "p")))) (DoLet false false (PVar "text") (EApp (EVar "fromRoot") (EApp (EVar "reverseL") (EVar "stack")))) (DoExpr (EIf (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "text")) (EVar "pathMax")) (EVar "None") (EApp (EVar "Some") (EVar "text"))))))
 (DTypeSig false "listSize" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "listSize" ((PVar "xs")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PList)) (EVar "n")) (clause ((PVar "n") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "xs"))))
@@ -776,7 +774,7 @@ askAll cwd path text leaf reads authorities = go None None authorities
 (DFunDef false "foldNames" ((PTuple (PVar "stack") (PVar "len") (PVar "own")) (PCons (PVar "name") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString ".."))) (EBinOp "<=" (EVar "len") (EVar "own"))) (EMatch (EVar "stack") (arm (PList) () (EApp (EApp (EVar "foldNames") (ETuple (EListLit) (ELit (LInt 0)) (ELit (LInt 0)))) (EVar "rest"))) (arm (PCons PWild (PVar "below")) () (EApp (EApp (EVar "foldNames") (ETuple (EVar "below") (EBinOp "-" (EVar "len") (ELit (LInt 1))) (EBinOp "-" (EVar "len") (ELit (LInt 1))))) (EVar "rest")))) (EApp (EApp (EVar "foldNames") (ETuple (EBinOp "::" (EVar "name") (EVar "stack")) (EBinOp "+" (EVar "len") (ELit (LInt 1))) (EVar "own"))) (EVar "rest"))))
 (DTypeSig false "textBeneath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "textBeneath" ((PVar "text") (PVar "root")) (EIf (EBinOp "==" (EVar "root") (ELit (LString "/"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text"))) (EIf (EBinOp "==" (EVar "text") (EVar "root")) (EApp (EVar "Some") (ELit (LString ""))) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "text")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "root")) (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text"))) (EVar "None")))))
-(DTypeSig true "namesDirectory" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "namesDirectory" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "namesDirectory" ((PVar "p")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "p")) (EBinOp "==" (EVar "p") (ELit (LString ".")))) (EApp (EApp (EVar "endsWith") (ELit (LString "/."))) (EVar "p"))))
 (DData Public "Spelt" () ((variant "SpeltName" (ConPos)) (variant "SpeltSlash" (ConPos (TyCon "String"))) (variant "SpeltDots" (ConPos))) ())
 (DTypeSig true "endsInName" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -906,7 +904,7 @@ askAll cwd path text leaf reads authorities = go None None authorities
 (DFunDef false "fromRoot" ((PVar "names")) (EBinOp "++" (ELit (LString "/")) (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EVar "names"))))
 (DTypeSig true "appendComponent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "appendComponent" ((PVar "dir") (PVar "name")) (EIf (EBinOp "==" (EVar "dir") (ELit (LString "/"))) (EBinOp "++" (ELit (LString "/")) (EVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))))
-(DTypeSig true "pathText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
+(DTypeSig false "pathText" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "pathText" ((PVar "cwd") (PVar "p")) (EBlock (DoLet false false (PVar "own") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (EListLit) (EApp (EVar "reverseL") (EApp (EVar "pathComponents") (EVar "cwd"))))) (DoLet false false (PVar "count") (EApp (EVar "listSize") (EVar "own"))) (DoLet false false (PTuple (PVar "stack") PWild PWild) (EApp (EApp (EVar "foldNames") (ETuple (EVar "own") (EDictApp "count") (EDictApp "count"))) (EApp (EVar "pathComponents") (EVar "p")))) (DoLet false false (PVar "text") (EApp (EVar "fromRoot") (EApp (EVar "reverseL") (EVar "stack")))) (DoExpr (EIf (EBinOp ">=" (EApp (EVar "stringByteLength") (EVar "text")) (EVar "pathMax")) (EVar "None") (EApp (EVar "Some") (EVar "text"))))))
 (DTypeSig false "listSize" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")))
 (DFunDef false "listSize" ((PVar "xs")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PList)) (EVar "n")) (clause ((PVar "n") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "xs"))))
@@ -915,7 +913,7 @@ askAll cwd path text leaf reads authorities = go None None authorities
 (DFunDef false "foldNames" ((PTuple (PVar "stack") (PVar "len") (PVar "own")) (PCons (PVar "name") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString ".."))) (EBinOp "<=" (EVar "len") (EVar "own"))) (EMatch (EVar "stack") (arm (PList) () (EApp (EApp (EVar "foldNames") (ETuple (EListLit) (ELit (LInt 0)) (ELit (LInt 0)))) (EVar "rest"))) (arm (PCons PWild (PVar "below")) () (EApp (EApp (EVar "foldNames") (ETuple (EVar "below") (EBinOp "-" (EVar "len") (ELit (LInt 1))) (EBinOp "-" (EVar "len") (ELit (LInt 1))))) (EVar "rest")))) (EApp (EApp (EVar "foldNames") (ETuple (EBinOp "::" (EVar "name") (EVar "stack")) (EBinOp "+" (EVar "len") (ELit (LInt 1))) (EVar "own"))) (EVar "rest"))))
 (DTypeSig false "textBeneath" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "textBeneath" ((PVar "text") (PVar "root")) (EIf (EBinOp "==" (EVar "root") (ELit (LString "/"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text"))) (EIf (EBinOp "==" (EVar "text") (EVar "root")) (EApp (EVar "Some") (ELit (LString ""))) (EIf (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "text")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EApp (EVar "stringLength") (EVar "root")) (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "text"))) (EVar "text"))) (EVar "None")))))
-(DTypeSig true "namesDirectory" (TyFun (TyCon "String") (TyCon "Bool")))
+(DTypeSig false "namesDirectory" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "namesDirectory" ((PVar "p")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "p")) (EBinOp "==" (EVar "p") (ELit (LString ".")))) (EApp (EApp (EVar "endsWith") (ELit (LString "/."))) (EVar "p"))))
 (DData Public "Spelt" () ((variant "SpeltName" (ConPos)) (variant "SpeltSlash" (ConPos (TyCon "String"))) (variant "SpeltDots" (ConPos))) ())
 (DTypeSig true "endsInName" (TyFun (TyCon "String") (TyCon "Bool")))

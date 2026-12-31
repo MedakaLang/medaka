@@ -1,5 +1,5 @@
 # META
-source_lines=297
+source_lines=294
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), Pat(..), noBinderId, noDeclLoc}
@@ -58,19 +58,16 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- a unit of one: a unit exposes its wrappers among its bodies
 -- (`core_ir.linkedBody`), so a unit after it inlines them and calls the
 -- workers, which have rows as its other functions do.  A package is lowered
--- without them (`core_ir_lower.wrapsFunctions`).
+-- without them (`lower_passes.wrapsFunctions`).
 
 -- The prefix of a worker's name; `$` makes it unspellable.
-export
 workerPrefix : String
 workerPrefix = "$worker$"
 
-export
 workerName : String -> String
 workerName name = workerPrefix ++ name
 
 -- The origin family of a worker; its parts are the worker and its wrapper.
-export
 workerFamily : String
 workerFamily = "wrapped-function-worker"
 
@@ -311,11 +308,11 @@ isFreeAtom _ _ = False
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
-(DTypeSig true "workerPrefix" (TyCon "String"))
+(DTypeSig false "workerPrefix" (TyCon "String"))
 (DFunDef false "workerPrefix" () (ELit (LString "$worker$")))
-(DTypeSig true "workerName" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "workerName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "workerName" ((PVar "name")) (EBinOp "++" (EVar "workerPrefix") (EVar "name")))
-(DTypeSig true "workerFamily" (TyCon "String"))
+(DTypeSig false "workerFamily" (TyCon "String"))
 (DFunDef false "workerFamily" () (ELit (LString "wrapped-function-worker")))
 (DTypeSig false "workerArityCap" (TyCon "Int"))
 (DFunDef false "workerArityCap" () (ELit (LInt 8)))
@@ -386,11 +383,11 @@ isFreeAtom _ _ = False
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
-(DTypeSig true "workerPrefix" (TyCon "String"))
+(DTypeSig false "workerPrefix" (TyCon "String"))
 (DFunDef false "workerPrefix" () (ELit (LString "$worker$")))
-(DTypeSig true "workerName" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "workerName" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "workerName" ((PVar "name")) (EBinOp "++" (EVar "workerPrefix") (EVar "name")))
-(DTypeSig true "workerFamily" (TyCon "String"))
+(DTypeSig false "workerFamily" (TyCon "String"))
 (DFunDef false "workerFamily" () (ELit (LString "wrapped-function-worker")))
 (DTypeSig false "workerArityCap" (TyCon "Int"))
 (DFunDef false "workerArityCap" () (ELit (LInt 8)))
