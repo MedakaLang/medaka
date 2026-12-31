@@ -1,0 +1,187 @@
+-- The rule for an occurrence of a name: a variable, a constructor, a reference by identity,
+-- or a use that takes dictionaries.  Its scheme is instantiated and its obligations recorded.
+--
+-- Spec: DICT section 4 (the elaboration judgment).
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.tc_term_env.{lookupBinding, lookupMethodRow, lookupVar}
+import types.tc_scheme.{instantiateValueTracked}
+import types.registry.{spLookup}
+import types.tc_types.{refBindingId, EnvBinding(..), TcEnv(..), ModuleCtx}
+import types.tc_unify.{captureScope}
+import types.tc_solve.{
+  isLocalAbsName,
+  pushLocalDictApp,
+}
+import types.tc_shadow.{standaloneValueBinding}
+import types.tc_grants.{
+  grantOnlyBindingId,
+  recordGrantOcc,
+  recordInstanceFileBound,
+}
+import types.tc_occurrence.{
+  bindingDeclaredAt, inferDeclaredDictAt, inferDictAtFound,
+  instantiateVarTrackedDeclared, instantiateVarTrackedWithSubst, isGrantOnlyEv,
+  maybeStandaloneValueMono, methodOmittedVars, recordMethodObligationGuarded,
+  recordMethodObligationOwned, missedOccurrence, unboundVarFresh
+}
+import frontend.ast.{
+  stripLocE, EvId(..), Expr(..), Ident(..), NameRef(..), Ns(..)
+}
+import types.repr.{Mono(..), Scheme(..)}
+import support.ordmap.{
+  omInsert,
+  omLookup,
+}
+import list.{somes}
+
+-- An occurrence of a candidate local.  Once its binder has generalized with
+-- predicates the occurrence instantiates them; before that (a recursive use) it is
+-- recorded for `registerLocalAbs`.
+inferLocalDictAt : TcEnv -> String -> EvId -> Mono
+inferLocalDictAt env name ev =
+  match (omLookup
+    name
+    env.teDyn.dcModule.mcGraph.graphRun.localAbs.lasBinders.value)
+    Some (Some la) => match lookupVar env name
+      Some s =>
+        let inst = instantiateVarTrackedWithSubst env name 0 s
+        pushLocalDictApp
+          env.teDyn.dcModule
+          name
+          ev
+          la
+          inst.mtiSubstitution
+          (captureScope env.teDyn.dcModule ())
+          env.teDyn.dcModule.mcLoc
+          inst.mtiBody
+        inst.mtiBody
+      None => unboundVarFresh env.teDyn.dcModule name
+    Some None => inferVarId env name 0
+    None =>
+      recordLocalRecOcc env.teDyn.dcModule name ev
+      inferVarId env name 0
+
+recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
+recordLocalRecOcc mctx name ev =
+  let st = mctx.mcGraph.graphRun.localAbs
+  let occs =
+    (ev, captureScope mctx (), mctx.mcLoc)
+      :: optionOr [] (omLookup name st.lasRecOccs.value)
+  st.lasRecOccs := omInsert name occs st.lasRecOccs.value
+
+inferDictAt : TcEnv -> String -> EvId -> Mono
+inferDictAt env name ev
+  | isLocalAbsName name = inferLocalDictAt env name ev
+  | otherwise = inferGlobalDictAt env name ev
+
+inferGlobalDictAt : TcEnv -> String -> EvId -> Mono
+inferGlobalDictAt env name ev = match lookupVar env name
+  None => missedOccurrence env.teDyn.dcModule "unbound constrained fn" name
+  Some scheme =>
+    let inst = instantiateValueTracked env.teDyn.dcModule name scheme
+    let occurrence = (inst.mtiBody, inst.mtiSubstitution.misTypeSubst)
+    match bindingDeclaredAt env name inst
+      Some dc => inferDeclaredDictAt env.teDyn.dcModule name ev dc occurrence
+      None => inferDictAtFound env.teDyn.dcModule name ev inst
+
+-- An `EDictAt` use: a dictionary application, a grant-only use, or both.  The
+-- instantiation inference makes for it is recorded for its grants; a grant-only
+-- use is inferred exactly as the stamped variable it stands for.
+export
+inferGrantedAt : TcEnv -> String -> EvId -> Mono
+inferGrantedAt env name ev =
+  let st = env.teDyn.dcModule.mcGraph.graphRun.grants
+  st.gsLastInst := None
+  let t =
+    if isGrantOnlyEv env.teDyn.dcModule.mcGraph ev then
+      inferVarId env name (grantOnlyBindingId env.teDyn.dcModule name)
+    else
+      inferDictAt env name ev
+  match st.gsLastInst.value
+    Some (scheme, subst, rows) =>
+      recordGrantOcc env.teDyn.dcModule name ev scheme subst rows
+    None => ()
+  t
+
+-- [e] is an occurrence of [x] at the type [ty].  A name that is both a method and a
+-- value of the module has two schemes, and either may be the one it was typed by.
+export
+recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
+recordOccurrenceFileBound env e x ty =
+  each
+    ((Forall _ _ _ _ _ body) =>
+      recordInstanceFileBound env.teDyn.dcModule e body ty)
+    (occurrenceSchemes env (stripLocE e) x)
+
+occurrenceSchemes : TcEnv -> Expr -> String -> List Scheme
+occurrenceSchemes env (ERef _ (Global (i@(Ident NsCtor _ _)))) x =
+  somes [spLookup (Some i) x env.teCtors]
+occurrenceSchemes env _ x =
+  let own = map (v => v.vsScheme) (standaloneValueBinding env x)
+  somes [own, lookupVar env x]
+
+export
+inferVar : TcEnv -> String -> Mono
+inferVar env x = inferVarId env x 0
+
+-- #837: the id-carrying entry point.  id 0 (every non-ERef caller, e.g.
+-- inferInfix) is the bare-name fallback — byte-identical to the pre-#837 path.
+inferVarId : TcEnv -> String -> Int -> Mono
+inferVarId env x id = match maybeStandaloneValueMono env x
+  -- S4: bare value-position definer shadow → the standalone scheme.
+  Some m => m
+  None => inferVarPlainId env x id
+
+-- A stamped occurrence.  A reference to a constructor reads the constructor's
+-- scheme, not the value `lookupVar` prefers: a capitalised extern of the
+-- runtime catalog (`extern Ref`) holds the value row of the same spelling.
+export
+inferRef : TcEnv -> String -> NameRef -> Mono
+inferRef env x (Global (i@(Ident NsCtor _ _))) =
+  match spLookup (Some i) x env.teCtors
+    Some s => inferVarSchemeId env x 0 s
+    None => unboundVarFresh env.teDyn.dcModule x
+inferRef env x r = inferVarId env x (refBindingId env.teDyn.dcModule x r)
+
+inferVarPlainId : TcEnv -> String -> Int -> Mono
+inferVarPlainId env x id = match lookupBinding env x
+  Some b => inferVarBindingId env x id b
+  None => match lookupVar env x
+    Some s => inferVarSchemeId env x id s
+    None => unboundVarFresh env.teDyn.dcModule x
+
+-- The occurrence [x] of the binding [b]: its scheme, declared row and method row
+-- are all fields of the one row the environment holds for the spelling.
+inferVarBindingId : TcEnv -> String -> Int -> EnvBinding -> Mono
+inferVarBindingId env x id b =
+  let s = b.ebValue.vsScheme
+  let inst = instantiateVarTrackedDeclared env x id s b.ebValue.vsDeclared
+  match b.ebMethodRow
+    Some _ =>
+      recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
+    None =>
+      recordMethodObligationGuarded
+        env
+        x
+        s
+        inst.mtiBody
+        inst.mtiSubstitution
+        (methodOmittedVars env.teDyn.dcModule x)
+
+inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
+inferVarSchemeId env x id s = match lookupMethodRow env x
+  Some _ =>
+    let inst = instantiateVarTrackedWithSubst env x id s
+    recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
+  None =>
+    let inst = instantiateVarTrackedWithSubst env x id s
+    recordMethodObligationGuarded
+      env
+      x
+      s
+      inst.mtiBody
+      inst.mtiSubstitution
+      (methodOmittedVars env.teDyn.dcModule x)

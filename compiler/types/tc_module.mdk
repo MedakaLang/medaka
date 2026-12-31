@@ -12,6 +12,11 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`.
 
+import types.tc_signatures.{contractBinding, declareRigidVars, preunifySigsEx}
+import types.tc_match_checks.{checkDeferredMatches}
+import types.tc_literal_ranges.{checkFixedWidthLiterals, checkWideLiterals}
+import types.tc_expr_shape.{valueSpanLoc}
+import types.tc_discard.{settleIndexDiscards}
 import types.tc_term_env.{
   ordinaryEnvBinding, bindingWithStandalone, extendBindings, extendLocalVar,
   extendMethodRows, extendTermBindings, extendVars, legacyMethodSchemes,
@@ -202,11 +207,7 @@ import types.tc_decls_types.{
   checkDeclaredKinds, checkDeclAuthorityUses, checkEffectParams,
   checkExternAliases, refuseBinderRow
 }
-import types.tc_infer.{
-  checkDeferredMatches, checkFixedWidthLiterals, settleIndexDiscards,
-  checkWideLiterals, contractBinding, declareRigidVars, inferExpected,
-  inferMemberClauses, preunifySigsEx, valueSpanLoc
-}
+import types.tc_infer.{inferExpected, inferMemberClauses}
 import types.tc_groups.{
   GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
   checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,

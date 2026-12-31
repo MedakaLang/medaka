@@ -1,0 +1,148 @@
+-- A local binding's dictionary scope: opened before its right side is inferred, closed after,
+-- with the scheme and the abstraction context the binding takes recorded.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.tc_term_env.{lookupVar}
+import types.tc_types.{TcEnv(..), GraphCtx, ModuleCtx}
+import types.tc_mono.{
+  schemeIds,
+}
+import types.tc_state.{
+  currentScopeStore,
+  wLive,
+}
+import types.tc_unify.{openScope, captureScope, closeScope}
+import types.tc_solve.{
+  isLocalAbsName,
+}
+import types.tc_solve_check.{
+  liveCallObls,
+}
+import types.tc_groups.{
+  deferQuantified, recordSchemeContext, refuseOpenedContext, inferredContext
+}
+import frontend.ast.{LetBind(..)}
+import types.repr.{Scheme(..), VecObl}
+import types.scopes.{ScopeOwner(..)}
+import support.ordmap.{
+  omEmpty,
+}
+import types.evidence.{ScopeId(..)}
+import types.module_interface.{forgetLocalRows}
+import types.scopes as Scopes
+
+import types.tc_signatures.{declareRigidVars}
+
+-- Forget what a previous inference of the same binder left, before any member of
+-- its group is inferred (a group member's body records its siblings' uses): an
+-- earlier inference in this drive, or a check of the module id in an earlier one.
+export
+forgetLocalAbs : GraphCtx -> String -> Unit
+forgetLocalAbs gctx name =
+  forgetLocalRows gctx.graphRun.localAbs gctx.graphRun.grants name
+
+-- Enter a candidate local binder's own scope before its right-hand side is
+-- inferred.
+export
+openLocalScope : ModuleCtx -> String -> ScopeId
+openLocalScope mctx name =
+  let parent = captureScope mctx ()
+  let sid =
+    Scopes.freshScope
+      (currentScopeStore mctx.mcGraph ())
+      (Some parent)
+      mctx.mcCells.currentLevel.value
+      (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) parent).sfModuleId
+      (LocalBindingOwner name)
+  openScope mctx sid
+  sid
+
+-- The candidate local's scope, opened when the binder is a candidate.
+export
+openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
+openLocalScopeIf mctx name
+  | isLocalAbsName name =
+    forgetLocalAbs mctx.mcGraph name
+    Some (openLocalScope mctx name)
+  | otherwise = None
+
+export
+closeLocalScope : ModuleCtx -> Option ScopeId -> Unit
+closeLocalScope mctx (Some _) = closeScope mctx ()
+closeLocalScope _mctx None = ()
+
+-- Round-2 adversarial break "let-alias evasion" (#816): register a LOCAL
+-- binding's generalized scheme obligations exactly as processSCC does for
+-- top-level members, so a later use re-instantiates them into the
+-- call-obligation window every checker reads.  Before this, `let f = hh`
+-- (re-generalizing `hh : Num x => x -> x`) registered NOTHING: the RHS
+-- occurrence's obligation stayed on a var generalization then orphaned, Int
+-- defaulting satisfied it quietly, and `f x` at a method-scheme var sailed
+-- through check into an eval panic / native SEGFAULT.  Name collisions across
+-- bodies are safe: obligations are keyed by the scheme's own quantified ids,
+-- and substMonos skips ids a different scheme's instantiation does not map.
+--
+-- A local binding whose scheme keeps class predicates is dictionary-abstracted
+-- (`registerLocalAbs`): each use applies it to dictionaries solved at the use, so its
+-- constrained vars generalize and defer exactly as described above.
+-- Returns the context the binder generalized under.
+export
+registerLocalScheme : ModuleCtx ->
+  String ->
+  Scheme ->
+  Int ->
+  Int ->
+  Int ->
+  List VecObl
+registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
+  declareQuantified mctx sch
+  -- Obligations registered universally; do not gate to IMPL/DEFAULT
+  -- bodies only. See docs/spec/DICT-SEMANTICS.md § "4.1 `gen` at a local binder".
+  let addedObls = wLive mctx mctx.mcCells.implObls oblN0
+  let callOblsDelta = liveCallObls mctx callN0
+  -- The dict-slot's forwarded obligation is ALREADY in callOblsDelta as the
+  -- mirroring PCallSlot obligation recorded at inferDictAtFound (recordCallObligations,
+  -- beside pushDictApp), reaching `inferredContext` with the other call obligations;
+  -- re-deriving it would be a redundant second source.
+  let context =
+    registerLocalContext
+      mctx
+      x
+      sch
+      (inferredContext mctx callOblsDelta addedObls)
+  refuseOpenedContext mctx callOblsDelta addedObls context
+  context
+
+-- Defer a local binding's quantified variables, and keep and return the context
+-- its scheme generalized under, which [contextOver] gives for its variables.
+export
+registerLocalContext : ModuleCtx ->
+  String ->
+  Scheme ->
+  (List Int -> List VecObl) ->
+  List VecObl
+registerLocalContext mctx x sch contextOver =
+  deferQuantified mctx sch
+  let context = contextOver (schemeIds sch)
+  recordSchemeContext mctx omEmpty x context
+  context
+
+-- A generalized local's quantified variables are its uses' to choose, as a
+-- signature's are its callers' (DICT-SEMANTICS §3), so they are declared before
+-- its context is read off its goals: an instance that answers a goal only by
+-- binding one does not discharge it, the goal stays in the scheme, and each use
+-- poses it at its own instantiation to the binder enclosing that use.
+export
+declareQuantified : ModuleCtx -> Scheme -> Unit
+declareQuantified mctx sch =
+  declareRigidVars mctx (map intToString (schemeIds sch))
+
+-- the generalized (name, scheme) pairs of a just-closed local group
+export
+groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
+groupSchemesOf _env [] = []
+groupSchemesOf genv ((LetBind name _ _ _) :: rest) = match lookupVar genv name
+  Some sch => (name, sch) :: groupSchemesOf genv rest
+  None => groupSchemesOf genv rest

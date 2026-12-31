@@ -1,0 +1,185 @@
+-- A statement whose value is dropped: what is refused, and what the report says to write.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.registry.{HeadKey(..), headKeyOfCon}
+import support.diag_codes.{DiagCode(..)}
+import types.tc_types.{DynCtx(..), UObligation(..), ModuleCtx}
+import types.tc_mono.{
+  containsI,
+  headMonoNode,
+  headTyconMono,
+  headTyconNameMono,
+  tconBuiltin,
+}
+import types.tc_diag_text.{
+  discardedValueFix,
+  discardedValueMsg,
+}
+import types.tc_diag.{pushTypeErrorHelpFixAt, ppTypeHere}
+import types.tc_unify.{unifyIn}
+import types.tc_solve_check.{
+  numConstrainedIds,
+}
+import types.tc_groups.{exprLoc}
+import frontend.ast.{
+  Expr(..), Loc(..), TyConOrigin(..), isPreludeSpelling, preludeQualified
+}
+import types.repr.{Mono(..), Tyvar(..), normalize, ppMono}
+import support.util.{
+  anyList,
+  reverseL,
+}
+import frontend.desugar.{exprSpanLoc}
+import list.{partition}
+
+-- A bare (non-final, non-`let`) block statement discards its value.  A free
+-- result var (nothing downstream constrained it) is pinned to `Unit` via plain
+-- `unify` — always succeeds, and is exactly what "this value goes unused"
+-- means for an otherwise-unconstrained type.  A CONCRETE non-`Unit` type is a
+-- real mismatch, but routing it through bare `unify` would render the generic
+-- `Type mismatch: Int vs Unit` (ERROR-QUALITY.md dim 3/5: doesn't name the rule
+-- or offer the fix), so it is reported here instead with its own code and a
+-- one-token `fix` (`let _ = `) for the intentional-discard case.
+export
+checkStmtNotDiscarded : DynCtx -> List UObligation -> Mono -> Expr -> Unit
+checkStmtNotDiscarded dyn stmtObls t e
+  | isInPlaceIndexAssign t e = ()
+  | otherwise = match normalize t
+    TCon "Unit" _ => ()
+    TVar cell => match !cell
+      Unbound id _ =>
+        -- A variable a pending `Num` obligation constrains is a number of a
+        -- kind a later statement may still fix (`Float`), so the report says
+        -- "a number"; pinning it to `Unit` instead fails as `No impl of Num for Unit`.
+        if containsI id (numConstrainedIds stmtObls) then
+          pushDiscardedValueDesc dyn.dcModule "a number" e
+        else if isSetIndexMethod e then
+          dyn.dcModule.mcCells.indexDiscardsHeld :=
+            (t, dyn.dcModule, e) :: dyn.dcModule.mcCells.indexDiscardsHeld.value
+        else
+          unifyIn dyn t (tconBuiltin "Unit")
+      Link _ => panic "checkStmtNotDiscarded: normalize left a Link"
+    nt => pushDiscardedValueError dyn.dcModule nt e
+
+-- Judges each held statement whose container has a type by now, and with [final] every
+-- one.  Whether an index assignment may stand alone is a property of the container's
+-- type (`isInPlaceIndexAssign`), so an unknown one decides nothing at the statement; one
+-- that never becomes known may be a container whose `setIndex` returns the only copy of
+-- the update, and is refused.
+export
+settleIndexDiscards : ModuleCtx -> Bool -> Unit
+settleIndexDiscards mctx final = match mctx.mcCells.indexDiscardsHeld.value
+  [] => ()
+  held =>
+    let (due, kept) =
+      partition
+        ((container, _, _) =>
+          final || isSome (headTyconMono (normalize container)))
+        held
+    mctx.mcCells.indexDiscardsHeld := kept
+    each judgeIndexDiscard (reverseL due)
+
+judgeIndexDiscard : (Mono, ModuleCtx, Expr) -> Unit
+judgeIndexDiscard (container, at, e) = match normalize container
+  TCon "Unit" _ => ()
+  nt => if not (isInPlaceIndexAssign nt e) then pushDiscardedValueError at nt e
+
+-- `a[i] := v` desugars to `setIndex a i v` (`rewriteAssignIndex`, desugar.mdk), and
+-- `IndexMut.setIndex : c -> k -> v -> c` (core.mdk) returns the container.  The
+-- impls for `Array` and for the stdlib's `Vector` update their argument in place and
+-- return it, so a statement may drop the result.  Any other impl may return a new
+-- container and leave its argument alone, where dropping the result loses the update,
+-- so the exemption reads the type's identity, not its spelling: a program's own
+-- `Vector` is not the stdlib's.
+isInPlaceIndexAssign : Mono -> Expr -> Bool
+isInPlaceIndexAssign t e =
+  isSetIndexMethod e && anyList (== headTyconMono t) inPlaceIndexMutTypes
+
+inPlaceIndexMutTypes : List (Option HeadKey)
+inPlaceIndexMutTypes = [
+  Some (headKeyOfCon OriginBuiltin "Array"),
+  Some (headKeyOfCon (OriginModule "vector") "Vector"),
+]
+
+-- Whether a statement is a call of the `IndexMut` method: what `:=` on an index
+-- desugars to, or the method by its bare name.  A function of the program's own
+-- that is named `setIndex` is neither.
+isSetIndexMethod : Expr -> Bool
+isSetIndexMethod (ELoc _ e) = isSetIndexMethod e
+isSetIndexMethod (EDoOrigin _ e) = isSetIndexMethod e
+isSetIndexMethod (EAnnot e _) = isSetIndexMethod e
+isSetIndexMethod (EApp f _) = isSetIndexMethod f
+isSetIndexMethod (EMethodRef n) = isPreludeSpelling "setIndex" n
+isSetIndexMethod (EMethodAt n _ _) = isPreludeSpelling "setIndex" n
+isSetIndexMethod (EVar n) = n == preludeQualified "setIndex"
+isSetIndexMethod (ERef n _) = n == preludeQualified "setIndex"
+isSetIndexMethod (EVarAt n _) = n == preludeQualified "setIndex"
+isSetIndexMethod _ = False
+
+-- A discarded `Result` or `Option` is a positive (R26): the help names the propagation or
+-- the `bestEffort` discard, not `let _ =`, which would throw the error away unread.  A
+-- discarded `test.Expectation` is a check its test would skip, so its help names
+-- `expectAll`.  A discarded index assignment may hold the only copy of the update, so
+-- its help names the binding.  None of the four carries the `let _ =` edit as a machine
+-- fix, which an editor applies unread.
+pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
+pushDiscardedValueError mctx nt e =
+  let (help, fix) = match headTyconNameMono nt
+    Some "Result" => (
+      "propagate the error, or name the discard with `bestEffort \"<reason>\"`",
+      None,
+    )
+    Some "Option" => (
+      "handle the `None` case, rather than discarding the value",
+      None,
+    )
+    _ => otherDiscardHelp nt e
+  pushTypeErrorHelpFixAt
+    mctx
+    TDiscardedValue
+    (exprSpanLoc e)
+    (discardedValueMsg "`\{ppTypeHere mctx nt}`")
+    help
+    fix
+
+otherDiscardHelp : Mono -> Expr -> (String, Option (Loc, String))
+otherDiscardHelp nt e
+  | isTestExpectation nt = (
+    "a test has one expectation, its value, so this check would be skipped; combine the checks with `expectAll [...]`",
+    None,
+  )
+  | isSetIndexMethod e && isNone (headTyconMono nt) = (
+    "the container's type is not known here, and assigning to an index of one that is not changed in place loses the update; annotate it, as in `(c : Array Int)`",
+    None,
+  )
+  | isSetIndexMethod e = (
+    "assigning to an index returns the updated `\{ppMono nt}`; bind it, as in `let updated = c[k] := v`",
+    None,
+  )
+  | ppMono nt == "List Unit" = (
+    "to run a function on each element for its effect, write `each f xs`, which has type Unit",
+    None,
+  )
+  | otherwise = (
+    "bind it with `let _ = ...` if dropping the value is intentional",
+    discardedValueFix (exprLoc e),
+  )
+
+-- The stdlib's `test.Expectation`, matched by origin so that a program's own type of
+-- that name keeps the general help.
+isTestExpectation : Mono -> Bool
+isTestExpectation t = match headMonoNode t
+  TCon "Expectation" (OriginModule "test") => True
+  _ => False
+
+pushDiscardedValueDesc : ModuleCtx -> String -> Expr -> Unit
+pushDiscardedValueDesc mctx desc e =
+  pushTypeErrorHelpFixAt
+    mctx
+    TDiscardedValue
+    (exprSpanLoc e)
+    (discardedValueMsg desc)
+    "bind it with `let _ = ...` if dropping the value is intentional"
+    (discardedValueFix (exprLoc e))

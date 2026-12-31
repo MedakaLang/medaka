@@ -9,6 +9,8 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_stamp`, `tc_module`.
 
+import types.tc_signatures.{declareRigidVars}
+import types.tc_expr_shape.{valueSpanLoc}
 import types.tc_term_env.{extendVars}
 import types.tc_param_kinds.{
   appliedKinds, kindOfParams, declGradedScope, kindIsIndex, kindsEq
@@ -231,7 +233,7 @@ import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
 import types.tc_groups.{
   determineGoals, nestedRequireGoals, sccProtectedSignatureIds
 }
-import types.tc_infer.{declareRigidVars, inferBindingChecked, valueSpanLoc}
+import types.tc_infer.{inferBindingChecked}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
   implIfaceLoc,
