@@ -1,0 +1,163 @@
+-- compiler/tools/refindex_imports.mdk — the names a module's imports bring in scope, an
+-- explicit one before a wildcard's.
+
+import frontend.ast.{
+  UseMember(..), UsePath(..), useMemberOrigin, useMemberLocal, Decl(..)
+}
+import frontend.import_qualifier.{qualifierAliases}
+import frontend.visibility.{
+  explicitOverWild, importPathOf, useModId, viewFor, ExportView(..)
+}
+import hash_map.{HashMap}
+import support.util.{splitLast}
+import tools.refindex_context.{
+  Ctx, NameRow(..), membersIn, labelsIn, methodsIn, hmGetC, hmSetC, originFor,
+  importRowKey
+}
+import tools.refindex_exports.{addPrivate, surfaceRows, typeCtorRows}
+import tools.refindex_keys.{
+  nsMethod, nsIface, nsEffect, scopeSlot, namespaces, plainNamespaces, joinDotL
+}
+
+-- ── imports → this module's useEnv (all DUse, pub or not) ────────────────────
+-- Where one module's imports land.
+--   impEnv   : the module's useEnv
+--   impAlias : the modules each of its qualifiers names
+--   impClash : the further keys two imports of one rung bind a slot to
+--   impTrack : the module is a test subject, so every name it imports is also
+--              recorded private to it (`addPrivate`), which is how its sibling
+--              sees "the names the subject itself imports"
+public export data ImportScope = ImportScope {
+  impCtx : Ctx,
+  impMe : String,
+  impEnv : HashMap String String,
+  impAlias : HashMap String (List String),
+  impClash : HashMap String (List String),
+  impTrack : Bool,
+}
+
+-- One import's rows, each under its local name, bound in source order under
+-- `explicitOverWild`: a wildcard's row for a name an explicit import binds in that
+-- namespace is left out, so the explicit binding is the one `impEnv` keeps.
+export
+processImports : ImportScope -> List Decl -> List Decl -> Unit
+processImports sc decls examples =
+  bindImportRows
+    sc
+    (explicitOverWild importRowKey (_ => True) (importRows sc) decls)
+  bindImportRows sc (unboundRows sc (flatMap (importLabelRows sc) decls))
+  importAliases sc decls
+  importAliases sc (qualifierAliases (decls ++ examples) decls)
+
+bindImportRows : ImportScope -> List NameRow -> Unit
+bindImportRows sc rows =
+  each ((NameRow ns l originKey) => bindImported sc ns l originKey) rows
+
+-- Any import of a module brings every effect label it exports, bare
+-- (docs/spec/SYNTAX.md's import table), behind a label an import names.
+importLabelRows : ImportScope -> Decl -> List NameRow
+importLabelRows sc d = match importPathOf d
+  Some path if useModId path /= "core" =>
+    map
+      ((name, key) => NameRow nsEffect name key)
+      (labelsIn sc.impCtx (useModId path))
+  _ => []
+
+unboundRows : ImportScope -> List NameRow -> List NameRow
+unboundRows sc rows =
+  filter (row => isNone (hmGetC sc.impCtx sc.impEnv (importRowKey row))) rows
+
+importAliases : ImportScope -> List Decl -> Unit
+importAliases _ [] = ()
+importAliases sc ((DUse _ (UseAlias srcPath alias) _) :: rest) =
+  hmSetC
+    sc.impCtx
+    sc.impAlias
+    alias
+    (joinDotL srcPath :: optionOr [] (hmGetC sc.impCtx sc.impAlias alias))
+  importAliases sc rest
+importAliases sc ((DAttrib _ inner) :: rest) = importAliases sc (inner :: rest)
+importAliases sc (_ :: rest) = importAliases sc rest
+
+importRows : ImportScope -> Decl -> List NameRow
+importRows sc d = match importPathOf d
+  Some path => importPathRows sc path
+  None => []
+
+importPathRows : ImportScope -> UsePath -> List NameRow
+importPathRows sc (UseName ns) = match splitLast ns
+  Some (pre, nm) => importPlainRows sc (joinDotL pre) nm nm
+  None => []
+importPathRows sc (UseGroup srcPath members) =
+  flatMap (importMemberRows sc (joinDotL srcPath)) members
+importPathRows sc (UseWild srcPath) = importWildRows sc (joinDotL srcPath)
+importPathRows _ (UseAlias _ _) = []
+
+-- `import m.{T(..)}`: the constructors of `T` that `srcMod` exports enter scope
+-- under their own names, after the member itself; a plain member binds none
+-- (`importPlainRows`).
+importMemberRows : ImportScope -> String -> UseMember -> List NameRow
+importMemberRows sc srcMod m =
+  let o = useMemberOrigin m
+  let (own, ctors) = match m
+    UseMember _ True _ _ => (
+      importOneRows sc srcMod o (useMemberLocal m),
+      typeCtorRows sc.impCtx sc.impMe srcMod o,
+    )
+    _ => (importPlainRows sc srcMod o (useMemberLocal m), [])
+  own ++ ctors
+
+importOneRows : ImportScope -> String -> String -> String -> List NameRow
+importOneRows sc srcMod o l = flatMap (importNsRows sc srcMod o l) namespaces
+
+-- The rows of a plain member or a dotted name: `importOneRows` without a
+-- constructor row, since such an import binds no constructor
+-- (docs/spec/SYNTAX.md's import table).
+importPlainRows : ImportScope -> String -> String -> String -> List NameRow
+importPlainRows sc srcMod o l =
+  flatMap (importNsRows sc srcMod o l) plainNamespaces
+
+importNsRows : ImportScope ->
+  String ->
+  String ->
+  String ->
+  String ->
+  List NameRow
+importNsRows sc srcMod o l ns = match originFor sc.impCtx sc.impMe srcMod ns o
+  Some originKey => [NameRow ns l originKey]
+  None => []
+
+-- bring `<ns> <l>` into scope as `originKey`.  Every import this module binds comes
+-- through here before its own names do, so a slot already taken by another key is two
+-- imports of one rung.
+bindImported : ImportScope -> String -> String -> String -> Unit
+bindImported sc ns l originKey =
+  let slot = scopeSlot ns l
+  match hmGetC sc.impCtx sc.impEnv slot
+    Some prior if prior /= originKey =>
+      hmSetC
+        sc.impCtx
+        sc.impClash
+        slot
+        (prior :: optionOr [] (hmGetC sc.impCtx sc.impClash slot))
+    _ => ()
+  hmSetC sc.impCtx sc.impEnv slot originKey
+  if sc.impTrack then
+    addPrivate sc.impCtx sc.impMe ns l originKey
+    if ns == nsIface then trackMethods sc originKey
+
+-- A subject's sibling reads the methods of an interface the subject imports, though the
+-- import binds none of them.
+trackMethods : ImportScope -> String -> Unit
+trackMethods sc ifaceKey =
+  each
+    ((name, key) => addPrivate sc.impCtx sc.impMe nsMethod name key)
+    (methodsIn sc.impCtx ifaceKey)
+
+importWildRows : ImportScope -> String -> List NameRow
+importWildRows sc srcMod =
+  let exported = membersIn sc.impCtx False srcMod
+  let private = match viewFor sc.impCtx.sibs sc.impMe srcMod
+    FullView => membersIn sc.impCtx True srcMod
+    ExportedView => []
+  surfaceRows sc.impCtx srcMod exported private

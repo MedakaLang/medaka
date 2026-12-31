@@ -1,0 +1,266 @@
+-- compiler/tools/refindex_held.mdk — the index of a project built again after an edit: a
+-- module is walked again only when its text or an answer it was given has changed.
+
+import driver.loader.{siblingPairsAmong}
+import frontend.ast.{Decl(..)}
+import frontend.parser.{DeclPos, Positions}
+import hash_map.{HashMap, new as hmNew, get as hmGet, insertInPlace as hmSet}
+import list.{reverse}
+import string.{join}
+import tools.refindex_context.{
+  Ctx, ScopeWrite, ScopeRead(..), Answer, answerNow, applyScope, hmGetC, hmSetC,
+  newCtx, ownRows, indexOf
+}
+import tools.refindex_data.{RefIndex}
+import tools.refindex_defs.{collectPreludeValues}
+import tools.refindex_module.{Depth(..), indexAs}
+import tools.refindex_order.{getSrc, directImportIds, registerMidPaths}
+import tools.refindex_prelude.{
+  preludeDefEntries, fillPrelude, bindRows, preludeModules
+}
+import tools.refindex_sites.{bareDecl}
+
+-- What `buildSymbolIndex` indexes.  [siExamples] answers the doctests of a project file
+-- that [siParse] has parsed, as `doctestDecls` gives them.  [siRead] answers a file's text, [siParse] its
+-- declarations with each import naming a module id of [siProject] or [siLibrary]
+-- (`driver.loader.rekeyImports`); each is called at most once per file.  [siRoots] are
+-- the search roots the ids were minted over.
+--
+-- The files are gone through with what each imports before it.  [siWalked] is called
+-- with what a file recorded once it is indexed, which is nobody else's to change, and
+-- whether it is a project's file, whose uses are in it.  [siHeld] answers what an
+-- earlier build kept of a file and [siKeep] takes what this one makes; a file whose
+-- kept result still holds is neither parsed nor indexed, and [siReused] is called
+-- with its path in place of [siWalked].  What is kept of a file holds while its
+-- imports name the modules they did, which is the caller's to know: [siHeld] answers
+-- nothing for a file one of whose imports [siParse] would now key otherwise, or
+-- that has another path, package or root.
+public export data SymbolSources = SymbolSources {
+  siRead : String -> <IO> Option String,
+  siParse : String -> String -> <IO> Option (List Decl, Positions),
+  siExamples : String -> List (Decl, DeclPos),
+  siWalked : Bool -> RefIndex -> String -> Unit,
+  siRoots : List String,
+  siProject : List (String, String),
+  siLibrary : List (String, String),
+  siHeld : String -> <IO> Option Held,
+  siKeep : String -> Held -> Unit,
+  siReused : String -> Unit,
+}
+
+-- What indexing one module leaves: [ixImports] the modules it imports, [ixScope] its
+-- scope writes in order, and [ixReads] each question it asked of the scope tables,
+-- once, with the answer it had.
+public export data Indexed = Indexed {
+  ixImports : List String,
+  ixScope : List ScopeWrite,
+  ixReads : List (ScopeRead, Answer),
+}
+
+-- [reads] with each question once.  A module's questions are of other modules'
+-- tables, which do not change while it is indexed, so the answers to one agree.
+distinctReads : List (ScopeRead, Answer) -> List (ScopeRead, Answer)
+distinctReads reads =
+  let seen = hmNew ()
+  let kept = Ref []
+  each
+    ((read, answer) =>
+      let id = questionId read
+      if isNone (hmGet id seen) then
+        hmSet id () seen
+        kept := (read, answer) :: !kept)
+    reads
+  !kept
+
+questionId : ScopeRead -> String
+questionId (ReadOrigin False slot) = "o\{slot}"
+questionId (ReadOrigin True slot) = "h\{slot}"
+questionId (ReadMembers False mid) = "m\{mid}"
+questionId (ReadMembers True mid) = "k\{mid}"
+questionId (ReadLabels mid) = "l\{mid}"
+questionId (ReadTypes slot) = "t\{slot}"
+questionId (ReadCtors key) = "c\{key}"
+questionId (ReadMethods key) = "i\{key}"
+questionId (ReadRecord key) = "r\{key}"
+
+-- A module's result as kept: [hdText] is the digest of the text it was made from, and
+-- [hdKey] that with the prelude's and with what the set of files makes of the
+-- module: its id, how deep it is indexed, and the test sibling pair it is in.
+public export data Held = Held {
+  hdText : String,
+  hdKey : String,
+  hdIndexed : Indexed,
+}
+
+-- The files of one build: the digest of each text and each parse, made once.
+data Plan = Plan {
+  plSources : SymbolSources,
+  plTexts : HashMap String String,
+  plParses : HashMap String (Option (List Decl, Positions)),
+}
+
+textDigest : Plan -> String -> <IO> String
+textDigest plan path = match hmGet path plan.plTexts
+  Some digest => digest
+  None =>
+    let digest = match getSrc plan.plSources.siRead path
+      Some src => hashStringHex src
+      None => "?"
+    hmSet path digest plan.plTexts
+    digest
+
+parseOf : Plan -> String -> <IO> Option (List Decl, Positions)
+parseOf plan path = match hmGet path plan.plParses
+  Some parsed => parsed
+  None =>
+    let parsed =
+      andThen (getSrc plan.plSources.siRead path) (plan.plSources.siParse path)
+    hmSet path parsed plan.plParses
+    parsed
+
+-- The modules a file imports, from what is kept of the same text when there is any.
+importsOf : Plan -> String -> <IO> Option (List String)
+importsOf plan path = match plan.plSources.siHeld path
+  Some held if held.hdText == textDigest plan path =>
+    Some held.hdIndexed.ixImports
+  _ => map ((decls, _) => directImportIds decls) (parseOf plan path)
+
+-- A module of a plan: its id, its file and the ids of the modules it imports.
+public export data PlannedModule = PlannedModule {
+  modId : String,
+  path : String,
+  imports : List String,
+}
+
+-- `topoOrderModules` over a plan.
+orderModules : Ctx ->
+  Plan ->
+  List String ->
+  List (String, String) ->
+  <IO> List PlannedModule
+orderModules ctx plan first midPaths =
+  let byMid = hmNew ()
+  registerMidPaths ctx byMid midPaths
+  let visited = hmNew ()
+  let acc = Ref []
+  each (orderVisit ctx plan byMid visited acc) (first ++ map fst midPaths)
+  reverse !acc
+
+orderVisit : Ctx ->
+  Plan ->
+  HashMap String String ->
+  HashMap String Unit ->
+  Ref (List PlannedModule) ->
+  String ->
+  <IO> Unit
+orderVisit ctx plan byMid visited acc mid = match hmGetC ctx visited mid
+  Some _ => ()
+  None => match hmGetC ctx byMid mid
+    None => ()
+    Some path =>
+      hmSetC ctx visited mid ()
+      match importsOf plan path
+        None => ()
+        Some imports =>
+          each (orderVisit ctx plan byMid visited acc) imports
+          acc :=
+            PlannedModule { modId = mid, path = path, imports = imports }
+              :: !acc
+
+-- Index a project and the library it reads: every use in the project, and the
+-- declarations and instances of the library.  `runtime` and `core` come from the
+-- library too, so a prelude name has a definition.
+--
+-- A module is indexed into tables of its own, so what it records is a function of
+-- its text, the prelude's, and the answers the scope tables gave it.  It is kept with
+-- those, and not indexed again while the texts are the same and the tables answer
+-- as they did.
+export
+buildSymbolIndex : SymbolSources -> <IO> Unit
+buildSymbolIndex srcs =
+  let ctx = newCtx (siblingPairsAmong srcs.siRoots srcs.siProject)
+  let library = hmNew ()
+  each ((mid, _) => hmSetC ctx library mid ()) srcs.siLibrary
+  let plan = Plan { plSources = srcs, plTexts = hmNew (), plParses = hmNew () }
+  let roles = hmNew ()
+  each
+    (pair =>
+      hmSetC ctx roles pair.spSubject "subject"
+      hmSetC ctx roles pair.spSibling "sibling of \{pair.spSubject}")
+    ctx.sibs
+  let mods =
+    orderModules ctx plan ["runtime", "core"] (srcs.siLibrary ++ srcs.siProject)
+  -- `core` and `runtime` use each other's names, so both are in scope before either
+  -- is walked.
+  each (seedScope ctx plan mods) preludeModules
+  let prelude = join " " (map (preludeDigest plan mods) preludeModules)
+  each (indexFile ctx plan library roles prelude) mods
+
+pathOf : List PlannedModule -> String -> Option String
+pathOf mods wanted = map (m => m.path) (find (m => m.modId == wanted) mods)
+
+preludeDigest : Plan -> List PlannedModule -> String -> <IO> String
+preludeDigest plan mods wanted = match pathOf mods wanted
+  Some path => textDigest plan path
+  None => "-"
+
+seedScope : Ctx -> Plan -> List PlannedModule -> String -> <IO> Unit
+seedScope ctx plan mods wanted =
+  match andThen (pathOf mods wanted) (parseOf plan)
+    None => ()
+    Some (decls, _) =>
+      let inScope = collectPreludeValues ctx wanted decls
+      each (noteValue ctx inScope) decls
+      bindRows ctx (preludeDefEntries inScope wanted decls)
+
+-- Every module is compiled with the prelude's declarations, so one the prelude keeps
+-- to itself is in scope there too.
+noteValue : Ctx -> HashMap String Unit -> Decl -> Unit
+noteValue ctx s d = match bareDecl d
+  DFunDef _ name _ _ _ _ => hmSetC ctx s name ()
+  _ => ()
+
+-- A module is done after the modules it imports, so the tables hold then what they
+-- would in a build from nothing, and a kept result whose questions they answer as
+-- before is the result indexing would give.  A module of an import cycle is done
+-- before one it imports, which answers it nothing then.
+--
+-- The tables say nothing of three things a result also follows from: the module's
+-- id, whether it is indexed as a library's, and its test sibling pair ([roles]),
+-- since a module with a sibling records the names it keeps to itself.  Those are in
+-- the key a result is kept under.
+indexFile : Ctx ->
+  Plan ->
+  HashMap String Unit ->
+  HashMap String String ->
+  String ->
+  PlannedModule ->
+  <IO> Unit
+indexFile ctx plan library roles prelude (PlannedModule { modId = mid, path, imports }) =
+  let srcs = plan.plSources
+  let text = textDigest plan path
+  let depth = if isSome (hmGetC ctx library mid) then Surface else Whole
+  let shape = if depth == Whole then "whole" else "surface"
+  let role = optionOr "" (hmGetC ctx roles mid)
+  let key = "\{text} \{prelude} \{mid} \{shape} \{role}"
+  let isPrelude = any (== mid) preludeModules
+  let fresh (decls, positions) =
+    let own = ownRows ctx mid
+    let examples = if depth == Whole then srcs.siExamples path else []
+    indexAs depth own mid path decls positions examples
+    if isPrelude then fillPrelude ctx
+    srcs.siWalked (depth == Whole) (indexOf own) path
+    let made = Indexed {
+      ixImports = imports,
+      ixScope = reverse !own.scopeLog,
+      ixReads = distinctReads !own.scopeReads,
+    }
+    srcs.siKeep path Held { hdText = text, hdKey = key, hdIndexed = made }
+  let answered (read, was) = answerNow ctx read == was
+  match srcs.siHeld path
+    Some held if held.hdKey == key
+      && not isPrelude
+      && all answered held.hdIndexed.ixReads =>
+      each (applyScope ctx) held.hdIndexed.ixScope
+      srcs.siReused path
+    _ => each fresh (toList (parseOf plan path))

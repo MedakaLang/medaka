@@ -45,7 +45,7 @@ import support.util.{envOr}
 import tools.index_entry.{Extra, decodeEntry, encodeEntry}
 import tools.index_maker.{makerOf}
 import tools.index_wire.{markedBelow}
-import tools.refindex.{Held}
+import tools.refindex_held.{Held}
 import tools.run_cache.{binaryIdentity, modifiedAt}
 
 -- [stDir] holds the entries, and [stScope] is what each of them says it is for;

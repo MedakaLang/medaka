@@ -9,9 +9,8 @@ import test.{expectEach, expectEqual, expectNone}
 import frontend.parser.{parse}
 import hash_map.{new as hmNew, get as hmGet}
 import list.{sort}
-import tools.refindex.{
-  ImportScope(..), addExport, processImports, registerReExports
-}
+import tools.refindex_imports.{ImportScope(..), processImports}
+import tools.refindex_exports.{addExport, registerReExports}
 import tools.refindex_keys.{
   mkKey, nsCtor, nsEffect, nsIface, nsMethod, nsTy, nsVal, scopeSlot, sep
 }

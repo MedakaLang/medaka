@@ -27,7 +27,7 @@ import tools.packed_index.{
 import tools.doc.{docsAbove}
 import tools.index_entry.{decodeEntry, encodeEntry}
 import tools.index_store.{checkoutOf, keptScopes, pruneStore, scopeOf, storeIn}
-import tools.refindex.{Held(..)}
+import tools.refindex_held.{Held(..)}
 import tools.refindex_data.{ImplSite(..)}
 import hash_map as HashMap
 import array.{get as textAt}

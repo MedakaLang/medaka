@@ -61,9 +61,9 @@ import tools.packed_index.{
 import tools.refindex_data.{
   DeclForm(..), Declared(..), ImplSite(..), LooseUse(..), RefIndex(..)
 }
-import tools.refindex.{
-  SymbolSources(..), Held, buildSymbolIndex, doctestDecls, enumerateWithin
-}
+import tools.refindex_held.{SymbolSources(..), Held, buildSymbolIndex}
+import tools.refindex_module.{doctestDecls}
+import tools.refindex_order.{enumerateWithin}
 import tools.refindex_walk.{binaryKey, unaryKey}
 import tools.refindex_keys.{mkKey, nsCtor, nsEffect, nsField, nsMethod, nsTy}
 export import tools.source_tokens.{Tok(..), identifierTokens}

@@ -27,7 +27,7 @@ import tools.refindex_context.{
   Answer(..), NameRow(..), ScopeRead(..), ScopeWrite(..)
 }
 import tools.refindex_data.{DeclForm(..), Declared(..), ImplSite(..)}
-import tools.refindex.{Held(..), Indexed(..)}
+import tools.refindex_held.{Held(..), Indexed(..)}
 import tools.source_tokens.{Tok(..)}
 
 -- A use in a file of a name that no source declares, by namespace and name.

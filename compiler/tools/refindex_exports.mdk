@@ -1,0 +1,199 @@
+-- compiler/tools/refindex_exports.mdk — what a module exports, its own names and those it
+-- re-exports, entered in the tables a later module reads.
+
+import frontend.ast.{UseMember(..), UsePath(..), Decl(..)}
+import frontend.visibility.{carriedRows, isSubjectIn}
+import hash_map.{HashMap, new as hmNew}
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import support.util.{splitLast}
+import tools.refindex_context.{
+  Ctx, ScopeWrite(..), scope, NameRow(..), originTable, originIn, membersIn,
+  typesIn, ctorsIn, hmGetC, hmSetC, originFor
+}
+import tools.refindex_defs.{DefEntry(..)}
+import tools.refindex_keys.{
+  nsVal, nsTy, nsCtor, nsMethod, nsIface, nsEffect, scopeSlot, mkKey, keyModId,
+  namespaces, plainNamespaces, joinDotL
+}
+import tools.refindex_sites.{bareDecl}
+
+-- ── env + export assembly (per module, in dependency order) ──────────────────
+-- Imports go into this module's useEnv first and its own defs (pub or not) over them,
+-- since a module's own declaration is the nearer rung; PUBLIC defs also become
+-- export origins.  Imports resolve local names to the ORIGIN key of an already-
+-- processed dependency; `pub import` re-exports thread the true origin forward.
+export
+addOwnToEnv : Ctx ->
+  HashMap String String ->
+  HashMap String (List String) ->
+  List DefEntry ->
+  Unit
+addOwnToEnv ctx useEnv clash xs0 = go xs0
+  where
+    go [] = ()
+    go ((DefEntry ns name key _ _ _) :: rest) =
+      let slot = scopeSlot ns name
+      hmSetC ctx useEnv slot key
+      hmSetC ctx clash slot []
+      go rest
+
+export
+registerExports : Ctx -> String -> List DefEntry -> List Decl -> Unit
+registerExports ctx mid ownDefs decls =
+  registerOwnExports ctx mid ownDefs
+  registerReExports ctx mid ownDefs decls
+
+registerOwnExports : Ctx -> String -> List DefEntry -> Unit
+registerOwnExports ctx mid xs0 = go xs0
+  where
+    go [] = ()
+    go ((DefEntry ns name key _ pub _) :: rest) =
+      whenPub ctx mid ns name key pub
+      go rest
+
+whenPub : Ctx -> String -> String -> String -> String -> Bool -> Unit
+whenPub ctx mid ns name key True = addExport ctx mid ns name key
+whenPub ctx mid ns name key False =
+  if isSubjectIn ctx.sibs mid then addPrivate ctx mid ns name key
+
+-- record a non-exported name of a test subject, visible to its sibling only:
+-- the subject's own private defs and every name the subject imports.
+export
+addPrivate : Ctx -> String -> String -> String -> String -> Unit
+addPrivate ctx mid ns name originKey = addEntry ctx True mid ns name originKey
+
+-- record `<mid> exports <name>@<ns>` with origin key, both in the flat originOf
+-- map (O(1) member lookup) and the per-module list (wildcard enumeration).
+addExport : Ctx -> String -> String -> String -> String -> Unit
+addExport ctx mid ns name originKey =
+  addEntry ctx False mid ns name originKey
+  if ns == nsEffect then scope ctx (EffectLabel mid name originKey)
+
+addTypeOrigin : Ctx -> String -> String -> Unit
+addTypeOrigin ctx slot originKey =
+  let known = optionOr [] (hmGetC ctx ctx.tyOrigins slot)
+  -- Bound: the types of one name one module exports.
+  -- lint-disable-next-line rule-list-as-set
+  if not (any (== originKey) known) then scope ctx (TypeOrigin slot originKey)
+
+addEntry : Ctx -> Bool -> String -> String -> String -> String -> Unit
+addEntry ctx hidden mid ns name originKey =
+  let slot = mkKey mid ns name
+  let flat = originTable ctx hidden
+  -- a module's own declaration is what its name exports, over one it re-exports
+  if hmGetC ctx flat slot /= Some slot then
+    scope ctx (Origin hidden slot originKey)
+  if ns == nsTy then addTypeOrigin ctx slot originKey
+  scope ctx (Member hidden mid ns name originKey)
+
+-- The rows [mid]'s `export import`s carry, but for a name the module exports a
+-- declaration of its own under.
+registerReExports : Ctx -> String -> List DefEntry -> List Decl -> Unit
+registerReExports ctx mid ownDefs decls = match reExportPaths decls
+  [] => ()
+  paths =>
+    let rowsOf = reExportRows ctx mid
+    let slotOf = carriedSlot ctx
+    let ownSlot (DefEntry ns name key _ pub _) =
+      if pub then Some (slotOf (NameRow ns name key)) else None
+    let own = omFromNames (filterMap ownSlot ownDefs) omEmpty
+    addExports
+      ctx
+      mid
+      (filter
+        (row => not (omHasKey (slotOf row) own))
+        (carriedRows slotOf (map slotOf << rowsOf) rowsOf paths))
+
+export
+addExports : Ctx -> String -> List NameRow -> Unit
+addExports ctx mid rows =
+  each ((NameRow ns name key) => addExport ctx mid ns name key) rows
+
+reExportPaths : List Decl -> List UsePath
+reExportPaths decls =
+  filterMap
+    (d => match bareDecl d
+      DUse True path _ => Some path
+      _ => None)
+    decls
+
+-- The name a carried row settles: a value and a method share one namespace, and a
+-- type and an interface, both filed under `nsTy`, do not.
+carriedSlot : Ctx -> NameRow -> String
+carriedSlot ctx (NameRow ns name key) =
+  let ifaceKey = mkKey (keyModId key) nsIface name
+  let space =
+    if ns == nsMethod then
+      nsVal
+    else if ns == nsTy && isSome (originIn ctx False ifaceKey) then
+      nsIface
+    else
+      ns
+  scopeSlot space name
+
+-- The rows an `export import` of [path] carries, in
+-- every namespace its source exports the name under.  Only a `T(..)` member carries a
+-- constructor.
+reExportRows : Ctx -> String -> UsePath -> List NameRow
+reExportRows ctx _ (UseName ns) = match splitLast ns
+  Some (pre, nm) => exportedRows ctx (joinDotL pre) nm plainNamespaces
+  None => []
+reExportRows ctx mid (UseGroup srcPath members) =
+  flatMap (memberReExports ctx mid (joinDotL srcPath)) members
+reExportRows ctx _ (UseWild srcPath) =
+  let srcMod = joinDotL srcPath
+  surfaceRows ctx srcMod (membersIn ctx False srcMod) []
+reExportRows _ _ (UseAlias _ _) = []
+
+memberReExports : Ctx -> String -> String -> UseMember -> List NameRow
+memberReExports ctx mid srcMod (UseMember o True _ _) =
+  exportedRows ctx srcMod o namespaces ++ typeCtorRows ctx mid srcMod o
+memberReExports ctx _ srcMod (UseMember o False _ _) =
+  exportedRows ctx srcMod o plainNamespaces
+
+exportedRows : Ctx -> String -> String -> List String -> List NameRow
+exportedRows ctx srcMod o =
+  filterMap (ns => map (NameRow ns o) (originIn ctx False (mkKey srcMod ns o)))
+
+-- What a wildcard import of [mid] binds, from the rows it exports and, for its test
+-- sibling, the rows [hidden] it keeps to itself: its own declaration of a name settles
+-- the name in its namespace (docs/spec/SHADOW-SEMANTICS.md L10(a)).  Two methods both
+-- stay, unless the other came by an import the module does not re-export.
+export
+surfaceRows : Ctx -> String -> List NameRow -> List NameRow -> List NameRow
+surfaceRows ctx mid exported hidden =
+  let keys = hmNew ()
+  each (r => hmSetC ctx keys r.key ()) exported
+  each (r => hmSetC ctx keys r.key ()) hidden
+  let holds m ns name = isSome (hmGetC ctx keys (mkKey m ns name))
+  -- An interface's name is filed under `nsTy` too, and there an interface and a type
+  -- do not hide each other.
+  let kept hidesMethod (NameRow ns name key) =
+    let own space = holds mid space name
+    key == mkKey mid ns name
+      || not (if ns == nsMethod then
+        own nsVal || hidesMethod && own nsMethod
+      else if ns == nsVal then
+        own nsVal || own nsMethod
+      else if ns == nsTy then
+        own nsTy && own nsIface == holds (keyModId key) nsIface name
+      else
+        own ns)
+  filter (kept False) exported ++ filter (kept True) hidden
+
+-- The constructors `o(..)` brings from [srcMod] as importer [me] reads it: those of the
+-- type the name denotes there, a constructor of another declaration under one of their
+-- spellings left out.
+export
+typeCtorRows : Ctx -> String -> String -> String -> List NameRow
+typeCtorRows ctx me srcMod o
+  | isNone (originFor ctx me srcMod nsTy o) = []
+  | otherwise =
+    let slot = mkKey srcMod nsTy o
+    let types = typesIn ctx slot
+    let named = if any (== slot) types then [slot] else types
+    let homes = map keyModId named
+    let rowOf c = do
+      key <- originFor ctx me srcMod nsCtor c
+      if elem (keyModId key) homes then Some (NameRow nsCtor c key) else None
+    filterMap rowOf (flatMap (ctorsIn ctx) named)
