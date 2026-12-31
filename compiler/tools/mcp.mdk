@@ -1,162 +1,142 @@
-import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
-import tools.source_snapshot.{
-  SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
+-- compiler/tools/mcp.mdk — the `medaka mcp` server: a JSON-RPC 2.0 session over stdio that
+-- answers coding agents.  It holds the handshake, the registry of the tools (`mcpTools`)
+-- with the dispatch of a call to one, and the session loop; each tool is a module.
+--
+-- A message is one line of JSON, not a `Content-Length` frame as in `tools/lsp.mdk`: the
+-- transport is newline-delimited, and `json.render` writes no line break.
+
+import driver.check_json.{
+  checkJsonText, checkJsonFileParts, CheckFiles(..), ppCheckJson
 }
-import tools.snapshot_syntax.{
-  PreparedSyntax, parseSnapshotSyntax, snapshotSyntaxResult,
-  snapshotSyntaxSnapshot, snapshotSyntaxSource, defaultParseOptions
-}
-import tools.syntax_cache.{
-  SyntaxCache, emptySyntaxCache, defaultSyntaxCacheLimits, lookupSyntax,
-  insertSyntax
-}
-import frontend.syntax_source.{syntaxSourceText}
-import tools.syntax_queries.{symbolsFromRecovered, jPosition}
-import tools.lsp_diagnostics.{diagnosticJsonOr}
-import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import driver.diag_json.{cjAllToJson, cjFileDiags}
+import driver.diagnostic_value.{messageText, diagIsError, FileDiags(..)}
+import driver.emitter_stamp.{listenForEmitters}
 import driver.errors_beside.{errorsBeside}
+import driver.interface_files.{
+  seedCheckedNotice, servedHeadsUnlessProfile, PreludeInputs, stdlibModuleParser
+}
 import driver.judge_text.{judgeText}
+import driver.loader.{targetSearchRoots}
+import driver.parse_diag_adapter.{parseDiagnosticToDiag}
+import driver.profile_select.{carryManifestProfile}
+import driver.source_stamp.{BuildSources}
+import frontend.desugar.{desugarStamped}
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import frontend.parser.{
+  parseResult, parseErrorLine, parseErrorCol, parseErrorMessage
+}
 import frontend.recovery_result.{
   SourceExtent(..), InvalidReason(..), RecoveryStop(..),
   RecoveryCompleteness(..), invalidExtent, invalidReason, invalidRegions,
   recoveredDiagnostics, recoveredCompleteness
 }
--- compiler/tools/mcp.mdk — the `medaka mcp` MCP (Model Context Protocol) server.
---
--- Foundation for the `medaka mcp` workstream (#246 / #247): a JSON-RPC 2.0
--- server over stdio that exposes the compiler to coding agents.  Everything a
--- later tool needs bolts onto the TOOL REGISTRY seam near the bottom of this file.
---
--- Framing (deliberately NOT lsp.mdk's Content-Length):
---   MCP stdio transport is **newline-delimited JSON** — exactly one JSON object
---   per line, no embedded newlines within a message.  We rely on json.render
---   emitting single-line output (it escapes '\n' → \n inside strings and uses
---   only `,`/`{}`/`[]` separators, so a value can never straddle two lines) and
---   read one line at a time with readLineOpt.
---
--- Channels:
---   stdout is the EXCLUSIVE protocol channel — every byte written there must be
---   a framed JSON-RPC message.  All logging goes to stderr via `logMcp`; a stray
---   stdout write corrupts the stream.
---
--- The json layer (parse/render/ctors) IS imported — it is already exported
--- and drags no new type surface.  A few tiny helpers (responseMsg, the
--- fieldOr/fieldStr/methodOf accessors, errorMsg, unit) are IMPORTED from
--- lsp.mdk, which exports them.
-
+import frontend.syntax_source.{syntaxSourceText}
+import hash_map as H
 import json.{
   Json(..), jObject, jArray, render, parse, get, asString, asInt, asArray,
   asObject
 }
-import hash_map as H
-import list.{
-  head, partition, sortOn, unique, findMap, zipWith, take, lookup, reverse
-}
-import string.{stripCR, stripPrefix, byteLength, endsWith}
+import list.{head, partition, sortOn, unique, zipWith, take, lookup, reverse}
 import string as Str
-import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
-import driver.source_stamp.{BuildSources(..)}
-import tools.agent_symbols.{Session, flushStores, newSession}
-import tools.mcp_dispatch.{
-  errorAtLine, explainDescription, explainReply, explainSchema, isTokenOnLine,
-  refusedLines, saysWhere
-}
-import tools.change_check.{declaresMain}
-import tools.agent_rename.{wordMentions}
-import tools.mcp_edits.{
-  defaultLimit, renameDescription, renameReply, renameSchema
-}
-import tools.rename_check.{fieldReaders}
-import tools.text_edits.{lineEdits}
-import tools.mcp_schema.{argumentFault}
-import tools.mcp_summary.{
-  counted, diagnosticsSummary, fileLines, intField, items
-}
-import tools.mcp_changed.{
-  Change(..), Changed(..), changeOf, changedSince, checkWithDependents, homeOf,
-  inProject, manifestsByPlace, nothingChanged, placeOf
-}
-import tools.mcp_navigation.{
-  asksForSearch, boolField, definitionReply, fileUsesReply, findSchema,
-  identifiersOnLine, implementationsReply, referencesReply, searchReply
-}
-import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
-import tools.request_id.{requestIdIn}
-import tools.mcp_reply.{
-  ReplyBody(..), ReplyStyle(..), ToolReply(..), replyStyle, structuredParts,
-  toolResult
-}
-import tools.mcp_telemetry.{
-  TraceContext(..), TraceSettings(..), beginCall, finishCall, recordProtocol
-}
+import string.{stripCR, stripPrefix, endsWith}
+import support.path.{canonicalOrSelf, hostTextAt}
+import support.pinned_paths.{pinnedRefusal}
+import support.replace_file.{rewriteSource}
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position,
   clampSourcePositionToOffset, sourceEndUtf16Position
 }
-import driver.diagnostic_value.{
-  messageText, diagIsError, Diag(..), FileDiags(..)
+import support.util.{joinWith, envOr}
+import tools.agent_rename.{wordMentions}
+import tools.agent_symbols.{Session, flushStores, newSession}
+import tools.change_check.{declaresMain}
+import tools.doctest.{
+  Example, ExResult(..), exResultJsonFields, RunResult(..), Engine(..),
+  engineName, exampleInput, exampleLine, runPassed, runFailed, runErrors,
+  runDetails
 }
-import driver.diag_json.{cjAllToJson, cjFileDiags}
-import driver.check_json.{
-  checkJsonText, checkJsonFileParts, CheckFiles(..), ppCheckJson
-}
-import tools.target_gate.{checkTargetJson, entryTargetRefusal}
-import tools.lsp_hover.{typeAtPoint, typeAtPointsWithIndex}
-import tools.lsp_placement.{uriOfPath}
-import tools.lsp_message.{responseMsg, errorMsg, fieldOr, fieldStr, methodOf}
-import tools.lint_cmd.{
-  lintFilesToDiagQuads, lintRunOf, projectJsonFindings, dropQuadParse
-}
-import frontend.ast.{Loc(..)}
-import frontend.desugar.{desugarStamped}
-import frontend.parser.{
-  parseResult, parseErrorLine, parseErrorCol, parseErrorMessage
-}
-import frontend.lexer.{tokenizeWithOffsetPairs}
+import tools.eval_props.{propFailureKindJson}
 import tools.fmt.{formatSourceChecked, formattedParseFault}
-import support.pinned_paths.{pinnedRefusal}
-import support.replace_file.{rewriteSource}
 import tools.lint.{
   Finding, LintedSource, mergeProjectIntoTriples, splitLintNames,
   StdlibIndexError(..), indexForRun, StdlibIndex
 }
-import driver.loader.{targetSearchRoots}
-import tools.target_parse.{TestTarget(..), singleRootId}
+import tools.lint_cmd.{
+  lintFilesToDiagQuads, lintRunOf, projectJsonFindings, dropQuadParse
+}
+import tools.lsp_diagnostics.{diagnosticJsonOr}
+import tools.lsp_hover.{typeAtPoint, typeAtPointsWithIndex}
+import tools.lsp_message.{responseMsg, errorMsg, fieldOr, fieldStr, methodOf}
+import tools.lsp_placement.{uriOfPath}
+import tools.mcp_changed.{
+  Change, changeOf, changedSince, checkWithDependents, homeOf, inProject,
+  manifestsByPlace, nothingChanged, placeOf
+}
+import tools.mcp_dispatch.{
+  errorAtLine, explainDescription, explainReply, explainSchema, isTokenOnLine,
+  refusedLines, saysWhere
+}
+import tools.mcp_edits.{
+  defaultLimit, renameDescription, renameReply, renameSchema
+}
+import tools.mcp_identity.{identityRequested}
+import tools.mcp_navigation.{
+  asksForSearch, boolField, definitionReply, fileUsesReply, findSchema,
+  identifiersOnLine, implementationsReply, referencesReply, searchReply
+}
+import tools.mcp_notices.{stalePreludeNotice, noticedResult, attachIdentity}
+import tools.mcp_reply.{
+  ReplyBody(..), ReplyStyle(..), ToolReply(..), replyStyle, structuredParts,
+  succeeded, failed, toolArgError, cannotReadFile, firstUnreadable
+}
+import tools.mcp_schema.{argumentFault, pathsArg}
+import tools.mcp_summary.{
+  counted, diagnosticsSummary, fileLines, intField, items
+}
+import tools.mcp_telemetry.{
+  TraceContext(..), TraceSettings(..), beginCall, finishCall, recordProtocol
+}
+import tools.mcp_wire.{writeMessage, logMcp, logMcpCall, responseWireSize}
 import tools.probe_transcript.{emptyInputRef}
+import tools.prop_runner.{
+  propResultName, propResultDetail, propResultEngine, propResultSeed,
+  propResultCases, propResultFailureKind
+}
+import tools.rename_check.{fieldReaders}
+import tools.request_id.{requestIdIn}
+import tools.snapshot_syntax.{
+  PreparedSyntax, parseSnapshotSyntax, snapshotSyntaxResult,
+  snapshotSyntaxSnapshot, snapshotSyntaxSource, defaultParseOptions
+}
+import tools.source_snapshot.{
+  SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
+}
+import tools.syntax_cache.{
+  SyntaxCache, emptySyntaxCache, defaultSyntaxCacheLimits, lookupSyntax,
+  insertSyntax
+}
+import tools.syntax_queries.{symbolsFromRecovered, jPosition}
+import tools.target_gate.{checkTargetJson, entryTargetRefusal}
+import tools.target_parse.{TestTarget(..), singleRootId}
 import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
 import tools.test_json.{
   cliAllDoctestRunsOk, cliNotRunField, cliPrimaryEngineName, noneNotRun
 }
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
-import tools.test_report.{
-  GradedReport(..), cliCountFailedGradedTests, cliCountPassedGradedTests,
-  cliCountPassedGradedProps, cliCountFailedGradedProps, gradedRows,
-  propLineField
-}
-import driver.interface_files.{
-  lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
-  PreludeInputs(..), stdlibModuleParser
-}
-import driver.profile_select.{carryManifestProfile}
-import types.target_profile.{selectedProfile}
-import tools.doctest.{
-  Example, ExResult(..), exResultJsonFields, RunResult(..), Engine(..),
-  engineName, exampleInput, exampleLine, runPassed, runFailed, runErrors,
-  runDetails
-}
-import tools.prop_runner.{
-  propResultName, propResultDetail, propResultEngine, propResultSeed,
-  propResultCases, propResultFailureKind
-}
-import tools.eval_props.{propFailureKindJson}
 import tools.test_pins_report.{
   GradedTest, gradedTestIssue, gradedTestPinDetail, gradedTestRaw,
   gradedTestStatus, knownRedCountTests, GradedProp, gradedPropRaw,
   gradedPropPassed, gradedPropStatus, gradedPropRawStatus, gradedPropIssue,
   gradedPropPinDetail, knownRedCountProps
 }
-import support.util.{joinWith, envOr}
+import tools.test_report.{
+  GradedReport(..), cliCountFailedGradedTests, cliCountPassedGradedTests,
+  cliCountPassedGradedProps, cliCountFailedGradedProps, gradedRows,
+  propLineField
+}
+import tools.text_edits.{lineEdits}
+import types.target_profile.{selectedProfile}
 
 -- ── protocol / server identity ──────────────────────────────────────────────
 
@@ -182,149 +162,6 @@ negotiateVersion msg =
   match fieldStr "protocolVersion" params
     Some v => if elem v mcpSupportedVersions then v else mcpLatestVersion
     None => mcpLatestVersion
-
--- ── field accessors (fieldOr, fieldStr, methodOf, responseMsg, errorMsg: lsp.mdk)
-
--- ── stdio transport ──────────────────────────────────────────────────────────
-
--- Write one JSON-RPC message as a single newline-terminated line to stdout, then
--- flush (buffered stdout would otherwise strand the response).  `render` is
--- single-line, so this is exactly one MCP frame.
-writeMessage : Json -> <IO> Unit
-writeMessage j =
-  putStr (render j)
-  putStr "\n"
-  flushStdout ()
-
--- All diagnostics go to stderr — stdout is protocol-only.
-logMcp : String -> <IO> Unit
-logMcp s = ePutStrLn (stringConcat ["[mcp] ", s])
-
--- ── opt-in call logging ──────────────────────────────────────────────────────
---
--- File logging is OPT-IN (unlike lsp.mdk's always-on debug log): when
--- MEDAKA_MCP_LOG is unset OR set to the empty string (an exported-but-empty
--- env var — treated identically to unset so it can't turn into a per-request
--- `appendFile ""` failure loop on stderr), `logMcpCall` is a no-op — one
--- getEnv check, no file I/O, no wall-clock read.  When set to a nonempty
--- path, each event is appended as one tab-separated line: "<wall-clock epoch
--- seconds>\t<method>\t<name>\t<args JSON>\n". Method-level events (no tool
--- name/args — everything but `tools/call`) call this with `name = ""` and
--- `args = ""`, but the two fields render DIFFERENTLY: `name` goes through
--- the `render (JString …)` wrap below, so the field is the literal
--- 2-character text `""`; `args` is spliced in RAW (it is already a
--- `render`d Json value, never re-wrapped), so an empty String there
--- contributes ZERO characters — the field is empty, not `""`. A
--- method-level line reads `<ts>\tinitialize\t""\t` (trailing tab, nothing
--- after it), not `<ts>\tinitialize\t""\t""`. `method` and `name` are passed
--- through `render (JString …)` (quoted + escaped — the same already-public
--- machinery `render` uses internally for any `JString`) rather than
--- interpolated raw: `name` is client-controlled (the `tools/call` "name"
--- argument), and an unescaped embedded '\n'/'\t' would split one record
--- across lines, breaking the one-record-per-line invariant this log format
--- promises. `args` is already a `render`d Json value, which is
--- single-line-safe on its own (see the file header on json.render's
--- escaping). stdout stays protocol-only (see header) — this writes ONLY to
--- the given file, via `appendFile`; a write failure falls back to stderr via
--- `logMcp` rather than crashing the server.
-logMcpCall : String -> String -> String -> <IO> Unit
-logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
-  None => ()
-  Some "" => ()
-  Some path =>
-    let ts = floatToString (wallTimeSec ())
-    let line = stringConcat [
-      ts,
-      "\t",
-      render (JString method),
-      "\t",
-      render (JString name),
-      "\t",
-      args,
-      "\n",
-    ]
-    match appendFile path line
-      Ok _ => ()
-      Err e => logMcp (stringConcat ["log write failed: ", hostText e])
-
--- ── staleness signal (#846) ──────────────────────────────────────────────────
---
--- A subagent never starts its own MCP server — it inherits the orchestrator's,
--- which `exec`'d the orchestrator's `./medaka` binary at session launch (see
--- docs/ops/MCP.md §4).  For an agent editing `compiler/*.mdk`/`stdlib/core.mdk`
--- in its OWN worktree, every tool answer here is silently the WRONG compiler's
--- semantics.  The full fix (a per-worktree server) is a harness feature outside
--- this repo; the repo-controllable minimum is a STALENESS SIGNAL so a caller
--- can detect (not just be told in a doc to assume) that this server's binary
--- has drifted from the compiler source at its own MEDAKA_ROOT — the same
--- fingerprint check `checkSourceStaleness` already uses for the CLI startup
--- warning (medaka_cli.mdk's `buildSources`), reused here rather than
--- reimplemented and threaded down as a closure (mcp.mdk cannot import
--- medaka_cli — it is the top of the graph and already imports tools.mcp).
---
--- Recomputed on every `tools/call` (~15ms: one `perl` pass + a hash tool over
--- `compiler/*.mdk`), not cached at server start, so it also catches the
--- documented "parent rebuilt mid-session, forgot to /mcp reconnect" trap, not
--- just launch-time staleness.  Cheap in TOKENS either way: adds nothing to a
--- fresh-binary response, and one short field on a stale one — never a verbose
--- per-response note.
-
--- What the caller has to know when the live compiler source has diverged from
--- what this binary was built from. Fresh or unknown sources add nothing.
-staleBinaryNotice : BuildSources -> List (String, Json)
-staleBinaryNotice (UnknownSources | MatchingSources) = []
-staleBinaryNotice (StaleSources compilerDir) = [
-  (
-    "staleBinary",
-    JString
-      "this server's binary predates the compiler source at \{compilerDir} — results may reflect the OLD compiler. Rebuild with 'make medaka' and reconnect (/mcp).",
-  ),
-]
-
--- The same for a stale `stdlib/core.mdki`, for which the server checks
--- `core.mdk` instead. Its verdict was read once, at server start.
-stalePreludeNotice : Unit -> <IO> List (String, Json)
-stalePreludeNotice _ =
-  option
-    []
-    (line => [("stalePreludeInterface", JString line)])
-    (lastPreludeStaleLine ())
-
--- The result of [reply] with the notices about this server. A caller that asks
--- for the worker's identity judges its sources from that and words the advice
--- itself, so it gets `staleBinary` as a member only.
-noticedResult : ReplyStyle ->
-  Bool ->
-  BuildSources ->
-  List (String, Json) ->
-  ToolReply ->
-  Json
-noticedResult style judgesItself sources prelude reply =
-  let binary = staleBinaryNotice sources
-  let (told, quiet) = if judgesItself then ([], binary) else (binary, [])
-  let result =
-    toolResult style { reply | notices = reply.notices ++ told ++ prelude }
-  fold (acc (key, value) => jsonObjectAppend key value acc) result quiet
-
--- The result with this worker's identity in its `_meta`, when [params] asks.
--- What the emitters the call ran said is compared with the sources only then.
-attachIdentity : Json -> String -> String -> BuildSources -> Json -> <IO> Json
-attachIdentity params version stdlibDir sources result =
-  if identityRequested params then
-    let emitter = emitterSources (dirOf stdlibDir) (emittersHeard ())
-    let identity = workerIdentity version stdlibDir sources emitter
-    jsonObjectAppend "_meta" (jObject [(identityKey, identity)]) result
-  else
-    result
-
--- Append one (key, value) pair onto a `JObject`'s own Array-backed pairs,
--- preserving insertion order (json.mdk's own invariant).  A total fallback
--- for any non-JObject `j` (never actually hit — every handler's result is a
--- JObject — but this stays a total function rather than assuming it).
-jsonObjectAppend : String -> Json -> Json -> Json
-jsonObjectAppend key value (JObject pairs) =
-  JObject (arrayFromList (toList pairs ++ [(key, value)]))
-jsonObjectAppend _ _ other = other
 
 -- ── handshake result values ──────────────────────────────────────────────────
 
@@ -386,6 +223,7 @@ toolsListResult = jObject [("tools", jArray (map toolDescriptor mcpTools))]
 
 data McpTool =
   McpTool String String Json (PreludeInputs -> Json -> <IO> ToolReply)
+
 --        name   desc   schema  handler(prelude args)
 
 -- Descriptions are DIRECTIVE (gopls/Serena convention), not just descriptive:
@@ -693,33 +531,6 @@ medakaCheckSchema = jObject [
     ],
   ),
 ]
-
--- `isError` says that the call could not be done: a bad argument, an unreadable
--- file, a refusal.  A report is a call that was done, whatever it found, so
--- diagnostics and failed tests are in its text and do not set it.  A client
--- shows an error's text cut short, and a model takes one for a broken tool.
-succeeded : ReplyBody -> ToolReply
-succeeded body = ToolReply { body = body, isError = False, notices = [] }
-
-failed : ReplyBody -> ToolReply
-failed body = ToolReply { body = body, isError = True, notices = [] }
-
--- An argument-validation failure, surfaced as an isError:true tool result (NOT a
--- crash, NOT a JSON-RPC error — the call was well-formed, its arguments weren't).
-toolArgError : String -> ToolReply
-toolArgError msg = failed (PlainText msg)
-
--- The isError:true result for a tool whose `file` argument could not be read.
-cannotReadFile : String -> String -> String -> ToolReply
-cannotReadFile tool path e =
-  toolArgError
-    (stringConcat [
-      tool,
-      ": cannot read file '",
-      path,
-      "': ",
-      hostTextAt path e,
-    ])
 
 -- medaka_check handler: run the check pipeline over `file` XOR `source` and return
 -- the {"files":[...]} document.
@@ -1960,24 +1771,6 @@ fmtFiles check paths =
     notices = [],
   }
 
--- ── medaka_check tool: `lint` ──────────────────────────────────────────────────────────
-
--- `paths` -> `List String`, or `None` if missing, not a JSON array, or
--- containing any non-string element — a malformed `paths` is reported as an
--- argument error, never silently dropped/skipped element-by-element.
-pathsArg : Json -> Option (List String)
-pathsArg args = do
-  v <- get "paths" args
-  do
-    arr <- asArray v
-    allJsonStrings (toList arr)
-
-allJsonStrings : List Json -> Option (List String)
-allJsonStrings [] = Some []
-allJsonStrings (j :: rest) = match (asString j, allJsonStrings rest)
-  (Some s, Some ss) => Some (s :: ss)
-  _ => None
-
 -- Optional comma-separated rule-name-list argument -> `List String`. Absent or
 -- empty-string -> `[]` (no filtering); reuses `tools.lint.splitLintNames` (the
 -- splitter of the CLI's `--deny`, `--only` and `--disable` flags) so the CLI and MCP surfaces can never parse "a,b,c"
@@ -2042,16 +1835,6 @@ runLintTool args = match pathsArg args
   Some paths => match firstUnreadable paths
     Some (path, e) => cannotReadFile "medaka_check" path e
     None => lintReadable paths args
-
--- The first of [paths] that is not a readable file. The lint pipeline takes one
--- for an empty source, which has no findings.
-firstUnreadable : List String -> <FileRead> Option (String, String)
-firstUnreadable paths = findMap readFailure paths
-
-readFailure : String -> <FileRead> Option (String, String)
-readFailure path = match readFile path
-  Err e => Some (path, e)
-  Ok _ => None
 
 lintReadable : List String -> Json -> <IO> ToolReply
 lintReadable paths args =
@@ -2450,9 +2233,6 @@ handleToolsCall trace requestId session prelude idJson params stalenessCheck ser
           let response = responseMsg idJson augmented
           writeMessage response
           finishCall token (traceOutcome reply) (responseWireSize response)
-
-responseWireSize : Json -> Int
-responseWireSize response = byteLength (render response) + 1
 
 isKnownTool : String -> Bool
 isKnownTool name = isSome (lookupTool name mcpTools)

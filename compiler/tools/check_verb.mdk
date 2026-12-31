@@ -22,7 +22,7 @@ import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{
   reportStaleLine, seedCheckedNotice, seedNamedLibraries, stdlibModuleParser,
   stdlibPartParser, readAsLoaded, noticeOnce, newPartLoad, loadAfter,
-  PartLoad(..), servedHeadsUnlessProfile, noStoredHeads
+  PartLoad(..), servedHeadsUnlessProfile, noStoredHeads, PreludeInputs(..)
 }
 import types.prelude_decls.{SyntaxPart(..)}
 import driver.module_store.{checkStoreOfEnv, storedHeads}
@@ -57,7 +57,6 @@ import driver.diagnostics.{
 import driver.diag_text.{ppDiagCliLines, ppDiagBuckets, srcLinesArr}
 import driver.diag_report.{renderFileWarnings}
 import driver.main_shape.{mainShapeWarnings}
-import driver.interface_files.{PreludeInputs(..)}
 import driver.check_json.{
   CheckFiles(..), entryBucket, loadJudgement, checkJsonFileParts, CheckJson(..),
   ppCheckJson
