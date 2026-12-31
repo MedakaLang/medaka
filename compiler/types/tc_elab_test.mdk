@@ -720,7 +720,6 @@ siteAt m seed mono =
     impls
     mono
     (sizeAt mono)
-    "enc"
     None
     (scopeIn m)
   (routeTag tag.value, map routeTag impls.value)
@@ -748,7 +747,6 @@ test "a return site's impl-dict routes are rewritten whether or not the route wa
     impls
     boolM
     (sizeAt boolM)
-    "enc"
     None
     (scopeIn m)
   expectEqual ("dict:seed", []) (routeTag tag.value, map routeTag impls.value)
@@ -761,7 +759,7 @@ opSiteAt seed operand =
   let m = readerOfLib ()
   let tag = Ref seed
   let isBinop = True
-  resolveOpSite (siteFor m) isBinop "add" tag operand "enc" (scopeIn m)
+  resolveOpSite (siteFor m) isBinop "add" tag operand (scopeIn m)
   routeTag tag.value
 
 test "an operator at a primitive operand keeps the route it was minted with" = expectAll
@@ -784,7 +782,6 @@ argSiteAt seed mono =
       "size"
       tag
       mono
-      "enc"
       (SKArg impls (sizeAt mono) [])
       None
       (scopeIn m)
@@ -808,7 +805,6 @@ test "a pending site that is not an argument site is left to its own resolver, a
       "size"
       returned
       intM
-      "enc"
       (SKReturn impls (sizeAt intM))
       None
       (scopeIn m)
@@ -817,7 +813,6 @@ test "a pending site that is not an argument site is left to its own resolver, a
       "size"
       arg
       intM
-      "enc"
       (SKArg impls (sizeAt intM) [])
       None
       (scopeIn m)
@@ -837,7 +832,6 @@ test "a method occurrence with no method-level constraint records no dictionary 
       pmdRoutesRef = routes,
       pmdEv = EvId "probe" 0,
       pmdSlots = [],
-      pmdEncl = "enc",
       pmdScope = scopeIn m,
       pmdInner = Ref innerNone,
     },
@@ -871,7 +865,6 @@ dictAppOf m routes monos ifaces = PendingDictApp {
   pdaMonos = monos,
   pdaIfaces = ifaces,
   pdaArgVecs = map (t => [t]) monos,
-  pdaEncl = "enc",
   pdaLoc = None,
   pdaAt = None,
   pdaScope = scopeIn m,
@@ -1103,7 +1096,6 @@ numLitAt seed mono =
     mono
     mono
     (sizeablePred mono)
-    "enc"
     None
     (scopeIn m)
   routeTag tag.value
@@ -1120,7 +1112,6 @@ predOpAt seed mono =
     tag
     mono
     (sizeablePred mono)
-    "enc"
     (scopeIn m)
   routeTag tag.value
 
@@ -1142,7 +1133,7 @@ test "an admitted-set occurrence no declaration selects keeps its cells" =
   let iface = Ref "seed"
   let tag = Ref (RDict "seed")
   let impls = Ref [RDict "stale"]
-  resolveAdmittedSite (siteFor m) "size" iface tag impls intM "enc" (scopeIn m)
+  resolveAdmittedSite (siteFor m) "size" iface tag impls intM (scopeIn m)
   expectEqual
     ("seed", "dict:seed", ["dict:stale"])
     (iface.value, routeTag tag.value, map routeTag impls.value)

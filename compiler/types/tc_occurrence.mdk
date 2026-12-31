@@ -157,12 +157,11 @@ import map as IdMap
 import types.scopes as Scopes
 
 siteObligation : GoalKind -> Ref Inner -> EvId -> PendingEntry -> Obligation
-siteObligation k inner node (PendingEntry name tagRef m encl site loc scope ev) = Obligation {
+siteObligation k inner node (PendingEntry name tagRef m site loc scope ev) = Obligation {
   oKind = k,
   oDest = EvRoute tagRef,
   oEv = ev,
   oNode = node,
-  oEncl = encl,
   oLoc = loc,
   oScope = scope,
   oPayload = GPSite name m site,
@@ -181,7 +180,6 @@ pushArithGoal mctx node dref m ev = pushGoal mctx.mcGraph Obligation {
   oDest = EvRoute dref,
   oEv = ev,
   oNode = node,
-  oEncl = "",
   oLoc = None,
   oScope = captureScope mctx (),
   oPayload = GPArith m,
@@ -194,7 +192,6 @@ pushMethodDictGoal gctx node pmd = pushGoal gctx Obligation {
   oDest = EvRoutes pmd.pmdRoutesRef,
   oEv = pmd.pmdEv,
   oNode = node,
-  oEncl = pmd.pmdEncl,
   oLoc = None,
   oScope = pmd.pmdScope,
   oPayload = GPMethodDict pmd,
@@ -203,14 +200,13 @@ pushMethodDictGoal gctx node pmd = pushGoal gctx Obligation {
 
 export
 pushRecDictAppGoal : GraphCtx -> RecDictApp -> Unit
-pushRecDictAppGoal gctx (r@(RecDictApp routesRef _ encl _ scope ev)) = pushGoal
+pushRecDictAppGoal gctx (r@(RecDictApp routesRef _ _ _ scope ev)) = pushGoal
   gctx
   Obligation {
     oKind = GKRecDictApp,
     oDest = EvRoutes routesRef,
     oEv = ev,
     oNode = ev,
-    oEncl = encl,
     oLoc = None,
     oScope = scope,
     oPayload = GPRecDictApp r,
@@ -433,7 +429,6 @@ recordArgStamp mctx node name tagRef implRef innerRef idx mono omitted =
           name
           tagRef
           am
-          mctx.mcCells.currentFn.value
           (SKArg implRef mono omitted)
           mctx.mcLoc
           (captureScope mctx ())
@@ -865,7 +860,6 @@ recordMethodDictsFromSlots mctx node slots methodRef innerRef subst = pushMethod
     pmdRoutesRef = methodRef,
     pmdEv = freshEvId mctx (),
     pmdSlots = instantiateMethodPredicateSlots mctx.mcGraph slots subst,
-    pmdEncl = mctx.mcCells.currentFn.value,
     pmdScope = captureScope mctx (),
     pmdInner = innerRef,
   }
@@ -1016,7 +1010,6 @@ recordSite env node name scheme ifaceRef tagRef implRef methodRef innerRef metho
       name
       tagRef
       stripped
-      env.teDyn.dcModule.mcCells.currentFn.value
       (match exact
         Some request => SKExactReturn implRef request
         None =>
@@ -1048,7 +1041,6 @@ recordNumLitSite mctx node predicate tagRef occurrence origin scope =
       "fromInt"
       tagRef
       stripped
-      mctx.mcCells.currentFn.value
       (SKNumReturn predicate occurrence)
       origin
       scope
@@ -1161,7 +1153,6 @@ inferDictAtFound mctx name ev occurrence =
       pdaMonos = [],
       pdaIfaces = [],
       pdaArgVecs = [],
-      pdaEncl = mctx.mcCells.currentFn.value,
       pdaLoc = mctx.mcLoc,
       pdaAt = mctx.mcLoc,
       pdaScope = captureScope mctx (),
@@ -1212,7 +1203,6 @@ inferDeclaredDictAt mctx name ev dc inst =
       pdaMonos = monos,
       pdaIfaces = map (s => s.csIface) expanded,
       pdaArgVecs = argVecs,
-      pdaEncl = mctx.mcCells.currentFn.value,
       pdaLoc = mctx.mcLoc,
       pdaAt = mctx.mcLoc,
       pdaScope = captureScope mctx (),
@@ -1332,7 +1322,6 @@ recordBinopSite mctx node op dref m = match binopMethod op
         method
         dref
         m
-        mctx.mcCells.currentFn.value
         SKOp
         mctx.mcLoc
         (captureScope mctx ())
@@ -1372,7 +1361,6 @@ recordBinopGoals mctx node op dref m = match arithDispatchMethod op
           method
           dref
           m
-          mctx.mcCells.currentFn.value
           (SKPredicateOp predicate)
           mctx.mcLoc
           scope
@@ -1407,7 +1395,6 @@ recordUnopSite mctx node op dref m = match unopMethod op
         method
         dref
         m
-        mctx.mcCells.currentFn.value
         kind
         mctx.mcLoc
         (captureScope mctx ())

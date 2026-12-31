@@ -80,23 +80,13 @@ import types.scopes as Scopes
 
 resolveSites : SiteCtx -> OrdMap Unit -> List PendingEntry -> Unit
 resolveSites _sx _ [] = ()
-resolveSites sx rpNames ((PendingEntry name tagRef resultMono encl kind loc scope _) :: rest) =
+resolveSites sx rpNames ((PendingEntry name tagRef resultMono kind loc scope _) :: rest) =
   let sx = { sx | sxSite = loc }
   match kind
     SKReturn implRef fullMono =>
-      resolveSite
-        sx
-        rpNames
-        name
-        tagRef
-        implRef
-        resultMono
-        fullMono
-        encl
-        loc
-        scope
+      resolveSite sx rpNames name tagRef implRef resultMono fullMono loc scope
     SKAdmittedReturn ifaceRef implRef fullMono =>
-      resolveAdmittedSite sx name ifaceRef tagRef implRef fullMono encl scope
+      resolveAdmittedSite sx name ifaceRef tagRef implRef fullMono scope
     SKExactReturn implRef request =>
       resolveExactReturnSite
         sx
@@ -106,7 +96,6 @@ resolveSites sx rpNames ((PendingEntry name tagRef resultMono encl kind loc scop
         implRef
         resultMono
         request
-        encl
         loc
         scope
     SKNumReturn predicate fullMono =>
@@ -118,7 +107,6 @@ resolveSites sx rpNames ((PendingEntry name tagRef resultMono encl kind loc scop
         resultMono
         fullMono
         predicate
-        encl
         loc
         scope
     _ => ()
@@ -144,10 +132,10 @@ resolveArithSites sites = each ((dref, m) => resolveArithSite dref m) sites
 -- route is stampOpRouteVal, a pure Route-returning extraction of the old stampOpRoute.
 resolveOpSites : SiteCtx -> Bool -> List PendingEntry -> Unit
 resolveOpSites _sx _ [] = ()
-resolveOpSites sx isBinop ((PendingEntry method tagRef operandMono encl kind loc scope _) :: rest) =
+resolveOpSites sx isBinop ((PendingEntry method tagRef operandMono kind loc scope _) :: rest) =
   let sx = { sx | sxSite = loc }
   match kind
-    SKOp => resolveOpSite sx isBinop method tagRef operandMono encl scope
+    SKOp => resolveOpSite sx isBinop method tagRef operandMono scope
     SKPredicateOp predicate =>
       resolvePredicateOpSite
         sx
@@ -156,7 +144,6 @@ resolveOpSites sx isBinop ((PendingEntry method tagRef operandMono encl kind loc
         tagRef
         operandMono
         predicate
-        encl
         scope
     _ => ()
   resolveOpSites sx isBinop rest

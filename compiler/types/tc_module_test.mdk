@@ -751,7 +751,6 @@ methodReturnProbeStamp graph ownedRow foreignRow impls =
     implRef
     resultMono
     request
-    ""
     None
     scope
   let goals = optionOr [] (methodReturnArgs gctx request)

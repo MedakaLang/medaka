@@ -3552,7 +3552,7 @@ reach. Run the three commands rather than trusting this table's membership.
 
 **The three selection legs above — CHECKER (`concreteReqMatchByIface`), ROUTER
 (`entailInst`'s `EKNestedTop` arm), and METHOD-keyed (`implDictRoutesForRow` /
-`argImplDictRoutesForEncl`) — are coupled and must move onto `IE` together.**
+`argImplDictRoutes`) — are coupled and must move onto `IE` together.**
 Measured (DECISIONS.md RUN-B-023): repointing only the CHECKER and ROUTER legs took
 #1564's fixture from a loud located reject to `check` exit 0 with a SEGFAULTING
 binary (139) — the checker discharged the `requires` so the impl gained a dict param,

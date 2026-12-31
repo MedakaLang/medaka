@@ -333,18 +333,18 @@ builtinMethodRef gctx method =
 export
 resolveArgStamps : SiteCtx -> List PendingEntry -> Unit
 resolveArgStamps _sx [] = ()
-resolveArgStamps sx ((PendingEntry name tagRef am encl kind loc scope _) :: rest) =
+resolveArgStamps sx ((PendingEntry name tagRef am kind loc scope _) :: rest) =
   let sx = { sx | sxSite = loc }
   match kind
     SKArg implRef fullMono omitted =>
-      resolveArgStamp sx name tagRef implRef am fullMono omitted encl loc scope
+      resolveArgStamp sx name tagRef implRef am fullMono omitted loc scope
     _ => ()
   resolveArgStamps sx rest
 
 -- A thin adapter over `entail` (EKArg kind).  `entail` returns
 -- `(primaryRoute, elementRoutes)`; stamp them into (tagRef, implRef).  Reproduces the
 -- pre-S3c arm-by-arm body: assum → `(RDict dname, [])`, inst → `(RKey key [],
--- argImplDictRoutesForEncl …)`, fallback → `(RNone, [])`.
+-- argImplDictRoutes …)`, fallback → `(RNone, [])`.
 -- TYPECHECK-AUDIT C7 (arg-position): when ≥2 impls of this method share head tycon [tag]
 -- but differ in type ARGS (e.g. `MyPair Int Bool` vs `MyPair Bool Int`), bare-head `RKey
 -- tag` narrows to the FIRST impl (eval's hasTag matches the head `t`).  `keyForSite`
@@ -362,12 +362,11 @@ resolveArgStamp : SiteCtx ->
   Mono ->
   Mono ->
   List (String, Mono) ->
-  String ->
   Option Loc ->
   ScopeId ->
   Unit
-resolveArgStamp sx name tagRef implRef am fullMono omitted encl _origin scope =
-  let (route, routes) = entail sx name am encl scope (EKArg fullMono omitted)
+resolveArgStamp sx name tagRef implRef am fullMono omitted _origin scope =
+  let (route, routes) = entail sx name am scope (EKArg fullMono omitted)
   match route
     RNone => ()
     _ => tagRef := route
@@ -398,7 +397,6 @@ resolveSite : SiteCtx ->
   Ref (List Route) ->
   Mono ->
   Mono ->
-  String ->
   Option Loc ->
   ScopeId ->
   Unit
@@ -409,15 +407,9 @@ resolveSite : SiteCtx ->
 -- For EKReturn `entail` yields RNone ONLY from its fallback (assum→RDict/RDictFwd,
 -- inst→RKey), so guarding the stamp on RNone leaves the None arm a no-op
 -- and never clobbers a route a cell already carries.  implRef is []-seeded everywhere, so []-over-[] needs no guard.
-resolveSite sx rpNames name tagRef implRef resultMono fullMono encl _origin scope =
+resolveSite sx rpNames name tagRef implRef resultMono fullMono _origin scope =
   let (route, routes) =
-    entail
-      sx
-      name
-      resultMono
-      encl
-      scope
-      (EKReturn fullMono (omHasKey name rpNames))
+    entail sx name resultMono scope (EKReturn fullMono (omHasKey name rpNames))
   match route
     RNone => ()
     _ => tagRef := route
@@ -435,10 +427,9 @@ resolveAdmittedSite : SiteCtx ->
   Ref Route ->
   Ref (List Route) ->
   Mono ->
-  String ->
   ScopeId ->
   Unit
-resolveAdmittedSite sx name ifaceRef tagRef implRef fullMono encl scope =
+resolveAdmittedSite sx name ifaceRef tagRef implRef fullMono scope =
   match (admittedSelection
     sx
     sx.sxModule.mcCells.bodyImplEnvRef.value
@@ -450,8 +441,8 @@ resolveAdmittedSite sx name ifaceRef tagRef implRef fullMono encl scope =
         instanceRoute
           (rowRouteKey row)
           []
-          (selectedCallSupers sx name (Some row) encl scope goals)
-      implRef := implDictRoutesForRow sx encl scope goals row
+          (selectedCallSupers sx name (Some row) scope goals)
+      implRef := implDictRoutesForRow sx scope goals row
     _ => ()
 
 export
@@ -462,11 +453,10 @@ resolveExactReturnSite : SiteCtx ->
   Ref (List Route) ->
   Mono ->
   MethodReturnRequest ->
-  String ->
   Option Loc ->
   ScopeId ->
   Unit
-resolveExactReturnSite sx rpNames name tagRef implRef resultMono request encl origin scope =
+resolveExactReturnSite sx rpNames name tagRef implRef resultMono request origin scope =
   if methodReturnAmbiguousWithoutGiven sx.sxModule request then
     noteMethodReturnTrace sx.sxModule MRTStamped request None []
   else match methodReturnArgs sx.sxModule.mcGraph request
@@ -480,7 +470,6 @@ resolveExactReturnSite sx rpNames name tagRef implRef resultMono request encl or
         implRef
         resultMono
         request.mrrOccurrence
-        encl
         origin
         scope
     Some _ =>
@@ -490,7 +479,7 @@ resolveExactReturnSite sx rpNames name tagRef implRef resultMono request encl or
       else
         panic "ordinary return route received invalid solver evidence"
       let (route, routes) =
-        exactReturnRoutes sx name encl scope (omHasKey name rpNames) resolution
+        exactReturnRoutes sx name scope (omHasKey name rpNames) resolution
       noteMethodReturnTrace sx.sxModule MRTStamped request (Some route) routes
       match route
         RNone => ()
@@ -505,17 +494,15 @@ resolveNumLitSite : SiteCtx ->
   Mono ->
   Mono ->
   ClassPredicate ->
-  String ->
   Option Loc ->
   ScopeId ->
   Unit
-resolveNumLitSite sx rpNames name tagRef resultMono fullMono predicate encl origin scope =
+resolveNumLitSite sx rpNames name tagRef resultMono fullMono predicate origin scope =
   let (route, routes) =
     entail
       sx
       name
       resultMono
-      encl
       scope
       (EKNumReturn predicate fullMono (omHasKey name rpNames) origin)
   match route
@@ -543,12 +530,11 @@ resolveOpSite : SiteCtx ->
   String ->
   Ref Route ->
   Mono ->
-  String ->
   ScopeId ->
   Unit
-resolveOpSite sx isBinop method tagRef operandMono encl scope =
+resolveOpSite sx isBinop method tagRef operandMono scope =
   let kind = operatorGoalKind sx.sxModule.mcGraph isBinop method operandMono
-  match fst (entail sx method operandMono encl scope kind)
+  match fst (entail sx method operandMono scope kind)
     RNone => ()
     route => tagRef := route
 
@@ -575,12 +561,11 @@ resolvePredicateOpSite : SiteCtx ->
   Ref Route ->
   Mono ->
   ClassPredicate ->
-  String ->
   ScopeId ->
   Unit
-resolvePredicateOpSite sx isBinop method tagRef operandMono predicate encl scope =
+resolvePredicateOpSite sx isBinop method tagRef operandMono predicate scope =
   match (fst
-    (entail sx method operandMono encl scope (EKPredicateOp isBinop predicate)))
+    (entail sx method operandMono scope (EKPredicateOp isBinop predicate)))
     RNone => ()
     route => tagRef := route
 
@@ -594,8 +579,7 @@ resolveMethodDicts : SiteCtx -> List PendingMethodDict -> Unit
 resolveMethodDicts sx pendings =
   each
     (pending =>
-      pending.pmdRoutesRef :=
-        slotRoutes sx pending.pmdEncl pending.pmdScope pending.pmdSlots)
+      pending.pmdRoutesRef := slotRoutes sx pending.pmdScope pending.pmdSlots)
     pendings
 
 -- fill each constrained-fn call site's routes: one route per constraint mono.  A
@@ -607,13 +591,7 @@ resolveDictApps _sx [] = ()
 resolveDictApps sx (app :: rest) =
   let sx = { sx | sxSite = app.pdaLoc }
   let routes =
-    routesOfMonosTopV
-      sx
-      app.pdaEncl
-      app.pdaScope
-      app.pdaMonos
-      app.pdaIfaces
-      app.pdaArgVecs
+    routesOfMonosTopV sx app.pdaScope app.pdaMonos app.pdaIfaces app.pdaArgVecs
   app.pdaRoutesRef := routes
   resolveDictApps sx rest
 
@@ -625,14 +603,14 @@ resolveDictApps sx (app :: rest) =
 export
 realizeRecDictApps : SiteCtx -> List RecDictApp -> Unit
 realizeRecDictApps _sx [] = ()
-realizeRecDictApps sx ((RecDictApp routesRef callee encl _ scope _) :: rest) =
+realizeRecDictApps sx ((RecDictApp routesRef callee _ _ scope _) :: rest) =
   let slots =
     optionOr
       []
       (lookupPredicateSlots
         callee
         sx.sxModule.mcCells.funPredicateSlotsIdxRef.value)
-  let routes = slotRoutes sx encl scope slots
+  let routes = slotRoutes sx scope slots
   routesRef := routes
   realizeRecDictApps sx rest
 
