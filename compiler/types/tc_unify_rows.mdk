@@ -84,26 +84,17 @@ rowTailIsJoin : EffRow -> Bool
 rowTailIsJoin (EffRow _ (Some c)) = isJoinCell c
 rowTailIsJoin (EffRow _ None) = False
 
--- ── #821: unifying rows whose tails are JOINS ─────────────────────────────
--- Both rows are taken apart into (atoms, unbound member cells).  Members
--- common to both sides cancel; what remains on each side is split into RIGID
--- members (a method effect variable of the impl body being checked — never
--- bound) and FLEXIBLE ones (ordinary metavariables).  The spec's discipline
--- (EFFECTS-SEMANTICS §6, "unification never decomposes a join") is honoured by
--- never binding a rigid member: a join is solved only by binding the flexible
--- members on each side to whatever the OTHER side has left over, which is the
--- ordinary open-absorbs rule generalized from one tail to a set.  A rigid
--- member with nothing on the other side to match it is a genuine mismatch.
---   * flexible on both sides — every flexible member is bound to a fresh
---     shared tail joined with the other side's rigid residue (the plain
---     BOTH-OPEN arm, over sets);
---   * flexible on one side only — those members are bound to the other side's
---     residue; a closed residue also runs the §5 leak check on the open side's
---     atoms (the plain OPEN~CLOSED arm), and in INDEX mode the atoms must be
---     equal (the plain index arm);
---   * no flexible member anywhere — the rigid residues must both be empty and
---     (index mode) the atoms equal; an arrow row with equal member sets and
---     differing prefixes keeps the plain SAME-TAIL arm's leniency.
+-- Unifies rows whose tails are joins.  Each row is taken apart into its atoms and its
+-- unbound members.  The members both sides have cancel; what remains is rigid (a method's
+-- effect variable in the body being checked, never bound) or flexible.  A join is never
+-- decomposed (EFFECTS-SEMANTICS §6): it is solved by binding the flexible members of each
+-- side to what the other side has left over, and a rigid member that nothing on the other
+-- side can take is a mismatch.
+--   * flexible on both sides: every flexible member is bound to a fresh shared tail, joined
+--     with the other side's rigid rest;
+--   * flexible on one side: its members are bound to the other side's rest.  Where that is
+--     closed the open side's atoms must be within it (§5), and in an index be equal;
+--   * no flexible member: both rigid rests must be empty and, in an index, the atoms equal.
 unifyJoinRows : DynCtx -> Bool -> EffRow -> EffRow -> Unit
 unifyJoinRows dyn isIndex r1 r2 =
   let mctx = dyn.dcModule
@@ -247,26 +238,15 @@ joinMismatch mctx isIndex fa fb =
       ([], _) => closedJoinMismatchMsg b a
       _ => joinMismatchMsg a b)
 
--- #839 STRICTNESS AUDIT.  The four arms below are classified against
--- EFFECTS-SEMANTICS §5 (docs/spec/EFFECTS-SEMANTICS.md:335-371) and §6
--- (:406-451).  Each open-tailed arm can ABSORB or DISCARD a concrete effect
--- atom; whether that loss is load-bearing subtyping-via-reopen or accidental
--- leniency decides whether a downstream soundness check must RACE this unifier
--- (run pre-unify) or may inspect its result.  This records that relevance AT
--- the arm.
--- Per-arm verdicts inline.  The eventual fix (#839 increments 2a-2c) is an
--- absorption event trail so a post-unify QUERY can substitute for the pre-unify
--- races; a post-unify cell inspection alone CANNOT recover an absorbed atom
--- (see the both-open note), which is the whole reason the trail is needed.
--- (Intra-file refs below name SYMBOLS, not line numbers — the latter rot; the
--- §N (:lines) spec cites point into EFFECTS-SEMANTICS.md, verified current.)
+-- Unifies two rows that each have at most one tail.  An open tail can absorb an atom the
+-- other row has.  An absorbed atom can no longer be read off either tail, so it is recorded
+-- (`recordAbsorptions`) for the checks that run after unification (`launderEscapeFromLog`).
 unifyRowPlain : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 (Some v2))
-  -- L1 ∪ r = L2 ∪ r requires every unmatched atom to belong to r. Preserve
-  -- that lower bound by extending the shared tail, just as the join unifier
-  -- does for a shared flexible member. Merely recording an absorption loses
-  -- the effect when r is a recursive binding's forcing row. Equal prefixes
-  -- need no mutation. A caller-chosen tail cannot acquire such a lower bound.
+  -- One tail `r` with two prefixes: each atom one side lacks must be in `r`, so the tail
+  -- is extended by them.  Recording an absorption alone would lose the effect where `r` is
+  -- the row that forces a recursive binding.  A tail the caller chooses cannot be given
+  -- such a lower bound.
   | effvarId v1 == effvarId v2 =
     let missing = atomsUnion (atomsDiff l1 l2) (atomsDiff l2 l1)
     match missing
@@ -281,20 +261,8 @@ unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 (Some v2))
           let next = freshEffvarAt dyn.dcModule.mcGraph (effvarLevel v1)
           bindRow dyn.dcModule v1 (EffRow missing (Some next))
           recordAbsorptions dyn.dcModule missing next
-  -- BOTH-OPEN arm (v1 /= v2): two distinct open tails.  Merges each side's
-  -- missing atoms (atomsDiff l2 l1, atomsDiff l1 l2) into a shared fresh tail v3
-  -- and links both old tails to it — after this, effrowLabels on either cell
-  -- resolves THROUGH v3 and no longer distinguishes intrinsic vs argument-borne
-  -- atoms; the atoms are ABSORBED into the shared tail.  LOAD-BEARING: this is
-  -- the standard subtyping-via-row-polymorphism encoding §5 (:361) relies on and
-  -- the effect-parametricity of map/andThen/fold/traverse §6 (:388-396) — an
-  -- open row "can absorb further atoms".  KEEP.  Note it deliberately runs NO
-  -- effectLeakCheck (contrast the two closed-side arms just below, which DO): an
-  -- open tail has not committed to a bound, so nothing can escape PAST it yet.
-  -- That asymmetry is why #803's intrinsic-atom bound runs POST-unify (#839 2b,
-  -- launderEscapeFromLog) rather than PRE-unify: a naive post-unify effrowLabels
-  -- inspection CANNOT recover the absorbed atom, so the atoms are recorded HERE
-  -- (recordAbsorptions) and the trail carries what effrowLabels no longer can.
+  -- Two tails: each takes what the other side has, in one fresh tail.  Nothing is checked
+  -- against a bound here, since neither row has committed to one (EFFECTS-SEMANTICS §5).
   | otherwise =
     let v3 =
       freshEffvarAt
@@ -302,43 +270,25 @@ unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 (Some v2))
         (minI (effvarLevel v1) (effvarLevel v2))
     let d21 = atomsDiff l2 l1
     let d12 = atomsDiff l1 l2
-    -- #821: rigidity follows the REPRESENTATIVE.  A method effect variable of
-    -- the impl body being checked (`rigidEffvarsRef`) linked into the shared
-    -- fresh tail makes that tail rigid too, so `performEffect`/`unifyJoinRows`
-    -- still see the variable after `inferApp` has unified the callee's row
-    -- with a fresh one.  Two rigid tails meeting here still identify (the dup
-    -- check downstream reports it), exactly as before.
+    -- The fresh tail stands for both, so it is rigid where one of them is.
     if isRigidCell dyn.dcModule v1 || isRigidCell dyn.dcModule v2 then
       dyn.dcModule.mcCells.rigidEffvarsRef :=
         IdMap.insert (effvarId v3) () dyn.dcModule.mcCells.rigidEffvarsRef.value
     bindRow dyn.dcModule v1 (EffRow d21 (Some v3))
     bindRow dyn.dcModule v2 (EffRow d12 (Some v3))
-    -- #839 2a: both diffs vanish into the shared fresh tail v3; record them
-    -- against v3 (the surviving tail).
     recordAbsorptions dyn.dcModule (d21 ++ d12) v3
--- OPEN~CLOSED / CLOSED~OPEN arms: GUARDED — each runs effectLeakCheck (atomsEscape …),
--- §5's binding-boundary escape check (:339-351), checking the OPEN side's labels against
--- the CLOSED side's bound at the open-meets-closed seam.  (Absorbing into a CLOSED tail is
--- the guarded direction.)
+-- An open row against a closed one: what the open side performs must be within the closed
+-- side's bound (EFFECTS-SEMANTICS §5).
 unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 None) =
   effectLeakCheck dyn.dcModule (atomsEscape dyn.dcModule.mcGraph l1 l2) l2
   bindRow dyn.dcModule v1 (EffRow (atomsDiff l2 l1) None)
 unifyRowPlain dyn (EffRow l1 None) (EffRow l2 (Some v2)) =
   effectLeakCheck dyn.dcModule (atomsEscape dyn.dcModule.mcGraph l2 l1) l1
   bindRow dyn.dcModule v2 (EffRow (atomsDiff l1 l2) None)
--- CLOSED~CLOSED arm: EQUALITY, via `closedRowEqCheck` (#2557).  Two written rows
--- have no tail to bind and this unifier has no expected/actual role, so the only
--- sound symmetric verdict is that the atom sets match.  A silent no-op here is wrong:
--- a plain generic reaches this arm with no downstream consumer of the direction
--- (`launderEscapeFromLog` is consulted only by the impl/default-method seam), so
--- `coerce : a -> a -> a` applied to two callbacks whose PARAMETER rows differ (`<IO>`
--- vs `<>`) would equate them, row reopening reopens only covariant rows, and the result
--- would carry one closure's declared type with the other's body.  The
--- purer-than-declared case (an impl `<>` against a declared `<Stdout>`) is real, but it
--- is a DIRECTED flow (a value into a declared slot), and every such seam takes
--- `unifyInto`, which checks a closed~closed pair directionally and never brings one
--- here.  Index rows route to `unifyIndexRow` below, NOT here — an index is invariant by
--- kind (#1094); do not re-point `unifyN`'s `TEff`/`TEff` arm at `unifyRow`.
+-- Two closed rows are equal or mismatch.  Neither side is known to be the expected one, so a
+-- difference is never the harmless direction: `coerce : a -> a -> a` applied to callbacks of
+-- parameter rows `<IO>` and `<>` would give one closure's type to the other's body.  A flow
+-- whose direction is known goes through `unifyInto`, which does allow a purer source.
 unifyRowPlain dyn (EffRow l1 None) (EffRow l2 None) = closedRowEqCheck dyn l1 l2
 
 -- ── the INDEX row unifier (#1094) ──────────────────────────────────────────
@@ -437,8 +387,8 @@ unifyIndexAtomAuthorities mctx a1 a2 =
     ()
     a1
 
--- #821: an index row whose tail is a join is solved by the join unifier in
--- INDEX mode (equality, never subsumption).  A row with a summary cell goes
+-- An index row whose tail is a join is solved by the join unifier in
+-- index mode (equality, never subsumption).  A row with a summary cell goes
 -- to the scoped solver as two exact relations, whose coverage is already
 -- atom by atom.
 unifyIndexRowN : DynCtx -> EffRow -> EffRow -> Unit
@@ -640,9 +590,8 @@ indexRowEqCheck mctx _ _ l1 l2 =
   let here = mctx.mcCells.currentModuleRef.value
   pushTypeError mctx TEffectIndexMismatch (indexRowMismatchMsg here l1 l2)
 
--- SOUNDNESS (Phase 146): an open row (an inference-synthesized arrow, i.e. a
--- concrete value's latent effect) meeting a closed bound — its own labels must
--- not exceed the bound, else they escape.  [escaping] = open labels \ bound.
+-- An open row meeting a closed bound: its own labels must not exceed the bound, or they
+-- escape.  [escaping] are the labels that do.
 effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
 effectLeakCheck mctx escaping bound =
   effectLeakIn mctx mctx.mcCells.currentFn.value escaping bound

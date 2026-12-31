@@ -241,14 +241,11 @@ goalResiduals sx walk0 headIds given reported iface0 args0 = go walk0 iface0 arg
                         args))))
     unreported iface args = if reported iface args then [] else [(iface, args)]
 
--- The reduction itself, factored out of `residualVecObls` so
--- the DICT-ABSTRACTION channel can read the residual predicate's ARGUMENT MONOS and not
--- only the ids `VecObl` keeps.  ONE run per group: `registerInferredFor`'s vectors and
--- its slot ids are both projections of this one call (see `maybeInferConstraint`), so the
--- §3 entailment — and the `sxSite`-scoped diagnostics it can emit — fire exactly as
--- often as they did before this slice, not twice.
--- A residual not entirely over this scheme's own quantified vars is
--- dropped, exactly as `keepBoundResidual` always dropped it.
+-- The residual predicates of one goal at a binder's close, each with its argument types,
+-- which `VecObl` alone would not keep.  It runs once for each goal of a group:
+-- `registerInferredFor`'s vectors and its slots are two projections of the one answer
+-- (`maybeInferConstraint`), so the reports the entailment makes are made once.
+-- A residual that is not over the variables [boundIds] of this scheme is dropped.
 export
 residualBoundPreds : SiteCtx -> Bool -> List Int -> PredAt -> List ResidualPred
 residualBoundPreds sx generalizing boundIds (PredAt iface ds loc)
@@ -275,31 +272,15 @@ keepBoundResidualPred mctx boundIds (iface, args) =
     Some ids => [ResidualPred iface ids args]
     None => residualMixedPred mctx boundIds iface args
 
--- ── #1905: the INFERRED twin of `declaredOblMixed` (#1161 SYMPTOM 2) ─────────────
--- Dropping a residual that is not ALL bare bound tyvars is
--- #1549's exact defect one shape over: `useIx x = ix x 'z'` leaves the residual
--- `Ix t Char`, `boundTyvarIds` answered `None` on the `Char`, and the predicate reached
--- neither useIx's scheme nor its callers' obligation lists — `check` printed
--- `useIx : a -> Int`, and `main = println (useIx 'q')` was accepted on all four verbs,
--- printing `222` out of `impl Ix Int Char`.  §4.2 OD2 says a non-ground predicate defers
--- to the binder that quantifies its variables and is discharged at each USE SITE, and
--- `VecObl` has carried exactly this mixed shape since #1161 — ids for the bare-tyvar
--- positions, the whole vector in `voArgs`, instantiated per call by `substVecOblArgs`.
--- MEASURED that the declared half already does the right thing on the identical body:
--- with `useIx : Ix a Char => a -> Int` written out, `useIx 5` runs and prints `222`
--- while `useIx 'q'` is rejected on check/run/build with
--- `No impl of Ix for Char Char` at the call site.  This makes the INFERRED context
--- reach the same verdict, which is §4 `(gen)`'s whole claim (OD6(a): declared and
--- inferred contexts defer identically).
+-- A residual of an inferred context that is not a vector of bare variables: `Ix t Char` of
+-- `useIx x = ix x 'z'`.  A predicate that is not ground is deferred to the binder that
+-- quantifies its variables and discharged at each use (DICT-SEMANTICS §4.2 OD2), so it goes
+-- into the scheme, as the same predicate does when it is declared (`declaredOblMixed`).
 --
--- The ids are `declaredOblMixed`'s, read by the same `declaredOblArgId`, for the reason
--- `xmodVecObl`'s header states about ITS reuse of them: this is one fact about one
--- predicate recorded on three channels, and a channel admitting a wider argument class
--- than its siblings is a new divergence rather than a fix.  Since #1937 THREE argument
--- classes carry — a BARE tyvar bound by this scheme, a GROUND argument, and a STRUCTURED
--- argument all of whose tyvar leaves are bound by this scheme — and that third class
--- arrived on all three channels in one change, together with the structural
--- `substOblArgs` walk that makes it instantiable.
+-- The ids are read as `declaredOblMixed` reads them (`declaredOblArgId`): one predicate must
+-- not be recorded on one channel and refused by another.  An argument may be a variable of
+-- this scheme, a ground type, or a type all of whose variables are this scheme's.
+--
 -- A residual of an inferred context can also mention a variable this scheme does not
 -- quantify: one the binder shares with its enclosing scope (`v`'s type in
 -- `g v = let f = i => v[i]; f 0`, or a literal's variable handed to the enclosing
@@ -308,10 +289,9 @@ keepBoundResidualPred mctx boundIds (iface, args) =
 -- admitted: no other channel carries the goal.  A variable another
 -- binder declared (`declaredSigVarIds`: an inner local's quantified variable, in the
 -- inner local's own goal) is not shared: that goal is the inner binder's, already in
--- its scheme, so it is not admitted here.  Neither other channel reaches this class: a
--- signature and an imported context quantify every variable they name.  At least one
--- bound tyvar is required: a residual over no quantified variable is not this
--- binder's to defer, and stays where it was recorded.
+-- its scheme, so it is not admitted here.  At least one bound variable is required: a
+-- residual over no quantified variable is not this binder's to defer, and stays where it
+-- was recorded.
 residualMixedPred : ModuleCtx ->
   List Int ->
   IfaceRef ->
@@ -408,35 +388,13 @@ residualPredsOf sx chosen walk0 iface0 args0 = go walk0 iface0 args0
                         iface
                         args)))
 
--- `residualPredsOf`'s `None` arm: no impl of this interface matches the goal
--- (`reqObligationsFor` states why `None` means that).
--- The predicate must reach a verdict: DICT-SEMANTICS §4.2 gives exactly two
--- dispositions, and this arm picks between them rather than dropping the goal
--- (#1578 `h x y = conv (Wrap x) y`, #1905 `useIx x = ix x 'z'`):
---   * OD1 — the goal is DECIDABLE here, so discharge it here.  `residualRefutableNow`
---     is the test, and it is the *structurally refutable* population OD1 enumerates,
---     not the *ground* one: the RECEIVER's head is a concrete tycon (hence stable —
---     grounding is monotone, no later substitution can move it) and NO impl of this
---     interface heads at that tycon or is headless, so `match(IE, π)` is empty now and
---     stays empty however the goal's remaining free arguments instantiate.  That is
---     #1578: `Conv (Wrap t) u` against a program whose only impl is `Conv Int Bool`.
---   * OD2 — otherwise the goal is its OWN residual and defers outward to the binder
---     that quantifies its variables, discharged at each use site by `(var)`.  That is
---     #1905: `Ix t Char` CAN still match `impl Ix Int Char` (`t := Int`), so rejecting
---     it here would be a false reject — MEASURED as a live accept, `useIx 5` prints
---     `222` and must keep doing so.  The verdict lands where it is decidable, at
---     `main`'s `useIx 'q'`.
--- THE OD1 arm reports through `T-NO-IMPL`, the existing code, and mints nothing new.
--- `DIAGNOSTIC-CODES-DESIGN.md` draws the line at cause, and it already puts this arm on
--- that side: `T-NO-IMPL` is *"no instance matches"*, which `T-REQUIRES-DEPTH`
--- ("instances matched all the way down and the chain did not bottom out") is
--- defined against.  A second code for the same fact reached one channel over would
--- be a taxonomy split, not a distinction — and `pushNoImplError` also carries the
--- derivable-iface / tuple-call hints, which apply here verbatim.
--- THE OD2 arm is why `keepBoundResidualPred` had to widen in the same slice.  Handing
--- `[(iface, args)]` back here is necessary and NOT sufficient: `Ix t Char` is a MIXED
--- vector, and the ids-only `boundTyvarIds` filter one call up dropped every such
--- residual on the floor — the same drop, one shape over.  See `residualMixedPred`.
+-- A goal that no impl of its interface matches (`reqObligationsFor` states why `None` means
+-- that) is refused here or kept as its own residual (DICT-SEMANTICS §4.2):
+--   * where no use could make an impl match (`residualRefutableNow`), OD1 has it refused
+--     here, as `T-NO-IMPL`;
+--   * otherwise OD2 defers it to the binder that quantifies its variables, and each use
+--     judges it.  `Ix t Char` of `useIx x = ix x 'z'` still matches `impl Ix Int Char` at
+--     `useIx 5`, and `useIx 'q'` is refused where it is written.
 unroutedResidual : SiteCtx ->
   IfaceRef ->
   List Mono ->
@@ -447,53 +405,20 @@ unroutedResidual sx iface args
     []
   | otherwise = [(iface, args)]
 
--- OD1's decidability test for this arm, and it is deliberately a CANDIDACY question
--- ("could any impl of this interface ever head-match this goal?") rather than the
--- MATCH question `findMatchingImplReqsU` just answered No to.  The difference is the
--- whole soundness of the reject: `Ix Int t` fails the match (a concrete impl-head
--- pattern against an unbound goal argument is `matchStep`'s `MFail`) while an
--- instantiation of `t` would satisfy it, so a reject keyed on the match would be a
--- false reject on every partially-free vector.  Candidacy keys on the RECEIVER head
--- alone, which is the one position `matchStep` can never recover by substitution once
--- it is a concrete tycon.
--- `goalHeadCon`'s `None` — a bare-tyvar receiver — is NOT refutable and must answer
--- False: that is #1905's own goal, and rejecting it is the false reject above.
--- READ OVER `bodyImplEnvRef`, the registry, not `residualUnivRef`.
--- Deliberate, and NOT a second selector: this is an existence read, the only decision it
--- makes is reject-vs-defer, and it is the twin of `ieCandidatesForIface` — same two
--- bucket reads (the goal head's own bucket plus the headless one), same
--- `ieRowIfaceMatches` comparator, minus the head-vector match candidacy must not apply.
--- Reading the registry fails toward DEFERRAL, and a deferred goal still gets its
--- verdict at the use site.
+-- Whether no use can make an impl match the goal: the goal is closed, and no impl of the
+-- interface has the receiver's head or a variable for a receiver.
 --
--- #1939 / #1938 (OPEN WORLD): THE HEAD-candidacy test is necessary but not
--- Sufficient, and on its own it refutes by what the compilation unit happens to have
--- LOADED.  The paragraph above argues candidacy is stable under substitution — true,
--- and it is the only thing the goal's OWN shape can make stable.  What it does NOT
--- establish is that `IE` is stable, and `IE` is not: the loaded module graph never
--- contains a module's DEPENDENTS, so `ieHeadCandidateExists` answering False means
--- *"no impl heads there in this graph"*, never *"no impl heads there"*.  For a goal
--- that is still open — any argument carrying a type VARIABLE, unification (`TVar`)
--- or declared-and-skolemized (`TRigid`) — that difference decides acceptance:
---   * #1939 shape (1): `f : Conv (Wrap a) b => Wrap a -> b -> String` with no `Conv`
---     impl in the file.  BASE rejected `f`'s DEFINITION (`No impl of Conv for Wrap a
---     b`) — a declared, never-called, perfectly legal constrained function.
---   * #1939 shape (2) / #1938: `medaka check <library module>`.  `a.mdk` infers `Conv
---     (Wrap α) β` for `h`; the satisfying `impl Conv (Wrap Int) Bool` lives in `b.mdk`,
---     which IMPORTS `a` and so is absent from `a`'s own load graph.  BASE rejected a
---     module that the whole project compiles fine.
--- ⇒ REFUTE ONLY A CLOSED GOAL.  A closed vector cannot instantiate further, so its
--- verdict is the one the use site would reach anyway and OD1 keeps its whole point
--- (`residualPredsOf` reaches here with ground `requires` vectors after a reduction
--- step, so this arm is not thereby dead).  An OPEN vector defers outward as OD2 —
--- `unroutedResidual`'s `otherwise` — and is adjudicated where it grounds, at the use
--- site, by `checkOneCallObligation`.  #1578 is exactly that: `Conv (Wrap α) β` now
--- defers out of `h`, and `main`'s `h 5 True` forces `Conv (Wrap Int) Bool`, which is
--- closed and still rejects.  The reject MOVED; it did not go away.
--- This is an acceptance widening ([W-QUIETER]) and its narrow half is the point:
--- the illegal siblings of both shapes still reject, one site further out.  Guarded in
--- both directions by `test/dict_fixtures/s-open-world-*`, plus the untouched #1578 /
--- #1905 rows whose REJECT verdicts are deliberately location-free.
+-- It asks for a candidate and not for a match, because `Ix Int t` fails a match that a
+-- choice of `t` would make.  A goal whose receiver is a variable is never refutable.
+--
+-- An open goal is not refutable either, candidate or none.  The modules loaded leave out
+-- the ones that import this one, so "no impl here" is not "no impl": a module that infers
+-- `Conv (Wrap a) b` is legal when the impl that answers it is in its importer.  Such a goal
+-- is judged where it is closed, at the use (`checkOneCallObligation`).
+-- The fixtures `test/dict_fixtures/s-open-world-*` hold both directions.
+--
+-- The registry `bodyImplEnvRef` is read rather than `residualUnivRef`: the question is only
+-- whether an impl exists, and a doubt there defers the goal.
 residualRefutableNow : ModuleCtx -> IfaceRef -> List Mono -> Bool
 residualRefutableNow mctx iface args = match goalHeadCon args
   None => False

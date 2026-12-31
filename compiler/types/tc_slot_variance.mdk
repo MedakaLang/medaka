@@ -15,21 +15,10 @@ import types.registry.{HeadKey(..)}
 import list.{drop, replicate}
 import types.invocation_basis.{paramPolaritiesByName}
 
--- The ONE read of the polarity table, and the place the WRITE-CHANNEL SEED
--- lives.  `Ref` and `Array` are the two mutable primitives (`stdlib/runtime.mdk`
--- — `Ref`/`setRef`, `arraySetUnsafe`/`arrayFill`); neither has a Medaka-visible
--- `data` declaration, so neither ever reaches `registerVariants` and
--- `inferParamPolarities` has no constructor field to derive their invariance
--- from.  They are therefore seeded, and seeded HERE rather than into the ref
--- itself: the Module path REPLACES that whole list per module
--- (`declEnvSeedDataUniverse`), so a value planted in `freshModuleCtx` would survive
--- on one entry path and be silently wiped on another — the exact
--- single-file-vs-cross-module split a seed must not have.
---
--- Exactly two seeds, not four.  `Vector`/`HashMap` are ordinary Medaka
--- types declared OVER these, so they inherit invariance transitively through
--- `paramOccurrences`' `TyApp` composition and must NOT be listed: a hardcoded
--- entry would be a second, unkeyed source of the same fact.
+-- The polarities of a type's parameters.  `Ref` and `Array` have no declaration to infer
+-- them from, so `paramPolaritiesByName` answers for the two, where every reader passes: an
+-- entry in the table itself would be lost when a module's table is replaced
+-- (`declEnvSeedDataUniverse`).  A type declared over them inherits their invariance.
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
 paramPolaritiesOf mctx key =
   paramPolaritiesByName mctx.mcCells.dataParamPolarityIdxRef.value key

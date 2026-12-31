@@ -66,21 +66,13 @@ unifyN dyn t (TVar c) = bindVar dyn c t
 -- derivation before changing either side of this.
 unifyN dyn (ta@(TCon a oa)) (tb@(TCon b ob)) =
   if sameTyConHead a oa b ob then () else typeMismatch dyn ta tb
--- Rigid~rigid.  MANDATORY: without it a rigid variable fails to unify with ITSELF (it
--- would fall to the catch-all `typeMismatch`), because `TRigid` is not a `TCon`.
+-- A rigid variable equals itself alone.
 unifyN dyn (TRigid a) (TRigid b) =
   if a == b then () else typeMismatch dyn (TRigid a) (TRigid b)
--- CROSS-POPULATION (#1110), and it is NOT dead code.  A rigid and a real head can
--- share a name — both spell `__tupleN__` (see `Mono.TRigid`) — so a `TCon a == TCon b`
--- style test can be TRUE across the populations, and dropping these two arms changes an
--- answer: `data Bad = Bad __tuple2__; g : Bad -> (,)` would become `Type mismatch: (,)
--- vs (,)` — an error whose two sides render IDENTICALLY.  For every other name the test
--- is False and the message is byte-identical to the catch-all's, since `ppMono` renders
--- `TRigid` exactly as `TCon`.  Placed ABOVE the `spineHeadsClash` guard, as the
--- `TCon`/`TCon` arm is.
---
--- The preserved answer is a FORGERY (DICT-SEMANTICS §8 I6.2(b), OWED-#1110):
--- a rigid variable is not the builtin tuple head.  Carrier now, semantics later.
+-- A rigid variable and a constructor can share a name, since both spell `__tupleN__`
+-- (`Mono.TRigid`), so the two arms compare names: the catch-all would report a mismatch
+-- whose sides render alike (`(,)` vs `(,)`).  The match is a forgery that DICT-SEMANTICS §8
+-- I6.2(b) owes (#1110): a rigid variable is not the builtin tuple's head.
 unifyN dyn (ta@(TCon a _)) (tb@(TRigid b)) =
   if a == b then () else typeMismatch dyn ta tb
 unifyN dyn (ta@(TRigid a)) (tb@(TCon b _)) =
@@ -93,10 +85,8 @@ unifyN dyn (ta@(TRigid a)) (tb@(TCon b _)) =
 -- still flows through that arm.
 unifyN dyn t1 t2
   | spineHeadsClash t1 t2 = typeMismatch dyn t1 t2
--- (#1098, #1121): the VARIANCE gate.  When the head's recorded polarity at an
--- argument's index is not `PCo`, an effect row inside
--- the argument must be EQUAL rather than merely compatible — see
--- `paramVarianceGuard`, which unifies the argument.
+-- An effect row inside an argument whose slot is not covariant must be equal and not merely
+-- compatible (`paramVarianceGuard`).
 unifyN dyn (TApp a1 b1) (TApp a2 b2) =
   let slots = unifyHeads dyn a1 a2
   paramVarianceGuard dyn slots b1 b2
@@ -104,9 +94,8 @@ unifyN dyn (TFun a1 r1 b1) (TFun a2 r2 b2) =
   unifyIn dyn a1 a2
   unifyRow dyn r1 r2
   unifyIn dyn b1 b2
--- #1094: an `Effect`-kinded type-ARGUMENT row is INVARIANT and gets its own unifier.
--- `unifyRow` is the ARROW-row unifier; its closed~closed leniency is justified for a
--- latent row and is a silent laundering hole for an index.  See `unifyIndexRow`.
+-- The row of an `Effect`-kinded argument is invariant, where an arrow's may differ in a
+-- directed flow (`unifyIndexRow`).
 unifyN dyn (TEff r1) (TEff r2) = unifyIndexRow dyn r1 r2
 -- An `Authority`-kinded type-argument index is INVARIANT (§6.4): the two
 -- authorities must cover each other, in both directions, whatever the flow.
@@ -159,35 +148,22 @@ flowSides dyn target source = match (normalize target, normalize source)
   (_, TQual s _) => (target, s)
   _ => (target, source)
 
--- ── the per-parameter VARIANCE gate (#1098, #1121) ─────────────
--- The arrow-row unifier's closed~closed arm demands equality, and a seam that
--- knows its direction relaxes that to sub-effecting through `unifyInto`.  A
--- type ARGUMENT at a non-covariant slot is where the relaxation must NOT
--- happen, in either direction:
---   * `#1098` — `box : Ref (Unit -> <> Unit)` assigned to `alias : Ref (Unit ->
---     <Stdout> Unit)`, then `alias := shout` writes a `<Stdout>` closure into
---     the cell `box` still reads as pure.  `callBox : Unit -> Unit` performs
---     Stdout and carries no row.
---   * `#1121` — `pureTaker : Taker (Unit -> Unit)` assigned to `wide : Taker
---     (Unit -> <IO> Unit)`, where `data Taker a = MkTaker (a -> Int)` puts `a`
---     in a DOMAIN.  No mutation anywhere; the laundering is pure contravariance.
--- Both are ANNOTATED-BINDING widenings met by `preunifySigsEx`' `unify`;
--- `unifyN`'s `TApp` arm IS the seam.  The guard unifies the argument with
--- `dcNonCovariant` set, so `closedRowEqCheck` reports a mismatch anywhere inside
--- it with the variance wording (`paramVarianceMismatchMsg`) rather than the
--- generic one, and `unifyInto` treats such a slot as equality rather than
--- descending directionally.  An open tail still has a metavariable to solve,
--- and solving one against a written row is instantiation rather than
--- interchange — the same caveat `unifyIndexRowN` documents
--- (its graded closed-row case) — so nothing changes for it.
+-- Equates an argument of two applied types under the variance of its slot.
 --
--- This does narrow acceptance in the sound direction too.  A contravariant
--- NARROWING (`Taker (Unit -> <IO> Unit)` assigned where `Taker (Unit -> <>
--- Unit)` is declared) is genuinely safe and is rejected as well: a type
--- argument's polarity is a property of the constructor, not of the flow, and
--- equality is the only symmetric sound rule.
--- A covariant slot nested inside a non-covariant one is unified in the copy the
--- outer slot set, so it stays non-covariant.
+-- Two closed rows may differ where a value flows one way (`unifyInto`).  Inside a slot that is
+-- not covariant they may not, in either direction:
+--   * `box : Ref (Unit -> <> Unit)` given to `alias : Ref (Unit -> <Stdout> Unit)` lets
+--     `alias := shout` write a closure that performs into the cell `box` reads as pure;
+--   * `pureTaker : Taker (Unit -> Unit)` given to `wide : Taker (Unit -> <IO> Unit)`, where
+--     `data Taker a = MkTaker (a -> Int)`, passes an effect through a function's domain.
+-- So the argument is unified with `dcNonCovariant` set: `closedRowEqCheck` reports a
+-- mismatch with the variance wording, and `unifyInto` holds the slot by equality.  An open
+-- tail is still solved, since that instantiates a variable and interchanges no two types.
+--
+-- A contravariant narrowing (`Taker (Unit -> <IO> Unit)` where `Taker (Unit -> <> Unit)` is
+-- declared) is safe and is refused as well: unification has no direction, and equality is the
+-- one symmetric rule that is sound.  A covariant slot inside another is unified in the
+-- context the outer one set, so it is held by equality too.
 paramVarianceGuard : DynCtx -> Option (List Polarity) -> Mono -> Mono -> Unit
 paramVarianceGuard dyn slots b1 b2 = match nextSlot slots
   SlotCovariant => unifyIn dyn b1 b2
@@ -307,19 +283,16 @@ notePin dyn cell t = match dyn.dcPins
               _ => names)
         watch.pwPins := watch.pwPins.value ++ fixes
 
--- Chunk D: if one of [a]/[b] is a still-unbound literal var and the other is
--- concrete-headed, tag that literal's loc with [kind] so the reframe can use
--- site-specific wording.  Pure state capture — never alters unification.
+-- Where one of the two types is a literal's open variable and the other has a head, notes
+-- [kind] as what brought them together, for the wording of the literal's report.
 export
 noteNumlitCtx : ModuleCtx -> Mono -> Mono -> JoinContext -> Unit
 noteNumlitCtx mctx a b kind =
   tagNumlitCtxIf mctx a b kind
   tagNumlitCtxIf mctx b a kind
 
--- Tag EVERY literal whose var shares [v]'s root (not just the first) when [other]
--- has a concrete head — so a heterogeneous list forcing several literals to one
--- type tags them all with the same [kind], letting their reframed messages dedup to
--- a single "list elements have different types" line.
+-- Every literal of the variable is tagged and not one, so that the reports of a list whose
+-- elements have two types read alike and fold into one.
 tagNumlitCtxIf : ModuleCtx -> Mono -> Mono -> JoinContext -> Unit
 tagNumlitCtxIf mctx v other kind
   | hasHeadTycon other = tagAllLitLocs mctx v kind

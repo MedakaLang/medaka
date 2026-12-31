@@ -527,34 +527,19 @@ absorbMeeting reached (v :: vs) rest grew =
   else
     absorbMeeting reached vs (v :: rest) grew
 
--- #518/#563: BODY-LOCAL defaulting — ground only Num-constrained roots absent from
--- [protectedIds], the boundary's explicit set of still-live determination channels.
--- Strictly narrower than group defaulting, and the distinction is
--- SOUNDNESS-CRITICAL at an impl-method body, which is why this is a separate
--- primitive rather than a reuse.
+-- Defaults the numeric variables of a body that nothing outside it can determine: those
+-- absent from [protectedIds], the variables the boundary says something else still fixes.
 --
--- Group defaulting's exclusion filter is monoArgUnboundIds, which walks ONLY the
--- domains of the outermost arrow chain.  A var living in RETURN position — including
--- nested inside a return application — is invisible to it and gets ZERO protection.
--- At a let-group that is (mostly) benign: the binding generalizes, so a return-only
--- var is usually ambiguous anyway.  At an impl method body it is NOT, and the reason
--- is dict-passing: an impl method's OWN method-level constraint var
--- (`lift : Num b => a -> Box b`) is supplied by a DICT at the CALL SITE, so the
--- caller genuinely chooses it (`q : Box Float; q = lift 3` ⇒ b↦Float).  Grounding it
--- to Int here would permanently monomorphise a var the caller had already fixed —
--- MEASURED: `MkBox 0.0` before, `E-PANIC: floatToString: not a Float` after, i.e.
--- trading #518's S0 for a new one.  Return-position type params are exactly what
--- typeclass dispatch concentrates, so this site's density of the triggering shape is
--- far higher than a let-group's.
+-- It is not the rule of a let-group, which protects only the variables of a member's
+-- argument types (`monoArgUnboundIds`).  A variable in a method's result is chosen by the
+-- caller, through a dictionary: with `lift : Num b => a -> Box b`, `q : Box Float` and
+-- `q = lift 3` fix `b` as `Float`, and defaulting it to `Int` in the body would
+-- contradict them.  The variable to default is the one of `s [1, 2]` in
+-- `t _ = s [1, 2]` where `t : Option2 Int -> Int`: it is consumed in the body and appears
+-- nowhere in its type.
 --
--- The impl boundary supplies only roots shared with its instance head or declared
--- method dictionaries. The generic-default boundary still supplies every root in
--- its declared method mono, preserving its existing policy until it gains the same
--- concrete construction context. #518's shape is the complement: the element var
--- of `s [1, 2]` in
--- `t _ = s [1, 2]` is consumed entirely inside the body and surfaces nowhere in
--- `t : Option2 Int -> Int`, so nothing outside the body can ever determine it.  That
--- var, and only that var, is what this grounds.
+-- An impl method protects the variables of its instance head and of its declared
+-- dictionaries.  A default body protects every variable of the method's declared type.
 defaultBodyLocalNumWith : DynCtx ->
   Option Int ->
   ArmedGuard ->

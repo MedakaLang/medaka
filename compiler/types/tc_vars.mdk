@@ -71,15 +71,14 @@ enterLevel : ModuleCtx -> Unit -> Unit
 enterLevel mctx _ =
   mctx.mcCells.currentLevel := mctx.mcCells.currentLevel.value + 1
 
--- #821: a rigid method effect variable (its cell id is in the current impl
--- body's rigid set) must never be identified with another tail; two such tails
--- meeting in an ambient row JOIN instead.
+-- Whether the row variable is one the caller of the method being checked chooses.  Two such
+-- tails are never made one; where they meet in the ambient row they join instead.
 export
 isRigidCell : ModuleCtx -> Ref Effvar -> Bool
 isRigidCell mctx cell =
   IdMap.has (effvarId cell) mctx.mcCells.rigidEffvarsRef.value
 
--- lower a row's tail effvar level to <= [level] alongside the tyvar being bound
+-- Lower the level of a row to at most [level], with the variable being bound.
 -- A row's level is its tail's and every authority its atoms name: a row that
 -- reaches an older binding carries its atoms' authorities with it, so they
 -- are lowered with the tail (an authority left at an arm's level would read
@@ -220,7 +219,8 @@ atDepthOf mctx types run =
   mctx.mcCells.currentLevel := level
   result
 
--- occurs-check + lower the levels of vars in [t] to <= [level] (Phase: Rémy levels)
+-- The occurs check of the variable [id] in [t], which also lowers the variables of [t] to
+-- at most [level].
 -- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level.
 export
 occursAdjust : ModuleCtx -> Int -> Int -> Mono -> Unit
@@ -284,19 +284,16 @@ dropLiveVars mctx ids =
       lmIds = fold (acc id => omDelete (intToString id) acc) live.lmIds ids,
     }
 
--- Chunk A: record the union-find roots of every free var on either side of a
--- unification failure so a later obligation check can suppress a secondary
--- `ambiguous instance` cascade on the same (already-errored) var.
+-- Poison every free variable on either side of a unification failure, so that no later
+-- check reports an ambiguity on a variable the mismatch already explains.
 export
 poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
 poisonMismatchVars mctx a b =
   poisonVars mctx (monoUnboundIds a ++ monoUnboundIds b)
 
--- ── generalization & instantiation ────────────────────────────────────────
--- Lower every unbound var in [t] deeper than the current level down to the
--- current level, so a value-restricted (non-generalized) binding's vars can't be
--- picked up by an enclosing let's generalize.  Mirrors the lowering `unify`
--- performs via occursAdjust in the non-PVar pattern path.
+-- Lower every variable of [t] deeper than the current level to it, so that no enclosing
+-- `let` quantifies a variable of a binding that the value restriction kept from being
+-- generalized.  `occursAdjust` does the same where a variable is bound.
 export
 lowerToCurrent : ModuleCtx -> Mono -> Unit
 lowerToCurrent mctx t = match normalize t

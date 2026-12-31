@@ -274,35 +274,23 @@ predicateSlotFromExpanded idx pair = match omLookup (cslotVecKey pair) idx
 dedupSlotVecs : List (CSlot, List Mono) -> List (CSlot, List Mono)
 dedupSlotVecs xs = dedupBy cslotVecKey xs
 
--- U1b (#1482): the `CSlot` analogue's key.  Keyed on the interface's DECLARATION
--- (`oblIfaceKey`: origin module plus name), not its spelling.  This key feeds the dedup
--- that decides how many dict slots a constrained fn has, so two declarations that share a
--- spelling, `(A.Sh a, B.Sh a) => …`, are two predicates and get two slots; each method
--- occurrence then reads the slot of the interface its own name resolved to (#3680,
--- #3679).  The same interface written twice, `(Sh a, Sh a)`, still keys identically and
--- shares one slot.  An interface whose origin is unrecoverable (`OriginUnresolved`) keys
--- on its bare name.
--- It is never a dedup key on its own: every dedup over slots is keyed on
--- `cslotVecKey`.  A slot dedup without the vectors would merge
--- two slots that differ only in their vectors.
+-- The key of a slot: its interface's declaration (`oblIfaceKey`, its module and name) and
+-- its variable.  Two interfaces of one spelling in `(A.Sh a, B.Sh a) => …` are two
+-- predicates and get two slots, and each occurrence of a method reads the slot of the
+-- interface its own name resolved to.  An interface of unknown origin is keyed by its name.
+--
+-- No slots are deduplicated by it alone, since it would merge two that differ only in their
+-- vectors (`cslotVecKey`).
 cslotKey : CSlot -> String
 cslotKey s =
   lenKey (regKeyRender (regKeyOfTab (oblIfaceKey s.csIface)))
     ++ intToString s.csId
 
--- THE dict-slot identity — `cslotKey` plus the predicate's
--- argument vector.  Exactly the widening `vecOblKey` already carries on the obligation
--- channel, for the same reason and with the same per-argument encoding (`oblArgKey`),
--- which renders each position structurally and keys each tyvar on its identity.
--- `cslotKey` alone carries only the lead position's id, so `(Ix a b c, Ix a c b)`, two
--- vectors of one interface with one lead id, would be one slot.  `|` cannot appear in the
--- prefix (a `lenKey` netstring followed by decimal digits), so the encoding is injective
--- over the two components.
--- An EMPTY vector contributes a constant empty suffix, so a caller that carries no
--- vectors at all (the pairs expansion, and hence the interface-keyed synthetic-id
--- expansion) keys order-equivalently to the pre-widening `cslotKey` — which is what keeps
--- that path's slot sequence byte-identical.  It is also why widening on a PARTIAL vector
--- supply degrades to today's collapse rather than to a wrong slot count.
+-- The identity of a dictionary slot: `cslotKey` with the predicate's argument vector, each
+-- position rendered as `vecOblKey` renders it (`oblArgKey`).  `(Ix a b c, Ix a c b)` are two
+-- slots over one lead variable.  `|` cannot appear in `cslotKey` (a `lenKey` netstring and
+-- decimal digits), so two slots never share a key.  A caller without vectors gives an empty
+-- one, and its slots are then keyed as by `cslotKey`.
 cslotVecKey : (CSlot, List Mono) -> String
 cslotVecKey (s, vec) = "\{cslotKey s}|\{join "," (map oblArgKey vec)}"
 
@@ -316,40 +304,23 @@ bucketRecvMatch ((ImplRow _ _ _ tys _ _ _) :: rest) dm = match tys
     None => bucketRecvMatch rest dm
   [] => bucketRecvMatch rest dm
 
--- #11 soundness (native obligation hole): check each constrained-fn CALL site's
--- instantiated obligation.  When `f : C a => …` is applied (`g = f "hello"`),
--- inferDictAtFound recorded (iface, the instantiated constraint mono) here.  After
--- inference the mono is ground: a CONCRETE-head mono (`String`) with no matching impl
--- is an ERROR; a still-polymorphic head (`a`, the obligation propagated to a further-
--- out caller — `id x = x; y = id 5`) is DEFERRED.  Exactly the accept/reject decision
--- of checkOneImplObligation's tail: it checks fun_constraints instantiated at the call.
--- Takes `List UObligation` (the call channel); checkOneCallObligation reads
--- (iface, occs, loc) from each record.
--- [deferNonGround] selects the ONE rule that genuinely differs between the two
--- obligation channels this single checker now serves (all GROUND rules — no-prelude-Num,
--- unimplementable-head, function-reject, accept/nested-reqs, reportNumOrNoImpl reframe —
--- are shared, which is the payoff).  False = the CALL channel: a non-ground obligation
--- runs checkUndeterminedObligations (the undetermined-goal verdict).  True = the retired IMPL
--- channel's semantics: a non-ground impl obligation DEFERS unconditionally (old
--- checkOneImplObligation step 7).  This is NOT a mode fork on elaboration — it is the
--- same fact the two checkers always encoded: the impl channel's genuinely-ambiguous
--- subset is caught out-of-band by registerAmbiguousConstraintsOwnedBy (which re-records the
--- escaped-unanchored var as a PCallSlot call obligation → the undetermined-goal verdict), so applying that verdict
--- to the impl channel directly would ALSO reject the benign non-ground impl obligations
--- (prelude interface-method occurrences: a bare receiver var recorded outside any
--- generalized-group-close window, so in neither deferrableVarIds nor the RETPOS pass) —
--- a spurious `Ambiguous instance` on essentially every program.  Adding those vars to
--- deferrableVarIds instead is UNSOUND: it is shared with the call channel's scheme exemption, and
--- the RETPOS-registered ambiguous var must stay OUT of it or the genuine ambiguity would
--- defer too.  So the disposition is per-channel, byte-identical to each retired checker.
--- Neither channel skips a repeat obligation: `checkOneCallObligation` runs on EVERY
--- obligation (#1330).  A skip keyed on (iface, every-arg-head-tycon) is unsound, because a
--- tuple's head tycon is `__tuple2__` regardless of element types: `Debug (Color,3)` and
--- `Debug (1,2)` would share a key, and skipping the second (a different-verdict sibling)
--- would suppress its checkNestedReqs `No impl Debug Color` reject → check-green,
--- run-CRASH.  The ONLY dedup is at EMISSION: `checkOneCallObligation`'s
--- `pushTypeErrorOnceAt` folds one rendered message at one expression to one report —
--- DICT-SEMANTICS §4.2 OD5.
+-- Checks each obligation of a channel, whose types inference has settled by now: a goal with
+-- concrete heads and no instance is an error, and one whose head is still a variable belongs
+-- to a caller further out.
+--
+-- [deferNonGround] is the one difference between the two channels.  On the call channel
+-- (`False`) a goal that is not ground gets the verdict on undetermined goals
+-- (`checkUndeterminedObligations`).  On the impl channel (`True`) it is deferred.  Its
+-- ambiguous goals are caught by `registerAmbiguousConstraintsOwnedBy`, which records them as
+-- calls; the others are occurrences of a method at a receiver no group's close saw, which
+-- are in nearly every program and are no ambiguity.  Exempting those by adding their
+-- variables to `deferrableVarIds` would be unsound, because the call channel's exemption
+-- reads that table and would then defer the ambiguous ones too.
+--
+-- No obligation is skipped as a repeat of another's interface and head constructors: a
+-- tuple's head is the same whatever its elements, so `Debug (1, 2)` would hide the missing
+-- impl of `Debug (Color, 3)`.  Reports are folded instead (`pushTypeErrorOnceAt`,
+-- DICT-SEMANTICS §4.2 OD5).
 export
 checkCallObligationsU : ModuleCtx ->
   Bool ->
@@ -361,14 +332,8 @@ checkCallObligationsU mctx deferNonGround univ xs0 = go xs0
     go [] = ()
     go (o :: rest) =
       let iface = o.pred.iface
-      -- `uOblArgs`, NOT `o.pred.args`: an impl-channel obligation carries an EMPTY
-      -- `pred.args` and projects its dispatch vector at CHECK time (see `OblProjection`).
-      -- Reading the field directly makes every method-occurrence obligation inert here —
-      -- `checkOneCallObligation` returns on `isEmptyL args` — which is SILENT.  Measured:
-      -- with this line reading the field, `test/dict_fixtures/s6-2-t3-closed-goal-reported`
-      -- flipped from its `T-AMBIGUOUS-INSTANCE` reject to an ACCEPT printing an
-      -- order-decided 1-or-2, and `diff_compiler_dict_semantics_permute`'s
-      -- differential was the only thing in the tree that caught it.
+      -- An impl-channel obligation has no `pred.args`: its vector is projected here
+      -- (`OblProjection`).
       let occs = uOblArgs mctx.mcGraph o
       let loc = o.loc
       match o.oblProj
@@ -555,12 +520,7 @@ noteNumericObligationChecked gctx o occs =
           []
     _ => ()
 
--- [occs] is the predicate's whole argument vector.  At arity 1 the match test stays
--- receiver-only (`oblCallVerdict`, byte-identical to the pre-#607 behaviour: for a 1-param
--- interface the receiver IS the vector).  At arity >= 2 it is implMatchesU, which
--- matches the FULL head vector — the difference between "is there an impl of Ix whose
--- receiver is String" (yes-ish, vacuously) and "is there an impl of Ix for
--- (String, Bool)" (no).
+-- Checks one goal, given with its whole argument vector.
 checkOneCallObligation : ModuleCtx ->
   Bool ->
   ImplUniverse ->
@@ -572,26 +532,13 @@ checkOneCallObligation mctx deferNonGround univ (PredAt iface occs loc) scope =
   if isEmptyL args then
     ()
   else if iface.irName == "Num" && anyList numUnimplementableHead args then
-    -- P1 (#1446): the three `Num` tests in this checker and in
-    -- `undeterminedGoalExempt` stay SPELLING tests, not identity tests against
-    -- `builtinIfaceRef BNum`.  They select a DIAGNOSTIC/defaulting policy for the numeric
-    -- class, and an identity test would change which programs take these arms the moment a
-    -- second `Num` can exist — a behaviour change §7.1 U1 owns, not this re-key.  Today the
-    -- two cannot differ: a user redeclaration of a prelude interface name is rejected
-    -- outright (`Duplicate interface: Num`).
-
+    -- The tests for `Num` in this checker and in `undeterminedGoalExempt` compare the
+    -- spelling.  They choose a diagnostic and the defaulting policy, and no program can
+    -- declare an interface of that name (it is the prelude's).
     pushNoImplError mctx iface loc args
   else if iface.irName == "Num"
     && not (builtinClassPresent mctx.mcGraph BNum) then
-    -- No-prelude Num skip.  A grounded
-    -- `Num Int` literal in a prelude-free program (bare-HM oracle, the prelude's `Num`
-    -- absent) has no `impl Num Int`; without this guard the ground path below reports a
-    -- spurious `No impl of Num for Int`, breaking `typecheck_main`/tc_probe oracle parity.
-    -- #1539: the PRESENCE half is now `builtinClassPresent BNum` (was `ifaceRegistered
-    -- "Num"`), per DICT §8 I7 qualification 4 — see `recordIfaceObligation`.  The SPELLING
-    -- half (`iface.irName == "Num"`) deliberately stays a spelling test, exactly as the
-    -- note above requires: the two halves ask different questions, and only the
-    -- presence half is what #1539 owns.
+    -- A program without the prelude has no `Num`, so a literal's `Num Int` owes nothing.
     ()
   else if goalGivenAt mctx.mcGraph iface args scope then
     -- A given precedes instance selection (DICT-SEMANTICS §3), whatever the goal's shape
@@ -610,59 +557,20 @@ checkUngivenCall : ModuleCtx ->
   Unit
 checkUngivenCall mctx deferNonGround univ (goal@(PredAt iface args _)) scope =
   if not (allConcreteHeads args) then
-    -- The ONE per-channel branch (the call and impl channels differ only here).  IMPL channel
-    -- (deferNonGround) defers a non-ground obligation unconditionally; the signed-body
-    -- coverage census below verifies that its complete predicate is declared.  CALL
-    -- channel gives the goal the undetermined-goal verdict.
-
+    -- The one difference between the channels (`checkCallObligationsU`).  A goal of the impl
+    -- channel is deferred; the check of a signed body verifies that its predicate is declared.
     if not deferNonGround then checkUndeterminedObligations mctx goal scope
     holdReducedGoal
       (ReqSite (siteFor mctx) univ (reqWalkStart mctx.mcGraph) scope)
       goal
   else match oblCallVerdict univ iface args
-    -- #1867 (S1): A truncated goal is under-determined, not decidable here.
-    -- `recordCallObligations` records one obligation per SHATTERED per-tyvar dict slot,
-    -- so a call to `useIx : (Ix a Char, Ix a Bool) => a -> Int` records the 1-ary goal
-    -- `Ix Int` — the SECOND parameter of a two-parameter predicate is simply dropped.
-    -- Its own header says this is deliberate ("widening this to a joint vector … moves
-    -- emitted arity"), and it is: the JOINT obligation for the same predicate is recorded
-    -- separately by `declaredSchemeOblsFor`/`declaredOblMixed` and reaches this checker
-    -- with the full vector (`Ix Int Bool`, `Ix Int Char`), where it decides correctly.
-    -- What was NOT safe is letting the truncated goal ALSO decide.  Below,
-    -- `oblCallVerdict` at arity 1 matches on the receiver alone (`bucketRecvMatch`),
-    -- so `Ix Int` matches BOTH `impl Ix Int Char` and `impl Ix Int Bool`;
-    -- `checkNestedReqs` then poses that 1-ary goal to the min⊑ selector
-    -- (`reqObligationsFor` → `findMatchingImplReqsU` → `pickMostSpecificEntry`), which
-    -- finds two ⊑-incomparable candidates and reports `T-AMBIGUOUS-INSTANCE`.  MEASURED:
-    -- that reject is the whole of #1867 — trace order at the base was
-    -- `RECOBL Ix ×2` → `CHKOBL Ix nargs=1 args=Int` → `AMBIGOVERLAP-FIRE ngoals=1 ncands=2`
-    -- → `RECERR T-AMBIGUOUS-INSTANCE`, with the correct 2-ary goals checked separately and
-    -- silently accepting.  `medaka check` never surfaced it and `run`/`build` rejected the
-    -- program unlocated (the #1812 surface).
-    -- The gate is "some impl of this interface declares more head types than the goal
-    -- CARRIES", not "arity 1".  A genuine 1-parameter interface has no impl head longer
-    -- than 1, so this arm cannot fire for it and every existing 1-ary verdict is
-    -- byte-identical.  [W-QUIETER] check: nothing goes silent that was decidable here —
-    -- the truncated goal was never decidable (it cannot see the dropped argument), and
-    -- the joint goal that CAN decide is checked on the same channel.  Negative controls,
-    -- all still rejected with a located diagnostic: an unsatisfiable declared context
-    -- (`No impl of Ix for Int Bool`), the same with the constraint INFERRED rather than
-    -- declared, and a conditional two-parameter instance whose `requires` fails
-    -- (`No impl of Tag for Color`, i.e. `checkNestedReqs` still runs — via the joint goal).
-    -- Measured firings across `stdlib/list.mdk` and `compiler/driver/medaka_cli.mdk`: 0.
-    -- Regression: test/dict_fixtures/s-nary-truncated-goal-not-ambiguous (accept) and
-    -- s-nary-truncated-goal-joint-rejects (reject).
-    -- ⚡ PERF (#1974): the truncation gate and the match test below read THE SAME two
-    -- buckets, so they are answered from ONE pair of lookups (`oblCallVerdict`) rather
-    -- than one pair per question.  Each `mregLookupK` is a full tree walk over the
-    -- bucket map, and the doubled lookups cost ~70 MB of extra garbage at N=400 modules and ~22% of the whole
-    -- `typecheck` stage on `diff_compiler_perf_scaling.sh`'s modules shape — enough to
-    -- push its TIME arm over the gate's 3.0x-per-doubling ceiling (measured 1.63 s -> 1.28 s
-    -- at N=400 with the gate stubbed out).  The VERDICTS are byte-identical: same buckets,
-    -- same concrete-then-headless order, same two tests, truncation still asked FIRST and
-    -- over BOTH buckets.
-
-    -- truncated goal — defer to the joint obligation (see the block above).
+    -- A goal cut to its first argument is not decided here.  `recordCallObligations` records
+    -- one goal for each dictionary slot, so a call to
+    -- `useIx : (Ix a Char, Ix a Bool) => a -> Int` records `Ix Int`, which both `impl Ix Int
+    -- Char` and `impl Ix Int Bool` match.  The whole predicates are recorded beside it
+    -- (`declaredSchemeOblsFor`) and decided on this channel.
+    -- `test/dict_fixtures/s-nary-truncated-goal-not-ambiguous` and
+    -- `s-nary-truncated-goal-joint-rejects` hold both directions.
     None => ()
     -- Recurse into a matched CONDITIONAL instance's `requires` (`impl Display (a, b)
     -- requires Display a, Display b`) so an unsatisfied element constraint surfaces
@@ -674,49 +582,14 @@ checkUngivenCall mctx deferNonGround univ (goal@(PredAt iface args _)) scope =
         goal
     Some False => checkOneCallObligationNoImpl mctx goal scope
 
--- the no-impl tail of `checkUngivenCall` — reached when the goal is neither a
--- truncation nor matched by any impl.  Extracted verbatim so `oblCallVerdict`'s three
--- verdicts can be a `match` without duplicating it; the two arms below are unchanged.
+-- [checkUngivenCall] for a goal that no impl matches and that is not cut to its first
+-- argument.
 checkOneCallObligationNoImpl : ModuleCtx -> PredAt -> ScopeId -> Unit
 checkOneCallObligationNoImpl mctx (goal@(PredAt iface args loc)) scope =
-  -- #1939 / #1938 (OPEN WORLD): `allConcreteHeads` is not groundness, and only
-  -- GROUNDNESS LICENSES A REJECT HERE.  It asks whether every argument has a head
-  -- TYCON, which `Wrap a` satisfies while still carrying a variable — so a goal like
-  -- `Tag (Wrap a)` walks past the defer gate above and is rejected against the impls of
-  -- THIS load graph, which never contains the module's dependents.  This is the SAME
-  -- closed-world reading `residualRefutableNow` carries, reached by the other channel,
-  -- and it owns the SINGLE-PARAMETER half of both issues (a 1-ary goal is discharged
-  -- here; the mixed/n-ary vector goes out as a residual).  MEASURED at slice 1's head
-  -- `7941e5fe` with `residualRefutableNow` already fixed:
-  --   * `f : Tag (Wrap a) => Wrap a -> String ; f x = tag x` — declared, never called,
-  --     legal — still rejected at its own definition.
-  --   * `medaka check lib.mdk`, where `lib` infers `Tag (Wrap α)` for
-  --     `describe x = tag (Wrap x)` and the satisfying `impl Tag (Wrap Int)` lives in a
-  --     module that IMPORTS `lib` — still rejected.
-  -- The gate is five conjuncts and each one is paid for.  Bare openness is not
-  -- enough.  The three below are slice 2's; the LANDING-SITE pair the fix round added
-  -- (review S0-1 / S0-2 / S2-5) is derived on `goalDefersOpenWorld`'s own header, where
-  -- the three exit-0 type-confused-dict programs they refuse are written out:
-  --   * `monoVectorClosed` — a closed goal cannot instantiate further, so its verdict
-  --     is the one the use site would reach anyway.  Keep rejecting those.
-  --   * `monoHeadIsDecl` — §8 I6.1's rigid-variable forgery.  `headTyconMono` hands a
-  --     bare `TRigid n` out as `HkRigid n`, so `allConcreteHeads` reads `Q zzz` (an
-  --     UNDECLARED data-field variable, quantified by nothing) as concrete.  Without
-  --     this conjunct such a goal becomes a SILENT ACCEPT; resolve refuses the
-  --     declaration (`R-UNBOUND-TYPE-VAR`), so a drive over a refused program alone
-  --     poses it.  [W-QUIETER]: that is a severity INCREASE, not
-  --     a fix, and it is the reason this arm is not the one-line `not
-  --     (monoVectorClosed args)`.
-  --   * `deferrableVarIds` — the scheme exemption's own test, one arm up in
-  --     `undeterminedGoalExempt`: a goal whose variables NO enclosing scheme
-  --     quantifies has nowhere to defer TO, and dropping it would green a program the
-  --     emitter builds a null dict for.  A DECLARED CONTEXT'S variables are not
-  --     `TRigid` at this site — MEASURED: `g : Tag (Wrap a) => …` reaches here carrying
-  --     `Tag (Wrap TVar#736)`, an ordinary unbound cell, so this test is a REAL one for
-  --     the declared channel and passes because the id genuinely is deferrable.  (The
-  --     end-of-sprint review's S0-2 asserted the opposite and called this conjunct
-  --     vacuous for a declared context; it is vacuous only for a goal whose openness is
-  --     ALL rigid — S2-5's nested-rigid shape, which conjunct 3 now covers.)
+  -- Every argument has a head, which `Wrap a` has too, so the goal can still be open.  An
+  -- open one is not refused against the impls loaded here, for the reason
+  -- `residualRefutableNow` gives, when `goalDefersOpenWorld` finds a binder that will
+  -- judge it.
   if goalDefersOpenWorld mctx scope iface args then
     ()
   else if any (isPoisoned mctx) (flatMap monoUnboundIds args) then
@@ -725,12 +598,8 @@ checkOneCallObligationNoImpl mctx (goal@(PredAt iface args loc)) scope =
   else if goalIsAmbiguous mctx goal scope then
     reportRefusedGoal mctx goal scope
   else
-    -- reportNumOrNoImpl is a strict superset
-    -- of pushNoImplError — it reframes a ground `Num`-obligation tracing to a numeric
-    -- LITERAL (loc-keyed `numlitReframeLoc`, not prov-keyed) into `T-TYPE-MISMATCH`, and
-    -- degrades to pushNoImplError verbatim for any non-literal (every call obligation) —
-    -- so this restores the impl channel's literal-mismatch diagnostic quality byte-for-byte.
-
+    -- A `Num` goal of a literal is reported as the literal's type mismatch
+    -- (`numlitReframeLoc`), any other goal as a missing impl.
     match statedElsewhere mctx scope [(iface, args)]
       Some help if not (iface.irName == "Num" && numlitReframeLoc mctx loc) =>
         pushNoImplErrorHelp mctx iface loc args help
@@ -752,26 +621,14 @@ statedElsewhere mctx scope goals =
         (givenAtOtherIndex mctx.mcGraph iface args scope))
     goals
 
--- #1867 + PERF (#1974): the ONE call-obligation verdict, answered from ONE pair of
--- bucket lookups.  It fuses two questions over THE SAME buckets, the truncation test
--- and the match test, which asked separately would each re-mint (and re-RENDER, see
--- `ieInsertRowAt`) its registry key:
---   `None`       — the goal is a TRUNCATION of a k-parameter predicate, k > its own
---                  arity: some impl of [iface] this goal could reach declares more head
---                  types than the goal carries.  Scoped to arity 1 because that is the
---                  only truncation any producer mints — `recordCallObligations` shatters
---                  a predicate into ONE obligation per dict slot, each carrying a single
---                  mono; every other goal on this channel is a whole vector.  See
---                  `checkOneCallObligation`'s block for the verdict this decides and why
---                  deferring is not a [W-QUIETER] regression.
---   `Some True`  — some impl matches (receiver-only at arity 1, full head vector above).
---   `Some False` — no impl matches.
--- Order is semantic and unchanged.  The truncation question is still asked FIRST and
--- over BOTH buckets (concrete receiver-head bucket, then the iface's headless bucket) —
--- a goal that is truncated defers even when the concrete bucket would have matched it.
--- The headless bucket is still read only when the concrete one did not already answer
--- "truncated", exactly as the old `||` short-circuited; it is then REUSED by the match
--- test instead of being looked up again.  No third universe, no new registry read.
+-- The verdict on a goal with concrete heads: `None` where the goal is a longer predicate
+-- cut to its first argument, else whether some impl matches it.
+--
+-- Only a goal of one argument can be such a cut (`recordCallObligations`), and it is one
+-- when an impl of its interface that it could reach has a longer head.  That is asked of
+-- both buckets, the receiver's and the headless one, before any match is.  One pair of
+-- lookups answers both questions, because each lookup is a walk of the whole registry and
+-- this runs once for every call.
 oblCallVerdict : ImplUniverse -> IfaceRef -> List Mono -> Option Bool
 oblCallVerdict univ iface [a0] =
   let cb = univConcreteBucket univ iface (headTyconMono a0)

@@ -20,31 +20,23 @@ import types.repr.{IfaceRef(..), Mono(..)}
 import support.util.{filterList, isEmptyL}
 import types.tc_goal_preds.{dispatchMonosOf}
 
--- RETPOS soundness — ambiguous interface constraint (run≠build hole).
--- A method obligation recorded inside a binding whose discriminating tyvar is
--- UNBOUND, UNANCHORED, and appears NOWHERE in the binding's generalized type is
--- genuinely ambiguous (`make`'s result var in `f x = reveal (make (reveal x))`,
--- `f : Thing a => a -> Int`: `make`'s var is tied to neither `a` nor the result).
--- No annotation determines the instance and, with ≥2 impls, eval vs emit default
--- to DIFFERENT impls — a silent run≠build miscompile (RETPOS-DISPATCH-DESIGN.md).
--- We REJECT it by handing the genuine ambiguous DISPATCH mono to the existing
--- undetermined-obligation path (registering it as a call obligation), which
--- rejects (ambiguousImplMsg) under the SAME exemptions (`undeterminedGoalExempt`)
--- and the SAME candidate count (`goalCandidates`) an undetermined call site already
--- gets (so a goal one instance determines is never over-rejected and `Num` stays on
--- its literal-defaulting path).  Four filters
--- keep this from firing on legitimately-deferred constraints:
---   • member-type membership (`monoUnboundIds`) — a var IN the
---     binding's type is determined by a caller/annotation;
---   • group LEVEL — a DEEPER var belongs to an inner let/where binding that already
---     generalized + checked it (its obligation merely leaks into our addedObls
---     window, e.g. `maximum`'s `where step` comparing at step's own element var);
---   • enclosing vars — at a local boundary, a var below its `ngOuterBelow` belongs to
---     an enclosing binder (`v`'s type in `g v = let s = v[0]`), judged where it lives;
---   • ANCHORED vars — a var that also appears inside a CONCRETE-HEADED dispatch mono
---     of this binding (`Set _a` from a `Set {…}` literal's FromEntries/Display) is
---     ground at emit by head-pinning, so it is sound-but-deferred, NOT ambiguous.
--- The obligation's record-site loc rides along (post-HM there is no construct).
+-- Rejects an ambiguous method constraint.  A method obligation recorded inside a binding,
+-- whose discriminating variable is unbound and appears nowhere in the binding's type, is
+-- determined by no use of the binding: in `f x = reveal (make (reveal x))` with
+-- `f : Thing a => a -> Int`, the result of `make` is tied neither to `a` nor to the result,
+-- and two engines could choose two instances for it.
+--
+-- The dispatch type is recorded as a call obligation, whose check gives the verdict under
+-- its own exemptions (`undeterminedGoalExempt`) and candidate count (`goalCandidates`), so
+-- a goal one instance determines is accepted and `Num` is left to defaulting.  A variable is
+-- passed over when:
+--   * it is in the binding's type (`monoUnboundIds`), so a caller or an annotation fixes it;
+--   * it is deeper than the group's level, so an inner binding generalized and checked it;
+--   * it is below the boundary's `ngOuterBelow`, so it belongs to an enclosing binder and is
+--     judged there (`v`'s type in `g v = let s = v[0]`);
+--   * it also appears inside a dispatch type of this binding with a concrete head (`Set _a`
+--     from a `Set {…}` literal), which fixes it when the program is emitted.
+-- The span of the obligation goes with it, since no construct is around the check.
 export
 registerAmbiguousConstraintsOwnedBy : ModuleCtx ->
   Int ->

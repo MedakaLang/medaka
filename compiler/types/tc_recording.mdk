@@ -112,11 +112,8 @@ recordOblAt mctx p originId prov loc scope = wPush
     oblProj = OpProjected,
   }
 
--- #839 increment 2a: append one AbsorptionEvent per absorbed/discarded atom onto
--- the (write-only in 2a) trail, keyed on the surviving/absorbing tail [cell].
--- Recursive + []-short-circuits so the hot self-unify path (empty prefixes ⇒
--- empty diff) pushes NOTHING and allocates nothing.  Records the cell Ref, not
--- effvarId (see AbsorptionEvent), and snapshots the enclosing construct's span.
+-- Record that the tail [cell] absorbed each of the atoms, at the span of the construct
+-- around the check (`AbsorptionEvent`).
 export
 recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit
 recordAbsorptions mctx xs0 cell = go xs0
