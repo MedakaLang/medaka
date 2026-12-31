@@ -1,0 +1,64 @@
+-- Tests of `types.tc_num_default`: the numeric roots still live when a graph is quiescent.
+
+import test.{expectEqual}
+import types.repr.{Mono(..), ppMono}
+import types.tc_mono.{tconBuiltin}
+import types.tc_num_default.{defaultLiveNumRoots, numConstrainedIds}
+import types.tc_test_support_test.{fresh, intM}
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_unify.{unify}
+import types.tc_vars.{freshVar}
+
+test "no obligation constrains no numeric variable" =
+  expectEqual [] (numConstrainedIds [])
+
+test "a live numeric root nothing grounded defaults to Int" =
+  let m = fresh ()
+  let a = freshVar m ()
+  defaultLiveNumRoots m [a] []
+  expectEqual "Int" (ppMono a)
+
+test "a live numeric root a module grounded keeps its type" =
+  let m = fresh ()
+  let a = freshVar m ()
+  unify m a (tconBuiltin "Float")
+  defaultLiveNumRoots m [a] []
+  expectEqual "Float" (ppMono a)
+
+-- The numeric roots of the property: how each was left when quiescence began.
+data RootCase = RootCase (List Int)
+
+impl Arbitrary RootCase where
+  arbitrary () = RootCase (draws (randomInt 0 4))
+  shrink (RootCase ks) = match ks
+    _ :: rest => [RootCase rest]
+    [] => []
+
+draws : Int -> <Rand> List Int
+draws n
+  | n <= 0 = []
+  | otherwise = randomInt 0 2 :: draws (n - 1)
+
+-- The variable for a root left open (0), grounded to Int (1) or to Float (2).
+rootFor : ModuleCtx -> Int -> Mono
+rootFor m k =
+  let v = freshVar m ()
+  if k == 1 then
+    unify m v intM
+  else if k == 2 then
+    unify m v (tconBuiltin "Float")
+  v
+
+-- Law: defaulting the live numeric roots twice leaves the same types as defaulting once, an
+-- open root becomes Int, and a grounded root is untouched.
+-- Precondition: none; a case with no open root checks that grounded roots stay put.
+prop "defaulting the live numeric roots twice is defaulting them once" (c : RootCase) =
+  let (RootCase kinds) = c
+  let m = fresh ()
+  let roots = map (rootFor m) kinds
+  defaultLiveNumRoots m roots []
+  let once = map ppMono roots
+  defaultLiveNumRoots m roots []
+  let twice = map ppMono roots
+  let expected = map (k => if k == 2 then "Float" else "Int") kinds
+  once == twice && once == expected

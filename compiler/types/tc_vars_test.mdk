@@ -1,0 +1,112 @@
+-- Tests of `types.tc_vars`: fresh variables, the levels they are minted at, and the lowering
+-- of a type's variables to the current level.  The types of the property come from the model
+-- of `tc_mono_test`.
+
+import list.{indexed, lookup, unique, zip}
+import test.{expectAll, expectEqual}
+import types.effect_rows.{pureRow}
+import types.repr.{Mono(..), Tyvar(..), normalize}
+import types.tc_mono.{tconFrom, tconUnresolved}
+import types.tc_mono_test.{MTy(..), varsOf}
+import types.tc_test_support_test.{fresh}
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_vars.{enterLevel, freshVar, lowerToCurrent}
+import types.tc_deferred.{exitLevel}
+import frontend.ast.{TyConOrigin(..)}
+
+level : ModuleCtx -> Int
+level m = m.mcCells.currentLevel.value
+
+-- One fresh variable per distinct variable id of [t], minted at the current level.
+export
+varsFor : ModuleCtx -> MTy -> List (Int, Mono)
+varsFor m t = map (k => (k, freshVar m ())) (unique (varsOf t))
+
+-- The type of the model's [t], its variables read from the first argument.
+export
+build : List (Int, Mono) -> MTy -> Mono
+build _ (MCon n) = tconFrom (OriginModule "gen") n
+build vs (MVar k) = optionOrElse (_ => tconUnresolved "no-var") (lookup k vs)
+build vs (MApp a b) = TApp (build vs a) (build vs b)
+build vs (MFun a b) = TFun (build vs a) pureRow (build vs b)
+
+-- The type of the model's [t] over fresh variables.
+export
+buildFresh : ModuleCtx -> MTy -> Mono
+buildFresh m t = build (varsFor m t) t
+
+-- The unbound variables of [m] with their levels, in order of occurrence.
+export
+levelsOf : Mono -> List (Int, Int)
+levelsOf m = match normalize m
+  TVar cell => match !cell
+    Unbound id lvl => [(id, lvl)]
+    Link _ => []
+  TApp a b => levelsOf a ++ levelsOf b
+  TFun a _ b => levelsOf a ++ levelsOf b
+  TQual a _ => levelsOf a
+  TCon _ _ | TRigid _ | TEff _ | TAuth _ => []
+
+test "freshVar mints a new id each call, at the current level" =
+  let m = fresh ()
+  let a = freshVar m ()
+  let b = freshVar m ()
+  expectAll [
+    expectEqual 2 (length (unique (map fst (levelsOf (TApp a b))))),
+    expectEqual [0, 0] (map snd (levelsOf (TApp a b))),
+  ]
+
+test "enterLevel deepens and exitLevel restores the level new variables are minted at" =
+  let m = fresh ()
+  enterLevel m ()
+  let inner = freshVar m ()
+  enterLevel m ()
+  let innermost = freshVar m ()
+  exitLevel m ()
+  exitLevel m ()
+  let outer = freshVar m ()
+  expectAll [
+    expectEqual [1] (map snd (levelsOf inner)),
+    expectEqual [2] (map snd (levelsOf innermost)),
+    expectEqual [0] (map snd (levelsOf outer)),
+    expectEqual 0 (level m),
+  ]
+
+test "lowerToCurrent lowers a deeper variable to the current level and leaves a shallower one" =
+  let m = fresh ()
+  let shallow = freshVar m ()
+  enterLevel m ()
+  enterLevel m ()
+  let deep = freshVar m ()
+  exitLevel m ()
+  lowerToCurrent m (TApp shallow deep)
+  expectAll [
+    expectEqual [0] (map snd (levelsOf shallow)),
+    expectEqual [1] (map snd (levelsOf deep)),
+  ]
+
+-- Law: lowering never raises a variable's level, and gives exactly the smaller of its level
+-- and the current one.  The levels are drawn from 0..3 per variable and the current level
+-- from 0..2, so a large share of draws have a variable deeper than the current level.
+prop "lowerToCurrent gives each variable the smaller of its level and the current level" (t : MTy) (ls : List Int) (cur : Int) =
+  let m = fresh ()
+  let target = abs cur % 3
+  repeatEnter m target
+  let lvlOf = k => abs (optionOr 3 (lookup k (indexed ls))) % 4
+  let cells =
+    map (k => (k, TVar (Ref (Unbound (100 + k) (lvlOf k))))) (unique (varsOf t))
+  let mono = build cells t
+  let before = levelsOf mono
+  lowerToCurrent m mono
+  let after = levelsOf mono
+  after == map (e => (fst e, min (snd e) target)) before
+    && all (e => snd (fst e) <= snd (snd e)) (zip after before)
+    && length after == length before
+
+repeatEnter : ModuleCtx -> Int -> Unit
+repeatEnter m n =
+  if n <= 0 then
+    ()
+  else
+    enterLevel m ()
+    repeatEnter m (n - 1)

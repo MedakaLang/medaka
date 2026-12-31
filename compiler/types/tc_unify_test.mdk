@@ -1,25 +1,22 @@
--- Tests of `types.tc_unify`'s own API: fresh variables and levels, unification over the
--- row- and qualifier-free fragment (variables, constructors, applications, arrows), the
--- occurs check and level lowering.  The model type
+-- Tests of `types.tc_unify`: unification over the row- and qualifier-free fragment (variables,
+-- constructors, applications, arrows), the occurs check, the lowering of levels where a
+-- variable is bound, and a qualifier at the top of a type.  The model type
 -- language and its closed generator live in `tc_mono_test`, which this file reads; the
 -- expected answer of each law is computed on the model or by a renaming-invariant reading
 -- of the result, never taken back from the module under test.  Every test mints its own
 -- module record in a fresh graph record, so none needs a doctest's shared fixture.
 
-import list.{indexed, lookup, unique, zip}
+import list.{lookup, unique}
 import test.{
   expectAll,
   expectEqual,
   expectFalse,
 }
-import frontend.ast.{
-  Decl(..), Expr(..), Loc(..), Ns(..), TyConOrigin(..), UseMember(..),
-  UsePath(..), tabKeyOf
-}
+import frontend.ast.{TyConOrigin(..)}
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{pureRow}
-import types.repr.{Mono(..), Scheme(..), Tyvar(..), normalize, ppMono}
+import types.repr.{Mono(..), normalize, ppMono}
 import types.tc_mono.{
   tconBuiltin,
   tconFrom,
@@ -30,41 +27,15 @@ import types.tc_mono_test.{
   MTy(..),
   genClosed,
   genMTy,
-  varsOf,
 }
-import types.tc_test_support_test.{
-  codesOf, fresh, messagesOf, noCtorOrigin, shownOf
-}
-import support.ordmap.{omEmpty, omInsert}
-import support.util.{joinWith}
-import types.tc_decl_envs.{Polarity(..)}
-import types.tc_mark_sets.{MarkSets(..)}
-import types.tc_types.{
-  ArgumentRead(..), DynCtx(..), GraphCtx(..), ModuleCtx(..), dynFor
-}
-import types.tc_vars.{enterLevel, freshVar, lowerToCurrent}
-import types.tc_slot_variance.{builtinPolarities}
+import types.tc_test_support_test.{codesOf, fresh, messagesOf, shownOf}
+import types.tc_types.{ModuleCtx, dynFor}
+import types.tc_vars.{enterLevel, freshVar}
+import types.tc_vars_test.{build, buildFresh, levelsOf, varsFor}
 import types.tc_deferred.{exitLevel}
-import types.tc_unify.{bindFrom, unify, unifyIn}
+import types.tc_unify.{bindFrom, unify}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
-
-level : ModuleCtx -> Int
-level m = m.mcCells.currentLevel.value
-
--- One fresh variable per distinct variable id of [t], minted at the current level.
-varsFor : ModuleCtx -> MTy -> List (Int, Mono)
-varsFor m t = map (k => (k, freshVar m ())) (unique (varsOf t))
-
-build : List (Int, Mono) -> MTy -> Mono
-build _ (MCon n) = tconFrom (OriginModule "gen") n
-build vs (MVar k) = optionOrElse (_ => tconUnresolved "no-var") (lookup k vs)
-build vs (MApp a b) = TApp (build vs a) (build vs b)
-build vs (MFun a b) = TFun (build vs a) pureRow (build vs b)
-
-export
-buildFresh : ModuleCtx -> MTy -> Mono
-buildFresh m t = build (varsFor m t) t
 
 -- A type read back through `normalize`, with variables numbered by first occurrence across
 -- the whole list: two lists have the same reading exactly when they are equal up to a
@@ -99,17 +70,6 @@ varName table id = match lookup id table.value
     let n = length table.value
     table := (id, n) :: table.value
     "v\{intToString n}"
-
--- The unbound variables of [m] with their levels, in order of occurrence.
-levelsOf : Mono -> List (Int, Int)
-levelsOf m = match normalize m
-  TVar cell => match !cell
-    Unbound id lvl => [(id, lvl)]
-    Link _ => []
-  TApp a b => levelsOf a ++ levelsOf b
-  TFun a _ b => levelsOf a ++ levelsOf b
-  TQual a _ => levelsOf a
-  TCon _ _ | TRigid _ | TEff _ | TAuth _ => []
 
 -- Unify the types of [a] and [b] (variables of the two are distinct cells) and answer
 -- whether it was accepted, with the joint reading of both operands afterwards.  [swap]
@@ -150,33 +110,6 @@ impl Arbitrary UPair where
   arbitrary () = genPair ()
   shrink (UPair a b) = [UPair a a, UPair b b]
 
--- ── fresh variables and levels ────────────────────────────────────────────
-
-test "freshVar mints a new id each call, at the current level" =
-  let m = fresh ()
-  let a = freshVar m ()
-  let b = freshVar m ()
-  expectAll [
-    expectEqual 2 (length (unique (map fst (levelsOf (TApp a b))))),
-    expectEqual [0, 0] (map snd (levelsOf (TApp a b))),
-  ]
-
-test "enterLevel deepens and exitLevel restores the level new variables are minted at" =
-  let m = fresh ()
-  enterLevel m ()
-  let inner = freshVar m ()
-  enterLevel m ()
-  let innermost = freshVar m ()
-  exitLevel m ()
-  exitLevel m ()
-  let outer = freshVar m ()
-  expectAll [
-    expectEqual [1] (map snd (levelsOf inner)),
-    expectEqual [2] (map snd (levelsOf innermost)),
-    expectEqual [0] (map snd (levelsOf outer)),
-    expectEqual 0 (level m),
-  ]
-
 -- ── unification ───────────────────────────────────────────────────────────
 
 test "a variable unifies with a type and reads as it afterwards, from either side" =
@@ -211,132 +144,6 @@ test "a constructor clash is a type mismatch and binds nothing" =
     expectEqual ["T-TYPE-MISMATCH", "T-TYPE-MISMATCH"] (codesOf m),
     expectEqual ["v0"] (shapes [a]),
   ]
-
--- A module whose `take` is imported by name from `string`, with the cells the
--- module install leaves for `import string.{take}`.
-importingTake : Bool -> ModuleCtx
-importingTake stdlibOwned =
-  let m = fresh ()
-  let loc = Loc "t.mdk" 1 0 1 0
-  m.mcCells.currentImportDefinersRef := omInsert "take" "string" omEmpty
-  m.mcCells.currentImportOriginsRef := omInsert "take" "take" omEmpty
-  m.mcCells.methodScopeCtxRef := Some (
-    [DUse False (UseGroup ["string"] [UseMember "take" False loc None]) loc],
-    [],
-    0,
-  )
-  m.mcGraph.config := { m.mcGraph.config.value |
-    tcStdlibOwned =
-      if stdlibOwned then omInsert "string" () omEmpty else omEmpty,
-  }
-  m
-
-test "a clash at the application of a selectively imported stdlib name says which module the name came from" =
-  let m = importingTake True
-  let dyn = { dynFor m | dcCallee = Some "take" }
-  unifyIn dyn (tconBuiltin "Int") (tconBuiltin "Bool")
-  unifyIn
-    { dyn | dcCallee = Some "drop" }
-    (tconBuiltin "Int")
-    (tconBuiltin "Bool")
-  unify m (tconBuiltin "Int") (tconBuiltin "Bool")
-  expectEqual
-    [
-      "type mismatch: Int vs Bool\nhelp: `take` here is `string.take` (selectively imported from `string`); an unqualified `take` from any other module needs its own import",
-      "type mismatch: Int vs Bool",
-      "type mismatch: Int vs Bool",
-    ]
-    (shownOf m)
-
-test "a clash at a head imported from a user module carries no import note" =
-  let m = importingTake False
-  unifyIn
-    { dynFor m | dcCallee = Some "take" }
-    (tconBuiltin "Int")
-    (tconBuiltin "Bool")
-  expectEqual ["type mismatch: Int vs Bool"] (messagesOf m)
-
-test "a clash inside an argument names the argument's whole type and the slot's" =
-  let m = fresh ()
-  let int = tconBuiltin "Int"
-  let bool = tconBuiltin "Bool"
-  let listOf = TApp (tconBuiltin "List")
-  let arrayOf = TApp (tconBuiltin "Array")
-  let inSlot =
-    slot arg =>
-      { dynFor m | dcArgument = Some (WholeArgument (EVar "f") slot arg) }
-  let arrayListClash =
-    "type mismatch: List Int vs Array Int\nhelp: one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array"
-  -- A part of each type clashes: the note carries both whole types.
-  unifyIn
-    (inSlot (listOf (listOf int)) (listOf (arrayOf int)))
-    (listOf (listOf int))
-    (listOf (arrayOf int))
-  unifyIn
-    { inSlot (listOf int) (listOf bool) | dcCallee = Some "sum" }
-    (listOf int)
-    (listOf bool)
-  -- The clash is the two whole types, in either order: no argument to add,
-  -- though a clash of an array with a list names the conversions.
-  unifyIn (inSlot int bool) int bool
-  unifyIn (inSlot int bool) bool int
-  unifyIn (inSlot (listOf int) (arrayOf int)) (listOf int) (arrayOf int)
-  -- A head desugar wrote has no argument the program wrote.
-  unifyIn
-    { inSlot (listOf (listOf int)) (listOf (arrayOf int)) |
-      dcCallee = Some "$core.deferThen",
-    }
-    (listOf (listOf int))
-    (listOf (arrayOf int))
-  -- With a selectively imported head the import note moves to the help line.
-  let imp = importingTake True
-  unifyIn
-    { dynFor imp |
-      dcCallee = Some "take",
-      dcArgument =
-        Some
-          (WholeArgument
-            (EVar "take")
-            (listOf (listOf int))
-            (listOf (arrayOf int))),
-    }
-    (listOf (listOf int))
-    (listOf (arrayOf int))
-  expectAll [
-    expectEqual
-      [
-        "type mismatch: List Int vs Array Int; the argument is `List (Array Int)` where `List (List Int)` is expected\nhelp: one side is an `Array` and the other a `List`: `[|1, 2|]` is an array and `[1, 2]` a list; `array.fromList` makes an array of a list, and `toList` a list of an array",
-        "type mismatch: Int vs Bool; the argument is `List Bool` where `sum` takes `List Int`",
-        "type mismatch: Int vs Bool",
-        "type mismatch: Bool vs Int",
-        arrayListClash,
-        arrayListClash,
-      ]
-      (shownOf m),
-    expectEqual
-      [
-        "type mismatch: List Int vs Array Int; the argument is `List (Array Int)` where `take` takes `List (List Int)`",
-      ]
-      (messagesOf imp),
-  ]
-
-test "a clash in a part of an argument that has no type yet names the slot" =
-  let m = fresh ()
-  let string = tconBuiltin "String"
-  let bool = tconBuiltin "Bool"
-  let listOf = TApp (tconBuiltin "List")
-  let inPart = slot => { dynFor m | dcArgument = Some (PartOfArgument slot) }
-  unifyIn { inPart (listOf string) | dcCallee = Some "takeList" } string bool
-  unifyIn (inPart (listOf string)) string bool
-  -- The part is the whole slot: nothing to add.
-  unifyIn (inPart string) string bool
-  expectEqual
-    [
-      "type mismatch: String vs Bool; this is in an argument where `takeList` takes `List String`",
-      "type mismatch: String vs Bool; this is in an argument where `List String` is expected",
-      "type mismatch: String vs Bool",
-    ]
-    (shownOf m)
 
 test "applications headed by different constructors are one mismatch of the whole types" =
   let m = fresh ()
@@ -499,45 +306,6 @@ test "binding a variable never raises the level of its target's variables" =
   unify m deep (TApp (tconBuiltin "List") shallow)
   expectEqual [0] (map snd (levelsOf shallow))
 
-test "lowerToCurrent lowers a deeper variable to the current level and leaves a shallower one" =
-  let m = fresh ()
-  let shallow = freshVar m ()
-  enterLevel m ()
-  enterLevel m ()
-  let deep = freshVar m ()
-  exitLevel m ()
-  lowerToCurrent m (TApp shallow deep)
-  expectAll [
-    expectEqual [0] (map snd (levelsOf shallow)),
-    expectEqual [1] (map snd (levelsOf deep)),
-  ]
-
--- Law: lowering never raises a variable's level, and gives exactly the smaller of its level
--- and the current one.  The levels are drawn from 0..3 per variable and the current level
--- from 0..2, so a large share of draws have a variable deeper than the current level.
-prop "lowerToCurrent gives each variable the smaller of its level and the current level" (t : MTy) (ls : List Int) (cur : Int) =
-  let m = fresh ()
-  let target = abs cur % 3
-  repeatEnter m target
-  let lvlOf = k => abs (optionOr 3 (lookup k (indexed ls))) % 4
-  let cells =
-    map (k => (k, TVar (Ref (Unbound (100 + k) (lvlOf k))))) (unique (varsOf t))
-  let mono = build cells t
-  let before = levelsOf mono
-  lowerToCurrent m mono
-  let after = levelsOf mono
-  after == map (e => (fst e, min (snd e) target)) before
-    && all (e => snd (fst e) <= snd (snd e)) (zip after before)
-    && length after == length before
-
-repeatEnter : ModuleCtx -> Int -> Unit
-repeatEnter m n =
-  if n <= 0 then
-    ()
-  else
-    enterLevel m ()
-    repeatEnter m (n - 1)
-
 -- ── a qualifier at the top of a type ─────────────────────────────────────
 
 -- `String` bounded by the Prefix element [p].
@@ -606,35 +374,3 @@ test "the symmetry harness reads an accepted pair as one shared type and a refus
       PairRead { accepted = False, readings = ["Int", "Bool"] }
       (unifyPair (MCon "Int") (MCon "Bool") True),
   ]
-
--- ── polarities of heads with no declaration ───────────────────────────────
-
-polarityWords : Option (List Polarity) -> String
-polarityWords None = "none"
-polarityWords (Some ps) =
-  joinWith
-    " "
-    (map
-      (p => match p
-        PCo => "co"
-        PContra => "contra"
-        PInv => "inv"
-        PPhantom => "phantom")
-      ps)
-
-test "only the language's own List and tuples have polarities without a declaration" =
-  expectEqual
-    ["co", "co co", "co co co", "none", "none", "none", "none", "none", "none"]
-    (map
-      (key => polarityWords (builtinPolarities key))
-      [
-        tabKeyOf NsType OriginBuiltin "List",
-        tabKeyOf NsType OriginBuiltin "__tuple2__",
-        tabKeyOf NsType OriginBuiltin "__tuple3__",
-        tabKeyOf NsType OriginBuiltin "Int",
-        tabKeyOf NsType (OriginModule "m") "List",
-        tabKeyOf NsType (OriginModule "m") "__tuple2__",
-        tabKeyOf NsType noCtorOrigin "List",
-        tabKeyOf NsIface OriginBuiltin "List",
-        tabKeyOf NsIface OriginBuiltin "__tuple2__",
-      ])

@@ -15,7 +15,8 @@ import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
 import types.tc_vars.{enterLevel}
 import types.tc_deferred.{exitLevel}
 import types.tc_unify.{unify}
-import types.tc_unify_test.{buildFresh, shapes}
+import types.tc_unify_test.{shapes}
+import types.tc_vars_test.{buildFresh}
 
 -- ── generalization and instantiation ──────────────────────────────────────
 
