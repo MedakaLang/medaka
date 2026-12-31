@@ -5,7 +5,7 @@
    declaration head. `medaka check --json <fixture>` must reject it, and the
    start of its first diagnostic must equal the 1-based `L:C` committed in
    `<name>.expected`. That location must also not be `1:0`, the decl-head
-   collapse that backtracking used to produce.
+   collapse that backtracking produces when it drops the inner location.
 
    The `--capture` mode of the shell gate has no native equivalent here: the
    goldens are re-derived by hand from a reviewed `check --json` run.

@@ -26,7 +26,7 @@
    PROVES: declaration order decides neither acceptance, the reject code, the
    runtime stdout, nor the built binary's stdout, over the corpus; import order
    over the admitted-set fixtures decides neither acceptance nor any stdout.
-   DOES NOT PROVE: order-freedom on any axis this permuter does not move -- in
+   Does not prove: order-freedom on any axis this permuter does not move -- in
    particular the predicate order inside a signature or `requires` clause
    (#1177), which is not permuted, and import order outside the admitted-set
    directories. Nor that any answer is the right one (Section 1 pins values).

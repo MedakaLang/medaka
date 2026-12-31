@@ -12,7 +12,7 @@
    in compiler/frontend/ast.mdk has a runner row in test/decl_runner.ledger, and
    no runner row is an unfilled TODO.
 
-   DOES NOT PROVE: that a listed site is justified (the ledger records a human
+   Does not prove: that a listed site is justified (the ledger records a human
    decision); that the clause-shape text census finds every catch-all (it is not
    a type checker); that a DECL_RUNNERS entry names the consumer that really
    executes the constructor. Regenerate after a deliberate change with

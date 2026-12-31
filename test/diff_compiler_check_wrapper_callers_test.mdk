@@ -1,7 +1,7 @@
 {- | Pins the CALLER SET of the live `checkOne*` typecheck-entry wrapper family
    (E-1 #1115, epic #1122). Replaces diff_compiler_check_wrapper_callers.sh.
 
-   WHY THIS GATE EXISTS. The migration audit found the wrapper family's own
+   Why this gate exists. The migration audit found the wrapper family's own
    consumer census had already drifted UNFLAGGED once
    (`entries/origin_agreement_main.mdk` was added as a caller 2026-08-02, four
    days after the issue's original enumeration, with nothing noticing). The
@@ -9,7 +9,7 @@
    projections of the graph driver. A caller set that can silently gain a new
    member is still a caller set nobody can trust an audit of.
 
-   WHAT IT DOES (pure text analysis over repo files; no compiler build, no oracle):
+   What it does (pure text analysis over repo files; no compiler build, no oracle):
    1. DERIVES the current caller set: for every `.mdk` file under `compiler/`
       (other than `compiler/types/typecheck.mdk`, the family's home), parse its
       `import types.typecheck.{ ... }` block (which may span multiple lines) and

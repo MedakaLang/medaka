@@ -1,10 +1,9 @@
 {- | The eval and Core IR value sweeps over the fixture corpora, as one
    runner over a table of rows.
 
-   Eighteen shell gates used to do this, one script per (oracle, corpus)
-   pair, each a near-copy of the same loop: spawn an oracle over every
-   fixture in a corpus, strip the native runtime's trailing `()`, and diff
-   the result against a committed golden. The pairs are the data; the loop is
+   Every row is one loop: spawn an oracle over every fixture in a corpus,
+   strip the native runtime's trailing `()`, and diff the result against a
+   committed golden. The pairs are the data; the loop is
    not. The rows here name them:
 
    | oracle | corpus | what it proves |
@@ -455,8 +454,8 @@ noEvalGolden = [
    `binaryRanClean` asserts of a built binary: a process that printed the
    right bytes on its way out of a panic has not passed. Named distinctly
    from `probe_runner.processFailure` (not a re-export of it) because this
-   one additionally drains `expectedPanics` above — a row that used to
-   panic and now runs clean fails here rather than passing silently. -}
+   one additionally drains `expectedPanics` above — a row listed as
+   panicking that runs clean fails here rather than passing silently. -}
 processFailurePinned : String -> String -> Int -> String -> Option String
 processFailurePinned oracle unit code err =
   let clean = code == 0 && not (contains "E-PANIC" err)

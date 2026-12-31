@@ -1,8 +1,8 @@
-{- | Ratified stdlib API-conventions detector (#2306 leg 9, S-conventions-ratchet).
+{- | Stdlib API-conventions detector (#2306 leg 9).
    Replaces test/diff_compiler_stdlib_conventions.sh.
 
-   stdlib/README.md's "API conventions" section writes down 7 rules ratified
-   by #2306's surface-freeze sheet. Most need a human's judgment and cannot be
+   stdlib/README.md's "API conventions" section writes down the 7 rules of
+   #2306's surface-freeze sheet. Most need a human's judgment and cannot be
    checked mechanically. This gate covers the two that CAN, reading the
    generated docs/stdlib/inventory.json (module/name/signature for every
    stdlib export) rather than re-parsing source:
@@ -17,10 +17,10 @@
          (`hash_map.entries` removed, kept `toList`; `map.elems` renamed to
          `values`). A module re-introducing two family names with an IDENTICAL
          signature (compared by type shape, name stripped) is exactly the
-         synonym drift that ruling closed.
+         synonym drift those renames closed.
 
    Neither check is a general-purpose duplicate-signature or naming-style
-   linter: the sheet's own R-1/R-2/R-3/R-4 rulings license plenty of
+   linter: the sheet's own R-1/R-2/R-3/R-4 entries license plenty of
    same-shaped names elsewhere in the surface (see stdlib/README.md), and a
    broader sweep would flag those wrong. This gate is deliberately narrow to
    the two rules the sheet itself says are mechanically checkable.

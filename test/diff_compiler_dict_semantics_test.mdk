@@ -9963,8 +9963,8 @@ verbTable = [
 -- move: PR 1552 moved two of these fixtures' spans (`29:15` -> `29:25`,
 -- `46:15` -> `46:25`) while every code/value/verdict assertion in the tree
 -- stayed green, because sxSite falls back to the walk's location and a
--- dedup-on-message push lets a badly-located site win. PIN THE SPAN, NOT THE
--- MESSAGE -- prose is free to change (`DIAGNOSTIC-CODES-DESIGN.md`); `want`
+-- dedup-on-message push lets a badly-located site win. Pin the span, not the
+-- message -- prose is free to change (`DIAGNOSTIC-CODES-DESIGN.md`); `want`
 -- is matched against the FIRST `<file>:<line>:<col>:` prefix `medaka check`
 -- prints for the entry.
 

@@ -1,15 +1,13 @@
 {- | Gate for the "run drops stdout on panic" regression over
    `test/run_stdout_flush_fixtures` (#40, #2848).
 
-   `medaka run` used to buffer a program's stdout in an in-language
-   `Ref String` and write it out with one final `putStr` after `main`
-   returned normally. Medaka panics are not catchable, so a panicking
-   program's already-printed output was silently discarded. That defeated the
-   standard probe for "did this failing program actually execute" — put a
-   `println` sentinel before the suspect expression and look for it — because
-   the sentinel was invisible whether the program ran or not, and the exit
-   code was 1 either way. #40 was nearly closed as not reproducible on
-   exactly that basis. The fix arms a flush from `run`'s own driver, hands
+   A `medaka run` that buffers a program's stdout in an in-language
+   `Ref String` and writes it out with one final `putStr` after `main` returns
+   silently discards a panicking program's already-printed output, because
+   Medaka panics are not catchable. That defeats the standard probe for "did
+   this failing program actually execute" — put a `println` sentinel before the suspect expression and look for it — because
+   the sentinel is invisible whether the program ran or not, and the exit
+   code is 1 either way. So `run` arms a flush from its own driver, hands
    the runtime each non-empty printed chunk, and flushes the chunks from
    every abort path in `runtime/medaka_rt.c` before that path prints its own
    diagnostic.

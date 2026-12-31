@@ -1,4 +1,4 @@
-{- | DICT-SEMANTICS section 3: EMITTED LLVM IR. Replaces diff_compiler_dict_semantics_ir.sh.
+{- | DICT-SEMANTICS section 3: emitted LLVM IR. Replaces diff_compiler_dict_semantics_ir.sh.
 
    For each fixture entry in test/dict_fixtures, runs `medaka build --keep-ir`
    into a scratch dir and grades every table row against the kept `.ll`:
@@ -11,7 +11,7 @@
    PROVES: the emitted artifact's dictionary-parameter arity, dispatch routes
    and impl-symbol selection -- the properties behaviour alone cannot see
    (a dead dict slot, an arity skew, which impl a call site resolved to).
-   DOES NOT PROVE: any runtime value, or behaviour under clang optimisation
+   Does not prove: any runtime value, or behaviour under clang optimisation
    (the IR is produced before clang runs, so the patterns hold at -O0 and -O2).
 
    Floor: the table keeps at least 90 rows. A missing fixture file, a failed

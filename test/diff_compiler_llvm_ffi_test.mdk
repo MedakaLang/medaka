@@ -237,7 +237,7 @@ test "diff_compiler_llvm_ffi fixture corpus: the ffi_fixtures directory is still
     Err e => fail "could not list the fixture directory: \{e}"
     Ok files => expectAtLeast 1 (length (filter (endsWith ".mdk") files))
 
--- # Cell 5: ONE C SYMBOL, ONE SIGNATURE. Two modules declaring `cDouble` with
+-- # Cell 5: one C symbol, one signature. Two modules declaring `cDouble` with
 -- different signatures must be refused at build time, naming the symbol and both
 -- declarations. Refusal happens before link, so no C object is needed for it.
 

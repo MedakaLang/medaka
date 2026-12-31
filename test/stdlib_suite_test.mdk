@@ -78,7 +78,7 @@ import test_process.{
 
    `VmAndNative` is not a third reason to prefer one engine but a pair of
    spawns: the module runs on the bytecode VM (`--engines vm`) and again
-   under the native backend, and the two counts must be EQUAL TO EACH OTHER
+   under the native backend, and the two counts must be equal to each other
    before either is graded against the floor at all. The arm-vs-arm rule is
    equality rather than "both at least the floor" because the arms running
    different numbers of assertions is itself the regression to catch; a rule

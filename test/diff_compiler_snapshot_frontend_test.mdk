@@ -1,8 +1,7 @@
 {- | The whole snapshot suite — every stage, every corpus — as one runner over
    a table of families.
 
-   Seven shell gates used to do this, 972 lines between them, each a near-copy
-   of the same run_family loop: spawn `medaka snapshot --check` over a
+   Every family is one loop: spawn `medaka snapshot --check` over a
    corpus at a stage set, scrape the counts back out of its summary line, and
    add them up. The (subdir, stages, corpus) triples are the data; the loop is
    not. The rows here name them:
@@ -20,7 +19,7 @@
    | `diff_fixtures` | tokens,desugar,mark | `test/diff_fixtures` | the token stream, `FLOAT 1.0` and all |
    | `diff_fixtures_types` | types_user | `test/diff_fixtures` | each fixture's OWN schemes, inferred prelude-aware |
    | `typecheck_fixtures` | types | `test/typecheck_fixtures` | inference on the corpus written for it |
-   | `typecheck_panic_fixtures` | types | `test/typecheck_panic_fixtures` | inference on the inputs that used to kill it |
+   | `typecheck_panic_fixtures` | types | `test/typecheck_panic_fixtures` | inference on inputs that are easy to panic on |
    | `stdlib` | desugar,mark | `stdlib` | the shipped library still desugars and marks as committed |
    | `prelude` | types | `stdlib/core.mdk` | the whole-prelude inference invariant, ~117 schemes in one dump |
    | `compiler` | desugar,mark | the compiler's own sources | the compiler's own source, snapshotted |

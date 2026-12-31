@@ -47,8 +47,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
 {- | The LSP differential suite — every request set, every golden — as one
    runner over a table of properties.
 
-   Three shell gates used to do this, 1,083 lines between them, each carrying
-   its own copy of the same four mechanisms: frame a JSON-RPC message with a
+   Every row shares four mechanisms: frame a JSON-RPC message with a
    byte-counted `Content-Length`, feed the whole framed stream to one
    `medaka lsp` process, split the framed responses back apart, and compare
    the decoded objects against a committed golden. The mechanisms are the
