@@ -198,10 +198,17 @@ isPreludeOrigin : TyConOrigin -> Bool
 isPreludeOrigin (OriginModule m) = m == "core"
 isPreludeOrigin _ = False
 
+-- Two type constructors of one spelling, [name], and different declarations.
+public export data HeadClash = HeadClash {
+  name : String,
+  left : TyConOrigin,
+  right : TyConOrigin,
+}
+
 -- The two sides' application heads, when they are same-spelled type
 -- constructors of different declarations.
 export
-headIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+headIdConflict : Mono -> Mono -> Option HeadClash
 headIdConflict a b = tconIdConflict (spineHead a) (spineHead b)
 
 export
@@ -216,7 +223,7 @@ spineHead t = match normalize t
 -- the same shape, and walking them together is what pairs the conflicting head
 -- with its counterpart rather than reporting some unrelated head.
 export
-firstIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+firstIdConflict : Mono -> Mono -> Option HeadClash
 firstIdConflict a b = match (normalize a, normalize b)
   (TApp f1 x1, TApp f2 x2) =>
     orElseOpt (firstIdConflict f1 f2) (firstIdConflict x1 x2)
@@ -226,11 +233,11 @@ firstIdConflict a b = match (normalize a, normalize b)
 
 -- Two same-spelled type constructors of different declarations: the one
 -- place a conflict of identities is read off a pair of heads.
-tconIdConflict : Mono -> Mono -> Option (String, TyConOrigin, TyConOrigin)
+tconIdConflict : Mono -> Mono -> Option HeadClash
 tconIdConflict a b = match (normalize a, normalize b)
   (TCon n1 o1, TCon n2 o2) =>
     if n1 == n2 && not (sameTyConHead n1 o1 n2 o2) then
-      Some (n1, o1, o2)
+      Some HeadClash { name = n1, left = o1, right = o2 }
     else
       None
   _ => None
@@ -2517,14 +2524,3 @@ rowKeyNaming nameOf row =
   let written = map atomText (atomsNorm atoms)
   let open = map nameOf (sort (map effvarId tails))
   lenKey "\{joinWith "," written}|\{joinWith "," open}"
-
--- Impl decls paired with their `requires` (implHeadsOf drops reqs; this keeps them).
-export
-implDeclsWithReqs : List Decl -> List (IfaceRef, List Ty, List Require)
-implDeclsWithReqs prog = flatMap implDeclWithReqs prog
-
-implDeclWithReqs : Decl -> List (IfaceRef, List Ty, List Require)
-implDeclWithReqs (DAttrib _ d) = implDeclWithReqs d
-implDeclWithReqs (DImpl { iface, tys, reqs, implOrigin, ... }) =
-  [(IfaceRef { irName = iface, irOrigin = implOrigin }, tys, reqs)]
-implDeclWithReqs _ = []

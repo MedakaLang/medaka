@@ -10,13 +10,13 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
 import frontend.ast.{
-  ConPayload(..), Constraint(..), Decl, Field(..), Loc(..), Ty(..), TyConOrigin,
-  Variant(..), firstTyLoc, firstTyLocList, orElseLoc
+  ConPayload(..), Constraint(..), Decl(..), Field(..), Loc(..), Ty(..),
+  TyConOrigin, Variant(..), firstTyLoc, firstTyLocList, orElseLoc
 }
 import list.{drop, filterMap, findMap, get, mapWithIndex, zipWith}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{
-  allList, anyList, contains, dedup, filterList, isEmptyL, isNonEmptyL, listLen,
+  anyList, contains, dedup, filterList, isEmptyL, isNonEmptyL, listLen,
   lookupAssoc, reverseL, zipL
 }
 import types.repr.{Mono, ppConName, ppTy}
@@ -30,7 +30,7 @@ import types.tc_env.{
   kindClashes, kindEq, kindOfParams, kindParams, kindTypeOnly, tyTabKey,
   varKindsOf
 }
-import types.tc_mono.{implDeclsWithReqs, tyAppSpine, tyVarNames}
+import types.tc_mono.{tyAppSpine, tyVarNames}
 import types.tc_types.{Kind(..), ModuleCtx}
 import types.tc_unify.{refusedTvMap}
 
@@ -367,10 +367,10 @@ ifaceArityError sc o n loc nArgs = match sc.ksIfaces o n
 -- its methods and its placement have.
 export
 implHeadStands : KindScope -> Decl -> Bool
-implHeadStands sc d =
-  allList
-    ((iface, tys, _) => ifaceTakes sc iface.irOrigin iface.irName (listLen tys))
-    (implDeclsWithReqs [d])
+implHeadStands sc (DAttrib _ d) = implHeadStands sc d
+implHeadStands sc (DImpl { iface, tys, implOrigin, ... }) =
+  ifaceTakes sc implOrigin iface (listLen tys)
+implHeadStands _ _ = True
 
 export
 ifaceTakes : KindScope -> TyConOrigin -> String -> Int -> Bool

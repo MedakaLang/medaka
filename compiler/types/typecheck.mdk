@@ -105,6 +105,7 @@ import types.effect_rows.{
 import types.effect_solver as EffectSolver
 import types.effect_invocation.{InvocationOps(..)}
 import types.tc_types.{
+  CheckedModule(..),
   Driven(..),
   SiteKind(..),
   ServeStep(..),
@@ -258,6 +259,7 @@ import types.disposition.{
   DispositionTable,
   InstanceShape(..),
   buildDispositionTableWithShapes,
+  DispositionRow(..),
   validateDispositionTable,
 }
 import types.target_profile.{
@@ -1054,8 +1056,8 @@ workModules _ serve _ _ _ done prev [] = (done, serve, prev)
 workModules plan serve envs oracleAcc priorIfaces done prev [(mid, prog)] =
   let seen = siblingDepEnv prev mid envs
   let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
-  let (_, extra, next) = plan.fpWorker prev mid seed oracleAcc priorIfaces prog
-  ((mid, extra) :: done, serve, next)
+  let made = plan.fpWorker prev mid seed oracleAcc priorIfaces prog
+  ((mid, made.checked) :: done, serve, made.ctx)
 workModules plan serve (depEnv, fullEnv) oracleAcc priorIfaces done prev ((mid, prog) :: rest) =
   let step = map (policy => policy.msStep mid prog prev) serve
   let seen = siblingDepEnv prev mid (depEnv, fullEnv)
@@ -1064,7 +1066,7 @@ workModules plan serve (depEnv, fullEnv) oracleAcc priorIfaces done prev ((mid, 
       (own, priv, (mid, extra) :: done, Some policy, prev)
     _ =>
       let seed = moduleSeedFor prev plan.fpBaseSeed plan.fpCoreV mid prog seen
-      let (schemes, extra, next) =
+      let (CheckedModule schemes extra next) =
         plan.fpWorker prev mid seed oracleAcc priorIfaces prog
       let dictionaries =
         omFromNames
@@ -1155,7 +1157,7 @@ checkCoreMemoized : ModuleCtx ->
   List Decl ->
   List Decl ->
   List (String, Scheme) ->
-  (ModuleBindings, List (String, PubScheme), ModuleCtx)
+  CheckedModule (List (String, PubScheme))
 checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
   let gctx = prev.mcGraph
   let join = gctx.config.value.tcIoJoin
@@ -1167,7 +1169,8 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
     None =>
       -- #2705: core is marked inside the pass, with the unsplit set
       -- (`moduleMarkCtx`'s core arm), in the run the continuation below leaves.
-      let (coreSchemes, _, coreCtx) = checkModuleFull prev runtimeSeed coreDecls
+      let (CheckedModule coreSchemes _ coreCtx) =
+        checkModuleFull prev runtimeSeed coreDecls
       -- #2705: drain core's stamping context before the freeze, so core is solved
       -- once per process rather than once per analyze.  This treats core as closed
       -- at its own end.  The prelude has no diagnostics list for a hole to land in.
@@ -1200,7 +1203,7 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
 continueFromInterface : GraphCtx ->
   GraphRun ->
   PreludeInterface ->
-  (ModuleBindings, List (String, PubScheme), ModuleCtx)
+  CheckedModule (List (String, PubScheme))
 continueFromInterface gctx run pi =
   let (bindings, corePub, cross, seed) = thawInterface gctx pi
   run.tyvarCounter := seed.grsTyvarNext
@@ -1215,7 +1218,7 @@ continueFromInterface gctx run pi =
   }
   let mctx = initialModuleCtx restored
   seatInvocationView mctx pi.piInvocationView
-  (bindings, corePub, mctx)
+  CheckedModule bindings corePub mctx
 
 preludePreambleMemoRef : Ref (Option (((Int, Int), String), PreludePreamble))
 preludePreambleMemoRef = Ref None
@@ -1371,7 +1374,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
   -- `CrossRun.coreSchemeObligationsRef`, which inference reads.
   let (coreSchemes, corePub, coreContexts, coreTree, coreCtx) = match sel
     GOutDiags =>
-      let (bindings, published, coreCtx) =
+      let (CheckedModule bindings published coreCtx) =
         checkCoreMemoized initial preludeKey runtimeDecls coreDecls runtimeSeed
       -- The graph record the drive continues from, with the interface thawed into
       -- it.  Nothing holds `initial` past this point.
@@ -1385,7 +1388,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
       )
     GOutTrees => match treeArmHit inputs coreDecls gctx
       Some (pe, pi) =>
-        let (bindings, published, coreCtx) =
+        let (CheckedModule bindings published coreCtx) =
           continueFromInterface gctx gctx.graphRun pi
         noteInterners coreCtx.mcGraph
         (
@@ -1396,7 +1399,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
           coreCtx,
         )
       None =>
-        let (bindings, tree, coreCtx) =
+        let (CheckedModule bindings tree coreCtx) =
           checkModuleFull initial runtimeSeed coreDecls
         (bindings, None, coreOwnContexts coreCtx, tree, coreCtx)
   GraphPreamble {
@@ -1443,16 +1446,16 @@ cmCheckWorker : ModuleCtx ->
   OracleAcc ->
   List Decl ->
   List Decl ->
-  (ModuleBindings, List (String, PubScheme), ModuleCtx)
+  CheckedModule (List (String, PubScheme))
 cmCheckWorker prev mid seed _oracleAcc _accAll prog =
   -- #2705: this is the SCHEMES-ONLY query driver — LSP hover/completion
   -- (`projectEntrySchemes`) and the linear-time perf gate — and it does NOT solve:
   -- it types the marked tree (`checkBodyImpl` directly, so no stamping context is
   -- queued) and reads schemes off inference. A solve here would require the
   -- interface prefix and would re-solve the whole graph per hover.
-  let (schemes, _, mctx) =
+  let (CheckedModule schemes _ mctx) =
     checkBodyImpl prev.mcGraph (checkRunResidue prev) seed mid None prog
-  (schemes, publishOwn mctx schemes, mctx)
+  CheckedModule schemes (publishOwn mctx schemes) mctx
 
 -- check every module in dependency order against a shared prelude + runtime.
 -- The `ResolvedProgram`'s modules are (moduleId, desugared program) in
@@ -1583,7 +1586,7 @@ graphModuleWorker : OrdMap Unit ->
   OracleAcc ->
   List Decl ->
   List Decl ->
-  (ModuleBindings, DiagsPayload, ModuleCtx)
+  CheckedModule DiagsPayload
 graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
   let (schemes, marked, errs, warns, mctx) =
     checkModuleFullDiags prev.mcGraph mid seed oracleAcc priorIfaces prog
@@ -1601,7 +1604,7 @@ graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
       marked
     GOutDiags => []
   let view = if omHasKey mid capture then Some (invocationViewOf mctx) else None
-  (schemes, diagsPayload tree published errs warns view, mctx)
+  CheckedModule schemes (diagsPayload tree published errs warns view) mctx
 
 -- collect: keeps the worker's marked tree and its `(schemes, errs, warns)` payload
 -- per module in load order, and on the DIAGS selection's TERMINAL module records
@@ -1925,7 +1928,7 @@ dispositionSlotsOfImpls (r :: rest) ce =
 dispositionRowsOfImpls : ImplEnv ->
   List ImplRow ->
   ClassEnv ->
-  List (InstanceShape, String, MethodDisposition)
+  List DispositionRow
 dispositionRowsOfImpls ie xs0 ce = go xs0
   where
     go [] = []
@@ -1936,10 +1939,7 @@ dispositionRowsOfImpls ie xs0 ce = go xs0
 -- on the impl's declaration (`implRouteKeyWord` over the impl's own origin and type
 -- arguments), so an inherited slot's entry is named and reached exactly as the
 -- instance's supplied methods are.
-dispositionRowsOfImpl : ImplEnv ->
-  ImplRow ->
-  ClassEnv ->
-  List (InstanceShape, String, MethodDisposition)
+dispositionRowsOfImpl : ImplEnv -> ImplRow -> ClassEnv -> List DispositionRow
 dispositionRowsOfImpl _ r ce =
   let (iface, tys, _) = ieRowTriple r
   let inst = InstId (instRefMid (ieRowInst r)) (instRefSeq (ieRowInst r))
@@ -1957,7 +1957,7 @@ dispositionRowsOfImpl _ r ce =
     None => []
     Some ceRow =>
       map
-        (d => (shape, ifaceWord, d))
+        (DispositionRow shape ifaceWord)
         (dispositionRowsOfMethods
           inst
           iface

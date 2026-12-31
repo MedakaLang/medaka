@@ -14,6 +14,7 @@ import types.disposition.{emptyDispositionTable}
 import types.publish.{TcDiag(..), Behind(..), EntryOutcome(..), noEntryOutcome}
 import types.runtime_types.{emptyBinderTypes}
 import types.tc_types.{
+  CheckedModule(..),
   qualTableOf,
   qualRowsAt,
   qualRows,
@@ -84,15 +85,15 @@ samplePlan : FoldPlan Int (List String)
 samplePlan = FoldPlan {
   fpAccumulate = AccumulateBoth,
   fpWorker =
-    prev _ _ _ _ _ => (
-      ModuleBindings {
+    prev _ _ _ _ _ => CheckedModule {
+      bindings = ModuleBindings {
         mbSchemes = [],
         mbStandaloneSchemes = omEmpty,
         mbMethodContexts = omEmpty,
       },
-      0,
-      prev,
-    ),
+      checked = 0,
+      ctx = prev,
+    },
   fpCollect = place mid _ rest => "\{mid}:\{placeName place}" :: rest,
   fpBaseSeed = [],
   fpCoreV = [],

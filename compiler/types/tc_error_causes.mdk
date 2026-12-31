@@ -561,36 +561,38 @@ misplacedKeys rows =
       (acc s => Map.insertWith (++) s.sdCall [s] acc)
       Map.empty
       (flatMap argumentSides rows)
-  let keysOf (s, wanted, given) = (
-    s.sdError,
-    map (t => "\{s.sdCall} places \{t}") (wanted :: toList given),
+  let keysOf (SideKeys { side, wanted, given }) = (
+    side.sdError,
+    map (t => "\{side.sdCall} places \{t}") (wanted :: toList given),
   )
   fold
     (acc (i, keys) => Map.insertWith (++) i keys acc)
     Map.empty
     (flatMap (map keysOf << outOfPlace << sideKeys) (Map.values byCall))
 
+-- A side of a call with the keys of the type it wants and the one it was given.
+data SideKeys = SideKeys { side : Side, wanted : String, given : Option String }
+
 -- The sides of one call, each with the keys of its types.  Types that no argument needs
 -- its rows or authorities to tell from its place are compared without them.
-sideKeys : List Side -> List (Side, String, Option String)
+sideKeys : List Side -> List SideKeys
 sideKeys sides =
   let alike s = Some (shapeKey s.sdWanted) == map shapeKey s.sdGiven
   let keyOf = if any alike sides then wholeKey else shapeKey
-  map (s => (s, keyOf s.sdWanted, map keyOf s.sdGiven)) sides
+  map (s => SideKeys s (keyOf s.sdWanted) (map keyOf s.sdGiven)) sides
 
 -- Of the wrong arguments [sides] of one call, those in another's place: each is what
 -- another wants.  In a call that has all its arguments another is also what each wants;
 -- in one that is short of an argument the rest have moved along, and one type is missing.
 -- Two arguments of which only one is what the other wants are two mistakes.
-outOfPlace : List (Side, String, Option String) ->
-  List (Side, String, Option String)
+outOfPlace : List SideKeys -> List SideKeys
 outOfPlace sides =
-  let wanted = Set.fromList (map ((_, w, _) => w) sides)
-  let given = Set.fromList (filterMap ((_, _, g) => g) sides)
-  let isShort = any ((_, _, g) => isNone g) sides
-  let fits (_, w, g) = match g
-    None => Set.has w given
-    Some t => Set.has t wanted && (isShort || Set.has w given)
+  let wanted = Set.fromList (map (s => s.wanted) sides)
+  let given = Set.fromList (filterMap (s => s.given) sides)
+  let isShort = any (s => isNone s.given) sides
+  let fits s = match (s : SideKeys).given
+    None => Set.has s.wanted given
+    Some t => Set.has t wanted && (isShort || Set.has s.wanted given)
   let kept = filter fits sides
   if length kept == length sides then sides else outOfPlace kept
 

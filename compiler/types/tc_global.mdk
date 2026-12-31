@@ -170,6 +170,7 @@ import types.tc_decls_types.{
 import types.tc_decls.{
   declaredVarMonos,
   implHeadScope,
+  ImplHeadVars(..),
   methodSchemesPure,
   sigToSchemeTvsIn,
   signatureNames,
@@ -604,17 +605,14 @@ numChannelRootSet obls channels =
 -- across args, e.g. `Conv a a`, is the SAME fresh tyvar — the oracle shares one
 -- tbl across the whole impl head; distinct impls get distinct ids).
 cohFreshTys : ModuleCtx -> List Ty -> List Mono
-cohFreshTys mctx tys = match implHeadMonos mctx tys
-  (_, _, heads) => heads
+cohFreshTys mctx tys = (implHeadMonos mctx tys).types
 
 -- An impl head's variables under their declared kinds: a name in an
 -- `Authority`-kinded slot (`impl Eq (Handle p)`) is an authority binder, as
 -- in a signature; every other bare name is a type variable.  One map is
 -- shared across the head's arguments, so a name reused across them is one
 -- variable.
-implHeadMonos : ModuleCtx ->
-  List Ty ->
-  (List (String, Mono), SigVars, List Mono)
+implHeadMonos : ModuleCtx -> List Ty -> ImplHeadVars
 implHeadMonos mctx tys =
   each (checkImplHeadIndices mctx) tys
   each (checkImplHeadQualifiers mctx) tys
@@ -1287,7 +1285,7 @@ checkImplSuperContexts mctx declLocs ce cur ie (DImpl { iface, tys, reqs, implOr
           IfaceRef { irName = iface, irOrigin = o }
           implSource
           tys) =>
-      let (implTvMap, headSig, headMonos) = implHeadMonos mctx tys
+      let (ImplHeadVars implTvMap headSig headMonos) = implHeadMonos mctx tys
       let roots = implHeadTypeVarRoots implTvMap
       let headIds = omFromNames (map (p => intToString (snd p)) roots) omEmpty
       let declared = map (requirePredicateSlot mctx headSig implTvMap) reqs
@@ -1895,20 +1893,17 @@ inferUserImplBodies env ce cur decls =
 -- `implHeadMonos` for the check of an impl's bodies.  A misapplied alias or constructor
 -- in the head has its own report, and says nothing of the type its writer meant, so the
 -- bodies are checked at any type there: it is an open variable no goal is reported on.
-implBodyHead : ModuleCtx ->
-  IfaceRef ->
-  List Ty ->
-  (List (String, Mono), SigVars, List Mono)
+implBodyHead : ModuleCtx -> IfaceRef -> List Ty -> ImplHeadVars
 implBodyHead mctx iface tys =
   let written = implHeadMonos mctx tys
   match openedHead mctx iface tys
     None => written
-    Some opened =>
+    Some openTys =>
       let names = flatMap tyVarNames tys
-      let (tvMap, headSig, headMonos) = implHeadScope mctx opened
-      let (own, unknown) = partition (b => contains (fst b) names) tvMap
+      let opened = implHeadScope mctx openTys
+      let (own, unknown) = partition (b => contains (fst b) names) opened.tvMap
       poisonVars mctx (flatMap (b => monoUnboundIds (snd b)) unknown)
-      (own, headSig, headMonos)
+      { opened | tvMap = own }
 
 -- The impls of [decls], each with the span a check in it that names no construct
 -- takes: the impl's interface name, or for an impl `deriving` generated (it has
@@ -1965,7 +1960,7 @@ inferPlainImpl env ce cur iface tys methods source =
   -- The head's variables live at a level of their own, below the module's
   -- bindings and above each body, so one that leaves the impl shows it.
   enterLevel env.teDyn.dcModule ()
-  let (implTvMap, headSig, headMonos) =
+  let (ImplHeadVars implTvMap headSig headMonos) =
     implBodyHead env.teDyn.dcModule iface tys
   let scopedMethods =
     scopeImplMethods
@@ -2016,7 +2011,7 @@ inferRequiresImpl : TcEnv ->
   Unit
 inferRequiresImpl env ce cur iface tys reqs methods source =
   enterLevel env.teDyn.dcModule ()
-  let (implTvMap, headSig, headMonos) =
+  let (ImplHeadVars implTvMap headSig headMonos) =
     implBodyHead env.teDyn.dcModule iface tys
   let scopedMethods =
     scopeImplMethods

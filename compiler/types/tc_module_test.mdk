@@ -33,7 +33,7 @@ import types.tc_solve.{methodReturnArgs}
 import types.tc_mark_test.{installMarkSets, stampedUnits}
 import types.tc_mono.{stripArrows}
 import types.tc_elab.{resolveExactReturnSite}
-import types.tc_types.{siteFor, MethodSchemeRow(..)}
+import types.tc_types.{CheckedModule(..), siteFor, MethodSchemeRow(..)}
 import types.tc_solve_entail.{ieSelectRowByIface, rowRouteKey}
 import types.tc_decls.{ifaceMethodSchemeRows}
 import types.tc_elab.{drivenEvidence}
@@ -50,8 +50,8 @@ import types.tc_test_support_test.{
   methodReturnProbeImpl
 }
 import types.tc_types.{
-  DeclEnvs(..), DrainFinding(..), GraphCtx(..), MarkSets(..), ModuleBindings,
-  ModuleCtx, ModuleSeed(..)
+  DeclEnvs(..), DrainFinding(..), GraphCtx(..), MarkSets(..), ModuleCtx,
+  ModuleSeed(..)
 }
 import types.tc_module.{
   checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,
@@ -128,15 +128,10 @@ bodyChecked m decls = bodyCheckedAs "m" m decls
 
 -- The same with the module checked as [mid], which the envelope may not have indexed.
 bodyCheckedAs : String -> ModuleCtx -> List (String, List Decl) -> ModuleCtx
-bodyCheckedAs mid m decls =
-  let (_, _, ctx) = bodyCheckedFull mid m (flatMap snd decls)
-  ctx
+bodyCheckedAs mid m decls = (bodyCheckedFull mid m (flatMap snd decls)).ctx
 
 -- What `checkBodyImpl` returns for module [mid] over [decls], in [m]'s graph.
-bodyCheckedFull : String ->
-  ModuleCtx ->
-  List Decl ->
-  (ModuleBindings, List Decl, ModuleCtx)
+bodyCheckedFull : String -> ModuleCtx -> List Decl -> CheckedModule (List Decl)
 bodyCheckedFull mid m decls =
   checkBodyImpl
     m.mcGraph
@@ -555,7 +550,7 @@ test "the elaborating check is the module check over an impl universe" =
   let src = callingSz "True"
   let (m, decls) = prepared [("m", src)]
   let prog = flatMap snd decls
-  let (b, _, ctx) = elabModuleStamp m "m" [] [] prog
+  let (CheckedModule b _ ctx) = elabModuleStamp m "m" [] [] prog
   expectEqual (onlyModule src) (
     Checked (rendered b.mbSchemes) (codesOf ctx) [],
     findingsOf (drainStampQueue ctx),
@@ -566,7 +561,7 @@ test "the core pass publishes its declarations and raises no error" =
 x : Int
 x = 1
 """)]
-  let (b, _, ctx) = checkModuleFull m [] (flatMap snd decls)
+  let (CheckedModule b _ ctx) = checkModuleFull m [] (flatMap snd decls)
   expectEqual ([("x", "Int")], []) (rendered b.mbSchemes, codesOf ctx)
 
 -- ── a module id the declaration envelope never indexed ─────────────────────
@@ -616,8 +611,7 @@ stampedTree mid mods = stampedTreeAs mid mid mods
 stampedTreeAs : String -> String -> List (String, String) -> List Decl
 stampedTreeAs mid src mods =
   let (m, decls) = prepared mods
-  let (_, tree, _) = bodyCheckedFull mid m (optionOr [] (lookupAssoc src decls))
-  tree
+  (bodyCheckedFull mid m (optionOr [] (lookupAssoc src decls))).checked
 
 -- `ext` and the subject module export one value each; the module that reads them is
 -- stamped as the module id the drive names it by, and the id of the scope resolve built
