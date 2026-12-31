@@ -1,0 +1,101 @@
+-- compiler/tools/lsp_formatting.mdk — `textDocument/formatting` and
+-- `textDocument/rangeFormatting`: the formatter's result as edits of the document.
+
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import json.{Json(..), jObject, jArray, asInt}
+import support.pinned_paths.{pinnedRefusal}
+import support.source_index.{indexSource, offsetToUtf16Position}
+import tools.fmt.{formatSourceChecked}
+import tools.format_range.{rangeEdits}
+import tools.lsp_documents.{Docs, docsGet}
+import tools.lsp_message.{
+  requestUri, writeMessage, responseMsg, errorMsg, fieldOr
+}
+import tools.lsp_placement.{pathOfUri}
+import tools.source_edits.{Replacement(..)}
+import tools.syntax_queries.{jPosition, jRange}
+
+fullDocRangeFmt : String -> Json
+fullDocRangeFmt src =
+  match offsetToUtf16Position (indexSource src) (stringLength src)
+    Some (line, col) => jRange 0 0 line col
+    None => JNull
+
+-- Run the formatter; if the text is
+-- unchanged return [] (no edits); otherwise return ONE TextEdit replacing the
+-- whole document through EOF. A parse failure yields [] here: the source
+-- is lexed once and `formatSourceChecked` returns the parse error instead of
+-- panicking.
+formattingEdits : String -> List Json
+formattingEdits src = match tokenizeWithOffsetPairs src
+  (toks, pairs) => match formatSourceChecked src toks pairs
+    Err _ => []
+    Ok formatted =>
+      if formatted == src then
+        []
+      else
+        [
+          jObject [
+            ("range", fullDocRangeFmt src),
+            ("newText", JString formatted),
+          ],
+        ]
+
+-- textDocument/formatting → TextEdit[] (or [] when already formatted).
+-- A byte-pinned file is answered with an error instead of edits, because the
+-- client applies the edits on save; a document that needs no edit is never
+-- refused.
+export
+handleFormatting : Json -> Json -> Docs -> <IO> Unit
+handleFormatting idJson params docs = match requestUri params
+  None => writeMessage (responseMsg idJson JNull)
+  Some uri => match docsGet uri docs
+    None => writeMessage (responseMsg idJson JNull)
+    Some src => match formattingEdits src
+      [] => writeMessage (responseMsg idJson (jArray []))
+      edits => match pinnedFormatRefusal uri
+        Some refusal => writeMessage (errorMsg idJson (-32803) refusal)
+        None => writeMessage (responseMsg idJson (jArray edits))
+
+-- textDocument/rangeFormatting → the edits that format the declarations on the lines of
+-- the range as formatting the document does.
+export
+handleRangeFormatting : Json -> Json -> Docs -> <IO> Unit
+handleRangeFormatting idJson params docs =
+  let edits = do
+    src <- andThen (requestUri params) (uri => docsGet uri docs)
+    let range = fieldOr "range" params
+    first <- asInt (fieldOr "line" (fieldOr "start" range))
+    last' <- asInt (fieldOr "line" (fieldOr "end" range))
+    -- a range that ends at the start of a line does not have the line
+    let isBefore = asInt (fieldOr "character" (fieldOr "end" range)) == Some 0
+    let end = if isBefore && last' > first then last' else last' + 1
+    Some (src, rangeEdits src (first + 1) end)
+  let refusal = andThen (requestUri params) pinnedFormatRefusal
+  match (edits, refusal)
+    (None, _) => writeMessage (responseMsg idJson JNull)
+    (Some (_, _ :: _), Some why) => writeMessage (errorMsg idJson (-32803) why)
+    (Some (src, found), _) =>
+      let index = indexSource src
+      let place offset =
+        option
+          JNull
+          (at => uncurry jPosition at)
+          (offsetToUtf16Position index offset)
+      writeMessage
+        (responseMsg
+          idJson
+          (jArray
+            (map
+              ((Replacement from to new) => jObject [
+                ("range", jObject [("start", place from), ("end", place to)]),
+                ("newText", JString new),
+              ])
+              found)))
+
+-- The refusal for a document whose local file is byte-pinned.  A path that is
+-- not on disk yet cannot be listed, so it is not consulted.
+pinnedFormatRefusal : String -> <IO> Option String
+pinnedFormatRefusal uri = match pathOfUri uri
+  Some path if fileExists path => pinnedRefusal path
+  _ => None

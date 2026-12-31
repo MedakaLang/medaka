@@ -11,7 +11,7 @@ import list.{zip}
 import string.{contains}
 
 -- The formatter re-renders every string literal in the canonical
--- double-quoted spelling (`printLit`, tools/printer.mdk) — the AST's `Lit`
+-- double-quoted spelling (`printLit`, tools/printer_literals.mdk) — the AST's `Lit`
 -- type has no room to remember that a literal was written `"""..."""`.  This
 -- restores the original spelling as a pure TEXT patch applied AFTER
 -- formatting: a literal's span starts at its opening quote (at the `r` for a raw

@@ -113,7 +113,9 @@ tools.lint_core
 tools.lint_index
 tools.lint_scope
 tools.literal_spelling
-tools.printer
+tools.printer_doc
+tools.printer_literals
+tools.printer_types
 tools.source_edits
 tools.source_snapshot
 types.capability_manifest

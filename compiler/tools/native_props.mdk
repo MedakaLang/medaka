@@ -45,7 +45,8 @@ import tools.probe_transcript.{
   runtimeDependencyPrefix, runtimeShimModule, sentinelLine, startTag,
   tagsInOrder, valuePrintExprWith
 }
-import tools.printer.{defRhsToLexableString, ppTy}
+import tools.printer.{defRhsToLexableString}
+import tools.printer_types.{ppTy}
 import tools.prop_plan.{
   PlanModule(..), TypeKey(..), CustomPlan(..), PlanEnv(..), GenPlan(..),
   PlanDef(..), PlanCtor(..), PlanField(..), PlanError(..), PlanErrorReason(..),

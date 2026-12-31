@@ -1,0 +1,106 @@
+-- compiler/tools/refindex_keys.mdk — the keys a reference index files a name under, by what
+-- the name resolves to and never by its spelling.
+-- `"<module>\t<namespace>\t<name>"` is a top-level name, by the module that declares it,
+-- and `"<module>\tlocal\t<name>\t<fresh id>"` a local one.  So an inner `g` is not the outer
+-- `g`, a name reached through `import m as A`, through `import m.{f as g}` or through a
+-- re-export has the key of its declaration, and equal names of two modules or two
+-- namespaces have two keys.
+
+import support.util.{splitOnChar}
+
+-- What parts of a key are joined on: no identifier, module id or namespace has a tab.
+export
+sep : String
+sep = "\t"
+
+export
+nsVal : String
+nsVal = "val"
+
+export
+nsTy : String
+nsTy = "ty"
+
+export
+nsCtor : String
+nsCtor = "ctor"
+
+export
+nsField : String
+nsField = "field"
+
+export
+nsMethod : String
+nsMethod = "method"
+
+-- The namespace interfaces are resolved in: `resolve.mdk` keeps them apart from types, so
+-- an `impl` header can name no type.  Only the origin of an interface is filed here, for
+-- a scope and for what a module exports.  Its declaration and uses are filed under `nsTy`,
+-- so that a place has one key.
+export
+nsIface : String
+nsIface = "iface"
+
+export
+nsEffect : String
+nsEffect = "effect"
+
+-- What a name that is no binder's use is filed under: a type variable, a segment of a
+-- module path, a parameter's label in a type.  Its tokens are accounted for, and no
+-- symbol is answered for them.
+export
+nsInert : String
+nsInert = "inert"
+
+export
+inertKey : String
+inertKey = mkKey "" nsInert ""
+
+-- The scope slot of a name.  A value and an interface method are one kind of bare
+-- name (docs/spec/SHADOW-SEMANTICS.md L1-L5), so they share a slot and the nearest
+-- rung wins whichever of the two it declares.
+export
+scopeSlot : String -> String -> String
+scopeSlot ns name = (if ns == nsMethod then nsVal else ns) ++ sep ++ name
+
+-- The key of a top-level name.
+export
+mkKey : String -> String -> String -> String
+mkKey modId ns name = modId ++ sep ++ ns ++ sep ++ name
+
+-- The key of a name that resolves to nothing the index knows, by its spelling, so that
+-- its uses are together.  It has no definition site, but for the clause heads of an `impl`
+-- whose interface is not found (`ifaceModId`).
+export
+extKey : String -> String -> String
+extKey ns name = "?ext\{sep}\{ns}\{sep}\{name}"
+
+-- The module in a key, its first part.
+export
+keyModId : String -> String
+keyModId k = match splitOnChar '\t' k
+  mid :: _ => mid
+  [] => k
+
+-- `<mid>\tiface\t<name>` -> `<mid>\tty\t<name>`.
+export
+ifaceTyKey : String -> String
+ifaceTyKey k = match splitOnChar '\t' k
+  mid :: _ :: name :: _ => mkKey mid nsTy name
+  _ => k
+
+export
+namespaces : List String
+namespaces = nsCtor :: plainNamespaces
+
+-- The namespaces a plain member or a dotted name binds: it brings no constructor
+-- (docs/spec/SYNTAX.md's import table).
+export
+plainNamespaces : List String
+plainNamespaces = [nsVal, nsTy, nsIface, nsMethod, nsEffect]
+
+export
+joinDotL : List String -> String
+joinDotL [] = ""
+joinDotL [x] = x
+joinDotL (x :: rest) = "\{x}.\{joinDotL rest}"

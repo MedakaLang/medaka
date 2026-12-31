@@ -14,9 +14,8 @@ import support.path.{baseOf}
 import support.util.{joinWith}
 import tools.agent_symbols.{Session, newSession}
 import tools.change_check_test.{toolchain}
-import tools.mcp.{
-  ProgramChecks(..), checkedPrograms, runCheckTool, startsProgram
-}
+import tools.mcp_programs.{ProgramChecks(..), checkedPrograms, startsProgram}
+import tools.mcp_check.{runCheckTool}
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedFiles, changedSince,
   checkWithDependents, importersAmong, manifestsByPlace, reachedLines, sourcesIn

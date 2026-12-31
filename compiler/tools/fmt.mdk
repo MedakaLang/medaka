@@ -1,5 +1,5 @@
 -- Self-hosted comment-preserving formatter — `formatParsed`, the driver over
--- compiler/tools/printer.mdk's comment-free Doc printer.
+-- the document printer of compiler/tools/printer_decl.mdk.
 --
 -- Walks the top-level declarations in source order, interleaving the lexer's
 -- captured comment side-channel (compiler/frontend/lexer.mdk `collectComments`
@@ -38,38 +38,22 @@ import frontend.ast.{
   DataVis(..), Variant(..), ConPayload(..), Decl(..), Loc(..), bareDecl,
   declNameLoc, isImport
 }
-import tools.printer.{
-  render,
-  printDecl,
-  printDataDeclCommented,
-  printNamedFieldData,
-  PComment(..),
-  setComments,
-  takeLeftoverComments,
-  commentsPlaced,
-  setTrailingCommas,
-  setImportForced,
-  setUnitStarts,
+import tools.printer_doc.{render}
+import tools.printer_decl.{
+  printDecl, printDataDeclCommented, printNamedFieldData, setImportForced
 }
+import tools.printer_comments.{
+  PComment(..), setComments, takeLeftoverComments, commentsPlaced
+}
+import tools.printer_pieces.{setTrailingCommas}
+import tools.printer_spans.{setUnitStarts}
 import frontend.lexer.{
-  Token(..),
-  Comment,
-  commentLine,
-  commentCol,
-  commentText,
-  collectComments,
-  tokenizeWithOffsetPairs,
+  Token(..), Comment, commentLine, commentCol, commentText, collectComments,
+  tokenizeWithOffsetPairs
 }
 import frontend.parser.{
-  parseSourceSyntaxPairs,
-  parseResultPairs,
-  prescanErrorPairs,
-  ParseError(..),
-  DeclPos,
-  positionsDecls,
-  positionsVariantLines,
-  declPosLine,
-  declPosEndLine,
+  parseSourceSyntaxPairs, parseResultPairs, prescanErrorPairs, ParseError(..),
+  DeclPos, positionsDecls, positionsVariantLines, declPosLine, declPosEndLine
 }
 import frontend.parse_result.{
   ParsedSource, parsedDecls, parsedPositions, parsedMetadata,
@@ -80,14 +64,7 @@ import tools.literal_spelling.{restoreVerbatimLiterals}
 import list.{head, last, span, zip, zipWith}
 import string.{trimLeft}
 import support.util.{
-  anyList,
-  listLen,
-  reverseL,
-  isEmptyL,
-  isNonEmptyL,
-  filterList,
-  splitNl,
-  joinNl,
+  anyList, listLen, reverseL, isEmptyL, isNonEmptyL, filterList, splitNl, joinNl
 }
 
 -- ── `medaka fmt`'s three output modes ─────────────

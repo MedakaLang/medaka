@@ -3,7 +3,28 @@
 
 import array.{get as arrayAt}
 import json.{Json(..), jArray, jObject}
-import list.{reverse}
+import list.{reverse, head}
+import driver.interface_files.{PreludeInputs}
+import string.{split}
+import support.char.{isIdentChar}
+import support.display_text.{displayText}
+import support.source_index.{indexSource, offsetToSourcePosition}
+import tools.completion_site.{completionSiteAt, receiverText}
+import tools.doctest_code.{placedCode}
+import tools.lint_scope.{bindersNamed}
+import tools.lsp_document_env.{hoverEnvFor, isChecked}
+import tools.lsp_documents.{Docs, docsGet, readAs, repairedSource}
+import tools.lsp_env.{
+  HoverHit(..), writtenNameAt, hoverSchemeAt, binderScheme, ppHoverScheme,
+  scopesOfSource
+}
+import tools.lsp_message.{requestUri, writeMessage, responseMsg, fieldOr}
+import tools.lsp_placement.{placementOf, selectProfileOf}
+import tools.lsp_positions.{lspPositionToOffset}
+import tools.name_places.{isUpperName}
+import tools.receivers.{Receiver(..), boundReceiver, receivedValue}
+import tools.signature_site.{CallSite, callSiteAt}
+import tools.source_repair.{signaturesBut}
 
 {- | The parameters a type as it is printed takes, each from one character up to another.
    A constraint before `=>` is none.
@@ -92,3 +113,68 @@ units text at =
     (n c => n + (if charCode c > 0xFFFF then 2 else 1))
     0
     (stringToChars (stringSlice 0 at text))
+
+-- What the application around the cursor is of, with its type and the parameter the
+-- cursor is at; null where there is none, or its type is not known.
+export
+handleSignatureHelp : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handleSignatureHelp prelude idJson params docs =
+  let result = do
+    uri <- requestUri params
+    src <- docsGet uri docs
+    offset <- lspPositionToOffset (indexSource src) (fieldOr "position" params)
+    call <- callSiteAt src offset
+    let _ = selectProfileOf (placementOf prelude.pnStdlibDir uri)
+    type' <- calledType prelude uri src offset call docs
+    signatureHelp
+      docs.dcClient.clOffsets
+      (stringSlice call.caFrom call.caTo src)
+      type'
+      call.caArgument
+  writeMessage (responseMsg idJson (optionOr JNull result))
+
+-- The type of what [call] applies, as hover shows it.  The text the last check read
+-- answers for a name; else the application is replaced by what it applies, bound to a
+-- name, which parses whatever is missing after it.
+calledType : PreludeInputs ->
+  String ->
+  String ->
+  Int ->
+  CallSite ->
+  Docs ->
+  <IO> Option String
+calledType prelude uri src offset call docs = do
+  (line, col) <- offsetToSourcePosition (indexSource src) call.caTo
+  let isName = isWrittenName (stringSlice call.caFrom call.caTo src)
+  (text, moved) <- if isName && isChecked uri src docs then
+    Some (src, 0)
+  else
+    let applied = Receiver {
+      reWhole = call.caFrom,
+      reFrom = call.caFrom,
+      reTo = call.caTo,
+    }
+    map
+      (bound => (
+        signaturesBut line (repairedSource bound),
+        stringLength (boundReceiver 0 "") - 2,
+      ))
+      (receiverText (completionSiteAt src offset) applied)
+  env <- readAs uri text docs (held docs2 => hoverEnvFor prelude uri held docs2)
+  let scopes = scopesOfSource text
+  hit <- if isName then
+    andThen
+      (writtenNameAt (placedCode text) (line - 1, col + moved))
+      (hoverSchemeAt scopes env)
+  else do
+    seen <- scopes
+    binder <- head (bindersNamed seen (receivedValue 0))
+    map LocalHit (binderScheme binder env.heLocals)
+  Some (displayText (ppHoverScheme env.heTypeScope hit))
+
+-- Whether [text] is a name, bare or under a qualifier.
+isWrittenName : String -> Bool
+isWrittenName text = match reverse (split "." text)
+  name :: qualifiers =>
+    all isIdentChar (toList (stringToChars name)) && all isUpperName qualifiers
+  [] => False

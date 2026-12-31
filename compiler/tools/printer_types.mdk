@@ -1,0 +1,182 @@
+-- compiler/tools/printer_types.mdk — a type as source: as a document, and on one line
+-- (`ppTy`).
+
+import frontend.ast.{
+  EffAtomTy, qualifierSource, effAtomSurface, binderDomainSurface, Ty(..),
+  Constraint(..), authTermsSurface
+}
+import support.util.{joinWith, isEmptyL}
+import tools.printer_doc.{Doc(..), text, group, nest, sepBy, concatD}
+import tools.printer_literals.{escStringLit}
+
+-- The bare tuple type constructors round-trip as `(,)`/`(,,)`/… — the parser
+-- lowers those to `TyCon "__tupleN__"`, so the printer must render that
+-- internal name back to the surface spelling.
+tyConSurface : String -> String
+tyConSurface "__tuple2__" = "(,)"
+tyConSurface "__tuple3__" = "(,,)"
+tyConSurface "__tuple4__" = "(,,,)"
+tyConSurface "__tuple5__" = "(,,,,)"
+tyConSurface "__tuple6__" = "(,,,,,)"
+tyConSurface "__tuple7__" = "(,,,,,,)"
+tyConSurface "__tuple8__" = "(,,,,,,,)"
+tyConSurface n = n
+
+export
+printType : Ty -> Doc
+printType (TyCon { tyConName = n }) = text (tyConSurface n)
+printType (TyVar n) = text n
+printType (TyApp a b) =
+  Cat (printTypeAppLhs a) (Cat (text " ") (printTypeAtom b))
+printType (TyFun a b) =
+  Cat (printTypeFunLhs a) (Cat (text " -> ") (printType b))
+printType (TyTuple ts) =
+  Cat (text "(") (Cat (sepBy (text ", ") (map printType ts)) (text ")"))
+printType (TyEffect es tail t) =
+  let inside = effectInside es tail
+  Cat (text "<") (Cat inside (Cat (text "> ") (printRowResult t)))
+printType (TyRow [] (a :: b :: rest) _) =
+  Cat (text "(") (Cat (text (joinWith " | " (a :: b :: rest))) (text ")"))
+printType (TyRow es tail _) =
+  Cat (text "<") (Cat (effectInside es tail) (text ">"))
+printType (TyAuth ps _) = text (authTermsSurface escStringLit ps)
+printType (TyConstrained cs t) =
+  Cat (constraintsDoc cs) (Cat (text " => ") (printType t))
+printType (TyNamed n t d) =
+  Cat
+    (text "(")
+    (Cat
+      (text n)
+      (Cat (text " : ") (Cat (printType t) (text "\{binderDomainSurface d})"))))
+-- `Result String @a` qualifies the whole application, so an application
+-- needs no parentheses under the qualifier.
+printType (TyQual t ns _) =
+  Cat (printTypeAppLhs t) (text " \{qualifierSource escStringLit ns}")
+
+constraintsDoc : List Constraint -> Doc
+constraintsDoc [c] = printConstraint c
+constraintsDoc cs =
+  Cat (text "(") (Cat (sepBy (text ", ") (map printConstraint cs)) (text ")"))
+
+-- A type in SIGNATURE position: one line when it fits, else one arrow per
+-- line with the arrow TRAILING (`A ->` / `B ->` / `C`), the constraint list
+-- ending the first line (`name : (C a) =>`).  A function type nested in an
+-- argument stays flat.
+export
+sigTypeDoc : Ty -> Doc
+sigTypeDoc (TyConstrained cs t) =
+  group
+    (Cat
+      (constraintsDoc cs)
+      (Cat (text " =>") (nest (Cat Line (arrowChain t)))))
+sigTypeDoc t = group (nest (arrowChain t))
+
+arrowChain : Ty -> Doc
+arrowChain (TyFun a b) =
+  Cat (printTypeFunLhs a) (Cat (text " ->") (Cat Line (arrowChain b)))
+arrowChain t = printType t
+
+effectInside : List EffAtomTy -> List String -> Doc
+effectInside es [] = sepBy (text ", ") (map effAtomDoc es)
+effectInside [] tails = text (joinWith " | " tails)
+effectInside es tails =
+  Cat
+    (sepBy (text ", ") (map effAtomDoc es))
+    (Cat (text " | ") (text (joinWith " | " tails)))
+
+-- one row atom as a Doc: the label, or label + space + its written parameter.
+effAtomDoc : EffAtomTy -> Doc
+effAtomDoc a = text (effAtomSurface escStringLit a)
+
+printConstraint : Constraint -> Doc
+printConstraint (Constraint { constraintHead = iface, constraintArgs = args }) =
+  Cat (text iface) (concatD (map (a => Cat (text " ") (printTypeAtom a)) args))
+
+-- The type a row wraps: `<L p> String @p` parses as the row over the
+-- qualified type, so a qualifier needs no parentheses there (it does as the
+-- head of an application, `(Result String @a) E`).
+printRowResult : Ty -> Doc
+printRowResult (TyQual t ns l) = printType (TyQual t ns l)
+printRowResult t = printTypeAppLhs t
+
+export
+printTypeAtom : Ty -> Doc
+printTypeAtom (TyCon { tyConName = n }) = text (tyConSurface n)
+printTypeAtom (TyVar n) = text n
+printTypeAtom (TyTuple ts) = printType (TyTuple ts)
+-- A bare row atom is already a complete atom (`<Stdout>`) — print it bare.
+printTypeAtom (TyRow es tail loc) = printType (TyRow es tail loc)
+printTypeAtom (TyAuth p loc) = printType (TyAuth p loc)
+-- A binder already carries its own parentheses.
+printTypeAtom (TyNamed n t d) = printType (TyNamed n t d)
+-- A row in argument position keeps its parentheses, which hold the type it wraps
+-- (`Foo (<Stdout> Int)`).
+printTypeAtom t = Cat (text "(") (Cat (printType t) (text ")"))
+
+printTypeFunLhs : Ty -> Doc
+printTypeFunLhs (TyFun a b) =
+  Cat (text "(") (Cat (printType (TyFun a b)) (text ")"))
+printTypeFunLhs (TyConstrained cs t) =
+  Cat (text "(") (Cat (printType (TyConstrained cs t)) (text ")"))
+-- `<L> a -> b` reads as the row over the whole arrow.
+printTypeFunLhs (TyEffect es tail t) =
+  Cat (text "(") (Cat (printType (TyEffect es tail t)) (text ")"))
+printTypeFunLhs t = printType t
+
+-- Left operand of a TyApp: a nested TyApp prints bare; anything else as an atom.
+printTypeAppLhs : Ty -> Doc
+printTypeAppLhs (TyApp a b) = printType (TyApp a b)
+printTypeAppLhs t = printTypeAtom t
+
+-- A type on one line, parenthesised by the level of its place: 0 at the top, 1 left of an
+-- arrow, 2 as an argument.
+export
+ppTy : Ty -> String
+ppTy t = ppTyPrec 0 t
+
+ppTyPrec : Int -> Ty -> String
+ppTyPrec _ (TyCon { tyConName = s }) = tyConSurface s
+ppTyPrec _ (TyVar s) = s
+ppTyPrec _ (TyTuple ts) = "(" ++ joinWith ", " (map (ppTyPrec 0) ts) ++ ")"
+ppTyPrec p (TyApp f x) =
+  let s = "\{ppTyPrec 1 f} \{ppTyPrec 2 x}"
+  if p >= 2 then "(" ++ s ++ ")" else s
+ppTyPrec p (TyFun a b) =
+  let s = "\{ppTyPrec 1 a} -> \{ppTyPrec 0 b}"
+  if p >= 1 then "(" ++ s ++ ")" else s
+ppTyPrec p (TyEffect effs tail t) =
+  let inside = ppEffInside effs tail
+  let s = "<\{inside}> \{ppTyPrec 0 t}"
+  if p >= 1 then "(" ++ s ++ ")" else s
+-- `ppTyP` of doc.mdk has this clause too; it renders constraints and effects its own way.
+-- lint-disable-next-line rule-duplicate-body
+ppTyPrec _ (TyRow [] (a :: b :: rest) _) =
+  "(\{joinWith " | " (a :: b :: rest)})"
+ppTyPrec _ (TyRow effs tail _) = "<\{ppEffInside effs tail}>"
+ppTyPrec _ (TyAuth ps _) = authTermsSurface escStringLit ps
+ppTyPrec _ (TyNamed n t d) = "(\{n} : \{ppTyPrec 0 t}\{binderDomainSurface d})"
+-- A qualified type that is an argument keeps its parentheses, as in doc.mdk.
+ppTyPrec p (TyQual t ns _) =
+  let s = "\{ppTyPrec 2 t} \{qualifierSource escStringLit ns}"
+  if p >= 2 then "(\{s})" else s
+ppTyPrec _ (TyConstrained cs t) =
+  let csStr = match cs
+    [c] => ppConstr c
+    _ => "(" ++ joinWith ", " (map ppConstr cs) ++ ")"
+  "\{csStr} => \{ppTyPrec 0 t}"
+
+ppEffInside : List EffAtomTy -> List String -> String
+ppEffInside effs [] = joinWith ", " (map ppEffAtom effs)
+ppEffInside [] tails = joinWith " | " tails
+ppEffInside effs tails =
+  "\{joinWith ", " (map ppEffAtom effs)} | \{joinWith " | " tails}"
+
+ppEffAtom : EffAtomTy -> String
+ppEffAtom a = effAtomSurface escStringLit a
+
+ppConstr : Constraint -> String
+ppConstr (Constraint { constraintHead = iface, constraintArgs = args }) =
+  if isEmptyL args then
+    iface
+  else
+    "\{iface} \{joinWith " " (map (ppTyPrec 2) args)}"

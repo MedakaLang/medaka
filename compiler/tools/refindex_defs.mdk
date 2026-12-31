@@ -1,0 +1,349 @@
+-- compiler/tools/refindex_defs.mdk — the names the declarations of a module declare, each with
+-- its place, its owner and whether it is exported.
+
+import frontend.ast.{
+  variantName, Loc, LetBind(..), IfaceMethod, DataVis(..), Field(..),
+  ConPayload(..), Variant(..), Decl(..), ExternDecl(..)
+}
+import frontend.parser.{DeclPos, declPosLine, declPosEndLine}
+import hash_map.{HashMap, new as hmNew}
+import list.{drop, take}
+import tools.refindex_context.{Ctx, ScopeWrite(..), scope, bump, hmGetC, hmSetC}
+import tools.refindex_data.{DeclForm(..), Declared(..)}
+import tools.refindex_keys.{
+  nsVal, nsTy, nsCtor, nsField, nsMethod, nsIface, nsEffect, mkKey
+}
+import tools.refindex_record.{recordDef, pushDef}
+import tools.refindex_sites.{
+  withUri, letBindSite, ifName, bareDecl, isInterface, nameLocOf, childLocsOf,
+  childLocOr
+}
+
+-- One declared name: its namespace, the name, its key, its place, whether it is exported
+-- and whether the place is the name's own token rather than its declaration's name.
+public export data DefEntry = DefEntry String String String Loc Bool Bool
+
+export
+collectDefs : Ctx ->
+  HashMap String Unit ->
+  String ->
+  String ->
+  List (Decl, DeclPos) ->
+  List DefEntry
+collectDefs ctx expSet mid uri xs0 = go xs0
+  where
+    go [] = []
+    go ((d, p) :: rest) =
+      let loc = nameLocOf uri p
+      let entries = defsOfDecl ctx expSet mid uri d loc p
+      let site = Declared {
+        dcKey = "",
+        dcNs = nsVal,
+        dcName = "",
+        dcModule = mid,
+        dcOwner = declOwner d,
+        dcUri = uri,
+        dcLoc = loc,
+        dcExact = True,
+        dcPublic = False,
+        dcForm = FormSignature,
+        dcFirst = declPosLine p,
+        dcLast = declPosEndLine p,
+      }
+      declareSignature ctx expSet site d
+      each (declareEntry ctx site (isInterface d)) entries
+      entries ++ go rest
+
+declareSignature : Ctx -> HashMap String Unit -> Declared -> Decl -> Unit
+declareSignature ctx expSet site d = match bareDecl d
+  DTypeSig pub n _ _ => declare ctx { site |
+    dcKey = mkKey site.dcModule nsVal n,
+    dcName = n,
+    dcPublic = valuePub ctx expSet pub n,
+  }
+  _ => ()
+
+-- An interface's `nsIface` entry repeats its `nsTy` one, so it is no declaration.
+declareEntry : Ctx -> Declared -> Bool -> DefEntry -> Unit
+declareEntry ctx site iface (DefEntry ns name key loc pub exact) =
+  if ns /= nsIface then
+    declare ctx { site |
+      dcKey = key,
+      dcNs = ns,
+      dcName = name,
+      dcOwner = if isMember ns then site.dcOwner else None,
+      dcLoc = loc,
+      dcExact = exact,
+      dcPublic = pub,
+      dcForm = if iface && ns == nsTy then FormInterface else FormPlain,
+    }
+
+declare : Ctx -> Declared -> Unit
+declare ctx row =
+  bump ctx
+  ctx.declared := row :: !ctx.declared
+
+isMember : String -> Bool
+isMember ns = ns == nsCtor || ns == nsField || ns == nsMethod
+
+declOwner : Decl -> Option String
+declOwner d = match bareDecl d
+  DData { dataName, ... } => Some dataName
+  DNewtype { newtypeName, ... } => Some newtypeName
+  DInterface { name, methods = _, ... } => Some name
+  _ => None
+
+-- Whether a value is exported: `export` may stand at its signature alone, so a definition
+-- without it is exported when the name is among the exported values [expSet].
+valuePub : Ctx -> HashMap String Unit -> Bool -> String -> Bool
+valuePub _ _ True _ = True
+valuePub ctx expSet False n = isSome (hmGetC ctx expSet n)
+
+-- names this module exports as VALUES (via sig, def, extern, or let-group).
+collectExportedValues : Ctx -> List Decl -> HashMap String Unit
+collectExportedValues ctx decls =
+  let s = hmNew ()
+  collectExpValGo ctx s decls
+  s
+
+-- `collectExportedValues`, but `runtime` gives every program its externs, exported
+-- or not.
+export
+collectPreludeValues : Ctx -> String -> List Decl -> HashMap String Unit
+collectPreludeValues ctx mid decls =
+  let s = collectExportedValues ctx decls
+  if mid == "runtime" then each (noteExtern ctx s) decls
+  s
+
+noteExtern : Ctx -> HashMap String Unit -> Decl -> Unit
+noteExtern ctx s d = match bareDecl d
+  DExtern (ExternDecl { edName, ... }) => hmSetC ctx s edName ()
+  _ => ()
+
+collectExpValGo : Ctx -> HashMap String Unit -> List Decl -> Unit
+collectExpValGo ctx s xs0 = go xs0
+  where
+    go [] = ()
+    go ((DTypeSig True n _ _) :: rest) =
+      hmSetC ctx s n ()
+      go rest
+    go ((DFunDef True n _ _ _ _) :: rest) =
+      hmSetC ctx s n ()
+      go rest
+    go ((DExtern (ExternDecl { edPub = True, edName = n, ... })) :: rest) =
+      hmSetC ctx s n ()
+      go rest
+    go ((DLetGroup True binds) :: rest) =
+      collectLetNames ctx s binds
+      go rest
+    go ((DAttrib _ inner) :: rest) = go (inner :: rest)
+    go (_ :: rest) = go rest
+
+collectLetNames : Ctx -> HashMap String Unit -> List LetBind -> Unit
+collectLetNames ctx s xs0 = go xs0
+  where
+    go [] = ()
+    go ((LetBind n _ _ _) :: rest) =
+      hmSetC ctx s n ()
+      go rest
+
+-- Record every def entry for one decl into `defs`/`occ` and return them (for the
+-- module's own env + export tables).  A constructor, a short-form record's field and an
+-- interface method sit at their own tokens (`declPosChildLocs`).  Where the parser
+-- pins none, the entry carries the declaration's name `Loc` and records no occurrence
+-- there, so that name keeps one binder.
+defsOfDecl : Ctx ->
+  HashMap String Unit ->
+  String ->
+  String ->
+  Decl ->
+  Loc ->
+  DeclPos ->
+  List DefEntry
+defsOfDecl ctx expSet mid uri arg40 loc p = go arg40
+  where
+    go (DFunDef pub n _ _ _ _) = [
+      emitDef
+        ctx
+        uri
+        (DefEntry
+          nsVal
+          n
+          (mkKey mid nsVal n)
+          loc
+          (valuePub ctx expSet pub n)
+          True),
+    ]
+    go (DExtern (ExternDecl { edPub = pub, edName = n, ... })) = [
+      emitDef
+        ctx
+        uri
+        (DefEntry
+          nsVal
+          n
+          (mkKey mid nsVal n)
+          loc
+          (valuePub ctx expSet pub n)
+          True),
+    ]
+    go (DTypeSig _ _ _ _) = []
+    go (DLetGroup pub binds) =
+      map (letGroupDef ctx expSet mid uri loc pub) binds
+    go (DData { dataVis = vis, dataName = n, dataCtors = variants }) =
+      let tyDef =
+        emitDef
+          ctx
+          uri
+          (DefEntry nsTy n (mkKey mid nsTy n) loc (dataIsPub vis) True)
+      scope ctx (TypeCtors (mkKey mid nsTy n) (map variantName variants))
+      tyDef
+        :: variantDefs
+          ctx
+          mid
+          uri
+          loc
+          (ctorsPub vis)
+          variants
+          (childLocsOf uri p)
+    go (DNewtype { newtypePub = pub, newtypeName = n, newtypeCtor = con }) =
+      let tyDef =
+        emitDef ctx uri (DefEntry nsTy n (mkKey mid nsTy n) loc pub True)
+      scope ctx (TypeCtors (mkKey mid nsTy n) [con])
+      -- the constructor stays in its module (docs/spec/SYNTAX.md § Modules)
+      let site = childSite (childLocsOf uri p)
+      [tyDef, memberDef ctx mid uri loc False nsCtor con site]
+    go (DTypeAlias { tyAliasPub = pub, tyAliasName = n }) =
+      [emitDef ctx uri (DefEntry nsTy n (mkKey mid nsTy n) loc pub True)]
+    go (DEffect pub n _ _ _ _) = [
+      emitDef ctx uri (DefEntry nsEffect n (mkKey mid nsEffect n) loc pub True),
+    ]
+    go (DInterface { pub, name, methods, ... }) =
+      let tyDef =
+        emitDef ctx uri (DefEntry nsTy name (mkKey mid nsTy name) loc pub True)
+      -- env/export-only: NOT `emitDef`, so no second binder lands on `name`'s span.
+      let ifaceDef = DefEntry nsIface name (mkKey mid nsIface name) loc pub True
+      scope
+        ctx
+        (InterfaceMethods
+          (mkKey mid nsIface name)
+          (map (m => (ifName m, mkKey mid nsMethod (ifName m))) methods))
+      tyDef
+        :: ifaceDef
+        :: methodDefs ctx mid uri loc pub methods (childLocsOf uri p)
+    go (DImpl { ... }) = []
+    go (DAttrib _ inner) = go inner
+    go _ = []
+
+letGroupDef : Ctx ->
+  HashMap String Unit ->
+  String ->
+  String ->
+  Loc ->
+  Bool ->
+  LetBind ->
+  DefEntry
+letGroupDef ctx expSet mid uri fallback pub b =
+  let (n, loc) = letBindSite fallback b
+  emitDef
+    ctx
+    uri
+    (DefEntry
+      nsVal
+      n
+      (mkKey mid nsVal n)
+      (withUri uri loc)
+      (valuePub ctx expSet pub n)
+      True)
+
+-- [locs] is the declaration's `declPosChildLocs`: one token per constructor, or, for a
+-- short-form record `data X = { … }`, one per field.
+variantDefs : Ctx ->
+  String ->
+  String ->
+  Loc ->
+  Bool ->
+  List Variant ->
+  List (Option Loc) ->
+  List DefEntry
+variantDefs ctx mid uri loc pub variants locs0 = go variants locs0
+  where
+    def ns name site = memberDef ctx mid uri loc pub ns name site
+    go [] _ = []
+    go ((Variant cn (ConNamed fields True)) :: rest) locs =
+      let n = length fields
+      scope ctx (RecordCtor (mkKey mid nsCtor cn))
+      def nsCtor cn None
+        :: zipFields fields (take n locs) ++ go rest (drop n locs)
+    go ((Variant cn (ConNamed fields False)) :: rest) locs =
+      scope ctx (RecordCtor (mkKey mid nsCtor cn))
+      def nsCtor cn (childSite locs)
+        :: zipFields fields [] ++ go rest (drop 1 locs)
+    go ((Variant cn (ConPos _)) :: rest) locs =
+      def nsCtor cn (childSite locs) :: go rest (drop 1 locs)
+    zipFields [] _ = []
+    zipFields ((Field f _) :: fs) [] = def nsField f None :: zipFields fs []
+    zipFields ((Field f _) :: fs) (l :: ls) = def nsField f l :: zipFields fs ls
+
+childSite : List (Option Loc) -> Option Loc
+childSite (l :: _) = l
+childSite [] = None
+
+-- the entry of a constructor, field or method at its own token [site], or at its
+-- declaration's name [loc] when the parser pinned none.
+memberDef : Ctx ->
+  String ->
+  String ->
+  Loc ->
+  Bool ->
+  String ->
+  String ->
+  Option Loc ->
+  DefEntry
+memberDef ctx mid uri loc pub ns name site =
+  emitDef
+    ctx
+    uri
+    (DefEntry
+      ns
+      name
+      (mkKey mid ns name)
+      (childLocOr loc site)
+      pub
+      (isSome site))
+
+-- An interface's methods, each at its own token.  The parser gives one `IfaceMethod` a
+-- line of the body, a default a line of its own, and one place a line in the same order,
+-- so a method with a default has two sites under one key.  A line with no place given has
+-- the interface's name's.
+methodDefs : Ctx ->
+  String ->
+  String ->
+  Loc ->
+  Bool ->
+  List IfaceMethod ->
+  List (Option Loc) ->
+  List DefEntry
+-- Bound: a where-local go would take seven parameters and captures, past the lambda-lift
+-- cap of six, so it would allocate a closure on every call.
+-- lint-disable-next-line rule-threaded-invariant
+methodDefs _ _ _ _ _ [] _ = []
+methodDefs ctx mid uri loc pub (m :: ms) [] =
+  memberDef ctx mid uri loc pub nsMethod (ifName m) None
+    :: methodDefs ctx mid uri loc pub ms []
+methodDefs ctx mid uri loc pub (m :: ms) (c :: cs) =
+  memberDef ctx mid uri loc pub nsMethod (ifName m) c
+    :: methodDefs ctx mid uri loc pub ms cs
+
+emitDef : Ctx -> String -> DefEntry -> DefEntry
+emitDef ctx uri (d@(DefEntry _ _ key loc _ exact)) =
+  if exact then recordDef ctx key uri loc else pushDef ctx key uri loc
+  d
+
+export
+dataIsPub : DataVis -> Bool
+dataIsPub VisPrivate = False
+dataIsPub _ = True
+
+ctorsPub : DataVis -> Bool
+ctorsPub VisPublic = True
+ctorsPub _ = False

@@ -1,0 +1,182 @@
+-- compiler/tools/printer_spans.mdk — the source lines a node covers, which place comments and
+-- blank lines, and the lines its layout units start and end at.
+
+import array.{partitionPoint}
+import frontend.ast.{
+  firstTyLoc, Loc(..), Pat(..), RecPatField(..), Guard(..), Arm(..), DoStmt(..),
+  GuardArm(..), FunClause(..), LetBind(..), Expr(..)
+}
+import frontend.ast_walk.{childExprs}
+import list.{sortBy}
+
+-- Where a node stands, from the `ELoc`/pattern locations inside it; all zero when it
+-- carries none.
+public export data Span = Span {
+  startLine : Int,
+  startCol : Int,
+  endLine : Int,
+  endCol : Int,
+}
+
+export
+noSpan : Span
+noSpan = Span 0 0 0 0
+
+export
+mergeSpan : Span -> Span -> Span
+mergeSpan (a@(Span a1 c1 b1 d1)) (b@(Span a2 c2 b2 d2))
+  | a1 == 0 = b
+  | a2 == 0 = a
+  | otherwise = match earliest (a1, c1) (a2, c2)
+    (sl, sc) => match latest (b1, d1) (b2, d2)
+      (el, ec) => Span sl sc el ec
+
+earliest : (Int, Int) -> (Int, Int) -> (Int, Int)
+earliest (l1, c1) (l2, c2) =
+  if l1 < l2 || l1 == l2 && c1 <= c2 then (l1, c1) else (l2, c2)
+
+latest : (Int, Int) -> (Int, Int) -> (Int, Int)
+latest (l1, c1) (l2, c2) =
+  if l1 > l2 || l1 == l2 && c1 >= c2 then (l1, c1) else (l2, c2)
+
+export
+spansOf : (a -> Span) -> List a -> Span
+spansOf _ [] = noSpan
+spansOf f [x] = f x
+spansOf f (x :: xs) = mergeSpan (f x) (spansOf f xs)
+
+export
+locSpan : Loc -> Span
+locSpan (Loc _ sl sc el ec) = Span sl sc el ec
+
+-- A node whose children include patterns merges their spans too; any other
+-- node spans its sub-expressions.
+export
+exprSpan : Expr -> Span
+exprSpan (ELoc l _) = locSpan l
+exprSpan (ELam pats body) = mergeSpan (spansOf patSpan pats) (exprSpan body)
+exprSpan (ELet _ _ p rhs body) =
+  mergeSpan (patSpan p) (mergeSpan (exprSpan rhs) (exprSpan body))
+exprSpan (EMatch sc arms) = mergeSpan (exprSpan sc) (spansOf armSpan arms)
+exprSpan (ELetGroup binds body) =
+  mergeSpan (spansOf letBindSpan binds) (exprSpan body)
+exprSpan (EBlock stmts) = spansOf stmtSpan stmts
+exprSpan (EDo _ stmts) = spansOf stmtSpan stmts
+exprSpan (EGuards arms) = spansOf guardArmSpan arms
+exprSpan e = spansOf exprSpan (childExprs e)
+
+export
+kvSpan : (Expr, Expr) -> Span
+kvSpan (k, v) = mergeSpan (exprSpan k) (exprSpan v)
+
+letBindSpan : LetBind -> Span
+letBindSpan (LetBind _ clauses _ _) = spansOf clauseSpan clauses
+
+export
+clauseSpan : FunClause -> Span
+clauseSpan (FunClause pats body) =
+  mergeSpan (spansOf patSpan pats) (exprSpan body)
+
+export
+patSpan : Pat -> Span
+patSpan (PVar _ l _) = locSpan l
+patSpan (PAs _ l _ p) = mergeSpan (locSpan l) (patSpan p)
+patSpan (PCon _ _ ps) = spansOf patSpan ps
+patSpan (PCons a b) = mergeSpan (patSpan a) (patSpan b)
+patSpan (PTuple ps) = spansOf patSpan ps
+patSpan (PList ps) = spansOf patSpan ps
+patSpan (PRec _ _ fs _) = spansOf recPatFieldSpan fs
+patSpan (POr ps) = spansOf patSpan ps
+patSpan (PLoc _ p) = patSpan p
+patSpan (PAnn p t) = match firstTyLoc t
+  Some l => mergeSpan (patSpan p) (locSpan l)
+  None => patSpan p
+patSpan _ = noSpan
+
+recPatFieldSpan : RecPatField -> Span
+recPatFieldSpan (RecPatField _ l _ q) = match q
+  Some p => mergeSpan (locSpan l) (patSpan p)
+  None => locSpan l
+
+guardSpan : Guard -> Span
+guardSpan (GBool e) = exprSpan e
+guardSpan (GBind p e) = mergeSpan (patSpan p) (exprSpan e)
+
+export
+armSpan : Arm -> Span
+armSpan (Arm p gs body) =
+  mergeSpan (patSpan p) (mergeSpan (spansOf guardSpan gs) (exprSpan body))
+
+export
+guardArmSpan : GuardArm -> Span
+guardArmSpan (GuardArm gs body) =
+  mergeSpan (spansOf guardSpan gs) (exprSpan body)
+
+export
+stmtSpan : DoStmt -> Span
+stmtSpan (DoExpr e) = exprSpan e
+stmtSpan (DoBind p e) = mergeSpan (patSpan p) (exprSpan e)
+stmtSpan (DoLet _ _ p e _) = mergeSpan (patSpan p) (exprSpan e)
+stmtSpan (DoAssign _ e) = exprSpan e
+
+export
+cmpPos : (Int, Int) -> (Int, Int) -> Ordering
+cmpPos (l1, c1) (l2, c2) = if l1 == l2 then compare c1 c2 else compare l1 l2
+
+-- number of entries strictly before (line, col)
+export
+posLowerBound : Array (Int, Int) -> Int -> Int -> Int
+posLowerBound arr line col =
+  partitionPoint ((l, c) => l < line || l == line && c < col) arr
+
+-- Where the parser saw each layout unit start, sorted by (kind, line, column).  The AST
+-- does not always carry a unit's first token (a bare constructor pattern, a `let`
+-- keyword, a method name): the latest start of its kind at or before the first token it
+-- does carry is the unit's.  The kinds are 0 an arm, 1 a statement, 2 an impl method, 3 a
+-- where-clause, 4 a record field, 5 the `where` keyword of a declaration, and 6 the last
+-- token of an interface member's signature.  Sorted, so that finding one for each unit of
+-- a file is not quadratic.
+unitStartsRef : Ref (Array (Int, Int, Int))
+unitStartsRef = Ref (arrayFromList [])
+
+export
+setUnitStarts : List (Int, Int, Int) -> Unit
+setUnitStarts ps = unitStartsRef := arrayFromList (sortBy cmpUnit ps)
+
+cmpUnit : (Int, Int, Int) -> (Int, Int, Int) -> Ordering
+cmpUnit (k1, l1, c1) (k2, l2, c2) =
+  if k1 /= k2 then compare k1 k2 else cmpPos (l1, c1) (l2, c2)
+
+-- number of entries at or before (kind, line, col)
+unitUpperBound : Array (Int, Int, Int) -> (Int, Int, Int) -> Int
+unitUpperBound arr (kind, line, col) =
+  partitionPoint
+    ((k, l, c) => k < kind || k == kind && (l < line || l == line && c <= col))
+    arr
+
+-- the latest recorded unit start of `kind` at or before (line, col); (line,
+-- col) itself when none is recorded (or the unit carries no location at all)
+export
+unitStartAt : Int -> Int -> Int -> (Int, Int)
+unitStartAt kind line col =
+  if line == 0 then
+    (0, 0)
+  else
+    let arr = !unitStartsRef
+    let i = unitUpperBound arr (kind, line, col)
+    if i == 0 then
+      (line, col)
+    else match arr[i - 1]
+      (k, l, c) => if k == kind then (l, c) else (line, col)
+
+-- the first recorded position of `kind` at or after (line, col), and (line, col)
+-- itself when there is none
+export
+unitEndAfter : Int -> Int -> Int -> (Int, Int)
+unitEndAfter kind line col =
+  let arr = !unitStartsRef
+  let i = unitUpperBound arr (kind, line, col - 1)
+  if i >= arrayLength arr then
+    (line, col)
+  else match arr[i]
+    (k, l, c) => if k == kind then (l, c) else (line, col)

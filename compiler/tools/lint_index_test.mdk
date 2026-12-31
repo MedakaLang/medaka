@@ -29,7 +29,7 @@ import frontend.ast.{Decl, Loc(..), UsePath(..), UseMember(..)}
 import frontend.parser.{Positions}
 import driver.diagnostics.{Severity(..)}
 import support.util.{joinWith, listLen}
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import tools.lint_index.{
   IndexRow(..), fileRows, makeStagingDir, stageAndRename, stdlibShardDir,
   stdlibShardDirOf, projectShardDirOf, RowKind(..), Ns(..), SigSlot(..), rowSig,
@@ -41,37 +41,17 @@ import tools.lint_index.{
   recordedAnswers, answersHold, Answer(..)
 }
 import tools.lint.{
-  StdlibIndex,
-  Rule,
-  Finding(..),
-  Category(..),
-  Scope(..),
-  Ratchet(..),
-  Fixability(..),
-  Need(..),
-  RuleMeta(..),
-  lintParseSource,
-  lintProgram,
-  buildProjectIndexResult,
-  buildStdlibIndexResult,
-  indexForRosterIn,
-  lintStdlibDir,
-  projectIndexOf,
+  StdlibIndex, Rule, Finding(..), Category(..), Scope(..), Ratchet(..),
+  Fixability(..), Need(..), RuleMeta(..), lintParseSource, lintProgram,
+  buildProjectIndexResult, buildStdlibIndexResult, indexForRosterIn,
+  lintStdlibDir, projectIndexOf
 }
 import tools.lint_core.{
-  mkRule,
-  mkProjectRule,
-  ProjectRule,
-  Summary(..),
-  FileFacts,
-  noFix,
-  stdlibSigTextIn,
+  mkRule, mkProjectRule, ProjectRule, Summary(..), FileFacts, noFix,
+  stdlibSigTextIn
 }
 import tools.lint_walk.{
-  indexForRostersIn,
-  runProjectRulesOver,
-  mkFileFactsAt,
-  lintProgramFacts,
+  indexForRostersIn, runProjectRulesOver, mkFileFactsAt, lintProgramFacts
 }
 import tools.lint_rule_internal_stale_backtick as StaleBacktick
 import list.{sortBy}

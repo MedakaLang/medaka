@@ -13,27 +13,12 @@ import driver.diagnostic_value as DV
 import support.util.{lookupAssoc, anyList}
 export import support.memo.{Memo, memoGet, memoMap, memoNew, memoReady}
 import tools.lint_index.{
-  IndexRow(..),
-  RowKind(..),
-  Ns(..),
-  ProjectIndex,
-  Answer,
-  rowSig,
-  emptyProjectIndex,
-  mkProjectIndexWith,
-  mkProjectIndexDeps,
-  indexFingerprint,
-  recording,
-  recordedAnswers,
-  answersHold,
-  stdlibRowsNamed,
-  stdlibValueNames,
-  stdlibHasValueModule,
-  withLocalModStates,
-  localModAsked,
-  localModOfKey,
+  IndexRow(..), RowKind(..), Ns(..), ProjectIndex, Answer, rowSig,
+  emptyProjectIndex, mkProjectIndexWith, mkProjectIndexDeps, indexFingerprint,
+  recording, recordedAnswers, answersHold, stdlibRowsNamed, stdlibValueNames,
+  stdlibHasValueModule, withLocalModStates, localModAsked, localModOfKey
 }
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import frontend.exhaust.{Oracle}
 import frontend.lexer.{Comment}
 

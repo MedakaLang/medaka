@@ -1,0 +1,333 @@
+-- compiler/tools/printer_doc.mdk — documents and their layout: a Wadler/Leijen algebra of
+-- texts, breaks and groups, and the engine that fits one in a width.
+
+public export data Doc =
+  | Nil
+  | Text String
+  | Cat Doc Doc
+  -- flat: " "   broken: newline + indent
+  | Line
+  -- flat: ""    broken: newline + indent
+  | Softline
+  -- always newline + indent
+  | Hardline
+  -- an EMPTY output line (no indent) — a preserved blank line between two
+  -- statements/arms.  Forces the enclosing group broken.
+  | BlankLine
+  | Nest Int Doc
+  | Group Doc
+  -- FlatAlt a b: render `a` when the enclosing group is BROKEN, `b` when FLAT.
+  -- A break-only trailing comma is `FlatAlt (text ",") Nil`.
+  | FlatAlt Doc Doc
+  -- Alt a b: render `a` when its FIRST LINE fits from the current column,
+  -- otherwise `b`.  Both share their sub-documents; only one is rendered.
+  -- This is how an application chooses between hugging its last argument
+  -- (`f x (y =>⏎  …)`) and putting every argument on its own line.
+  | Alt Doc Doc
+  -- AltBelow w a b: render `a` when its first line fits from the current
+  -- column, otherwise `b`, as `Alt` does.  It differs in what an enclosing
+  -- choice measures: `a` while a line of `w` columns fits one indent step below
+  -- the current indentation, and `b` once it does not.  So a separator moves the
+  -- text below while `a` can be whole there, and keeps it on its own line, as
+  -- `b`, when moving would not help.
+  | AltBelow Int Doc Doc
+  -- Whole d: `d` on one line, broken group around it or not.  A `d` with a forced
+  -- newline never fits, so an `Alt` that needs it whole takes its other form.
+  | Whole Doc
+  -- Hang sep body: `sep body` on one line when that fits; else `sep` then the
+  -- body one indent step below when the body then fits on ONE line; else
+  -- `sep body` inline with the body breaking its own interior (so a list or
+  -- record keeps its opener on the separator line).
+  | Hang String Doc
+  -- LineComment text: a trailing `--` comment anchored to the unit it
+  -- documents.  Renders inline as `"  " ++ text`.  It ends the output line, so
+  -- every enclosing group is forced broken, and a group that PRECEDES it on
+  -- the line is measured only up to it.
+  | LineComment String
+  -- Fill sepFirst items: FILL (wrap-at-width) layout for a sequence.  When the
+  -- enclosing group is FLAT it is exactly `sepBy Line items`.  When BROKEN it
+  -- packs greedily: each item goes on the current line if it still fits
+  -- `defaultWidth`, otherwise it starts a new line at the current indent.
+  -- The leading Bool says whether a separator precedes the FIRST item of this
+  -- (sub)sequence — the render loop re-pushes the unconsumed tail as
+  -- `Fill True rest`.  Items must be BREAK-FREE: they render Flat.
+  | Fill Bool (List Doc)
+
+export
+text : String -> Doc
+text s = Text s
+
+export
+group : Doc -> Doc
+group d = Group d
+
+-- the break-only trailing comma for a delimited list: `,` when broken, nothing
+-- when flat.
+export
+trailingCommaDoc : Doc
+trailingCommaDoc = FlatAlt (text ",") Nil
+
+-- one 2-space indent step
+export
+nest : Doc -> Doc
+nest d = Nest 2 d
+
+export
+sepBy : Doc -> List Doc -> Doc
+sepBy _ [] = Nil
+sepBy _ [x] = x
+sepBy sep (x :: xs) = Cat x (Cat sep (sepBy sep xs))
+
+export
+concatD : List Doc -> Doc
+concatD [] = Nil
+concatD (d :: ds) = Cat d (concatD ds)
+
+-- A forced newline then the content indented one step (match/do/where/record/
+-- interface/impl bodies).
+export
+indentBlock : Doc -> Doc
+indentBlock d = Nest 2 (Cat Hardline d)
+
+-- How the breaks of a group are rendered.
+data Mode = Flat | Broken
+
+-- What is left to render: an indent, a mode and a document.
+data Item = Item Int Mode Doc
+
+defaultWidth : Int
+defaultWidth = 80
+
+-- The FLAT expansion of a `Fill` — items separated by a single `Line` (a space
+-- in Flat mode), with a leading separator iff the leading Bool is True.
+fillFlatDoc : Bool -> List Doc -> Doc
+fillFlatDoc _ [] = Nil
+fillFlatDoc False ds = sepBy Line ds
+fillFlatDoc True ds = Cat Line (sepBy Line ds)
+
+export
+hangInline : String -> Doc -> Doc
+hangInline sep d = Cat (text sep) (Cat (text " ") d)
+
+-- `d` with every breakable point taken flat, so the layout never moves text
+-- off the line it starts on (hard newlines stay).
+export
+flatDoc : Doc -> Doc
+flatDoc (Cat a b) = Cat (flatDoc a) (flatDoc b)
+flatDoc (Nest j d) = Nest j (flatDoc d)
+flatDoc (Group d) = flatDoc d
+flatDoc Line = Text " "
+flatDoc Softline = Nil
+flatDoc (FlatAlt _ b) = flatDoc b
+flatDoc (Alt a _) = flatDoc a
+flatDoc (AltBelow _ a _) = flatDoc a
+flatDoc (Whole d) = flatDoc d
+flatDoc (Hang sep d) = flatDoc (hangInline sep d)
+flatDoc (Fill sf ds) = flatDoc (fillFlatDoc sf ds)
+flatDoc Nil = Nil
+flatDoc (Text s) = Text s
+flatDoc Hardline = Hardline
+flatDoc BlankLine = BlankLine
+flatDoc (LineComment c) = LineComment c
+
+-- Does the flat layout of `items` fit in `w` columns before a newline?
+fits : Int -> List Item -> Bool
+fits w _
+  | w < 0 = False
+fits _ [] = True
+fits w ((Item _ _ Nil) :: z) = fits w z
+fits w ((Item i m (Cat a b)) :: z) = fits w (Item i m a :: Item i m b :: z)
+fits w ((Item i m (Nest j d)) :: z) = fits w (Item (i + j) m d :: z)
+fits w ((Item _ _ (Text s)) :: z) = fits (w - stringLength s) z
+fits w ((Item _ Flat Line) :: z) = fits (w - 1) z
+fits w ((Item _ Flat Softline) :: z) = fits w z
+fits _ ((Item _ Broken Line) :: _) = True
+fits _ ((Item _ Broken Softline) :: _) = True
+fits _ ((Item _ Broken Hardline) :: _) = True
+fits _ ((Item _ Flat Hardline) :: _) = False
+fits _ ((Item _ Broken BlankLine) :: _) = True
+fits _ ((Item _ Flat BlankLine) :: _) = False
+-- A group keeps the mode it is met in: the candidate under measurement is
+-- Flat all the way down, while a group among the items that FOLLOW it on the
+-- line (still in the enclosing Broken mode) may break at its own first Line —
+-- so a long sibling that will break for itself never forces an earlier
+-- group open.
+fits w ((Item i m (Group d)) :: z) = fits w (Item i m d :: z)
+-- fits always measures a FLAT layout → take the flat alternative.
+fits w ((Item i m (FlatAlt _ b)) :: z) = fits w (Item i m b :: z)
+fits w ((Item i m (Alt a _)) :: z) = fits w (Item i m a :: z)
+fits w ((Item i m (AltBelow n a b)) :: z) =
+  if i + 2 + n <= defaultWidth then
+    fits w (Item i m a :: z)
+  else
+    fits w (Item i m b :: z)
+fits w ((Item i _ (Whole d)) :: z) = fits w (Item i Flat d :: z)
+fits w ((Item i m (Hang sep d)) :: z) =
+  fits w (Item i m (hangInline sep d) :: z)
+-- A line comment ENDS the line.  A flat candidate that would put anything
+-- after it on the same line cannot be flat; one that ends its line at the
+-- comment fits (everything before it fit, and `layOut` renders what follows
+-- broken — see the `LineComment` arm there).
+fits _ ((Item _ Flat (LineComment _)) :: z) = restEndsLine z
+fits _ ((Item _ Broken (LineComment _)) :: _) = True
+fits w ((Item i m (Fill sf ds)) :: z) =
+  fits w (Item i m (fillFlatDoc sf ds) :: z)
+
+-- Would the items after a flat line comment start a new line before printing
+-- anything else?  (A Broken-mode line does; flat text or a flat space does not.)
+restEndsLine : List Item -> Bool
+restEndsLine [] = True
+restEndsLine ((Item _ _ Nil) :: z) = restEndsLine z
+restEndsLine ((Item i m (Cat a b)) :: z) =
+  restEndsLine (Item i m a :: Item i m b :: z)
+restEndsLine ((Item i m (Nest j d)) :: z) = restEndsLine (Item (i + j) m d :: z)
+restEndsLine ((Item _ _ (Text s)) :: z) =
+  if s == "" then restEndsLine z else False
+restEndsLine ((Item _ Flat Line) :: _) = False
+restEndsLine ((Item _ Flat Softline) :: z) = restEndsLine z
+restEndsLine ((Item _ Broken Line) :: _) = True
+restEndsLine ((Item _ Broken Softline) :: _) = True
+restEndsLine ((Item _ _ Hardline) :: _) = True
+restEndsLine ((Item _ _ BlankLine) :: _) = True
+restEndsLine ((Item i m (Group d)) :: z) = restEndsLine (Item i m d :: z)
+restEndsLine ((Item i m (FlatAlt _ b)) :: z) = restEndsLine (Item i m b :: z)
+restEndsLine ((Item i m (Alt a _)) :: z) = restEndsLine (Item i m a :: z)
+restEndsLine ((Item i m (AltBelow _ a _)) :: z) = restEndsLine (Item i m a :: z)
+restEndsLine ((Item i _ (Whole d)) :: z) = restEndsLine (Item i Flat d :: z)
+restEndsLine ((Item i m (Hang sep d)) :: z) =
+  restEndsLine (Item i m (hangInline sep d) :: z)
+restEndsLine ((Item _ _ (LineComment _)) :: _) = False
+restEndsLine ((Item i m (Fill sf ds)) :: z) =
+  restEndsLine (Item i m (fillFlatDoc sf ds) :: z)
+
+-- `n` spaces.  Indents up to `spaceRunLen` are one slice of a shared run (one
+-- allocation); deeper ones chain whole runs.
+spaceRunLen : Int
+spaceRunLen = 64
+
+spaceRun : String
+spaceRun = stringFromChars (arrayMake spaceRunLen ' ')
+
+spaces : Int -> String
+spaces n
+  | n <= 0 = ""
+  | n <= spaceRunLen = stringSlice 0 n spaceRun
+  | otherwise = spaceRun ++ spaces (n - spaceRunLen)
+
+newlineStr : Int -> String
+newlineStr i = "\n" ++ spaces i
+
+itemBroken : Item -> Item
+itemBroken (Item i _ d) = Item i Broken d
+
+-- The render loop: returns the accumulated output pieces (stringConcat'd once).
+layOut : Int -> List Item -> List String
+layOut _ [] = []
+layOut col ((Item _ _ Nil) :: z) = layOut col z
+layOut col ((Item i m (Cat a b)) :: z) =
+  layOut col (Item i m a :: Item i m b :: z)
+layOut col ((Item i m (Nest j d)) :: z) = layOut col (Item (i + j) m d :: z)
+layOut col ((Item _ _ (Text s)) :: z) = s :: layOut (col + stringLength s) z
+layOut col ((Item _ Flat Line) :: z) = " " :: layOut (col + 1) z
+layOut col ((Item _ Flat Softline) :: z) = layOut col z
+layOut _ ((Item i Broken Line) :: z) = newlineStr i :: layOut i z
+layOut _ ((Item i Broken Softline) :: z) = newlineStr i :: layOut i z
+layOut _ ((Item i _ Hardline) :: z) = newlineStr i :: layOut i z
+layOut _ ((Item _ _ BlankLine) :: z) = "\n" :: layOut 0 z
+layOut col ((Item i _ (Group d)) :: z) =
+  let flat = Item i Flat d :: z
+  if fits (defaultWidth - col) flat then
+    layOut col flat
+  else
+    layOut col (Item i Broken d :: z)
+-- FlatAlt: in Flat mode render the flat alternative `b`; in Broken mode render `a`.
+layOut col ((Item i Flat (FlatAlt _ b)) :: z) = layOut col (Item i Flat b :: z)
+layOut col ((Item i Broken (FlatAlt a _)) :: z) =
+  layOut col (Item i Broken a :: z)
+layOut col ((Item i Flat (Alt a _)) :: z) = layOut col (Item i Flat a :: z)
+layOut col ((Item i Broken (Alt a b)) :: z) =
+  if fits (defaultWidth - col) (Item i Broken a :: z) then
+    layOut col (Item i Broken a :: z)
+  else
+    layOut col (Item i Broken b :: z)
+layOut col ((Item i m (AltBelow _ a b)) :: z) =
+  layOut col (Item i m (Alt a b) :: z)
+layOut col ((Item i _ (Whole d)) :: z) = layOut col (Item i Flat d :: z)
+layOut col ((Item i Flat (Hang sep d)) :: z) =
+  layOut col (Item i Flat (hangInline sep d) :: z)
+layOut col ((Item i Broken (Hang sep d)) :: z) =
+  let inline = hangInline sep d
+  if fits (defaultWidth - col) (Item i Flat inline :: z) then
+    layOut col (Item i Flat inline :: z)
+  else if fits (defaultWidth - i - 2) (Item (i + 2) Flat d :: z) then
+    layOut col (Item i Broken (Cat (text sep) (Nest 2 (Cat Line d))) :: z)
+  else
+    layOut col (Item i Broken inline :: z)
+-- A `--` comment runs to the end of the line, so nothing may follow it there:
+-- every pending item switches to Broken mode, and the next Line/Softline (a
+-- separator, a closing bracket's) starts a fresh line.
+layOut col ((Item _ _ (LineComment s)) :: z) =
+  "  " ++ s :: layOut (col + 2 + stringLength s) (map itemBroken z)
+-- Fill, Flat mode: identical to a plain space-separated sequence.
+layOut col ((Item i Flat (Fill sf ds)) :: z) =
+  layOut col (Item i Flat (fillFlatDoc sf ds) :: z)
+-- Fill, Broken mode: greedy packing.  The FIRST item of the whole fill takes no
+-- separator and no fits-check — it is already at the fresh indent.  Every
+-- later item is preceded by a space if it still fits, else by a newline at the
+-- indent.
+layOut col ((Item _ Broken (Fill _ [])) :: z) = layOut col z
+layOut col ((Item i Broken (Fill False (d :: ds))) :: z) =
+  layOut col (Item i Flat d :: Item i Broken (Fill True ds) :: z)
+layOut col ((Item i Broken (Fill True (d :: ds))) :: z) =
+  let rest = Item i Flat d :: Item i Broken (Fill True ds) :: z
+  if fits (defaultWidth - col - 1) [Item i Flat d] then
+    " " :: layOut (col + 1) rest
+  else
+    newlineStr i :: layOut i rest
+
+export
+render : Doc -> String
+render doc = stringConcat (layOut 0 [Item 0 Broken doc])
+
+-- Render a Doc UNCONDITIONALLY flat — every Group/Line/Softline takes its flat
+-- form regardless of width.  Used to measure a `match` scrutinee (see
+-- `matchScrutineeDoc`).
+goFlat : List Doc -> List String
+goFlat [] = []
+goFlat (Nil :: z) = goFlat z
+goFlat ((Text s) :: z) = s :: goFlat z
+goFlat (Line :: z) = " " :: goFlat z
+goFlat (Softline :: z) = goFlat z
+goFlat (Hardline :: z) = " " :: goFlat z
+goFlat (BlankLine :: z) = " " :: goFlat z
+goFlat ((Cat a b) :: z) = goFlat (a :: b :: z)
+goFlat ((Nest _ d) :: z) = goFlat (d :: z)
+goFlat ((Group d) :: z) = goFlat (d :: z)
+goFlat ((FlatAlt _ b) :: z) = goFlat (b :: z)
+goFlat ((Alt a _) :: z) = goFlat (a :: z)
+goFlat ((AltBelow _ a _) :: z) = goFlat (a :: z)
+goFlat ((Whole d) :: z) = goFlat (d :: z)
+goFlat ((Hang sep d) :: z) = goFlat (hangInline sep d :: z)
+goFlat ((LineComment s) :: z) = "  " ++ s :: goFlat z
+goFlat ((Fill sf ds) :: z) = goFlat (fillFlatDoc sf ds :: z)
+
+export
+renderFlat : Doc -> String
+renderFlat d = stringConcat (goFlat [d])
+
+-- Does the document contain a break that no layout can remove?
+export
+docHasHardline : Doc -> Bool
+docHasHardline Hardline = True
+docHasHardline BlankLine = True
+docHasHardline (LineComment _) = True
+docHasHardline (Cat a b) = docHasHardline a || docHasHardline b
+docHasHardline (Nest _ d) = docHasHardline d
+docHasHardline (Group d) = docHasHardline d
+docHasHardline (FlatAlt _ b) = docHasHardline b
+docHasHardline (Alt a _) = docHasHardline a
+docHasHardline (Whole d) = docHasHardline d
+docHasHardline (AltBelow _ a _) = docHasHardline a
+docHasHardline (Hang _ d) = docHasHardline d
+docHasHardline (Fill _ ds) = any docHasHardline ds
+docHasHardline (Nil | Text _ | Line | Softline) = False

@@ -1,0 +1,53 @@
+-- compiler/tools/mcp_wire.mdk — how `medaka mcp` writes: one JSON-RPC message to a line of
+-- stdout, which holds nothing else, and what the server says of itself to stderr and to
+-- the log of its calls.
+
+import json.{Json(..), render}
+import string.{byteLength}
+import support.path.{hostText}
+
+-- Write one JSON-RPC message as a single newline-terminated line to stdout, then
+-- flush (buffered stdout would otherwise strand the response).  `render` is
+-- single-line, so this is exactly one MCP frame.
+export
+writeMessage : Json -> <IO> Unit
+writeMessage j =
+  putStr (render j)
+  putStr "\n"
+  flushStdout ()
+
+-- All diagnostics go to stderr — stdout is protocol-only.
+export
+logMcp : String -> <IO> Unit
+logMcp s = ePutStrLn (stringConcat ["[mcp] ", s])
+
+-- One line of the log a caller asks for with `MEDAKA_MCP_LOG`, appended to that file:
+-- the epoch seconds, [method], [name] and [args], with a tab between them.  Unset or
+-- empty, no file is touched.  [method] and [name] are written as JSON strings, since the
+-- client chooses the name of a tool and a raw line break or tab in it would split the
+-- line; [args] is a rendered JSON value already, or empty.  A failed write is told on
+-- stderr and the call goes on.
+export
+logMcpCall : String -> String -> String -> <IO> Unit
+logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
+  None => ()
+  Some "" => ()
+  Some path =>
+    let ts = floatToString (wallTimeSec ())
+    let line = stringConcat [
+      ts,
+      "\t",
+      render (JString method),
+      "\t",
+      render (JString name),
+      "\t",
+      args,
+      "\n",
+    ]
+    match appendFile path line
+      Ok _ => ()
+      Err e => logMcp (stringConcat ["log write failed: ", hostText e])
+
+export
+responseWireSize : Json -> Int
+responseWireSize response = byteLength (render response) + 1

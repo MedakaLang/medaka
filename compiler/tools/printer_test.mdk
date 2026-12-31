@@ -11,14 +11,9 @@ import frontend.parser.{parse, parseWithPositionsOpt}
 import string.{contains, endsWith, join}
 import test.{Expectation, expectEach, expectEqual, expectFalse, expectTrue}
 import tools.fmt.{formatSource}
-import tools.printer.{
-  escStringLit,
-  ppTy,
-  escapeByteLit,
-  escapeCharLit,
-  defRhsToLexableString,
-  exprToLexableString,
-}
+import tools.printer_literals.{escStringLit, escapeByteLit, escapeCharLit}
+import tools.printer_types.{ppTy}
+import tools.printer.{defRhsToLexableString, exprToLexableString}
 import support.char.{hiddenAlone}
 
 -- The one-character string of a code point.

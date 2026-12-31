@@ -1,0 +1,120 @@
+-- compiler/tools/printer_literals.mdk — a literal as source text, with its escapes.
+
+import bytes as B
+import frontend.ast.{Lit(..)}
+import hex as Hex
+import support.char.{hiddenAlone, hiddenInSource}
+import support.util.{u64HalvesHex, i64HalvesLiteral, escOneHex2}
+import tools.printer_doc.{Doc, text}
+
+-- A char literal's body. A character that reads as nothing between two
+-- quotes, or as an ordinary space, is written as its escape.
+export
+escapeCharLit : String -> String
+escapeCharLit c = match shortCharEscape c
+  Some escaped => escaped
+  None =>
+    let cs = stringToChars c
+    if arrayLength cs == 1 && hiddenAlone (charCode (arrayGetUnsafe 0 cs)) then
+      unicodeEscape (charCode (arrayGetUnsafe 0 cs))
+    else
+      c
+
+-- The escapes a char literal and a byte literal share.
+shortCharEscape : String -> Option String
+shortCharEscape c
+  | c == "'" = Some "\\'"
+  | c == "\\" = Some "\\\\"
+  | c == "\n" = Some "\\n"
+  | c == "\t" = Some "\\t"
+  | c == "\r" = Some "\\r"
+  | c == "\0" = Some "\\0"
+  | otherwise = None
+
+-- A byte literal body: the char-literal escapes, then printable ASCII as itself,
+-- everything else as `\xNN` in uppercase hex.
+export
+escapeByteLit : Int -> String
+escapeByteLit n = match charFromCode n
+  Some c =>
+    let s = charToStr c
+    match shortCharEscape s
+      Some escaped => escaped
+      None => if n >= 32 && n < 127 then s else byteHexEscape n
+  None => byteHexEscape n
+
+byteHexEscape : Int -> String
+byteHexEscape n = "\\x" ++ Hex.encodeUpper (B.fromArrayAssumeByteDomain [|n|])
+
+-- `\u{...}` with an even number of hex digits.
+unicodeEscape : Int -> String
+unicodeEscape n = "\\u{\{codeHex n}}"
+
+codeHex : Int -> String
+codeHex n =
+  if n < 256 then escOneHex2 n else codeHex (n / 256) ++ escOneHex2 (n % 256)
+
+-- The body of a string literal: a quote, a backslash, \n, \t, \r and NUL by their short
+-- escapes, and every other character `hiddenInSource` names as `\u{XX}`.  A string made
+-- only of characters that are hidden alone has no running text to carry them, so it is
+-- written as a char literal of each would be.
+export
+escStringLit : String -> String
+escStringLit s =
+  let cs = stringToChars s
+  let hidden = if allHiddenAlone cs 0 then hiddenAlone else hiddenInSource
+  "\"" ++ stringConcat (escSChars hidden cs) ++ "\""
+
+-- Every character of [cs] from [i] on is hidden alone, and there is one.
+allHiddenAlone : Array Char -> Int -> Bool
+allHiddenAlone cs i
+  | i >= arrayLength cs = i > 0
+  | otherwise =
+    hiddenAlone (charCode (arrayGetUnsafe i cs)) && allHiddenAlone cs (i + 1)
+
+export
+escSChars : (Int -> Bool) -> Array Char -> List String
+escSChars hidden cs = go 0
+  where
+    go i
+      | i >= arrayLength cs = []
+      | otherwise = escSOne hidden (arrayGetUnsafe i cs) :: go (i + 1)
+
+-- `escOne` in compiler/support/util.mdk writes messages, and leaves hidden characters
+-- above the C0 controls; this one writes source.
+escSOne : (Int -> Bool) -> Char -> String
+escSOne hidden c
+  | c == '\\' = "\\\\"
+  | c == '"' = "\\\""
+  | c == '\n' = "\\n"
+  | c == '\t' = "\\t"
+  | c == '\r' = "\\r"
+  | c == '\0' = "\\0"
+  | hidden (charCode c) = unicodeEscape (charCode c)
+  | otherwise = charToStr c
+
+export
+printLit : Lit -> Doc
+printLit (LInt n) = text (intToString n)
+-- `floatToString` renders a whole-valued float as `N.` (no fractional digit),
+-- which is not a parseable literal; append `0` so `1.0` round-trips.
+printLit (LFloat f) =
+  let s = floatToString f
+  let n = stringLength s
+  text (if n > 0 && stringSlice (n - 1) n s == "." then s ++ "0" else s)
+printLit (LString s) = text (escStringLit s)
+printLit (LChar c) = text ("'" ++ escapeCharLit c ++ "'")
+printLit (LByte n) = text ("b'" ++ escapeByteLit n ++ "'")
+printLit (LBool b) = text (if b then "True" else "False")
+printLit LUnit = text "()"
+printLit (LU64 hi lo) = text ("0x" ++ u64HalvesHex hi lo)
+printLit (LI64 hi lo) = text (i64HalvesLiteral hi lo)
+
+export
+isNegLit : Lit -> Bool
+isNegLit (LInt n) = n < 0
+isNegLit (LFloat f) =
+  let s = floatToString f
+  stringLength s > 0 && stringSlice 0 1 s == "-"
+isNegLit (LI64 hi _) = hi >= 2147483648
+isNegLit _ = False

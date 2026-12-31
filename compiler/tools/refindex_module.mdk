@@ -1,0 +1,102 @@
+-- compiler/tools/refindex_module.mdk — one module indexed, after the modules it imports.
+
+import driver.load_records.{LoadedDecls}
+import frontend.ast.{Decl}
+import frontend.parser.{
+  parseWithPositionsOpt, positionsDecls, DeclPos, Positions
+}
+import frontend.visibility.{useModuleIds, isSubjectIn}
+import hash_map.{new as hmNew}
+import support.util.{zipL}
+import tools.refindex_context.{Ctx, hmSetC}
+import tools.refindex_decl_walk.{walkDecls, walkSurface, walkExample}
+import tools.refindex_defs.{collectDefs, collectPreludeValues}
+import tools.refindex_exports.{addOwnToEnv, registerExports}
+import tools.refindex_imports.{ImportScope(..), processImports}
+import tools.refindex_order.{getSrc}
+import tools.refindex_record.{Walk(..)}
+
+indexModule : Ctx -> String -> String -> String -> Unit
+indexModule ctx mid uri src = match parseWithPositionsOpt src
+  None => ()
+  Some (decls, positions) => indexParsed ctx mid uri decls positions
+
+-- Index a parsed module of a project.
+export
+indexParsed : Ctx -> String -> String -> List Decl -> Positions -> Unit
+indexParsed ctx mid uri decls positions =
+  indexAs Whole ctx mid uri decls positions []
+
+-- How much of a module is indexed: a project's own, uses included, or a library's,
+-- which is its declarations and instances (`walkSurface`).
+public export data Depth = Whole | Surface deriving (Eq)
+
+-- [examples] are the file's doctests as declarations (`doctestDecls`), walked for the
+-- names they use; they declare nothing.
+export
+indexAs : Depth ->
+  Ctx ->
+  String ->
+  String ->
+  List Decl ->
+  Positions ->
+  List (Decl, DeclPos) ->
+  Unit
+indexAs depth ctx mid uri decls positions examples =
+  let paired = zipL decls (positionsDecls positions)
+  let expSet = collectPreludeValues ctx mid decls
+  let ownDefs = collectDefs ctx expSet mid uri paired
+  let names = hmNew ()
+  let aliases = hmNew ()
+  let clashes = hmNew ()
+  let sc = ImportScope {
+    impCtx = ctx,
+    impMe = mid,
+    impEnv = names,
+    impAlias = aliases,
+    impClash = clashes,
+    impTrack = isSubjectIn ctx.sibs mid,
+  }
+  processImports sc decls (map fst examples)
+  addOwnToEnv ctx names clashes ownDefs
+  registerExports ctx mid ownDefs decls
+  hmSetC ctx ctx.modules mid (useModuleIds decls)
+  let w = Walk {
+    ctx = ctx,
+    me = mid,
+    uri = uri,
+    names = names,
+    aliases = aliases,
+    clashes = clashes,
+  }
+  if depth == Surface then
+    walkSurface w paired
+  else
+    walkDecls w paired
+    each (walkExample w) examples
+
+{- | The doctests [sources] of a file, which `doctestSources` gave, as declarations: each
+   a function whose body is the example's expression at the place the file has it.  An
+   example that does not parse as an expression is left out. -}
+export
+doctestDecls : List String -> List (Decl, DeclPos)
+doctestDecls sources =
+  flatMap
+    (source => match parseWithPositionsOpt source
+      Some (decls, positions) => zipL decls (positionsDecls positions)
+      None => [])
+    sources
+
+export
+processModules : Ctx ->
+  (String -> Option String) ->
+  List LoadedDecls ->
+  <IO> Unit
+processModules ctx read xs0 = go xs0
+  where
+    go [] = ()
+    go (m :: rest) =
+      match getSrc read m.path
+        None => ()
+        Some src => indexModule ctx m.modId m.path src
+      go rest
