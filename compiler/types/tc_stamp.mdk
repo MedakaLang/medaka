@@ -80,47 +80,16 @@ import types.scopes as Scopes
 
 resolveSites : SiteCtx -> OrdMap Unit -> List PendingEntry -> Unit
 resolveSites _sx _ [] = ()
-resolveSites sx rpNames ((PendingEntry name tagRef resultMono encl kind loc scope _) :: rest) =
-  let sx = { sx | sxSite = loc }
-  match kind
-    SKReturn implRef fullMono =>
-      resolveSite
-        sx
-        rpNames
-        name
-        tagRef
-        implRef
-        resultMono
-        fullMono
-        encl
-        loc
-        scope
+resolveSites sx rpNames (site :: rest) =
+  let sx = { sx | sxSite = site.peLoc }
+  match site.peKind
+    SKReturn implRef fullMono => resolveSite sx rpNames site implRef fullMono
     SKAdmittedReturn ifaceRef implRef fullMono =>
-      resolveAdmittedSite sx name ifaceRef tagRef implRef fullMono encl scope
+      resolveAdmittedSite sx site ifaceRef implRef fullMono
     SKExactReturn implRef request =>
-      resolveExactReturnSite
-        sx
-        rpNames
-        name
-        tagRef
-        implRef
-        resultMono
-        request
-        encl
-        loc
-        scope
+      resolveExactReturnSite sx rpNames site implRef request
     SKNumReturn predicate fullMono =>
-      resolveNumLitSite
-        sx
-        rpNames
-        name
-        tagRef
-        resultMono
-        fullMono
-        predicate
-        encl
-        loc
-        scope
+      resolveNumLitSite sx rpNames site fullMono predicate
     _ => ()
   resolveSites sx rpNames rest
 
@@ -144,20 +113,11 @@ resolveArithSites sites = each ((dref, m) => resolveArithSite dref m) sites
 -- route is stampOpRouteVal, a pure Route-returning extraction of the old stampOpRoute.
 resolveOpSites : SiteCtx -> Bool -> List PendingEntry -> Unit
 resolveOpSites _sx _ [] = ()
-resolveOpSites sx isBinop ((PendingEntry method tagRef operandMono encl kind loc scope _) :: rest) =
-  let sx = { sx | sxSite = loc }
-  match kind
-    SKOp => resolveOpSite sx isBinop method tagRef operandMono encl scope
-    SKPredicateOp predicate =>
-      resolvePredicateOpSite
-        sx
-        isBinop
-        method
-        tagRef
-        operandMono
-        predicate
-        encl
-        scope
+resolveOpSites sx isBinop (site :: rest) =
+  let sx = { sx | sxSite = site.peLoc }
+  match site.peKind
+    SKOp => resolveOpSite sx isBinop site
+    SKPredicateOp predicate => resolvePredicateOpSite sx isBinop site predicate
     _ => ()
   resolveOpSites sx isBinop rest
 
@@ -225,13 +185,14 @@ judgeLiveGoal saved byModule (found, judged) lg =
 
 judgeHeldGoal : ModuleCtx -> LiveGoal -> Unit
 judgeHeldGoal stamp lg = match lg.lgVerdict
-  HeldUndetermined rigidIds window =>
+  HeldUndetermined boundary =>
     if monoVectorClosed (uOblArgs stamp.mcGraph lg.lgGoal) then
       judgeGroundedGoal stamp lg.lgGoal
     else
       each
-        (undeterminedVectorVerdict stamp rigidIds omEmpty window)
-        (lg.lgGoal :: nestedRequireGoals stamp rigidIds omEmpty [lg.lgGoal])
+        (undeterminedVectorVerdict stamp boundary omEmpty)
+        (lg.lgGoal
+          :: nestedRequireGoals stamp boundary.gbRigidIds omEmpty [lg.lgGoal])
   HeldWritten ctx => judgeWrittenGoal stamp ctx lg.lgGoal
 
 -- A held goal that a later module closed.  Its evidence comes from its own module's

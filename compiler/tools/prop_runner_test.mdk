@@ -531,11 +531,12 @@ drawsFor source ty =
   match planFor env "policy" "value" ty
     Ok plan =>
       seedPropRng 20261009
-      let ge = GenEnv env omEmpty
-      map
-        (_ =>
-          showValue (genFromPlan ge (EvalEnv emptyFacts [ScanFrame []]) 0 plan))
-        [1, 2, 3, 4]
+      let ge = GenEnv {
+        gePlans = env,
+        geHelpers = omEmpty,
+        geProgram = EvalEnv emptyFacts [ScanFrame []],
+      }
+      map (_ => showValue (genFromPlan ge 0 plan)) [1, 2, 3, 4]
     Err e => [planErrorText e]
 
 shapeSource : String

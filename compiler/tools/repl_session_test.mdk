@@ -3,7 +3,7 @@ import frontend.visibility.{useModuleIds}
 import tools.repl_session.{
   openSession, acceptDeclarations, bindingScheme, loadInput, sessionRows,
   ReplInput, ReplSession, inputOwner, inputCodeUnits, prepareInput,
-  acceptExpression, prepareExpression
+  acceptExpression, prepareExpression, PromptExpr(..)
 }
 import backend.bc_emit.{NativeSiteEncoding(..), emitProgramObjectLinked}
 import backend.bc_native_exports.{linkedNativeSelections}
@@ -173,7 +173,11 @@ evaluate scope source = do
     [DFunDef _ "main" [] body site _] =>
       mapErr
         (errors => join "\n" (map ppResError errors))
-        (prepareExpression scope source site body)
+        (prepareExpression scope PromptExpr {
+          text = source,
+          site = site,
+          body = body,
+        })
     _ => Err "expected expression"
   (code, served, _, checked) <- phrase input (sessionRows scope)
   (next, value) <- acceptExpression input code checked

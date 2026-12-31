@@ -189,6 +189,7 @@ import types.tc_occurrence.{
   instantiateVarTrackedDeclared,
   instantiateVarTrackedWithSubst,
   isGrantOnlyEv,
+  OperatorSite(..),
   markNumlitOpTaint,
   maybeStandaloneValueMono,
   methodOmittedVars,
@@ -946,18 +947,8 @@ unifyFieldAssignsIdx env rname ri subst xs0 = go xs0
   where
     go [] = ()
     go ((FieldAssign fn val) :: rest) =
-      unifyFieldAssignIdx env rname ri subst fn val
+      flowFieldAssign env rname ri subst fn val None
       go rest
-
-unifyFieldAssignIdx : TcEnv ->
-  String ->
-  RecordInfo ->
-  RecordSubst ->
-  String ->
-  Expr ->
-  Unit
-unifyFieldAssignIdx env rname ri subst fn val =
-  flowFieldAssign env rname ri subst fn val None
 
 -- One supplied field into its slot.  The value's type is inferred here unless
 -- it was inferred before the record was picked (`holdRecordUpdate`).
@@ -1248,7 +1239,12 @@ binopOf env ev op l r dref lt rt =
   let span = binopSpanLoc l r
   noteChainedOp env.teDyn.dcModule span l
   let at = envAtIfSome span env
-  recordBinopGoals at.teDyn.dcModule ev op dref lt
+  recordBinopGoals at.teDyn.dcModule OperatorSite {
+    opNode = ev,
+    opSpelling = op,
+    opRoute = dref,
+    opOperand = lt,
+  }
   if op == "|>" then
     pipeOp at l r lt rt
   else
@@ -1353,7 +1349,12 @@ inferUnopE : TcEnv -> EvId -> String -> Expr -> Mono
 inferUnopE env ev op e =
   let dref = siteRouteCell env.teDyn.dcModule.mcGraph ev
   let t = infer env e
-  recordUnopSite env.teDyn.dcModule ev op dref t
+  recordUnopSite env.teDyn.dcModule OperatorSite {
+    opNode = ev,
+    opSpelling = op,
+    opRoute = dref,
+    opOperand = t,
+  }
   if op == "-" then recordNegatedLitRange env.teDyn.dcModule t e
   inferUnop env.teDyn op t
 

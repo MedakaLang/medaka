@@ -175,8 +175,7 @@ public export data Polarity = PCo | PContra | PInv | PPhantom
 -- collapse into `PendingEntry`; `kind` (a
 -- payload-carrying `SiteKind`) records which recorder built it and carries the
 -- fields unique to that shape.  The common fields are: the method/name, the route
--- ref the resolver stamps, the primary discriminating mono, and the enclosing-fn
--- name (`currentFn` at record time).  The
+-- ref the resolver stamps and the primary discriminating mono.  The
 -- five pending lists stay SEPARATE (the drain schedule is unchanged — this is a
 -- pure data-representation change): each recorder builds a `PendingEntry` with its
 -- own `kind`, and each resolver reads the fields instead of destructuring a tuple.
@@ -213,21 +212,24 @@ public export data SiteKind =
   -- vector.
   | SKPredicateOp ClassPredicate
 
-public export data PendingEntry =
-  -- fields: name/method, route ref to stamp, primary mono, enclosing-fn name, kind,
-  -- and the site's own source span.
-  -- #1155: the 6th field is the enclosing construct's span (`mcLoc`)
+public export data PendingEntry = PendingEntry {
+  peName : String,  -- the method, whose spelling an operator or a literal site shares
+  peRoute : Ref Route,  -- the cell the site's resolver stamps
+  peMono : Mono,  -- the primary discriminating mono
+  peKind : SiteKind,
+  -- #1155: the enclosing construct's span (`mcLoc`)
   -- snapshotted at the RECORD site — during inference, while the construct is live —
   -- exactly as `implObls`' 5th element is (see `pushPendingObl`).  The resolvers run
   -- POST-HM, outside every construct, so only the snapshot can name this expression.
   -- Each resolver loop hands this span down as the walk's `sxSite` so the min⊑ selector's
   -- ambiguity reject can point at the goal it was actually posed by.
-  -- The 7th field is this site's EVIDENCE ID — the value-level name of
-  -- the association the 2nd field (the route cell) carries by pointer identity.
-  -- Minted where the carrier is built, which is the one point at which the marked
-  -- node and its cell are both in hand; the reader flip sources it from the node
-  -- itself instead, leaving everything downstream of here unchanged.
-  | PendingEntry String (Ref Route) Mono String SiteKind (Option Loc) ScopeId EvId
+  peLoc : Option Loc,
+  peScope : ScopeId,  -- the scope the site's goal is posed in, whose givens can answer it
+  -- This site's evidence id: the value-level name of the association [peRoute]
+  -- carries by pointer identity.  Minted where the carrier is built, which is the
+  -- one point at which the marked node and its cell are both in hand.
+  peEv : EvId,
+}
 
 -- ── #2547 unit 2 (ARCH M1): one deferred-goal channel ─────────────────────────
 -- The route-stamped site goals live on ONE list of `Obligation`, tagged by `GoalKind`;
@@ -263,8 +265,7 @@ public export data EvDest = EvRoute (Ref Route) | EvRoutes (Ref (List Route))
 
 -- What the kind's stamper needs beyond the destination.  The three dictionary
 -- carriers keep their shape (their stampers are unchanged); a site carries what
--- `PendingEntry` carried minus the cell and the enclosing fn, which are on the
--- obligation itself.
+-- `PendingEntry` carried minus the cell, which is on the obligation itself.
 public export data GoalPayload =
   | GPSite String Mono SiteKind
   | GPArith Mono
@@ -283,7 +284,6 @@ public export data Obligation = Obligation {
   -- constrained call.  Several goals share one node (a method occurrence's dispatch and
   -- its method-level constraints), so it is not the id the solution is published under.
   oNode : EvId,
-  oEncl : String,
   oLoc : Option Loc,
   oScope : ScopeId,
   oPayload : GoalPayload,
@@ -1555,7 +1555,7 @@ public export data AbsorptionEvent = AbsorptionEvent {
 }
 
 -- #1155: [pdaLoc] is the enclosing construct's span snapshotted at the RECORD
--- site, the same reason and the same shape as `PendingEntry`'s 6th field and
+-- site, the same reason and the same shape as `PendingEntry`'s [peLoc] and
 -- `implObls`' 5th element — `resolveDictApps` runs post-HM, outside every
 -- construct.  `resolveDictApps` hands it down as the walk's `sxSite`.
 public export data PendingDictApp = PendingDictApp {
@@ -1572,7 +1572,6 @@ public export data PendingDictApp = PendingDictApp {
   pdaMonos : List Mono,
   pdaIfaces : List IfaceRef,
   pdaArgVecs : List (List Mono),
-  pdaEncl : String,
   pdaLoc : Option Loc,
   -- the occurrence's own span.  A recursive use of a local is queued only when its
   -- binder generalizes, so there [pdaLoc] is the span of the binding around it.
@@ -1602,7 +1601,6 @@ public export data PendingMethodDict = PendingMethodDict {
   -- This application's evidence id — see `pdaEv`.
   pmdEv : EvId,
   pmdSlots : List PredicateSlot,
-  pmdEncl : String,
   pmdScope : ScopeId,
   -- the method cell's `ecInner`
   pmdInner : Ref Inner,
@@ -1709,13 +1707,13 @@ public export data CrossRun = CrossRun {
 -- self/mutually-recursive constrained-fn call sites.  At such a site the callee's
 -- own constraints are not yet registered (its letrec group is still inferring),
 -- so funConstraintsRef can't map its routes inline.  Defer them: RecDictApp holds
--- (routes ref to fill, callee name, the ENCLOSING fn's name, the live occurrence
--- mono).  realizeRecDictApps fills the routes after inference, forwarding the
+-- (routes ref to fill, callee name, the enclosing fn's name, whose span
+-- `groupCallGoals` reports the call at, and the live occurrence mono).  realizeRecDictApps fills the routes after inference, forwarding the
 -- enclosing fn's OWN dict parameter (RDict) for each constraint — the dict already
 -- in scope in its body — rather than rebuilding one (which it cannot, the type is
 -- still the constraint variable).  Mirrors the reference's recursive_promoted_usages
 -- / realize_recursive_dict_apps (Phase 115/136).
--- The 5th field is this application's evidence id — see `pdaEv`.
+-- The last field is this application's evidence id — see `pdaEv`.
 public export data RecDictApp =
   RecDictApp (Ref (List Route)) String String Mono ScopeId EvId
 
@@ -2193,8 +2191,8 @@ public export data ModuleCells = ModuleCells {
   poisonedVars : Ref (Map Int Unit),  -- read through `isPoisoned`, written through `poisonVars`
   deferrableVarIds : Ref (Map Int Unit),  -- #838 I2: QUANTIFIED (forwarded) var ids of every generalized scheme — `undeterminedGoalExempt` defers a goal on these into the scheme
   liveMembersRef : Ref LiveMembers,  -- the types of the module's closed top-level members that generalization left a variable open in: a later group can still ground it (DICT-SEMANTICS §6.2 T2), so no boundary judges a goal on it (`liveMemberIds`)
-  quiescentGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals on such a variable, newest first, each with its boundary's rigid variables and window (`judgeQuiescentGoals`)
-  heldLiveGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, with the same boundary data (`recordLiveRoots`)
+  quiescentGoalsRef : Ref (List (GoalBoundary, UObligation)),  -- the goals on such a variable, newest first, each with its boundary (`judgeQuiescentGoals`)
+  heldLiveGoalsRef : Ref (List (GoalBoundary, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, each with that boundary (`recordLiveRoots`)
   heldWrittenGoals : Windowed HeldWrittenGoal,  -- the goals over a written context's variables that were open at its binder's close, newest first (`settleWrittenGoals`)
   annotatedGoalsRef : Ref (List AnnotatedGoal),  -- the goals that an annotation's predicates answer but for rows and authorities, newest first (`settleWrittenGoals`)
   determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance a determination commit or a boundary's verdict chose, with the goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
@@ -2344,7 +2342,6 @@ public export data RouteWalkEntry = RouteWalkEntry {
   rweIface : IfaceRef,
   rweGoals : List Mono,
   rweRow : Option ImplRow,
-  rweEncl : String,
   rweScope : ScopeId,
   rweRoutes : List Route,
   -- what building [rweRoutes] noted below a destination's top level, replayed on a hit
@@ -3060,7 +3057,7 @@ public export data EntailKind =
   | EKNestedTop IfaceRef Undetermined ReqWalk (List Mono)
   -- Arg-position stamp (resolveArgStamp).  assum →
   -- RDict (never RDictFwd; arg-position); inst = same canonical
-  -- RKey primary as EKReturn but element routes via argImplDictRoutesForEncl keyed on
+  -- RKey primary as EKReturn but element routes via argImplDictRoutes keyed on
   -- the (default-reduced) method; fallback = RNone (the load-bearing do-nothing arm).
   -- #609: also carries the method's full occurrence mono, so this kind can recover
   -- the interface's whole param vector (ifaceParamMonos) exactly as EKReturn does.
@@ -3127,11 +3124,19 @@ public export data LiveGoal = LiveGoal {
   lgGoal : UObligation,
 }
 
--- The verdict a held goal waits for: whether it is determined, with its boundary's rigid
--- variables less the live ones and its boundary's window (`undeterminedVectorVerdict`),
--- or whether the context a binder wrote gives it (`judgeWrittenGoal`).
+-- What an undetermined goal is judged against: the variables its boundary holds rigid,
+-- and the goals recorded beside it.
+public export data GoalBoundary = GoalBoundary {
+  gbRigidIds : OrdMap Unit,
+  gbWindow : GoalWindow,
+}
+
+-- The verdict a held goal waits for: whether it is determined, at its boundary with the
+-- live variables no longer rigid (`undeterminedVectorVerdict`), or whether the context a
+-- binder wrote gives it (`judgeWrittenGoal`).  Two questions, neither the other's failure.
+-- lint-disable-next-line rule-clone-type
 public export data HeldVerdict =
-  | HeldUndetermined (OrdMap Unit) GoalWindow
+  | HeldUndetermined GoalBoundary
   | HeldWritten WrittenContext
 
 -- A boundary's goals by position in the window, and the positions of the goals on

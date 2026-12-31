@@ -1727,27 +1727,16 @@ checkModulesDiagsChain : DriveInputs ->
   ResolvedProgram ->
   List ModDiags
 checkModulesDiagsChain inputs chainKey stepKeys resolved =
-  checkModulesDiagsChainFor inputs False chainKey stepKeys resolved
-
--- `checkModulesDiagsChain` for a caller that passes its value-main candidate
--- (`autoPrintWanted`).
-checkModulesDiagsChainFor : DriveInputs ->
-  Bool ->
-  String ->
-  StepKeys ->
-  ResolvedProgram ->
-  List ModDiags
-checkModulesDiagsChainFor inputs valueMain chainKey stepKeys resolved =
   (fst
     (checkModulesChainReportFor
       inputs
-      valueMain
+      False
       chainKey
       stepKeys
       resolved)).trDiagnostics
 
--- `checkModulesDiagsChainFor` returning the drive's whole report beside its
--- outputs.
+-- `checkModulesDiagsChain` returning the drive's whole report beside its outputs,
+-- for a caller that passes its value-main candidate (`autoPrintWanted`).
 export
 checkModulesChainReportFor : DriveInputs ->
   Bool ->
@@ -2409,7 +2398,7 @@ judgeMainUse mctx pose scheme =
 -- goals the drive solved so the driver's printing wrap can name it.
 autoPrintEvidence : ModuleCtx -> String -> ScopeId -> IfaceRef -> Mono -> EvId
 autoPrintEvidence mctx mid scope iface tau =
-  let routes = routesOfMonosTopV (siteFor mctx) "" scope [tau] [iface] [[tau]]
+  let routes = routesOfMonosTopV (siteFor mctx) scope [tau] [iface] [[tau]]
   let g = mctx.mcGraph.graphRun
   let n = g.evCounter.value
   g.evCounter := n + 1
@@ -2427,8 +2416,8 @@ autoPrintEvidence mctx mid scope iface tau =
 -- entry is last in dependency-first order.
 --
 -- A no-import (1-module) file reaches here too, via the 1-module wrappers
--- `checkOneScheme` / `checkOneDiags` / `checkOneToLinesWithRuntime`, each of which calls this function with a SINGLETON
--- module list.  So every clause below must be correct on a 1-module graph, not
+-- `checkOneScheme` / `checkOneDiags` / `checkOneToLinesWithRuntime`, each of which
+-- calls this function with a SINGLETON module list.  So every clause below must be correct on a 1-module graph, not
 -- merely defensible on one. A single-file check exercises the singleton clause
 -- of `foldModules` and the whole-graph coherence prepend.
 checkModulesEntryFull : DriveInputs -> ResolvedProgram -> ModDiags

@@ -185,15 +185,7 @@ runTargetGate terms jsonMode rel target pathMap mods analysis =
     Some (_, edecls) => isNone (mainEntryError edecls)
     None => False
   let refusal =
-    if startable then
-      runRefusal
-        terms
-        (runProfile !selectedProfile)
-        target
-        pathMap
-        analysis.eaTarget
-    else
-      []
+    if startable then runRefusal terms target pathMap analysis.eaTarget else []
   match refusal
     [] => ()
     ds =>
@@ -601,6 +593,7 @@ prepareInvocation invocation sourcesMatch argv =
               (mapErr (reason => "error: \{reason}") (runPolicyFlag argv)))
         ProbeBuild { heldTo } => heldTo
       let terms = RunTerms {
+        profile = runProfile !selectedProfile,
         policy =
           map
             (source =>

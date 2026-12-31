@@ -68,6 +68,7 @@ import types.tc_types.{
   WrittenContext(..),
   DynCtx,
   dynFor,
+  GoalBoundary(..),
   GoalWindow,
   GraphCtx,
   ImplRow(..),
@@ -181,7 +182,7 @@ import types.tc_unify.{
   recordOblAt, unifyIn
 }
 import types.tc_decls_types.{fromAstTypeE}
-import types.tc_decls.{methodDictArityOf}
+import types.tc_decls.{ImplHeadVars(..), methodDictArityOf}
 import types.tc_solve_givens.{
   givensOnChain,
   knownPredicateSlot,
@@ -1540,11 +1541,9 @@ consumeExactReturnOutcome mctx univ request resolution =
     Insoluble wanted MissingInstance =>
       let iface = wanted.predicate.predicateInterface
       let args = map normalize wanted.predicate.predicateArguments
-      if goalIsAmbiguous mctx iface args request.mrrScope then
-        reportRefusedGoal
-          mctx
-          (PredAt iface args request.mrrLoc)
-          request.mrrScope
+      let goal = PredAt iface args request.mrrLoc
+      if goalIsAmbiguous mctx goal request.mrrScope then
+        reportRefusedGoal mctx goal request.mrrScope
       else match statedElsewhere mctx request.mrrScope [(iface, args)]
         Some help => pushNoImplErrorHelp mctx iface request.mrrLoc args help
         None => pushNoImplError mctx iface request.mrrLoc args
@@ -1828,7 +1827,7 @@ checkOneCallObligationNoImpl mctx (goal@(PredAt iface args loc)) scope =
   else if any (isPoisoned mctx) (flatMap monoUnboundIds args) then
     -- A variable of the goal is one an earlier diagnostic explained.
     ()
-  else if goalIsAmbiguous mctx iface args scope then
+  else if goalIsAmbiguous mctx goal scope then
     reportRefusedGoal mctx goal scope
   else
     -- reportNumOrNoImpl is a strict superset
@@ -1913,12 +1912,14 @@ checkUndeterminedObligations mctx (goal@(PredAt iface args _)) scope =
 -- The verdict on a goal no scope can still answer.
 reportRefusedGoal : ModuleCtx -> PredAt -> ScopeId -> Unit
 reportRefusedGoal mctx goal scope =
-  reportUndeterminedGoal
-    mctx
-    mctx.mcCells.declaredSigVarIds.value
-    (goalWindowOf mctx.mcGraph [])
-    goal
-    scope
+  reportUndeterminedGoal mctx (boundaryAlone mctx) goal scope
+
+-- The boundary of a goal judged by itself: the declared variables, and no other goal.
+boundaryAlone : ModuleCtx -> GoalBoundary
+boundaryAlone mctx = GoalBoundary {
+  gbRigidIds = mctx.mcCells.declaredSigVarIds.value,
+  gbWindow = goalWindowOf mctx.mcGraph [],
+}
 
 -- Whether an unmatched goal is an undetermined one with two impls or more to choose
 -- between (`reportUndeterminedGoal`).  The matchers bind no variable of a goal, so an
@@ -1926,8 +1927,8 @@ reportRefusedGoal mctx goal scope =
 -- Asked only of a goal already refused, so a variable some scheme quantifies counts as
 -- open here: a member of a recursive group leaves a variable that only another member's
 -- type mentions out of its own scheme, and its uses then pose the goal with it.
-goalIsAmbiguous : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
-goalIsAmbiguous mctx iface args scope =
+goalIsAmbiguous : ModuleCtx -> PredAt -> ScopeId -> Bool
+goalIsAmbiguous mctx (goal@(PredAt iface args _)) scope =
   let rigidIds = mctx.mcCells.declaredSigVarIds.value
   match goalCandidates mctx rigidIds args (goalRows mctx iface args)
     [] => False
@@ -1935,14 +1936,7 @@ goalIsAmbiguous mctx iface args scope =
       isEmptyL (sigCellsOf rigidIds (flatMap monoVarCells args))
         && not (goalJudgedElsewhere mctx iface args scope)
         && reachesMany
-          (verdictReach
-            mctx
-            rigidIds
-            (goalWindowOf mctx.mcGraph [])
-            iface
-            args
-            scope
-            unifying)
+          (verdictReach mctx (boundaryAlone mctx) goal scope unifying)
 
 reachesMany : GoalReach -> Bool
 reachesMany ReachMany = True
@@ -1965,17 +1959,20 @@ verdictCandidates mctx window args unifying =
 -- What those candidates decide, a predicate in scope counted beside them: an instance
 -- that rules one out leaves the goal two types.
 verdictReach : ModuleCtx ->
-  OrdMap Unit ->
-  GoalWindow ->
-  IfaceRef ->
-  List Mono ->
+  GoalBoundary ->
+  PredAt ->
   ScopeId ->
   List (ImplRow, List (Int, Mono)) ->
   GoalReach
-verdictReach mctx rigidIds window iface args scope unifying =
-  match goalReach args (verdictCandidates mctx window args unifying)
-    ReachOne row if givenRulesOut mctx rigidIds iface args scope row =>
-      ReachMany
+verdictReach mctx boundary (PredAt iface args _) scope unifying =
+  match goalReach args (verdictCandidates mctx boundary.gbWindow args unifying)
+    ReachOne row if givenRulesOut
+      mctx
+      boundary.gbRigidIds
+      iface
+      args
+      scope
+      row => ReachMany
     reach => reach
 
 -- An undetermined goal no verdict is owed for: one judged elsewhere, or one
@@ -2006,30 +2003,24 @@ goalJudgedElsewhere mctx iface args scope =
 -- candidates with no stable minimum is `T-AMBIGUOUS-INSTANCE`: the goal has no
 -- type to choose its dictionary by.  One candidate, or a stable minimum,
 -- determines the goal, and is its evidence (`noteVerdictRow`).
-reportUndeterminedGoal : ModuleCtx ->
-  OrdMap Unit ->
-  GoalWindow ->
-  PredAt ->
-  ScopeId ->
-  Unit
-reportUndeterminedGoal mctx rigidIds window (goal@(PredAt iface args _)) scope =
-  match goalCandidates mctx rigidIds args (goalRows mctx iface args)
+reportUndeterminedGoal : ModuleCtx -> GoalBoundary -> PredAt -> ScopeId -> Unit
+reportUndeterminedGoal mctx boundary (goal@(PredAt iface args _)) scope =
+  match goalCandidates mctx boundary.gbRigidIds args (goalRows mctx iface args)
     [] => reportUndeterminedNoImpl mctx goal
-    unifying => reportIfMany mctx rigidIds window goal scope unifying
+    unifying => reportIfMany mctx boundary goal scope unifying
 
 reportIfMany : ModuleCtx ->
-  OrdMap Unit ->
-  GoalWindow ->
+  GoalBoundary ->
   PredAt ->
   ScopeId ->
   List (ImplRow, List (Int, Mono)) ->
   Unit
-reportIfMany mctx rigidIds window (PredAt iface args loc) scope unifying =
-  match verdictReach mctx rigidIds window iface args scope unifying
+reportIfMany mctx boundary (goal@(PredAt iface args loc)) scope unifying =
+  match verdictReach mctx boundary goal scope unifying
     ReachMany =>
-      verdictCandidates mctx window args unifying
+      verdictCandidates mctx boundary.gbWindow args unifying
         |> map (fst >> ieRowTys)
-        |> pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
+        |> pushBoundaryAmbiguity mctx boundary.gbRigidIds args loc iface.irName
     ReachOne row =>
       -- An instance that matches but for a row or an authority, none of them open to take
       -- the head's, is no evidence for the goal.
@@ -2109,8 +2100,11 @@ rejectUndeterminedVectors : ModuleCtx ->
 rejectUndeterminedVectors mctx rigidIds liveIds implObls callObls =
   let obls = implObls ++ callObls
   if isNonEmptyL obls then
-    let window = goalWindowOf mctx.mcGraph obls
-    each (o => undeterminedVectorVerdict mctx rigidIds liveIds window o) obls
+    let boundary = GoalBoundary {
+      gbRigidIds = rigidIds,
+      gbWindow = goalWindowOf mctx.mcGraph obls,
+    }
+    each (undeterminedVectorVerdict mctx boundary liveIds) obls
 
 -- The verdict on what a group's own calls owe ([goals], `groupCallGoals`) that the
 -- calling member was not given.  Its type lacks a variable the callee's does not, so
@@ -2122,6 +2116,7 @@ export
 rejectUnsuppliedCalls : ModuleCtx -> OrdMap Unit -> List UObligation -> Unit
 rejectUnsuppliedCalls mctx declaredIds goals =
   let window = goalWindowOf mctx.mcGraph goals
+  let boundary = GoalBoundary { gbRigidIds = declaredIds, gbWindow = window }
   each
     (o =>
       let args = map normalize (uOblArgs mctx.mcGraph o)
@@ -2133,7 +2128,7 @@ rejectUnsuppliedCalls mctx declaredIds goals =
         ()
       else
         let goal = PredAt o.pred.iface args o.loc
-        reportUndeterminedGoal mctx declaredIds window goal o.uoScope
+        reportUndeterminedGoal mctx boundary goal o.uoScope
         holdAnsweredGoal
           window
           (siteFor mctx)
@@ -2161,19 +2156,19 @@ holdAnsweredGoal window sx univ goal scope =
     (ReqSite sx univ (reqWalkStart sx.sxModule.mcGraph) scope)
     goal
 
--- [window] is the boundary's goal window.  A goal on a live variable waits for
--- quiescence (`judgeQuiescentGoals`) with the boundary's [rigidIds] and [window].
+-- A goal on a live variable waits for quiescence (`judgeQuiescentGoals`) with its
+-- [boundary].
 -- So does one whose only open variables the boundary holds, when one of them is live
 -- (an argument position of a non-generalized member): no group of the module owns it,
 -- and only the graph can still ground it (`judgeLiveGoals`).
 export
 undeterminedVectorVerdict : ModuleCtx ->
+  GoalBoundary ->
   OrdMap Unit ->
-  OrdMap Unit ->
-  GoalWindow ->
   UObligation ->
   Unit
-undeterminedVectorVerdict mctx rigidIds liveIds window o =
+undeterminedVectorVerdict mctx boundary liveIds o =
+  let rigidIds = boundary.gbRigidIds
   let args = map normalize (uOblArgs mctx.mcGraph o)
   let ids = flatMap monoUnboundIds args
   let isLive = i => omHasKey (intToString i) liveIds
@@ -2182,24 +2177,22 @@ undeterminedVectorVerdict mctx rigidIds liveIds window o =
   else if anyList (i => boundaryOwnsOpen mctx rigidIds i) ids then
     if anyList isLive ids then
       mctx.mcCells.quiescentGoalsRef :=
-        (rigidIds, window, o) :: mctx.mcCells.quiescentGoalsRef.value
+        (boundary, o) :: mctx.mcCells.quiescentGoalsRef.value
     else if isEmptyL (sigCellsOf rigidIds (flatMap monoVarCells args)) then
       reportUndeterminedGoal
         mctx
-        rigidIds
-        window
+        boundary
         (PredAt o.pred.iface args o.loc)
         o.uoScope
     else
       reportMixedGoalAmbiguity
         mctx
-        rigidIds
-        window
+        boundary
         (PredAt o.pred.iface args o.loc)
         o.uoScope
   else if anyList isLive ids then
     mctx.mcCells.heldLiveGoalsRef :=
-      (rigidIds, window, o) :: mctx.mcCells.heldLiveGoalsRef.value
+      (boundary, o) :: mctx.mcCells.heldLiveGoalsRef.value
 
 -- Quiescence defaulting (DICT-SEMANTICS §6.3 D1, §6.2 T4): each of [roots], the
 -- variables with a `Num` goal that the module's closed groups left open, defaults to
@@ -2230,14 +2223,13 @@ defaultLiveNumRoots mctx roots goals =
 -- unjudged here: whether the rigid variable can take that instance's type is the
 -- impl-body and signature checks' question.
 reportMixedGoalAmbiguity : ModuleCtx ->
-  OrdMap Unit ->
-  GoalWindow ->
+  GoalBoundary ->
   PredAt ->
   ScopeId ->
   Unit
-reportMixedGoalAmbiguity mctx rigidIds window (goal@(PredAt iface args _)) scope =
+reportMixedGoalAmbiguity mctx boundary (goal@(PredAt iface args _)) scope =
   goalCandidates mctx omEmpty args (goalRows mctx iface args)
-    |> reportIfMany mctx rigidIds window goal scope
+    |> reportIfMany mctx boundary goal scope
 
 -- A prerequisite entered on its parent's walk; a repeated or out-of-fuel one is
 -- reported at its site and is not a goal of the boundary.
@@ -2271,8 +2263,11 @@ rejectWithheldAmbiguity mctx rigidIds withheld obls =
   match withheldGoals mctx.mcGraph withheld obls
     [] => ()
     held =>
-      let window = goalWindowOf mctx.mcGraph obls
-      each (o => withheldVectorVerdict mctx rigidIds window o) held
+      let boundary = GoalBoundary {
+        gbRigidIds = rigidIds,
+        gbWindow = goalWindowOf mctx.mcGraph obls,
+      }
+      each (withheldVectorVerdict mctx boundary) held
 
 -- The goals of [obls] that mention a still-open variable of [withheld].
 withheldGoals : GraphCtx -> List Mono -> List UObligation -> List UObligation
@@ -2285,17 +2280,13 @@ withheldGoals gctx withheld obls =
         (flatMap monoUnboundIds (uOblArgs gctx o)))
     obls
 
-withheldVectorVerdict : ModuleCtx ->
-  OrdMap Unit ->
-  GoalWindow ->
-  UObligation ->
-  Unit
-withheldVectorVerdict mctx rigidIds window o =
+withheldVectorVerdict : ModuleCtx -> GoalBoundary -> UObligation -> Unit
+withheldVectorVerdict mctx boundary o =
   let args = map normalize (uOblArgs mctx.mcGraph o)
   let iface = o.pred.iface
   if not (undeterminedGoalExempt mctx iface args o.uoScope) then
-    goalCandidates mctx rigidIds args (goalRows mctx iface args)
-      |> reportIfMany mctx rigidIds window (PredAt iface args o.loc) o.uoScope
+    goalCandidates mctx boundary.gbRigidIds args (goalRows mctx iface args)
+      |> reportIfMany mctx boundary (PredAt iface args o.loc) o.uoScope
 
 hasVectorArgs : GraphCtx -> UObligation -> Bool
 hasVectorArgs gctx o = listLen (uOblArgs gctx o) >= 2
@@ -2895,7 +2886,7 @@ holdOpenGoal below (at@(ReqSite sx univ _ _)) (goal@(PredAt iface args _)) =
 -- gave the goal's variables.  The projection of a wider goal onto its first
 -- positions is not held: the wider goal is judged in its own right.
 holdDeterminedGoal : GoalWindow -> Below -> ReqSite -> PredAt -> Unit
-holdDeterminedGoal window below (at@(ReqSite sx _ _ scope)) (PredAt iface args loc) =
+holdDeterminedGoal window below (at@(ReqSite sx _ _ scope)) (goal@(PredAt iface args loc)) =
   let mctx = sx.sxModule
   let rigidIds = mctx.mcCells.declaredSigVarIds.value
   let rows = goalRows mctx iface args
@@ -2908,7 +2899,10 @@ holdDeterminedGoal window below (at@(ReqSite sx _ _ scope)) (PredAt iface args l
       -- which are not all in [window]; the row it took is the goal's evidence.
       let reach = match determinedGoalInstance mctx iface args
         Some row => ReachOne row
-        None => verdictReach mctx rigidIds window iface args scope unifying
+        None =>
+          let boundary =
+            GoalBoundary { gbRigidIds = rigidIds, gbWindow = window }
+          verdictReach mctx boundary goal scope unifying
       match reach
         ReachOne row =>
           holdReachedRow
@@ -3014,7 +3008,7 @@ checkUngivenReq (at@(ReqSite sx univ walk scope)) (goal@(PredAt iface args loc))
   | goalDefersOpenWorld sx.sxModule scope iface args = ()
   -- A variable of the goal is one an earlier diagnostic explained.
   | any (isPoisoned sx.sxModule) (flatMap monoUnboundIds args) = ()
-  | goalIsAmbiguous sx.sxModule iface args scope =
+  | goalIsAmbiguous sx.sxModule goal scope =
     reportRefusedGoal sx.sxModule goal scope
   | otherwise =
     match statedElsewhere sx.sxModule scope ((iface, args) :: reqWalkGoals walk)
@@ -3199,18 +3193,18 @@ registerImplRequires : ModuleCtx ->
   ClassEnv ->
   Int ->
   IfaceRef ->
-  SigVars ->
-  List (String, Mono) ->
+  ImplHeadVars ->
   List Require ->
   List ScopedImplMethod ->
   Unit
-registerImplRequires mctx ce cur iface headSig implTvMap reqs l0 = go l0
+registerImplRequires _ _ _ _ _ [] _ = ()
+registerImplRequires mctx ce cur iface head reqs l0 = go l0
   where
     go [] = ()
     go (scoped :: rest) =
       let mname = implMethodName scoped.simMethod
       let methodArity = methodDictArityInClassEnv mctx ce cur iface mname
-      registerReqSlots mctx scoped.simScope headSig implTvMap methodArity reqs
+      registerReqSlots mctx scoped.simScope head methodArity reqs
       go rest
 
 methodDictArityInClassEnv : ModuleCtx ->
@@ -3228,17 +3222,16 @@ methodDictArityInClassEnv mctx ce cur iface method =
 -- in the body's scope with its supers, exactly as a signature's slots are.
 registerReqSlots : ModuleCtx ->
   ScopeId ->
-  SigVars ->
-  List (String, Mono) ->
+  ImplHeadVars ->
   Int ->
   List Require ->
   Unit
-registerReqSlots mctx scope headSig implTvMap base reqs =
+registerReqSlots mctx scope head base reqs =
   registerSlotPredGivens
     mctx.mcGraph
     scope
     base
-    (map (requirePredicateSlot mctx headSig implTvMap) reqs)
+    (map (requirePredicateSlot mctx head.vars head.tvMap) reqs)
 
 -- A `requires` predicate is written in its impl head's scope, so a row variable
 -- or an authority binder the head quantifies is that same variable here.
