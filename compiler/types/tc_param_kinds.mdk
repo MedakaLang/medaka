@@ -738,7 +738,6 @@ ifaceParamKindsOf p methods = match flatMap (ifaceMethodVarApps p) methods
   apps@((args0, _) :: _) =>
     ifaceSlotKinds
       (listLen args0)
-      0
       (filterList (a => listLen (fst a) == listLen args0) apps)
 
 -- every application of [p] in one method signature, paired with that signature's
@@ -748,8 +747,8 @@ ifaceMethodVarApps p (IfaceMethod _ mty _ _) =
   let tails = dedup (effTailNames mty)
   map (args => (args, tails)) (varHeadApps p mty)
 
-ifaceSlotKinds : Int -> Int -> List (List Ty, List String) -> List Kind
-ifaceSlotKinds arity i0 apps = go i0
+ifaceSlotKinds : Int -> List (List Ty, List String) -> List Kind
+ifaceSlotKinds arity apps = go 0
   where
     go i
       | i >= arity = []

@@ -66,17 +66,15 @@ import types.tc_unify.{
 import types.tc_decls.{astTypeFreshTbl, headAnnotTy, ConvertedTy(..)}
 import types.tc_solve.{
   determineKeeping,
-  goalsMark,
   isLocalAbsName,
 }
 import types.tc_solve_check.{
-  localAbsSlots,
   liveCallObls,
 }
 import types.tc_shadow.{methodCellOf}
 import types.tc_effects.{
   finishValueEffectsKeeping, beginEffectSummaryScope, collectProducedSummary,
-  freshEffectSummary, localBindingSummary, recordEffectBody, registerLocalAbsIf,
+  freshEffectSummary, localBindingSummary, recordEffectBody,
   registerLocalGroupAbs
 }
 import types.tc_grants.{
@@ -95,19 +93,18 @@ import types.tc_occurrence.{
 }
 import types.tc_groups.{
   GoalMarks(..),
+  goalMarks,
   checkAnnotTooGeneral,
   checkLetGroupCycles,
   checkRecBindNonFunction,
   checkRecursiveValue,
   exprLoc,
-  genLocalBinding,
   generalizeGroup,
   isNonexpansive,
   letBindGeneralizes,
   letGroupComponents,
   localIsValue,
   refuseOpenedContext,
-  residualsOf,
   inferredContext,
 }
 import types.tc_pat.{
@@ -122,7 +119,6 @@ import types.tc_pat.{
   patOpensExistentials,
   recordLetBindType,
   recordHoverBinder,
-  recordLocalBind,
   settlePatLits,
   takeOpenedExistentials,
   takePatLits,
@@ -188,15 +184,16 @@ import types.tc_application.{
 import types.tc_discard.{checkStmtNotDiscarded}
 import types.tc_expr_shape.{
   stmtSpanLoc, baseName, occurrenceName, buildsValue, calleeName, endsInLambda,
-  endsIn, appSpineExpr, plainAppHead, lamUnderLoc, sourceBindingArity, patIsVar,
+  endsIn, appSpineExpr, plainAppHead, lamUnderLoc, sourceBindingArity,
   isOmittedElse, valueSpanLoc
 }
 import types.tc_infer_names.{
   inferGrantedAt, recordOccurrenceFileBound, inferVar, inferRef
 }
 import types.tc_local_binding.{
-  forgetLocalAbs, openLocalScope, openLocalScopeIf, closeLocalScope,
-  registerLocalScheme, registerLocalContext, declareQuantified, groupSchemesOf
+  OpenLocal(..), openLocalBinding, generalizeLocal, forgetLocalAbs,
+  openLocalScope, closeLocalScope, registerLocalContext, declareQuantified,
+  groupSchemesOf
 }
 import types.tc_match_checks.{
   scheduleMatchChecks, checkBinderPats, checkBinderPat, matchWarningLoc
@@ -380,31 +377,15 @@ inferStmtAt env (DoBind pat e) =
 
 blockRecLet : TcEnv -> String -> Option Loc -> BinderId -> Expr -> TcEnv
 blockRecLet env x xloc bid e =
-  checkRecBindNonFunction env.teDyn.dcModule x e  -- #799
-  enterLevel env.teDyn.dcModule ()
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
-  let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
-  let lscope = openLocalScopeIf env.teDyn.dcModule x
-  let (t1, residuals) = inferRecursiveValue env x e
-  closeLocalScope env.teDyn.dcModule lscope
-  exitLevel env.teDyn.dcModule ()
-  let sch =
-    genLocalBinding
-      env.teDyn
-      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-      (residualsOf 0 residuals)
-      True
-      t1  -- #866
-  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
-  recordLocalBind env.teDyn.dcModule x xloc bid t1 context
-  registerLocalAbsIf
-    env.teDyn.dcModule
-    x
-    lscope
-    sch
-    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
-  seedAlphaLets (extendLocalVar env x sch) x e  -- WS-2: α scope-seed
+  let mctx = env.teDyn.dcModule
+  checkRecBindNonFunction mctx x e
+  enterLevel mctx ()
+  let local = openLocalBinding mctx x
+  let (t, residuals) = inferRecursiveValue env x e
+  closeLocalScope mctx local.olScope
+  exitLevel mctx ()
+  let sch = generalizeLocal env local (x, xloc, bid) residuals True t
+  seedAlphaLets (extendLocalVar env x sch) x e
 
 -- The type of a local binding's right-hand side [e], and the rows evaluating
 -- it recorded for the body around it, which they are still charged to.  A
@@ -425,39 +406,29 @@ prependRows [] rest = rest
 prependRows (row :: rows) rest = row :: prependRows rows rest
 
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
-blockLet env (PVar x xloc bid) e =
-  enterLevel env.teDyn.dcModule ()
-  beginEffectSummaryScope env.teDyn.dcModule ()
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
-  let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
-  let lscope = openLocalScopeIf env.teDyn.dcModule x
+blockLet env (PVar x xloc bid) e = inferLetVar env x xloc bid e
+blockLet env pat e = bindLetPattern env pat (infer env e)
+
+-- [env] with the variable [x] a `let` binds to [e].
+inferLetVar : TcEnv -> String -> Loc -> BinderId -> Expr -> TcEnv
+inferLetVar env x xloc bid e =
+  let mctx = env.teDyn.dcModule
+  enterLevel mctx ()
+  beginEffectSummaryScope mctx ()
+  let local = openLocalBinding mctx x
   let (t, evaluated) = inferEvaluated env e
-  closeLocalScope env.teDyn.dcModule lscope
+  closeLocalScope mctx local.olScope
   let residuals = finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [
     (isNonexpansive env e, t),
   ]
-  exitLevel env.teDyn.dcModule ()
-  let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-  let sch =
-    genLocalBinding
-      env.teDyn
-      marks
-      (residualsOf 0 residuals)
-      (localIsValue env marks x bid t evaluated [e])
-      t  -- #866
-  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
-  recordLocalBind env.teDyn.dcModule x (Some xloc) bid t context
-  registerLocalAbsIf
-    env.teDyn.dcModule
-    x
-    lscope
-    sch
-    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
-  -- WS-2: α scope-seed — bindings are immutable, so the prefix is stable.
+  exitLevel mctx ()
+  let isValue = localIsValue env local.olMarks x bid t evaluated [e]
+  let sch = generalizeLocal env local (x, Some xloc, bid) residuals isValue t
   extendLocalLet env x sch e
-blockLet env pat e =
-  let t = infer env e
+
+-- [env] with what the pattern [pat] binds in a value of the type [t].
+bindLetPattern : TcEnv -> Pat -> Mono -> TcEnv
+bindLetPattern env pat t =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
   bindPat env pat (fst pr) t
@@ -1260,75 +1231,23 @@ inferLetSimple outer want pat e1 e2 =
   -- The binding's own checks are located at its right-hand side; the body is
   -- the enclosing construct's.
   let env = envAtIfSome (exprSpanLoc e1) outer
-  enterLevel env.teDyn.dcModule ()
-  beginEffectSummaryScope env.teDyn.dcModule ()
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
-  let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
-  let lscope = match pat
-    PVar x _ _ => openLocalScopeIf env.teDyn.dcModule x
-    _ => None
-  let (t1, evaluated) = inferEvaluated env e1
-  closeLocalScope env.teDyn.dcModule lscope
-  let residuals = finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [
-    (patIsVar pat && isNonexpansive env e1, t1),
-  ]
-  exitLevel env.teDyn.dcModule ()
-  inferLetBody
-    env
-    want
-    outer.teDyn.dcModule.mcLoc
-    pat
-    t1
-    evaluated
-    residuals
-    e1
-    e2
-    oblN0
-    callN0
-    dictN0
-    lscope
+  let bodyEnv = match pat
+    PVar x xloc bid => inferLetVar env x xloc bid e1
+    _ => inferLetPattern env pat e1
+  inferTails (envAt outer.teDyn.dcModule.mcLoc bodyEnv) want e2
 
--- [env] is located at the binding, [bodyLoc] is the span the body is inferred at.
-inferLetBody : TcEnv ->
-  Option Mono ->
-  Option Loc ->
-  Pat ->
-  Mono ->
-  List EffRow ->
-  Map Int (List AuthResidual) ->
-  Expr ->
-  Expr ->
-  Int ->
-  Int ->
-  Int ->
-  Option ScopeId ->
-  Mono
-inferLetBody env want bodyLoc (PVar x xloc bid) t1 evaluated residuals e1 e2 oblN0 callN0 dictN0 lscope =
-  let marks = GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-  let sch =
-    genLocalBinding
-      env.teDyn
-      marks
-      (residualsOf 0 residuals)
-      (localIsValue env marks x bid t1 evaluated [e1])
-      t1  -- #866
-  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
-  recordLocalBind env.teDyn.dcModule x (Some xloc) bid t1 context
-  registerLocalAbsIf
-    env.teDyn.dcModule
-    x
-    lscope
-    sch
-    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
-  inferTails (envAt bodyLoc (extendLocalLet env x sch e1)) want e2  -- WS-2: α scope-seed
-inferLetBody env want bodyLoc pat t1 _ _ _ e2 _ _ _ _ =
-  let lits = takePatLits env.teDyn.dcModule ()
-  let pr = inferPat env pat
-  bindPat env pat (fst pr) t1
-  settlePatLits env.teDyn (patLoc pat) lits
-  checkBinderPat env (fst pr) pat
-  inferTails (envAt bodyLoc (extendPatVars env [pat] (snd pr))) want e2
+-- [env] with the variables of the pattern [pat] a `let` binds to [e].  None of them
+-- generalizes.
+inferLetPattern : TcEnv -> Pat -> Expr -> TcEnv
+inferLetPattern env pat e =
+  let mctx = env.teDyn.dcModule
+  enterLevel mctx ()
+  beginEffectSummaryScope mctx ()
+  let (t, _) = inferEvaluated env e
+  let _ =
+    finishValueEffectsKeeping env.teDyn NumBoundaryOwnedMember [(False, t)]
+  exitLevel mctx ()
+  bindLetPattern env pat t
 
 inferIf : TcEnv -> Option Mono -> Expr -> Expr -> Expr -> Mono
 inferIf env want c t e =
@@ -1629,22 +1548,17 @@ inferLetGroup env want binds body =
 -- generalize
 processLetGroup : TcEnv -> List LetBind -> TcEnv
 processLetGroup env binds =
-  enterLevel env.teDyn.dcModule ()
-  beginEffectSummaryScope env.teDyn.dcModule ()
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
-  let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
-  let summaries = map (localBindingSummary env.teDyn.dcModule) binds
-  each
-    (entry => recordLetBindType env.teDyn.dcModule.mcGraph entry)
-    (zipL binds summaries)
+  let mctx = env.teDyn.dcModule
+  enterLevel mctx ()
+  beginEffectSummaryScope mctx ()
+  let marks = goalMarks mctx
+  let summaries = map (localBindingSummary mctx) binds
+  each (entry => recordLetBindType mctx.mcGraph entry) (zipL binds summaries)
   let placeholders = map (p => (fst p, monoScheme (snd p).bsValue)) summaries
   let recursive =
     map (p => (fst p, monoScheme (snd p).bsRecursiveValue)) summaries
   let env2 = extendLocalVars env recursive
-  each
-    (bind => forgetLocalAbs env.teDyn.dcModule.mcGraph (letBindName bind))
-    binds
+  each (bind => forgetLocalAbs mctx.mcGraph (letBindName bind)) binds
   let inferred = inferLetBinds env2 (zipL binds summaries)
   let lscopes = map fst inferred
   each (entry => checkRecursiveValue env.teDyn (snd entry)) summaries
@@ -1661,54 +1575,30 @@ processLetGroup env binds =
       env.teDyn
       NumBoundaryOwnedGroup
       (map (letBindGeneralizes env) (zipL binds summaries))
-  exitLevel env.teDyn.dcModule ()
+  exitLevel mctx ()
   let genv =
     generalizeGroup
       env
-      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
+      marks
       residuals
       (map snd inferred)
       (zipL binds placeholders)
-  -- Let-alias evasion (#816): a LOCAL constrained binding (`let f = hh`
-  -- re-generalizing `hh : Num x => x -> x`) that registered NOTHING in
-  -- schemeObligationsRef (only top-level SCCs do) would leave a later use `f x` with
-  -- no obligation at all: the one recorded at the RHS occurrence stays on a var the
-  -- generalization then orphans, Int defaulting quietly satisfies it, and a
-  -- scheme-var instantiation sails through check into an eval panic / native
-  -- SEGFAULT.  Register the group
-  -- exactly as processSCC does; instantiateVarTrackedWithSubst's per-use re-recording
-  -- then feeds the same call-obligation window every checker reads.  Name
-  -- collisions across bodies are safe: the obligation ids are the scheme's own
-  -- quantified ids, and substMonos skips entries whose ids a different scheme's
-  -- instantiation does not map.
-  let addedObls =
-    wLive env.teDyn.dcModule env.teDyn.dcModule.mcCells.implObls oblN0
-  let callOblsDelta = liveCallObls env.teDyn.dcModule callN0
+  -- Each member's scheme takes its obligations as a lone `let`'s does
+  -- (`registerLocalScheme`).
+  let addedObls = wLive mctx mctx.mcCells.implObls marks.gmObls
+  let callOblsDelta = liveCallObls mctx marks.gmCalls
   let schemes = groupSchemesOf genv binds
-  each (p => declareQuantified env.teDyn.dcModule (snd p)) schemes
-  -- Register EVERYWHERE, not only inside a method body.  The
-  -- uniform deferral (`undeterminedGoalExempt`'s OD2 test) makes a generalizable
-  -- where/let var defer into the enclosing scheme rather than trip an ambiguity
-  -- reject, closing the orphaned-local-constraint S0 (#827).  See registerLocalScheme.
-  -- Dict-slot forwarding rides callOblsDelta's PCallSlot obligations (see
-  -- registerLocalScheme).
-  let contextOver =
-    oncePerVars (inferredContext env.teDyn.dcModule callOblsDelta addedObls)
+  each (p => declareQuantified mctx (snd p)) schemes
+  let contextOver = oncePerVars (inferredContext mctx callOblsDelta addedObls)
   each
     ((LetBind name _ loc _, (_, member)) => match lookupVar genv name
       Some sch =>
-        let context =
-          registerLocalContext env.teDyn.dcModule name sch contextOver
-        refuseOpenedContext env.teDyn.dcModule callOblsDelta addedObls context
-        recordHoverBinder
-          env.teDyn.dcModule
-          name
-          (Some loc)
-          (schemeMono member)
-          context
+        let context = registerLocalContext mctx name sch contextOver
+        refuseOpenedContext mctx callOblsDelta addedObls context
+        recordHoverBinder mctx name (Some loc) (schemeMono member) context
       None => ())
     (zipL binds placeholders)
-  registerLocalGroupAbs genv oblN0 callN0 (zipL binds lscopes)
+  registerLocalGroupAbs genv marks.gmObls marks.gmCalls (zipL binds lscopes)
   genv
 
 -- Each member's local scope, and the row evaluating the member performs where

@@ -19,12 +19,17 @@ import types.tc_solve.{
 }
 import types.tc_solve_check.{
   liveCallObls,
+  localAbsSlots,
 }
+import types.tc_effects.{registerLocalAbsIf}
+import types.tc_pat.{recordLocalBind}
+import map.{Map}
 import types.tc_groups.{
-  deferQuantified, recordSchemeContext, refuseOpenedContext, inferredContext
+  GoalMarks(..), goalMarks, genLocalBinding, residualsOf, deferQuantified,
+  recordSchemeContext, refuseOpenedContext, inferredContext
 }
-import frontend.ast.{LetBind(..)}
-import types.repr.{Scheme(..), VecObl}
+import frontend.ast.{BinderId, LetBind(..), Loc}
+import types.repr.{AuthResidual, Mono, Scheme(..), VecObl}
 import types.scopes.{ScopeOwner(..)}
 import support.ordmap.{
   omEmpty,
@@ -73,35 +78,63 @@ closeLocalScope : ModuleCtx -> Option ScopeId -> Unit
 closeLocalScope mctx (Some _) = closeScope mctx ()
 closeLocalScope _mctx None = ()
 
--- Round-2 adversarial break "let-alias evasion" (#816): register a LOCAL
--- binding's generalized scheme obligations exactly as processSCC does for
--- top-level members, so a later use re-instantiates them into the
--- call-obligation window every checker reads.  Before this, `let f = hh`
--- (re-generalizing `hh : Num x => x -> x`) registered NOTHING: the RHS
--- occurrence's obligation stayed on a var generalization then orphaned, Int
--- defaulting satisfied it quietly, and `f x` at a method-scheme var sailed
--- through check into an eval panic / native SEGFAULT.  Name collisions across
--- bodies are safe: obligations are keyed by the scheme's own quantified ids,
--- and substMonos skips ids a different scheme's instantiation does not map.
+-- A local binding while its right-hand side is inferred: the windows as they stood when it
+-- opened, and its scope, when the binder is a candidate for dictionary abstraction.
+public export data OpenLocal = OpenLocal {
+  olMarks : GoalMarks,
+  olScope : Option ScopeId,
+}
+
+-- The caller has entered the binding's level.
+export
+openLocalBinding : ModuleCtx -> String -> OpenLocal
+openLocalBinding mctx name =
+  let marks = goalMarks mctx
+  OpenLocal { olMarks = marks, olScope = openLocalScopeIf mctx name }
+
+-- The scheme of the local [x], whose right-hand side has the type [t], once its scope and
+-- its level are closed.  Records the context it generalized under, its hover type and its
+-- dictionary abstraction.
+export
+generalizeLocal : TcEnv ->
+  OpenLocal ->
+  (String, Option Loc, BinderId) ->
+  Map Int (List AuthResidual) ->
+  Bool ->
+  Mono ->
+  Scheme
+generalizeLocal env local (x, loc, bid) residuals isValue t =
+  let mctx = env.teDyn.dcModule
+  let marks = local.olMarks
+  let sch = genLocalBinding env.teDyn marks (residualsOf 0 residuals) isValue t
+  let context = registerLocalScheme mctx x sch marks
+  recordLocalBind mctx x loc bid t context
+  registerLocalAbsIf
+    mctx
+    x
+    local.olScope
+    sch
+    (localAbsSlots mctx marks.gmObls marks.gmCalls)
+  sch
+
+-- Register the obligations of a local binding's scheme as `processSCC` does a top-level
+-- member's, so that a use poses them at its own instantiation (DICT-SEMANTICS section 4.1).
+-- Without them `let f = hh`, for `hh : Num x => x -> x`, leaves the obligation on a variable
+-- generalization has orphaned: defaulting satisfies it, and `f x` is accepted with no
+-- instance.  Obligations are keyed by the scheme's own quantified ids, so two bodies may
+-- use one name.
 --
 -- A local binding whose scheme keeps class predicates is dictionary-abstracted
 -- (`registerLocalAbs`): each use applies it to dictionaries solved at the use, so its
 -- constrained vars generalize and defer exactly as described above.
 -- Returns the context the binder generalized under.
-export
-registerLocalScheme : ModuleCtx ->
-  String ->
-  Scheme ->
-  Int ->
-  Int ->
-  Int ->
-  List VecObl
-registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
+registerLocalScheme : ModuleCtx -> String -> Scheme -> GoalMarks -> List VecObl
+registerLocalScheme mctx x sch marks =
   declareQuantified mctx sch
   -- Obligations registered universally; do not gate to IMPL/DEFAULT
   -- bodies only. See docs/spec/DICT-SEMANTICS.md § "4.1 `gen` at a local binder".
-  let addedObls = wLive mctx mctx.mcCells.implObls oblN0
-  let callOblsDelta = liveCallObls mctx callN0
+  let addedObls = wLive mctx mctx.mcCells.implObls marks.gmObls
+  let callOblsDelta = liveCallObls mctx marks.gmCalls
   -- The dict-slot's forwarded obligation is ALREADY in callOblsDelta as the
   -- mirroring PCallSlot obligation recorded at inferDictAtFound (recordCallObligations,
   -- beside pushDictApp), reaching `inferredContext` with the other call obligations;

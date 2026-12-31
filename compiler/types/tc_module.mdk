@@ -209,13 +209,14 @@ import types.tc_decls_types.{
 }
 import types.tc_infer.{inferExpected, inferMemberClauses}
 import types.tc_groups.{
-  GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
-  checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
-  publishContracts, standingSignatures, declRefNames, depGraphMap,
-  groupCallGoals, groupClauses, groupNames, isLetrecGroup, isSyntacticLambda,
-  memberForce, memberVerdicts, determineGoals, nestedRequireGoals,
-  contextualMembers, quantifiableAuthorities, registerSchemeObligations,
-  quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
+  GoalMarks(..), goalMarks, checkLetRecDecls, checkRecursiveValue,
+  checkSigsEscaped, checkSigsFixedByExpansive, checkSigsOverExpansive,
+  checkSigsTooGeneral, publishContracts, standingSignatures, declRefNames,
+  depGraphMap, groupCallGoals, groupClauses, groupNames, isLetrecGroup,
+  isSyntacticLambda, memberForce, memberVerdicts, determineGoals,
+  nestedRequireGoals, contextualMembers, quantifiableAuthorities,
+  registerSchemeObligations, quantifyGoalVars, sccProtectedSignatureIds,
+  sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, openExportHelp,
@@ -2178,13 +2179,6 @@ processSCCs outer sigs deps grouped0 sccs = go outer grouped0 sccs
 -- One letrec group.  [bgAwaited]: signed members of its SCC use it and are inferred
 -- after it, so a use can still determine what its members' types leave open.
 data BindingGroup = BindingGroup { bgMembers : List String, bgAwaited : Bool }
-
-goalMarks : ModuleCtx -> GoalMarks
-goalMarks mctx = GoalMarks {
-  gmGoals = goalsMark mctx.mcGraph (),
-  gmObls = wMark mctx.mcCells.implObls,
-  gmCalls = wMark mctx.mcCells.obls,
-}
 
 awaitedTypes : List BindingGroup -> List (String, Scheme) -> List Mono
 awaitedTypes groups schemes =

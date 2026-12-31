@@ -98,7 +98,7 @@ import types.tc_diag_text.{
   sigTooGeneralMsg,
   siblingSharedSigVarMsg,
 }
-import types.tc_state.{mctxAtIfSome, wLive}
+import types.tc_state.{mctxAtIfSome, wLive, wMark}
 import types.tc_env.{
   builtinIfaceRef, foldFunClauses, funClausePair, ifaceTabKey, namesToSet
 }
@@ -139,6 +139,7 @@ import types.tc_solve_entail.{
 import types.tc_solve.{
   determineByUniqueInstance,
   equateGoalIndices,
+  goalsMark,
   determinePrerequisite,
   goalVarsAllHeld,
   goalWindowOf,
@@ -309,6 +310,14 @@ public export data GoalMarks = GoalMarks {
   gmGoals : Int,
   gmObls : Int,
   gmCalls : Int,
+}
+
+export
+goalMarks : ModuleCtx -> GoalMarks
+goalMarks mctx = GoalMarks {
+  gmGoals = goalsMark mctx.mcGraph (),
+  gmObls = wMark mctx.mcCells.implObls,
+  gmCalls = wMark mctx.mcCells.obls,
 }
 
 -- What makes a binding evaluate once something its uses would share: the form of its
