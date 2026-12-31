@@ -5,7 +5,6 @@
 -- last rows drive whole prelude-free programs through `emitProgram` and
 -- `emitProgramRecord`, as `compiler/entries/llvm_emit_main.mdk` does.
 
-import types.tc_elab.{grantWholeDomain}
 import support.diag_codes.{codeText}
 import string.{replaceFirst, contains}
 import test_process.{
@@ -24,6 +23,7 @@ import test.{
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
+import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import backend.llvm_emit.{
@@ -578,6 +578,7 @@ import backend.emit_plan.{buildEmitPlan}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
+import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import backend.llvm_emit.{makeEmitInput}

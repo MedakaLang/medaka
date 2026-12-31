@@ -1014,6 +1014,8 @@ check_parity_row() {
     exit 1
   fi
   stray=$(awk -v name="$name" -v lo="$preamble_lo" -v hi="$preamble_hi" '
+    /^import / { inimport = 1 }
+    inimport { if ($0 !~ /{[^}]*$/ && $0 !~ /^[ \t]/) inimport = 0; next }
     {
       if (index($0, name) == 0) next
       line = $0

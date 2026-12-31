@@ -60,7 +60,7 @@ you cannot currently *name a binding* `record` or `mut`. Fix that before reservi
 
 `fmt --write` destroying source (**#51**), the "scientific-notation float literal rejected" *parser
 gap*, and the `1e12` row of the proposed must-fail suite are **the same bug**: the printer emits
-exponent notation (`9e+15`) and **`scanNumber` in `compiler/frontend/lexer.mdk` has no exponent form**,
+exponent notation (`9e+15`) and **the lexer's number reader had no exponent form**,
 so the lexer cannot read what the printer writes.
 
 **Fix the lexer and all three close.** This is the highest-severity bug in the tree — it destroys

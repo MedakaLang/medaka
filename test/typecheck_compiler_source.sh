@@ -1560,14 +1560,15 @@ if [ "$numeric_boundary_actual" -ne "$numeric_boundary_expected" ]; then
   exit 1
 fi
 
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'NumBoundaryOwnedMember owner => Some owner'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'NumBoundaryOwnedGroup owner => Some owner'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'NumBoundaryOwnedScc _ => None'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'NumBoundaryOwnedScc owner => Some owner'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'NumBoundaryOwnedMethodBody owner => Some owner'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'let ambiguityOwner = match boundary.nbDisposition'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'boundaryOwner (NumBoundaryOwnedMember owner) = owner'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'boundaryOwner (NumBoundaryOwnedGroup owner) = owner'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'boundaryOwner (NumBoundaryOwnedScc owner) = owner'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'boundaryOwner (NumBoundaryOwnedMethodBody owner) = owner'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith '(boundaryOwner boundary.nbDisposition)'
 require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'registerAmbiguousConstraintsOwnedBy'
-require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'None => ()'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'defaultGroupNumWith dyn None guard'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'defaultEachMemberWith dyn None guard'
+require_typecheck_arm finalizeNumBoundary defaultAmbiguousNumWith 'defaultBodyLocalNumWith dyn (Some owner) guard'
 require_typecheck_arm numDefaultOwnerAllows groundNumVarsWith 'numDefaultOwnerAllows (Some level) m = match normalize m'
 require_typecheck_arm numDefaultOwnerAllows groundNumVarsWith 'Unbound _ owner => owner == level'
 require_typecheck_arm numDefaultOwnerAllows groundNumVarsWith 'numDefaultOwnerAllows None _ = True'
@@ -1685,7 +1686,7 @@ fi
 # annotation (`statedAsWritten`) and the exact return's published-given check
 # (`methodReturnResolutionValid`).
 predicate_relation_uses=$(grep -wF 'slotStates' "$predicate_slot_rows_src" \
-  | grep -cvE '^[[:space:]]*--|slotStates( :|,)')
+  | grep -cvE '^[[:space:]]*--|slotStates( :|,)|, slotStates$')
 if [ "$predicate_relation_uses" -ne 7 ]; then
   echo "FAIL: #1318 shared goal/given relation must serve its six readers plus its definition (got $predicate_relation_uses)"
   exit 1
