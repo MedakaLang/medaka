@@ -439,12 +439,15 @@ test "a minted site is not a miss in the site store" =
 -- goal was pushed for [dest] with the summary [inner].
 aliasingOf : ModuleCtx -> Ref Route -> Ref Inner -> List (String, Bool)
 aliasingOf m dest inner =
-  pushSiteGoal
-    m.mcGraph
-    GKArgStamp
-    inner
-    (EvId "m" 0)
-    (PendingEntry "f" dest (varM 1) SKOp None (ScopeId 0) (EvId "m" 0))
+  pushSiteGoal m.mcGraph GKArgStamp inner (EvId "m" 0) PendingEntry {
+    peName = "f",
+    peRoute = dest,
+    peMono = varM 1,
+    peKind = SKOp,
+    peLoc = None,
+    peScope = ScopeId 0,
+    peEv = EvId "m" 0,
+  }
   cellGoalInnerAliasing m.mcGraph
 
 test "a goal that writes a method cell's route is aliased to the cell's summary exactly when it shares it" =

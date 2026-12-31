@@ -270,8 +270,17 @@ goalsOfKindIn k gs = filterList (o => goalKindTag o.oKind == goalKindTag k) gs
 export
 siteEntry : Obligation -> List PendingEntry
 siteEntry o = match o.oPayload
-  GPSite name m site =>
-    [PendingEntry name (evCell o.oDest) m site o.oLoc o.oScope o.oEv]
+  GPSite name m site => [
+    PendingEntry {
+      peName = name,
+      peRoute = evCell o.oDest,
+      peMono = m,
+      peKind = site,
+      peLoc = o.oLoc,
+      peScope = o.oScope,
+      peEv = o.oEv,
+    },
+  ]
   _ => []
 
 evCell : EvDest -> Ref Route

@@ -24,8 +24,8 @@ import test.{
   expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
 import frontend.ast.{
-  Decl(..), EvEntry(..), EvVal(..), Loc(..), NameRef(..), Ns(..), Route(..),
-  Ty(..), TyConOrigin(..), mkIdent, tyConBuiltin
+  Decl(..), EvEntry(..), EvId(..), EvVal(..), Loc(..), NameRef(..), Ns(..),
+  Route(..), Ty(..), TyConOrigin(..), mkIdent, tyConBuiltin
 }
 import frontend.name_scope_test.{bareVarsOf, declRef, refsOf}
 import types.tc_state.{probeGraphCtx, initialModuleCtx}
@@ -33,7 +33,10 @@ import types.tc_solve.{methodReturnArgs}
 import types.tc_mark_test.{installMarkSets, stampedUnits}
 import types.tc_mono.{stripArrows}
 import types.tc_elab.{resolveExactReturnSite}
-import types.tc_types.{CheckedModule(..), siteFor, MethodSchemeRow(..)}
+import types.tc_types.{
+  CheckedModule(..), siteFor, MethodSchemeRow(..), PendingEntry(..),
+  SiteKind(..)
+}
 import types.tc_solve_entail.{ieSelectRowByIface, rowRouteKey}
 import types.tc_decls.{ifaceMethodSchemeRows}
 import types.tc_elab.{drivenEvidence}
@@ -743,16 +746,16 @@ methodReturnProbeStamp graph ownedRow foreignRow impls =
   let tagRef = Ref RNone
   let implRef = Ref []
   let resultMono = stripArrows request.mrrOccurrence
-  resolveExactReturnSite
-    (siteFor mctx)
-    omEmpty
-    "make"
-    tagRef
-    implRef
-    resultMono
-    request
-    None
-    scope
+  let site = PendingEntry {
+    peName = "make",
+    peRoute = tagRef,
+    peMono = resultMono,
+    peKind = SKExactReturn implRef request,
+    peLoc = None,
+    peScope = scope,
+    peEv = EvId "probe" 0,
+  }
+  resolveExactReturnSite (siteFor mctx) omEmpty site implRef request
   let goals = optionOr [] (methodReturnArgs gctx request)
   let ownedKey =
     map

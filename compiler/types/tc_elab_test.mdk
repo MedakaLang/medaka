@@ -706,22 +706,27 @@ scopeIn m =
 sizeAt : Mono -> Mono
 sizeAt mono = TFun mono pureRow intM
 
+-- A pending site of [kind] of the method `size`, at [mono] in the module [m], whose
+-- route cell is [tag].
+sizeSite : ModuleCtx -> Ref Route -> Mono -> SiteKind -> PendingEntry
+sizeSite m tag mono kind = PendingEntry {
+  peName = "size",
+  peRoute = tag,
+  peMono = mono,
+  peKind = kind,
+  peLoc = None,
+  peScope = scopeIn m,
+  peEv = EvId "probe" 0,
+}
+
 -- The route and the impl-dict routes `resolveSite` leaves on a `size` site seeded with [seed],
 -- resolved at [mono] in the module [m].
 siteAt : ModuleCtx -> Route -> Mono -> (String, List String)
 siteAt m seed mono =
   let tag = Ref seed
   let impls = Ref []
-  resolveSite
-    (siteFor m)
-    omEmpty
-    "size"
-    tag
-    impls
-    mono
-    (sizeAt mono)
-    None
-    (scopeIn m)
+  let site = sizeSite m tag mono (SKReturn impls (sizeAt mono))
+  resolveSite (siteFor m) omEmpty site impls (sizeAt mono)
   (routeTag tag.value, map routeTag impls.value)
 
 test "a return site at a type a live impl answers is stamped with that impl's word" =
@@ -739,16 +744,8 @@ test "a return site's impl-dict routes are rewritten whether or not the route wa
   let m = readerOfLib ()
   let tag = Ref (RDict "seed")
   let impls = Ref [RDict "stale"]
-  resolveSite
-    (siteFor m)
-    omEmpty
-    "size"
-    tag
-    impls
-    boolM
-    (sizeAt boolM)
-    None
-    (scopeIn m)
+  let site = sizeSite m tag boolM (SKReturn impls (sizeAt boolM))
+  resolveSite (siteFor m) omEmpty site impls (sizeAt boolM)
   expectEqual ("dict:seed", []) (routeTag tag.value, map routeTag impls.value)
 
 -- ── resolveOpSite ─────────────────────────────────────────────────────────
@@ -759,7 +756,8 @@ opSiteAt seed operand =
   let m = readerOfLib ()
   let tag = Ref seed
   let isBinop = True
-  resolveOpSite (siteFor m) isBinop "add" tag operand (scopeIn m)
+  let site = { sizeSite m tag operand SKOp | peName = "add" }
+  resolveOpSite (siteFor m) isBinop site
   routeTag tag.value
 
 test "an operator at a primitive operand keeps the route it was minted with" = expectAll
@@ -778,14 +776,7 @@ argSiteAt seed mono =
   let tag = Ref seed
   let impls = Ref []
   resolveArgStamps (siteFor m) [
-    PendingEntry
-      "size"
-      tag
-      mono
-      (SKArg impls (sizeAt mono) [])
-      None
-      (scopeIn m)
-      (EvId "probe" 0),
+    sizeSite m tag mono (SKArg impls (sizeAt mono) []),
   ]
   (routeTag tag.value, map routeTag impls.value)
 
@@ -801,22 +792,8 @@ test "a pending site that is not an argument site is left to its own resolver, a
   let arg = Ref RNone
   let impls = Ref []
   resolveArgStamps (siteFor m) [
-    PendingEntry
-      "size"
-      returned
-      intM
-      (SKReturn impls (sizeAt intM))
-      None
-      (scopeIn m)
-      (EvId "probe" 0),
-    PendingEntry
-      "size"
-      arg
-      intM
-      (SKArg impls (sizeAt intM) [])
-      None
-      (scopeIn m)
-      (EvId "probe" 1),
+    sizeSite m returned intM (SKReturn impls (sizeAt intM)),
+    sizeSite m arg intM (SKArg impls (sizeAt intM) []),
   ]
   expectEqual
     ("none", "key:lib::Sizeable|Int|")
@@ -1088,16 +1065,9 @@ numLitAt : Route -> Mono -> String
 numLitAt seed mono =
   let m = readerOfLib ()
   let tag = Ref seed
-  resolveNumLitSite
-    (siteFor m)
-    omEmpty
-    "size"
-    tag
-    mono
-    mono
-    (sizeablePred mono)
-    None
-    (scopeIn m)
+  let predicate = sizeablePred mono
+  let site = sizeSite m tag mono (SKNumReturn predicate mono)
+  resolveNumLitSite (siteFor m) omEmpty site mono predicate
   routeTag tag.value
 
 predOpAt : Route -> Mono -> String
@@ -1105,14 +1075,9 @@ predOpAt seed mono =
   let m = readerOfLib ()
   let tag = Ref seed
   let isBinop = True
-  resolvePredicateOpSite
-    (siteFor m)
-    isBinop
-    "size"
-    tag
-    mono
-    (sizeablePred mono)
-    (scopeIn m)
+  let predicate = sizeablePred mono
+  let site = sizeSite m tag mono (SKPredicateOp predicate)
+  resolvePredicateOpSite (siteFor m) isBinop site predicate
   routeTag tag.value
 
 test "a numeric literal at a concrete Int keeps the route it was minted with" = expectAll
@@ -1133,7 +1098,8 @@ test "an admitted-set occurrence no declaration selects keeps its cells" =
   let iface = Ref "seed"
   let tag = Ref (RDict "seed")
   let impls = Ref [RDict "stale"]
-  resolveAdmittedSite (siteFor m) "size" iface tag impls intM (scopeIn m)
+  let site = sizeSite m tag intM (SKAdmittedReturn iface impls intM)
+  resolveAdmittedSite (siteFor m) site iface impls intM
   expectEqual
     ("seed", "dict:seed", ["dict:stale"])
     (iface.value, routeTag tag.value, map routeTag impls.value)

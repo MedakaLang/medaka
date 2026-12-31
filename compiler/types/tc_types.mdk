@@ -212,21 +212,24 @@ public export data SiteKind =
   -- vector.
   | SKPredicateOp ClassPredicate
 
-public export data PendingEntry =
-  -- fields: name/method, route ref to stamp, primary mono, kind,
-  -- and the site's own source span.
-  -- #1155: the 5th field is the enclosing construct's span (`mcLoc`)
+public export data PendingEntry = PendingEntry {
+  peName : String,  -- the method, whose spelling an operator or a literal site shares
+  peRoute : Ref Route,  -- the cell the site's resolver stamps
+  peMono : Mono,  -- the primary discriminating mono
+  peKind : SiteKind,
+  -- #1155: the enclosing construct's span (`mcLoc`)
   -- snapshotted at the RECORD site — during inference, while the construct is live —
   -- exactly as `implObls`' 5th element is (see `pushPendingObl`).  The resolvers run
   -- POST-HM, outside every construct, so only the snapshot can name this expression.
   -- Each resolver loop hands this span down as the walk's `sxSite` so the min⊑ selector's
   -- ambiguity reject can point at the goal it was actually posed by.
-  -- The last field is this site's EVIDENCE ID — the value-level name of
-  -- the association the 2nd field (the route cell) carries by pointer identity.
-  -- Minted where the carrier is built, which is the one point at which the marked
-  -- node and its cell are both in hand; the reader flip sources it from the node
-  -- itself instead, leaving everything downstream of here unchanged.
-  | PendingEntry String (Ref Route) Mono SiteKind (Option Loc) ScopeId EvId
+  peLoc : Option Loc,
+  peScope : ScopeId,  -- the scope the site's goal is posed in, whose givens can answer it
+  -- This site's evidence id: the value-level name of the association [peRoute]
+  -- carries by pointer identity.  Minted where the carrier is built, which is the
+  -- one point at which the marked node and its cell are both in hand.
+  peEv : EvId,
+}
 
 -- ── #2547 unit 2 (ARCH M1): one deferred-goal channel ─────────────────────────
 -- The route-stamped site goals live on ONE list of `Obligation`, tagged by `GoalKind`;
@@ -1552,7 +1555,7 @@ public export data AbsorptionEvent = AbsorptionEvent {
 }
 
 -- #1155: [pdaLoc] is the enclosing construct's span snapshotted at the RECORD
--- site, the same reason and the same shape as `PendingEntry`'s 6th field and
+-- site, the same reason and the same shape as `PendingEntry`'s [peLoc] and
 -- `implObls`' 5th element — `resolveDictApps` runs post-HM, outside every
 -- construct.  `resolveDictApps` hands it down as the walk's `sxSite`.
 public export data PendingDictApp = PendingDictApp {

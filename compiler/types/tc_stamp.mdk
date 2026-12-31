@@ -80,35 +80,16 @@ import types.scopes as Scopes
 
 resolveSites : SiteCtx -> OrdMap Unit -> List PendingEntry -> Unit
 resolveSites _sx _ [] = ()
-resolveSites sx rpNames ((PendingEntry name tagRef resultMono kind loc scope _) :: rest) =
-  let sx = { sx | sxSite = loc }
-  match kind
-    SKReturn implRef fullMono =>
-      resolveSite sx rpNames name tagRef implRef resultMono fullMono loc scope
+resolveSites sx rpNames (site :: rest) =
+  let sx = { sx | sxSite = site.peLoc }
+  match site.peKind
+    SKReturn implRef fullMono => resolveSite sx rpNames site implRef fullMono
     SKAdmittedReturn ifaceRef implRef fullMono =>
-      resolveAdmittedSite sx name ifaceRef tagRef implRef fullMono scope
+      resolveAdmittedSite sx site ifaceRef implRef fullMono
     SKExactReturn implRef request =>
-      resolveExactReturnSite
-        sx
-        rpNames
-        name
-        tagRef
-        implRef
-        resultMono
-        request
-        loc
-        scope
+      resolveExactReturnSite sx rpNames site implRef request
     SKNumReturn predicate fullMono =>
-      resolveNumLitSite
-        sx
-        rpNames
-        name
-        tagRef
-        resultMono
-        fullMono
-        predicate
-        loc
-        scope
+      resolveNumLitSite sx rpNames site fullMono predicate
     _ => ()
   resolveSites sx rpNames rest
 
@@ -132,19 +113,11 @@ resolveArithSites sites = each ((dref, m) => resolveArithSite dref m) sites
 -- route is stampOpRouteVal, a pure Route-returning extraction of the old stampOpRoute.
 resolveOpSites : SiteCtx -> Bool -> List PendingEntry -> Unit
 resolveOpSites _sx _ [] = ()
-resolveOpSites sx isBinop ((PendingEntry method tagRef operandMono kind loc scope _) :: rest) =
-  let sx = { sx | sxSite = loc }
-  match kind
-    SKOp => resolveOpSite sx isBinop method tagRef operandMono scope
-    SKPredicateOp predicate =>
-      resolvePredicateOpSite
-        sx
-        isBinop
-        method
-        tagRef
-        operandMono
-        predicate
-        scope
+resolveOpSites sx isBinop (site :: rest) =
+  let sx = { sx | sxSite = site.peLoc }
+  match site.peKind
+    SKOp => resolveOpSite sx isBinop site
+    SKPredicateOp predicate => resolvePredicateOpSite sx isBinop site predicate
     _ => ()
   resolveOpSites sx isBinop rest
 

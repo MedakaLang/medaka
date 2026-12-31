@@ -157,14 +157,14 @@ import map as IdMap
 import types.scopes as Scopes
 
 siteObligation : GoalKind -> Ref Inner -> EvId -> PendingEntry -> Obligation
-siteObligation k inner node (PendingEntry name tagRef m site loc scope ev) = Obligation {
+siteObligation k inner node site = Obligation {
   oKind = k,
-  oDest = EvRoute tagRef,
-  oEv = ev,
+  oDest = EvRoute site.peRoute,
+  oEv = site.peEv,
   oNode = node,
-  oLoc = loc,
-  oScope = scope,
-  oPayload = GPSite name m site,
+  oLoc = site.peLoc,
+  oScope = site.peScope,
+  oPayload = GPSite site.peName site.peMono site.peKind,
   oInner = inner,
 }
 
@@ -419,20 +419,15 @@ recordArgStamp : ModuleCtx ->
   Unit
 recordArgStamp mctx node name tagRef implRef innerRef idx mono omitted =
   match nthFunDomain idx mono
-    Some am =>
-      pushSiteGoal
-        mctx.mcGraph
-        GKArgStamp
-        innerRef
-        node
-        (PendingEntry
-          name
-          tagRef
-          am
-          (SKArg implRef mono omitted)
-          mctx.mcLoc
-          (captureScope mctx ())
-          (freshEvId mctx ()))
+    Some am => pushSiteGoal mctx.mcGraph GKArgStamp innerRef node PendingEntry {
+      peName = name,
+      peRoute = tagRef,
+      peMono = am,
+      peKind = SKArg implRef mono omitted,
+      peLoc = mctx.mcLoc,
+      peScope = captureScope mctx (),
+      peEv = freshEvId mctx (),
+    }
     None => ()
 
 export
@@ -1006,20 +1001,21 @@ recordSite env node name scheme ifaceRef tagRef implRef methodRef innerRef metho
     GKReturnSite
     innerRef
     node
-    (PendingEntry
-      name
-      tagRef
-      stripped
-      (match exact
+    PendingEntry {
+      peName = name,
+      peRoute = tagRef,
+      peMono = stripped,
+      peKind = match exact
         Some request => SKExactReturn implRef request
         None =>
           if admitted then
             SKAdmittedReturn ifaceRef implRef methodType
           else
-            SKReturn implRef methodType)
-      env.teDyn.dcModule.mcLoc
-      (captureScope env.teDyn.dcModule ())
-      siteEv)
+            SKReturn implRef methodType,
+      peLoc = env.teDyn.dcModule.mcLoc,
+      peScope = captureScope env.teDyn.dcModule (),
+      peEv = siteEv,
+    }
   methodType
 
 recordNumLitSite : ModuleCtx ->
@@ -1032,19 +1028,15 @@ recordNumLitSite : ModuleCtx ->
   Mono
 recordNumLitSite mctx node predicate tagRef occurrence origin scope =
   let stripped = stripArrows occurrence
-  pushSiteGoal
-    mctx.mcGraph
-    GKReturnSite
-    (Ref innerNone)
-    node
-    (PendingEntry
-      "fromInt"
-      tagRef
-      stripped
-      (SKNumReturn predicate occurrence)
-      origin
-      scope
-      (freshEvId mctx ()))
+  pushSiteGoal mctx.mcGraph GKReturnSite (Ref innerNone) node PendingEntry {
+    peName = "fromInt",
+    peRoute = tagRef,
+    peMono = stripped,
+    peKind = SKNumReturn predicate occurrence,
+    peLoc = origin,
+    peScope = scope,
+    peEv = freshEvId mctx (),
+  }
   occurrence
 
 export
@@ -1312,20 +1304,20 @@ recordCallObligations mctx (s :: ss) (mono :: ms) (args :: rest)
 -- binop site; non-comparison operators record nothing.
 recordBinopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
 recordBinopSite mctx node op dref m = match binopMethod op
-  Some method =>
-    pushSiteGoal
-      mctx.mcGraph
-      GKBinopSite
-      (Ref innerNone)
-      node
-      (PendingEntry
-        method
-        dref
-        m
-        SKOp
-        mctx.mcLoc
-        (captureScope mctx ())
-        (freshEvId mctx ()))
+  Some method => pushSiteGoal
+    mctx.mcGraph
+    GKBinopSite
+    (Ref innerNone)
+    node
+    PendingEntry {
+      peName = method,
+      peRoute = dref,
+      peMono = m,
+      peKind = SKOp,
+      peLoc = mctx.mcLoc,
+      peScope = captureScope mctx (),
+      peEv = freshEvId mctx (),
+    }
   None => ()
 
 -- Arithmetic produces one predicate-aware route goal and destination when the
@@ -1352,19 +1344,15 @@ recordBinopGoals mctx node op dref m = match arithDispatchMethod op
         None
         None
         []
-      pushSiteGoal
-        mctx.mcGraph
-        GKBinopSite
-        (Ref innerNone)
-        node
-        (PendingEntry
-          method
-          dref
-          m
-          (SKPredicateOp predicate)
-          mctx.mcLoc
-          scope
-          (freshEvId mctx ()))
+      pushSiteGoal mctx.mcGraph GKBinopSite (Ref innerNone) node PendingEntry {
+        peName = method,
+        peRoute = dref,
+        peMono = m,
+        peKind = SKPredicateOp predicate,
+        peLoc = mctx.mcLoc,
+        peScope = scope,
+        peEv = freshEvId mctx (),
+      }
       ()
     else
       pushArithGoal mctx node dref m (freshEvId mctx ())
@@ -1386,19 +1374,15 @@ recordUnopSite mctx node op dref m = match unopMethod op
         }
       else
         SKOp
-    pushSiteGoal
-      mctx.mcGraph
-      GKUnopSite
-      (Ref innerNone)
-      node
-      (PendingEntry
-        method
-        dref
-        m
-        kind
-        mctx.mcLoc
-        (captureScope mctx ())
-        (freshEvId mctx ()))
+    pushSiteGoal mctx.mcGraph GKUnopSite (Ref innerNone) node PendingEntry {
+      peName = method,
+      peRoute = dref,
+      peMono = m,
+      peKind = kind,
+      peLoc = mctx.mcLoc,
+      peScope = captureScope mctx (),
+      peEv = freshEvId mctx (),
+    }
   None => ()
 
 -- `-2` is usually `negate 2`, not one fused literal (the parser fuses only a tight
