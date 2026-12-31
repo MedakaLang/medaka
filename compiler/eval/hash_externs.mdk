@@ -5,14 +5,9 @@ import eval.splitmix.{u64Mix, u64Low30}
 import eval.value.{Value(..)}
 import u64 as U64
 
--- ── Interpreter Hashable hashers — byte-identical to runtime/medaka_rt.c ─────
--- The native mdk_hash_* are a SplitMix64/FNV-1a spec over uint64. We reproduce
--- them faithfully on `U64` above (issue #98: an approximate
--- mixer made `medaka run` and `medaka build` disagree on hash values, both silent).
--- hashInt/hashChar/hashFloat = mix64 then mask to [0, 2^30); hashString = the
--- UTF-8 bytes eight at a time, then mix64 and the mask; hashBool = 0/1.
--- `n`/codepoint arrive as the untagged native Int, so a negative Int's
--- two's-complement 64-bit value flows straight into `U64.truncate`.
+-- `hashInt`, `hashChar` and `hashFloat` are `u64Mix` and a mask to 30 bits;
+-- `hashString` takes the UTF-8 bytes eight at a time, then does the same; `hashBool`
+-- is 0 or 1.  A negative `Int` is hashed as its 64-bit two's complement.
 
 -- One step of the string hash over a 64-bit word: h = (rotl(h, 5) XOR w) * K.
 stringHashStep : U64 -> U64 -> U64
@@ -80,18 +75,14 @@ pHashBool : Value e -> <e> Value e
 pHashBool (VBool b) = VInt (boolToInt b)
 pHashBool _ = panic "hashBool: not a Bool"
 
--- canonical quiet NaN 0x7FF8000000000000, the SINGLE bit pattern every NaN folds
--- to (positive sign, quiet bit set).  Built from explicit big-endian bytes
--- (0x7F 0xF8 …) rather than `intBitsToFloat (shiftLeft 32760 48)` — that shift
--- spuriously set bit 63 (a -NaN, 0xFFF8…), which hashes differently from the
--- native/wasm `0x7FF8…` and reintroduced run /= build.
+-- The one bit pattern every NaN is hashed as, 0x7FF8000000000000.  It is built from
+-- bytes, because its sign bit must be clear and `intBitsToFloat (shiftLeft 32760 48)`
+-- sets it.
 canonNaN : Float
 canonNaN = bytesToFloat64 (arrayFromList [127, 248, 0, 0, 0, 0, 0, 0]) 0
 
--- #758: hash `-0.0` as `+0.0` (they are `Eq`, so must share a hash), and
--- canonicalise every NaN to one bit pattern (all NaNs hash equal).  Both
--- normalisations run in lockstep with `mdk_hash_float` (native) and
--- `$mdk_hash_float` (wasm) — diverge and `run /= build` returns.
+-- `-0.0` equals `0.0`, so they hash alike, and all NaNs hash alike.  `mdk_hash_float`
+-- (runtime/medaka_rt.c) and the Wasm backend's `$mdk_hash_float` do the same.
 canonHashFloat : Float -> Float
 canonHashFloat f = if f == 0.0 then 0.0 else if f /= f then canonNaN else f
 

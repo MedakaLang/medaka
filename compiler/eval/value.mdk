@@ -6,16 +6,12 @@ import frontend.ast.{Loc, Pat, Expr}
 import hash_map as HM
 import types.program_facts.{ProgramFacts}
 
--- ── values & environment (mutually recursive) ─────────────────────────────
--- B2 (RUN-EFFECTS): `Value` is EFFECT-POLYMORPHIC — `e` is the row its stored
--- arrows (VPrim / VThunk / VClosureF bodies) may perform.  The differential
--- oracle instantiates `e` at a row with no I/O externs installed, so it stays
--- pure regardless of internal mutation; `medaka run` instantiates `e` at the I/O row its installed extern prims
--- need (see `ioExternBindings`).  `e` is kind-inferred KRow from the `<e>`
--- tails below.  NOTE: `EvalEnv` is deliberately parameterized over the VALUE
--- type `v` (kind *), not over the row — data-decl kind inference is
--- non-transitive (a param used only as another type's row argument is inferred
--- KType and mis-elaborates), so wrapper types thread `Value e` whole.
+-- [e] is the row the arrows inside a value may perform: a program evaluated with
+-- `ioExternBindings` has values at `IO`, and an oracle's have no host effect.
+--
+-- `EvalEnv` takes the type of a value, not the row: the kind of a parameter used only
+-- as another type's row argument is inferred as a type's, so a type that holds values
+-- takes `Value e` whole.
 public export data Value (e : Effect) =
   | VInt Int
   | VFloat Float
@@ -46,12 +42,9 @@ public export data Value (e : Effect) =
   -- closure belongs to, where a call whose clauses all fall through is
   -- reported; `noTrapLoc` for a lambda or an impl method.
   | VClosure (EvalEnv (Value e)) (List Pat) Expr Loc
-  -- like VClosure, but the body is an opaque host function over the fully-
-  -- extended env rather than an AST `Expr` — the closure form the Core IR
-  -- evaluator (core_ir_eval.mdk) builds, so it can reuse this runtime's apply /
-  -- dispatch / fall-through machinery without eval.mdk depending on core_ir.mdk.
-  -- A multi-param VClosureF threads param binds through `env` exactly as
-  -- VClosure does (partial application keeps the same body fn, growing env).
+  -- A closure whose body is a host function of the environment its parameters extend.
+  -- The Core IR evaluator (ir/core_ir_eval.mdk) builds these, and applies them with the
+  -- functions that apply a `VClosure`.
   | VClosureF (EvalEnv (Value e)) (List Pat) (EvalEnv (Value e) -> <e> Value e)
   | VPrim (Value e -> <e> Value e)
   | VMulti (List (Value e))
@@ -62,28 +55,22 @@ public export data Value (e : Effect) =
   -- the content of a top-level value's cell between installation and its
   -- initialiser; a read of it is an internal error naming the value
   | VUninit
-  -- sentinel for the fall-through call (`fallthroughName`): a guard chain fell through, so the
-  -- enclosing clause "did not match" and dispatch should try the next one
-  -- (stands in for the reference's Impl_no_match exception)
+  -- What the fall-through call (`fallthroughName`) answers: a guard chain fell through,
+  -- so the clause did not match and dispatch tries the next one.
   | VFallthrough
   -- an impl method tagged for typeclass dispatch: head type, impl key, the arg
   -- positions that discriminate, args applied so far, and the underlying value
   | VTypedImpl String String (List Int) Int (Value e)
-  -- a runtime dictionary: the impl head tag a constrained function was called at,
-  -- passed as a leading argument (EDictAt builds it, dict_pass binds it as a
-  -- parameter); an in-body EMethodAt routed RDict reads it to narrow its method.
-  -- Phase 83/84 #5: the value list carries this impl's own requires dicts (each
-  -- itself a VDict), so a recursive instance (def : List (List Int)) unfolds
-  -- level by level — the inner return-position `def` reads its element dict from
-  -- the forwarded requires rather than failing arg-tag dispatch.  The second list
-  -- is the dictionary's direct superinterface dicts, in declaration order.  A
-  -- projection (`RProj`) indexes the supers, then the requires, as one sequence.
+  -- A runtime dictionary: the instance word it selects by, the dictionaries the impl's
+  -- `requires` names, and those of the interface's direct superinterfaces, in
+  -- declaration order.  `EDictAt` passes one as a leading argument, and a method site in
+  -- the callee narrows by it.  A nested instance (`List (List Int)`) reads its element's
+  -- from the `requires` ones.  A projection (`RProj`) indexes the supers, then the
+  -- `requires`, as one sequence.
   | VDict String (List (Value e)) (List (Value e))
 
--- an environment is a stack of frames; each frame maps names to mutable cells
--- (so letrec / mutual recursion can back-patch a closure's own binding).
--- Parameterized over the VALUE type (`v := Value e`), not the row — see the
--- kind-inference note on `Value`.
+-- An environment is a stack of frames, each from names to mutable cells, so a
+-- recursive closure's own cell can be filled after the closure is built.
 public export data EvalEnv v = EvalEnv ProgramFacts (List (EnvFrame v))
 
 -- A call frame is a short list, scanned by name.  A module-level frame (a

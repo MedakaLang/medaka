@@ -17,10 +17,10 @@ import types.disposition.{DispositionTable, inheritorsOf}
 import types.expr_loc.{noTrapLoc}
 import types.route_key.{implRouteKeyWord, ifaceWordOf}
 
--- ── the positions a method may dispatch at ────────────────────────────────
--- Dispatch on an argument's tag is admissible only where the interface's parameter
--- occurs in the method's type (docs/spec/DICT-SEMANTICS.md §5), so the answer belongs
--- to one interface, and two interfaces of one spelling may differ in it.
+-- The argument positions a method may be dispatched at.  Dispatch on an argument's tag
+-- is admissible only where the interface's parameter occurs in the method's type
+-- (docs/spec/DICT-SEMANTICS.md §5), so the answer belongs to one interface, and two
+-- interfaces of one spelling may differ in it.
 --
 -- The row is found by the interface's identity.  A row or a query without an identity
 -- is matched by spelling, which is what a driver that stamps no origins relies on.  The
@@ -66,8 +66,10 @@ implMethodValue : EvalEnv (Value e) -> List Pat -> Expr -> Value e
 implMethodValue env [] body = VThunk (_ => eval env body)
 implMethodValue env pats body = VClosure env pats body noTrapLoc
 
--- one (methodName, (specificity-score, taggedValue)) per impl method / default;
--- [dispositions] is the elaboration's table, `None` for an untyped program
+-- An entry for each impl method and default of a declaration: the method's name, a
+-- specificity score and the tagged value.  [dispositions] is the elaboration's table,
+-- `None` for an untyped program.  `lowerDeclImpl` (ir/core_ir_lower.mdk) reads the same
+-- declarations for Core IR, and the two must agree.
 export
 declImplEntries : Option DispositionTable ->
   EvalEnv (Value e) ->
@@ -76,18 +78,7 @@ declImplEntries : Option DispositionTable ->
   List (String, (Int, Value e))
 declImplEntries dispositions env disp decl0 = go decl0
   where
-    -- #1037: an attribute is metadata: it must never change which impls exist.  A
-    -- decl attribute parses to `DAttrib attrs <decl>`, and without this arm
-    -- `@deprecated "…" impl Speak Cat where …` fell through to `_ => []`: the impl
-    -- contributed no VTypedImpl at all, so `speak Cat` silently answered from the
-    -- interface DEFAULT (wrong value, exit 0).  Fixed in LOCKSTEP with
-    -- core_ir_lower's `lowerDeclImpl` — the two are parallel projections of the same
-    -- decl set and a fix to one is silently absent from the other (AGENTS.md).
     go (DAttrib _ d) = go d
-    -- B-2.2-e: `implOrigin` is bound here purely to reach `implMethodEntry`'s route
-    -- word — the DEFINITION side's half of the identity-bearing key the typechecker
-    -- stamps at the call site (`keyForSite`).  Matched arm-for-arm by
-    -- `core_ir_lower.lowerDeclImpl`, which threads the same field for the same reason.
     go (DImpl { iface = ifaceName, implOrigin = o, tys = typeArgs, methods, ... }) =
       map
         (implMethodEntry env disp o ifaceName typeArgs)
@@ -126,11 +117,6 @@ implMethodEntry : EvalEnv (Value e) ->
 implMethodEntry env disp o ifaceName typeArgs (ImplMethod mname pats body) =
   let tag = optionOr noneHeadTag (headTyconHead typeArgs)
   let key = implRouteKeyWord o ifaceName typeArgs None
-  -- #1113 Phase 4: `o` is the impl's own view of WHICH interface it implements
-  -- (resolve's `fillIfaceOccOrigin`), so `ifaceIdentity o ifaceName` is the same
-  -- word the DInterface arm mints — the identity was already in hand for `key`,
-  -- so the identity-keyed lookup costs nothing here.  Matched line-for-line by
-  -- `core_ir_lower.lowerImplMethod` (the evalModulesWith/cevalModules lockstep pair).
   let positions =
     lookupPositions (ifaceIdentity o ifaceName) ifaceName mname disp
   let inner = implMethodValue env pats body
@@ -184,8 +170,8 @@ sharedDefaultValue env pats body mname =
     (take nMethod pats ++ [receiver] ++ drop nMethod pats)
     body
 
--- coalesce all candidates for each method name into one VMulti, most-specific
--- (fewest type vars) first
+-- One dispatcher for each method name, its candidates in order of specificity (fewest
+-- type variables first).
 export
 coalesceImpls : List (String, (Int, Value e)) -> List (String, Value e)
 coalesceImpls scored =
@@ -215,7 +201,6 @@ implMethodNames : List Decl -> List String
 implMethodNames prog = dedup (flatMap implDeclNames prog)
 
 implDeclNames : Decl -> List String
--- #1037
 implDeclNames (DAttrib _ d) = implDeclNames d
 implDeclNames (DImpl { methods, ... }) = map implMethodName methods
 -- A default method's name needs its cell even when no impl supplies it, because

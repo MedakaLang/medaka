@@ -166,8 +166,7 @@ pStringJoin (VString sep) (VList vs) =
 pStringJoin _ _ = panic "stringJoin: bad operands"
 
 evalLastIndexOf : String -> String -> Option Int
--- The evaluator's `stringLastIndexOf` primitive: the LAST hit (not indexOf's first), and the
--- empty needle matches at the end of the haystack.
+-- The offset of the last hit.  An empty needle matches at the end of the haystack.
 -- lint-disable-next-line rule-stdlib-reimpl
 evalLastIndexOf n h =
   if n == "" then Some (stringLength h) else stringLastIndexOf n h

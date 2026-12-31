@@ -4,15 +4,8 @@
 import eval.marshal.{resultToValue, vStringList, vIntArray, vOptionString}
 import eval.value.{Value(..)}
 
--- ORACLE-ONLY frozen constants for the clock/GC externs.  These are the
--- DIFFERENTIAL-ORACLE bindings: the oracle drivers diff captured stdout, so a
--- real clock would make every golden nondeterministic.  They live in the pure
--- `externBindings` table and are OVERRIDDEN under `medaka run` by the real host
--- clock/GC prims in `ioExternBindings` (last-write-wins on the duplicate name —
--- see the note there).  Historically these WERE the only implementation, and the
--- comment here claimed "the interpreter has no FFI to the clock" — a fossil from
--- when eval.mdk was purely a value oracle.  It is compiled by the LLVM backend
--- and linked against runtime/medaka_rt.c; there is no FFI barrier.
+-- The oracle's clock and allocation count stand still, so its output is the same on
+-- every run.
 export
 pWallTimeSec : Value e -> <e> Value e
 pWallTimeSec _ = VFloat 1700000000.0
@@ -40,7 +33,6 @@ export
 pRegionLeave : Value e -> Value e -> <e> Value e
 pRegionLeave _ x = x
 
--- ── Clock / GC (was: frozen constants) ────────────────────────────────────
 export
 pWallTimeSecIO : Value e -> <Clock | e> Value e
 pWallTimeSecIO _ = VFloat (wallTimeSec ())
@@ -60,13 +52,8 @@ export
 pAllocBytesIO : Value e -> <IO | e> Value e
 pAllocBytesIO _ = VFloat (allocBytes ())
 
--- ── Env ───────────────────────────────────────────────────────────────────
--- `args` is the interpreted PROGRAM's argv, not the host `medaka` process's:
--- under `medaka run [flags] prog.mdk a b c` the program must see ["a","b","c"].
--- The CLI's run arm knows where its own flags/target end, so it publishes the
--- trailing args here (setRef progArgsRef) before driving the evaluator; deriving
--- them inside eval.mdk would mean re-parsing the CLI's own grammar.  Default []
--- keeps every other driver (which never sets it) at "no program args".
+-- The program's own arguments, which are not the `medaka` process's.  The run driver
+-- sets them, for it knows where its own flags end; elsewhere there are none.
 export
 progArgsRef : Ref (List String)
 progArgsRef = Ref []
@@ -136,7 +123,6 @@ export
 pBuildDate : Value e -> Value e
 pBuildDate _ = VString (buildDate ())
 
--- ── Stdin ─────────────────────────────────────────────────────────────────
 export
 pReadLine : Value e -> <Stdin | e> Value e
 pReadLine _ = VString (readLine ())
@@ -158,10 +144,8 @@ pReadExactly : Value e -> <Stdin | e> Value e
 pReadExactly (VInt n) = vOptionString (readExactly n)
 pReadExactly _ = panic "readExactly: expected Int"
 
--- ── OS entropy ────────────────────────────────────────────────────────────
--- This binding is installed only by `medaka run`. It stays out of the
--- deterministic oracle table, and out of the test/repl capability list: those
--- processes draw through the seeded program stream (see runRngRef) instead.
+-- Only a running program has this one: `medaka test` and the REPL draw from the seeded
+-- stream (`runRngRef`), so that a seed repeats the run.
 export
 pOsEntropyBytes : Value e -> <Rand | e> Value e
 pOsEntropyBytes (VInt n) = vIntArray (osEntropyBytes n)

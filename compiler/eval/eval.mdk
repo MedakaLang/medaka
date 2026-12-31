@@ -1,15 +1,6 @@
--- Self-hosted eval stage — Stage-1 capstone, the tree-walking
--- interpreter.  SLICE 1: the engine core — literals, variables, application,
--- lambdas, let / letrec / let-groups, match (with guards), if, binary/unary
--- operators, tuples, lists, ADTs (constructors + pattern matching), and
--- recursion.  Deferred to later slices: records/refs/arrays/string-interp/
--- ranges/index/slice, externs (VPrim primitives), and typeclass method dispatch
--- (VMulti tag-filtering / VTypedImpl / EMethodRef / EDictApp).
---
--- The interpreter runs on the OCaml reference (so this code may use the full
--- prelude); only the FIXTURES it evaluates must be self-contained / prelude-free.
--- Validated by rendering pp_value of a program's `main` binding and diffing
--- against dev/eval_probe.exe (Eval.eval_program ~prelude:false → Eval.pp_value).
+-- The evaluator's drivers.  Each builds the environment of a program's modules, runs
+-- their initialisers in order and answers `main`, the captured output or the root
+-- module's environment.
 
 import eval.abort.{runtimePanic}
 import eval.clauses.{SitedClause}
@@ -45,27 +36,15 @@ import types.dispatch_keys.{buildCtorToType}
 import types.private_mangle.{mangleCtorCollisions}
 import types.program_facts.{ProgramFacts, emptyFacts}
 
--- #1542: per-module (modId -> file path) map, set once by the run driver from
--- the SAME loader-produced path map `resolvedErrorsByFile` already
--- uses for resolve-phase diagnostics (#41/#186/#1360) — reused here so a
--- RUNTIME error gets the same per-module attribution a resolve error already
--- gets.  Consulted only at module-env construction (buildModInfos), never on
--- the hot eval path, so it stays inert on every successful run.  Empty on
--- every non-`run` driver (doctests, prop runner, snapshot tool, oracles),
--- which then falls back to "" (moduleFileOf) — i.e. the whole `$__evalFile__`
--- tag/stamp mechanism below goes inert, leaving `currentEvalFile` exactly as
--- untouched as it was before this fix on every one of those drivers.
+-- The file each module id was loaded from, set by the drivers that know it.  An
+-- error at run time is reported in the file of the module it happened in, as the
+-- resolver's errors are.  Read only while the environments are built.
 export
 modulePathMap : Ref (List (String, String))
 modulePathMap = Ref []
 
--- Resolve a module id to its real file path via `modulePathMap`, falling
--- back to "" (NOT the bare module id) when the map has no entry.  "" is the
--- value `runtimePanic` already treats as "no file known" (its own fallback
--- to `currentEvalFile` fires exactly on f == ""), so an unmapped module
--- leaves attribution exactly as it was pre-fix instead of substituting a
--- synthetic id (e.g. a snapshot-tool fixture's `__main__`) that was never a
--- real, printable file.
+-- The file of module [mid], or "" when no driver named one, which `runtimePanic`
+-- reads as no file known.
 moduleFileOf : String -> String
 moduleFileOf mid = optionOr "" (lookupAssoc mid !modulePathMap)
 
@@ -84,12 +63,8 @@ evalMain : List Decl -> String
 evalMain prog =
   ppValue (runMain (evalOneFacts emptyFacts [] ("__main__", prog)))
 
--- Run the program for its OUTPUT (forcing `main`, whose IO side-effects append
--- to outputChunks) and return the captured stdout — diffs against === EVAL ===.
-
--- Like evalOutput, but drops any prelude function the user program redefines
--- (mirrors the reference's prelude_for shadow-drop) so a user `sum` doesn't
--- coalesce with the prelude's point-free `sum` into a mixed-arity VMulti.
+-- The output of a flat program.  A prelude function the program defines again is left
+-- out, for the two definitions would otherwise be clauses of one function.
 export
 evalOutputWithFacts : ProgramFacts -> List Decl -> List Decl -> String
 evalOutputWithFacts facts preludeDecls userDecls =
@@ -101,34 +76,21 @@ runMain binds = match lookupBinding "main" binds
   Some v => force v
   None => runtimePanic ENoMain noMainMsg
 
--- ── multi-module evaluation (per-module frames over a shared global) ───────
--- The prelude (core) installs GLOBALLY
--- (all its names global); each loaded module's top-level funDefs are LOCAL, so
--- same-named functions across modules stay isolated (Phase 110), while ctors
--- and impl methods coalesce GLOBALLY into one coherent VMulti per interface
--- method.  Modules arrive dependency-first (loader order); a module's `import`s
--- resolve to the exporting module's cells.  Every module is installed before any
--- value is initialised, so an initialiser sees all modules' impls.
+-- One module: its id, its declarations, its top-level clauses by name, its cells and
+-- its environment.
 --
--- UNTYPED path (no typecheck / dict-pass / marker), like evalOutput — correct
--- for programs without return-position dispatch (`pure`/`empty`) or
--- `=>`-constrained polymorphism, which is exactly the bootstrap's RKey-only
--- compiler source.  Simplification vs the reference: a module exposes ALL its
--- local funDef cells as exports (not just `pub` ones), which is correct for
--- programs that already passed resolve (a private name is never referenced
--- cross-module), plus the cells re-exported by a `pub import`.
--- parameterized over the value type (v := Value e), like EvalEnv — see the
--- kind-inference note on `Value`
+-- A module's functions are its own, so two modules may use one name; constructors and
+-- impl methods are shared by the whole program.  Modules arrive dependencies first,
+-- and every one is installed before any value is initialised, so an initialiser sees
+-- the impls of all of them.
 data ModInfo v =
   ModInfo String (List Decl) (List (String, List SitedClause)) (List (String, Ref v)) (EvalEnv v)
 
--- B2 (RUN-EFFECTS): evalModulesWith with EXTRA extern bindings installed alongside
--- externBindings — the seam `medaka run` uses to install real-I/O prims
--- (ioExternBindings) without them ever reaching the differential-oracle
--- drivers, so the oracle stays free of I/O regardless of what `e` is otherwise instantiated at.
--- [T-EVAL-LOCKSTEP] [facts] is the program's `ProgramFacts`: its dispositions
--- select the inherited defaults, and its evidence answers every method and
--- dictionary site; every environment built here carries it.
+-- The root module's names after the program is installed and initialised.
+-- [extraExterns] are installed after `externBindings` and win over it; [facts] gives
+-- the dispositions that select the inherited defaults and the evidence that answers
+-- every method and dictionary site.  `cevalModules` (ir/core_ir_eval.mdk) is the same
+-- driver over Core IR, and a fix to one belongs in the other.
 export
 evalModulesWith : ProgramFacts ->
   List (String, Value e) ->
@@ -140,16 +102,14 @@ evalModulesWith facts extraExterns preludeDecls modules =
     buildRootModuleStateWith facts extraExterns preludeDecls modules
   rootLocals mods
 
--- pass 1: allocate each module's local cells + build its env (imports resolved
--- against already-processed modules, since loader order is dependency-first)
+-- Each module's cells and environment, its imports read from the modules before it.
 --
--- `globalFrame` (the shared global FRAME) and `coreSurface` (the prelude's IMPORT
--- surface) are separate parameters because they disagree on exactly the names
--- `preludeShadowNames` moved into [privateCells]: in the global frame such a name
--- is the user's method dispatcher, while `import core as C` / `import core.{n as
--- p}` must reach the prelude's own standalone.  A single frame is first-match, so
--- one list cannot answer both.  A module's bare occurrence reads the frames
--- `moduleGlobalFrames` puts under its imports.
+-- [globalFrame] (the frame every module shares) and [coreSurface] (what an import of
+-- `core` binds) disagree on exactly the names `preludeShadowNames` moved into
+-- [privateCells]: in the global frame such a name is the user's method dispatcher,
+-- while `import core as C` and `import core.{n as p}` reach the prelude's function.
+-- A module's bare occurrence reads the frames `moduleGlobalFrames` puts under its
+-- imports.
 buildModInfos : ProgramFacts ->
   EnvFrame (Value e) ->
   List (String, Ref (Value e)) ->
@@ -163,11 +123,9 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreSurface sibling mo
     [] => []
     (mid, decls) :: rest =>
       let grps = groupsOf decls
-      -- A module's own constructors also live in its local frame (they stay in the
-      -- shared global for by-name / `Type(..)` cross-module imports).  The local copy
-      -- shadows the bare-name global, which is first-wins, so a module constructing a
-      -- ctor another module defines at a different arity (`map`'s arity-5 `Bin` vs
-      -- `set`'s arity-4 `Bin`) builds via its own `makeCtor` (else E-NOT-A-FUNCTION).
+      -- A module's own constructors also stand in its local frame, ahead of the shared
+      -- one, where the first of a name wins: `map` and `set` each declare a `Bin`, with
+      -- five fields and with four.
       let modCtors = collectCtors decls
       let localCells =
         map (n => (n, Ref VUnit)) (map fst grps ++ map fst modCtors)
@@ -179,11 +137,8 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreSurface sibling mo
       let importsByModule = importsMapFor sibling mid fullsSoFar exportsSoFar
       let coreExports = moduleCoreExports coreSurface localCells decls
       let imports = importFrameOf coreExports importsByModule decls
-      -- Tag this module's env with its own file, so a runtime error raised in it is
-      -- located in this file rather than the entry's.  The tag is LAST in the frame
-      -- list so an ordinary name lookup (which resolves in localCells/imports/
-      -- globalCells almost always) never reaches it — only the once-per-call lookup
-      -- in applyClosure/applyClosureF (below) ever searches this far.
+      -- The module's file, last but one in the frame list, so that only the lookup a
+      -- call makes for it (`withCallFile`) reaches that far.
       let fileTagFrame =
         ScanFrame [(evalFileTagName, Ref (VString (moduleFileOf mid)))]
       let menv =
@@ -202,21 +157,19 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreSurface sibling mo
           rest
   go [] [] mods
 
--- pass 2: install each module's funDef groups into its own cells (its env)
+-- Each module's functions and constructors, installed into its cells.
 installModGroups : List (ModInfo (Value e)) -> <e> Unit
 installModGroups [] = ()
 installModGroups ((ModInfo _ decls grps cells menv) :: rest) =
   installGroups menv cells grps
-  -- P0-9: install this module's own ctor values into its local cells (allocated
-  -- in buildModInfos), so map/set construct their own arity-correct `Bin`/`Tip`.
   let _ = match menv
     EvalEnv _ (localFrame :: _) =>
       installFrameConsts localFrame (collectCtors decls)
     _ => panic "module environment has no local frame"
   installModGroups rest
 
--- a module's impl methods / interface defaults close over ITS env but coalesce
--- into the shared global VMulti; the dispositions are those of [facts]
+-- A module's impl methods and interface defaults, which close over its environment and
+-- join the dispatchers all modules share.
 modImplEntries : ProgramFacts ->
   List ((String, String, String), List Int) ->
   ModInfo (Value e) ->
@@ -242,18 +195,9 @@ rootLocals [] = []
 rootLocals [ModInfo _ _ _ cells _] = map cellResult cells
 rootLocals (_ :: rest) = rootLocals rest
 
--- Like evalModulesWith but returns the root module's FULL eval frame — local ∪
--- imports ∪ globals — flattened to (name, value).  The prop runner evaluates a
--- prop body against this single frame, and a prop references not only the
--- file's own helpers (locals) and imported names but also prelude methods like
--- `eq`/`compare` (globals), which rootLocals alone omits.
---
--- B2 (RUN-EFFECTS), root-env variant: mirror of evalModulesWith for the
--- rootFullEnv path (prop runner + `test "…"` phase + repl).  Installs
--- `externBindings () ++ extraExterns` so a per-driver capability policy
--- (testCapableExterns) can override the frozen clock/GC constants without those
--- prims reaching the differential-oracle probes.  Shares its state with
--- evalModulesWith (`buildRootModuleStateWith`).
+-- `evalModulesWith`, answering every name the root module can read: its own, then its
+-- imports', then the global ones.  A prop or test body is evaluated against these, and
+-- it may name a prelude method such as `eq`.
 export
 evalModulesRootEnvFacts : ProgramFacts ->
   List (String, Value e) ->
@@ -284,15 +228,10 @@ buildRootModuleStateWith : ProgramFacts ->
   List (String, List Decl) ->
   <e> (List (ModInfo (Value e)), List (String, Ref (Value e)))
 buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
-  -- #1292: rename CROSS-UNIT-COLLIDING constructors to `<mid>__<Ctor>` before
-  -- anything below reads them, so the program-global `ctorToTypeRef` seeded on the
-  -- next lines stops folding two modules' same-named constructors into ONE entry
-  -- (which tagged every value of the loser's type with the winner's type, and
-  -- dispatched it to the wrong impl -- silently, at exit 0).  A no-op returning its
-  -- input BYTE-IDENTICAL when no constructor name is declared by two units, which
-  -- is every program without the bug.  Idempotent, so a caller that had to rename
-  -- earlier (tools/test_trees.mdk, whose `test`/prop bodies come out of this same
-  -- module list) costs nothing here.
+  -- Two modules may declare constructors of one name, and `ctorToTypeRef` has one entry
+  -- for a name: an entry they shared would give one type's values the other's impls.
+  -- So such constructors are renamed first.  Renaming twice changes nothing, which
+  -- tools/test_trees.mdk relies on.
   let (preludeDecls, modules) =
     mangleCtorCollisions facts.pfSibling preludeDecls0 modules0
   let externs = externBindings () ++ extraExterns
@@ -305,7 +244,6 @@ buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
   let disp = installDispatchTables dispositions allDecls
   let ctors = collectCtors allDecls
   let preludeGroups = groupsOf preludeDecls
-  -- S1-PRELUDE (a), #1497/#1492 — see `preludeShadowNames` for the full mechanism.
   let shadowNames = preludeShadowNames moduleDecls
   let (preludePrivate, preludeShared) =
     partition (g => contains (fst g) shadowNames) preludeGroups
@@ -347,9 +285,7 @@ buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
     mods
   (mods, globalCells)
 
--- Flatten the root module's frame stack (locals first, then imports, then
--- globals) to an assoc list — local names shadow imports shadow globals, which
--- is the lookup order in its EvalEnv.
+-- The root environment's names in the order a lookup reads them.
 rootFullEnv : ProgramFacts ->
   List (ModInfo (Value e)) ->
   List (String, Ref (Value e)) ->
@@ -381,9 +317,8 @@ evalModulesOutputFacts facts preludeDecls modules =
   let _ = runMain binds
   readOutput ()
 
--- `medaka run`'s output driver: evalModulesOutputFacts plus the real-I/O externs.
--- The row is `IO`: ioExternBindings spans FileRead/FileWrite/Env/Stdin/Stderr/
--- Clock, and `IO` stands for every host label the target grants.
+-- `medaka run --engine eval`'s driver: `evalModulesOutputFacts` with the externs that
+-- reach the host.  `IO` stands for every host label the target grants.
 export
 evalModulesOutputRunFacts : ProgramFacts ->
   List Decl ->
@@ -391,9 +326,8 @@ evalModulesOutputRunFacts : ProgramFacts ->
   <IO> String
 evalModulesOutputRunFacts facts preludeDecls modules =
   resetOutput ()
-  -- Only the real `medaka run` CLI driver reaches this function (never the
-  -- pure differential-oracle probes — see appendOutput/stashRunStdout above),
-  -- so this is the one place it is safe to arm the abort-time flush.
+  -- Only `medaka run` reaches this function, and only it may write the captured output
+  -- to the host when a program aborts.
   enableRunStdoutFlush ()
   performedLog := optionOr "" (getEnv "MEDAKA_PERFORMED_LOG")
   markPerformed "begin"
@@ -405,11 +339,8 @@ evalModulesOutputRunFacts facts preludeDecls modules =
   markPerformed (if output == "" then "end" else "call\tputStr\nend")
   output
 
--- ── 1-module eval wrappers over evalModulesWith ──
--- evalOneFacts / evalOneOutputFacts / evalOneRootEnvFacts run a SINGLE program as
--- the 1-element module map [(rootId, prog)] through the multi-module eval path:
--- the prelude is global and the one module's funDefs are locals, so for a module
--- with zero imports the root frame is locals ∪ globals.
+-- The three functions below run one program as the only module of its graph: the
+-- prelude is global and the program's functions are the module's own.
 export
 evalOneFacts : ProgramFacts ->
   List Decl ->
@@ -419,18 +350,13 @@ evalOneFacts facts preludeDecls (rootId, prog) =
   let rootFacts = oneModuleFacts facts preludeDecls rootId
   evalModulesWith rootFacts [] preludeDecls [(rootId, prog)]
 
--- run a single program for OUTPUT: the 1-module driver already forces the root
--- module's `main` for effects and returns captured stdout.
 export
 evalOneOutputFacts : ProgramFacts -> List Decl -> (String, List Decl) -> String
 evalOneOutputFacts facts preludeDecls (rootId, prog) =
   let rootFacts = oneModuleFacts facts preludeDecls rootId
   evalModulesOutputFacts rootFacts preludeDecls [(rootId, prog)]
 
--- the root module's FULL frame (locals ∪ imports ∪ globals) over [extraExterns]:
--- the prop runner needs prelude methods (eq/compare) visible, and repl installs a
--- capability list (testCapableExterns) so an interactive session sees the real
--- clock/stderr.
+-- [extraExterns] as `evalModulesWith` takes them: the REPL passes `testCapableExterns`.
 export
 evalOneRootEnvFacts : ProgramFacts ->
   List (String, Value e) ->

@@ -28,11 +28,8 @@ matchPat (PTuple pats) (VTuple vals) = matchPats pats vals
 -- Match both spines together: an empty-list test must not scan the value.
 matchPat (PList pats) (VList vals) = matchPats pats vals
 matchPat (PAs x _ _ p) v = matchAs x p v
--- #1462: the constructor is part of the pattern's identity, exactly as in the
--- `VCon` arm below — a record pattern selects an arm by CONSTRUCTOR first and
--- by label set second.  Binding the ctor to `_` here made an arm naming only
--- labels a sibling constructor also declares fire on that sibling, diverging
--- from the native binary (which compares the tag).
+-- A record pattern selects by constructor first: another constructor of the type may
+-- declare the same labels.
 matchPat (PRec ctor _ fields _) (VRecord ctor2 recFields)
   | ctor == ctor2 = matchRecFields fields recFields
   | otherwise = None
@@ -47,8 +44,8 @@ matchPat (PRng (LChar lo) (LChar hi) incl) (VChar c)
   | inCharRange c lo hi incl = Some []
 matchPat (PRng (LByte lo) (LByte hi) incl) (VInt v)
   | inIntRange v lo hi incl = Some []
--- the first alternative that matches, its bindings in the order the or-pattern
--- binds them (its first alternative's), which the slots `annotate` numbers follow
+-- The first alternative that matches.  Its bindings stand in the order the or-pattern
+-- binds them, its first alternative's, which the slots `annotate` numbers follow.
 matchPat (POr alts) v =
   map (orderBinds (patBindings (POr alts))) (findMap (a => matchPat a v) alts)
 matchPat (PAnn p _ | PLoc _ p) v = matchPat p v

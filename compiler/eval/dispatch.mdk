@@ -13,7 +13,7 @@ import types.dispatch_keys.{tupleHeadTag}
 import types.private_mangle.{displayCtorName}
 import types.route_key.{typeTagName}
 
--- runtime "head type" tag for a value, for filtering VMulti candidates
+-- The name of the type a value belongs to, by which a dispatcher filters its candidates.
 runtimeTypeTag : Value e -> Option String
 runtimeTypeTag (VInt _) = Some "Int"
 runtimeTypeTag (VFloat _) = Some "Float"
@@ -52,9 +52,8 @@ reTag t key pos seen r
   | awaitsArgs r = VTypedImpl t key pos seen r
   | otherwise = r
 
--- filter VMulti candidates by the arg's runtime tag, but only those candidates
--- that are at a dispatching slot; if every tagged candidate is filtered out,
--- keep the original set
+-- The candidates the argument's tag admits.  Only those whose current slot dispatches
+-- are filtered, and if none is left the whole set stands.
 export
 filterByTag : List (Value e) -> Value e -> List (Value e)
 filterByTag vs arg
@@ -99,9 +98,8 @@ undecidableCand : String -> Value e -> Bool
 undecidableCand tag v =
   isDispatching v && matchesTag tag v && not (hasLaterSlot v)
 
--- is there a dispatching slot AFTER the argument being applied right now?  [seen] is
--- the count of arguments already consumed, so the slot now being filled is [seen] and
--- anything strictly greater can still discriminate.
+-- Whether an argument after the current one can still tell the candidate from another.
+-- [seen] arguments were applied before, so the current one has that index.
 hasLaterSlot : Value e -> Bool
 hasLaterSlot (VTypedImpl _ _ pos seen _) = anyList (> seen) pos
 hasLaterSlot _ = False
@@ -123,8 +121,7 @@ twoDistinctKeys (v :: rest) seen
   | ifaceRivalSeen (candIfaceKey v) seen = True
   | otherwise = twoDistinctKeys rest (candIfaceKey v :: seen)
 
--- an earlier candidate of the SAME interface word carrying a DIFFERENT canonical
--- key — the only pair the runtime tag was asked to tell apart and could not.
+-- Whether an earlier candidate has the interface of this one and another key.
 ifaceRivalSeen : (String, String) -> List (String, String) -> Bool
 ifaceRivalSeen _ [] = False
 ifaceRivalSeen (i, k) ((i2, k2) :: rest)
@@ -138,11 +135,8 @@ candKey : Value e -> String
 candKey (VTypedImpl _ k _ _ _) = k
 candKey _ = ""
 
--- the `<iface word>` head of a canonical impl key.  `implRouteKeyWord` joins its
--- three components with `|` and the iface word is the first, so the head of the
--- split IS the word — and a value carrying no key ("") splits to [""], which
--- groups the keyless candidates together where `candKey` already makes them
--- indistinguishable.
+-- The interface word of a candidate's canonical key, its first `|`-separated field
+-- (`implRouteKeyWord`); "" for a candidate with no key.
 candIface : Value e -> String
 candIface v = match splitOnChar '|' (candKey v)
   [] => ""
@@ -181,11 +175,10 @@ selectedImplBody : Value e -> Value e
 selectedImplBody (VTypedImpl _ _ _ _ body) = body
 selectedImplBody other = other
 
--- Once a route has pinned a single impl, strip the dispatch wrapper iff its body
--- is a terminal value (a nullary return-position method like `empty`/`minBound`
--- that is never applied — its wrapper must not leak into the program).  A body
--- still awaiting application (a closure / partial impl, e.g. `pure`) keeps the
--- wrapper so `apply` strips the tag on application.
+-- The impl a route selected, without its wrapper when its body is already a value: a
+-- method with no parameters, such as `empty`, is never applied, and the wrapper would
+-- be read as the value.  A body that awaits an argument keeps the wrapper, and
+-- application removes it.
 stripResolved : Value e -> <e> Value e
 stripResolved (v@(VTypedImpl _ _ _ _ inner)) = stripBody v inner
 stripResolved v = v

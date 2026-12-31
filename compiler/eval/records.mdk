@@ -64,9 +64,7 @@ variantReceiver site con (v@(VCon con' _ | VRecord con' _))
   | otherwise = v
 variantReceiver _ _ v = v
 
--- variant (named-field constructor) update: `Con { base | f = v … }`.
--- Looks up the constructor's field order from ctorFieldOrdersRef, then replaces
--- positional values for the named fields in `updates`, keeping the rest.
+-- The variant [v] with [updates] in place of its fields of those names.
 export
 evalVariantUpdate : String -> Value e -> List (String, Value e) -> Value e
 evalVariantUpdate con (VCon _ vals) updates =

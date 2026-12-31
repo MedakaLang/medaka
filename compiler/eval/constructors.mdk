@@ -9,9 +9,7 @@ import list.{zip}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.util.{listLen, reverseL}
 
--- ── typeclass dispatch: ctor→type table + runtime tag ─────────────────────
--- A process-global ctor→type map;
--- evalProgram seeds it before any dispatch.  Reading it stays pure (ref read).
+-- The type that owns each constructor.  A driver fills it before evaluation starts.
 export
 ctorToTypeRef : Ref (List (String, String))
 ctorToTypeRef = Ref []
@@ -38,7 +36,6 @@ namedCtorFields : String -> List (Value e) -> Option (List (String, Value e))
 namedCtorFields ctor vals =
   map (order => zip order vals) (omLookup ctor !ctorFieldOrdersRef)
 
--- ── constructor builders ──────────────────────────────────────────────────
 export
 makeCtor : String -> Int -> Value e
 makeCtor name arity = makeCtorGo name arity []
@@ -48,7 +45,6 @@ makeCtorGo name arity acc
   | arity <= 0 = VCon name (reverseL acc)
   | otherwise = VPrim (v => makeCtorGo name (arity - 1) (v :: acc))
 
--- ── program driver ────────────────────────────────────────────────────────
 export
 collectCtors : List Decl -> List (String, Value e)
 collectCtors prog = flatMap ctorsOfDecl prog
@@ -67,8 +63,7 @@ payloadArity : ConPayload -> Int
 payloadArity (ConPos tys) = listLen tys
 payloadArity (ConNamed fs _) = listLen fs
 
--- True/False plus `otherwise` (a trivial prelude binding ubiquitous in guards;
--- the eval_probe oracle injects the same so prelude-free fixtures can use it)
+-- `True`, `False` and `otherwise`, which a program with no prelude also uses.
 export
 boolSeeds : List (String, Value e)
 boolSeeds =

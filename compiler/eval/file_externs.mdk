@@ -6,32 +6,6 @@ import eval.marshal.{
 }
 import eval.value.{Value(..)}
 
--- ── run-path real-I/O externs (B2, RUN-EFFECTS) ────────────────────────────
--- Real-I/O primitives installed ONLY by `medaka run`'s driver
--- (evalModulesOutputRunFacts) — never by the differential-oracle drivers, so the
--- oracle never performs real I/O regardless of what `e` is otherwise instantiated at.
---
--- evalModulesWith installs `externBindings () ++ extraExterns` through the index
--- in list order: it selects the first cell and writes each duplicate entry in
--- turn, so the last entry wins. An extern
--- present in BOTH tables resolves to the ioExternBindings one under `medaka run`
--- and to the externBindings one under the oracle.  That is deliberate for the
--- clock/GC/stderr prims: the oracle keeps its DETERMINISTIC frozen constants (it
--- diffs output, so a real clock would make it nondeterministic), while `run` — the
--- production engine — gets the real host clock.  Before this seam existed the
--- frozen constants were the ONLY implementation, so `medaka run` silently reported
--- every elapsed interval as 0.0 and silently discarded every byte of stderr.
---
--- Stderr is unbuffered, stdout is not.  putStr/putStrLn append to `outputChunks` and
--- the CLI prints the buffer after `main` returns; ePutStr/ePutStrLn below write
--- through to the host stderr IMMEDIATELY.  Streaming is the right call for a
--- diagnostic channel: a log line that only appears after the program finishes is
--- much less useful, and — unlike buffered stdout, which is lost when a program
--- panics — a streamed stderr line survives the abort.  The cost is that stdout and
--- stderr do not interleave in real time when both are redirected to one file;
--- that is a property of the buffered-stdout design, tracked separately as
--- "`run` drops stdout on panic", and streaming stderr is a step toward, not away
--- from, fixing it.
 export
 pReadFile : Value e -> <FileRead | e> Value e
 pReadFile (VString path) = match readFile path
@@ -90,7 +64,6 @@ pHashFile (VString path) = match hashFile path
   Err m => VCon "Err" [VString m]
 pHashFile _ = panic "hashFile: not a String"
 
--- ── File ──────────────────────────────────────────────────────────────────
 export
 pCopyFile : Value e -> Value e -> <FileRead, FileWrite | e> Value e
 pCopyFile (VString src) (VString dst) = unitResultToValue (copyFileRaw src dst)
@@ -161,7 +134,7 @@ pListDir : Value e -> <FileRead | e> Value e
 pListDir (VString path) = resultToValue (map vStringList (listDir path))
 pListDir _ = panic "listDir: not a String"
 
--- statFile : String -> Result String (Int, Bool, Bool, Float)  (size, isDir, isFile, mtime)
+-- Its size, whether it is a directory, whether it is a file, and its modification time.
 export
 pStatFile : Value e -> <FileRead | e> Value e
 pStatFile (VString path) = resultToValue (map statTuple (statFile path))

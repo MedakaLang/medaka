@@ -46,19 +46,12 @@ import support.util.{listLen, reverseL, isNonEmptyL}
 import types.expr_loc.{noTrapLoc, isNoLoc, exprStartLoc}
 import types.route_key.{evDictRoutesIn, evMethodRoutesIn, MethodAnswer}
 
--- ── application ───────────────────────────────────────────────────────────
--- non-colliding alias of `apply` for importers: the prelude (core.mdk) also
--- binds `apply` (function application), so `import eval.{apply}` is ambiguous at
--- a call site; `applyValue` lets core_ir_eval.mdk reuse this runtime's value
--- application unambiguously.
+-- `apply` under another name, for a module that also has the prelude's.
 export
 applyValue : Value e -> Value e -> <e> Value e
 applyValue f x = apply f x
 
--- P0-2(a): guard the host C-stack against unbounded non-tail recursion.  We
--- increment a depth counter on entry, raise a clean E-STACK-OVERFLOW past the
--- limit, and decrement on the balanced return (a runtimePanic is noreturn, so a
--- tripped guard just exits — the counter never needs unwinding).
+-- Applies [f] to one argument, counting the depth of calls for `evalDepthLimit`.
 export
 apply : Value e -> Value e -> <e> Value e
 apply f x =
@@ -109,8 +102,8 @@ applyOpt : Value e -> Value e -> <e> Option (Value e)
 applyOpt (VClosure env pats body site) arg = applyClosure env pats body site arg
 applyOpt (VClosureF env pats f) arg = applyClosureF env pats f arg
 applyOpt (VPrim f) arg = Some (f arg)
--- an impl method with no parameters that tag dispatch selected: this application
--- is its one occurrence
+-- An impl method with no parameters that tag dispatch selected: this application is
+-- its one occurrence.
 applyOpt (VThunk f) arg = applyOpt (f ()) arg
 applyOpt (VTypedImpl t key pos seen inner) arg =
   applyTyped t key pos seen inner arg
@@ -145,14 +138,14 @@ markFunSite (v@(VClosure env _ _ site))
 markFunSite (VMulti (v :: _)) = markFunSite v
 markFunSite _ = ()
 
--- the file a closure's module was loaded from, as `withCallFile` stamps it
+-- Makes the file a closure's module was loaded from the current one.
 stampDefiningFile : EvalEnv (Value e) -> <e> Unit
 stampDefiningFile env = match lookupEnvOpt env evalFileTagName
   Some (VString file) => currentEvalFile := file
   _ => ()
 
--- pass the arg to the impl's inner value, preserving the dispatch tag across
--- partial applications (so later args still route to the same impl)
+-- Applies an impl's method, keeping the wrapper on a partial application so that later
+-- arguments reach the same impl.
 applyTyped : String ->
   String ->
   List Int ->
@@ -163,14 +156,13 @@ applyTyped : String ->
 applyTyped t key pos seen inner arg =
   map (reTag t key pos (seen + 1)) (applyOpt inner arg)
 
--- a constrained-function occurrence: apply one runtime dictionary per resolved
--- route as a leading argument (matching the dict params dict_pass prepended).
+-- A constrained function's occurrence: one dictionary for each route, applied ahead of
+-- its arguments.
 export
 applyDicts : EvalEnv (Value e) -> Value e -> List Route -> <e> Value e
 applyDicts env v routes = fold (acc r => apply acc (dictOfRoute env r)) v routes
 
--- apply an already-built list of VDict values directly (forwards an impl's
--- own requires into its body at a return-position RDictFwd site).
+-- Applies dictionaries that are built already.
 export
 applyValues : Value e -> List (Value e) -> <e> Value e
 applyValues v args = fold apply v args
@@ -208,9 +200,7 @@ applyClosure env ((PVar name _ _) :: ps) body site arg =
 applyClosure env (p :: ps) body site arg =
   map (binds => VClosure (extendEnv env binds) ps body site) (matchPat p arg)
 
--- VClosureF analog of applyClosure: the body is a host fn run on the fully-
--- extended env once the last param binds; partial application keeps the same
--- body fn and grows env (mirrors VClosure exactly).
+-- `applyClosure` for a `VClosureF`.
 export
 applyClosureF : EvalEnv (Value e) ->
   List Pat ->
@@ -229,7 +219,7 @@ applyClosureF env ((PVar name _ _) :: ps) f arg =
 applyClosureF env (p :: ps) f arg =
   map (binds => VClosureF (extendEnv env binds) ps f) (matchPat p arg)
 
--- a guard chain that fell through (VFallthrough) means this clause didn't match
+-- `None` when the clause's guards all failed, so that dispatch tries the next clause.
 fallthroughToNone : Value e -> Option (Value e)
 fallthroughToNone VFallthrough = None
 fallthroughToNone v = Some v
@@ -249,12 +239,10 @@ collectPartials acc (v :: rest) arg = match applyOpt v arg
     else
       Some r
 
--- ── the evaluator ─────────────────────────────────────────────────────────
 export
 eval : EvalEnv (Value e) -> Expr -> <e> Value e
 eval _ (ELit (LInt n)) = VInt n
--- PLAN.md #11: dictPass rewrites every ENumLit to ELit before eval; these arms
--- are defensive for an untyped/non-elaborate eval path (a bare int → VInt).
+-- Elaboration turns every `ENumLit` into an `ELit`; an untyped program keeps them.
 eval _ (ENumLit n _ _) = VInt n
 eval _ (ELit (LFloat f)) = VFloat f
 eval _ (ELit (LU64 hi lo)) = VU64 hi lo
@@ -280,21 +268,11 @@ eval env (ERef x (Global (i@(Ident NsValue _ n))))
         None => lookupEnv env x
       None => lookupEnv env x
 eval env (ERef x _) = if startsWithAt x then VUnit else lookupEnv env x
--- DORMANT consume arm for the §2.0 lexical-addressing EMIT half: handles an
--- `EVarAt` node (produced by annotate.mdk's annotateProgram) by slot-indexing
--- the frame the address names.  It is NOT wired into the eval pipeline — the
--- drivers do not run annotateProgram, so the AST tree-walker never sees an
--- `EVarAt` (plain `EVar` by-name lookup is used).  Kept as validated Stage-2
--- scaffolding: measured neutral/regressive under THIS tree-walker (the indexed
--- lookup is itself interpreted Medaka, so it doesn't beat the by-name scan it
--- replaces — see PERF-NOTES.md), but the addresses become a real native index
--- in a bytecode VM, where consuming them pays off.  Activate by running
--- annotateProgram in evalProgram/evalModulesWith.
+-- No driver runs `annotateProgram`, which makes these nodes, before evaluation: the
+-- indexed lookup is no faster here than the scan by name
+-- (archive/design/PERF-NOTES.md).
 eval env (EVarAt x addr) =
   if startsWithAt x then VUnit else lookupAtAddr env x addr
--- #2705: the occurrence's answer comes from the evidence of the program facts
--- the environment carries, not from cells on the node — the same seam
--- `EDictAt` crosses below.
 eval (env@(EvalEnv facts _)) (EMethodAt name _ ev) =
   evalMethodAtEv env name (evMethodRoutesIn facts.pfEvidence ev)
 
@@ -334,18 +312,12 @@ eval env (EAnnot (EBinOp op l r _) (TyCon { tyConName = tag }))
 eval env (EAnnot e _) = eval env e
 eval env (EHeadAnnot e _) = eval env e
 eval env (EBlock stmts) = evalBlock env stmts
--- EIndex is desugared to an `index` method call before eval (Phase #16b); the
--- built-in index path is retired, so no `EIndex` arm here.  ESlice is likewise
--- desugared to a `slice` method call before eval (#670); a surviving ESlice
--- is a desugar-ordering bug and hits the loud catch-all below, so no arm here.
+-- `EIndex` and `ESlice` have no arm: `desugar` makes them calls of `index` and `slice`.
 eval env (ERangeList lo hi incl) =
   evalRange (eval env lo) (eval env hi) incl rangeListMk
 eval env (ERangeArray lo hi incl) =
   evalRange (eval env lo) (eval env hi) incl rangeArrayMk
--- ELoc records the current source location before recursing.  runtimePanic reads
--- currentEvalLoc so a runtime error carries file:L:C.  Purely a side channel
--- for diagnostics: on a successful eval nothing reads it, so valid-program
--- output is byte-identical.
+-- A location is recorded for `runtimePanic` before its expression is evaluated.
 eval env (ELoc l (EMatch scrut arms)) =
   updateEvalLoc l
   evalMatch l env (eval env scrut) arms
@@ -442,8 +414,6 @@ evalMethodAtEv : EvalEnv (Value e) -> String -> MethodAnswer -> <e> Value e
 evalMethodAtEv env name m =
   evalMethodAt env name m.maIface m.maRoute m.maImplRoutes m.maMethodRoutes
 
--- Every route is a genuine method dispatch: resolve the VMulti past any nearer same-
--- named standalone shadow with lookupMethod (C5), then narrow.
 evalMethodAt : EvalEnv (Value e) ->
   String ->
   String ->
@@ -457,28 +427,14 @@ evalMethodAt env name iface route implRoutes methodRoutes =
   let (narrowed, fwdReqs0) = methodAtNarrow env lm routed
   applyMethodDicts env name routed narrowed fwdReqs0 implRoutes methodRoutes
 
--- SHARED by eval.mdk's EMethodAt arm and core_ir_eval.mdk's CMethod arm.  The two
--- parallel interpreters MUST agree here value-for-value (DICT-SEMANTICS §7), and
--- they had ALREADY drifted: the CMethod arm's comment claimed it "mirrors eval.mdk
--- exactly" while carrying neither the awaitsArgs guard nor the fwdReqs truncation.
--- Single implementation ⇒ they cannot drift again.
+-- Applies a narrowed method to its dictionaries: [methodRoutes] the method-level ones,
+-- [implRoutes] and [fwdReqs] those of the impl's `requires`.  `ceval`'s `CMethod` arm
+-- calls this too, because the two evaluators must agree on it
+-- (docs/spec/DICT-SEMANTICS.md §7).
 --
--- ARGSTAMP-UNIFY / genuine #21 (the `fwdReqs` truncation): the forwarding dict can be
--- OVER-provisioned (a List-tagged dict may carry an element req that THIS method's
--- List impl does not consume — two interfaces sharing the head tag, only one with
--- `requires`).  Emit tolerates this by loading only the matched impl's reqCount
--- dicts; mirror that — forward only the first reqCount of the dict's reqs
--- (reqCount=0 ⇒ none).
---
--- Phase 103 (the `awaitsArgs` guard): only fold method-/impl-dicts and forwarded
--- requires onto a value still awaiting application.  A terminal NULLARY
--- return-position impl body (`def = []`, stripped to a bare value by stripResolved)
--- takes no dict params — dict_pass's usesImplDict gate adds none — so applying the
--- route's dicts would over-apply to a constructor/scalar ("applied non-function").
--- Drop them when the narrowed value awaits no args.  NOTE this guard is a NECESSARY
--- but not SUFFICIENT proxy for "the callee declares dict params" — a terminal body
--- that still takes VALUE params awaits args and slips through it; that is #413, which
--- implDictRoutes (below) closes properly by consulting the declared count.
+-- A method already narrowed to a value (`def = []`) takes no dictionary, so all are
+-- dropped.  One that awaits arguments may still take fewer than the site has, and
+-- `lookupMethodReqCountOpt` says how many.
 export
 applyMethodDicts : EvalEnv (Value e) ->
   String ->
@@ -489,12 +445,10 @@ applyMethodDicts : EvalEnv (Value e) ->
   List Route ->
   <e> Value e
 applyMethodDicts env name route narrowed fwdReqs0 implRoutes methodRoutes =
-  -- ONE indexed lookup per dispatch, less the method-level dictionaries, which the
-  -- definition's leading dictionary parameters count and [methodRoutes] already
-  -- supplies.  Both consumers below derive from this single Option: fwdReqs wants it
-  -- as a count (absent ⇒ 0), implDictRoutes wants the absent/present distinction.  A
-  -- narrowed candidate is asked by its own canonical key, which names one interface's
-  -- impl where the route tag may name a head several interfaces implement.
+  -- The declared count includes the method-level dictionaries, which [methodRoutes]
+  -- supplies, so they are subtracted.  The method is looked up by the candidate's own
+  -- key, which names one interface's impl where a route's word may name a head several
+  -- interfaces implement.
   let word = narrowedWord env route narrowed
   let reqCount =
     map
@@ -514,7 +468,7 @@ applyMethodDicts env name route narrowed fwdReqs0 implRoutes methodRoutes =
 evalFieldAssign : EvalEnv (Value e) -> FieldAssign -> <e> (String, Value e)
 evalFieldAssign env (FieldAssign k e) = (k, eval env e)
 
--- bare sequential block: value of the last statement is the block's result
+-- A block's value is that of its last statement.
 evalBlock : EvalEnv (Value e) -> List DoStmt -> <e> Value e
 evalBlock _ [] = VUnit
 evalBlock env [DoExpr e] = eval env e
@@ -698,16 +652,11 @@ evalOr env (VBool False) r = eval env r
 evalOr env (VCon "False" []) r = eval env r
 evalOr _ _ _ = panic "'||' on non-Bool"
 
--- P0-2(a): evaluator recursion-depth guard.  The tree-walker recurses on the
--- host C stack (`eval`->`apply`->`eval`...) with no TCO, so a deep non-tail
--- recursion (e.g. `loop n = 1 + loop (n-1)`) exhausts the 256 MB worker stack
--- and dies with a bare SIGBUS.  Every function application flows through
--- `apply`, so a balanced inc/dec counter there bounds the call depth: past the
--- limit we raise a clean coded E-STACK-OVERFLOW *before* the hard crash.  The
--- limit is tuned just under where `medaka run` empirically hard-crashes for the
--- simplest per-frame program (~28-29k apply frames on the -O0 CLI build); the
--- native signal backstop (runtime/medaka_rt.c) is the ultimate guarantee for
--- heavier-per-frame programs that would crash below this bound.
+-- How many calls of `apply` are open.  The evaluator recurses on the host's stack and
+-- removes no tail call, so without a bound a deep recursion ends in a signal.  The
+-- limit is a little under the depth at which the simplest program crashes `medaka run`
+-- (about 28,000 calls on an unoptimised build).  A program with larger frames can
+-- crash below it, and the runtime's signal handler (runtime/medaka_rt.c) reports that.
 evalDepthRef : Ref Int
 evalDepthRef = Ref 0
 

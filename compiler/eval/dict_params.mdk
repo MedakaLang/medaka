@@ -11,26 +11,15 @@ import types.dispatch_keys.{buildIfaceDispatch}
 import types.disposition.{DispositionTable, inheritorsOf}
 import types.route_key.{implRouteKeyWord, ifaceWordOf}
 
--- ARGSTAMP-UNIFY / genuine #21: per (impl-method-name, route-word) the number of
--- LEADING dict params the elaborated impl method consumes.  An arg-position RDict site
--- forwards the dispatch dict's nested reqs, but the dict can be OVER-provisioned
--- (the structural dict route + the requires-only impl table can attribute an
--- element req to a List-tagged dict even when THIS method's List impl has no
--- `requires` — two interfaces sharing the head tag).  Emit tolerates this (its
--- dispatch chain loads only reqCount of the matched impl); eval must too: forward
--- only the first reqCount of the dict's reqs.  None ⇒ no entry ⇒ method takes 0
--- leading dicts (forward none).
+-- For each method and instance word, the number of leading dictionary parameters the
+-- impl's method takes.  A dictionary can carry more `requires` than one method's impl
+-- takes, when impls of two interfaces share a head, so an application passes this many.
 methodReqCountRef : Ref (OrdMap (OrdMap Int))
 methodReqCountRef = Ref omEmpty
 
--- The dispatch table and the req-count index applyMethodDicts consults are derived
--- from the SAME decl list and are only correct together, so every driver installs
--- them through ONE call.  (#413's fix shipped as a shared `applyMethodDicts` that both interpreters
--- call — but only eval.mdk's drivers filled methodReqCountRef, so on the Core-IR
--- interpreter the lookup always returned None and the fix was INERT.  Sharing the
--- code is not sharing the DATA: bind them here so a driver cannot install one
--- without the other.)  [dispositions] is the elaboration's table, `None` for an
--- untyped program.
+-- Installs the tables an occurrence's application reads.  They are right only when they
+-- come from one list of declarations, so every driver installs them with this call.
+-- [dispositions] is the elaboration's table, `None` for an untyped program.
 export
 installDispatchTables : Option DispositionTable ->
   List Decl ->
@@ -85,8 +74,8 @@ implMethodReqCounts dt (DAttrib _ d) = implMethodReqCounts dt d
 implMethodReqCounts _ (DImpl { iface, tys, methods, implOrigin, ... }) =
   let key = implRouteKeyWord implOrigin iface tys None
   map (implMethodReqCountEntry key) methods
--- an inherited default's entry takes its receiver after its own method-level
--- dictionaries (`inheritedDefaultEntries`)
+-- An inherited default's entry takes its receiver after its own method-level
+-- dictionaries (`inheritedDefaultEntries`).
 implMethodReqCounts (Some dt) (DInterface { name, ifaceOrigin, methods, ... }) =
   flatMap (inheritedDefaultReqCounts dt (ifaceWordOf ifaceOrigin name)) methods
 implMethodReqCounts _ _ = []
@@ -105,9 +94,8 @@ implMethodReqCountEntry : String -> ImplMethod -> ((String, String), Int)
 implMethodReqCountEntry key (ImplMethod mname pats _) =
   ((mname, key), leadingImplDictPats pats)
 
--- Count the ABI already written into the dict-passed definition.  Deriving this
--- from a bare method-name signature is ambiguous when unrelated interfaces reuse a
--- method name, the same collision that makes the canonical alias live.
+-- The leading dictionary parameters the elaborated definition has.  The method's
+-- signature cannot answer this by name, since unrelated interfaces reuse names.
 export
 leadingImplDictPats : List Pat -> Int
 leadingImplDictPats ((PVar x _ _) :: rest) =
@@ -134,18 +122,9 @@ export
 subClampZero : Int -> Int -> Int
 subClampZero a b = if a - b < 0 then 0 else a - b
 
--- #413: Option-returning.  A MISSING entry (a route word no impl of this method is
--- filed under — a tag the route never narrowed) must stay distinguishable from a
--- genuine reqCount of 0:
---   * Some 0 = "this impl DOES define the method, and it declares NO leading dict
---     params" (a terminal body like `s _ = 2`, which dict_pass gave none because it
---     reads none) ⇒ the call site's impl dicts must be DROPPED, or the dict lands in
---     the first value param.  That is #413.
---   * None  = no entry answers, and the call site's dicts pass through unchanged.
--- Every inherited default has an entry too: it takes its method-level dictionaries
--- and then one more, its receiver (`inheritedDefaultReqCounts`).
--- Callers take the indexed Option once and derive every consumer from it (see
--- applyMethodDicts).
+-- How many leading dictionary parameters the impl of [method] at an instance word
+-- takes.  `Some 0` is an impl that takes none, so a call site's dictionaries are
+-- dropped; `None` is a word no impl is filed under, and they pass unchanged.
 export
 lookupMethodReqCountOpt : String -> String -> Option Int
 lookupMethodReqCountOpt mname tag = do

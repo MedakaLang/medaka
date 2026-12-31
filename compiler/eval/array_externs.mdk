@@ -55,17 +55,12 @@ pArrayMakeWith (VInt n) f =
   VArray array
 pArrayMakeWith _ _ = panic "arrayMakeWith: bad operands"
 
--- arrayCopy : Array a -> Array a — a fresh, mutation-independent copy.  Routes
--- to the host `arrayCopy` extern (this file is itself compiled by the native
--- compiler and links against the C runtime, so the runtime extern is in
--- scope).
+-- A fresh array that shares nothing with the first.
 export
 pArrayCopy : Value e -> <e> Value e
 pArrayCopy (VArray a) = VArray (arrayCopy a)
 pArrayCopy _ = panic "arrayCopy: not an Array"
 
--- arraySetUnsafe : Int -> a -> Array a -> Unit — mutate slot i in place.
--- Routes to the host arraySetUnsafe extern (the native Array is mutable).
 export
 pArraySetUnsafe : Value e -> Value e -> Value e -> <e> Value e
 pArraySetUnsafe (VInt i) v (VArray a) =
@@ -73,9 +68,6 @@ pArraySetUnsafe (VInt i) v (VArray a) =
   VUnit
 pArraySetUnsafe _ _ _ = panic "arraySetUnsafe: bad operands"
 
--- arrayFill : a -> Array a -> Unit — set every slot to v.  Takes no
--- callback, so it delegates straight to the host extern (unlike the sorts and
--- arrayMakeWith below, whose function argument is a Value closure).
 export
 pArrayFill : Value e -> Value e -> <e> Value e
 pArrayFill v (VArray a) =
@@ -83,9 +75,8 @@ pArrayFill v (VArray a) =
   VUnit
 pArrayFill _ _ = panic "arrayFill: not an Array"
 
--- arrayBlit : Array a -> Int -> Array a -> Int -> Int -> Unit
--- Copies len elements from src[srcOff..] into dst[dstOff..] in place; the two
--- regions may overlap in one array.
+-- [len] elements of [src] from one offset into [dst] at another.  The two regions may
+-- overlap in one array.
 export
 pArrayBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
 pArrayBlit (VArray src) (VInt srcOff) (VArray dst) (VInt dstOff) (VInt len) =
@@ -93,10 +84,8 @@ pArrayBlit (VArray src) (VInt srcOff) (VArray dst) (VInt dstOff) (VInt len) =
   VUnit
 pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
 
--- ── byte-block kernel (the `ByteBlock` builtin) ───────────────────────────
--- The native cell packs one byte per byte; the backing here is an `Array Int`,
--- so the one thing the engines must agree on is the 0..255 element domain.  The
--- native store truncates to the low eight bits, so every write here masks.
+-- The backing of a `ByteBlock` here is an `Array Int`.  The native store truncates to
+-- the low eight bits, so every write here masks.
 
 lowByte : Int -> Int
 lowByte n = bitAnd n 255
@@ -107,7 +96,7 @@ blockLength n
   | n < 0 = runtimePanic EPanic "byteBlockMake: invalid buffer length"
   | otherwise = n
 
--- byteBlockMake : Int -> ByteBlock — a fresh block of n zero bytes.
+-- A block of n zero bytes.
 export
 pByteBlockMake : Value e -> <e> Value e
 pByteBlockMake (VInt n) = VByteBlock (arrayMake (blockLength n) 0)
@@ -130,18 +119,14 @@ pByteBlockSetUnsafe (VInt i) (VInt v) (VByteBlock b) =
   VUnit
 pByteBlockSetUnsafe _ _ _ = panic "byteBlockSetUnsafe: bad operands"
 
--- byteBlockCopyUnsafe : Int -> ByteBlock -> ByteBlock — the first n bytes into a
--- fresh block, sharing nothing with the source (freeze's engine half).
+-- The first n bytes as a block that shares nothing with the first.
 export
 pByteBlockCopyUnsafe : Value e -> Value e -> <e> Value e
 pByteBlockCopyUnsafe (VInt n) (VByteBlock b) =
   VByteBlock (arrayMakeWith (blockLength n) (i => arrayGetUnsafe i b))
 pByteBlockCopyUnsafe _ _ = panic "byteBlockCopyUnsafe: bad operands"
 
--- byteBlockBlit : ByteBlock -> Int -> ByteBlock -> Int -> Int -> Unit — copies
--- len bytes from src[srcOff..] into dst[dstOff..] in place.  The backing here is
--- an Array Int, so this delegates to `arrayBlit`, whose memmove matches the
--- native half's; both blocks may be the same one with overlapping regions.
+-- As `arrayBlit`, over bytes; the two regions may overlap in one block.
 export
 pByteBlockBlit : Value e ->
   Value e ->
@@ -171,17 +156,14 @@ pByteBlockFromString : Value e -> <e> Value e
 pByteBlockFromString (VString s) = VByteBlock (stringToUtf8Bytes s)
 pByteBlockFromString _ = panic "byteBlockFromString: not a String"
 
--- sha256Native : ByteBlock -> ByteBlock — the host's own digest, so the
--- interpreter and the compiled engines share one implementation.
 export
 pSha256Native : Value e -> <e> Value e
 pSha256Native (VByteBlock b) =
   VByteBlock (byteBlockToIntArray (sha256Native (byteBlockFromIntArray b)))
 pSha256Native _ = panic "sha256Native: not a ByteBlock"
 
--- byteBlockToString : ByteBlock -> String — the block's bytes read as UTF-8,
--- through the host's `stringFromUtf8Bytes`: valid UTF-8 is copied verbatim and
--- each ill-formed subpart becomes U+FFFD.
+-- The bytes read as UTF-8: well-formed text as it is, and U+FFFD for each ill-formed
+-- subpart.
 export
 pByteBlockToString : Value e -> <e> Value e
 pByteBlockToString (VByteBlock b) = VString (stringFromUtf8Bytes b)

@@ -76,7 +76,7 @@ pRandomChar draw _ = match pRandomInt draw (VInt 0) (VInt 94)
   _ => panic "randomChar: expected Int"
 
 charFromCodeUnsafe : Int -> Char
--- Intentional cross-file duplicate of the same helper in prop_runner.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
+-- `prop_runner` keeps the same helper: its stream is its own.
 -- lint-disable-next-line rule-duplicate-body
 charFromCodeUnsafe n = optionOr ' ' (charFromCode n)
 

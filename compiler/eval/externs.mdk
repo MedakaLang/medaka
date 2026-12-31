@@ -276,8 +276,8 @@ externBindings _ = [
   (fallthroughName, prim1 (_ => VFallthrough)),
 ]
 
--- The pure build-stamp externs, shared by `medaka run` (ioExternBindings) and
--- `medaka check-policy`'s sample run so an entry using them evaluates in both.
+-- What the program can ask about its own build.  `medaka check-policy`'s sample run
+-- installs these too.
 export
 buildStampExterns : Unit -> List (String, Value e)
 buildStampExterns _ = [

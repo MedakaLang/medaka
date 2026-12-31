@@ -6,12 +6,11 @@ import eval.value.{Value(..)}
 import support.util.{listLen, joinWith, startsWith}
 import types.private_mangle.{displayCtorName}
 
--- ── value rendering ──────────────────────────────────────────────────────
 export
 ppValue : Value e -> String
 ppValue value = renderValue (b => if b then "true" else "false") value
 
--- The evaluator's oracle output and source-facing sessions spell Bool differently.
+-- The evaluator's oracle output and source-facing sessions spell `Bool` differently.
 export
 renderValue : (Bool -> String) -> Value e -> String
 renderValue _ (VInt n) = intToString n

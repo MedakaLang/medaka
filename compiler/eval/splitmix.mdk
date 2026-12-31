@@ -3,21 +3,17 @@
 
 import u64 as U64
 
--- ── SplitMix64 and FNV-1a on U64 ──────────────────────────────────────────
--- The SplitMix64 RNG and the SplitMix64/FNV-1a hashers in runtime/medaka_rt.c
--- are pure uint64 arithmetic, and run here on the builtin `U64`, whose `+` and
--- `*` wrap modulo 2^64 exactly as C's `unsigned long long` does.  The results
--- are byte-identical to the C runtime (mix64(42)&mask == 803958421; the first
--- SplitMix64 draw from state 42 gives `%6+1 == 2`), which is what keeps the
--- eval-vs-native RNG/hash streams equal (issue #98).  The interpreted program's
--- own `U64` values are a separate matter: `VU64` carries two halves.
+-- `U64` arithmetic wraps modulo 2^64, as C's `unsigned long long` does.  From state 42
+-- `u64Mix` gives 803958421 under the mask, and the first draw modulo 6, plus one, is 2.
+-- The interpreted program's own `U64` values are a separate matter: `VU64` carries two
+-- halves.
 
 export
 u64Golden : U64
 u64Golden = 0x9E3779B97F4A7C15
 
--- SplitMix64 finalizer, then `mix64 x = finalize (x + golden)`, identical to
--- mdk_hash_mix64, and one SplitMix64 step (state += golden; finalize).
+-- One step of the generator adds `u64Golden` to the state and finalizes it, and
+-- `u64Mix`, the runtime's `mdk_hash_mix64`, does the same to its argument.
 export
 u64Finalize : U64 -> U64
 u64Finalize z =

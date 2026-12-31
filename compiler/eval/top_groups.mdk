@@ -15,8 +15,8 @@ import support.util.{
 }
 import types.program_facts.{ProgramFacts}
 
--- top-level variant: a nullary binding is a value, so its cell holds `VUninit`
--- until `groupInits` runs it; `main` (I4) stays a deferred expression
+-- A top-level binding with no parameters is a value, whose cell holds `VUninit` until
+-- `groupInits` runs it; `main` stays a deferred expression.
 topGroupValue : EvalEnv (Value e) -> String -> List SitedClause -> Value e
 topGroupValue env name clauses = topClausesValue env name (orClauses clauses)
 
@@ -86,17 +86,12 @@ afterPrelude ((mid, _) :: rest)
 afterPrelude rows = rows
 
 funDefs : List Decl -> List (String, SitedClause)
--- The interpreter keeps its own copy of typecheck.mdk's decl flattening: it
--- must run with no typechecker in its import closure — untyped eval is a real
--- path ([T-PRELUDE-DICT]) and the typed pipeline differences against it — and
--- this copy also keeps each clause's site.
+-- The typechecker flattens declarations too.  This copy keeps each clause's site, and an
+-- untyped program is evaluated with no typechecker.
 funDefs [] = []
 funDefs ((DFunDef _ n pats body site _) :: rest) =
   (n, SitedClause pats body site) :: funDefs rest
--- Top-level `let rec … with …` (DLetGroup): each binding behaves exactly like a
--- multi-clause DFunDef — flatten to (name, clause) entries so
--- installGroups coalesces its clauses into a VMulti and the names enter the
--- eval frame.
+-- Each binding of a top-level `let rec … with …` is a function of its clauses.
 funDefs ((DLetGroup _ binds) :: rest) = letGroupDefs binds ++ funDefs rest
 funDefs ((DAttrib _ d) :: rest) = funDefs (d :: rest)
 funDefs (_ :: rest) = funDefs rest

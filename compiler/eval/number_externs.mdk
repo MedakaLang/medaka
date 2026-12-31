@@ -130,9 +130,7 @@ pBytesToFloat64 (VArray arr) (VInt off)
   | off < 0 || off > arrayLength arr - 8 =
     runtimePanic EIndexOob ("index " ++ intToString off ++ " out of bounds")
 pBytesToFloat64 (VArray arr) (VInt off) =
-  -- Build a host Array Int of 8 bytes, then delegate to the C bytesToFloat64.
-  -- Avoids the 63-bit integer overflow that plagues assembleBits+intBitsToFloat
-  -- when the MSB byte produces a bit pattern > 2^62 - 1.
+  -- The host reads the eight bytes: a word assembled as an `Int` would not fit 63 bits.
   let intArr = arrayMakeWith 8 (i => getByte64 off arr i)
   VFloat (bytesToFloat64 intArr 0)
 pBytesToFloat64 _ _ = panic "bytesToFloat64: expected Array Int"
