@@ -953,7 +953,7 @@ readinessExterns = [
 ]
 
 test "diff_async: the readiness externs have no eval binding — the missing arm is structural" =
-  let path = "\{medakaRoot ()}/compiler/eval/eval.mdk"
+  let path = "\{medakaRoot ()}/compiler/eval/externs.mdk"
   match readFile path
     Err e => fail "\{path}: \{e}"
     Ok src =>
@@ -962,7 +962,7 @@ test "diff_async: the readiness externs have no eval binding — the missing arm
         [] => pass
         _ =>
           fail
-            "\{path}: readiness extern(s) \{debug leaked} now appear in eval.mdk — the Net fixtures' native-only premise no longer holds and this gate needs a run arm, not a silent skip"
+            "\{path}: readiness extern(s) \{debug leaked} now appear in externs.mdk — the Net fixtures' native-only premise no longer holds and this gate needs a run arm, not a silent skip"
 
 -- # A project-local `async` module
 --

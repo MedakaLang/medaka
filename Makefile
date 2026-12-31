@@ -287,7 +287,7 @@ inlang-ir-core-opt-unfold-test:
 	./medaka test compiler/ir/core_opt_unfold_test.mdk compiler/ir/core_opt_held_test.mdk compiler/ir/core_opt_simplify_test.mdk compiler/ir/core_opt_inline_test.mdk compiler/ir/core_opt_lift_test.mdk compiler/ir/core_opt_local_functions_test.mdk compiler/ir/core_opt_name_lambdas_test.mdk compiler/ir/core_opt_num_sites_test.mdk compiler/ir/core_opt_static_test.mdk compiler/ir/core_opt_devirt_test.mdk compiler/ir/core_opt_static_args_test.mdk compiler/ir/core_opt_wrapper_test.mdk compiler/ir/core_region_sites_test.mdk compiler/ir/occurrence_work_test.mdk compiler/ir/core_specialize_test.mdk
 
 inlang-eval-eval-test:
-	./medaka test compiler/eval/eval_test.mdk
+	./medaka test compiler/eval/dict_params_test.mdk compiler/eval/env_test.mdk compiler/eval/eval_test.mdk compiler/eval/expr_test.mdk compiler/eval/externs_test.mdk compiler/eval/file_place_test.mdk compiler/eval/patterns_test.mdk compiler/eval/records_test.mdk compiler/eval/render_test.mdk
 
 ## The shared free-variable walker in trmc_analysis.mdk drives TRMC safety and
 ## LLVM closure capture. Its sibling is outside the test roster

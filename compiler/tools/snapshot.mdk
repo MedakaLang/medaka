@@ -138,7 +138,8 @@ import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{
   emptyFacts, factsOfElab, factsOfElabSources, factsWithEvidence
 }
-import eval.eval.{evalOneOutputFacts, funNamesOf, noMainMsg}
+import eval.eval.{evalOneOutputFacts, noMainMsg}
+import eval.top_groups.{funNamesOf}
 import backend.emit_plan.{buildEmitPlan}
 
 import ir.extern_lower.{externHeadRows}

@@ -66,7 +66,7 @@ them). It turns argv and a root file into a dependency-ordered module list, runs
 A stdlib module that `check`, `check --json` and MCP serve from a fresh `.mdki` is not re-read from source. `interface_files.mdk` seeds its name into `ServedLibraries` (the record lives in `types/serve_policy.mdk`), and `diagnostics.mdk` (`servedOrRawDiags`) takes its exports from resolve and replays its raw-tree diagnostics from the file's carried block rather than recomputing them. With no profile selected, `servedHeads`, reached through `servedHeadsUnlessProfile`, hands each served module on to desugar as its declaration heads (`frontend.decl_heads`); the entry module stays whole. A selected profile and `run --engine vm` get no heads, because a target gate reads bodies. The guard `serve_policy.refuseHeads` turns a headed module that the drive would check into an internal error, so heads are never checked as source.
 
 ## Laws that bind it
-- **A1** — nothing below `driver/` imports it. The one `eval -> driver` edge (`eval.mdk` importing `diagnostics`) is a counted violation.
+- **A1** — nothing below `driver/` imports it. The `eval -> driver` edges (`eval/abort.mdk` importing `diagnostics` and two more) are counted violations.
 - **A5** — `diagnostics.mdk` is the accumulator: errors are data and nothing exits early.
 - **A6** — `medaka_cli.mdk` is where the hooks record is to be installed once; `support/hooks.mdk` does not yet carry a record.
 - **A7** — one load per process is the target (#4141); `loader.mdk` bumps `support.stage_count` so a repeated load shows as a count.

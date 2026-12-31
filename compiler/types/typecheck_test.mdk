@@ -32,7 +32,8 @@ import frontend.ast.{
 }
 import frontend.desugar.{desugar, desugarPrelude}
 import frontend.parser.{parse, parseLocated}
-import eval.eval.{Value(..), evalOneFacts, force}
+import eval.eval.{evalOneFacts}
+import eval.value.{Value(..), force}
 import ir.core_ir.{
   CBind(..),
   CClause(..),

@@ -1,0 +1,354 @@
+-- A file extern runs only inside its call's grant and the bounds in force: the
+-- bounds a program enters, the check of a path against both, and the forms that wrap
+-- an extern in the check.
+
+import eval.abort.{runtimePanic}
+import eval.canonical_path.{
+  confinePath, confineForms, ElementForm(..), resolveElement, canonPath
+}
+import eval.expr.{apply}
+import eval.file_place.{
+  Leaf(..), Held, Said(..), Authority(..), Judged(..), Spelt(..), endsInName,
+  heldElement, pointedOf, judge, spelt
+}
+import eval.marshal.{tokenErr, unString}
+import eval.performed_log.{asEvaluator}
+import eval.value.{Value(..)}
+import support.diag_codes.{DiagCode(..)}
+import support.util.{joinWith, isEmptyL, isNonEmptyL}
+
+-- A file extern whose path is an authority takes, after its value arguments,
+-- the authority granted for each path (EFFECTS-SEMANTICS §8), and refuses a
+-- path that authority does not admit before it touches the file system.
+export
+granted1 : Bool -> Confine -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
+granted1 write mode f =
+  VPrim (a => VPrim (g => confined write mode g a (_ => f a)))
+
+export
+granted2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+granted2 f =
+  VPrim (a => VPrim (b => VPrim (g => confined True Follow g a (_ => f a b))))
+
+export
+granted3 : (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) ->
+  Value <IO>
+granted3 f = VPrim
+  (a => VPrim (b => VPrim (c => VPrim (g => confined True Follow g a (_ =>
+    f a b c)))))
+
+-- `rename` names two paths, so it takes two grants, and each path is refused
+-- against its own.
+export
+grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedPair f = VPrim (a => VPrim (b => VPrim (ga => VPrim (gb =>
+  if holdsNul b then
+    nulRefused Entry
+  else
+    confined True Entry ga a (_ => confined True Entry gb b (_ => f a b))))))
+
+export
+grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedCopy f = VPrim
+  (src => VPrim (dst => VPrim (srcGrant => VPrim (dstGrant =>
+    if holdsNul dst then
+      nulRefused Follow
+    else
+      confined False Follow srcGrant src (_ => match dstGrant
+        VList grants =>
+          match (confineFileBounds
+            True
+            Followed
+            (map unString grants)
+            (unString dst))
+            Goes => f src dst
+            RefusedWith msg => refusedCopy src (tokenErr "ENOTCAPABLE" msg)
+            FailsWith token said =>
+              refusedCopy src (tokenErr token "\{unString dst}: \{said}")
+        _ => panic "file extern: the granted authority is not a List")))))
+
+-- A copy whose destination is not written answers [answer], unless the
+-- source cannot be read: the runtime opens the source first.
+refusedCopy : Value <IO> -> Value <IO> -> <IO> Value <IO>
+refusedCopy (VString src) answer = match hashFile src
+  Err err => VCon "Err" [VString err]
+  Ok _ => answer
+refusedCopy _ _ = panic "copyFileRaw: expected String String"
+
+-- How a file extern resolves its path and reports a refusal: through the last
+-- component or at the entry itself, as an `Err` or as a panic.  `Entry` is a
+-- call that makes, removes or moves an entry (`confineEntry`); `Inspect` one
+-- that looks at an entry, or at what the path leads to when it does not end in
+-- a name.
+public export data Confine = Follow | Entry | Inspect | Presence Bool
+
+-- The bounds in force, innermost first: whether each bounds writes, its
+-- elements as written, and the files those named when it was entered, as a
+-- canonical form compares them and as a place is found under them.  It keeps
+-- naming them, so that a link put at one of the names afterwards does not move
+-- the bound.
+export
+fileBounds : Ref (List (Bool, List String, List ElementForm, List Held))
+fileBounds = Ref []
+
+-- The working directory by its canonical path, which is how the native
+-- runtime reads it.
+workingDir : Unit -> <FileRead | e> Option String
+workingDir _ = toOption (canonicalizePath ".")
+
+-- Entering a bound that is already in force changes nothing: it keeps the
+-- forms it was entered with (EFFECTS-SEMANTICS §2.3).
+export
+scopedFileBound : Bool -> Value <IO>
+scopedFileBound write = VPrim (g => VPrim (thunk =>
+  let saved = fileBounds.value
+  let grant = match g
+    VList elems => map unString elems
+    _ => panic "file bound: the authority is not a List"
+  if any ((w, held, _, _) => w == write && held == grant) saved then
+    apply thunk VUnit
+  else
+    let held =
+      asEvaluator (_ => map (heldElement canonPath (workingDir ())) grant)
+    let taken = asEvaluator (_ => map (resolveElement True) grant)
+    let forms = if write then taken else readForms taken held
+    fileBounds := (write, grant, forms, held) :: saved
+    let result = apply thunk VUnit
+    fileBounds := saved
+    result))
+
+-- `mdk_file_bound_admits`: a read under a bound is admitted at the place an
+-- element that was a link with no target pointed at when it was fixed.
+readForms : List ElementForm -> List Held -> List ElementForm
+readForms ((ExactForm followed named _) :: forms) (element :: held) =
+  ExactForm followed named (pointedOf element) :: readForms forms held
+readForms (form :: forms) (_ :: held) = form :: readForms forms held
+readForms forms _ = forms
+
+confined : Bool ->
+  Confine ->
+  Value <IO> ->
+  Value <IO> ->
+  (Unit -> <IO> Value <IO>) ->
+  <IO> Value <IO>
+confined write mode (VList elems) path k =
+  if holdsNul path then nulRefused mode else confinedBy write mode elems path k
+confined _ _ _ _ _ = panic "file extern: the granted authority is not a List"
+
+-- A path holding a NUL names one file to the grant check and another to the
+-- file system call, which stops at the NUL, so every path entry refuses it
+-- before judging the grant, as `mdk_name_has_nul` has the runtime do;
+-- `fileExists` answers False.
+export
+holdsNul : Value e -> Bool
+holdsNul (VString s) = isSome (stringIndexOf "\0" s)
+holdsNul _ = False
+
+export
+nulMessage : String
+nulMessage = "Invalid argument"
+
+nulRefused : Confine -> Value e
+nulRefused (Presence _) = VBool False
+nulRefused _ = tokenErr "EINVAL" nulMessage
+
+confinedBy : Bool ->
+  Confine ->
+  List (Value <IO>) ->
+  Value <IO> ->
+  (Unit -> <IO> Value <IO>) ->
+  <IO> Value <IO>
+confinedBy write mode elems path k =
+  let name = unString path
+  let grant = map unString elems
+  let verdict = match mode
+    Entry => confineEntry write grant name
+    Inspect => confineFileBounds write (leafOf (endsInName name)) grant name
+    Presence True =>
+      confineFileBounds write (leafOf (endsInName name)) grant name
+    _ => confineFileBounds write Followed grant name
+  match verdict
+    Goes => k ()
+    RefusedWith msg => match mode
+      Presence _ => runtimePanic EPanic msg
+      _ => tokenErr "ENOTCAPABLE" msg
+    -- Nothing is found by a path the host could not walk.
+    FailsWith token said => match mode
+      Presence _ => VBool False
+      _ => tokenErr token "\{unString path}: \{said}"
+
+leafOf : Bool -> Leaf
+leafOf True = AsEntry
+leafOf False = Followed
+
+-- What the check says of a file call: it goes on, it is refused with a
+-- message, or it fails with the host's own token and what the host says.
+public export data Confined =
+  | Goes
+  | RefusedWith String
+  | FailsWith String String
+
+export
+confineFileBounds : Bool ->
+  Leaf ->
+  List String ->
+  String ->
+  <FileRead, FileWrite | e> Confined
+confineFileBounds write leaf grant path = asEvaluator
+  (_ =>
+    let asked = authorities write grant
+    -- With no grant and no bound of the call's kind, nothing judges the call.
+    if isEmptyL asked then
+      Goes
+    else
+      confinedAs write leaf grant path (judge path leaf write asked))
+
+-- What `judge` said of `path`, or of a part of it, as the call's answer.
+confinedAs : Bool ->
+  Leaf ->
+  List String ->
+  String ->
+  Judged ->
+  <FileRead | e> Confined
+confinedAs _ _ _ _ Admitted = Goes
+confinedAs _ _ _ _ Plain = Goes
+confinedAs write leaf grant path ByCanonical =
+  refusal (confineCanonical path write leaf grant path)
+confinedAs _ _ _ path (Refused elems why) =
+  RefusedWith (refusalText path elems why)
+confinedAs _ _ _ _ (HostFailed token said) = FailsWith token said
+
+-- `mdk_entry_take`: a call on an entry.  A path that ends in a name is judged
+-- as an entry.  One that ends in `/` after a name is judged twice: as written,
+-- by what it leads to, which is where a host that follows a link before a `/`
+-- acts; and, when that names a place, as the entry the path without its `/`
+-- names, which is what Linux acts on.  A first judging that fails is the
+-- call's failure: the walk giving up on a link does not show that the host
+-- would, and the call is made by path.  Any other names a directory by itself
+-- and is judged by what it leads to.  A path its canonical form judges is
+-- judged twice in the same way (`canonicalEntry`).
+confineEntry : Bool ->
+  List String ->
+  String ->
+  <FileRead, FileWrite | e> Confined
+confineEntry write grant path = match spelt path
+  SpeltName => confineFileBounds write AsEntry grant path
+  SpeltDots => confineFileBounds write Followed grant path
+  SpeltSlash stem => asEvaluator (_ =>
+    let asked = authorities write grant
+    if isEmptyL asked then
+      Goes
+    else
+      let judged = match judge path AsEntry write asked
+        Admitted => judge stem AsEntry write asked
+        first => first
+      match judged
+        ByCanonical => refusal (canonicalEntry write grant path stem)
+        other => confinedAs write AsEntry grant path other)
+
+-- `mdk_entry_hold` after `mdk_confine_canonical`, for a path that ends in `/`
+-- after a name: the path as written is judged by its canonical form, and then
+-- the entry [stem] names, which is what the call is made on.  A refusal names
+-- the path.
+canonicalEntry : Bool ->
+  List String ->
+  String ->
+  String ->
+  <FileRead | e> Option String
+canonicalEntry write grant path stem =
+  match confineCanonical path write AsEntry grant path
+    Some msg => Some msg
+    None => confineCanonical path write AsEntry grant stem
+
+-- The call's own grant, its elements read now, and then the bounds of the
+-- kind from the innermost out: the order `mdk_judge` asks them in.
+authorities : Bool -> List String -> <FileRead | e> List Authority
+authorities write grant =
+  let cwd = workingDir ()
+  let own =
+    if isEmptyL grant then
+      []
+    else
+      [Authority grant (map (heldElement canonPath cwd) grant) True]
+  let bounds =
+    filterMap
+      ((mode, elems, _, held) =>
+        if mode == write && isNonEmptyL elems then
+          Some (Authority elems held False)
+        else
+          None)
+      fileBounds.value
+  own ++ bounds
+
+refusalText : String -> List String -> Said -> String
+refusalText path elems why =
+  let grant = joinWith ", " (map (s => "\"\{s}\"") elems)
+  let unresolved =
+    "\{path} cannot be resolved to a real path, so the granted authority [\{grant}] cannot admit it"
+  match why
+    Dangling => unresolved
+    Unresolved => unresolved
+    Inexact =>
+      "\{path} resolves through a name that is not UTF-8 or holds U+FFFD, which `--engine eval` cannot compare, so the granted authority [\{grant}] cannot admit it"
+    _ => "\{path} is outside the granted authority [\{grant}]"
+
+-- `mdk_confine_canonical`: a path under /proc, or one of the names /dev has
+-- for the process's own descriptors, is judged by its canonical form.  A
+-- refusal names [shown]: the call's own path, of which [path] can be a part.
+export
+confineCanonical : String ->
+  Bool ->
+  Leaf ->
+  List String ->
+  String ->
+  <FileRead | e> Option String
+confineCanonical shown write leaf grant path =
+  let own =
+    if isEmptyL grant then
+      None
+    else
+      confinePath shown (leaf == AsEntry) grant path
+  match own
+    Some msg => Some msg
+    None => confineEnclosing shown write leaf path fileBounds.value
+
+confineEnclosing : String ->
+  Bool ->
+  Leaf ->
+  String ->
+  List (Bool, List String, List ElementForm, List Held) ->
+  <FileRead | e> Option String
+confineEnclosing shown write leaf path modes0 = go modes0
+  where
+    go [] = None
+    go ((mode, grant, forms, _) :: rest) =
+      let refused =
+        if mode == write && isNonEmptyL grant then
+          confineForms shown (leaf == AsEntry) grant forms path
+        else
+          None
+      match refused
+        Some msg => Some msg
+        None => go rest
+
+export
+refusal : Option String -> Confined
+refusal (Some message) = RefusedWith message
+refusal None = Goes
+
+export
+grantedEntry2 : Confine ->
+  (Value <IO> -> Value <IO> -> <IO> Value <IO>) ->
+  Value <IO>
+grantedEntry2 mode f = VPrim
+  (path => VPrim (kind => VPrim (grant => confined True mode grant path (_ =>
+    f path kind))))
+
+-- `createSymlink` names its one authority second, after the target text.
+export
+grantedLink : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedLink f = VPrim (target => VPrim (path => VPrim (grant =>
+  if holdsNul target then
+    nulRefused Entry
+  else
+    confined True Entry grant path (_ => f target path))))

@@ -95,7 +95,7 @@ driver.main_autoprint asyncForcedName "0asyncmain" unspellable	1
 driver.main_autoprint asyncMainPinName "0runasync" unspellable	1
 driver.main_autoprint autoPrintPinName "0autoprintln" unspellable	1
 driver.main_autoprint runBoundName "$with\{label}Bound" unspellable	1
-eval.eval evalFileTagName "$__evalFile__" unspellable	1
+eval.env evalFileTagName "$__evalFile__" unspellable	1
 frontend.ast guardMissName "$guard$miss" unspellable	1
 frontend.desugar EVar "" unspellable	1
 frontend.desugar EVar "Eq" unspellable	1

@@ -57,7 +57,7 @@ import backend.extern_catalog.{
 import backend.wasm_emit.{emitProgramRecord, makeWasmEmitInput}
 import backend.wasm_symbols.{defectCode}
 
-import eval.eval.{externBindings, ioExternBindings}
+import eval.externs.{externBindings, ioExternBindings}
 import set as S
 
 runtimePath : String

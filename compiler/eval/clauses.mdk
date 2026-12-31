@@ -1,0 +1,38 @@
+-- A function's clauses as closures: one for each candidate of an or-pattern, all of
+-- them reporting the function's first clause as their site.
+
+import eval.value.{Value(..), EvalEnv}
+import frontend.ast.{Loc, Pat, FunClause(..), Expr, paramCandidates}
+import types.expr_loc.{noTrapLoc}
+
+-- one clause of a function, with the site its closure reports
+public export data SitedClause = SitedClause (List Pat) Expr Loc
+
+export
+funClauseToClause : Loc -> FunClause -> SitedClause
+funClauseToClause site (FunClause pats body) = SitedClause pats body site
+
+-- A function's clauses, each whose parameters hold or-patterns repeated once per
+-- candidate, so a guard chain that falls through under one alternative re-tries
+-- the next before the next clause.
+export
+orClauses : List SitedClause -> List SitedClause
+orClauses clauses = flatMap orClause clauses
+
+orClause : SitedClause -> List SitedClause
+orClause (SitedClause pats body site) =
+  map (ps => SitedClause ps body site) (paramCandidates pats)
+
+export
+groupSite : List SitedClause -> Loc
+groupSite ((SitedClause _ _ site) :: _) = site
+groupSite [] = noTrapLoc
+
+export
+clauseClosure : EvalEnv (Value e) -> Loc -> SitedClause -> Value e
+clauseClosure env site (SitedClause pats body _) = VClosure env pats body site
+
+export
+isNullary : List Pat -> Bool
+isNullary [] = True
+isNullary _ = False

@@ -134,7 +134,8 @@ import types.target_profile.{
 import tools.check_policy.{EntryAnalysis(..), analyzeKeyedReport}
 import tools.target_check.{targetRefusal, ppTargetDiag}
 import backend.core_validate.{checkedTarget, checkedTargetOf}
-import eval.eval.{evalOneOutputFacts, funNamesOf, dropShadowed}
+import eval.eval.{evalOneOutputFacts}
+import eval.top_groups.{funNamesOf, dropShadowed}
 import driver.package_graph.{entryDirOf}
 import driver.loader.{
   dropPathTriple,

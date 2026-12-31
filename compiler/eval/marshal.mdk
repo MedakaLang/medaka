@@ -1,0 +1,87 @@
+-- Between a host value and a `Value`: the curried forms that make a host function a
+-- primitive, and the conversions the extern modules share.
+
+import eval.value.{Value(..)}
+import support.util.{mapOption}
+
+-- A primitive takes its arguments one at a time.  Each function has the open row
+-- `<e>`: a closed one, even an empty one, would fix the row of every `Value` in the
+-- table it is listed in.
+export
+prim1 : (Value e -> <e> Value e) -> Value e
+prim1 f = VPrim f
+
+export
+prim2 : (Value e -> Value e -> <e> Value e) -> Value e
+prim2 f = VPrim (a => VPrim (b => f a b))
+
+export
+prim3 : (Value e -> Value e -> Value e -> <e> Value e) -> Value e
+prim3 f = VPrim (a => VPrim (b => VPrim (c => f a b c)))
+
+export
+prim5 : (Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e) ->
+  Value e
+prim5 f =
+  VPrim (a => VPrim (b => VPrim (c => VPrim (d => VPrim (x => f a b c d x)))))
+
+-- An `Err` whose text begins with its token, as the native runtime builds it.
+export
+tokenErr : String -> String -> Value e
+tokenErr token msg = VCon "Err" [VString "\{token}: \{msg}"]
+
+export
+unString : Value e -> String
+unString (VString s) = s
+unString _ = panic "expected a String"
+
+export
+unChar : Value e -> Char
+unChar (VChar s) = arrayGetUnsafe 0 (stringToChars s)
+unChar _ = panic "expected a Char"
+
+export
+orderingToValue : Ordering -> Value e
+orderingToValue Lt = VCon "Lt" []
+orderingToValue Eq = VCon "Eq" []
+orderingToValue Gt = VCon "Gt" []
+
+export
+optionToValue : Option (Value e) -> Value e
+optionToValue None = VCon "None" []
+optionToValue (Some v) = VCon "Some" [v]
+
+export
+charToVChar : Char -> Value e
+charToVChar c = VChar (charToStr c)
+
+export
+unInt : Value e -> Int
+unInt (VInt n) = n
+unInt _ = panic "unInt: not an Int"
+
+export
+resultToValue : Result String (Value e) -> Value e
+resultToValue (Ok v) = VCon "Ok" [v]
+resultToValue (Err m) = VCon "Err" [VString m]
+
+export
+unitResultToValue : Result String Unit -> Value e
+unitResultToValue r = resultToValue (map (_ => VUnit) r)
+
+export
+vStringList : List String -> Value e
+vStringList xs = VList (map VString xs)
+
+export
+vIntArray : Array Int -> Value e
+vIntArray bs = VArray (arrayFromList (map VInt (toList bs)))
+
+export
+unIntArray : Value e -> Array Int
+unIntArray (VArray vs) = arrayFromList (map unInt (toList vs))
+unIntArray _ = panic "expected an Array of Int"
+
+export
+vOptionString : Option String -> Value e
+vOptionString o = optionToValue (mapOption VString o)

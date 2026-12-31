@@ -9,7 +9,8 @@ import tools.test_trees.{treesUnread, helperElabDiags, WrittenProgram(..)}
 import frontend.desugar.{desugar}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
-import eval.eval.{Value(..), evalOneFacts, force}
+import eval.eval.{evalOneFacts}
+import eval.value.{Value(..), force}
 import types.program_facts.{factsOfElab}
 import support.util.{lookupAssoc}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}

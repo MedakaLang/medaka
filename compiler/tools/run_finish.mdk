@@ -4,9 +4,8 @@ import tools.vm_run.{
   ServedStdlib
 }
 import tools.vm_report.{VmReportSpec(..)}
-import eval.eval.{
-  evalModulesOutputRunFacts, currentEvalFile, runJsonMode, pendingRunDiags
-}
+import eval.eval.{evalModulesOutputRunFacts}
+import eval.abort.{currentEvalFile, runJsonMode, pendingRunDiags}
 import driver.loader.{clearLoadedSourceRecords}
 import types.module_interface.{retainModuleInterfaces}
 import driver.main_autoprint.{executedFromReport, heldEntryMain}
