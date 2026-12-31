@@ -1,0 +1,55 @@
+-- Fixture for rule-test-equal-none: `expectEqual None e` is `expectNone e`.
+
+import test.{Expectation, expectEqual, expectNone, expectNotEqual}
+
+-- expect-next-line rule-test-equal-none
+absent xs = expectNone (find even xs)
+
+-- The operand's brackets stay, and an atom takes none.
+-- expect-next-line rule-test-equal-none
+absentName o = expectNone o
+
+-- Nested, twice on one line.
+-- expect-next-line rule-test-equal-none x2
+either o p flag = if flag then expectNone o else expectNone p
+
+-- A partial application, piped into or passed on.
+-- expect-next-line rule-test-equal-none
+piped o = o |> expectNone
+
+-- expect-next-line rule-test-equal-none
+every os = map expectNone os
+
+-- expect-next-line rule-test-equal-none
+test "nothing in a test body" = expectNone (find even [1, 3])
+
+-- expect-next-line rule-test-equal-none
+prop "nothing in a prop body" (n : Int) = expectNone (find (/= n) [n])
+
+-- expect-next-line rule-test-equal-none
+let rec loop n = expectNone (find even [n])
+
+interface Probe a where
+  probe : Option a -> Expectation
+  -- expect-next-line rule-test-equal-none
+  probe o = expectNone (map (x => x) o)
+
+-- A local `expectEqual` is some other function: reported, and left alone.
+-- expect-next-line rule-test-equal-none unfixed
+shadowed expectEqual o = expectEqual None o
+
+commented o =
+  -- A comment in the declaration is kept.
+  -- expect-next-line rule-test-equal-none
+  expectNone o
+
+-- lint-disable-next-line rule-test-equal-none
+silenced o = expectEqual None o
+
+-- `None` as the actual value, another verb, and a value that holds a `None`.
+nearMisses o = [
+  expectEqual o None,
+  expectNotEqual None o,
+  expectEqual (Some None) o,
+  expectEqual [None] [o],
+]
