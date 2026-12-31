@@ -65,7 +65,6 @@ openLocalScope mctx name =
   sid
 
 -- The candidate local's scope, opened when the binder is a candidate.
-export
 openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
 openLocalScopeIf mctx name
   | isLocalAbsName name =
