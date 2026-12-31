@@ -1,12 +1,12 @@
 -- Sibling tests for the environment (env.mdk).
 
 import test.{expectAll, expectEqual}
-import eval.eval.{
+import eval.value.{EvalEnv(..), EnvFrame(..), Value(..)}
+import eval.render.{ppValue}
+import eval.env.{
   indexedFrame, installFrameConsts, lookupEnv, pushFrame, evalFileTagName,
   lookupEnvOpt
 }
-import eval.value.{EvalEnv(..), EnvFrame(..), Value(..)}
-import eval.render.{ppValue}
 import types.program_facts.{emptyFacts}
 import support.opcount.{setOpCounting, opSnap}
 
