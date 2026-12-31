@@ -220,22 +220,6 @@ isJunkChar : Char -> Bool
 isJunkChar c =
   c == '0' || c == '\n' || c == '\r' || c == ' ' || c == '(' || c == ')'
 
--- Does the codepoint run at `i` equal the literal `lit`?
-matchesAt : Array Char -> Int -> Int -> String -> Bool
-matchesAt arr len i lit =
-  let larr = stringToChars lit
-  matchesGo arr len i larr 0 (arrayLength larr)
-
-matchesGo : Array Char -> Int -> Int -> Array Char -> Int -> Int -> Bool
-matchesGo arr len i larr j0 llen = go j0
-  where
-    go j
-      | j >= llen = True
-      | i + j >= len = False
-      | arrayGetUnsafe (i + j) arr == arrayGetUnsafe j larr = go (j + 1)
-      | otherwise = False
-
--- Consume `remaining` BYTES from codepoint `i`; Some end-index on an exact
 -- boundary, None if a codepoint straddles the boundary or the stream runs out.
 takeBytes : Array Char -> Int -> Int -> Int -> Option Int
 takeBytes arr len i0 remaining0 = go i0 remaining0
@@ -301,21 +285,6 @@ labelEq it needle = match get "label" it
     Some s => s == needle
     None => False
   None => False
-
--- Does `hay` contain `needle` as a substring? (reuses the module's matchesAt).
-export
-strContains : String -> String -> Bool
-strContains hay needle =
-  let h = stringToChars hay
-  strContainsGo h (arrayLength h) needle 0
-
-strContainsGo : Array Char -> Int -> String -> Int -> Bool
-strContainsGo h hlen needle i0 = go i0
-  where
-    go i
-      | i >= hlen = False
-      | matchesAt h hlen i needle = True
-      | otherwise = go (i + 1)
 
 {- ── semanticTokens/full decode ──────────────────────────────────────────────
    The response carries `result.data`: a flat int array, 5 ints per token
