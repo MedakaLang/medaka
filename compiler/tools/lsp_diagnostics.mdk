@@ -16,6 +16,8 @@ import frontend.parse_diagnostic.{
 }
 import json.{Json(..), jObject, jArray}
 import string.{contains}
+import driver.diagnostics.{Diag, eachPlace}
+import tools.syntax_queries.{jRange}
 
 severityCode : Severity -> Int
 severityCode SevError = 1
@@ -186,12 +188,7 @@ parseDiagnosticActions snapshot diagnostics =
     (d => flatMap (actionForEdit snapshot) (diagnosticEdits d))
     diagnostics
 
-import driver.diagnostics.{Diag, eachPlace}
-import tools.syntax_queries.{jRange}
-
--- ── JSON helpers ────────────────────────────────────────────────────────────
-
--- Loc-less diagnostics retain their whole-line range.
+-- The range of a diagnostic with no place: from the start of the text to its last line.
 export
 wholeDocRange : String -> Json
 wholeDocRange src =

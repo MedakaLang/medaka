@@ -3,7 +3,6 @@
 
 import driver.interface_files.{PreludeInputs}
 import frontend.parser.{parseWithPositionsOpt}
-import int as Int
 import json.{Json(..), jObject}
 import support.display_text.{displayText}
 import support.source_index.{SourceIndex, indexSource}
@@ -13,7 +12,7 @@ import tools.doctest_code.{placedCode}
 import tools.lsp_asked.{askedOf}
 import tools.lsp_document_env.{hoverEnvFor}
 import tools.lsp_documents.{
-  Docs, emptyDocs, docsPut, docsPrepare, docsParsed, docsGet, readAs,
+  Docs, emptyDocs, docsPut, docsPrepareResult, docsParsed, docsGet, readAs,
   bufferDecls, repairedSource
 }
 import tools.lsp_env.{
@@ -26,9 +25,6 @@ import tools.lsp_placement.{mcpDocumentKey, placementOf, selectProfileOf}
 import tools.lsp_positions.{sourceCursor, sourceCursorIndexed}
 import tools.syntax_queries.{jPosition}
 
--- Lookup a name's Scheme in the env (mirror repl.mdk lookupScheme / OCaml
--- List.assoc_opt).
--- ── textDocument/hover ──────────────────────────────────────────────────────
 -- A Markdown text: the name with its type, a top-level binding's or a local's, in a
 -- `medaka` block, and then the documentation of its declaration.  A name with no scheme,
 -- such as a type or a field, shows the source that declares it.
@@ -45,7 +41,7 @@ hoverFor prelude uri src params docs =
   match asked
     None => (JNull, docs)
     Some name =>
-      let prepared = docsPrepare uri docs
+      let prepared = fst (docsPrepareResult uri docs)
       let scopes = scopesOf (docsParsed uri src prepared)
       let env = hoverEnvFor prelude uri src docs
       let typedAs spelled = do

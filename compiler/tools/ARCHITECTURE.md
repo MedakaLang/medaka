@@ -50,16 +50,30 @@ set of entries (#4141).
 | `lint_changed.mdk` | `medaka lint --changed`: the findings a change added, by linting each changed file as it is and as the commit has it | `changedTargets`, `lintChanged` |
 | `codemod.mdk` | Named source-preserving AST transforms and their registry | codemod registry |
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
-| `lsp.mdk` | The language server: hover, completion, references, rename, code actions, signature help | LSP server |
+| `lsp.mdk` | The language server `medaka lsp`: the capabilities it advertises, the dispatch of each request and notification, the code actions of a document, and the session loop | `runServer` |
+| `lsp_message.mdk` | The JSON-RPC messages of the server: framing, envelopes, field access, cancellation, and the session log | `writeMessage`, `waitingMessages` |
+| `lsp_documents.mdk` | What the server holds between messages (`Docs`), and the source and parse caches its project loads read | `Docs`, `docsGet`, `bufferDecls` |
+| `lsp_placement.mdk` | The file a document's URI names, the project it is in and its trust, and the names an open document goes by | `placementOf`, `ledgerKey`, `nameOfPath` |
+| `lsp_env.mdk` | The names a checked document can write with their schemes, and the scheme of the name written at a place | `HoverEnv`, `hoverSchemeAt` |
+| `lsp_document_env.mdk` | The env of an open document: what its last publish kept, or a drive over it or its project; the project load that reads open buffers | `hoverEnvFor`, `editorProjectLoad` |
+| `lsp_analysis.mdk` | The check of an open document, and its diagnostics by the owner that states them | `analyzeDocument` |
+| `lsp_sync.mdk` | The open, change, close and watched-file notifications: which documents are analysed again, and what is published | `publishEdit`, `handleDidClose` |
+| `lsp_asked.mdk` | The name under a request's cursor, asked of the project its document is in | `askedOf`, `projectDocument` |
+| `lsp_hover.mdk` | Hover, and the type of the name at a position, which `mcp.mdk` asks for too | `handleHover`, `typeAtPoint` |
+| `lsp_completion.mdk` | Completion | `handleCompletion` |
+| `lsp_inlay_hints.mdk` | The inferred types shown after unsigned top-level names | `handleInlayHint` |
+| `lsp_semantic_tokens.mdk` | The semantic tokens of a source | `handleSemanticTokens` |
+| `lsp_formatting.mdk` | Formatting of a document and of a range of it | `handleFormatting` |
+| `lsp_navigation.mdk` | Definition, references and document highlights | `handleDefinition` |
 | `lsp_client.mdk` | What a client says of itself when a session starts, and the files the server asks it to watch | `Client` |
-| `lsp_rename.mdk` | Rename in an editor: the edits of a checked rename as versioned document edits | `renameEdits` |
+| `lsp_rename.mdk` | Rename in an editor: its requests, and the edits of a checked rename as versioned document edits | `handleRename` |
 | `rename_check.mdk` | A rename planned by `agent_rename.mdk` and kept only when the files it reaches still check; `medaka_rename` and the language server both ask it | `checkedRename` |
 | `lsp_imports.mdk` | The quick fixes that import a missing name | `importActions` |
 | `import_edit.mdk` | The edit that adds an import to a source, into an import of the module when there is one | `importEdit` |
 | `signature_site.mdk` | The application around a cursor, read off the tokens: what it applies and which argument the cursor is at | `callSiteAt` |
-| `lsp_signature.mdk` | A type as a signature with its parameters marked | `signatureHelp` |
+| `lsp_signature.mdk` | Signature help: the application around the cursor, and its type as a signature with its parameters marked | `handleSignatureHelp` |
 | `lsp_folding.mdk` | The folding ranges of a source, read off its tokens | `foldsOf` |
-| `lsp_symbols.mdk` | The declarations of a project that a workspace query is near | `workspaceSymbols` |
+| `lsp_symbols.mdk` | The symbols of a document, and the declarations of its projects that a workspace query is near | `handleDocumentSymbol`, `handleWorkspaceSymbol` |
 | `format_range.mdk` | The formatter's edits for some lines of a source | `rangeEdits` |
 | `lsp_names.mdk` | What a name under an editor's cursor is and where its places are, asked of a snapshot | name under the cursor |
 | `file_names.mdk` | The names a file binds that the reference index holds no binder of: an import's qualifier, a declaration's type variables | qualifier, type variable |
@@ -153,7 +167,7 @@ Two further shapes cover the rules that are not a per-node check. A rule that re
 
 ## Laws that bind it
 - **A1** — `tools` may import any lower layer; only `driver` and `entries` import `tools`.
-- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex.mdk`, `lint_cmd.mdk`, `lint_settings.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
+- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp_documents.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex.mdk`, `lint_cmd.mdk`, `lint_settings.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
 - **A5** — `check.mdk` and the lint tier report diagnostics as data.
 - **A7** — `target_parse.mdk` is the compute-once memo for `medaka test`.
 

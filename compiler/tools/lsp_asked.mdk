@@ -3,14 +3,11 @@
 
 import driver.interface_files.{PreludeInputs}
 import driver.loader.{projectDirOf}
-import int as Int
 import json.{Json, asInt}
 import list.{head, zip, uniqueOn}
 import tools.lint_scope.{bindersNamed}
 import tools.lsp_document_env.{hoverEnvFor}
-import tools.lsp_documents.{
-  Docs, docsGet, readAs, docsRepaired, openDocs, editorCache
-}
+import tools.lsp_documents.{Docs, docsGet, readAs, docsRepaired}
 import tools.lsp_env.{
   HoverHit(..), binderScheme, recordTypeOf, recordOf, scopesOfSource
 }
@@ -47,7 +44,7 @@ askedIn : PreludeInputs ->
   <IO> Option Asked
 askedIn prelude uri document params docs = do
   (line, col) <- lspCursor params
-  asked <- askedAt (editorCache docs).ecSymbols document line col
+  asked <- askedAt docs.dcSymbols document line col
   Some (withReadType prelude uri docs asked)
 
 -- [asked] with the types of the records that the field it is about is read from in the
@@ -118,7 +115,7 @@ projectDocumentOf textIn stdlibDir uri src docs =
   let (root, file) = match placementOf stdlibDir uri
     OnDisk path derived => (projectDirOf derived, ledgerKey path)
     NoFile _ => (unplacedRoot, unplacedFile)
-  let names = ownFirst uri (openTable (openDocs docs))
+  let names = ownFirst uri (openTable docs.dcTexts)
   let buffers =
     filterMap
       ((key, name) =>

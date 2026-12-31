@@ -98,7 +98,6 @@ editorProjectLoad : PreludeInputs ->
 editorProjectLoad prelude placement opens docs =
   let (entryFile, readIn) = lspEntryReadIn prelude.pnStdlibDir placement
   let read = readIn opens docs
-  let (Docs _ _ _ _ _ _ cache) = docs
   let notice =
     msg =>
       writeMessage
@@ -120,7 +119,7 @@ editorProjectLoad prelude placement opens docs =
     plCache = projectCache,
     plParseCache = projectParseCache,
     plParse = stdlibModuleParser True notice prelude,
-    plFacts = map prepare cache.ecFiles,
+    plFacts = map prepare docs.dcFiles,
     plOwnership = ownership,
     plRead = read,
     plEntry = entryFile,
@@ -178,10 +177,6 @@ completionEnvFor prelude uri src docs = match bufferDecls src
     offered imported = filter ((name, _) =>
       not (startsWith "$" name)
         && (omHasKey name imported || not (omHasKey name private)))
-
--- Module root = nearest ancestor with medaka.toml (NOT the file's own dir), so
--- a nested module's imports (rooted at the project dir) resolve.  Falls back to
--- the file's dir when there's no medaka.toml.
 
 -- The path the project load reads the open document [placement] places at,
 -- and the reader that answers a path the load names from the open documents of

@@ -32,7 +32,7 @@ support.stage_count	3
 support.timer	3
 tools.lint_cmd	1
 tools.lint_settings	1
-tools.lsp	2
+tools.lsp_documents	2
 tools.lsp_harness	1
 tools.printer	10
 tools.probe_backend	1

@@ -15,7 +15,6 @@ import tools.lsp_placement.{pathOfUri}
 import tools.source_edits.{Replacement(..)}
 import tools.syntax_queries.{jPosition, jRange}
 
--- ── textDocument/formatting ─────────────────────────────────────────────────
 fullDocRangeFmt : String -> Json
 fullDocRangeFmt src =
   match offsetToUtf16Position (indexSource src) (stringLength src)
@@ -41,11 +40,6 @@ formattingEdits src = match tokenizeWithOffsetPairs src
             ("newText", JString formatted),
           ],
         ]
-
--- ── B.10.3 request handlers ─────────────────────────────────────────────────
--- Each looks the doc up in the store and writes a JSON-RPC response.  A missing
--- doc / no-identifier-at-cursor yields the LSP "no result" — JNull (mirroring
--- the OCaml handlers returning None, which the rpc layer renders as null).
 
 -- textDocument/formatting → TextEdit[] (or [] when already formatted).
 -- A byte-pinned file is answered with an error instead of edits, because the

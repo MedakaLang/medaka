@@ -4,6 +4,27 @@
 import array.{get as arrayAt}
 import json.{Json(..), jArray, jObject}
 import list.{reverse, head}
+import driver.interface_files.{PreludeInputs}
+import string.{split}
+import support.char.{isIdentChar}
+import support.display_text.{displayText}
+import support.source_index.{indexSource, offsetToSourcePosition}
+import tools.completion_site.{completionSiteAt, receiverText}
+import tools.doctest_code.{placedCode}
+import tools.lint_scope.{bindersNamed}
+import tools.lsp_document_env.{hoverEnvFor, isChecked}
+import tools.lsp_documents.{Docs, docsGet, readAs, repairedSource}
+import tools.lsp_env.{
+  HoverHit(..), writtenNameAt, hoverSchemeAt, binderScheme, ppHoverScheme,
+  scopesOfSource
+}
+import tools.lsp_message.{requestUri, writeMessage, responseMsg, fieldOr}
+import tools.lsp_placement.{placementOf, selectProfileOf}
+import tools.lsp_positions.{lspPositionToOffset}
+import tools.name_places.{isUpperName}
+import tools.receivers.{Receiver(..), boundReceiver, receivedValue}
+import tools.signature_site.{CallSite, callSiteAt}
+import tools.source_repair.{signaturesBut}
 
 {- | The parameters a type as it is printed takes, each from one character up to another.
    A constraint before `=>` is none.
@@ -93,30 +114,6 @@ units text at =
     0
     (stringToChars (stringSlice 0 at text))
 
-import driver.interface_files.{PreludeInputs}
-import int as Int
-import string.{split}
-import support.char.{isIdentChar}
-import support.display_text.{displayText}
-import support.source_index.{indexSource, offsetToSourcePosition}
-import tools.completion_site.{completionSiteAt, receiverText}
-import tools.doctest_code.{placedCode}
-import tools.lint_scope.{bindersNamed}
-import tools.lsp_document_env.{hoverEnvFor, isChecked}
-import tools.lsp_documents.{Docs, docsGet, readAs, repairedSource, editorCache}
-import tools.lsp_env.{
-  HoverHit(..), writtenNameAt, hoverSchemeAt, binderScheme, ppHoverScheme,
-  scopesOfSource
-}
-import tools.lsp_message.{requestUri, writeMessage, responseMsg, fieldOr}
-import tools.lsp_placement.{placementOf, selectProfileOf}
-import tools.lsp_positions.{lspPositionToOffset}
-import tools.name_places.{isUpperName}
-import tools.receivers.{Receiver(..), boundReceiver, receivedValue}
-import tools.signature_site.{CallSite, callSiteAt}
-import tools.source_repair.{signaturesBut}
-
--- ── textDocument/signatureHelp ─────────────────────────────────────────────
 -- What the application around the cursor is of, with its type and the parameter the
 -- cursor is at; null where there is none, or its type is not known.
 export
@@ -130,7 +127,7 @@ handleSignatureHelp prelude idJson params docs =
     let _ = selectProfileOf (placementOf prelude.pnStdlibDir uri)
     type' <- calledType prelude uri src offset call docs
     signatureHelp
-      (editorCache docs).ecClient.clOffsets
+      docs.dcClient.clOffsets
       (stringSlice call.caFrom call.caTo src)
       type'
       call.caArgument

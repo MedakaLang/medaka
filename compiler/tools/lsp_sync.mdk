@@ -9,7 +9,6 @@ import frontend.parse_diagnostic.{
   ParseDiagnostic, diagnosticCode, diagnosticLoc
 }
 import frontend.parser.{parseLocatedResult}
-import int as Int
 import json.{Json(..), jObject, jArray, asInt, asArray}
 import list.{head, unique, findMap, lookup}
 import string.{endsWith}
@@ -21,20 +20,19 @@ import tools.lsp_diagnostics.{
 }
 import tools.lsp_documents.{
   Docs(..), docsPut, docsKeep, docsSetVersion, docsSnapshot, docsGet,
-  docsLedger, docsSetLedger
+  docsRemove, openNamesOf
 }
 import tools.lsp_message.{
   writeMessage, notificationMsg, lastChangeText, fieldOr, fieldStr
 }
 import tools.lsp_placement.{
-  pathOfUri, placementOf, selectProfileOf, ledgerKey, documentKey, openNames,
-  openTable, ownFirst
+  pathOfUri, placementOf, selectProfileOf, ledgerKey, documentKey, openTable,
+  ownFirst
 }
 import tools.lsp_publish.{
   notUnder, Owner(..), Ledger, withOwned, homing, closing, publications,
   readersOf, projectOwners
 }
-import tools.syntax_cache.{invalidateSyntax}
 import tools.syntax_queries.{jRange}
 
 -- Analyze a freshly-edited buffer under its project's profile and publish
@@ -90,7 +88,7 @@ publishJudged : Docs ->
   List (Owner, List (String, List Diag)) ->
   <IO> Docs
 publishJudged docs opens uri sources judged =
-  let (gone, before) = leftProject uri (docsLedger docs) judged
+  let (gone, before) = leftProject uri docs.dcLedger judged
   let keyOf = path => if path == uri then documentKey uri else ledgerKey path
   let located =
     map
@@ -116,7 +114,7 @@ publishJudged docs opens uri sources judged =
       located
   let (shown, published) = publications before after opens
   publishShown docs texts shown
-  docsSetLedger published docs
+  { docs | dcLedger = published }
 
 -- Forget the document open under [uri], and publish each other URI of a file
 -- it stated whose diagnostics the remaining analyses change.  When its buffer
@@ -130,8 +128,7 @@ handleDidClose : PreludeInputs -> String -> Docs -> <IO> Docs
 handleDidClose prelude uri docs =
   let readers = closeReaders uri docs
   let closed = closedDocs uri docs
-  let (Docs xs _ _ _ _ _ _) = closed
-  analyseReaders prelude (openTable xs) readers closed
+  analyseReaders prelude (openTable closed.dcTexts) readers closed
 
 -- What another program did to files: each open document that read one of them is
 -- analysed again, and all of them when a file came or went or a manifest changed, since
@@ -140,8 +137,7 @@ handleDidClose prelude uri docs =
 export
 handleWatchedFiles : PreludeInputs -> Json -> Docs -> <IO> Docs
 handleWatchedFiles prelude params docs =
-  let (Docs xs ledger _ _ _ _ _) = docs
-  let table = openTable xs
+  let table = openTable docs.dcTexts
   let changes =
     option [] toList (asArray (fieldOr "changes" params))
       |> filterMap (change => do
@@ -150,12 +146,15 @@ handleWatchedFiles prelude params docs =
         Some (uri, documentKey uri, kind))
       |> filter ((_, key, _) => isNone (lookup key table))
   let moves (uri, _, kind) = kind /= 2 || endsWith "/medaka.toml" uri
-  let open = map fst xs
+  let open = map fst docs.dcTexts
   let readers =
     if any moves changes then
       open
     else
-      unique (flatMap ((uri, key, _) => readersOf uri key open ledger) changes)
+      unique
+        (flatMap
+          ((uri, key, _) => readersOf uri key open docs.dcLedger)
+          changes)
   analyseReaders prelude table readers docs
 
 -- Each of [readers] still open in [docs], analysed again as an edit analyses
@@ -177,9 +176,11 @@ analyseReaders prelude table readers docs =
 -- the document open under [uri], without the other URIs of that file: those
 -- read their own buffer first, so analysing them again states nothing new.
 readersOfFile : String -> Docs -> <FileRead> List String
-readersOfFile uri (Docs xs ledger _ _ _ _ _) =
+readersOfFile uri docs =
   let key = documentKey uri
-  filter (r => documentKey r /= key) (readersOf uri key (map fst xs) ledger)
+  filter
+    (r => documentKey r /= key)
+    (readersOf uri key (map fst docs.dcTexts) docs.dcLedger)
 
 -- The open documents whose last analysis read the file of the document open
 -- under [uri], when its buffer is not that file's text on disk (or the file
@@ -187,16 +188,17 @@ readersOfFile uri (Docs xs ledger _ _ _ _ _) =
 -- as what they read does not change, and none when no document is open under
 -- [uri].
 closeReaders : String -> Docs -> <IO> List String
-closeReaders uri (Docs xs ledger _ _ _ _ _) = match lookup uri xs
+closeReaders uri docs = match docsGet uri docs
   None => []
   buffer =>
+    let xs = docs.dcTexts
     let unchanged =
       diskText uri == buffer
         && readersText uri xs == readersText uri (notUnder uri xs)
     if unchanged then
       []
     else
-      readersOf uri (documentKey uri) (map fst xs) ledger
+      readersOf uri (documentKey uri) (map fst xs) docs.dcLedger
 
 -- The text of the file of the document open under [uri] on disk.
 diskText : String -> <IO> Option String
@@ -226,14 +228,12 @@ publishEdit : PreludeInputs ->
   <IO> Docs
 publishEdit prelude uri text version docs =
   let docs2 = docsSetVersion uri version (docsPut uri text docs)
-  let (Docs xs _ _ _ _ _ _) = docs2
-  let (Docs before _ _ _ _ _ _) = docs
-  let table = openTable xs
+  let table = openTable docs2.dcTexts
   let docs3 = publishFor prelude table uri text docs2
   match readersOfFile uri docs3
     [] => docs3
     readers =>
-      if readersText uri before == Some text then
+      if readersText uri docs.dcTexts == Some text then
         docs3
       else
         analyseReaders prelude table readers docs3
@@ -241,22 +241,12 @@ publishEdit prelude uri text version docs =
 -- [docs] without the document open under [uri], each URI the close changes
 -- published.
 closedDocs : String -> Docs -> <IO> Docs
-closedDocs uri (Docs xs ledger kept versions generations next cache) =
-  let open = notUnder uri xs
-  let opens = openNames uri open
-  let (shown, closed) = closing uri opens ledger
-  let docs = Docs
-    open
-    closed
-    (notUnder uri kept)
-    (notUnder uri versions)
-    (notUnder uri generations)
-    next
-    { cache |
-      ecSyntax = invalidateSyntax uri cache.ecSyntax,
-    }
-  publishShown docs omEmpty shown
-  docs
+closedDocs uri docs =
+  let rest = docsRemove uri docs
+  let (shown, closed) = closing uri (openNamesOf uri rest) docs.dcLedger
+  let left = { rest | dcLedger = closed }
+  publishShown left omEmpty shown
+  left
 
 -- Publish each URI's diagnostics, measured against the text it shows: its open
 -- buffer, else the text the load read, else the file on disk.

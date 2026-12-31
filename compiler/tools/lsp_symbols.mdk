@@ -11,6 +11,14 @@ import tools.agent_symbols.{
   definitionSite, sourceText
 }
 import tools.lsp_positions.{locToLspRange}
+import support.manifest.{manifestThere}
+import support.path.{canonicalOrSelf}
+import tools.lsp_asked.{projectDocument}
+import tools.lsp_documents.{Docs, docsRevision, docsPrepareResult}
+import tools.lsp_message.{requestUri, writeMessage, responseMsg, fieldStr}
+import tools.lsp_names.{ProjectDocument(..), snapshotOfDocument}
+import tools.lsp_placement.{pathOfUri, nameOfPath}
+import tools.syntax_queries.{symbolsFromRecovered}
 
 -- The most symbols one answer has.  An editor asks again as the query grows.
 mostSymbols : Int
@@ -98,26 +106,14 @@ kindOf KindField = 8
 kindOf KindMethod = 6
 kindOf KindEffect = 24
 
-import support.manifest.{manifestThere}
-import support.path.{canonicalOrSelf}
-import tools.lsp_asked.{projectDocument}
-import tools.lsp_documents.{
-  Docs, docsRevision, docsPrepareResult, openDocs, editorCache
-}
-import tools.lsp_message.{requestUri, writeMessage, responseMsg, fieldStr}
-import tools.lsp_names.{ProjectDocument(..), snapshotOfDocument}
-import tools.lsp_placement.{pathOfUri, nameOfPath}
-import tools.syntax_queries.{symbolsFromRecovered}
-
 -- workspace/symbol → SymbolInformation[], of the projects of the open documents and of
 -- the folders the client has open.
 export
 handleWorkspaceSymbol : String -> Json -> Json -> Docs -> <IO> Unit
 handleWorkspaceSymbol stdlibDir idJson params docs =
   let query = optionOr "" (fieldStr "query" params)
-  let cache = editorCache docs
   let opened =
-    map ((uri, src) => projectDocument stdlibDir uri src docs) (openDocs docs)
+    map ((uri, src) => projectDocument stdlibDir uri src docs) docs.dcTexts
   let blank = ProjectDocument {
     prStdlib = stdlibDir,
     prRoot = "",
@@ -132,13 +128,13 @@ handleWorkspaceSymbol stdlibDir idJson params docs =
         Some dir if manifestThere dir =>
           Some ({ anyDocument | prRoot = canonicalOrSelf dir })
         _ => None)
-      cache.ecClient.clFolders
+      docs.dcClient.clFolders
   let projects = uniqueOn (d => d.prRoot) (map fst opened ++ folders)
   let found =
     flatMap
       (project =>
         workspaceSymbols
-          (snapshotOfDocument cache.ecSymbols project)
+          (snapshotOfDocument docs.dcSymbols project)
           (nameOfPath names)
           query)
       projects

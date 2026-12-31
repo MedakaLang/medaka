@@ -7,7 +7,6 @@ import frontend.ast.{TyConOrigin(..), locLine, Decl, Loc(..)}
 import frontend.desugar.{desugarStamped}
 import frontend.parser.{parseWithPositionsOpt, Positions}
 import frontend.resolve.{fileDriveName, resolveFile}
-import int as Int
 import list.{head, maximumBy, findMap, reverse, lookup}
 import support.ordmap.{OrdMap}
 import tools.lint_scope.{
@@ -26,49 +25,11 @@ import types.tc_mono.{headMonoNode}
 import types.type_spelling.{TypeScope, scopeOfFile}
 import types.typecheck.{driveInputsFor, checkOneReportK, entrySplit}
 
--- unparseable → no edits (client keeps buffer)
-
--- ── textDocument/documentSymbol ─────────────────────────────────────────────
--- parseWithPositions → zip decls with their DeclPos (1-based line..end_line) →
--- one DocumentSymbol per decl: { name, kind, range, selectionRange, children }.
--- Consecutive same-name decls (a signature + its clauses, or a multi-clause
--- function) COLLAPSE to a single outline symbol spanning them (#300 part 3), so a
--- 2-clause dirGo is one entry, not three.  `range` is decl-level: (line-1,
--- 0)..(end_line-1, 0).  selectionRange is the decl's real NAME-token span
--- (#331, `DeclPos`'s third field / `declPosNameLoc`) — for `DImpl` this is
--- its head TYPE's `TyCon` token, falling back to the `impl` keyword for a
--- fully-parametric head (F4/increment 5) — or the same col-0 `range` on the
--- rare miss.  Child symbols (variant ctors/fields/methods/let-binds) carry
--- their OWN name spans (increment 2).  SymbolKind codes are the LSP spec
--- integers (Struct=23,
--- Method=6, Field=8, Enum=10, EnumMember=22, Interface=11, Class=5,
--- Function=12, Variable=13, TypeParameter=26, Event=24).  Mirrors
--- symbol_of_decl's kind mapping + child nesting.
-
--- ── typecheck-env build (hover / completion / inlayHint) ────────────────────
--- The handlers run `checkProgram prog`
--- (which prepends the prelude) and look names up in the returned env.  The
--- handlers need the FULL visible env — a hover or a completion lands on a
--- prelude name (`map`, `println`) as readily as on one the buffer declares — so
--- this returns the prelude's schemes as well as the buffer's own.
---
--- This is the MODULE arm, via `checkOneSchemeFullK`
--- (the buffer is a degenerate one-module graph, `"__user__"` as its id, matching
--- `checkOneToLinesWithRuntime`'s own rootId convention).  It hands back
--- `(preludeSchemes, ownSchemes)` separately, and `HoverEnv` keeps them apart:
--- a lookup asks the buffer's own schemes first, so a buffer binding that shadows
--- a prelude name answers for it
--- (#2054's shape on the Flat arm; see `checkModulesEntryFullSplitK`'s note).
--- [userRaw] is the buffer parsed through `parseLocatedResult`, not `parseResult`: the
--- LOCATED entry is the only one that sets the parser's loc-state refs, so it is
--- the only one whose `PVar`/`PAs` binders carry a REAL `Loc`.  `recordLocalBind`
--- now keeps those spans (#2092) and the hover path selects a local by position,
--- so an unlocated parse here would silently degrade every single-file buffer's
--- binders to a placeholder span and put the prelude back in front of a local
--- that shadows it.  The import-bearing path already parses located (the loader
--- uses `parseLocatedResult`).  Prelude sources go through the S-1 memoized
--- `parsePrelude` (the cheap unlocated entry, cached) and are parsed FIRST, so
--- the live loc-state at typecheck time is this buffer's.
+-- The env of a document over the prelude alone.  A hover or a completion lands on a name
+-- of the prelude as readily as on one of the document, so both are in it, kept apart: a
+-- lookup asks the document's own schemes first.
+-- [userRaw] is a located parse: a local is found by the place of its binder, which an
+-- unlocated parse does not have.
 export
 docEnv : PreludeInputs -> String -> List Decl -> HoverEnv
 docEnv prelude docId userRaw =
@@ -119,10 +80,8 @@ hoverEnvOf schemes prelude pa = HoverEnv {
   heNames = pa.paNames,
 }
 
--- A hover hit, tagged by the tier that answered it.  An env hit
--- carries the context its binding was published with, and so do a local and a
--- seed hit: each was frozen with its own context when the drive captured it.
--- The tag records which tier answered (F2, the #2054 family).
+-- The scheme found for a name, by the tier that answered: the env, a local, the import
+-- seed.  Each scheme carries the context it was published with.
 public export data HoverHit =
   | EnvHit PubScheme
   | LocalHit PubScheme

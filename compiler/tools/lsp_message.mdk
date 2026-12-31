@@ -14,17 +14,9 @@ export
 requestUri : Json -> Option String
 requestUri params = fieldStr "uri" (fieldOr "textDocument" params)
 
--- ── logging (crash diagnosis) ───────────────────────────────────────────────
---
--- Append-only session log so an unrecoverable panic leaves the CRASHING message
--- as the last line: each incoming body is logged BEFORE dispatch, and a
--- "handled" marker is logged AFTER dispatch returns.  A `recv` with no following
--- `handled` ⇒ the panic was in that message's dispatch.  Path: $MEDAKA_LSP_LOG,
--- else /tmp/medaka-lsp.log.  appendFile opens/appends/closes each call, so every
--- line is durable before the next step (no buffering to strand a pre-crash
--- entry).  Always on during the soak/dev phase; gate behind an env flag if noisy.
--- Each line is prefixed with the wall-clock epoch seconds (`wallTimeSec`, native
--- since the extern was wired) so log entries correlate to when a crash happened.
+-- The session log is append-only.  A message is logged as received before it is handled
+-- and `handled` is logged after, each line durable before the next step, so a `recv` with
+-- no `handled` below it is the message a panic was in.
 logFilePath : Unit -> <IO> String
 logFilePath _ = match getEnv "MEDAKA_LSP_LOG"
   Some v => if v == "" then "/tmp/medaka-lsp.log" else v
@@ -40,10 +32,8 @@ logLine s =
       (logFilePath ())
       (stringConcat [floatToString ts, " ", s, "\n"]))
 
--- ── JSON-RPC framing ────────────────────────────────────────────────────────
-
--- Write a JSON value as a Content-Length-framed JSON-RPC packet to stdout,
--- then flush (the buffered stdout would otherwise strand the response).
+-- Write a JSON value as a JSON-RPC packet to stdout, and flush it: buffered stdout would
+-- strand the answer.  `Content-Length` counts the bytes of the body, not its characters.
 export
 writeMessage : Json -> <IO> Unit
 writeMessage j =
@@ -53,14 +43,6 @@ writeMessage j =
   putStr header
   putStr body
   flushStdout ()
-
--- Content-Length counts BYTES on the wire, but `stringLength` counts Unicode
--- CODEPOINTS.  Medaka source routinely carries multibyte UTF-8 (em-dashes,
--- arrows, box-drawing in comments), and any response embedding that text (a
--- diagnostic, a documentSymbol body) would otherwise under-declare its length —
--- the client then reads too few bytes and the frame boundary slips ("Header must
--- provide a Content-Length property", server shutdown).  utf8Len / utf8CharWidth
--- live in `compiler/support/util.mdk` (imported above).
 
 -- A JSON-RPC response envelope: { jsonrpc, id, result }.
 export
@@ -86,15 +68,8 @@ notificationMsg meth params = jObject [
   ("params", params),
 ]
 
--- ── header reading ──────────────────────────────────────────────────────────
---
--- Read header lines via readLineOpt until a blank line, accumulating the
--- Content-Length.  readLineOpt strips the trailing '\n'; a CRLF line therefore
--- arrives as "...\r", so we trim a trailing '\r'.  Returns the byte length, or
--- None at EOF (clean shutdown of the input stream).
-
-public export data Headers = Headers Int
-
+-- The byte length of the next message, from its header lines up to the blank line that
+-- ends them; None at the end of the input.
 readHeaders : Int -> <IO> Option Int
 readHeaders lenAcc = match readLineOpt ()
   None => None
@@ -106,16 +81,8 @@ readHeaders lenAcc = match readLineOpt ()
       let lenAcc2 = optionOr lenAcc (parseContentLength line)
       readHeaders lenAcc2
 
--- EOF mid-stream
-
--- blank line ends the header block
-
--- Parse "Content-Length: <n>" (case-sensitive, as clients emit it).  Returns
--- the integer N or None if this header line is something else. Not anchored
--- at the end: the hand-rolled parser this replaces stopped at the first
--- non-digit and returned what it had, so trailing text after the digits
--- (there never is any, in practice) is tolerated rather than rejected —
--- preserved here by `find` rather than `isFullMatch`.
+-- The header that gives the length.  Not anchored at its end: text after the digits is
+-- passed over.
 contentLengthRe : Regex
 contentLengthRe = compileOrPanic "^Content-Length: *([0-9]+)"
 
@@ -148,8 +115,6 @@ fieldStr key j = do
 export
 methodOf : Json -> Option String
 methodOf msg = fieldStr "method" msg
-
--- ── the framed read/dispatch loop ───────────────────────────────────────────
 
 -- The body of the next message with what it parses to, or None at the end of the input
 -- and at a message it cuts short.

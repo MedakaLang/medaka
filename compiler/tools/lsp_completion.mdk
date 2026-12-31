@@ -2,7 +2,6 @@
 -- cursor, by the kind of place `tools.completion_site` finds there.
 
 import driver.interface_files.{PreludeInputs}
-import int as Int
 import json.{Json(..), jObject, jArray, get}
 import list.{head, unique}
 import string.{splitOnce, stripPrefix}
@@ -16,9 +15,7 @@ import tools.completion_site.{
 import tools.lint_scope.{Binder}
 import tools.lsp_asked.{boundRecords, projectDocument}
 import tools.lsp_document_env.{isChecked, completionEnvFor}
-import tools.lsp_documents.{
-  Docs, docsPut, docsGet, readAs, repairedSource, editorCache
-}
+import tools.lsp_documents.{Docs, docsPut, docsGet, readAs, repairedSource}
 import tools.lsp_env.{HoverEnv, binderScheme}
 import tools.lsp_message.{
   requestUri, writeMessage, responseMsg, fieldOr, fieldStr
@@ -32,12 +29,6 @@ import tools.source_repair.{signaturesBut}
 import types.publish.{PubScheme, ScopeNames, ppPubScheme, pubSchemeIn}
 import types.type_spelling.{TypeScope, anyScope}
 
--- ── textDocument/completion ─────────────────────────────────────────────────
--- handle_completion: the identifier prefix ending
--- just before the cursor → env names with that prefix → CompletionItem[]
--- { label, kind, detail }.  Names are
--- emitted in env order, deduplicated, prefix-filtered — mirroring
--- filter_completions.
 -- One name completion can offer: its spelling, the protocol's number for its kind, and
 -- the scheme of a value or a constructor.
 data Offer = Offer String Int (Option PubScheme)
@@ -134,7 +125,7 @@ offersFor : PreludeInputs ->
   <IO> (TypeScope, List Offer)
 offersFor prelude uri src site docs =
   let (document, _) = projectDocument prelude.pnStdlibDir uri src docs
-  let session = (editorCache docs).ecSymbols
+  let session = docs.dcSymbols
   -- the text to check when the last check did not read the source
   let checked text = signaturesBut (fst site.stAt) (repairedSource text)
   let whole = if isChecked uri src docs then src else checked site.stText

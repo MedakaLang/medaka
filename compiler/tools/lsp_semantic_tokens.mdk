@@ -5,7 +5,6 @@ import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
 import frontend.syntax_source.{
   syntaxIndex, syntaxTokens, syntaxTokenSpans, SourceSpan(..)
 }
-import int as Int
 import json.{Json(..), jObject, jArray}
 import support.source_index.{SourceIndex, indexSource, offsetToUtf16Position}
 import tools.lsp_documents.{Docs, docsPrepared, docsGet}

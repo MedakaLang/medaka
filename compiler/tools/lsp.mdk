@@ -26,7 +26,7 @@ import tools.lsp_diagnostics.{parseDiagnosticActions, snapshotJson}
 import tools.lsp_documents.{
   Docs(..), docsWithFiles, docsSnapshot, docsGet, projectCache,
   projectParseCache, retainOpenProjectSources, clearSessionSourceOwners,
-  bufferDecls, docsRepaired, editorCache, preparedFor
+  bufferDecls, docsRepaired, preparedFor
 }
 import tools.lsp_folding.{foldingRanges}
 import tools.lsp_formatting.{handleFormatting, handleRangeFormatting}
@@ -53,20 +53,9 @@ import tools.lsp_sync.{
 import tools.request_id.{requestIdIn}
 import tools.source_snapshot.{SourceSnapshot}
 
--- ── request dispatch ────────────────────────────────────────────────────────
---
--- The driver loops: read headers → read body → parse JSON → dispatch.  The
--- state threaded through the loop is the Docs store; the runtime/core prelude
--- sources are constants for the session.
-
--- The `initialize` result: serverInfo + the B.10 capability set.
--- textDocumentSync = 1 (Full).  B.10.3 adds the decl/textual providers:
--- formatting / documentSymbol / definition / documentHighlight (each a plain
--- `true`).  The richer providers
--- (hover/completion/inlayHint) and ELoc expr-precise ranges are later slices.
--- `serverVersion` is threaded in from the driver (medaka_cli.mdk's
--- `medakaVersion`), the same way tools/mcp.mdk threads its own: this module
--- sits below the CLI in the dependency graph and cannot import it.
+-- The `initialize` result: what the server can do and what it is.  `textDocumentSync` 1
+-- is the full text at each change.  `serverVersion` is threaded in from the driver, which
+-- this module sits below and cannot import.
 initializeResultFor : String -> Json
 initializeResultFor serverVersion = jObject [
   (
@@ -131,7 +120,7 @@ actionDiagnosticMatches snapshot code range diagnostic =
 handleCodeAction : String -> Json -> Json -> Docs -> <IO> Docs
 handleCodeAction stdlibDir id params docs =
   let (actions, left) = codeActionsFor stdlibDir params docs
-  let shown = map (actionFor (editorCache docs).ecClient) actions
+  let shown = map (actionFor docs.dcClient) actions
   writeMessage (responseMsg id (jArray shown))
   left
 
@@ -142,14 +131,13 @@ codeActionsFor stdlibDir params docs = match requestUri params
     (Some text, Some snapshot) => match bufferDecls text
       Err e => (parseErrorActions params snapshot text e, docs)
       Ok _ =>
-        let (Docs xs ledger kept versions generations next cache) = docs
-        let shown = shownTo uri (documentKey uri) ledger
+        let shown = shownTo uri (documentKey uri) docs.dcLedger
         let range = fieldOr "range" params
         let context = fieldOr "context" params
         let imports =
           if kindAsked context quickFixKind then
             importActions
-              cache.ecSymbols
+              docs.dcSymbols
               (_ => fst (projectDocument stdlibDir uri text docs))
               snapshot
               shown
@@ -158,18 +146,13 @@ codeActionsFor stdlibDir params docs = match requestUri params
             []
         let (actions, linted) =
           documentActions
-            cache.ecLint
+            docs.dcLint
             snapshot
             (pathOfUri uri)
             shown
             range
             context
-        (
-          imports ++ actions,
-          Docs xs ledger kept versions generations next { cache |
-            ecLint = linted,
-          },
-        )
+        (imports ++ actions, { docs | dcLint = linted })
     _ => ([], docs)
 
 -- The fixes of the syntax errors of [text], the first being [e], whose diagnostics the
@@ -213,7 +196,7 @@ dispatch prelude serverVersion msg docs = match (
   (Some id, _) =>
     let next = handleRequest prelude serverVersion id msg docs
     -- the answer is sent, so what it indexed can be written for the next server
-    flushStores (editorCache next).ecSymbols
+    flushStores next.dcSymbols
     Step next True
   (None, Some "exit") =>
     logLine "exit (clean shutdown)"
@@ -225,7 +208,7 @@ handleNotification prelude msg docs =
   let params = fieldOr "params" msg
   match methodOf msg
     Some "initialized" =>
-      if (editorCache docs).ecClient.clWatches then
+      if docs.dcClient.clWatches then
         writeMessage
           (jObject [
             ("jsonrpc", JString "2.0"),
@@ -242,12 +225,11 @@ handleNotification prelude msg docs =
       let updated = match fieldStr "uri" (fieldOr "textDocument" params)
         Some uri => handleDidClose prelude uri docs
         None => docs
-      let (Docs open _ _ _ _ _ cache) = updated
-      retainParsed projectParseCache (map snd open)
+      retainParsed projectParseCache (map snd updated.dcTexts)
       retainOpenProjectSources updated
-      if isEmpty open then
+      if isEmpty updated.dcTexts then
         clearSessionSourceOwners ()
-        match cache.ecFiles
+        match updated.dcFiles
           Some receipts => receipts := omEmpty
           None => ()
       updated
@@ -263,10 +245,7 @@ handleRequest prelude serverVersion idJson msg docs =
   match methodOf msg
     Some "initialize" =>
       writeMessage (responseMsg idJson (initializeResultFor serverVersion))
-      let (Docs xs ledger kept versions generations next cache) = docs
-      Docs xs ledger kept versions generations next { cache |
-        ecClient = clientOf params,
-      }
+      { docs | dcClient = clientOf params }
     Some "textDocument/codeAction" =>
       handleCodeAction prelude.pnStdlibDir idJson params docs
     Some "textDocument/formatting" =>
@@ -378,7 +357,3 @@ runServer prelude serverVersion =
   projectCache := []
   projectParseCache := omEmpty
   clearSessionSourceOwners ()
-
-export
-unit : Unit
-unit = ()

@@ -34,9 +34,8 @@ positionDecoder =
     (deferMap (line col => (line, col)) (Decode.field "line" Decode.int))
     (Decode.field "character" Decode.int)
 
-import int as Int
-
--- ── request-position helpers ────────────────────────────────────────────────
+-- The place in [src] that the `position` of a request names: the line from 1, the column
+-- from 0 in characters.
 export
 sourceCursor : String -> Json -> Option (Int, Int)
 sourceCursor src params = sourceCursorIndexed (indexSource src) params

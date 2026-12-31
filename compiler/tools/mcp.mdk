@@ -102,7 +102,6 @@ import driver.check_json.{
 }
 import tools.target_gate.{checkTargetJson, entryTargetRefusal}
 import tools.lsp_hover.{typeAtPoint, typeAtPointsWithIndex}
-import tools.lsp.{unit}
 import tools.lsp_placement.{uriOfPath}
 import tools.lsp_message.{responseMsg, errorMsg, fieldOr, fieldStr, methodOf}
 import tools.lint_cmd.{
@@ -230,8 +229,8 @@ logMcp s = ePutStrLn (stringConcat ["[mcp] ", s])
 -- `logMcp` rather than crashing the server.
 logMcpCall : String -> String -> String -> <IO> Unit
 logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
-  None => unit
-  Some "" => unit
+  None => ()
+  Some "" => ()
   Some path =>
     let ts = floatToString (wallTimeSec ())
     let line = stringConcat [
@@ -245,7 +244,7 @@ logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
       "\n",
     ]
     match appendFile path line
-      Ok _ => unit
+      Ok _ => ()
       Err e => logMcp (stringConcat ["log write failed: ", hostText e])
 
 -- ── staleness signal (#846) ──────────────────────────────────────────────────
@@ -2504,13 +2503,13 @@ dispatchMsg trace requestId session prelude msg stalenessCheck serverVersion =
         let params = fieldOr "params" msg
         -- tools/call gets its own richer line (tool name + args) inside
         -- handleToolsCall — don't double-log it here.
-        let _ = if meth == "tools/call" then unit else logMcpCall meth "" ""
+        let _ = if meth == "tools/call" then () else logMcpCall meth "" ""
         if meth == "notifications/cancelled" then
           recordProtocol trace "cancel_requested" requestId
         else if meth == "notifications/initialized" then
-          unit
+          ()
         else match get "id" msg
-          None => unit  -- notification: no response for ANY method
+          None => ()  -- notification: no response for ANY method
           Some idJson =>
             if meth == "initialize" then
               session.style :=
@@ -2571,7 +2570,7 @@ handleLine : TraceContext ->
 handleLine trace requestId session prelude raw stalenessCheck serverVersion =
   let line = stripCR raw
   if line == "" then
-    unit
+    ()
   else match parse line
     Err why =>
       logMcp "parse error: \{why}"
@@ -2599,7 +2598,7 @@ serveLoop : TraceContext ->
 serveLoop trace session prelude staleCheck serverVer = go ()
   where
     go () = match readLineOpt ()
-      None => unit
+      None => ()
       Some raw =>
         let counter = trace.traceCounter
         let requestId = intToString !counter

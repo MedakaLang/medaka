@@ -4,7 +4,6 @@
 import driver.interface_files.{PreludeInputs}
 import frontend.ast.{Decl(..), Loc(..), LetBind(..)}
 import frontend.parser.{positionsDecls, DeclPos, declPosLine, declPosNameLoc}
-import int as Int
 import json.{Json(..), jObject, jArray}
 import support.char.{isIdentChar}
 import support.ordmap.{
@@ -20,16 +19,6 @@ import tools.lsp_placement.{placementOf, selectProfileOf}
 import tools.syntax_queries.{innerDecl, jPosition}
 import types.publish.{PubScheme, ppPubScheme, pubSchemeIn}
 import types.type_spelling.{TypeScope}
-
--- ── textDocument/inlayHint ──────────────────────────────────────────────────
--- For each top-level decl that
--- binds a value (DFunDef, or the first name of a DLetGroup) AND has no explicit
--- DTypeSig in the program AND is in the typecheck env, emit one hint at the
--- column right after its name on its start line, labelled `: <ppScheme>` with
--- paddingLeft.  #331: now placed from the decl's real NAME-token `Loc`
--- (`declPosNameLoc` — end column is exact, no scanning) when available;
--- `columnAfterName`'s col-0 leading-identifier scan survives only as the
--- fallback for the (should-not-happen for `DFunDef`/`DLetGroup`) `None` case.
 
 -- The binding name a decl introduces a value hint for, or None (mirror
 -- decl_binding_name: only DFunDef + DLetGroup-first).
