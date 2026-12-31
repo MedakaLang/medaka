@@ -42,10 +42,7 @@ joinValueTypes dyn context values =
         (valueJoinOps dyn context (_ =>
           collectRows (joinCellOf dyn.dcModule.mcGraph)))
         values)
-  let _ =
-    map
-      ((loc, lower) => recordFileValueFlow dyn.dcModule loc upper lower)
-      values
+  each ((loc, lower) => recordFileValueFlow dyn.dcModule loc upper lower) values
   upper
 
 export

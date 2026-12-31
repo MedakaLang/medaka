@@ -112,79 +112,52 @@ export
 finalizeNumBoundary : DynCtx -> NumBoundary -> List Mono
 finalizeNumBoundary dyn boundary =
   let guard = armNumGuard dyn.dcModule.mcGraph boundary.nbGuard
-  let defaultOwnerPolicy = match boundary.nbDisposition
-    NumBoundaryOwnedMember owner => Some owner
-    NumBoundaryOwnedGroup owner => Some owner
-    NumBoundaryOwnedScc _ => None
-    NumBoundaryOwnedMethodBody owner => Some owner
-  let ambiguityOwner = match boundary.nbDisposition
-    NumBoundaryOwnedMember owner => Some owner
-    NumBoundaryOwnedGroup owner => Some owner
-    NumBoundaryOwnedScc owner => Some owner
-    NumBoundaryOwnedMethodBody owner => Some owner
+  defaultAtBoundary dyn guard boundary
+  registerAmbiguousConstraintsOwnedBy
+    dyn.dcModule
+    (boundaryOwner boundary.nbDisposition)
+    boundary.nbGuard.ngOuterBelow
+    boundary.nbAmbiguityObls
+    boundary.nbMembers
+  !guard.agWithheld
+
+-- The level whose variables the boundary owns.
+boundaryOwner : NumBoundaryDisposition -> Int
+boundaryOwner (NumBoundaryOwnedMember owner) = owner
+boundaryOwner (NumBoundaryOwnedGroup owner) = owner
+boundaryOwner (NumBoundaryOwnedScc owner) = owner
+boundaryOwner (NumBoundaryOwnedMethodBody owner) = owner
+
+-- Defaults the numeric variables the boundary settles, and hands the enclosing one those
+-- it does not keep.
+defaultAtBoundary : DynCtx -> ArmedGuard -> NumBoundary -> Unit
+defaultAtBoundary dyn guard boundary =
+  let mctx = dyn.dcModule
+  let members = boundary.nbMembers
+  let goals = boundary.nbGuard.ngGoals
+  let kept = boundary.nbSurvivingIds
+  let obls = boundary.nbDefaultObls
   match boundary.nbDisposition
-    NumBoundaryOwnedMember owner => match boundary.nbMembers
+    NumBoundaryOwnedMember owner => match members
       [member] =>
         defaultAmbiguousNumWith
           dyn
-          defaultOwnerPolicy
+          (Some owner)
           guard
-          (numGoalsByVar boundary.nbDefaultObls)
-          (unprotectedNumCandidates
-            boundary.nbSurvivingIds
-            boundary.nbDefaultObls)
+          (numGoalsByVar obls)
+          (unprotectedNumCandidates kept obls)
           member
-        handOffNumVars
-          dyn.dcModule
-          owner
-          (monoUnboundIds member)
-          boundary.nbGuard.ngGoals
+        handOffNumVars mctx owner (monoUnboundIds member) goals
       _ => panic "NumBoundaryOwnedMember must carry exactly one member"
     NumBoundaryOwnedGroup owner =>
-      handOffNumVars
-        dyn.dcModule
-        owner
-        (flatMap monoArrowUnboundIds boundary.nbMembers)
-        boundary.nbGuard.ngGoals
-      handOffPartialVars
-        dyn.dcModule
-        owner
-        boundary.nbMembers
-        boundary.nbGuard.ngGoals
+      handOffNumVars mctx owner (flatMap monoArrowUnboundIds members) goals
+      handOffPartialVars mctx owner members goals
     NumBoundaryOwnedScc _ =>
-      defaultGroupNumWith
-        dyn
-        defaultOwnerPolicy
-        guard
-        boundary.nbSurvivingIds
-        boundary.nbDefaultObls
-        boundary.nbMembers
-      defaultEachMemberWith
-        dyn
-        defaultOwnerPolicy
-        guard
-        boundary.nbSurvivingIds
-        boundary.nbDefaultObls
-        boundary.nbMembers
-    NumBoundaryOwnedMethodBody _ => match boundary.nbMembers
-      [_] =>
-        defaultBodyLocalNumWith
-          dyn
-          defaultOwnerPolicy
-          guard
-          boundary.nbSurvivingIds
-          boundary.nbDefaultObls
+      defaultGroupNumWith dyn None guard kept obls members
+      defaultEachMemberWith dyn None guard kept obls members
+    NumBoundaryOwnedMethodBody owner => match members
+      [_] => defaultBodyLocalNumWith dyn (Some owner) guard kept obls
       _ => panic "NumBoundaryOwnedMethodBody must carry exactly one member"
-  match ambiguityOwner
-    Some owner =>
-      registerAmbiguousConstraintsOwnedBy
-        dyn.dcModule
-        owner
-        boundary.nbGuard.ngOuterBelow
-        boundary.nbAmbiguityObls
-        boundary.nbMembers
-    None => ()
-  !guard.agWithheld
 
 -- The Num roots a local binding or `where` component does not keep ([keptIds]) are
 -- the enclosing boundary's.  A key literal the binding consumes is no scheme's and

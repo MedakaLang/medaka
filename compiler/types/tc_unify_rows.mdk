@@ -100,60 +100,72 @@ unifyJoinRows dyn isIndex r1 r2 =
   let mctx = dyn.dcModule
   let fa = rowFlat r1
   let fb = rowFlat r2
-  let ma = snd fa
-  let mb = snd fb
-  let idsA = cellIdSet ma
-  let idsB = cellIdSet mb
-  let common = filterList (c => IdMap.has (effvarId c) idsB) ma
-  -- a SHARED flexible member can absorb either side's leftovers too:
-  -- `x ⊔ R` against `x` is solved by `x := x' ⊔ R` (both sides gain R).
-  let cflex = filterList (c => not (isRigidCell mctx c)) common
-  let onlyA = filterList (c => not (IdMap.has (effvarId c) idsB)) ma
-  let onlyB = filterList (c => not (IdMap.has (effvarId c) idsA)) mb
-  let rigidA = filterList (isRigidCell mctx) onlyA
-  let flexA = filterList (c => not (isRigidCell mctx c)) onlyA
-  let rigidB = filterList (isRigidCell mctx) onlyB
-  let flexB = filterList (c => not (isRigidCell mctx c)) onlyB
+  let a = rowRest mctx fa fb
+  let b = rowRest mctx fb fa
+  -- A flexible member of both rows can absorb what either has left over too:
+  -- `x ⊔ R` against `x` is solved by `x := x' ⊔ R`.
+  let idsB = cellIdSet (snd fb)
+  let shared =
+    filterList
+      (c => IdMap.has (effvarId c) idsB && not (isRigidCell mctx c))
+      (snd fa)
+  let isFixed =
+    isEmptyL a.rrFlexible && isEmptyL b.rrFlexible && isEmptyL shared
   -- An index with no flexible member on either side has no room for an
   -- atom the other side lacks, so its shared labels are equal as indices.
-  if isIndex && isEmptyL flexA && isEmptyL flexB && isEmptyL cflex then
-    unifyIndexAtomAuthorities mctx (fst fa) (fst fb)
+  if isIndex && isFixed then unifyIndexAtomAuthorities mctx (fst fa) (fst fb)
   let dA = atomsDiff (fst fa) (fst fb)
   let dB = atomsDiff (fst fb) (fst fa)
-  let onlyRigid = isEmptyL flexA && isEmptyL flexB && isEmptyL cflex
-  if not (onlyRigid && fixesHeadRow dyn (dA, rigidA) (dB, rigidB)) then
-    -- A's leftovers (rigidA, dA) must be absorbed on B's side: by B's own
-    -- flexible leftovers if any, else by a shared flexible member.
-    let bindC =
-      isNonEmptyL cflex
-        && (isNonEmptyL rigidA && isEmptyL flexB
-          || isNonEmptyL rigidB && isEmptyL flexA
-          || isNonEmptyL dA && isEmptyL flexB
-          || isNonEmptyL dB && isEmptyL flexA)
-    let useV3 = isNonEmptyL flexA && isNonEmptyL flexB || bindC
-    let v3s =
-      if useV3 then
-        [freshEffvarAt mctx.mcGraph (minLevelOf (flexA ++ flexB ++ cflex))]
+  if not (isFixed && fixesHeadRow dyn (dA, a.rrRigid) (dB, b.rrRigid)) then
+    let isUnabsorbed rest atoms other =
+      isEmptyL other.rrFlexible
+        && (isNonEmptyL rest.rrRigid || isNonEmptyL atoms)
+    let bindsShared =
+      isNonEmptyL shared && (isUnabsorbed a dA b || isUnabsorbed b dB a)
+    let tails =
+      if bindsShared
+        || isNonEmptyL a.rrFlexible && isNonEmptyL b.rrFlexible then
+        [
+          freshEffvarAt
+            mctx.mcGraph
+            (minLevelOf (a.rrFlexible ++ b.rrFlexible ++ shared)),
+        ]
       else
         []
-    if isNonEmptyL rigidA && isEmptyL flexB && not bindC then
-      joinMismatch mctx isIndex fa fb
-    if isNonEmptyL rigidB && isEmptyL flexA && not bindC then
-      joinMismatch mctx isIndex fa fb
-    if isNonEmptyL dA && isEmptyL flexB && not bindC then
-      joinSideCheck mctx isIndex dA dB (fst fa) (fst fb)
-    if isNonEmptyL dB && isEmptyL flexA && not bindC then
-      joinSideCheck mctx isIndex dB dA (fst fb) (fst fa)
-    bindEach mctx flexA (rowOfMembers mctx.mcGraph dB (v3s ++ rigidB))
-    bindEach mctx flexB (rowOfMembers mctx.mcGraph dA (v3s ++ rigidA))
-    if bindC then
-      bindEach
-        mctx
-        cflex
-        (rowOfMembers mctx.mcGraph (atomsUnion dA dB) (v3s ++ rigidA ++ rigidB))
-    match v3s
-      v3 :: _ => recordAbsorptions mctx (dA ++ dB) v3
-      [] => ()
+    if not bindsShared then
+      if isNonEmptyL a.rrRigid && isEmptyL b.rrFlexible then
+        joinMismatch mctx isIndex fa fb
+      if isNonEmptyL b.rrRigid && isEmptyL a.rrFlexible then
+        joinMismatch mctx isIndex fa fb
+      if isNonEmptyL dA && isEmptyL b.rrFlexible then
+        joinSideCheck mctx isIndex dA (fst fa) (fst fb)
+      if isNonEmptyL dB && isEmptyL a.rrFlexible then
+        joinSideCheck mctx isIndex dB (fst fb) (fst fa)
+    let rowOf atoms cells = rowOfMembers mctx.mcGraph atoms (tails ++ cells)
+    bindEach mctx a.rrFlexible (rowOf dB b.rrRigid)
+    bindEach mctx b.rrFlexible (rowOf dA a.rrRigid)
+    if bindsShared then
+      bindEach mctx shared (rowOf (atomsUnion dA dB) (a.rrRigid ++ b.rrRigid))
+    each (tail => recordAbsorptions mctx (dA ++ dB) tail) tails
+
+-- The members of a row that the other row lacks, by whether unification may bind them.
+data RowRest = RowRest {
+  rrRigid : List (Ref Effvar),
+  rrFlexible : List (Ref Effvar),
+}
+
+-- The members of the first row that the second lacks.
+rowRest : ModuleCtx ->
+  (List Atom, List (Ref Effvar)) ->
+  (List Atom, List (Ref Effvar)) ->
+  RowRest
+rowRest mctx (_, cells) (_, others) =
+  let known = cellIdSet others
+  let (rigid, flexible) =
+    partition
+      (isRigidCell mctx)
+      (filterList (c => not (IdMap.has (effvarId c) known)) cells)
+  RowRest { rrRigid = rigid, rrFlexible = flexible }
 
 -- Gives a row variable of the impl's head the one row the body holds at, as
 -- unification gives one of its type variables a type, and answers whether it did.
@@ -210,16 +222,10 @@ bindEach mctx cells row = each (c => bindRow mctx c row) cells
 
 -- the open side's atoms [dOpen] escaping the closed side's bound: the plain
 -- OPEN~CLOSED arm's leak check for arrows, coverage for an index.
-joinSideCheck : ModuleCtx ->
-  Bool ->
-  List Atom ->
-  List Atom ->
-  List Atom ->
-  List Atom ->
-  Unit
-joinSideCheck mctx True dOpen _ lOpen lClosed =
+joinSideCheck : ModuleCtx -> Bool -> List Atom -> List Atom -> List Atom -> Unit
+joinSideCheck mctx True dOpen lOpen lClosed =
   indexRowEqCheck mctx (indexAtomsCovered mctx dOpen lClosed) [] lOpen lClosed
-joinSideCheck mctx False _ _ lOpen lClosed =
+joinSideCheck mctx False _ lOpen lClosed =
   effectLeakCheck mctx (atomsEscape mctx.mcGraph lOpen lClosed) lClosed
 
 joinMismatch : ModuleCtx ->

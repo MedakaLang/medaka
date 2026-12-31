@@ -313,9 +313,7 @@ lowerToCurrent mctx t = match normalize t
     lowerRowLevels mctx mctx.mcCells.currentLevel.value r
     lowerToCurrent mctx b
   TAuth q => lowerAuthLevels mctx mctx.mcCells.currentLevel.value q
-  TEff r =>
-    lowerRowLevels mctx mctx.mcCells.currentLevel.value r
-    ()
+  TEff r => lowerRowLevels mctx mctx.mcCells.currentLevel.value r
   TQual a q =>
     lowerAuthLevels mctx mctx.mcCells.currentLevel.value q
     lowerToCurrent mctx a
