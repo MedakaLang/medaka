@@ -1,12 +1,12 @@
 -- The wording of a whole check's rejections: what a message names and which remedy it offers.
 
+import types.tc_diag_text.{implGoalFixesHeadMsg}
+import types.tc_drive.{StepKeys(..), DriveInputs(..)}
 import types.typecheck_test.{checkModulesEntryReport, entryStickyDiags}
 import types.typecheck_test_support_test.{flatMessages, diagRowsAs}
-import types.tc_types.{StepKeys(..), DriveInputs(..)}
 import test.{expectAll, expectAtLeast, expectEach, expectEqual}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
-import types.tc_diag_text.{implGoalFixesHeadMsg}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{
   TcDiag(..), checkModulesDiagsChain, defaultDriveInputs, driveInputsFor,

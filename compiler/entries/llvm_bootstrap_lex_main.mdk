@@ -1,3 +1,5 @@
+import types.tc_mark.{constrainedSigNames}
+import types.tc_drive.{Driven(..), DriveInputs(..)}
 import types.program_facts.{withSymbolOrigins}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.extern_source.{externSourceHeadRows}
@@ -35,7 +37,6 @@ import types.typecheck.{
   preludeArgPosDictNames,
   preludeReturnPosDictNames,
 }
-import types.tc_types.{Driven(..), DriveInputs(..)}
 import ir.core_ir_lower.{lowerProgramEmitConfigured}
 import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import backend.llvm_emit.{emitProgramRecord, makeEmitInput}
@@ -49,7 +50,6 @@ import entries.entry_support.{
   programOfRun,
   wholeProgramConfigOfEnv,
 }
-import types.tc_mark.{constrainedSigNames}
 
 export
 oracleMain : Unit -> <IO> Unit

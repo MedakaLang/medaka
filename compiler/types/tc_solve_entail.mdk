@@ -22,96 +22,67 @@
 -- `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`,
 -- `tc_module`.
 
-import frontend.route.{instanceRoute}
-import types.tc_method_env.{originMethodName}
+import types.tc_diag_text.{
+  ambiguousOverlapMsg, instanceQualifiersDifferMsg, instanceRowsDifferMsg,
+  instanceHeadDiffersMsg
+}
 import types.tc_malformed_heads.{openMalformedHead}
+import types.tc_goals.{
+  GoalPayload(..), MethodReturnRequest(..), Obligation(..), PendingDictApp(..),
+  PendingMethodDict(..), SiteKind(..)
+}
+import types.tc_types.{
+  DispatchTrace(..), SelectionNote(..), TraceSink(..), SiteCtx(..), GraphCtx,
+  ModuleCtx
+}
+import types.tc_diag.{
+  pushAmbiguityAt, pushTypeErrorOnceAt, typeErrorsArmed, typesHere
+}
+import types.tc_unify_rows.{atomsEscape}
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..), GivenEntry(..)}
+import types.tc_class_env.{superLookup}
+import types.tc_trace.{
+  NumericPredicateTraceEntry(..), NumericPredicateTraceStage(..)
+}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), DeclEnvs(..), ImplUniverse(..), SigVars(..), ImplEnv,
+  ImplRow(..), MethodEntry(..)
+}
+import types.tc_method_env.{originMethodName}
+import types.tc_decls_types.{reqTyToMono}
+import types.tc_state.{mctxAt}
+import types.tc_mono.{
+  authCellsIn, cohEqMono, cohOverlapGo, containsI, dedupI, effectCells,
+  effvarIdOf, headsUnifier, headTyconMono, headTySpineNode, isUnboundTvar,
+  matchEqMono, matchTyMono, matchTyMonos, mergeSubstPreferConcrete,
+  monoHasAuthority, mintMarks, monoHasQualifier, monoSizes, monoUnboundIds,
+  monoVecSameGiven, monoVectorClosed, peelQual, qualifierDebtHolds,
+  qualifierDebtsOf, qualifierDebtsThrough, rigidSigPairs, rowOfMembers,
+  tyHeadEqV, tyStrictlyMoreSpecificV, tySubsumesV, tyvarId, walkMonosRenamed,
+  walkMonosSame
+}
+import types.tc_scope.{methodAdmissionHere, methodEntryHere, methodIfaceHere}
 import types.tc_impl_env.{
   scopeRows, ieCandidatesForIface, ieCandidatesForMethod, ieDefinesReqMethodAt,
   ieIfaceHeadRows, ieRowHeadTriple, ieRowIface, ieRowOfIface, ieRowsAll,
   ieRowTys, dispHeadTab
 }
-import types.tc_class_env.{superLookup}
-import types.tc_types.{
-  DispatchTrace(..),
-  SelectionNote(..),
-  TraceSink(..),
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  GoalPayload(..),
-  MethodReturnRequest(..),
-  Obligation(..),
-  PendingDictApp(..),
-  PendingMethodDict(..),
-  PredicateSlot(..),
-  SiteKind(..),
-  PredicateSlotArgs(..),
-  EntailKind(..),
-  GoalReach(..),
-  HeadScope(..),
-  HeadUse(..),
-  ImplUniverse(..),
-  NumericPredicateTraceEntry(..),
-  NumericPredicateTraceStage(..),
-  GivenEntry(..),
-  QualifierDebt(..),
-  ReqStep(..),
-  RouteWalkEntry(..),
-  SigVars(..),
-  SiteCtx(..),
-  Undetermined(..),
-  WalkMemo(..),
-  GraphCtx,
-  ImplEnv,
-  ImplRow(..),
-  ModuleCtx,
-  ReqWalk(..),
-  MethodEntry(..),
+import types.tc_unify_authority.{wantAuthority}
+import types.tc_env.{
+  sameIfaceDecl, builtinClassOfMethod, builtinIfaceRef, oblIfaceKey
 }
+import types.tc_decls.{ImplHeadVars(..), implHeadScope}
+import types.tc_walks.{
+  EntailKind(..), GoalReach(..), HeadScope(..), HeadUse(..), QualifierDebt(..),
+  ReqStep(..), RouteWalkEntry(..), Undetermined(..), WalkMemo(..), ReqWalk(..)
+}
+import types.tc_solve_givens.{
+  answersAsItStands, contextVectorsAt, givenEntryRoute, givenFor,
+  noteAssumption, statedAsItStands
+}
+import frontend.route.{instanceRoute}
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}
-import types.tc_mono.{
-  authCellsIn,
-  cohEqMono,
-  cohOverlapGo,
-  containsI,
-  dedupI,
-  effectCells,
-  effvarIdOf,
-  headsUnifier,
-  headTyconMono,
-  headTySpineNode,
-  isUnboundTvar,
-  matchEqMono,
-  matchTyMono,
-  matchTyMonos,
-  mergeSubstPreferConcrete,
-  monoHasAuthority,
-  mintMarks,
-  monoHasQualifier,
-  monoSizes,
-  monoUnboundIds,
-  monoVecSameGiven,
-  monoVectorClosed,
-  peelQual,
-  qualifierDebtHolds,
-  qualifierDebtsOf,
-  qualifierDebtsThrough,
-  rigidSigPairs,
-  rowOfMembers,
-  tyHeadEqV,
-  tyStrictlyMoreSpecificV,
-  tySubsumesV,
-  tyvarId,
-  walkMonosRenamed,
-  walkMonosSame,
-}
-import types.tc_diag_text.{
-  ambiguousOverlapMsg,
-  instanceQualifiersDifferMsg,
-  instanceRowsDifferMsg,
-  instanceHeadDiffersMsg,
-}
-import types.tc_state.{mctxAt}
 import types.effect_authority.{
   Authority,
   authDomainTop,
@@ -122,24 +93,7 @@ import types.effect_authority.{
   authVars,
   isClosedLevel,
 }
-import types.tc_env.{
-  sameIfaceDecl, builtinClassOfMethod, builtinIfaceRef, oblIfaceKey
-}
 import types.publish.{Clash(..)}
-import types.tc_diag.{
-  pushAmbiguityAt,
-  pushTypeErrorOnceAt,
-  typeErrorsArmed,
-  typesHere,
-}
-import types.tc_scope.{methodAdmissionHere, methodEntryHere, methodIfaceHere}
-import types.tc_unify.{atomsEscape, wantAuthority}
-import types.tc_decls_types.{reqTyToMono}
-import types.tc_decls.{ImplHeadVars(..), implHeadScope}
-import types.tc_solve_givens.{
-  answersAsItStands, contextVectorsAt, givenEntryRoute, givenFor,
-  noteAssumption, statedAsItStands
-}
 import types.solver_contract.{ClassPredicate(..)}
 import types.registry.{
   HeadKey(..), headKeyTag, mregLookupK, regKeyNTab, regKeyOfTab

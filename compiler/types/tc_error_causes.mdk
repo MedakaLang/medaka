@@ -10,6 +10,13 @@
 -- What a report clashes on is read from the types it carries (`Clash`), never from its
 -- text.
 
+import types.tc_diag_text.{exportedIntHelp, performingLocalHelp}
+import types.tc_types.{ModuleCtx}
+import types.tc_diag.{stdlibOwnsModule}
+import types.tc_mono.{
+  headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
+}
+import types.tc_bindings.{ModuleSeed}
 import frontend.ast.{
   Arm(..), BinderId(..), Decl(..), DoStmt(..), Expr(..), FunClause(..),
   Guard(..), GuardArm(..), LetBind(..), Loc(..), NameRef(..), Pat, patBinders,
@@ -28,12 +35,6 @@ import types.publish.{
   ArgumentPlace(..), Behind(..), Clash(..), TcDiag(..), tcLoc
 }
 import types.repr.{Mono(..), Scheme(..), normalize}
-import types.tc_diag.{stdlibOwnsModule}
-import types.tc_diag_text.{exportedIntHelp, performingLocalHelp}
-import types.tc_mono.{
-  headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
-}
-import types.tc_types.{ModuleCtx, ModuleSeed}
 import list.{findMap, indexed, last, sort, sortOn, unique, uniqueOn, zipWith}
 import map as Map
 import set as Set

@@ -6,7 +6,24 @@
 -- mints its own graph record.  The rejections and acceptances a signature's givens
 -- produce through one whole check are in `typecheck_instances_test`.
 
+import types.tc_types.{GraphCtx, ModuleCtx(..)}
+import types.tc_slots.{
+  GivenEntry(..), GivenProvenance(..), PredicateSlot(..), PredicateSlotArgs(..)
+}
+import types.tc_boundary_goals.{StatedContext(..)}
+import types.tc_state.{currentScopeStore, dictParamName, probeGraphCtx}
 import types.tc_mono.{tconBuiltin, tconFrom}
+import types.tc_slot_tables.{predicateSlotIndexOf}
+import types.tc_solve_givens.{
+  givenAnswers, givenRoute, givensOnChain, givenFor, predicateSlotKnownArgs,
+  goalGivenAt, predicateSlotIds, predicateSlotIdsAt, predicateSupers,
+  projectedGivenOf, pushGiven, registerSlotPredGivens, contextVectorsAt,
+  slotsGivenWithin, slotStates, stateContext
+}
+import types.tc_mono_test.{MTy(..), genClosed}
+import types.tc_module_test.{prepared}
+import types.tc_unify_test.{boundedString}
+import types.tc_test_support_test.{boolM, fresh, ifaceOf, intM, varM}
 import list.{reverse, sort}
 import test.{
   expectAll,
@@ -21,33 +38,6 @@ import types.effect_rows.{pureRow}
 import types.evidence.{ScopeId}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
 import types.scopes.{ScopeOwner(..), binderAt, freshScope}
-import types.tc_mono_test.{MTy(..), genClosed}
-import types.tc_module_test.{prepared}
-import types.tc_unify_test.{boundedString}
-import types.tc_solve_givens.{
-  givenAnswers,
-  givenRoute,
-  givensOnChain,
-  givenFor,
-  predicateSlotKnownArgs,
-  goalGivenAt,
-  predicateSlotIds,
-  predicateSlotIdsAt,
-  predicateSupers,
-  projectedGivenOf,
-  pushGiven,
-  registerSlotPredGivens,
-  contextVectorsAt,
-  slotsGivenWithin,
-  slotStates,
-  stateContext,
-}
-import types.tc_state.{currentScopeStore, dictParamName, probeGraphCtx}
-import types.tc_test_support_test.{boolM, fresh, ifaceOf, intM, varM}
-import types.tc_types.{
-  predicateSlotIndexOf, GivenEntry(..), GivenProvenance(..), GraphCtx,
-  ModuleCtx(..), PredicateSlot(..), PredicateSlotArgs(..), StatedContext(..)
-}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 

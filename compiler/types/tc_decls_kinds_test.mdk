@@ -2,8 +2,8 @@
 -- reports with its text and its span, and that a rejected written type causes no second error
 -- and hides none.  The cases are whole programs, checked by the drive.
 
+import types.tc_drive.{StepKeys(..)}
 import frontend.ast.{Loc(..)}
-import types.tc_types.{StepKeys(..)}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail,
   expectLessThan

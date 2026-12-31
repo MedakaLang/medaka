@@ -4,55 +4,37 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
-import types.tc_scheme.{predicateSlotCSlots, predicateSlotArgs}
-import types.tc_decls_alias.{signatureSpine}
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  CDeclared(..), CDeclaredPrefix(..), ConstraintReg(..), DeclaringBinder(..),
-  WrittenContext(..), EnvBinding(..), TcEnv(..), ValueScheme(..), dynFor,
-  ModuleCtx, ScopedMember, SigVars, PredicateSlot
-}
-import types.tc_mono.{
-  monoUnboundIds,
-}
-import types.tc_diag_text.{
-  annotationRowMsg,
-}
-import types.tc_state.{
-  callUOblsWindow,
-  currentScopeStore,
-  wWindow,
-}
-import types.tc_diag.{pushTypeError}
-import types.tc_unify.{
-  openScope, bindFrom, captureScope, unify, monoUnboundVarLevels
-}
-import types.tc_decls.{
-  declaredVarMonos, sigVarsIn, instantiateSigTracked, sigToSchemeTvs,
-  SigScheme(..)
-}
-import types.tc_solve.{
-  equateGoalIndices,
-  improveAnnotatedGoals,
-  uOblArgs,
-}
-import types.tc_solve_check.{
-  checkWrittenContext,
-  gateRefutesSigned,
-  declaredPredicateSlots,
-  withKnownSupers,
-}
 import types.tc_effects.{
-  DeclaredBy(..),
-  DeclaredContract(..),
-  declareContract,
-  instantiatedIndices,
+  DeclaredBy(..), DeclaredContract(..), declareContract, instantiatedIndices
 }
-import types.tc_occurrence.{noteDeclaration}
+import types.tc_scheme.{predicateSlotCSlots, predicateSlotArgs}
+import types.tc_solve.{equateGoalIndices, improveAnnotatedGoals, uOblArgs}
+import types.tc_diag_text.{annotationRowMsg}
+import types.tc_solve_check.{declaredPredicateSlots, withKnownSupers}
+import types.tc_unify.{bindFrom, unify}
+import types.tc_types.{TcEnv(..), dynFor, ModuleCtx}
+import types.tc_diag.{pushTypeError}
+import types.tc_slots.{CDeclared(..), CDeclaredPrefix(..), PredicateSlot}
+import types.tc_recording.{openScope, captureScope}
+import types.tc_decl_envs.{SigVars}
 import types.tc_groups.{
   constraintVarArgMonos, constraintVarIfaceMonos, sccProtectedSignatureIds,
   sigConstraintArgTys, sigConstraints
 }
+import types.tc_boundary_goals.{DeclaringBinder(..), WrittenContext(..)}
+import types.tc_decls_alias.{signatureSpine}
+import types.tc_state.{callUOblsWindow, currentScopeStore, wWindow}
+import types.tc_mono.{monoUnboundIds}
+import types.tc_bodies.{ConstraintReg(..), ScopedMember}
+import types.tc_occurrence.{noteDeclaration}
+import types.tc_decls.{
+  declaredVarMonos, sigVarsIn, instantiateSigTracked, sigToSchemeTvs,
+  SigScheme(..)
+}
+import types.tc_bindings.{EnvBinding(..), ValueScheme(..)}
+import types.tc_vars.{monoUnboundVarLevels}
+import types.tc_written_context.{checkWrittenContext, gateRefutesSigned}
+import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Ty(..)}
 import types.effect_rows.{EffRow(..), pureRow}
 import types.repr.{Mono(..), Scheme(..)}

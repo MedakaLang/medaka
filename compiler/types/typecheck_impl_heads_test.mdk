@@ -2,8 +2,9 @@
 -- types of one name, an arrow and a constructed type, and the super goals over each.  A
 -- judgment matrix runs one program per judgment, written once for each spelling.
 
+import types.tc_drive.{StepKeys(..)}
+import types.tc_solve_test_support_test.{numericPreludeSource}
 import types.typecheck_test.{checkModulesEntryReport}
-import types.tc_types.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{Expectation, expectEach, expectEqual}
 import frontend.desugar.{desugar}
@@ -11,7 +12,6 @@ import frontend.parser.{parseLocated}
 import eval.eval.{evalOneFacts}
 import eval.value.{Value(..), force}
 import types.program_facts.{factsOfElab}
-import types.tc_solve_test_support_test.{numericPreludeSource}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{
   checkModulesDiagsChain, defaultDriveInputs, elaborateModules, ModDiags(..),

@@ -1,5 +1,8 @@
 -- A binding held to its written signature or annotation, and to what its context promises.
 
+import types.tc_solve_test_support_test.{
+  numericPreludeSource, checkDiagsOver, expectChecks, expectRejectedWith
+}
 import string as S
 import types.typecheck_test.{checkModulesEntryReport}
 import types.typecheck_test_support_test.{
@@ -10,9 +13,6 @@ import test.{
 }
 import frontend.desugar.{desugar}
 import frontend.parser.{parse}
-import types.tc_solve_test_support_test.{
-  numericPreludeSource, checkDiagsOver, expectChecks, expectRejectedWith
-}
 import types.typecheck.{defaultDriveInputs}
 import support.util.{isEmptyL, joinNl, startsWith}
 import list.{unique, take, zip}

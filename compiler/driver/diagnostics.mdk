@@ -1,3 +1,6 @@
+import types.tc_drive.{
+  Driven(..), DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
+}
 import list.{lookup, zipWith}
 import driver.stdlib_exports.{hintResErrors, noStdlibExports, hintResErrorPairs}
 import driver.stage_diags.{
@@ -63,9 +66,6 @@ import types.typecheck.{
   TcDiag(..), chainFullKey, checkModulesChainReportFor,
   checkModulesEntryFullReportK, checkModulesPartialK, driveInputsFor,
   dropModSchemes, entrySplit, ModDiags, tcMsg
-}
-import types.tc_types.{
-  Driven(..), DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
 }
 import types.target_profile.{TargetProfile, selectedProfile}
 import types.chain_key.{interfaceRows, moduleRows}

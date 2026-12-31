@@ -7,6 +7,22 @@
 -- built with the envelope's own builders, so each test needs a minted `ModuleCtx` and none
 -- is a doctest.
 
+import types.tc_mark_sets.{AliasKeyBinding(..), MarkSets(..)}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
+import types.tc_decl_envs.{
+  DeclEnvModule, DeclEnvs(..), MethodRow(..), MethodEntry(..)
+}
+import types.tc_method_env.{methodEnvGo}
+import types.tc_state.{blankModuleCtx, probeGraphCtx, wAll}
+import types.tc_scope.{
+  AliasMethodRow(..), aliasMethodSpellings, aliasQualifiedMethodEntries,
+  ifaceSortKey, importFormRows, memberAliasCands, methodAdmissionHere,
+  methodAdmittedHere, methodIfaceHere, methodVisibleHere,
+  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousAliasUse,
+  resolveMemberRows, sortIfaceRefs
+}
+import types.tc_decls.{declEnvModulesFrom, declEnvModule}
+import types.tc_test_support_test.{placeholderMarkSets}
 import support.diag_codes.{codeText}
 import support.util.{lookupAssoc}
 import list.{last}
@@ -33,33 +49,8 @@ import frontend.parser.{parse}
 import map.{entries}
 import support.name_index.{niFromPairs}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys, omLookup}
-import types.tc_method_env.{methodEnvGo}
 import types.publish.{tcCode}
 import types.repr.{IfaceRef(..)}
-import types.tc_decls.{declEnvModulesFrom, declEnvModule}
-import types.tc_scope.{
-  AliasMethodRow(..), aliasMethodSpellings, aliasQualifiedMethodEntries,
-  ifaceSortKey, importFormRows, memberAliasCands, methodAdmissionHere,
-  methodAdmittedHere, methodIfaceHere, methodVisibleHere,
-  nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousAliasUse,
-  resolveMemberRows, sortIfaceRefs
-}
-import types.tc_test_support_test.{placeholderMarkSets}
-import types.tc_state.{
-  blankModuleCtx,
-  probeGraphCtx,
-  wAll,
-}
-import types.tc_types.{
-  AliasKeyBinding(..),
-  DeclEnvModule,
-  DeclEnvs(..),
-  GraphCtx(..),
-  MarkSets(..),
-  MethodRow(..),
-  ModuleCtx(..),
-  MethodEntry(..),
-}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 

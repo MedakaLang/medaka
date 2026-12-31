@@ -13,6 +13,7 @@
    publishes no link and no unsolved effect summary, and a value-restricted
    binding publishes its weak variable. -}
 
+import types.tc_drive.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omSize, omLookup, omFromNames}
 import frontend.exhaust.{ExhaustWarning(..)}
 import frontend.marker.{ShadowedMethod(..)}
@@ -65,7 +66,6 @@ import driver.entry_file.{heldSourceOverride}
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
 import types.module_interface.{currentModuleInterfaces}
-import types.tc_types.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
 import frontend.parser.{parseLocatedResult, parse, parseLocated}
 import fs.{fixtureFiles}
 import list.{drop, head, last, sort}

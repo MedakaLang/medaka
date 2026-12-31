@@ -1,5 +1,14 @@
 -- Tests of `types.tc_term_env`: extension of the term environment, lookup in it, shadowing.
 
+import types.tc_term_env.{
+  addCtor, extendLocalVar, extendTermBindings, extendVar, extendVars,
+  lookupCtor, lookupLocalFlag, lookupStandaloneValue, lookupVar,
+  hasImportDefiner
+}
+import types.tc_types.{TcEnv}
+import types.tc_state.{blankModuleCtx, probeGraphCtx}
+import types.tc_mono.{monoScheme, tconBuiltin}
+import types.tc_test_support_test.{noCtorOrigin, envFor}
 import test.{
   expectAll,
   expectEqual,
@@ -7,16 +16,7 @@ import test.{
   expectTrue,
 }
 import frontend.ast.{TyConOrigin(..)}
-import types.tc_term_env.{
-  addCtor, extendLocalVar, extendTermBindings, extendVar, extendVars,
-  lookupCtor, lookupLocalFlag, lookupStandaloneValue, lookupVar,
-  hasImportDefiner
-}
 import types.repr.{Scheme, ppScheme}
-import types.tc_test_support_test.{noCtorOrigin, envFor}
-import types.tc_mono.{monoScheme, tconBuiltin}
-import types.tc_state.{blankModuleCtx, probeGraphCtx}
-import types.tc_types.{TcEnv}
 import support.ordmap.{omEmpty, omInsert}
 
 intScheme : Scheme

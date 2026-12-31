@@ -14,6 +14,15 @@
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_goals.{
+  GoalPayload(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
+  Obligation(..), Predicate(..), SiteKind(..)
+}
+import types.tc_types.{GraphCtx(..)}
+import types.tc_decl_envs.{RecordInfo(..)}
+import types.tc_held.{LitLocs(..), AbsorptionEvent(..), Windowed(..)}
+import types.tc_impl_match.{HeadVarRoot(..), MStep(..)}
+import types.tc_walks.{MintMarks(..), QualifierDebt(..)}
 import frontend.ast.{
   Decl(..),
   EffAtomTy(..),
@@ -75,12 +84,6 @@ import types.effect_rows.{
   pureRow,
   rowFlat,
   isJoinCell,
-}
-import types.tc_types.{
-  LitLocs(..), AbsorptionEvent(..), GoalPayload(..), GraphCtx(..),
-  HeadVarRoot(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
-  MStep(..), MintMarks(..), Obligation(..), Predicate(..), QualifierDebt(..),
-  RecordInfo(..), SiteKind(..), Windowed(..)
 }
 import map as IdMap
 import map.{Map}

@@ -1001,7 +1001,6 @@ echo "  ok: $prim_n distinct tconBuiltin head(s), all in resolve's primitiveType
 # whole argument vector.  The lookups keyed by a type variable, by (variable, interface) or
 # by the interface alone are retired below, with the type-variable registry they read.
 predicate_slot_src="$ROOT/compiler/types/typecheck.mdk"
-tc_types_src="$ROOT/compiler/types/tc_types.mdk"
 eval_src="$ROOT/compiler/eval/dict_params.mdk"
 tc_term_env_src="$ROOT/compiler/types/tc_term_env.mdk"
 tc_class_env_src="$ROOT/compiler/types/tc_class_env.mdk"
@@ -1009,10 +1008,13 @@ tc_trace_sink_src="$ROOT/compiler/types/tc_solve_test_support_test.mdk"
 # Absence anchors read every declaration of the former single file: typecheck.mdk plus the tc_*.mdk layer modules.
 tc_union_src="$RESULTS/tc_union.mdk"
 cat "$predicate_slot_src" "$ROOT"/compiler/types/tc_*.mdk > "$tc_union_src"
+# The typechecker's data declarations: the state records of tc_types and the data modules beside it.
+tc_types_src="$RESULTS/tc_data.mdk"
+cat $ROOT/compiler/types/tc_decl_envs.mdk $ROOT/compiler/types/tc_slots.mdk $ROOT/compiler/types/tc_slot_tables.mdk $ROOT/compiler/types/tc_goals.mdk $ROOT/compiler/types/tc_boundary_goals.mdk $ROOT/compiler/types/tc_walks.mdk $ROOT/compiler/types/tc_grant_state.mdk $ROOT/compiler/types/tc_mark_sets.mdk $ROOT/compiler/types/tc_trace.mdk $ROOT/compiler/types/tc_bindings.mdk $ROOT/compiler/types/tc_bodies.mdk $ROOT/compiler/types/tc_held.mdk $ROOT/compiler/types/tc_impl_match.mdk $ROOT/compiler/types/tc_types.mdk $ROOT/compiler/types/tc_drive.mdk > "$tc_types_src"
 # The predicate-slot pins read typecheck.mdk, the declaration layer and the solver layer together: rows of the
 # former single file that moved to tc_decls or a tc_solve_* module stay pinned by the same text.
 predicate_slot_rows_src="$RESULTS/predicate_slot_rows.mdk"
-predicate_slot_row_files="$predicate_slot_src $ROOT/compiler/types/tc_decls.mdk $ROOT/compiler/types/tc_solve_givens.mdk $ROOT/compiler/types/tc_solve_entail.mdk $ROOT/compiler/types/tc_solve.mdk $ROOT/compiler/types/tc_solve_check.mdk $ROOT/compiler/types/tc_shadow.mdk $ROOT/compiler/types/tc_grants.mdk $ROOT/compiler/types/tc_carried.mdk $ROOT/compiler/types/tc_effects.mdk $ROOT/compiler/types/tc_occurrence.mdk $ROOT/compiler/types/tc_mark.mdk $ROOT/compiler/types/tc_groups.mdk $ROOT/compiler/types/tc_pat.mdk $ROOT/compiler/types/tc_infer_records.mdk $ROOT/compiler/types/tc_application.mdk $ROOT/compiler/types/tc_operators.mdk $ROOT/compiler/types/tc_value_slots.mdk $ROOT/compiler/types/tc_infer_names.mdk $ROOT/compiler/types/tc_signatures.mdk $ROOT/compiler/types/tc_local_binding.mdk $ROOT/compiler/types/tc_match_checks.mdk $ROOT/compiler/types/tc_literal_ranges.mdk $ROOT/compiler/types/tc_discard.mdk $ROOT/compiler/types/tc_infer.mdk $ROOT/compiler/types/tc_elab.mdk $ROOT/compiler/types/tc_global.mdk $ROOT/compiler/types/tc_stamp.mdk $ROOT/compiler/types/tc_module.mdk"
+predicate_slot_row_files="$predicate_slot_src $ROOT/compiler/types/tc_decls.mdk $ROOT/compiler/types/tc_solve_givens.mdk $ROOT/compiler/types/tc_solve_entail.mdk $ROOT/compiler/types/tc_solve.mdk $ROOT/compiler/types/tc_solve_check.mdk $ROOT/compiler/types/tc_shadow.mdk $ROOT/compiler/types/tc_grants.mdk $ROOT/compiler/types/tc_carried.mdk $ROOT/compiler/types/tc_effects.mdk $ROOT/compiler/types/tc_occurrence.mdk $ROOT/compiler/types/tc_mark.mdk $ROOT/compiler/types/tc_groups.mdk $ROOT/compiler/types/tc_pat.mdk $ROOT/compiler/types/tc_infer_records.mdk $ROOT/compiler/types/tc_application.mdk $ROOT/compiler/types/tc_operators.mdk $ROOT/compiler/types/tc_value_slots.mdk $ROOT/compiler/types/tc_infer_names.mdk $ROOT/compiler/types/tc_signatures.mdk $ROOT/compiler/types/tc_local_binding.mdk $ROOT/compiler/types/tc_match_checks.mdk $ROOT/compiler/types/tc_literal_ranges.mdk $ROOT/compiler/types/tc_discard.mdk $ROOT/compiler/types/tc_infer.mdk $ROOT/compiler/types/tc_elab.mdk $ROOT/compiler/types/tc_global.mdk $ROOT/compiler/types/tc_stamp.mdk $ROOT/compiler/types/tc_module.mdk $ROOT/compiler/types/tc_goal_preds.mdk $ROOT/compiler/types/tc_residual.mdk $ROOT/compiler/types/tc_ambiguity.mdk $ROOT/compiler/types/tc_num_default.mdk $ROOT/compiler/types/tc_undetermined.mdk $ROOT/compiler/types/tc_written_context.mdk"
 cat $predicate_slot_row_files > "$predicate_slot_rows_src"
 # The method-return trace publisher lives in tc_solve_test.mdk; its rows are sliced like the layer's but stay out of the concatenated source above.
 predicate_slot_row_files="$predicate_slot_row_files $ROOT/compiler/types/tc_solve_test.mdk"

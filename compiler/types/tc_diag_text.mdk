@@ -1,7 +1,7 @@
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
 -- builder, diagnostic key (`locKey`, `msgAtKey`, `locGoalKey`) and rewrite of diagnostic text
 -- (`writtenDiag`, `prependDiagOpt`) whose operands are values (`Mono`, `Ty`, atoms, kinds,
--- `IfaceRef`, `Loc`, AST nodes, names) and whose closure is `tc_types`, `tc_mono`, `repr`, the
+-- `IfaceRef`, `Loc`, AST nodes, names) and whose closure is the data modules, `tc_mono`, `repr`, the
 -- AST and the effect leaves; no row takes a context record, an environment or a cell.
 --
 -- Spec: ERROR-QUALITY.md; A5. Precedent: GHC.Tc.Errors.Ppr (unsourced here: a leaf that
@@ -16,23 +16,15 @@
 -- `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.type_spelling.{TypeScope, qualifyTypes}
+import types.tc_decl_envs.{Kind(..), RecordInfo}
+import types.tc_boundary_goals.{DeclaringBinder(..)}
 import types.tc_mono.{
-  cohPpPair,
-  dedupI,
-  findTvName,
-  monoUnboundIds,
-  firstIdConflict,
-  headIdConflict,
-  HeadClash(..),
-  headMonoNode,
-  headTyconMono,
-  headTyconNameMono,
-  isPreludeOrigin,
-  recordOwnerModule,
-  recordResultMono,
-  isUnboundTvar,
+  cohPpPair, dedupI, findTvName, monoUnboundIds, firstIdConflict,
+  headIdConflict, HeadClash(..), headMonoNode, headTyconMono, headTyconNameMono,
+  isPreludeOrigin, recordOwnerModule, recordResultMono, isUnboundTvar
 }
+import types.tc_bodies.{MethodBodyKind(..)}
+import types.type_spelling.{TypeScope, qualifyTypes}
 import frontend.ast.{
   authTermsSurface,
   EffAtomTy(..),
@@ -75,12 +67,6 @@ import types.repr.{
   tupleHeadTagTc,
 }
 import types.registry.{HeadKey, headKeyOfCon}
-import types.tc_types.{
-  DeclaringBinder(..),
-  Kind(..),
-  MethodBodyKind(..),
-  RecordInfo,
-}
 import list.{filterMap, findMap, last, take}
 import char.{isLowerAscii}
 import string as S

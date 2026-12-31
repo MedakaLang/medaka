@@ -7,14 +7,19 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_diag` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
+import types.tc_types.{GraphCtx(..)}
+import types.tc_decl_envs.{Kind(..)}
 import types.tc_mono.{nthTy, tyAppSpine}
+import types.tc_env.{
+  rangedOver, tyTabKey, effTailNames, tabNameIndex, tabNameLookup,
+  kindPublicDataDecl
+}
 import frontend.ast.{
   Constraint(..), Decl(..), IfaceMethod(..), KindAnn(..), Super(..), TabKey(..),
   Ty(..), TyConOrigin(..), variantFieldTys
 }
 import types.repr.{tupleTagArity}
 import types.effect_rows.{EffLabel(..), labelKey}
-import types.tc_types.{GraphCtx(..), Kind(..)}
 import support.ordmap.{
   omEmpty,
   OrdMap,
@@ -34,11 +39,6 @@ import support.util.{
   listLen,
   lookupAssoc,
   zipL,
-}
-
-import types.tc_env.{
-  rangedOver, tyTabKey, effTailNames, tabNameIndex, tabNameLookup,
-  kindPublicDataDecl
 }
 
 -- ── Declared kinds (EFFECTS-SEMANTICS §6.1–§6.3, §6.8) ──────────────────

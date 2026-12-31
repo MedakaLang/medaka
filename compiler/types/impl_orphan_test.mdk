@@ -1,5 +1,6 @@
 -- Sibling tests for `impl_orphan.mdk`: where an impl may be declared.
 
+import types.tc_diag_text.{orphanImplMsg}
 import frontend.ast.{Ty(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
 import list.{sort}
@@ -9,7 +10,6 @@ import test_process.{underRoot}
 import types.impl_orphan.{
   ImplOwner(..), ImplPlacement(..), builtinImplHome, implPlacementAmong
 }
-import types.tc_diag_text.{orphanImplMsg}
 
 implPlacement : ImplOwner -> IfaceRef -> List Ty -> ImplPlacement
 implPlacement = implPlacementAmong (_ => False)

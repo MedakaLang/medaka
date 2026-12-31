@@ -1,51 +1,39 @@
--- Tests of `types.tc_solve_check`'s own API: the projections of a predicate slot and the
--- dedup of dictionary slots that decides how many a constrained function has, the slots
--- and ids a signature's predicates declare, the call-predicate filter, the survivor
--- and dispatch projections, the ids a checked binder's quantified variables give a
--- predicate, and quiescence defaulting of live numeric roots (`defaultLiveNumRoots`).  One
--- property: defaulting twice is defaulting once.  The obligation checks of one whole
--- check are in `typecheck_instances_test`.
+-- Tests of `types.tc_solve_check`: the projections of a predicate slot and the dedup of
+-- dictionary slots that decides how many a constrained function has, the slots and ids a
+-- signature's predicates declare, the slots of an inferred context, and the table of slots
+-- extended module by module.  The obligation checks of one whole check are in
+-- `typecheck_instances_test`.
 
-import types.tc_mono.{tconBuiltin}
+import types.tc_solve_check.{
+  declaredPredicateSlots, dedupSlotVecs, funSlotTableAfterPass,
+  inferredPredicateSlots, predicateSlotView, setFunConstraintEntry,
+  setFunPredicateSlots, setModulePredicateSlots
+}
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_slots.{CSlot(..), PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_state.{initialModuleCtx, probeGraphCtx}
+import types.tc_goal_preds.{
+  PredAt(..)
+}
+import types.tc_mono.{monoTyvarIds, peelQual, tconBuiltin, tyvarId}
+import types.tc_residual.{ResidualPred(..)}
+import types.tc_slot_tables.{
+  predicateSlotRowWithoutArgs, FunSlotTable, PredicateSlotSeed(..), funSlotRows,
+  funSlotTableOf, predicateSlotIndexLookup, predicateSlotSeed,
+  predicateSlotsWithoutArgs
+}
+import types.tc_vars.{freshVar}
+import types.tc_test_support_test.{
+  boolM, fresh, ifaceOf, intM, varM, ifaceRefBare
+}
 import test.{expectAll, expectEqual, expectNone}
-import frontend.ast.{Loc(..), TyConOrigin(..)}
-import frontend.parser.{parse}
-import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
-import types.effect_rows.{pureRow}
+import frontend.ast.{TyConOrigin(..)}
+import types.repr.{IfaceRef(..), Mono(..), ppMono}
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
-import types.tc_solve_check.{
-  callPredOf,
-  PredAt(..),
-  ResidualPred(..),
-  declaredPredicateSlots,
-  dedupSlotVecs,
-  defaultLiveNumRoots,
-  dispatchMonosOf,
-  numConstrainedIds,
-  funSlotTableAfterPass,
-  goalPredsOver,
-  predicateSlotRowWithoutArgs,
-  predicateSlotView,
-  setFunConstraintEntry,
-  setFunPredicateSlots,
-  setModulePredicateSlots,
-}
-import types.tc_test_support_test.{
-  boolM, fresh, ifaceOf, intM, sigsOf, varM, ifaceRefBare
-}
-import types.tc_types.{
-  CSlot(..), FunSlotTable, ModuleCtx(..), PredicateSlot(..),
-  PredicateSlotArgs(..), PredicateSlotSeed(..), funSlotRows, funSlotTableOf,
-  predicateSlotIndexLookup, predicateSlotSeed, predicateSlotsWithoutArgs
-}
-import types.tc_unify.{freshVar, unify}
 import list.{drop, lookup}
 import string.{join}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}
-import types.tc_mono.{monoTyvarIds, peelQual, tyvarId}
-import types.tc_solve_check.{inferredPredicateSlots}
-import types.tc_state.{initialModuleCtx, probeGraphCtx}
 
 predicateSlotTableWithoutArgs : List (a, List PredicateSlot) ->
   List (a, List PredicateSlot)
@@ -185,89 +173,6 @@ test "a declared predicate with no vector supplied is a slot whose vector is unk
     (map
       (s => (s.psIface.irName, s.psBoundIds, length (knownOf s.psArgs)))
       slots)
-
--- ── call predicates, survivors and dispatch ───────────────────────────────
-
-test "a call predicate whose interface has no name is dropped, any other is kept as it was" =
-  let loc = Some (Loc "probe.mdk" 3 1 3 5)
-  expectAll [
-    expectEqual 0 (length (callPredOf (PredAt (ifaceOf "") [intM] loc))),
-    expectEqual
-      [("A", ["Int"])]
-      (map predText (callPredOf (PredAt (ifaceOf "A") [intM] loc))),
-  ]
-
-predText : PredAt -> (String, List String)
-predText p = (p.iface.irName, map ppMono p.args)
-
-test "the dispatch monos of an occurrence are the types at the interface parameter's positions" =
-  let sig = sigsOf (parse "x : a -> Int")
-  let occ = TFun boolM pureRow intM
-  expectEqual
-    [["Bool"]]
-    (map (t => map ppMono (dispatchMonosOf ["a"] t occ)) sig)
-
-test "an occurrence with no interface parameter position has no dispatch monos" =
-  let sig = sigsOf (parse "x : Int -> Int")
-  expectEqual
-    [0]
-    (map (t => length (dispatchMonosOf ["a"] t (TFun boolM pureRow intM))) sig)
-
-test "no obligation constrains no numeric variable" =
-  expectEqual [] (numConstrainedIds [])
-
--- ── quiescence defaulting ─────────────────────────────────────────────────
-
-test "a live numeric root nothing grounded defaults to Int" =
-  let m = fresh ()
-  let a = freshVar m ()
-  defaultLiveNumRoots m [a] []
-  expectEqual "Int" (ppMono a)
-
-test "a live numeric root a module grounded keeps its type" =
-  let m = fresh ()
-  let a = freshVar m ()
-  unify m a (tconBuiltin "Float")
-  defaultLiveNumRoots m [a] []
-  expectEqual "Float" (ppMono a)
-
--- The numeric roots of the property: how each was left when quiescence began.
-data RootCase = RootCase (List Int)
-
-impl Arbitrary RootCase where
-  arbitrary () = RootCase (draws (randomInt 0 4))
-  shrink (RootCase ks) = match ks
-    _ :: rest => [RootCase rest]
-    [] => []
-
-draws : Int -> <Rand> List Int
-draws n
-  | n <= 0 = []
-  | otherwise = randomInt 0 2 :: draws (n - 1)
-
--- The variable for a root left open (0), grounded to Int (1) or to Float (2).
-rootFor : ModuleCtx -> Int -> Mono
-rootFor m k =
-  let v = freshVar m ()
-  if k == 1 then
-    unify m v intM
-  else if k == 2 then
-    unify m v (tconBuiltin "Float")
-  v
-
--- Law: defaulting the live numeric roots twice leaves the same types as defaulting once, an
--- open root becomes Int, and a grounded root is untouched.
--- Precondition: none; a case with no open root checks that grounded roots stay put.
-prop "defaulting the live numeric roots twice is defaulting them once" (c : RootCase) =
-  let (RootCase kinds) = c
-  let m = fresh ()
-  let roots = map (rootFor m) kinds
-  defaultLiveNumRoots m roots []
-  let once = map ppMono roots
-  defaultLiveNumRoots m roots []
-  let twice = map ppMono roots
-  let expected = map (k => if k == 2 then "Float" else "Int") kinds
-  once == twice && once == expected
 
 -- ── the slot table and the inferred ids ───────────────────────────────────
 
@@ -567,13 +472,6 @@ test "two tables of the same size each answer for their own rows" =
       (map (v => lookup "f" v.pvAnswers) other),
   ]
 
-test "when the interface parameter occurs at two positions the first one's mono is its dispatch mono" =
-  expectEqual
-    [["Bool"]]
-    (map
-      (t => map ppMono (dispatchMonosOf ["a"] t (TFun boolM pureRow intM)))
-      (sigsOf (parse "x : a -> a")))
-
 -- Private producer probe: same-lead predicates stay distinct, an exact duplicate
 -- collapses, a multi-argument predicate owns one slot, and a vector whose lead is another
 -- predicate's non-lead survives.
@@ -634,42 +532,3 @@ test "inferred predicate slots keep same-lead predicates distinct and collapse a
       ("Num", Some ["b"], ["b"]),
     ]
     (inferredPredicateSlotsProbe (initialModuleCtx (probeGraphCtx ())) ())
-
--- ── a group's predicates ──────────────────────────────────────────────────
-
--- The interfaces of the predicates `goalPredsOver` gives for each of [asks] in turn, over
--- one group's: two on the variable 1, one on 1 and 2, one on 2, one on no variable and
--- one over no argument.
-predsFor : List (List Int) -> List (List String)
-predsFor asks =
-  let pred name args = PredAt (ifaceOf name) args None
-  let over =
-    goalPredsOver
-      (fresh ())
-      [
-        pred "A" [varM 1],
-        pred "B" [varM 2],
-        pred "C" [varM 2, TApp (tconBuiltin "List") (varM 1)],
-        pred "D" [intM],
-        pred "E" [],
-        pred "F" [varM 1],
-      ]
-      []
-  map (ids => map (p => (p : PredAt).iface.irName) (over ids)) asks
-
-test "the predicates given for some variables hold every one that mentions them, in the order posed" =
-  let many = map (_ => [1]) [1..=20]
-  let answers = predsFor (many ++ [[2], [1, 2], [3]])
-  let mentioning ids = match ids
-    [1] => ["A", "C", "E", "F"]
-    [2] => ["B", "C", "E"]
-    [1, 2] => ["A", "B", "C", "E", "F"]
-    _ => ["E"]
-  expectAll
-    [
-      -- a group asked about by few is not filed: each is given every predicate
-      expectEqual
-        ["A", "B", "C", "D", "E", "F"]
-        (fold (_ a => a) [] (predsFor [[1]])),
-      expectEqual (map mentioning [[1], [2], [1, 2], [3]]) (drop 19 answers),
-    ]

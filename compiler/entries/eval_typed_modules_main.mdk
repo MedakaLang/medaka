@@ -18,13 +18,13 @@
 -- Diffs against `medaka run <entry.mdk>` (the OCaml Loader → typecheck (+marker)
 -- → eval_modules oracle), the same oracle eval_typed_main / eval_modules_main use.
 
+import types.tc_drive.{DriveInputs}
 import frontend.ast.{Decl}
 import frontend.parser.{parseLocated}
 import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{openWalk, resolveGraph}
 import eval.eval.{evalModulesOutputFacts}
 import types.program_facts.{factsOfElab}
-import types.tc_types.{DriveInputs}
 import entries.entry_support.{
   elaborateAccepted, failWith, loadModulesLocated, rootsOrDefault, desugarPair,
   loadedInputs

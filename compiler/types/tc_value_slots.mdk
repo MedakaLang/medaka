@@ -7,32 +7,22 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
-import types.tc_types.{ArgumentRead(..), TcEnv(..), ModuleCtx}
-import types.tc_mono.{
-  headTyconNameMono,
-  monoHasQualifier,
-  spineHeadsClash,
-  tyvarId,
-  monoHasArrowInSlot,
-  atSlots,
-  slotFor,
-}
-import types.tc_state.{
-  envAtIfSome,
-}
-import types.tc_diag.{erredDuring}
-import types.tc_unify.{
-  freshVar, unknownAtSlot, unifyIn, OperandOrder(..), unifyIntoOrd,
-  wantSlotAuthority
-}
 import types.tc_effects.{argumentAuthority}
-import types.tc_grants.{
-  recordValueFileBound,
+import types.tc_unify.{unifyIn}
+import types.tc_types.{ArgumentRead(..), TcEnv(..), ModuleCtx}
+import types.tc_diag.{erredDuring}
+import types.tc_infer_records.{fieldTypeOf}
+import types.tc_grants.{recordValueFileBound}
+import types.tc_unify_into.{
+  unknownAtSlot, OperandOrder(..), unifyIntoOrd, wantSlotAuthority
 }
 import types.tc_groups.{exprLoc}
-import types.tc_infer_records.{
-  fieldTypeOf,
+import types.tc_state.{envAtIfSome}
+import types.tc_mono.{
+  headTyconNameMono, monoHasQualifier, spineHeadsClash, tyvarId,
+  monoHasArrowInSlot, atSlots, slotFor
 }
+import types.tc_vars.{freshVar}
 import frontend.ast.{Expr(..)}
 import types.repr.{Mono(..), normalize}
 import types.effect_authority.{

@@ -1,6 +1,14 @@
 -- Tests of `types.tc_match_checks`: the warnings of a `match`'s arms and of a binder's
 -- pattern, at once and deferred to the module's end.
 
+import types.tc_diag_text.{locKey}
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_held.{CheckedArms(..)}
+import types.tc_match_checks.{checkDeferredMatches, checkMatchChecks}
+import types.tc_test_support_test.{at, envWithData, scopedWith}
+import types.tc_infer_test.{
+  shapes, typeOfMain, warningCodes, tyT, shapesOrigin, arg, tcHelp
+}
 import support.util.{joinWith}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
@@ -8,17 +16,8 @@ import test.{
 }
 import frontend.ast.{Arm(..), Expr(..), Guard(..), Lit(..), Loc(..), Pat(..)}
 import list.{reverse}
-import types.tc_match_checks.{checkDeferredMatches, checkMatchChecks}
 import types.publish.{tcLoc, tcMsg}
 import types.repr.{Mono(..)}
-import types.tc_diag_text.{locKey}
-import types.tc_test_support_test.{at, envWithData, scopedWith}
-
-import types.tc_types.{ModuleCtx(..), CheckedArms(..)}
-
-import types.tc_infer_test.{
-  shapes, typeOfMain, warningCodes, tyT, shapesOrigin, arg, tcHelp
-}
 
 -- The messages of the match warnings [m] holds.
 warningMessages : ModuleCtx -> List String

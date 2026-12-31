@@ -7,6 +7,7 @@
 -- the drive that typechecked the program and folds a refusal into each shape a
 -- caller reports in.
 
+import types.tc_drive.{DriveOutputs(..)}
 import driver.diagnostics.{
   FileDiags(..), CheckDrive(..), Diag, diagIsError, pushDiags
 }
@@ -23,7 +24,6 @@ import tools.target_check.{
   foldTargetDiags, ppTargetDiag, targetDiagFile, targetRefusal
 }
 import types.target_profile.{selectedProfile}
-import types.tc_types.{DriveOutputs(..)}
 import list.{last}
 
 -- The selected profile's refusals of a typechecked program: the prelude

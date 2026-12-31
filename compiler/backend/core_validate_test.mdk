@@ -1,3 +1,4 @@
+import types.tc_elab.{grantWholeDomain}
 import frontend.ast.{Loc(..)}
 import frontend.route.{instanceRoute}
 import backend.package_identity.{IdentityPlan(..)}
@@ -137,7 +138,6 @@ import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
 import types.target_profile.{lookupProfile}
 import test_process.{underRoot, boundedVerbSeconds, withScratchDir}
 import string.{contains, split, startsWith}
-import types.tc_elab.{grantWholeDomain}
 
 -- The Wasm emitters as these tests read them.  None of the programs here has a
 -- physical-symbol defect, so a defect stands in the text as its codes.

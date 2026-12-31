@@ -7,54 +7,32 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
+import types.tc_effects.{notePerformSite}
 import types.tc_term_env.{lookupVar}
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{ArgumentRead(..), DynCtx(..), TcEnv(..), ModuleCtx}
-import types.tc_mono.{
-  containerParamScalarArg,
-  monoUnboundIds,
-  containsI,
-  domainIsTupleOfArity,
-  funArity,
-  headTyconNameMono,
-  schemeMono,
-}
 import types.tc_diag_text.{
-  appSpineName,
-  calleeSpelling,
-  containerArgHint,
-  containerArgMsg,
-  doBindArgHint,
-  doBindArgMsg,
-  thenableArgHint,
-  thenableArgMsg,
-  lambdaCallMeantHelp,
-  notAFunctionHint,
-  wordOperatorHint,
-  notAFunctionMsg,
-  notAFunctionMsgFor,
-  overAppliedMsg,
-  renderCallArgs,
+  appSpineName, calleeSpelling, containerArgHint, containerArgMsg,
+  doBindArgHint, doBindArgMsg, thenableArgHint, thenableArgMsg,
+  lambdaCallMeantHelp, notAFunctionHint, wordOperatorHint, notAFunctionMsg,
+  notAFunctionMsgFor, overAppliedMsg, renderCallArgs
 }
-import types.tc_state.{
-  callUOblsWindow,
-  envAtIfSome,
-  mctxAt,
-}
+import types.tc_unify.{bindFrom, unifyIn}
+import types.tc_types.{ArgumentRead(..), DynCtx(..), TcEnv(..), ModuleCtx}
 import types.tc_diag.{
   erredDuring, noteExprPart, noteTypeErrorDetected, pushTypeError,
   pushTypeErrorHelpFixAt, ppTypeHere
 }
-import types.tc_unify.{
-  bindFrom, freshVar, openRow, performEffect, poisonMismatchVars, unifyIn
-}
-import types.tc_effects.{notePerformSite}
-import types.tc_grants.{
-  appSpineArgCount,
-  recordCallFileBound,
-  rowMayBoundCall,
-}
+import types.tc_grants.{appSpineArgCount, recordCallFileBound, rowMayBoundCall}
+import types.tc_recording.{performEffect}
 import types.tc_groups.{exprLoc}
+import types.tc_state.{callUOblsWindow, envAtIfSome, mctxAt}
+import types.tc_mono.{
+  containerParamScalarArg, monoUnboundIds, containsI, domainIsTupleOfArity,
+  funArity, headTyconNameMono, schemeMono
+}
+import types.tc_expr_shape.{calleeName, appArgExpr, appCalleeExpr}
+import types.tc_vars.{freshVar, openRow, poisonMismatchVars}
+import types.tc_value_slots.{argumentInto}
+import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   stripLocE, Expr(..), Loc(..), Pat(..), isPreludeSpelling, orElseLoc
 }
@@ -67,9 +45,6 @@ import support.util.{
   listLen,
 }
 import frontend.desugar.{exprSpanLoc}
-
-import types.tc_expr_shape.{calleeName, appArgExpr, appCalleeExpr}
-import types.tc_value_slots.{argumentInto}
 
 -- is this lowered do-chain a `defer` block?  Its head callee is the tagged
 -- `deferThen` (see `callAndThen` in desugar.mdk), seen unmarked or, once the

@@ -1,3 +1,7 @@
+import types.tc_decl_envs.{DeclEnvModule(..)}
+import types.tc_drive.{
+  Driven(..), ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys
+}
 import list.{lookup}
 import types.capability_manifest.{
   CapabilityManifest(..), ManifestRequest(..), ManifestLookup(..),
@@ -75,10 +79,6 @@ import types.private_mangle.{
   ScopedUnit(..), mangleCtorCollisionsPair, scopeUnitNames
 }
 import types.publish.{moduleSchemes}
-import types.tc_types.{
-  Driven(..), ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys,
-  DeclEnvModule(..)
-}
 import frontend.resolve.{
   ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
 }

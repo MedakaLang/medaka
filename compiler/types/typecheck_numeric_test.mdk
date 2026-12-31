@@ -1,16 +1,21 @@
 -- `Num` goals from literals and operators: where each is produced, checked and routed, what a
 -- declared numeric result keeps in its scheme, and what defaults to `Int`.
 
+import types.tc_types.{GraphCtx(..), TraceSink(..)}
+import types.tc_trace.{
+  NumericPredicateTraceEntry(..), NumericPredicateTraceStage(..)
+}
+import types.tc_solve_test_support_test.{
+  beginAssumptionTrace, beginNumericPredicateTrace, finishAssumptionTrace,
+  finishNumericPredicateTrace, scopeTraceContext, modErrorCount,
+  numericPreludeSource, traced, checkDiagsOver, routeWordsOver
+}
 import types.typecheck_test.{
   checkOneDiagsGraph, checkOneSchemesGraph, oneModuleArgs
 }
 import types.typecheck_test_support_test.{
   arithmeticPreludeSource, chainDiagsGraph, blockRecSource,
   twoNumsPreludeSource, numericErrorCodes, numericRouteView, schemesOver
-}
-import types.tc_types.{
-  NumericPredicateTraceEntry(..), NumericPredicateTraceStage(..), GraphCtx(..),
-  TraceSink(..)
 }
 import test.{
   expectNotEqual, expectSatisfies, Expectation, expectAll, expectEach,
@@ -21,11 +26,6 @@ import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import types.evidence.{EvidenceBinderId(..)}
 import types.repr.{Scheme(..), ppMono, ppScheme}
-import types.tc_solve_test_support_test.{
-  beginAssumptionTrace, beginNumericPredicateTrace, finishAssumptionTrace,
-  finishNumericPredicateTrace, scopeTraceContext, modErrorCount,
-  numericPreludeSource, traced, checkDiagsOver, routeWordsOver
-}
 import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{tcMsg}
 import support.util.{contains, joinNl, listLen}

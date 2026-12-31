@@ -25,7 +25,7 @@
 -- scopes and evidence cells are read only inside it.  No id is relocated: binder
 -- and evidence ordinals are process-global.  The variable ids an interface holds
 -- that a drive could meet are its existential and pattern-authority ids, which come
--- from the effect-variable counter (`tc_unify.mdk:freshAuthvarRanged` calls
+-- from the effect-variable counter (`tc_vars.mdk:freshAuthvarRanged` calls
 -- `tc_mono.mdk:newEffvarId`); a drive that serves starts both counters above the
 -- largest of them (`Lineage`, `tc_state.mdk:raiseToHighWater`).  A quantified id
 -- needs no such start: `tc_scheme.mdk:instantiate` replaces each by a fresh
@@ -50,6 +50,21 @@
 -- cap.  Each recorded interface carries a process serial, and an importer's key
 -- carries the serial of each import (`moduleInterfaceIdentity`), so an importer
 -- whose import was re-recorded misses without any digest.
+import types.tc_goals.{EvCell(..), SiteCell(..)}
+import types.tc_types.{
+  GraphCtx(..), CrossRun(..), GraphRun(..), ModuleCtx(..), ModuleCells(..),
+  LocalAbs(..), LocalAbsState(..)
+}
+import types.tc_slots.{PredicateSlot, MethodPredicateSlot, CDeclaredPrefix}
+import types.tc_decl_envs.{RecordInfo, PublishedInvocationView(..)}
+import types.tc_grant_state.{
+  GrantState(..), MethodGrant, GrantBinder, GrantOcc, grantTopKey,
+  methodGrantKey, setGrantIds
+}
+import types.tc_slot_tables.{
+  qualRows, qualPrepend, funSlotRows, funSlotTablePrepend
+}
+import types.tc_bindings.{ExportBinding(..)}
 import frontend.ast.{
   TabKey, DataVis, Variant, EvTable, Ident, Decl(..), EvEntry(..), EvVal(..),
   EvId(..), IfaceMethod(..), declBinderNames
@@ -75,14 +90,6 @@ import types.repr.{IfaceRef, Mono, VecObl}
 import types.route_key.{EvIndex, evidenceLookup, ifaceWordOf, replaceEntryIn}
 import types.runtime_types.{BinderRow, BinderTypeTable, addBinderRow}
 import types.stored_reads.{StoredRow, addStored, storedRowsOf}
-import types.tc_types.{
-  qualRows, qualPrepend, GraphCtx(..), CrossRun(..), GraphRun(..),
-  GrantState(..), ModuleCtx(..), ModuleCells(..), ExportBinding(..),
-  PredicateSlot, MethodPredicateSlot, CDeclaredPrefix, RecordInfo, MethodGrant,
-  PublishedInvocationView(..), EvCell(..), SiteCell(..), LocalAbs(..),
-  LocalAbsState(..), GrantBinder, GrantOcc, grantTopKey, methodGrantKey,
-  setGrantIds, funSlotRows, funSlotTablePrepend
-}
 
 -- ── the key ─────────────────────────────────────────────────────────────────
 

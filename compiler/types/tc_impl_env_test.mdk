@@ -1,6 +1,18 @@
 -- Tests of `types.tc_impl_env`: the rows `ImplEnv` holds, the buckets that index them, and
 -- the scope a module reads them through.
 
+import types.tc_types.{GraphCtx}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), ImplEnv(..), ImplRow, ImplScope(..), ImplUniverse(..)
+}
+import types.tc_state.{emptyClassEnv, probeGraphCtx, emptyDeclEnvAcc}
+import types.tc_impl_env.{
+  buildImplEnvGo, ieDefinesReqMethodAt, ieHeadRows, ieIfaceHeadRows, ieRowInst,
+  ieRowsAll, ieRowsOwnedBy, implAccFinish, implScopesOf, instRefMid, implRowsOf,
+  implDeclFacts, ieSeatRows, ieIndexRows, dispHeadTab, ieUniverse, instRefSeq
+}
+import types.tc_env.{oblIfaceKey, oblIfaceKeys}
+import types.tc_decls.{declEnvModule}
 import list.{unique}
 import map as ScopeMap
 import test.{
@@ -10,22 +22,10 @@ import frontend.ast.{
   ImplMethod(..), ImplSource(..), Decl(..), Expr(..), Ty(..), TyConOrigin(..),
   Ns(..), Require(..), TabKey(..)
 }
-import types.tc_impl_env.{
-  buildImplEnvGo, ieDefinesReqMethodAt, ieHeadRows, ieIfaceHeadRows, ieRowInst,
-  ieRowsAll, ieRowsOwnedBy, implAccFinish, implScopesOf, instRefMid, implRowsOf,
-  implDeclFacts, ieSeatRows, ieIndexRows, dispHeadTab, ieUniverse, instRefSeq
-}
-import types.tc_decls.{declEnvModule}
 import types.registry.{
   RegKey, headKeyOfCon, HeadKey(..), MultiRegistry, mregLookupK, regKeyNTab
 }
 import types.repr.{IfaceRef(..)}
-import types.tc_env.{oblIfaceKey, oblIfaceKeys}
-import types.tc_state.{emptyClassEnv, probeGraphCtx, emptyDeclEnvAcc}
-import types.tc_types.{
-  DeclEnvModule(..), GraphCtx, ImplEnv(..), ImplRow, ImplScope(..),
-  ImplUniverse(..)
-}
 import support.ordmap.{omEmpty, omFromNames, omFromPairs, omLookup}
 import support.util.{listLen}
 

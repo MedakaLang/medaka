@@ -8,25 +8,21 @@
 
 import types.tc_term_env.{lookupBinding, lookupMethodRow, lookupVar}
 import types.tc_scheme.{instantiateValueTracked}
-import types.registry.{spLookup}
-import types.tc_types.{refBindingId, EnvBinding(..), TcEnv(..), ModuleCtx}
-import types.tc_unify.{captureScope}
-import types.tc_solve.{
-  isLocalAbsName,
-  pushLocalDictApp,
+import types.tc_solve.{isLocalAbsName, pushLocalDictApp}
+import types.tc_types.{refBindingId, TcEnv(..), ModuleCtx}
+import types.tc_grants.{
+  grantOnlyBindingId, recordGrantOcc, recordInstanceFileBound
 }
 import types.tc_shadow.{standaloneValueBinding}
-import types.tc_grants.{
-  grantOnlyBindingId,
-  recordGrantOcc,
-  recordInstanceFileBound,
-}
+import types.tc_recording.{captureScope}
 import types.tc_occurrence.{
   bindingDeclaredAt, inferDeclaredDictAt, inferDictAtFound,
   instantiateVarTrackedDeclared, instantiateVarTrackedWithSubst, isGrantOnlyEv,
   maybeStandaloneValueMono, methodOmittedVars, recordMethodObligationGuarded,
   recordMethodObligationOwned, missedOccurrence, unboundVarFresh
 }
+import types.tc_bindings.{EnvBinding(..)}
+import types.registry.{spLookup}
 import frontend.ast.{
   stripLocE, EvId(..), Expr(..), Ident(..), NameRef(..), Ns(..)
 }

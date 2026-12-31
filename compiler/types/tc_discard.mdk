@@ -3,26 +3,18 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
+import types.tc_num_default.{numConstrainedIds}
+import types.tc_diag_text.{discardedValueFix, discardedValueMsg}
+import types.tc_unify.{unifyIn}
+import types.tc_goals.{UObligation(..)}
+import types.tc_types.{DynCtx(..), ModuleCtx}
+import types.tc_diag.{pushTypeErrorHelpFixAt, ppTypeHere}
+import types.tc_groups.{exprLoc}
+import types.tc_mono.{
+  containsI, headMonoNode, headTyconMono, headTyconNameMono, tconBuiltin
+}
 import types.registry.{HeadKey(..), headKeyOfCon}
 import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{DynCtx(..), UObligation(..), ModuleCtx}
-import types.tc_mono.{
-  containsI,
-  headMonoNode,
-  headTyconMono,
-  headTyconNameMono,
-  tconBuiltin,
-}
-import types.tc_diag_text.{
-  discardedValueFix,
-  discardedValueMsg,
-}
-import types.tc_diag.{pushTypeErrorHelpFixAt, ppTypeHere}
-import types.tc_unify.{unifyIn}
-import types.tc_solve_check.{
-  numConstrainedIds,
-}
-import types.tc_groups.{exprLoc}
 import frontend.ast.{
   Expr(..), Loc(..), TyConOrigin(..), isPreludeSpelling, preludeQualified
 }

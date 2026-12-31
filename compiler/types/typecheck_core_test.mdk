@@ -1,10 +1,11 @@
 -- What elaboration leaves for Core IR: the routes and arities stamped on a method occurrence,
 -- the dictionaries a local function captures, and the disposition table.
 
+import types.tc_drive.{ElabResult(..)}
+import types.tc_solve_test_support_test.{numericPreludeSource}
 import types.typecheck_test_support_test.{
   arithmeticPreludeSource, blockRecSource, numericRouteView
 }
-import types.tc_types.{ElabResult(..)}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectNotEqual,
   expectTextContainsAll, expectSatisfies, expectTrue, fail, pass
@@ -24,7 +25,6 @@ import types.disposition.{
   DispositionTable, MethodDisposition(..), dispositionRows, instIdMid
 }
 import types.repr.{IfaceRef(..)}
-import types.tc_solve_test_support_test.{numericPreludeSource}
 import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   checkOneDiags, defaultDriveInputs, elaborateModules, elaborateOneFacts, tcMsg

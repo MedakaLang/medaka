@@ -12,6 +12,27 @@
 -- committed arm of `resolveAdmittedSite` (it needs two admitted declarations of one spelling).
 -- What a whole check elaborates is observed through `types.typecheck` in `typecheck_core_test`.
 
+import types.tc_goals.{
+  PendingDictApp(..), PendingEntry(..), PendingMethodDict(..), RecDictApp(..),
+  SiteKind(..)
+}
+import types.tc_types.{LocalAbs(..), ModuleCtx, siteFor}
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_decl_envs.{BuiltinClasses(..)}
+import types.tc_state.{currentScopeStore, dictParamName, emptyBuiltinClasses}
+import types.tc_elab.{
+  dictPassModulesIfEnabled, drivenEvidence, grantWholeDomain,
+  realizeRecDictApps, resolveArgStamps, resolveDictApps, resolveAdmittedSite,
+  resolveArithSite, resolveNumLitSite, resolvePredicateOpSite,
+  resolveMethodDicts, resolveOpSite, resolveSite, selfDeclArities, selfDeclMask
+}
+import types.tc_mono.{tconBuiltin}
+import types.tc_occurrence.{mintMethodCellRaw}
+import types.tc_drive.{ElabResult(..)}
+import types.tc_slot_tables.{qualTableOf, QualTable}
+import types.tc_test_support_test.{
+  at, boolM, fresh as freshBare, ifaceOf, intM, pvar, readerOfLib, routeTag
+}
 import frontend.route.{instanceRoute}
 import test.{
   Expectation,
@@ -57,30 +78,7 @@ import frontend.ast.{
 import ir.sexp.{exprSexp, programToSexp}
 import types.repr.{IfaceRef(..), Mono(..)}
 import types.solver_contract.{ClassPredicate(..)}
-import types.tc_mono.{tconBuiltin}
-import types.tc_types.{
-  qualTableOf,
-  QualTable,
-  ElabResult(..),
-  LocalAbs(..),
-  BuiltinClasses(..),
-  ModuleCtx,
-  PendingDictApp(..),
-  PendingEntry(..),
-  PendingMethodDict(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  RecDictApp(..),
-  SiteKind(..),
-  siteFor,
-}
-import types.tc_occurrence.{mintMethodCellRaw}
 import types.scopes.{ScopeOwner(..), freshScope}
-import types.tc_state.{
-  currentScopeStore,
-  dictParamName,
-  emptyBuiltinClasses,
-}
 import list.{
   drop,
   sort,
@@ -95,33 +93,6 @@ import support.ordmap.{
   omHasKey,
   omInsert,
   omKeys,
-}
-import types.tc_elab.{
-  dictPassModulesIfEnabled,
-  drivenEvidence,
-  grantWholeDomain,
-  realizeRecDictApps,
-  resolveArgStamps,
-  resolveDictApps,
-  resolveAdmittedSite,
-  resolveArithSite,
-  resolveNumLitSite,
-  resolvePredicateOpSite,
-  resolveMethodDicts,
-  resolveOpSite,
-  resolveSite,
-  selfDeclArities,
-  selfDeclMask,
-}
-import types.tc_test_support_test.{
-  at,
-  boolM,
-  fresh as freshBare,
-  ifaceOf,
-  intM,
-  pvar,
-  readerOfLib,
-  routeTag,
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────

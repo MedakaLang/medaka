@@ -1,17 +1,19 @@
 -- Tests of `types.tc_method_env`: the method rows a module carries to its importers.
 
+import types.tc_types.{GraphCtx}
+import types.tc_decl_envs.{MethodEnv(..)}
+import types.tc_method_env.{
+  ifaceNamedMethodRows, methodEnvGo, reexportedMethodNames
+}
+import types.tc_state.{probeGraphCtx}
+import types.tc_mono.{monoScheme, tconBuiltin}
+import types.tc_decls.{declEnvModule}
 import test.{expectEach, expectEqual}
 import frontend.ast.{
   Decl(..), TyConOrigin(..), Ns(..), Ident(..), UsePath(..), identOriginFold,
   mkIdent
 }
-import types.tc_method_env.{
-  ifaceNamedMethodRows, methodEnvGo, reexportedMethodNames
-}
-import types.tc_decls.{declEnvModule}
 import types.repr.{Scheme, ppScheme}
-import types.tc_state.{probeGraphCtx}
-import types.tc_types.{GraphCtx, MethodEnv(..)}
 import support.ordmap.{omEmpty, omFromPairs, omLookup}
 import support.util.{listLen, joinWith, lookupAssoc, reverseL}
 import frontend.parser.{parse}
@@ -19,7 +21,6 @@ import frontend.visibility.{pubUsePaths, useModId}
 import list.{drop, take, zipWith}
 
 import types.repr.{Scheme}
-import types.tc_mono.{monoScheme, tconBuiltin}
 
 -- ── what a re-export carries by naming an interface ──────────────────────
 

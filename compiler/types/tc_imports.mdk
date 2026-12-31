@@ -9,6 +9,24 @@
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
+import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
+import types.tc_term_env.{addCtor}
+import types.tc_types.{DynCtx(..), GraphCtx(..), ModuleCtx(..), TcEnv(..)}
+import types.tc_infer_records.{recordFieldNames}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), DeclEnvs(..), OverlayHit(..), RecordInfo
+}
+import types.tc_mark.{preludeDictNamesIn}
+import types.tc_scope.{declCtorNamed, resolveMemberRows, schemeOblEntriesFor}
+import types.tc_env.{
+  declEnvRowVisible, declEnvSiblingSees, declEnvVisibleTo, declTopFnNames,
+  importedBindings, namesToSet, publicDataDecl
+}
+import types.tc_slot_tables.{QualTable}
+import types.tc_decls.{
+  addFieldOwners, importerDefiners, isAliasDecl, recordDeclKinds, registerData,
+  rejectCyclicAliases
+}
 import frontend.ast.{
   ConPayload(..), Decl(..), Ident, Ns(..), TyConOrigin(..), UseMember(..),
   UsePath(..), Variant(..), mkIdent
@@ -16,25 +34,8 @@ import frontend.ast.{
 import frontend.visibility.{explicitOverWild, useModId, writtenImportsOf}
 import support.ordmap.{omEmpty, omHasKey, omLookup, OrdMap}
 import support.util.{filterList, orElseOpt, preludeModuleId}
-import types.tc_term_env.{addCtor}
 import types.registry.{SpellingPop, spInsert, spLookupIdent}
 import types.repr.{Scheme, VecObl}
-import types.tc_decls.{
-  addFieldOwners, importerDefiners, isAliasDecl, recordDeclKinds, registerData,
-  rejectCyclicAliases
-}
-import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
-import types.tc_env.{
-  declEnvRowVisible, declEnvSiblingSees, declEnvVisibleTo, declTopFnNames,
-  importedBindings, namesToSet, publicDataDecl
-}
-import types.tc_infer_records.{recordFieldNames}
-import types.tc_mark.{preludeDictNamesIn}
-import types.tc_scope.{declCtorNamed, resolveMemberRows, schemeOblEntriesFor}
-import types.tc_types.{
-  DeclEnvModule(..), DeclEnvs(..), DynCtx(..), GraphCtx(..), ModuleCtx(..),
-  OverlayHit(..), QualTable, RecordInfo, TcEnv(..)
-}
 
 -- ── import-scoped constructor overlay ─────────────────────────────────────────
 -- The `data`/`newtype` decls (from the surrounding universe pool) whose

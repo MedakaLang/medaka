@@ -4,15 +4,16 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_diag` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
+import types.tc_types.{ModuleCtx(..), TcEnv(..), dynFor}
+import types.tc_slots.{MethodSchemeRow(..), CDeclared}
+import types.tc_decl_envs.{RecordInfo(..)}
+import types.tc_method_env.{methodRowCanCarry}
+import types.tc_bindings.{EnvBinding(..), ValueScheme(..)}
 import frontend.ast.{
   BinderId, Expr(..), Ident(..), Ns(..), TyConOrigin(..), mkIdent
 }
 import types.repr.{Mono(..), Scheme(..)}
 import types.effect_infer.{AlphaBinder(..)}
-import types.tc_types.{
-  EnvBinding(..), MethodSchemeRow(..), ModuleCtx(..), RecordInfo(..), TcEnv(..),
-  ValueScheme(..), CDeclared, dynFor
-}
 import support.ordmap.{
   omEmpty,
   omFromPairs,
@@ -21,8 +22,6 @@ import support.ordmap.{
   omLookup,
 }
 import types.registry.{SpellingPop, spInsert, spLookup}
-
-import types.tc_method_env.{methodRowCanCarry}
 
 -- Recursive contracts precede body generalization. Their predicate templates
 -- belong to the same allocation as their scheme, not the final definition's ids.

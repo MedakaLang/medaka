@@ -1,7 +1,7 @@
 -- HM-CORE-SEMANTICS §1, clause 6: an exported binding leaves no type variable open at its
 -- module's end (`closeExports`, types/tc_module.mdk).  Programs of one or more modules
 -- are checked over the real prelude, in the order given.
-import types.tc_types.{DriveInputs(..), StepKeys(..)}
+import types.tc_drive.{DriveInputs(..), StepKeys(..)}
 import types.publish.{ModDiags(..), TcDiag(..)}
 import types.typecheck.{checkModulesDiagsChain, defaultDriveInputs}
 import frontend.desugar.{desugar, desugarPrelude}

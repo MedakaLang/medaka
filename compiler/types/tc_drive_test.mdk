@@ -1,10 +1,15 @@
--- Sibling tests for `tc_types.mdk`: the grant-key formats, the grant-id table writer,
--- the manifest driver choice and the empty drive outputs, then the records the module
--- owns built by hand so no drive has to run.
+-- Tests of `types.tc_drive`: the choice of the manifest driver, the outputs of a program no
+-- drive checked, and the records of a drive built by hand, so that no drive has to run.
 
+import types.tc_drive.{
+  CheckedModule(..), Accumulate(..), DriveInputs(..), DriveOutputs(..),
+  ElabFacts(..), ElabResult(..), FoldPlan(..), ModulePlace(..),
+  emptyDriveOutputs, manifestDriverFor, withPublishedManifests
+}
+import types.tc_bindings.{ModuleBindings(..)}
 import support.diag_codes.{DiagCode(..)}
-import test.{expectEach, expectEqual, expectNone}
-import support.ordmap.{omEmpty, omInsert, omLookup, omSize}
+import test.{expectEqual, expectNone}
+import support.ordmap.{omEmpty}
 import types.capability_manifest.{
   EntryKey(..),
   InvocationProtocol(..),
@@ -13,28 +18,6 @@ import types.capability_manifest.{
 import types.disposition.{emptyDispositionTable}
 import types.publish.{TcDiag(..), Behind(..), EntryOutcome(..), noEntryOutcome}
 import types.runtime_types.{emptyBinderTypes}
-import types.tc_types.{
-  CheckedModule(..),
-  qualTableOf,
-  qualRowsAt,
-  qualRows,
-  qualPrepend,
-  qualModuleRows,
-  Accumulate(..),
-  DriveInputs(..),
-  DriveOutputs(..),
-  ElabFacts(..),
-  ElabResult(..),
-  FoldPlan(..),
-  ModuleBindings(..),
-  ModulePlace(..),
-  emptyDriveOutputs,
-  grantTopKey,
-  manifestDriverFor,
-  methodGrantKey,
-  setGrantIds,
-  withPublishedManifests,
-}
 
 sampleFacts : ElabFacts
 sampleFacts = ElabFacts {
@@ -98,39 +81,6 @@ samplePlan = FoldPlan {
   fpBaseSeed = [],
   fpCoreV = [],
 }
-
-test "grantTopKey: a top-level binder's key is its module id, a bar, then its name" =
-  expectEqual "m|f" (grantTopKey "m" "f")
-
-test "grantTopKey: the same name in two modules gets two keys" =
-  expectEqual ["a|f", "b|f"] [grantTopKey "a" "f", grantTopKey "b" "f"]
-
-test "methodGrantKey: a method's key is its interface word, a hash, then its name" =
-  expectEqual "Eq#eq" (methodGrantKey "Eq" "eq")
-
-test "methodGrantKey: differs from grantTopKey on the same two words" =
-  expectEqual ["m|f", "m#f"] [grantTopKey "m" "f", methodGrantKey "m" "f"]
-
-test "setGrantIds: a nonempty id list is recorded under its key" =
-  let table = Ref omEmpty
-  setGrantIds table ("m|f", [3, 4])
-  expectEqual (Some [3, 4]) (omLookup "m|f" table.value)
-
-test "setGrantIds: an empty id list deletes the row the key held" =
-  let table = Ref (omInsert "m|f" [3] omEmpty)
-  setGrantIds table ("m|f", [])
-  expectEqual (None, 0) (omLookup "m|f" table.value, omSize table.value)
-
-test "setGrantIds: an empty id list leaves no row where there was none" =
-  let table = Ref omEmpty
-  setGrantIds table ("m|g", [])
-  expectEqual 0 (omSize table.value)
-
-test "setGrantIds: a later nonempty list replaces the earlier one" =
-  let table = Ref omEmpty
-  setGrantIds table ("m|f", [1])
-  setGrantIds table ("m|f", [2, 5])
-  expectEqual (Some [2, 5]) (omLookup "m|f" table.value)
 
 test "manifestDriverFor: a named driver is the async module's binding" =
   expectEqual
@@ -206,34 +156,3 @@ test "FoldPlan: fpCollect receives the place it is handed" =
 
 test "ModulePlace: the two constructors are told apart by a match" =
   expectEqual ["last", "not-last"] (map placeName [LastModule, NotLastModule])
-
--- ── QualTable ─────────────────────────────────────────────────────────────
-
-test "a qualified table answers for a module and a name from the rows of that module, newest first" =
-  let older = qualTableOf [(("a", "f"), 1), (("b", "f"), 2), (("a", "g"), 3)]
-  let t = qualPrepend [(("a", "g"), 4), (("c", "f"), 5), (("a", "f"), 6)] older
-  expectEach [
-    (
-      "the rows in order",
-      expectEqual
-        [
-          (("a", "g"), 4),
-          (("c", "f"), 5),
-          (("a", "f"), 6),
-          (("a", "f"), 1),
-          (("b", "f"), 2),
-          (("a", "g"), 3),
-        ]
-        (qualRows t),
-    ),
-    (
-      "one module's rows",
-      expectEqual
-        [("g", 4), ("f", 6), ("f", 1), ("g", 3)]
-        (qualModuleRows "a" t),
-    ),
-    ("one name of a module", expectEqual [6, 1] (qualRowsAt "a" "f" t)),
-    ("the same name elsewhere", expectEqual [2] (qualRowsAt "b" "f" t)),
-    ("a name the module has no row of", expectEqual [] (qualRowsAt "c" "g" t)),
-    ("a module with no rows", expectEqual [] (qualModuleRows "d" t)),
-  ]

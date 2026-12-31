@@ -1,3 +1,4 @@
+import types.tc_drive.{DriveOutputs}
 import support.path.{hostText, hostTextAt}
 import frontend.source_sites.{stampModulePaths}
 import backend.native_call_plan.{nativeCall}
@@ -7,7 +8,6 @@ import driver.main_autoprint.{
   autoPrintPinName, asyncMainPinName, isDriverPin
 }
 import types.typecheck.{checkedFfiExternTypeNamesModules}
-import types.tc_types.{DriveOutputs}
 import types.program_facts.{withCheckedExternSources}
 import types.capability_manifest.{EntryKey(..)}
 import types.symbol_origins.{SymbolOrigins}

@@ -16,13 +16,62 @@
 -- tested in `tc_mark_test`, which reuses the fixtures here that build a marking and read its
 -- clauses.
 
+import types.publish.{tcCode}
+import types.tc_mark_sets.{MarkCtx(..), ModuleMarking(..)}
 import types.tc_term_env.{
   extendBindings, ordinaryEnvBinding, extendMethodRow, extendVar
 }
-import types.tc_method_env.{methodEnvGo, methodSlotKey}
-import types.tc_impl_env.{ieUniverse}
 import types.tc_scheme.{instantiateMethodTracked}
+import types.tc_solve.{
+  methodReturnResolutionValid, solveExactReturnOnce, methodReturnArgs
+}
+import types.tc_solve_check.{checkCallObligationsU}
+import types.tc_unify.{noteNumlitCtx, unify, unifyIn}
+import types.tc_goals.{
+  EvCell(..), EvDest(..), MethodReturnResolution(..), GoalKind(..),
+  Obligation(..), OblProjection(..), PendingEntry(..), Provenance(..),
+  SiteKind(..), MethodReturnRequest, UObligation, GoalPayload(..),
+  MethodTrackedInstantiation
+}
+import types.tc_types.{
+  setMethodPredicateSlots, GraphCtx(..), ModuleCtx(..), TcEnv(..), siteFor,
+  methodPredicateSlotsFor
+}
+import types.tc_slots.{PredicateSlot, MethodSchemeRow}
+import types.tc_grants.{clausesOf}
+import types.tc_shadow.{methodCellLookup}
+import types.tc_recording.{openScope}
+import types.tc_decl_envs.{BuiltinClass(..), MethodEntry(..)}
+import types.tc_method_env.{methodEnvGo, methodSlotKey}
+import types.tc_mark.{markGroupClauses}
+import types.tc_state.{
+  initialModuleCtx, probeGraphCtx, wAll, currentScopeStore, emptyMethodEnv,
+  freshGraphRun
+}
+import types.tc_mono.{
+  monoScheme, argMentions, stripTyConstraints, schemeMono, schemeIds,
+  stripArrows, tconBuiltin, tupleMono
+}
+import types.tc_impl_env.{ieUniverse}
+import types.tc_occurrence.{
+  argDispatchIndices, argDispatchIndicesById, ctorHeadShaped, evIdModule,
+  freshEvId, inferNumLit, instantiateVarTrackedWithSubst, isGrantOnlyEv,
+  markNumlitOpTaint, methodConstraintNames, mintMethodCellRaw, mkMethodOccObl,
+  OperatorSite(..), pushSiteGoal, recordBinopGoals, recordIfaceObligation,
+  recordNegatedLitRange, recordNumlitLoc, recordUnopSite, siteCellLookup,
+  siteRouteCell, recordExactMethodObligation, methodReturnRequest, recordSite
+}
+import types.tc_held.{JoinContext(..)}
 import types.tc_decls.{ifaceMethodSchemeRows, declEnvModule}
+import types.tc_bindings.{ValueScheme(..)}
+import types.tc_vars.{freshVar}
+import types.tc_test_support_test.{
+  at, boolM, fst3, ifaceOf, intM, intTy, scoped, snd3, stamped, varM,
+  methodRowTestIface, methodReturnProbeIface, methodReturnProbeImpl,
+  methodSlotArgumentIds, methodSlotBoundIds, methodSlotIdsAtPositions,
+  methodSlotPositions, envFor
+}
+import types.tc_impl_env_test.{buildFlatImplEnv}
 import test.{
   expectAll,
   expectEqual,
@@ -61,40 +110,6 @@ import types.repr.{
   VecObl(..),
   ppMono,
 }
-import types.tc_mono.{monoScheme, argMentions, stripTyConstraints}
-import types.tc_mark.{
-  markGroupClauses,
-}
-import types.tc_occurrence.{
-  argDispatchIndices, argDispatchIndicesById, ctorHeadShaped, evIdModule,
-  freshEvId, inferNumLit, instantiateVarTrackedWithSubst, isGrantOnlyEv,
-  markNumlitOpTaint, methodConstraintNames, mintMethodCellRaw, mkMethodOccObl,
-  OperatorSite(..), pushSiteGoal, recordBinopGoals, recordIfaceObligation,
-  recordNegatedLitRange, recordNumlitLoc, recordUnopSite, siteCellLookup,
-  siteRouteCell, recordExactMethodObligation, methodReturnRequest
-}
-import types.tc_shadow.{
-  methodCellLookup,
-}
-import types.tc_solve.{methodReturnResolutionValid, solveExactReturnOnce}
-import types.tc_state.{initialModuleCtx, probeGraphCtx, wAll, currentScopeStore}
-import types.tc_test_support_test.{
-  at, boolM, fst3, ifaceOf, intM, intTy, scoped, snd3, stamped, varM,
-  methodRowTestIface, methodReturnProbeIface, methodReturnProbeImpl,
-  methodSlotArgumentIds, methodSlotBoundIds, methodSlotIdsAtPositions,
-  methodSlotPositions, envFor
-}
-import types.tc_unify.{freshVar, noteNumlitCtx, unify, unifyIn, openScope}
-import types.tc_types.{
-  setMethodPredicateSlots, BuiltinClass(..), EvCell(..), EvDest(..),
-  GraphCtx(..), JoinContext(..), MethodReturnResolution(..), MarkCtx(..),
-  ModuleCtx(..), ModuleMarking(..), GoalKind(..), Obligation(..),
-  OblProjection(..), PendingEntry(..), Provenance(..), SiteKind(..), TcEnv(..),
-  ValueScheme(..), siteFor, MethodReturnRequest, PredicateSlot, UObligation,
-  methodPredicateSlotsFor, GoalPayload(..), MethodTrackedInstantiation,
-  MethodEntry(..)
-}
-import types.tc_grants.{clausesOf}
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -109,21 +124,10 @@ import types.effect_rows.{
   pureRow,
 }
 import map as IdMap
-import types.tc_types.{MethodSchemeRow}
-import types.tc_mono.{
-  schemeMono, schemeIds, stripArrows, tconBuiltin, tupleMono
-}
-import types.tc_state.{emptyMethodEnv, freshGraphRun}
-import types.tc_unify.{unify}
-import types.tc_solve.{methodReturnArgs}
-import types.tc_impl_env_test.{buildFlatImplEnv}
-import types.tc_solve_check.{checkCallObligationsU}
 import support.diag_codes.{codeText}
-import types.tc_diag.{tcCode}
 import types.scopes as Scopes
 import types.scopes.{ScopeOwner(..)}
 import support.name_index.{niFromPairs}
-import types.tc_occurrence.{recordSite}
 
 goalKindName : GoalKind -> String
 goalKindName GKReturnSite = "GKReturnSite"

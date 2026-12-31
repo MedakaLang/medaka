@@ -1,23 +1,19 @@
 -- Tests of `types.tc_literal_ranges`: a literal wider than `Int`, and one at a fixed-width
 -- type.
 
-import test.{expectEach, expectEqual}
-import frontend.ast.{Loc(..)}
-import list.{reverse}
-import types.tc_literal_ranges.{checkFixedWidthLiterals, checkWideLiterals}
-import types.publish.{tcLoc, tcMsg}
-import types.repr.{Mono(..)}
 import types.tc_diag_text.{locKey}
-import types.tc_mono.{
-  tconBuiltin,
-}
+import types.tc_literal_ranges.{checkFixedWidthLiterals, checkWideLiterals}
+import types.tc_state.{wAll}
+import types.tc_mono.{tconBuiltin}
 import types.tc_test_support_test.{
   codesOf, envWithData, intM, messagesOf, scoped, scopedWith, varM
 }
-
-import types.tc_state.{wAll}
-
 import types.tc_infer_test.{shapes, typeOfMain, tcHelp}
+import test.{expectEach, expectEqual}
+import frontend.ast.{Loc(..)}
+import list.{reverse}
+import types.publish.{tcLoc, tcMsg}
+import types.repr.{Mono(..)}
 
 -- ── wide literals ─────────────────────────────────────────────────────────
 

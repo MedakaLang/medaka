@@ -9,6 +9,14 @@
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
+import types.tc_diag_text.{
+  nameNotAuthorityMsg, unplacedParam, unplacedParamProblem
+}
+import types.tc_types.{ModuleCtx}
+import types.tc_diag.{pushTypeErrorOncePerSite}
+import types.tc_decl_envs.{AliasTable(..), Kind(..)}
+import types.tc_mono.{tyAppSpine}
+import types.tc_env.{aliasRow, tabNameLookup, tyTabKey}
 import frontend.ast.{
   Constraint(..), EffAtomTy(..), EffParamTy(..), Loc, TabKey, Ty(..),
   TyConOrigin, firstTyLoc, mapTyFull, orElseLoc
@@ -17,13 +25,6 @@ import list.{filterMap}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{allList, isEmptyL, isNonEmptyL, listLen, lookupAssoc, zipL}
 import types.effect_rows.{EffLabel(..)}
-import types.tc_diag.{pushTypeErrorOncePerSite}
-import types.tc_diag_text.{
-  nameNotAuthorityMsg, unplacedParam, unplacedParamProblem
-}
-import types.tc_env.{aliasRow, tabNameLookup, tyTabKey}
-import types.tc_mono.{tyAppSpine}
-import types.tc_types.{AliasTable(..), Kind(..), ModuleCtx}
 
 -- Make an alias-NAMED arrow structurally visible, at the `Ty` (pre-`Mono`) level.
 --

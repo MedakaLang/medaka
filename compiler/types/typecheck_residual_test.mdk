@@ -1,10 +1,14 @@
 -- Goals still open when a binder or the graph ends: what the final drain decides, what a goal
 -- that nothing answers leaves behind, and that judging a chain of prerequisites is linear.
 
+import types.tc_drive.{DriveInputs(..), DriveOutputs(..)}
+import types.tc_dispatch_evidence.{dispatchTrace}
+import types.tc_solve_test_support_test.{
+  dispatchSites, numericPreludeSource, traced
+}
 import types.typecheck_test_support_test.{
   arithmeticPreludeSource, stickyTypeErrorDiags
 }
-import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
 import support.diag_codes.{codeText}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
@@ -19,16 +23,12 @@ import ir.core_ir_sexp.{cprogramToSexp}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), Owner(..), SiteUse(..)
 }
-import types.tc_solve_test_support_test.{
-  dispatchSites, numericPreludeSource, traced
-}
 import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   TcDiag(..), checkModulesEntryFullReportK, checkOneDiags, defaultDriveInputs,
   elaborateModules, tcMsg
 }
 import support.util.{endsWith, joinNl, listLen, splitOnChar}
-import types.tc_dispatch_evidence.{dispatchTrace}
 
 -- The `test/dict_fixtures/s6-drain-quiescence-*.mdk` programs over a minimal
 -- prelude.  `check` renders the per-module diagnostics collected before the

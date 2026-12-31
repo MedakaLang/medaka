@@ -15,6 +15,7 @@
 -- allows.  A dependent left out is listed, never passed over.  So is one whose types were not checked, because a name in
 -- it, or in a file it imports, does not resolve.
 
+import types.tc_drive.{DriveInputs(..)}
 import driver.diagnostic_value.{Diag(..), diagIdKind, diagIdText, eachPlace}
 import driver.interface_files.{PreludeInputs(..)}
 import driver.diagnostics.{
@@ -54,7 +55,6 @@ import types.publish.{PartialAnalysis(..), PubScheme(..), TcReport(..)}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{profileName, selectedProfile}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
 
 -- [ccEntries] are the programs and tests the checks loaded, [ccJoint] of them in one
 -- load, and [ccChecked] the project's files those checks read.  [ccUnchecked] are the

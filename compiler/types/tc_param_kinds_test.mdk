@@ -1,8 +1,8 @@
 -- Tests of `types.tc_param_kinds`: the comparison of kinds.
 
-import test.{expectAll, expectFalse, expectTrue}
-import types.tc_types.{Kind(..)}
 import types.tc_param_kinds.{kindsEq}
+import types.tc_decl_envs.{Kind(..)}
+import test.{expectAll, expectFalse, expectTrue}
 
 test "kindsEq compares kind lists position by position" = expectAll [
   expectTrue (kindsEq [KType, KRow] [KType, KRow]),

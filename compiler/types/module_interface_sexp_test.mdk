@@ -3,6 +3,8 @@
 -- `keyedDrive` with source keys, as the keyed callers do;
 -- each test uses module ids of its own, because the module cache is keyed by
 -- module id and lives for the process.
+import types.tc_decl_envs.{PublishedInvocationView(..)}
+import types.tc_grant_state.{MethodGrant(..)}
 import support.diag_codes.{DiagCode(..)}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
@@ -45,7 +47,6 @@ import types.module_tree_sexp.{decodeTreePayload}
 import types.interface_sexp_test.{withBadTyvarId}
 import types.publish.{PubScheme, TcDiag(..), Behind(..), ppPubScheme}
 import types.runtime_types.{BinderRow(..), RuntimeType}
-import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
 
 -- The key a file's header claims, read off that line alone: the version and the
 -- header's shape are checked, the digest and the sections are not.

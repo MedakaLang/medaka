@@ -20,6 +20,31 @@
 -- effect a standalone's arrow performs at its call. The `typecheck_*_test` files drive whole checks and
 -- `drive_independence_test` the match-warning flag.
 
+import types.tc_mark_sets.{MarkCtx(..), ModuleMarking(..)}
+import types.tc_effects.{beginEffectSummaryScope, freshEffectSummary}
+import types.tc_term_env.{extendVar}
+import types.tc_diag_text.{locKey}
+import types.tc_signatures.{preunifySigsEx}
+import types.tc_types.{ModuleCtx(..), TcEnv}
+import types.tc_grants.{clausesOf}
+import types.tc_infer.{
+  infer, inferBindingChecked, inferExpected, inferMemberClauses
+}
+import types.tc_recording.{captureScope, closeScope, openScope}
+import types.tc_decl_envs.{BuiltinClass(..)}
+import types.tc_mark.{markGroupClauses}
+import types.tc_state.{currentScopeStore, wAll}
+import types.tc_mono.{monoScheme, tconBuiltin, tconFrom}
+import types.tc_bodies.{DeclaredIndices(..), ScopedMember(..)}
+import types.tc_env.{builtinClassName}
+import types.tc_held.{CheckedArms(..)}
+import types.tc_vars.{freshVar}
+import types.tc_deferred.{settleFieldReads}
+import types.tc_test_support_test.{
+  at, boolM, codesOf, envWithData, fst3, intM, genKinds, kindLit, kindName,
+  nthInt, messagesOf, pvar, stamped, scoped, scopedWith, recordShapes, unitKind,
+  withFirstSig, envFor
+}
 import support.diag_codes.{codeText}
 import support.util.{joinWith, isEmptyL, isNonEmptyL, listLen}
 import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue}
@@ -30,39 +55,15 @@ import frontend.ast.{
 import frontend.desugar.{desugar}
 import frontend.parser.{parse}
 import list.{drop, unique, range, reverse, sort, zip}
-import types.tc_signatures.{preunifySigsEx}
-import types.tc_term_env.{extendVar}
 import types.publish.{TcDiag(..), tcCode, tcMsg}
 import types.repr.{Mono(..), ppMono}
-import types.tc_env.{builtinClassName}
-import types.tc_infer.{
-  infer, inferBindingChecked, inferExpected, inferMemberClauses
-}
-import types.tc_diag_text.{locKey}
 import types.effect_bindings.{BindingSummary(..), newBindingSummary}
 import types.effect_rows.{pureRow}
-import types.tc_effects.{beginEffectSummaryScope, freshEffectSummary}
-import types.tc_grants.{clausesOf}
-import types.tc_mark.{markGroupClauses}
-import types.tc_mono.{monoScheme, tconBuiltin, tconFrom}
-import types.tc_unify.{
-  captureScope, freshVar, closeScope, openScope, settleFieldReads
-}
-import types.tc_test_support_test.{
-  at, boolM, codesOf, envWithData, fst3, intM, genKinds, kindLit, kindName,
-  nthInt, messagesOf, pvar, stamped, scoped, scopedWith, recordShapes, unitKind,
-  withFirstSig, envFor
-}
 
 import types.evidence.{ScopeId(..)}
-import types.tc_types.{
-  BuiltinClass(..), MarkCtx(..), ModuleCtx(..), ModuleMarking(..),
-  DeclaredIndices(..), ScopedMember(..), TcEnv
-}
 import support.ordmap.{omEmpty, omInsert, omLookup}
 import map as IdMap
 import types.scopes.{ScopeOwner(..), freshScope}
-import types.tc_state.{currentScopeStore, wAll}
 
 import string.{contains}
 

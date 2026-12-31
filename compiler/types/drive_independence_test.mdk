@@ -1,7 +1,10 @@
 -- A drive starts from its inputs and the process's interners alone: what an earlier
 -- drive in the same process left behind (type-error flag and list, admitted methods,
 -- match oracle and warnings, a location) is not visible to the next one.
-import types.tc_types.{Driven(..), qualRows, StepKeys(..)}
+import types.tc_types.{CrossRun(..), GraphCtx(..), ModuleCtx(..)}
+import types.tc_drive.{Driven(..), StepKeys(..), ElabResult(..)}
+import types.tc_slot_tables.{qualRows, funSlotRows}
+import types.tc_solve_test_support_test.{matchWarningsNow}
 import test.{expectAll, expectEqual, expectNotEqual}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
@@ -9,16 +12,12 @@ import frontend.ast.{Decl}
 import list.{filter}
 import support.util.{joinNl}
 import types.publish.{ModDiags(..), ppPubScheme, PartialAnalysis(..)}
-import types.tc_types.{
-  CrossRun(..), ElabResult(..), GraphCtx(..), ModuleCtx(..), funSlotRows
-}
 import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkModulesPartialK, checkModulesChainReportForGraph,
   checkModules, elaborateModulesWithReport, hadTypeErrors,
   checkModulesPartialLast
 }
-import types.tc_solve_test_support_test.{matchWarningsNow}
 
 preludeSrc : String
 preludeSrc = joinNl [

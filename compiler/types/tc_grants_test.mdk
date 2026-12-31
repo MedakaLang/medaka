@@ -7,11 +7,34 @@
 -- module record, group record and tables it reads; none reaches the inference recursion.  The
 -- fixtures shared with the effect tests are read from `tc_effects_test`.
 
+import types.tc_effects.{beginEffectSummaryScope}
+import types.tc_unify.{unify}
+import types.tc_types.{GraphCtx, GroupCtx(..), ModuleCtx(..)}
+import types.tc_slots.{MethodPredicateTemplate(..), MethodSchemeRow(..)}
+import types.tc_grants.{
+  appSpineArgCount, clausesAt, clausesOf, evOrdinal, fileBoundSite,
+  fileValueKey, finishFileValueScope, settleModuleFileBounds, authGrantOrder,
+  grantOccOf, grantOrder, isTailGrantId, ownTailIds, tailGrantId,
+  tailGrantPairs, hasFileBoundValue, markSourceless, recordCallFileBound,
+  recordClauseFileBound, recordFileBound, recordForcedBound, recordGrantOcc,
+  recordCompositionFileBound, recordInstanceFileBound, recordMethodGrants,
+  recordTopGrants, recordValueFileBound, refuseUnplacedFileBounds,
+  registerLocalGrants
+}
+import types.tc_state.{probeGraphCtx}
+import types.tc_mono.{rowSame}
+import types.tc_grant_state.{GrantOcc(..), MethodGrant(..)}
+import types.tc_vars.{freshVar}
+import types.tc_test_support_test.{
+  codesOf, ifaceOf, intM, placeholderMarkSets, scoped
+}
+import types.tc_effects_test.{
+  arrowOver, here, narrowRead, signatureOf, topRead, twoGrantScheme
+}
 import test.{
   expectAll, expectEach, expectEqual, expectNone, expectFalse, expectTrue, fail,
   pass
 }
-import types.tc_mono.{rowSame}
 import frontend.ast.{
   EvId(..),
   Expr(..),
@@ -32,60 +55,6 @@ import types.effect_rows.{
   Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomBuiltin, effvarId, rowFlat
 }
 import types.repr.{AuthResidual(..), IfaceRef(..), Mono(..), Scheme(..)}
-import types.tc_state.{probeGraphCtx}
-import types.tc_test_support_test.{
-  codesOf, ifaceOf, intM, placeholderMarkSets, scoped
-}
-import types.tc_types.{
-  GrantOcc(..),
-  GraphCtx,
-  GroupCtx(..),
-  MethodGrant(..),
-  MethodPredicateTemplate(..),
-  MethodSchemeRow(..),
-  ModuleCtx(..),
-}
-import types.tc_effects.{beginEffectSummaryScope}
-import types.tc_unify.{freshVar, unify}
-import types.tc_grants.{
-  appSpineArgCount,
-  clausesAt,
-  clausesOf,
-  evOrdinal,
-  fileBoundSite,
-  fileValueKey,
-  finishFileValueScope,
-  settleModuleFileBounds,
-  authGrantOrder,
-  grantOccOf,
-  grantOrder,
-  isTailGrantId,
-  ownTailIds,
-  tailGrantId,
-  tailGrantPairs,
-  hasFileBoundValue,
-  markSourceless,
-  recordCallFileBound,
-  recordClauseFileBound,
-  recordFileBound,
-  recordForcedBound,
-  recordGrantOcc,
-  recordCompositionFileBound,
-  recordInstanceFileBound,
-  recordMethodGrants,
-  recordTopGrants,
-  recordValueFileBound,
-  refuseUnplacedFileBounds,
-  registerLocalGrants,
-}
-import types.tc_effects_test.{
-  arrowOver,
-  here,
-  narrowRead,
-  signatureOf,
-  topRead,
-  twoGrantScheme,
-}
 
 -- ── small projections ─────────────────────────────────────────────────────
 

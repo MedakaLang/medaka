@@ -16,6 +16,9 @@
 -- the elaborated root module, so sharing the injected trees with them is inert;
 -- the injection is empty for a module with no doctests.
 
+import types.tc_drive.{
+  Driven(..), DriveInputs, DriveOutputs, ElabResult(..), StepKeys(..)
+}
 import frontend.ast.{Decl, Loc(..), SiblingPair, injectIntoLast}
 import tools.target_parse.{TestTarget(..), targetRaw}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -39,9 +42,6 @@ import driver.interface_files.{
 import types.typecheck.{
   TcDiag(..), driveInputsFor, elaborateModules, elaborateModulesChainReport,
   elaborateModulesWithReport
-}
-import types.tc_types.{
-  Driven(..), DriveInputs, DriveOutputs, ElabResult(..), StepKeys(..)
 }
 import types.publish.{TcReport, eachReport}
 import types.module_interface.{retainModuleInterfaces}

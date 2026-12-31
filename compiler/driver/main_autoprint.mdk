@@ -1,3 +1,4 @@
+import types.tc_drive.{DriveInputs(..)}
 import list.{last}
 import string.{split}
 -- compiler/driver/main_autoprint.mdk — shared composite-`main` auto-print wrap.
@@ -49,7 +50,6 @@ import types.publish.{TcReport(..), CheckedProgram(..), EntryOutcome(..)}
 import types.entry_outcome.{asyncPayloadMsg}
 import types.effect_rows.{runtimeBoundLabels}
 import types.program_facts.{ProgramFacts(..)}
-import types.tc_types.{DriveInputs(..)}
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector(..), ManifestRequirement(..),
   InvocationProtocol(..)

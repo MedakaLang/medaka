@@ -2,21 +2,20 @@
 -- through the assumption trace of a whole check.  A scope id is projected to module and owner
 -- labels while its graph is live, so requests are compared by label and never by raw ordinal.
 
+import types.tc_types.{GraphCtx(..), TraceSink(..)}
+import types.tc_trace.{AssumptionTraceEntry(..), AssumptionTraceKind(..)}
+import types.tc_solve_test_support_test.{
+  beginAssumptionTrace, finishAssumptionTrace, scopeFrameStats,
+  scopeTraceContext, modErrorCount, traced
+}
 import types.typecheck_test.{checkOneDiagsGraph, oneModuleArgs}
 import types.typecheck_test_support_test.{chainDiagsGraph}
-import types.tc_types.{
-  AssumptionTraceEntry(..), AssumptionTraceKind(..), GraphCtx(..), TraceSink(..)
-}
 import test.{
   expectAll, expectAtMost, expectEach, expectEqual, expectGreaterThan
 }
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import types.evidence.{EvidenceBinderId(..)}
-import types.tc_solve_test_support_test.{
-  beginAssumptionTrace, finishAssumptionTrace, scopeFrameStats,
-  scopeTraceContext, modErrorCount, traced
-}
 import support.util.{joinNl, listLen}
 
 data TraceView = TraceView {

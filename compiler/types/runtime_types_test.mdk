@@ -11,6 +11,7 @@
 -- Rows are compared by type after sorting, never by ordinal order: mint order is a
 -- traversal detail no reader may depend on.
 
+import types.tc_drive.{ElabFacts(..), ElabResult(..)}
 import test.{
   Expectation, expectAll, expectEqual, expectNone, expectNotEqual, fail
 }
@@ -20,7 +21,6 @@ import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import frontend.ast.{BinderId(..)}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
-import types.tc_types.{ElabFacts(..), ElabResult(..)}
 import types.runtime_types.{
   BinderRow(..),
   RuntimeType(..),

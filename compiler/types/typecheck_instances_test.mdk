@@ -1,13 +1,13 @@
 -- Which goals givens, instances and superclasses entail, and what is reported for the rest,
 -- each through one whole check of a small program.
 
-import test.{expectAll, expectEach, expectEqual, expectNotEqual}
-import frontend.desugar.{desugar}
-import frontend.parser.{parse, parseLocated}
 import types.tc_solve_test_support_test.{
   numericPreludeSource, checkCodes, checkDiagsOver, expectChecks,
   expectRejectedWith, rendered, routeWordsOf
 }
+import test.{expectAll, expectEach, expectEqual, expectNotEqual}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
 import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{checkOneSchemeFullK, defaultDriveInputs}
 import support.util.{joinNl}

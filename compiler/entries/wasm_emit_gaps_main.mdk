@@ -1,3 +1,5 @@
+import types.tc_mark.{constrainedSigNames}
+import types.tc_drive.{Driven(..), DriveInputs(..)}
 import types.program_facts.{withSymbolOrigins}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{prepareWasmPlan}
@@ -44,7 +46,6 @@ import types.typecheck.{
   preludeArgPosDictNames,
   preludeReturnPosDictNames,
 }
-import types.tc_types.{Driven(..), DriveInputs(..)}
 import ir.core_pass.{asJitted}
 import ir.core_ir_lower.{lowerProgramEmitConfigured}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
@@ -58,7 +59,6 @@ import entries.entry_support.{
   driveModules, wholeProgramConfigOfEnv, programOfRun
 }
 import driver.emit_diagnostics.{refuseSymbolDefects}
-import types.tc_mark.{constrainedSigNames}
 
 main : <IO> Unit
 main = driveModules runEmit

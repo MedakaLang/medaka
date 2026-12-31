@@ -2,6 +2,11 @@
 -- checks, and a read-only one (`check`'s) that serves interfaces the process cache
 -- was seeded with and records nothing.  Each test uses module ids of its own: the
 -- module cache is keyed by module id and lives for the process.
+import types.tc_types.{GraphCtx(..), GraphRun(..), TcConfig(..)}
+import types.tc_state.{initialModuleCtx, raiseHighWaterTo}
+import types.tc_drive.{
+  Driven(..), DriveInputs(..), DriveOutputs(..), ElabResult
+}
 import test.{
   Expectation, fail, expectAll, expectEach, expectEqual, expectNone,
   expectFalse, expectGreaterThan, expectSome, expectTrue, labelFail
@@ -24,14 +29,9 @@ import types.module_interface_test_support_test.{
 }
 import types.prelude_interface.{joinKey}
 import types.publish.{TcReport}
-import types.tc_state.{initialModuleCtx, raiseHighWaterTo}
 import types.serve_policy.{
   ServeOps(..), ServeState(..), StepKeys(..), graphPart, serveStateOf,
   headedModules, stepSource, fileServed, servable
-}
-import types.tc_types.{
-  Driven(..), DriveInputs(..), DriveOutputs(..), ElabResult, GraphCtx(..),
-  GraphRun(..), TcConfig(..)
 }
 import types.typecheck.{
   checkModulesChainReportForGraph, defaultDriveInputs,

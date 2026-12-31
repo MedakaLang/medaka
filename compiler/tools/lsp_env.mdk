@@ -1,6 +1,7 @@
 -- compiler/tools/lsp_env.mdk — the names a checked document can write, each with the
 -- scheme its drive gave it (`HoverEnv`), and the scheme of the name written at a place.
 
+import types.tc_mono.{headMonoNode}
 import driver.diagnostics.{internalFrontWalk}
 import driver.interface_files.{PreludeInputs}
 import frontend.ast.{TyConOrigin(..), locLine, Decl, Loc(..)}
@@ -21,7 +22,6 @@ import types.publish.{
 }
 import types.repr.{Mono(..), Scheme(..)}
 import types.target_profile.{selectedProfile}
-import types.tc_mono.{headMonoNode}
 import types.type_spelling.{TypeScope, scopeOfFile}
 import types.typecheck.{driveInputsFor, checkOneReportK, entrySplit}
 

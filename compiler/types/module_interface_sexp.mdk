@@ -60,6 +60,8 @@
 -- through `factsSectionReader`) guarantees: the header, the index, the file's length and the chosen section are intact.  It never hashes
 -- the other sections, so one whose bytes lie is not noticed there;
 -- `decodeModuleFileGated` verifies every section and refuses such a file.
+import types.tc_decl_envs.{PublishedInvocationView(..)}
+import types.tc_grant_state.{MethodGrant(..)}
 import frontend.ast.{BinderId(..), Loc(..)}
 import frontend.ast_codec.{sexpBinderId}
 import list.{mapAccum}
@@ -97,7 +99,6 @@ import types.publish.{ModDiags(..), PubScheme, TcDiag(..), Behind(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
-import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
 
 -- ── the value ───────────────────────────────────────────────────────────────
 

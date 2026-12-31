@@ -1,18 +1,23 @@
 -- Tests of `types.tc_env`: the identity keys, the name index and the alias table built on
 -- them, the ordinal visibility predicates, and what an import names.
 
-import test.{
-  expectAll, expectEqual, expectNone, expectFalse, expectNotEqual, expectTrue
-}
-import frontend.ast.{
-  TyConOrigin(..), tyConBuiltin, Ns(..), TabKey(..), lookupTab, UsePath(..)
+import types.tc_types.{ModuleCtx(..), ModuleCells(..)}
+import types.tc_decl_envs.{
+  BuiltinClass(..), DeclEnvAcc(..), DeclEnvModule(..), ImplEnv(..),
+  CeMethod(..), CeRow(..), ImplScope(..), ImplUniverse(..), Kind(..),
+  MethodEnv(..)
 }
 import types.tc_env.{
   aliasRow, aliasTable, aliasTableWith, builtinClassName, declEnvVisibleAt,
   declEnvVisibleTo, ifaceTabKey, importedBindings, ordOfIndex, removeAllS,
   tyTabKey, tabNameIndex, tabNameIndexOnto, tabNameLookup
 }
-import types.tc_types.{BuiltinClass(..)}
+import test.{
+  expectAll, expectEqual, expectNone, expectFalse, expectNotEqual, expectTrue
+}
+import frontend.ast.{
+  TyConOrigin(..), tyConBuiltin, Ns(..), TabKey(..), lookupTab, UsePath(..)
+}
 import support.ordmap.{omEmpty, omInsert}
 
 -- Read at ordinal 1: rows at 0 and 1 are visible, a row at 2 is not; a row other than

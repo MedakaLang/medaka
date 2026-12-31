@@ -1,6 +1,9 @@
 -- What a binding's scheme quantifies: the value restriction, literals beside functions, and
 -- local names that shadow a top-level one.
 
+import types.tc_solve_test_support_test.{
+  numericPreludeSource, checkDiagsOver, rendered
+}
 import types.typecheck_test_support_test.{
   arithmeticPreludeSource, twoNumsPreludeSource, numericErrorCodes, schemesOver
 }
@@ -8,9 +11,6 @@ import test.{expectAll, expectEach, expectEqual}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import types.repr.{ppScheme}
-import types.tc_solve_test_support_test.{
-  numericPreludeSource, checkDiagsOver, rendered
-}
 import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{
   checkOneDiags, checkOneSchemeFullK, defaultDriveInputs, tcMsg

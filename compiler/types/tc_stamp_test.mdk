@@ -5,6 +5,18 @@
 -- plural site resolvers are not driven here, because no export reaches them: their effect is
 -- observed as the drain's routes and unrouted-dispatch findings.
 
+import types.tc_types.{DrainFinding(..), GraphCtx(..)}
+import types.tc_diag.{pushTypeError}
+import types.tc_module.{checkGraphFinish}
+import types.tc_stamp.{
+  captureTypeErrors, drainStampQueue, enqueueStampCtx, isLiveSpan,
+  prependInterfaces, spanKeys, verdictFinding
+}
+import types.tc_test_support_test.{codesOf, fresh}
+import types.tc_module_test.{
+  bodyChecked, callingSz, checkEach, driven, findingsOf, importingSz,
+  methodRoutes, onlyModule, prepared, Checked(..)
+}
 import support.diag_codes.{DiagCode(..), codeText}
 import test.{expectAll, expectEqual, expectFalse, expectNotEqual, expectTrue}
 import list.{drop, reverse, sort, take}
@@ -12,23 +24,6 @@ import frontend.ast.{Attr(..), Decl(..), Loc(..)}
 import frontend.parser.{parse}
 import support.ordmap.{omEmpty, omFromNames}
 import types.publish.{TcDiag(..), Behind(..), tcCode}
-import types.tc_diag.{pushTypeError}
-import types.tc_test_support_test.{codesOf, fresh}
-import types.tc_types.{DrainFinding(..), GraphCtx(..)}
-import types.tc_module.{checkGraphFinish}
-import types.tc_module_test.{
-  bodyChecked, callingSz, checkEach, driven, findingsOf, importingSz,
-  methodRoutes, onlyModule, prepared, Checked(..)
-}
-import types.tc_stamp.{
-  captureTypeErrors,
-  drainStampQueue,
-  enqueueStampCtx,
-  isLiveSpan,
-  prependInterfaces,
-  spanKeys,
-  verdictFinding,
-}
 
 test "the interface prefix preserves attributes and the order across modules" =
   let first = prependInterfaces [] (parse (unanswered "First"))

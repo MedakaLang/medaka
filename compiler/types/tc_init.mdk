@@ -20,6 +20,14 @@
 -- not import `tc_groups`, which imports it, nor `tc_module`, `tc_stamp`, `tc_global`,
 -- `typecheck`, or anything in `backend/`, `ir/`, `eval/`, `driver/` or `tools/`.
 
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_class_env.{ceRowIface, ceRowMethods, ceRowOrd, ceRowSupers}
+import types.tc_decl_envs.{
+  ClassEnv(..), DeclEnvModule(..), DeclEnvs(..), MethodEnv(..), CeMethod(..)
+}
+import types.tc_method_env.{methodRowIface, originMethodName}
+import types.tc_impl_env.{ieRowTriple, ieRowsRequiring, ieScopedFor, reachesOrd}
+import types.tc_bindings.{ModuleBindings(..), ModuleSeed(..)}
 import frontend.route.{anyRoute, routeWords}
 import frontend.ast.{
   OpPlace(..),
@@ -66,9 +74,6 @@ import support.util.{
   lastSegment,
   reverseL,
 }
-import types.tc_method_env.{methodRowIface, originMethodName}
-import types.tc_impl_env.{ieRowTriple, ieRowsRequiring, ieScopedFor, reachesOrd}
-import types.tc_class_env.{ceRowIface, ceRowMethods, ceRowOrd, ceRowSupers}
 import types.effect_rows.{renderAtoms, rowFlat}
 import types.evidence_complete.{isInstanceKey}
 import types.repr.{IfaceRef(..), Scheme(..), VecObl(..), ppTyAtom}
@@ -77,16 +82,6 @@ import types.stored_reads.{
   StoredDef(..), StoredRead(..), StoredRow(..), StoredTable, StoredUse(..),
   DictReads(..), defaultOwner, defaultRowsOf, readsThrough, storeModule,
   storedMethodReads, storedRowOf, valueOwner
-}
-import types.tc_types.{
-  ClassEnv(..),
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  MethodEnv(..),
-  ModuleBindings(..),
-  ModuleCtx(..),
-  ModuleSeed(..),
-  CeMethod(..),
 }
 
 -- What the graph is built from, projected from the module's check by `initInputsAt`.

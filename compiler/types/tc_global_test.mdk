@@ -11,56 +11,31 @@
 -- through `types.typecheck` in the `typecheck_*_test` files.
 
 import types.tc_decls_kinds.{kindScopeOf}
+import types.tc_solve.{uOblArgs}
+import types.tc_goals.{UObligation(..)}
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_global.{
+  checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
+  checkPhantomMethods, checkSuperImpls, globalCoherenceConflict, implDeclLoc,
+  implHeadGround, implHeadParametric, calleeNumObls, numCallObls,
+  inferDefaultBodies, inferImplBodies
+}
+import types.tc_decl_envs.{ClassEnv, ImplEnv, Kind(..)}
+import types.tc_state.{probeGraphCtx, wPushAll}
+import types.tc_env.{tabNameIndex, tyTabKey}
+import types.tc_test_support_test.{
+  codesOf, declsOf, envsOf, envsOfModules, fresh, ifaceOf, inRootScope, intM,
+  messagesOf, boolM, moduleDecls, moduleOrdinal, oblOver, scopedWith,
+  envWithData
+}
 import support.diag_codes.{codeText}
 import test.{expectAll, expectEqual}
 import frontend.ast.{ImplSource(..), Decl(..), Loc(..), TabKey, Ty(..)}
-import types.tc_global.{
-  checkCoherence,
-  checkGradedImplHeads,
-  checkImplCompletenessMap,
-  checkPhantomMethods,
-  checkSuperImpls,
-  globalCoherenceConflict,
-  implDeclLoc,
-  implHeadGround,
-  implHeadParametric,
-  calleeNumObls,
-  numCallObls,
-  inferDefaultBodies,
-  inferImplBodies,
-}
 import list.{range, take, zip}
 import support.util.{contains, joinNl, joinWith}
 import support.ordmap.{omEmpty, omFromNames, omFromPairs}
-import types.tc_env.{tabNameIndex, tyTabKey}
 import types.repr.{Mono, ppMono}
-import types.tc_solve.{uOblArgs}
-import types.tc_types.{
-  ClassEnv,
-  ImplEnv,
-  Kind(..),
-  ModuleCtx(..),
-  UObligation(..),
-}
-import types.tc_state.{probeGraphCtx, wPushAll}
 import types.publish.{tcCode}
-import types.tc_test_support_test.{
-  codesOf,
-  declsOf,
-  envsOf,
-  envsOfModules,
-  fresh,
-  ifaceOf,
-  inRootScope,
-  intM,
-  messagesOf,
-  boolM,
-  moduleDecls,
-  moduleOrdinal,
-  oblOver,
-  scopedWith,
-  envWithData,
-}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 

@@ -2,12 +2,6 @@
 -- builder to plain operands (names, counts, kinds, spans) and pins the text it returns, so
 -- none needs a minted `ModuleCtx`.
 
-import support.diag_codes.{DiagCode(..), codeText}
-import test.{
-  expectAll, expectEqual, expectNone, expectFalse, expectNotEqual, expectTrue
-}
-import types.publish.{TcDiag(..), Behind(..), tcCode, tcMsg}
-import frontend.ast.{Expr(..), Lit(..), Loc(..), TyConOrigin(..)}
 import types.tc_diag_text.{
   aliasArityMsg, ambiguousFieldDeclsMsg, backticked, calleeSpelling,
   derivableIface, discardedValueFix, discardedValueMsg, fieldOfFunctionMsg,
@@ -18,9 +12,15 @@ import types.tc_diag_text.{
   undeclaredFieldMsg, unknownCtorMsg, unknownFieldMsg, variantUpdateBaseHelp,
   wideAnnotateHelp, writtenDiag
 }
-import types.repr.{Mono(..)}
+import types.tc_decl_envs.{Kind(..)}
 import types.tc_mono.{tconBuiltin, tconFrom}
-import types.tc_types.{Kind(..)}
+import support.diag_codes.{DiagCode(..), codeText}
+import test.{
+  expectAll, expectEqual, expectNone, expectFalse, expectNotEqual, expectTrue
+}
+import types.publish.{TcDiag(..), Behind(..), tcCode, tcMsg}
+import frontend.ast.{Expr(..), Lit(..), Loc(..), TyConOrigin(..)}
+import types.repr.{Mono(..)}
 import string.{contains}
 
 siteA : Option Loc

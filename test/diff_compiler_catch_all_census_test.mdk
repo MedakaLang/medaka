@@ -61,7 +61,18 @@ censused = [
   "compiler/types/tc_diag_text.mdk",
   "compiler/types/tc_diag.mdk",
   "compiler/types/tc_scope.mdk",
+  "compiler/types/tc_vars.mdk",
+  "compiler/types/tc_recording.mdk",
+  "compiler/types/tc_whole_labels.mdk",
+  "compiler/types/tc_authority_report.mdk",
+  "compiler/types/tc_mismatch.mdk",
+  "compiler/types/tc_slot_variance.mdk",
+  "compiler/types/tc_unify_authority.mdk",
+  "compiler/types/tc_unify_rows.mdk",
   "compiler/types/tc_unify.mdk",
+  "compiler/types/tc_joins.mdk",
+  "compiler/types/tc_unify_into.mdk",
+  "compiler/types/tc_deferred.mdk",
   "compiler/types/tc_scheme.mdk",
   "compiler/types/tc_decls_variance.mdk",
   "compiler/types/tc_decls_alias.mdk",
@@ -72,6 +83,12 @@ censused = [
   "compiler/types/tc_solve_givens.mdk",
   "compiler/types/tc_solve_entail.mdk",
   "compiler/types/tc_solve.mdk",
+  "compiler/types/tc_goal_preds.mdk",
+  "compiler/types/tc_residual.mdk",
+  "compiler/types/tc_ambiguity.mdk",
+  "compiler/types/tc_num_default.mdk",
+  "compiler/types/tc_undetermined.mdk",
+  "compiler/types/tc_written_context.mdk",
   "compiler/types/tc_solve_check.mdk",
   "compiler/types/tc_shadow.mdk",
   "compiler/types/tc_grants.mdk",
@@ -126,6 +143,7 @@ loadAll () = match !loadAllCell
     loadAllCell := Some v
     v
 
+-- The sources of the `tc_*` modules named, one after another.
 siteCheck : Unit -> <IO, FileRead> Expectation
 siteCheck () = match loadAll ()
   Err e => fail "catch_all_census: could not read the census subject: \{e}"

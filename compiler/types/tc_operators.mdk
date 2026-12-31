@@ -4,50 +4,35 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  BuiltinClass(..), DynCtx(..), JoinContext(..), TcEnv(..), ModuleCtx
-}
-import types.tc_mono.{
-  joinCellOf,
-  monoIsBool,
-  peelQual,
-  tconBuiltin,
-}
-import types.tc_diag_text.{
-  bangOnBoolHelp,
-  bangOnBoolMsg,
-}
-import types.tc_state.{
-  envAtIfSome,
-}
-import types.tc_diag.{noteExprPart, pushTypeErrorHelpFixAt, wholeExprOf}
-import types.tc_unify.{
-  applicationRowTyped, calleeArrow, freshVar, joinValueTypes, noteNumlitCtx,
-  operandSlot, performEffect, refStored, unifyIn
-}
 import types.tc_effects.{notePerformSite}
+import types.tc_diag_text.{bangOnBoolHelp, bangOnBoolMsg}
+import types.tc_unify.{calleeArrow, noteNumlitCtx, refStored, unifyIn}
+import types.tc_types.{DynCtx(..), TcEnv(..), ModuleCtx}
+import types.tc_diag.{noteExprPart, pushTypeErrorHelpFixAt, wholeExprOf}
 import types.tc_grants.{
-  recordCallFileBound,
-  recordCompositionFileBound,
-  rowMayBoundCall,
+  recordCallFileBound, recordCompositionFileBound, rowMayBoundCall
 }
-import types.tc_occurrence.{
-  OperatorSite(..),
-  markNumlitOpTaint,
-  recordBinopGoals,
-  recordIfaceObligation,
-}
+import types.tc_recording.{performEffect}
+import types.tc_unify_into.{applicationRowTyped, operandSlot}
+import types.tc_decl_envs.{BuiltinClass(..)}
 import types.tc_groups.{exprLoc}
+import types.tc_state.{envAtIfSome}
+import types.tc_mono.{joinCellOf, monoIsBool, peelQual, tconBuiltin}
+import types.tc_application.{applicationRow}
+import types.tc_joins.{joinValueTypes}
+import types.tc_occurrence.{
+  OperatorSite(..), markNumlitOpTaint, recordBinopGoals, recordIfaceObligation
+}
+import types.tc_held.{JoinContext(..)}
+import types.tc_vars.{freshVar}
+import types.tc_value_slots.{resultStoredAt, storedAtHead}
+import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   OpPlace(..), noDeclLoc, EvId(..), Expr(..), Loc(..), Route(..)
 }
 import types.effect_rows.{joinRows}
 import types.repr.{Mono(..), normalize}
 import frontend.desugar.{exprSpanLoc, joinLocs}
-
-import types.tc_application.{applicationRow}
-import types.tc_value_slots.{resultStoredAt, storedAtHead}
 
 -- `l <op> r` with its operands' types [lt] and [rt] already inferred.
 export

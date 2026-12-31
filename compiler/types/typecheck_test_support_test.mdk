@@ -1,18 +1,17 @@
 -- The preludes and readers that several `typecheck_*_test` files share.  Test files import it
 -- and no production module does.
 
-import types.tc_types.{
-  StepKeys(..), DriveInputs(..), DriveOutputs(..), GraphCtx(..)
+import types.tc_diag_text.{stickyDiagsInPushOrder}
+import types.tc_types.{GraphCtx(..)}
+import types.tc_drive.{StepKeys(..), DriveInputs(..), DriveOutputs(..)}
+import types.tc_solve_test_support_test.{
+  checkDiags, numericPreludeSource, checkDiagsOver
 }
 import support.diag_codes.{codeText}
 import frontend.ast.{Decl(..), Loc(..), Route(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import types.module_interface_test_support_test.{noValueMain}
-import types.tc_diag_text.{stickyDiagsInPushOrder}
-import types.tc_solve_test_support_test.{
-  checkDiags, numericPreludeSource, checkDiagsOver
-}
 import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   TcDiag(..), checkModulesChainReportForGraph, checkOneDiags,

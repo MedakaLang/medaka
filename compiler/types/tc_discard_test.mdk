@@ -1,21 +1,15 @@
 -- Tests of `types.tc_discard`: what the report of a discarded value says to write.
 
+import types.tc_discard.{pushDiscardedValueError}
+import types.tc_state.{wAll}
+import types.tc_mono.{tconBuiltin, tconFrom, tconUnresolved}
+import types.tc_test_support_test.{scoped}
+import types.tc_infer_test.{tcHelp}
 import test.{expectAll, expectEqual}
 import frontend.ast.{Expr(..), Loc(..), TyConOrigin(..)}
 import list.{reverse}
-import types.tc_discard.{pushDiscardedValueError}
 import types.publish.{TcDiag(..)}
 import types.repr.{Mono(..)}
-import types.tc_mono.{
-  tconBuiltin,
-  tconFrom,
-  tconUnresolved,
-}
-import types.tc_test_support_test.{scoped}
-
-import types.tc_state.{wAll}
-
-import types.tc_infer_test.{tcHelp}
 
 -- The help of each diagnostic a discarded value of type [t] pushes, in order.
 discardHelps : Mono -> List (Option String)

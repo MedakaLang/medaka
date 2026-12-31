@@ -8,18 +8,21 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_diag` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
+import types.tc_slots.{MethodPredicateSlot(..), MethodSchemeRow(..)}
+import types.tc_param_kinds.{declGradedScope}
+import types.tc_class_env.{classEnvDeclFacts}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), Kind(..), MethodEnv(..), MethodRow(..), MethodEntry(..)
+}
 import types.tc_mono.{argMentions, tyVarNames}
+import types.tc_env.{ifaceTabKey, removeAllS, namesToSet, importedBindings}
 import frontend.ast.{
   methodLevelConstraints, Constraint(..), Decl(..), Ident(..), IfaceMethod(..),
   Ns(..), TabKey(..), Ty(..), TyConOrigin(..), UsePath(..), identOriginFold,
   identOriginOf, mkIdent, sameTyConHead
 }
 import types.repr.{IfaceRef(..)}
-import types.tc_types.{
-  DeclEnvModule(..), GraphCtx(..), Kind(..), MethodEnv(..),
-  MethodPredicateSlot(..), MethodRow(..), MethodSchemeRow(..), ModuleCtx(..),
-  MethodEntry, MethodEntry(..)
-}
 import frontend.visibility.{
   ExportView(..),
   carriedPaths,
@@ -61,10 +64,6 @@ import types.registry.{
   regInsertK, Registry, RegKey, regKeyNTab, regKeyOfTab, regKeyRender,
   regLookupK
 }
-
-import types.tc_class_env.{classEnvDeclFacts}
-import types.tc_env.{ifaceTabKey, removeAllS, namesToSet, importedBindings}
-import types.tc_param_kinds.{declGradedScope}
 
 -- The graph's interface-row index (`meIfaceExports`); `omEmpty` before a driver
 -- built `DeclEnvs`, which `nameableIfaceMethodSet` and its peers read as "no index".

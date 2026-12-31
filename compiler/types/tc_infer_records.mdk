@@ -14,59 +14,33 @@
 
 import types.tc_term_env.{lookupBuiltBy, lookupRecordByName}
 import types.tc_scheme.{freshSubst, freshRecordRows, freshInferenceAuthvar}
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  MethodInstantiationSubst(..),
-  CtorFieldConflict(..),
-  DynCtx,
-  GraphCtx,
-  ModuleCtx,
-  RecordInfo(..),
-  RecordSubst(..),
-  TcEnv,
-}
-import types.tc_mono.{
-  authCellsIn,
-  authSame,
-  headTyconMono,
-  headTyconNameMono,
-  monoSameGiven,
-  recordAuthCells,
-  recordOwnerModule,
-  recordResultMono,
-  rowSame,
-  substMono,
-  tyvarId,
-}
 import types.tc_diag_text.{
-  abstractFieldMsg,
-  noMethodsHelp,
-  ambiguousFieldDeclsMsg,
-  existentialFieldReadMsg,
-  fieldFixFrom,
-  fieldNotInAllCtorsMsg,
-  fieldPositionDiffersMsg,
-  fieldTypeDiffersMsg,
-  missingFieldMsg,
-  repeatedFieldMsg,
-  partialExistentialUpdateMsg,
-  undeclaredFieldMsg,
-  fieldOfFunctionMsg,
-  unknownFieldMsg,
-  unknownRecordMsg,
-  updateMultiCtorMsg,
-  variantUpdateBaseHelp,
-  variantUpdateBaseMsg,
-  variantUpdateOtherCtorMsg,
+  abstractFieldMsg, noMethodsHelp, ambiguousFieldDeclsMsg,
+  existentialFieldReadMsg, fieldFixFrom, fieldNotInAllCtorsMsg,
+  fieldPositionDiffersMsg, fieldTypeDiffersMsg, missingFieldMsg,
+  repeatedFieldMsg, partialExistentialUpdateMsg, undeclaredFieldMsg,
+  fieldOfFunctionMsg, unknownFieldMsg, unknownRecordMsg, updateMultiCtorMsg,
+  variantUpdateBaseHelp, variantUpdateBaseMsg, variantUpdateOtherCtorMsg
 }
-import types.tc_env.{recordCandInfo}
+import types.tc_unify.{unifyIn}
+import types.tc_goals.{MethodInstantiationSubst(..)}
+import types.tc_types.{DynCtx, GraphCtx, ModuleCtx, TcEnv}
 import types.tc_diag.{
   ppTypeHere, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
   pushTypeErrorHelpFixAt
 }
-import types.tc_unify.{
-  freshVar, poisonMismatchVars, producedSlotCovariants, unifyIn
+import types.tc_decl_envs.{
+  CtorFieldConflict(..), RecordInfo(..), RecordSubst(..)
 }
+import types.tc_slot_variance.{producedSlotCovariants}
+import types.tc_mono.{
+  authCellsIn, authSame, headTyconMono, headTyconNameMono, monoSameGiven,
+  recordAuthCells, recordOwnerModule, recordResultMono, rowSame, substMono,
+  tyvarId
+}
+import types.tc_env.{recordCandInfo}
+import types.tc_vars.{freshVar, poisonMismatchVars}
+import support.diag_codes.{DiagCode(..)}
 import types.effect_authority.{
   Authority(..), Authvar(..), authIsTop, authTop, authvarDomain, authvarId
 }

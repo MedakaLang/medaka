@@ -5,6 +5,7 @@
 -- last rows drive whole prelude-free programs, lowered without typechecking,
 -- through `emitProgram` and `emitProgramRecord`.
 
+import types.tc_elab.{grantWholeDomain}
 import support.diag_codes.{codeText}
 import backend.emitter_source_test_support_test.{emitterSource}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
@@ -24,7 +25,6 @@ import string.{contains, replaceFirst, split, startsWith, take}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
-import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
 import ir.method_facts.{ctorFieldTypeNames}
 import ir.core_ir_lower.{lowerProgramEmitWith}
@@ -456,7 +456,6 @@ import backend.emit_plan.{prepareWasmPlan}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
-import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.method_facts.{ctorFieldTypeNames}

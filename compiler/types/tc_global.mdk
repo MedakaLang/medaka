@@ -9,100 +9,22 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_stamp`, `tc_module`.
 
-import types.tc_signatures.{declareRigidVars}
-import types.tc_expr_shape.{valueSpanLoc}
+import types.tc_effects.{
+  DeclaredBy(..), DeclaredContract(..), EffectContract, beginEffectContract,
+  checkMethodEffVarRigidity, eagerIndexOnlyVars, finishEffectContract,
+  indexOnlyEffVars, launderEscapeFromLog, performSiteIn
+}
 import types.tc_term_env.{extendVars}
-import types.tc_param_kinds.{
-  appliedKinds, kindOfParams, declGradedScope, kindIsIndex, kindsEq
-}
-import types.tc_method_env.{methodLevelConstraintVarNames}
-import types.tc_malformed_heads.{openedHead}
-import types.tc_impl_env.{
-  ieRowIface, ieRowInst, ieRowLoc, ieRowOrd, ieRowsAll, ieRowsOwnedBy,
-  ieRowTriple, ieScopedFor, instRefMid, ieRowIfaceMatches
-}
-import types.tc_class_env.{
-  ceLookupAt, ceMethodTyAt, ceRequiredAt, ceRowIfaceName, ceRowLoc,
-  ceRowMethods, ceRowsOwnedBy, ceRowSupers, ceRowTyparams, ceSlotKindsAt
-}
 import types.tc_scheme.{instantiateMethodTracked}
-import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import types.tc_decls_kinds.{
   kindScopeOf, ifaceTakes, KindScope, reportWrittenKinds, reportIfaceArity,
   recoveredScope
 }
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  PinWatch(..),
-  SigVars(..),
-  BuiltinClass(..),
-  CohSweep(..),
-  DeclaringBinder(..),
-  DynCtx(..),
-  WrittenContext(..),
-  GrantBinder(..),
-  HeadVarRoot(..),
-  ImplBodySite(..),
-  Kind(..),
-  MethodBodyCheck(..),
-  MethodBodyInstance(..),
-  MethodBodyKind(..),
-  MStep(..),
-  NumBoundary(..),
-  NumBoundaryDisposition(..),
-  NumGuard(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  MethodInstantiationSubst,
-  Provenance(..),
-  ScopedImplMethod(..),
-  SiteCtx(..),
-  TcEnv(..),
-  UObligation(..),
-  CeRow,
-  ClassEnv,
-  CohImpl(..),
-  CohScan(..),
-  GraphCtx,
-  ImplEnv,
-  ImplRow(..),
-  ModuleCtx,
-  PendingDictApp,
-  siteFor,
-  CeMethod(..),
-  MethodTy(..),
-}
-import types.tc_mono.{
-  allArrowEffs,
-  allConcreteHeads,
-  anyConcreteHead,
-  anyContainsI,
-  anyMember,
-  authCellsIn,
-  authvarIdOf,
-  authOrderIn,
-  authOrderRow,
-  cohEqMono,
-  cohCommonInstance,
-  cohOverlap,
-  cohPpPair,
-  containsI,
-  dedupI,
-  effvarIdOf,
-  hasDupI,
-  headVarRootOf,
-  instantiateNamedMonos,
-  isUnboundTvar,
-  matchOneSided,
-  monoRootIdSet,
-  monoTyvarId,
-  monoTyvarIds,
-  monoUnboundIds,
-  peelQual,
-  sigTvarIds,
-  tyAppSpine,
-  tyvarId,
-  tyVarNames,
+import types.tc_num_default.{finalizeNumBoundary, numConstrainedIds}
+import types.tc_solve.{
+  answeredOnlyByBindingHead, dictAppsSince, goalsMark, improveByUniqueImpl,
+  settleDeterminedReads, declaredHeadInstance, declaredRowHolds,
+  DeclaredHeadInstance(..), solvedOnWalk, uOblArgs
 }
 import types.tc_diag_text.{
   backticked, cohCrossModuleMsg, cohIncomparableHelp, cohUnrelatedMsg,
@@ -114,126 +36,110 @@ import types.tc_diag_text.{
   superContextUndeclaredMsg, undecidedPredicateMsg, undeclaredImplPredicateMsg,
   undeclaredImplPrerequisiteMsg, orphanImplMsg
 }
-import types.tc_state.{
-  callUOblsWindow,
-  currentScopeStore,
-  defaultReceiverOrdinal,
-  dynAtIfSome,
-  dynJudging,
-  envAtIfSome,
-  mctxAtIfSome,
-  wMark,
-  wPushAll,
-  wRestore,
-  wSnapshot,
-  wWindow,
+import types.tc_malformed_heads.{openedHead}
+import types.tc_signatures.{declareRigidVars}
+import types.tc_solve_check.{
+  holdDeferredGoals, withKnownSupers, registerImplRequires, requirePredicateSlot
 }
-import types.tc_env.{
-  aliasRow, moduleReaches, tabNameLookup, builtinIfaceRef, sameIfaceDecl,
-  ifaceTabKey, removeAllS, tyTabKey
+import types.tc_goals.{
+  MethodInstantiationSubst, Provenance(..), UObligation(..), PendingDictApp
+}
+import types.tc_types.{
+  PinWatch(..), DynCtx(..), SiteCtx(..), TcEnv(..), GraphCtx, ModuleCtx, siteFor
 }
 import types.tc_diag.{
-  erredDuring,
-  pushNamingIface,
-  pushTypeError,
-  pushTypeErrorAt,
-  pushTypeErrorOnceAt,
-  pushTypeErrorOncePerSite,
-  writtenIfaceHere,
+  erredDuring, pushNamingIface, pushTypeError, pushTypeErrorAt,
+  pushTypeErrorOnceAt, pushTypeErrorOncePerSite, writtenIfaceHere
 }
-import types.tc_unify.{
-  openScope, captureScope, closeScope, enterLevel, closeDeclared,
-  escapedVariables, exitLevel, freshTvMap, poisonVars, resolvePendingJoins,
-  rowInto, settlePatLitsDeclared, unifyInto
+import types.tc_unify_rows.{rowInto}
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_param_kinds.{
+  appliedKinds, kindOfParams, declGradedScope, kindIsIndex, kindsEq
+}
+import types.tc_class_env.{
+  ceLookupAt, ceMethodTyAt, ceRequiredAt, ceRowIfaceName, ceRowLoc,
+  ceRowMethods, ceRowsOwnedBy, ceRowSupers, ceRowTyparams, ceSlotKindsAt
+}
+import types.tc_grants.{
+  markSourceless, methodGrantOf, ownTailIds, recordClauseFileBound,
+  recordFileBound
+}
+import types.tc_infer.{inferBindingChecked}
+import types.tc_recording.{openScope, captureScope, closeScope}
+import types.tc_solve_entail.{
+  goalCandidates, goalRows, reqWalkEnter, reqWalkStart, superParamsOf
+}
+import types.tc_unify_into.{unifyInto}
+import types.tc_decl_envs.{
+  SigVars(..), BuiltinClass(..), Kind(..), CeRow, ClassEnv, ImplEnv,
+  ImplRow(..), CeMethod(..), MethodTy(..)
+}
+import types.tc_groups.{
+  determineGoals, nestedRequireGoals, sccProtectedSignatureIds
+}
+import types.tc_method_env.{methodLevelConstraintVarNames}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), WrittenContext(..), NumBoundary(..),
+  NumBoundaryDisposition(..), NumGuard(..)
 }
 import types.tc_decls_types.{
   bindingForceFromAst, fromAstTypeE, refuseImplHeadRows, reportMixedVariables,
   rowArgNamesIn, sigConstraintsOf
 }
-import types.tc_decls.{
-  declaredVarMonos,
-  implHeadScope,
-  ImplHeadVars(..),
-  methodSchemesPure,
-  sigToSchemeTvsIn,
-  signatureNames,
-  sigVarsForWith,
-  tyConNamesInTy,
-  SigScheme(..),
+import types.tc_state.{
+  callUOblsWindow, currentScopeStore, defaultReceiverOrdinal, dynAtIfSome,
+  dynJudging, envAtIfSome, mctxAtIfSome, wMark, wPushAll, wRestore, wSnapshot,
+  wWindow
 }
-import types.tc_solve_givens.{
-  givenAnswers,
-  hasIndexOutside,
-  predicateSlotKnownArgs,
-  slotHasTypes,
-  knownPredicateSlot,
-  methodLevelPredicateSlots,
-  predicateSlotKnownSupers,
-  publishMethodPredGivens,
-  registerSlotPredGivens,
+import types.tc_goal_preds.{callOblsWindow, callPredOf, PredAt(..), oblPredOf}
+import types.tc_mono.{
+  allArrowEffs, allConcreteHeads, anyConcreteHead, anyContainsI, anyMember,
+  authCellsIn, authvarIdOf, authOrderIn, authOrderRow, cohEqMono,
+  cohCommonInstance, cohOverlap, cohPpPair, containsI, dedupI, effvarIdOf,
+  hasDupI, headVarRootOf, instantiateNamedMonos, isUnboundTvar, matchOneSided,
+  monoRootIdSet, monoTyvarId, monoTyvarIds, monoUnboundIds, peelQual,
+  sigTvarIds, tyAppSpine, tyvarId, tyVarNames
 }
-import types.tc_solve_entail.{
-  goalCandidates,
-  goalRows,
-  reqWalkEnter,
-  reqWalkStart,
-  superParamsOf,
+import types.tc_residual.{goalResiduals, reqWalkReported}
+import types.tc_bodies.{
+  ImplBodySite(..), MethodBodyCheck(..), MethodBodyInstance(..),
+  MethodBodyKind(..), ScopedImplMethod(..)
 }
-import types.tc_solve.{
-  answeredOnlyByBindingHead,
-  dictAppsSince,
-  goalsMark,
-  improveByUniqueImpl,
-  settleDeterminedReads,
-  declaredHeadInstance,
-  declaredRowHolds,
-  DeclaredHeadInstance(..),
-  solvedOnWalk,
-  uOblArgs,
+import types.tc_impl_env.{
+  ieRowIface, ieRowInst, ieRowLoc, ieRowOrd, ieRowsAll, ieRowsOwnedBy,
+  ieRowTriple, ieScopedFor, instRefMid, ieRowIfaceMatches
 }
-import types.tc_solve_check.{
-  callOblsWindow,
-  callPredOf,
-  PredAt(..),
-  checkWrittenContext,
-  finalizeNumBoundary,
-  gateRefutes,
-  goalResiduals,
-  holdDeferredGoals,
-  withKnownSupers,
-  numConstrainedIds,
-  oblPredOf,
-  registerImplRequires,
-  rejectUndeterminedVectors,
-  rejectWithheldAmbiguity,
-  reportUndeterminedNoImpl,
-  reqWalkReported,
-  requirePredicateSlot,
-}
-import types.tc_effects.{
-  DeclaredBy(..),
-  DeclaredContract(..),
-  EffectContract,
-  beginEffectContract,
-  checkMethodEffVarRigidity,
-  eagerIndexOnlyVars,
-  finishEffectContract,
-  indexOnlyEffVars,
-  launderEscapeFromLog,
-  performSiteIn,
-}
-import types.tc_grants.{
-  markSourceless,
-  methodGrantOf,
-  ownTailIds,
-  recordClauseFileBound,
-  recordFileBound,
-}
+import types.tc_joins.{resolvePendingJoins}
 import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
-import types.tc_groups.{
-  determineGoals, nestedRequireGoals, sccProtectedSignatureIds
+import types.tc_expr_shape.{valueSpanLoc}
+import types.tc_grant_state.{GrantBinder(..)}
+import types.tc_env.{
+  aliasRow, moduleReaches, tabNameLookup, builtinIfaceRef, sameIfaceDecl,
+  ifaceTabKey, removeAllS, tyTabKey
 }
-import types.tc_infer.{inferBindingChecked}
+import types.tc_undetermined.{
+  rejectUndeterminedVectors, rejectWithheldAmbiguity, reportUndeterminedNoImpl
+}
+import types.tc_decls.{
+  declaredVarMonos, implHeadScope, ImplHeadVars(..), methodSchemesPure,
+  sigToSchemeTvsIn, signatureNames, sigVarsForWith, tyConNamesInTy,
+  SigScheme(..)
+}
+import types.tc_impl_match.{
+  CohSweep(..), HeadVarRoot(..), MStep(..), CohImpl(..), CohScan(..)
+}
+import types.tc_vars.{
+  enterLevel, closeDeclared, escapedVariables, freshTvMap, poisonVars
+}
+import types.tc_written_context.{checkWrittenContext, gateRefutes}
+import types.tc_deferred.{exitLevel, settlePatLitsDeclared}
+import types.tc_solve_givens.{
+  givenAnswers, hasIndexOutside, predicateSlotKnownArgs, slotHasTypes,
+  knownPredicateSlot, methodLevelPredicateSlots, predicateSlotKnownSupers,
+  publishMethodPredGivens, registerSlotPredGivens
+}
+import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
+import support.diag_codes.{DiagCode(..)}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
   implIfaceLoc,

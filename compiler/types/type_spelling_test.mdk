@@ -1,10 +1,10 @@
+import types.tc_mono.{tconBuiltin, tconFrom}
 import test.{expectAll, expectEqual}
 import frontend.ast.{TyConOrigin(..)}
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{Atom(..), EffLabel(..), EffRow(..), pureRow}
 import types.repr.{Mono(..), Scheme(..), ppMono}
-import types.tc_mono.{tconBuiltin, tconFrom}
 import types.type_spelling.{
   TypeScope(..), anyScope, qualifyTypes, qualifyScheme, scopeOfFile
 }

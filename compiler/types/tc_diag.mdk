@@ -12,19 +12,28 @@
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
-import support.diag_codes.{DiagCode(..), codeText}
-import support.stage_count.{noteTypeError}
-import types.tc_method_env.{importerMethodRows}
+import types.tc_diag_text.{
+  appliedArgs, listElementHint, shapeOfGoalHint, helpedKey,
+  boundaryAmbiguityMsg, findTupleCand, helpText, locKey, msgAtKey, noImplAdvice,
+  noImplFoundMsg, startKey, noImplImportAdvice, otherIfaceNote,
+  deferredTwinAdvice, tupleImplArity, tupleImplIface, tupleImplLimitHint,
+  writtenDiag
+}
 import types.tc_malformed_heads.{
   goalIsIllKinded, malformedHeadReaches, wrongCountReaches
 }
-import types.tc_impl_env.{ieRowIface, ieRowOfIface, ieRowsAll, ieRowTys}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
 import types.tc_class_env.{ceRowIface, ceRowMethods, ceRowOrd}
+import types.tc_decl_envs.{CeRow}
+import types.tc_method_env.{importerMethodRows}
+import types.tc_state.{wMark, wPush, wWindow}
 import types.tc_mono.{
   headTyconMono, headTyconNameMono, matchTyMonos, monoUnboundIds
 }
+import types.tc_impl_env.{ieRowIface, ieRowOfIface, ieRowsAll, ieRowTys}
+import support.diag_codes.{DiagCode(..), codeText}
+import support.stage_count.{noteTypeError}
 import types.type_spelling.{TypeScope, anyScope, qualifyTypes, typeScopeOf}
-import types.tc_state.{wMark, wPush, wWindow}
 import types.iface_spelling.{
   ifaceHome, IfaceView(..), WrittenIface(..), writtenIface
 }
@@ -44,11 +53,6 @@ import frontend.ast.{
 import types.repr.{
   IfaceRef(..), Mono(..), ifaceLabelAmong, normalize, ppMono, tupleSpine
 }
-import types.tc_types.{
-  CeRow,
-  GraphCtx(..),
-  ModuleCtx(..),
-}
 import list.{findMap, lookup, reverse}
 import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}
@@ -58,27 +62,6 @@ import support.util.{anyList, dedup, filterList, listLen, preludeModuleId}
 import types.registry.{HeadKey(..)}
 import types.report_sites.{
   ReportSite, ReportSites, addSite, noSites, sharesSite
-}
-import types.tc_diag_text.{
-  appliedArgs,
-  listElementHint,
-  shapeOfGoalHint,
-  helpedKey,
-  boundaryAmbiguityMsg,
-  findTupleCand,
-  helpText,
-  locKey,
-  msgAtKey,
-  noImplAdvice,
-  noImplFoundMsg,
-  startKey,
-  noImplImportAdvice,
-  otherIfaceNote,
-  deferredTwinAdvice,
-  tupleImplArity,
-  tupleImplIface,
-  tupleImplLimitHint,
-  writtenDiag,
 }
 
 -- The same question asked during a drive, of the live sticky flag.

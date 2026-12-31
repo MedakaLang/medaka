@@ -6,13 +6,9 @@
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
 import types.tc_term_env.{lookupLocalFlag}
+import types.tc_solve.{localSourceName}
+import types.tc_diag_text.{appSpineName}
 import types.tc_types.{TcEnv(..)}
-import types.tc_diag_text.{
-  appSpineName,
-}
-import types.tc_solve.{
-  localSourceName,
-}
 import frontend.ast.{Arm(..), DoStmt(..), Expr(..), Lit(..), Loc(..), Pat(..)}
 import support.util.{
   anyList,

@@ -4,14 +4,10 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
-import support.diag_codes.{DiagCode(..)}
+import types.tc_diag_text.{i64RangeText, u64RangeText, wideAnnotateHelp}
 import types.tc_types.{ModuleCtx}
-import types.tc_diag_text.{
-  i64RangeText,
-  u64RangeText,
-  wideAnnotateHelp,
-}
 import types.tc_diag.{recordTypeError}
+import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   Loc(..), intMinLiteralHelp, intMinLiteralMsg, isI64Head, isU64Head, orElseLoc,
   taggedFixedRange

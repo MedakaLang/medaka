@@ -1,3 +1,4 @@
+import types.tc_drive.{Driven(..)}
 import backend.global_plan.{
   GlobalInitPlan(..),
   ModuleInit(..),
@@ -6,7 +7,6 @@ import backend.global_plan.{
 }
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarIn}
-import types.tc_types.{Driven(..)}
 import types.annotate.{annotateProgram}
 import types.program_facts.{
   emptyFacts,

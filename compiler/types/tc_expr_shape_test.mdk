@@ -1,11 +1,10 @@
 -- Tests of `types.tc_expr_shape`: the span of the value a body ends in.
 
-import test.{expectAll}
-import frontend.ast.{DoStmt(..), Expr(..)}
 import types.tc_expr_shape.{valueSpanLoc}
 import types.tc_test_support_test.{at, pvar}
-
 import types.tc_infer_test.{arg, spanIs}
+import test.{expectAll}
+import frontend.ast.{DoStmt(..), Expr(..)}
 
 test "valueSpanLoc reads the span of the value a binding body ends in" = expectAll
   [

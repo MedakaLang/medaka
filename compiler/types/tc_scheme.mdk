@@ -11,6 +11,27 @@
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
+import types.tc_goals.{
+  MethodInstantiationSubst(..), MethodTrackedInstantiation(..), Predicate(..),
+  Provenance(..)
+}
+import types.tc_types.{DynCtx, GraphCtx, ModuleCtx}
+import types.tc_slots.{
+  CDeclared(..), CDeclaredPrefix(..), CSlot(..), PredicateSlot,
+  PredicateSlotArgs(..)
+}
+import types.tc_recording.{performEffect, recordObl}
+import types.tc_mono.{
+  authCellsIn, authRowCells, dedupI, effectRoots, qualifierAuthIds, substAuth,
+  substMono, substMonos, substOblArgs, substRow, xmodOblArgId
+}
+import types.tc_unify_authority.{wantAuthorityFrom}
+import types.tc_slot_tables.{QualTable, qualRowsAt}
+import types.tc_vars.{
+  closeVariables, freeEffvars, freeGenVars, freshAuthvar, freshAuthvarRanged,
+  freshInferenceEffvar, freshVar, isPoisoned, refusedVar, rowFreeEffvars
+}
+import types.tc_deferred.{defaultDeferredPatLitsIn}
 import list.{head, findMap}
 import map as IdMap
 import map.{Map}
@@ -23,21 +44,6 @@ import types.effect_authority.{
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffRow, Effvar, pureRow}
 import types.repr.{AuthResidual(..), Mono(..), Scheme(..), VecObl(..)}
-import types.tc_mono.{
-  authCellsIn, authRowCells, dedupI, effectRoots, qualifierAuthIds, substAuth,
-  substMono, substMonos, substOblArgs, substRow, xmodOblArgId
-}
-import types.tc_types.{
-  CDeclared(..), CDeclaredPrefix(..), CSlot(..), DynCtx, GraphCtx,
-  MethodInstantiationSubst(..), MethodTrackedInstantiation(..), ModuleCtx,
-  Predicate(..), PredicateSlot, PredicateSlotArgs(..), Provenance(..),
-  QualTable, qualRowsAt
-}
-import types.tc_unify.{
-  closeVariables, defaultDeferredPatLitsIn, freeEffvars, freeGenVars,
-  freshAuthvar, freshAuthvarRanged, freshInferenceEffvar, freshVar, isPoisoned,
-  performEffect, recordObl, refusedVar, rowFreeEffvars, wantAuthorityFrom
-}
 
 -- Quantify a mono for DISPLAY (the LSP hover fallback, `mapLocalSchemes`):
 -- no defaulting, since the cells are shared with schemes already published

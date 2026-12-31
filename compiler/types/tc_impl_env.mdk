@@ -7,19 +7,22 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_diag` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
-import types.tc_mono.{entryHeadMatches, headTyconTy}
-import types.tc_state.{
-  emptyImplEnv,
+import types.tc_types.{GraphCtx(..)}
+import types.tc_class_env.{
+  ceRowOfIface, ceRowTyparams, ceRowRequired, ceLookupAt, ceRowMethodNames
 }
+import types.tc_decl_envs.{
+  ClassEnv(..), DeclEnvModule(..), DeclEnvs(..), ImplAcc(..), ImplEnv(..),
+  ImplRow(..), ImplScope(..), ImplUniverse(..), InstRef(..)
+}
+import types.tc_state.{emptyImplEnv}
+import types.tc_mono.{entryHeadMatches, headTyconTy}
+import types.tc_env.{ifaceTabKey, oblIfaceKeys}
 import frontend.ast.{
   ImplSource, implIfaceLoc, Decl(..), ImplMethod(..), Loc(..), Ns(..),
   Require(..), TabKey(..), Ty(..), sameTyConHead
 }
 import types.repr.{IfaceRef(..), Mono(..)}
-import types.tc_types.{
-  ClassEnv(..), DeclEnvModule(..), DeclEnvs(..), GraphCtx(..), ImplAcc(..),
-  ImplEnv(..), ImplRow(..), ImplScope(..), ImplUniverse(..), InstRef(..)
-}
 import support.ordmap.{
   omKeys,
   omLookup,
@@ -45,11 +48,6 @@ import types.registry.{
   HeadKey(..), headKeyTag, mregAddK, mregAppendAll, mregLookupK, RegKey,
   regKeyNTab, regKeyOfTab
 }
-
-import types.tc_class_env.{
-  ceRowOfIface, ceRowTyparams, ceRowRequired, ceLookupAt, ceRowMethodNames
-}
-import types.tc_env.{ifaceTabKey, oblIfaceKeys}
 
 -- ═══ THE `IE` REGISTRY — IE-BLOCK-BEGIN ════════════════════════════
 -- `test/registry_keying_ratchet.sh` reads the text between the two banner lines of this

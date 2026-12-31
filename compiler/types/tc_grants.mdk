@@ -11,42 +11,24 @@
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
-import support.diag_codes.{DiagCode(..)}
 import types.tc_term_env.{lookupBinding}
-import types.tc_types.{
-  BindingRole(..),
-  grantTopKey,
-  refBindingId,
-  methodGrantKey,
-  setGrantIds,
-  AbsorptionEvent(..),
-  FileBoundCandidate(..),
-  GrantBinder(..),
-  GrantCallee(..),
-  GrantOcc(..),
-  MethodGrant(..),
-  GraphCtx,
-  MethodSchemeRow,
-  OwnCall(..),
-  ModuleCtx,
-  TcEnv,
-}
-import types.tc_mono.{
-  tconBuiltin,
-  arrowArity,
-  authCellsIn,
-  authOrderIn,
-  authOrderRow,
-  authRowCells,
-  containsI,
-  rowSame,
-  schemeAuthIds,
-  tyArrowCount,
-}
-import types.tc_state.{currentScopeStore, wPushAll, wRestore, wWindow}
-import types.tc_diag.{pushTypeErrorOncePerSite}
-import types.tc_unify.{captureScope}
 import types.tc_solve.{isLocalAbsName}
+import types.tc_types.{refBindingId, GraphCtx, ModuleCtx, TcEnv}
+import types.tc_diag.{pushTypeErrorOncePerSite}
+import types.tc_slots.{MethodSchemeRow}
+import types.tc_recording.{captureScope}
+import types.tc_state.{currentScopeStore, wPushAll, wRestore, wWindow}
+import types.tc_mono.{
+  tconBuiltin, arrowArity, authCellsIn, authOrderIn, authOrderRow, authRowCells,
+  containsI, rowSame, schemeAuthIds, tyArrowCount
+}
+import types.tc_bodies.{BindingRole(..)}
+import types.tc_grant_state.{
+  grantTopKey, methodGrantKey, setGrantIds, GrantBinder(..), GrantCallee(..),
+  GrantOcc(..), MethodGrant(..)
+}
+import types.tc_held.{AbsorptionEvent(..), FileBoundCandidate(..), OwnCall(..)}
+import support.diag_codes.{DiagCode(..)}
 import types.expr_loc.{isNoLoc}
 import types.effect_authority.{
   Authority(..),

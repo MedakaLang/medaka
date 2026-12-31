@@ -1,5 +1,5 @@
+import types.tc_drive.{Driven(..)}
 import support.path.{hostTextAt, chopExt, baseOf, canonicalOrSelf}
-import types.tc_types.{Driven(..)}
 import types.program_facts.{
   withSymbolOrigins, emptyFacts, factsOfElab, factsOfElabSources,
   factsWithEvidence

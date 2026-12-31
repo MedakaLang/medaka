@@ -1,3 +1,4 @@
+import types.tc_drive.{DriveOutputs(..), ElabResult(..), ElabFacts(..)}
 import types.symbol_origins.{SymbolOrigins}
 -- The facts a typechecked program carries to the stages that read it: the
 -- evidence index, the disposition table and the binder-type table, as one value.
@@ -15,7 +16,6 @@ import types.route_key.{EvIndex, evIndexOf}
 import types.disposition.{DispositionTable}
 import types.runtime_types.{BinderTypeTable}
 import types.publish.{CheckedProgram(..), EntryOutcome}
-import types.tc_types.{DriveOutputs(..), ElabResult(..), ElabFacts(..)}
 import types.capability_manifest.{CapabilityManifest}
 
 -- `Option` fields are `None` for a program that was never typechecked, so an

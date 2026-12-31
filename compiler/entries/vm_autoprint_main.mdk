@@ -1,8 +1,8 @@
+import types.tc_drive.{Driven(..), DriveInputs, DriveOutputs(..)}
 import frontend.resolve.{
   ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
 }
 import types.typecheck.{elaborateModulesWithReport}
-import types.tc_types.{Driven(..), DriveInputs, DriveOutputs(..)}
 import types.program_facts.{factsOfElab}
 import types.capability_manifest.{EntryKey(..)}
 import driver.main_autoprint.{

@@ -3,7 +3,13 @@
 -- through `keyedDrive` with source keys, as the keyed callers do;
 -- each test uses module ids and chain keys of its own, because the cache is keyed
 -- by module id and lives for the process.
-import types.tc_types.{Driven(..), StepKeys(..)}
+import types.tc_types.{GraphCtx(..), CrossRun(..)}
+import types.tc_decl_envs.{InvocationView(..), PublishedInvocationView(..)}
+import types.tc_drive.{
+  Driven(..), StepKeys(..), DriveOutputs(..), DriveInputs(..)
+}
+import types.tc_grant_state.{GrantOcc(..)}
+import types.tc_bindings.{ExportBinding(..)}
 import test.{
   expectAtMost, expectEach, expectEqual, expectNone, expectGreaterThan,
   expectNotEqual, expectSatisfies, expectFalse, expectTrue, fail
@@ -47,10 +53,6 @@ import frontend.ast.{TyConOrigin(..)}
 import string as S
 import map as M
 import types.repr.{ppSchemeCon, Scheme(..)}
-import types.tc_types.{
-  DriveOutputs(..), DriveInputs(..), ExportBinding(..), GraphCtx(..),
-  CrossRun(..), GrantOcc(..), InvocationView(..), PublishedInvocationView(..)
-}
 import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkModules, checkModulesChainReportFor,

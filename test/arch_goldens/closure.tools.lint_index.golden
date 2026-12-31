@@ -2,6 +2,7 @@ frontend.ast
 frontend.ast_codec
 frontend.lex_layout
 frontend.lex_literal
+frontend.lex_number
 frontend.lex_scan
 frontend.lex_token
 frontend.lexer

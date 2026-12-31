@@ -1,10 +1,10 @@
 -- Tests of `types.tc_signatures`: the rigid variables of a signature.  Pre-unification reads the
 -- members of a group and is driven in `tc_infer_test`.
 
-import test.{expectEqual}
-import list.{sort}
 import types.tc_signatures.{declareRigidVars}
 import types.tc_test_support_test.{scoped}
+import test.{expectEqual}
+import list.{sort}
 
 import support.ordmap.{omKeys}
 

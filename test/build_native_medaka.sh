@@ -1962,6 +1962,9 @@ unit_link() {
       printf '%s\n' "$_uo" >> objs
       [ -s "$_uo" ] || printf '%s\n%s\n' "$_ui" "$_uo" >> todo
     done < "$UNIT_DIR/manifest"
+    # Two modules of declarations alone lower to the same IR, so they share an
+    # object, and lld takes a bitcode file once.
+    awk '!seen[$0]++' objs > objs.once && mv -f objs.once objs || exit 1
     # A pool of $MEDAKA_CODEGEN_JOBS workers, each taking every JOBSth unit, as
     # pcg_link compiles partitions. An object is renamed into place whole.
     _j=0

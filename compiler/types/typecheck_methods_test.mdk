@@ -1,11 +1,14 @@
 -- Method bodies and methods that dispatch on their result: how a body's goals are determined,
 -- and the trace of a return-position goal from its production to its published route.
 
-import types.typecheck_test_support_test.{numericErrorCodes}
-import types.tc_types.{
-  StepKeys(..), ElabResult(..), DriveInputs(..), MethodReturnTraceEntry(..),
-  MethodReturnTraceStage(..)
+import types.tc_trace.{MethodReturnTraceEntry(..), MethodReturnTraceStage(..)}
+import types.tc_drive.{StepKeys(..), ElabResult(..), DriveInputs(..)}
+import types.tc_solve_test_support_test.{
+  checkDiags, beginMethodReturnTrace, absentReturnSource, modErrorCount,
+  numericPreludeSource, traced, expectChecks, expectRejectedWith, routeWordsOf
 }
+import types.tc_solve_test.{finishMethodReturnTrace}
+import types.typecheck_test_support_test.{numericErrorCodes}
 import support.diag_codes.{codeText}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectGreaterThan,
@@ -24,10 +27,6 @@ import types.evidence.{
   SolverEvidence(..)
 }
 import types.repr.{ppMono}
-import types.tc_solve_test_support_test.{
-  checkDiags, beginMethodReturnTrace, absentReturnSource, modErrorCount,
-  numericPreludeSource, traced, expectChecks, expectRejectedWith, routeWordsOf
-}
 import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   TcDiag(..), checkModulesChainReportFor, checkOneDiags, defaultDriveInputs,
@@ -37,7 +36,6 @@ import support.util.{joinNl, listLen, lookupAssoc}
 import list.{drop, sort, take}
 import types.solver_contract.{SolverOutcome(..), Wanted(..)}
 import types.publish.{TcReport(..)}
-import types.tc_solve_test.{finishMethodReturnTrace}
 
 absentReturnCodes : Bool -> List String
 absentReturnCodes reverseImpls =

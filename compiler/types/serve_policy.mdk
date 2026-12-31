@@ -3,6 +3,11 @@
 --
 -- The policy reaches the drive's drain and its open-variable test through
 -- `ServeOps`, which `typecheck.mdk` builds once; this module imports nothing from it.
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
+import types.tc_decl_envs.{InvocationView}
+import types.tc_mono.{unquantifiedRowIds}
+import types.tc_drive.{ModuleServe(..), ServeStep(..)}
+import types.tc_bindings.{ExportBinding(..)}
 import list.{drop, span, take}
 import map as M
 import string.{lines}
@@ -39,12 +44,7 @@ import types.publish.{
   emptyCompletedMains, completedMain
 }
 import types.repr.{Mono}
-import types.tc_mono.{unquantifiedRowIds}
-import types.tc_types.{
-  ExportBinding(..), GraphCtx(..), InvocationView, ModuleCtx(..),
-  ModuleServe(..), ServeStep(..)
-}
-export import types.tc_types.{StepKeys(..)}
+export import types.tc_drive.{StepKeys(..)}
 import types.prelude_interface.{joinKey, thawScheme}
 import frontend.ast.{
   Decl, ExternBind(..), ExternDecl, SiblingPair, externBindings, externDecls

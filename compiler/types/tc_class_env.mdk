@@ -6,15 +6,24 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_diag` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
+import types.tc_types.{GraphCtx(..)}
+import types.tc_param_kinds.{
+  padAnns, kindOfParams, KindReads(..), constraintHeadsIn, kindHasArrow,
+  kindHeadOf, declKindEntriesIn, declKindsReadKnown, headKindsIn, kindsEq,
+  declGradedScope, ifaceParamKindsDecl
+}
+import types.tc_decl_envs.{
+  CeRow(..), ClassEnv(..), DeclEnvModule(..), Kind(..), CeMethod(..),
+  MethodTy(..)
+}
+import types.tc_env.{
+  ifaceTabKey, declEnvVisibleAt, tabNameIndexOnto, kindPublicDataDecl
+}
 import frontend.ast.{
   Decl(..), IfaceMethod(..), KindAnn(..), Loc(..), Super(..), TabKey(..),
   TyConOrigin(..)
 }
 import types.repr.{IfaceRef(..)}
-import types.tc_types.{
-  CeRow(..), ClassEnv(..), DeclEnvModule(..), GraphCtx(..), Kind(..),
-  CeMethod(..), MethodTy(..)
-}
 import support.name_index.{niFromPairs, niLookup}
 import support.ordmap.{
   OrdMap,
@@ -33,15 +42,6 @@ import support.util.{
 }
 import types.registry.{
   regInsertK, RegKey, regKeyOfTab, regKeyRender, regLookupK
-}
-
-import types.tc_env.{
-  ifaceTabKey, declEnvVisibleAt, tabNameIndexOnto, kindPublicDataDecl
-}
-import types.tc_param_kinds.{
-  padAnns, kindOfParams, KindReads(..), constraintHeadsIn, kindHasArrow,
-  kindHeadOf, declKindEntriesIn, declKindsReadKnown, headKindsIn, kindsEq,
-  declGradedScope, ifaceParamKindsDecl
 }
 
 -- The type parameters and direct supers of one interface, by identity.

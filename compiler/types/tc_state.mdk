@@ -14,24 +14,31 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_goals.{UObligation}
+import types.tc_types.{
+  CheckRunSeed(..), CrossRun(..), DynCtx(..), GraphCtx(..), GraphRun(..),
+  Interners(..), Lineage(..), LocalAbsState(..), ModuleCells(..), ModuleCtx(..),
+  TcConfig(..), TcEnv(..), TraceSink(..), StampCtx
+}
+import types.tc_slots.{emptyMethodRowUniverse, MethodRowUniverse(..)}
+import types.tc_trace.{AssumptionTraceEntry(..), NumericPredicateTraceEntry(..)}
+import types.tc_decl_envs.{
+  AliasTable(..), BuiltinClasses(..), ClassEnv(..), DataEnv(..), DeclEnvs(..),
+  DeclEnvAcc(..), ImplAcc(..), DeclEnvSeedAcc(..), ImplEnv(..), ImplScope(..),
+  ImplUniverse(..), InvocationBasis(..), InvocationView(..), MethodEnv(..),
+  SigVars(..)
+}
 import types.tc_mono.{locEq, monoScheme, tconBuiltin}
+import types.tc_drive.{DriveInputs(..)}
+import types.tc_grant_state.{GrantState(..)}
+import types.tc_held.{noLiveMembers, Resting(..), Windowed(..)}
+import types.tc_slot_tables.{qualEmpty, funSlotTableOf, predicateSlotIndexOf}
+import types.tc_bindings.{ModuleSeed(..)}
 import frontend.ast.{
   Decl(..), Loc(..), TyConOrigin(..), defaultReceiverDict, Ns(..), mkIdent
 }
 import types.repr.{IfaceRef(..), Scheme(..), Tyvar(..)}
 import types.effect_solver as EffectSolver
-import types.tc_types.{
-  emptyMethodRowUniverse, noLiveMembers, qualEmpty, MethodRowUniverse(..),
-  AliasTable(..), AssumptionTraceEntry(..), BuiltinClasses(..),
-  CheckRunSeed(..), ClassEnv(..), CrossRun(..), DataEnv(..), DeclEnvs(..),
-  DeclEnvAcc(..), ImplAcc(..), DeclEnvSeedAcc(..), DriveInputs(..), DynCtx(..),
-  GrantState(..), GraphCtx(..), GraphRun(..), ImplEnv(..), ImplScope(..),
-  ImplUniverse(..), Interners(..), InvocationBasis(..), InvocationView(..),
-  Lineage(..), LocalAbsState(..), MethodEnv(..), ModuleCells(..), ModuleCtx(..),
-  ModuleSeed(..), NumericPredicateTraceEntry(..), SigVars(..), TcConfig(..),
-  TcEnv(..), TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
-  funSlotTableOf, predicateSlotIndexOf
-}
 import map as M
 import map.{Map}
 import list.{dropWhile, splitAt, take}

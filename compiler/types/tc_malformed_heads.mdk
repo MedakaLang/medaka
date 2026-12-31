@@ -6,12 +6,20 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_diag` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
+import types.tc_types.{ModuleCtx(..)}
+import types.tc_param_kinds.{kindOfParams, kindClashes, headKindsIn}
+import types.tc_class_env.{ceRowOfIface, ceRowTyparams, ceParamKindsAt}
+import types.tc_decl_envs.{
+  ClassEnv(..), ImplEnv(..), ImplRow(..), Kind(..), AliasDecl
+}
 import types.tc_mono.{matchTyMonos, tyAppSpine}
+import types.tc_impl_env.{
+  ieRowIface, ieRowRequires, scopeRows, ieRowsAll, ieRowsRequiring,
+  ieRowIfaceMatches, ieRowOfIface, ieRowTys
+}
+import types.tc_env.{tyTabKey, declEnvsOrdOf, tabNameLookup}
 import frontend.ast.{TabKey(..), Ty(..), TyConOrigin(..), mapTyFull}
 import types.repr.{IfaceRef(..), Mono(..), normalize}
-import types.tc_types.{
-  ClassEnv(..), ImplEnv(..), ImplRow(..), Kind(..), ModuleCtx(..), AliasDecl
-}
 import support.ordmap.{
   omSize,
   OrdMap,
@@ -27,14 +35,6 @@ import support.util.{
   anyList,
   listLen,
 }
-
-import types.tc_class_env.{ceRowOfIface, ceRowTyparams, ceParamKindsAt}
-import types.tc_env.{tyTabKey, declEnvsOrdOf, tabNameLookup}
-import types.tc_impl_env.{
-  ieRowIface, ieRowRequires, scopeRows, ieRowsAll, ieRowsRequiring,
-  ieRowIfaceMatches, ieRowOfIface, ieRowTys
-}
-import types.tc_param_kinds.{kindOfParams, kindClashes, headKindsIn}
 
 -- An alias left in an impl's head is one applied to the wrong number of arguments:
 -- `stampGraphDecls` expands every other.  The impl's own check reports it, and nothing

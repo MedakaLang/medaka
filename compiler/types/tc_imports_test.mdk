@@ -1,30 +1,28 @@
 -- Tests of `types.tc_imports`: the definer each imported name has, and the declaration an
 -- imported member names.
 
+import types.tc_mark_sets.{MarkSets(..)}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
+import types.tc_decl_envs.{DeclEnvs(..)}
+import types.tc_state.{emptyDeclEnvAcc}
+import types.tc_scope.{aliasConstraintEntries}
+import types.tc_imports.{
+  findOverlayDecl, importDefinersOf, noOverlayCandidates, overlayChoice,
+  overlayScanOne
+}
+import types.tc_env.{declEnvRowVisible}
+import types.tc_slot_tables.{qualTableOf}
+import types.tc_decls.{
+  buildDeclEnvs, declEnvAccOf, declEnvModulesFrom, importerDefiners,
+  declEnvModule
+}
+import types.tc_test_support_test.{declsOf, fresh, placeholderMarkSets}
 import frontend.ast.{
   Decl(..), Ident, NameRef(..), Ns(..), TyConOrigin(..), mkIdent, variantName
 }
 import support.ordmap.{omEmpty, omFromNames}
 import support.util.{joinWith, lookupAssoc}
 import test.{expectAll, expectEach, expectEqual}
-import types.tc_state.{emptyDeclEnvAcc}
-import types.tc_decls.{
-  buildDeclEnvs, declEnvAccOf, declEnvModulesFrom, importerDefiners,
-  declEnvModule
-}
-import types.tc_env.{declEnvRowVisible}
-import types.tc_imports.{
-  findOverlayDecl,
-  importDefinersOf,
-  noOverlayCandidates,
-  overlayChoice,
-  overlayScanOne,
-}
-import types.tc_scope.{aliasConstraintEntries}
-import types.tc_test_support_test.{declsOf, fresh, placeholderMarkSets}
-import types.tc_types.{
-  DeclEnvs(..), GraphCtx(..), MarkSets(..), ModuleCtx(..), qualTableOf
-}
 
 -- A graph of the prelude's `clamp`, a hub re-exporting it, and [importer] as `main`.
 hubClampGraph : List Decl -> GraphCtx

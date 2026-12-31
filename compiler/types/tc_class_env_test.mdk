@@ -1,26 +1,25 @@
 -- Tests of `types.tc_class_env`: the rows `ClassEnv` holds, their visibility at an ordinal,
 -- and the parameter kinds each carries.
 
+import types.tc_diag_text.{kindName}
+import types.tc_types.{GraphCtx}
+import types.tc_class_env.{
+  buildClassEnvGo, ceLookupAt, ceLookupGraph, ceRowIfaceName, ceRowOrd,
+  ceRowsOwnedBy, ceRowsVisibleAt, classEnvFinish, ceRowIface, ceRowMethodNames,
+  ceRowMethods, ceRowParamKinds, ceRowSupers, ceRowTyparams
+}
+import types.tc_decl_envs.{ClassEnv, DeclEnvModule(..), CeMethod(..), CeRow(..)}
+import types.tc_state.{emptyClassEnv, probeGraphCtx}
+import types.tc_env.{ifaceTabKey}
+import types.tc_decls.{declEnvModule}
 import list.{sort}
 import test.{expectAll, expectEqual, expectTrue}
 import frontend.ast.{
   Decl(..), IfaceMethod(..), Ty(..), TyConOrigin(..), tyConBuiltin, KindAnn(..),
   Super(..)
 }
-import types.tc_class_env.{
-  buildClassEnvGo, ceLookupAt, ceLookupGraph, ceRowIfaceName, ceRowOrd,
-  ceRowsOwnedBy, ceRowsVisibleAt, classEnvFinish, ceRowIface, ceRowMethodNames,
-  ceRowMethods, ceRowParamKinds, ceRowSupers, ceRowTyparams
-}
-import types.tc_decls.{declEnvModule}
 import types.registry.{RegKey, regKeyOfTab}
-import types.tc_env.{ifaceTabKey}
-import types.tc_state.{emptyClassEnv, probeGraphCtx}
-import types.tc_types.{
-  ClassEnv, DeclEnvModule(..), GraphCtx, CeMethod(..), CeRow(..)
-}
 import support.ordmap.{omEmpty}
-import types.tc_diag_text.{kindName}
 import support.util.{listLen}
 import types.repr.{ppTy}
 

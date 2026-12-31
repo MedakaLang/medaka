@@ -18,6 +18,7 @@
 -- entry's text replaced by imports of the edited modules.  It says nothing of
 -- the entry, so it prints no report and never exits 0 (`endEditedFirst`): a
 -- variable left set in a shell cannot pass for a check.
+import types.tc_drive.{DriveInputs(..)}
 import driver.load_records.{LoadedDecls(..)}
 import driver.interface_files.{PartLoad, partialPaths}
 import frontend.visibility.{useModuleIds}
@@ -26,7 +27,6 @@ import string.{split}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omSize}
 import support.stage_count.{stageBump, stageExit}
 import support.util.{endsWith, initList, joinWith, listLen, reverseL}
-import types.tc_types.{DriveInputs(..)}
 
 -- Set by `checkEditedFirst` for the check it starts, to the ids of the modules
 -- to check with a comma between.

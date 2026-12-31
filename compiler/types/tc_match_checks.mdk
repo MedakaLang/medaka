@@ -5,25 +5,17 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
-import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{TcEnv(..), ModuleCtx, CheckedArms(..)}
-import types.tc_mono.{
-  matchCol0Type,
-  tupleMono,
-}
 import types.tc_diag_text.{
-  binderNonExhaustiveMsg,
-  locKey,
-  nonExhaustiveMatchWarning,
-  tyOfMsg,
-  unreachableAltWarning,
-  unreachableArmWarning,
-  writtenDiag,
+  binderNonExhaustiveMsg, locKey, nonExhaustiveMatchWarning, tyOfMsg,
+  unreachableAltWarning, unreachableArmWarning, writtenDiag
 }
-import types.tc_state.{
-  mctxAt,
-}
+import types.tc_types.{TcEnv(..), ModuleCtx}
 import types.tc_groups.{exprLoc}
+import types.tc_state.{mctxAt}
+import types.tc_mono.{matchCol0Type, tupleMono}
+import types.tc_expr_shape.{patIsVar}
+import types.tc_held.{CheckedArms(..)}
+import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
   isWildPat, patHasOr, patLoc, stripLocP, Arm(..), Expr(..), Guard(..), Lit(..),
   Loc(..), Pat(..), TabKey(..), orElseLoc
@@ -61,8 +53,6 @@ import frontend.exhaust.{
 }
 import frontend.desugar.{exprSpanLoc}
 import list.{findMap, last}
-
-import types.tc_expr_shape.{patIsVar}
 
 export
 scheduleMatchChecks : TcEnv -> Mono -> CheckedArms -> Option Loc -> Unit

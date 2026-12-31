@@ -1,8 +1,8 @@
 -- Effect leaks of a whole check, and the labels a written `IO` stands for under each target
 -- profile.
 
+import types.tc_drive.{StepKeys(..), DriveInputs(..)}
 import types.typecheck_test_support_test.{diagRows}
-import types.tc_types.{StepKeys(..), DriveInputs(..)}
 import test.{expectEach, expectEqual}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}

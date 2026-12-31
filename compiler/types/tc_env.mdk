@@ -14,6 +14,16 @@
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_types.{GraphCtx(..), ModuleCtx(..), TcEnv(..)}
+import types.tc_slots.{MethodPredicateSlot(..), MethodSchemeRow(..)}
+import types.tc_decl_envs.{
+  AliasTable(..), DeclEnvModule(..), DeclEnvs(..), RecordInfo(..), AliasDecl,
+  BuiltinClass(..), CeRow(..), ClassEnv(..), DeclEnvAcc(..), ImplAcc(..),
+  ImplEnv(..), ImplRow(..), ImplScope(..), ImplUniverse(..), InstRef(..),
+  Kind(..), MethodEnv(..), MethodRow(..), CeMethod(..), MethodTy(..),
+  MethodEntry(..)
+}
+import types.tc_bindings.{EnvBinding(..), ValueScheme(..)}
 import frontend.ast.{
   Decl(..), Expr(..), FunClause(..), Ident(..), LetBind(..), Loc(..), Ns(..),
   Pat(..), TabKey(..), Ty(..), TyConOrigin(..), UseMember(..), UsePath(..),
@@ -24,10 +34,6 @@ import types.repr.{IfaceRef(..)}
 import types.effect_param_decode.{domainTop}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffLabel(..), labelKey}
-import types.tc_types.{
-  AliasTable(..), DeclEnvModule(..), DeclEnvs(..), GraphCtx(..), RecordInfo(..),
-  AliasDecl, BuiltinClass(..)
-}
 import frontend.visibility.{
   useModId, declExportsIn, declExportsCtors, nsInterfaces, nsTypes
 }

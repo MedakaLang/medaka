@@ -12,6 +12,7 @@
 -- tree as an annotation of the name, so a parameter whose name is annotated anywhere is
 -- not one either.
 
+import types.tc_error_causes.{localBinding}
 import frontend.ast.{
   Decl, Expr(..), Loc(..), NameRef(..), Pat(..), stripLocE, writtenLoc
 }
@@ -21,7 +22,6 @@ import string.{contains, split, stripPrefix}
 import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import types.publish.{TcDiag(..)}
-import types.tc_error_causes.{localBinding}
 
 -- The errors [diags] of the module [decls], each refusal at a bound that is at a use of
 -- a lambda parameter with no written type saying so in its help.

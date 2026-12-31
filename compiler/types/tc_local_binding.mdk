@@ -4,30 +4,22 @@
 -- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
 -- module after it in the family list of `test/arch_boundaries_test.mdk`.
 
-import types.tc_term_env.{lookupVar}
-import types.tc_types.{TcEnv(..), GraphCtx, ModuleCtx}
-import types.tc_mono.{
-  schemeIds,
-}
-import types.tc_state.{
-  currentScopeStore,
-  wLive,
-}
-import types.tc_unify.{openScope, captureScope, closeScope}
-import types.tc_solve.{
-  isLocalAbsName,
-}
-import types.tc_solve_check.{
-  liveCallObls,
-  localAbsSlots,
-}
 import types.tc_effects.{registerLocalAbsIf}
-import types.tc_pat.{recordLocalBind}
-import map.{Map}
+import types.tc_term_env.{lookupVar}
+import types.tc_solve.{isLocalAbsName}
+import types.tc_signatures.{declareRigidVars}
+import types.tc_solve_check.{localAbsSlots}
+import types.tc_types.{TcEnv(..), GraphCtx, ModuleCtx}
+import types.tc_recording.{openScope, captureScope, closeScope}
 import types.tc_groups.{
   GoalMarks(..), goalMarks, genLocalBinding, residualsOf, deferQuantified,
   recordSchemeContext, refuseOpenedContext, inferredContext
 }
+import types.tc_state.{currentScopeStore, wLive}
+import types.tc_goal_preds.{liveCallObls}
+import types.tc_mono.{schemeIds}
+import types.tc_pat.{recordLocalBind}
+import map.{Map}
 import frontend.ast.{BinderId, LetBind(..), Loc}
 import types.repr.{AuthResidual, Mono, Scheme(..), VecObl}
 import types.scopes.{ScopeOwner(..)}
@@ -37,8 +29,6 @@ import support.ordmap.{
 import types.evidence.{ScopeId(..)}
 import types.module_interface.{forgetLocalRows}
 import types.scopes as Scopes
-
-import types.tc_signatures.{declareRigidVars}
 
 -- Forget what a previous inference of the same binder left, before any member of
 -- its group is inferred (a group member's body records its siblings' uses): an

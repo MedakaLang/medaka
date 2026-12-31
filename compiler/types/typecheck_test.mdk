@@ -2,11 +2,25 @@
 -- request to the next.  The observers at the end reach the module's private drives, so the
 -- `typecheck_*_test` files that watch a drive from inside import them from here.
 
-import types.typecheck_test_support_test.{diagRows, stickyTypeErrorDiags}
-import types.tc_types.{
-  StepKeys(..), ElabResult(..), DriveArgs(..), DriveInputs(..), GraphCtx(..),
-  MethodReturnMemoView(..)
+import types.tc_types.{GraphCtx(..), TraceSink(..)}
+import types.tc_trace.{
+  MethodReturnMemoView(..), AssumptionTraceEntry(..), AssumptionTraceKind(..),
+  NumericPredicateTraceEntry(..), NumericPredicateTraceStage(..),
+  MethodReturnTraceEntry(..), MethodReturnTraceStage(..)
 }
+import types.tc_drive.{
+  StepKeys(..), ElabResult(..), DriveArgs(..), DriveInputs(..), DriveOutputs(..)
+}
+import types.tc_solve_test_support_test.{
+  beginAssumptionTrace, beginMethodReturnTrace, beginNumericPredicateTrace,
+  evCellsSpanProbe, finishAssumptionTrace, matchWarningsNow,
+  numericPreludeSource, accRenderChecked, linkCount, rendered
+}
+import types.tc_solve_test.{
+  methodReturnMemoCurrentViews
+}
+import types.tc_occurrence_test.{cellGoalInnerAliasing}
+import types.typecheck_test_support_test.{diagRows, stickyTypeErrorDiags}
 import support.diag_codes.{codeText}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse,
@@ -17,11 +31,6 @@ import frontend.desugar.{desugar, desugarPrelude}
 import frontend.parser.{parse, parseLocated}
 import types.repr.{ppScheme}
 import types.module_interface_test_support_test.{noValueMain}
-import types.tc_solve_test_support_test.{
-  beginAssumptionTrace, beginMethodReturnTrace, beginNumericPredicateTrace,
-  evCellsSpanProbe, finishAssumptionTrace, matchWarningsNow,
-  numericPreludeSource, accRenderChecked, linkCount, rendered
-}
 import frontend.resolve.{ResolvedProgram, keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{
   TcDiag(..), checkModulesChainReportForGraph, checkModulesDiagsChain,
@@ -35,8 +44,6 @@ import frontend.exhaust.{buildOracle}
 import support.util.{joinNl, listLen, preludeModuleId, startsWith}
 import list.{unique, sort}
 import types.publish.{PubScheme, TcReport(..)}
-import types.tc_solve_test.{methodReturnMemoCurrentViews}
-import types.tc_occurrence_test.{cellGoalInnerAliasing}
 
 test "prelude-free split graphs retain every builtin class identity" =
   let eqSource = joinNl [
