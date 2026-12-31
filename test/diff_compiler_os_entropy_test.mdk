@@ -424,15 +424,12 @@ test "os_entropy: extern declares the <Rand> effect exactly" =
         fail "\{path}: exact <Rand> declaration missing"
 
 test "os_entropy: excluded from the deterministic externBindings table" =
-  let path = "\{medakaRoot ()}/compiler/eval/eval.mdk"
+  let path = "\{medakaRoot ()}/compiler/eval/externs.mdk"
   match readFile path
     Err e => fail "\{path}: \{e}"
     Ok src =>
       let sectionResult =
-        sectionAfter
-          "externBindings _ = ["
-          (startsWith "pDebugStringLit")
-          (lines src)
+        sectionAfter "externBindings _ = [" (l => l == "]") (lines src)
       match sectionResult
         Err e => fail "\{path}: \{e}"
         Ok section =>
@@ -443,7 +440,7 @@ test "os_entropy: excluded from the deterministic externBindings table" =
             pass
 
 test "os_entropy: excluded from testCapableExterns" =
-  let path = "\{medakaRoot ()}/compiler/eval/eval.mdk"
+  let path = "\{medakaRoot ()}/compiler/eval/externs.mdk"
   match readFile path
     Err e => fail "\{path}: \{e}"
     Ok src =>

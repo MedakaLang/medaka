@@ -1,6 +1,6 @@
 ---
 name: add-primitive
-description: Add or modify a native stdlib extern — signature in stdlib/runtime.mdk, implementation in compiler/eval/eval.mdk. Use when a built-in can't be written in Medaka.
+description: Add or modify a native stdlib extern — signature in stdlib/runtime.mdk, implementation in compiler/eval/. Use when a built-in can't be written in Medaka.
 ---
 
 # Add a stdlib primitive (extern)
@@ -12,7 +12,7 @@ Primitives are the native operations exposed to Medaka programs. Their
 signatures live in `stdlib/runtime.mdk` (read from disk by the compiler at
 startup — no generation/embed step) and their implementations are native,
 one per execution engine: the tree-walking interpreter
-(`compiler/eval/eval.mdk`, used by `medaka run`/`test`/`repl`), the LLVM
+(`compiler/eval/`, used by `medaka run`/`test`/`repl`), the LLVM
 backend (`compiler/backend/llvm_emit.mdk`, used by `medaka build`), and the
 WasmGC backend (`compiler/backend/wasm_emit.mdk`, used by the browser
 playground). **A new primitive minimally needs the interpreter**; whether it
@@ -40,9 +40,10 @@ When you write **Medaka** code (e.g. wrappers in `core.mdk`/`list.mdk`), use
      labels were removed from the language 2026-07-14.
    Type variables are implicitly universally quantified.
 
-2. **Implement it in the interpreter** — add a matching `("name", primN ...)`
-   entry to the `externBindings` list in `compiler/eval/eval.mdk` (search for
-   `export externBindings`), or to `ioExternBindings` a bit further down if
+2. **Implement it in the interpreter** — write its `p<Name>` function in the
+   `compiler/eval/*_externs.mdk` module of its area, and add a matching
+   `("name", primN ...)` entry to the `externBindings` list in
+   `compiler/eval/externs.mdk`, or to `ioHostExterns` a bit further down if
    it's real host I/O (file/env/stdin/clock — `ioExternBindings` overrides
    `externBindings` only under `medaka run`'s driver; other consumers, like
    the differential oracle, need an effect-free-observable stand-in in

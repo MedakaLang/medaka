@@ -1002,7 +1002,7 @@ echo "  ok: $prim_n distinct tconBuiltin head(s), all in resolve's primitiveType
 # by the interface alone are retired below, with the type-variable registry they read.
 predicate_slot_src="$ROOT/compiler/types/typecheck.mdk"
 tc_types_src="$ROOT/compiler/types/tc_types.mdk"
-eval_src="$ROOT/compiler/eval/eval.mdk"
+eval_src="$ROOT/compiler/eval/dict_params.mdk"
 tc_env_src="$ROOT/compiler/types/tc_env.mdk"
 tc_trace_sink_src="$ROOT/compiler/types/tc_solve_test_support_test.mdk"
 # Absence anchors read every declaration of the former single file: typecheck.mdk plus the tc_*.mdk layer modules.
@@ -1621,7 +1621,7 @@ eval_req_count_retired='methodDeclArities
 ifaceMethodArity
 implMethodReqCountEntry arities'
 printf '%s\n' "$eval_req_count_retired" | while IFS= read -r retired; do
-  if grep -Fq "$retired" "$eval_src"; then
+  if grep -Fq "$retired" "$ROOT"/compiler/eval/*.mdk; then
     echo "FAIL: retired eval method requires-count authority remains: $retired"
     exit 1
   fi
