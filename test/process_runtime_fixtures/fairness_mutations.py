@@ -55,10 +55,10 @@ run([compiler, "check", tests], "yieldSteps", True, mutant_env)
 run([compiler, "test", tests], "continuous writable progress yields to cancellation", False, mutant_env)
 async_source.write_text(original_async)
 replace(process_source,
-        "Ok (Some n) => writeFrom (offset + n) p bytes deadline token",
-        "Ok (Some n) => writeFrom offset p bytes deadline token")
+        "Ok n => writeFrom (offset + n) p bytes",
+        "Ok n => writeFrom offset p bytes")
 run([compiler, "check", tests], "yieldSteps", True, mutant_env)
-run([compiler, "test", tests], "backpressured write returns its committed prefix", False, mutant_env)
+run([compiler, "test", tests], "writes and reads child pipes with exact bytes", False, mutant_env)
 
 native = scratch / "medaka_process.c"
 shutil.copy(root / "runtime/medaka_process.c", native)

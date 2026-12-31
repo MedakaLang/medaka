@@ -440,6 +440,11 @@ they cannot mutate an ordinary Medaka Ref from signal context.
 
 The following are historical interface sketches, not implementation contracts.
 `process_async.mdk` has since landed; its actual exports are in that module.
+Since 2026-12-31 its operations and those of `stdio_async.mdk` take no
+deadline and no token (`read`, `write`, `writeAll`, `drain`, `wait`, `start`)
+and are bounded by `async.timeout` and `async.until`; the names and result
+types below are the earlier ones. `docs/design/ASYNC-RUNTIME-DESIGN.md` has
+the rule.
 The stdio sketches are delivered in `stdio_async.mdk`; the scope sketch remains unqualified. Deadline and CancelToken constructors are private. A Deadline wraps a real
 `Wait e` produced by `after`, not an arbitrary caller-supplied wait whose
 `expired` result could never become true.

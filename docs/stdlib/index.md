@@ -1565,19 +1565,15 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 
 ## [`process_async`](process_async.md)
 
-Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish, a deadline passes, or they are cancelled.
+Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish.
 
-- [`ReadResult`](process_async.md#readresult): `data ReadResult = Read Bytes | EndOfStream | ReadTimedOut | ReadCancelled`
-- [`DrainResult`](process_async.md#drainresult): `data DrainResult = Drained … | DrainLimited … | DrainTimedOut … | DrainCancelled …`
-- [`WriteResult`](process_async.md#writeresult): `data WriteResult = Written Int | WriteTimedOut Int | WriteCancelled Int`
-- [`WaitResult`](process_async.md#waitresult): `data WaitResult = ChildExited ExitStatus | WaitTimedOut | WaitCancelled`
-- [`readUntil`](process_async.md#readuntil): `Process p -> OutputStream -> Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)`
-- [`writeUntil`](process_async.md#writeuntil): `Process p -> Bytes -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)`
-- [`drainUntil`](process_async.md#drainuntil): `Process p -> OutputStream -> Option Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)`
-- [`waitUntil`](process_async.md#waituntil): `Process p -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)`
-- [`LaunchStop`](process_async.md#launchstop): `data LaunchStop ticket = LaunchStopped | LaunchCleanupPending … | LaunchCleanupFailed …`
-- [`StartResult`](process_async.md#startresult): `data StartResult process ticket = Started … | StartTimedOut … | StartCancelled …`
-- [`startUntil`](process_async.md#startuntil): `(program : String) -> SpawnOptions -> Deadline -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))`
+- [`DrainResult`](process_async.md#drainresult): `data DrainResult = Drained Bytes | DrainLimited Bytes`
+- [`read`](process_async.md#read): `Process p -> OutputStream -> Int -> Async <Clock, Exec p | e> (Result ProcessError Bytes)`
+- [`write`](process_async.md#write): `Process p -> Bytes -> Async <Clock, Exec p | e> (Result ProcessError Int)`
+- [`writeAll`](process_async.md#writeall): `Process p -> Bytes -> Async <Clock, Exec p | e> (Result (ProcessError, Int) Unit)`
+- [`drain`](process_async.md#drain): `Process p -> OutputStream -> Option Int -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)`
+- [`wait`](process_async.md#wait): `Process p -> Async <Clock, Exec p | e> (Result ProcessError ExitStatus)`
+- [`start`](process_async.md#start): `(program : String) -> SpawnOptions -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (Process program))`
 - [`StopResult`](process_async.md#stopresult): `data StopResult = Stopped ExitStatus | Killed ExitStatus | KillTimedOut`
 - [`terminateUntil`](process_async.md#terminateuntil): `Process p -> Duration -> Deadline -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
 
@@ -1920,8 +1916,9 @@ The program's own standard input and output as a byte channel, for the async sch
 - [`StdioError`](stdio_async.md#stdioerror): `data StdioError = StdioUnsupported … | StdioBusy | StdioClosed | StdioInvalid … | StdioFailed …`
 - [`open`](stdio_async.md#open): `Unit -> <Signal, Stderr, Stdin, Stdout> Result StdioError Stdio`
 - [`release`](stdio_async.md#release): `Stdio -> <Stdin, Stdout> Result StdioError Unit`
-- [`readUntil`](stdio_async.md#readuntil): `Stdio -> Int -> Deadline -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)`
-- [`writeUntil`](stdio_async.md#writeuntil): `Stdio -> Bytes -> Deadline -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)`
+- [`read`](stdio_async.md#read): `Stdio -> Int -> Async <Clock, Stdin | e> (Result StdioError Bytes)`
+- [`write`](stdio_async.md#write): `Stdio -> Bytes -> Async <Clock, Stdout | e> (Result StdioError Int)`
+- [`writeAll`](stdio_async.md#writeall): `Stdio -> Bytes -> Async <Clock, Stdout | e> (Result (StdioError, Int) Unit)`
 
 ## [`string`](string.md)
 

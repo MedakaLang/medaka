@@ -1,13 +1,12 @@
-import async.{run}
-import async.cancel_token
+import async.{run, until}
 import async.deadline
 import process.{
   rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
-  ProcessError(..), dispose
+  ProcessError(..), StartError(..), dispose
 }
-import process_async.{
-  startUntil, waitUntil, StartResult(..), LaunchStop(..), WaitResult(..)
-}
+import bytes.{encodeUtf8}
+import bytes as B
+import process_async.{start, wait, DrainResult(..), StopResult(..)}
 import time.duration.{millis}
 
 options : SpawnOptions
@@ -21,38 +20,38 @@ options = SpawnOptions {
   group = SameGroup,
 }
 
-inspect : LaunchStop Int -> Int
-inspect LaunchStopped = 1
-inspect (LaunchCleanupPending n None) = n
-inspect (LaunchCleanupPending n (Some _)) = n + 1
-inspect (LaunchCleanupFailed _) = 4
+inspect : StartError Int -> Int
+inspect (StartRejected _) = 1
+inspect (StartCleanupPending _ n) = n
 
-inspectResult : StartResult Int Int -> Int
-inspectResult (Started n) = n
-inspectResult (StartTimedOut stop) = inspect stop
-inspectResult (StartCancelled stop) = inspect stop
+inspectStop : StopResult -> Int
+inspectStop (Stopped _) = 1
+inspectStop (Killed _) = 2
+inspectStop KillTimedOut = 3
+
+inspectDrain : DrainResult -> Int
+inspectDrain (Drained bytes) = B.length bytes
+inspectDrain (DrainLimited bytes) = B.length bytes + 1
 
 launch : Unit -> <Clock, Exec "/bin/true"> Bool
 launch () =
   let deadline = run (Deadline.after (millis 5000))
-  match run (startUntil "/bin/true" options deadline CancelToken.never)
-    Ok (Started p) =>
-      let status = run (waitUntil p deadline CancelToken.never)
+  match run (until (Deadline.wait deadline) (start "/bin/true" options))
+    Some (Ok p) =>
+      let status = run (until (Deadline.wait deadline) (wait p))
       let closed = dispose p
       match (status, closed)
-        (Ok (ChildExited (Exited 0)), Ok _) => True
+        (Some (Ok (Exited 0)), Ok _) => True
         _ => False
     _ => False
 
 main =
   if launch ()
-    && inspect LaunchStopped == 1
-    && inspect (LaunchCleanupPending 2 None) == 2
-    && inspectResult
-        (StartTimedOut (LaunchCleanupPending 2 (Some (Unsupported "x"))))
-      == 3
-    && inspectResult (StartCancelled (LaunchCleanupFailed (Unsupported "x")))
-      == 4 then
+    && inspect (StartRejected (Unsupported "x")) == 1
+    && inspect (StartCleanupPending (Unsupported "x") 2) == 2
+    && inspectStop KillTimedOut == 3
+    && inspectDrain (Drained (encodeUtf8 "ab")) == 2
+    && inspectDrain (DrainLimited (encodeUtf8 "abc")) == 4 then
     println "adapter native passed"
   else
     println "adapter failed"

@@ -1,12 +1,11 @@
-import async.{run, sleep}
+import async.{run, sleep, until}
 import async.scope.{Scope, scope}
 import async.cancel_token.{CancelToken}
 import async.deadline
-import process.{
-  rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..),
-  LaunchProgress(..), abortStart
-}
-import process_async.{startUntil, StartResult(..), LaunchStop(..)}
+import fs.{listDir}
+import process.{rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..)}
+import process_async.{start}
+import string.{trim}
 import time.duration.{millis}
 
 options : SpawnOptions
@@ -20,37 +19,37 @@ options = SpawnOptions {
   group = SameGroup,
 }
 
-drain : LaunchTicket p -> Int -> <Exec p, Clock> Bool
-drain _ 0 = False
-drain ticket n = match abortStart ticket
-  Ok LaunchAborted => True
-  Ok LaunchPending =>
-    sleepMs 5
-    drain ticket (n - 1)
-  _ => False
+-- A cut start hands nothing back, so what shows its cleanup is that no thread
+-- of this process has a child left, running or dead and uncollected.
+childless : Unit -> <FileRead> Bool
+childless () = match listDir "/proc/self/task"
+  Ok tasks => all taskChildless tasks
+  Err _ => False
 
-cleanup : LaunchStop (LaunchTicket p) -> <Exec p, Clock> Bool
-cleanup LaunchStopped = True
-cleanup (LaunchCleanupPending ticket _) = drain ticket 400
-cleanup (LaunchCleanupFailed _) = False
+taskChildless : String -> <FileRead> Bool
+taskChildless task = match readFile "/proc/self/task/\{task}/children"
+  Ok pids => trim pids == ""
+  Err _ => False
 
-timeout : Unit -> <Clock, Exec "/bin/true"> Bool
+timeout : Unit -> <Clock, Exec "/bin/true", FileRead> Bool
 timeout () =
   let deadline = run (Deadline.after (millis 50))
-  match run (startUntil "/bin/true" options deadline CancelToken.never)
-    Ok (StartTimedOut stop) => cleanup stop
+  match run (until (Deadline.wait deadline) (start "/bin/true" options))
+    None => childless ()
     _ => False
 
-cancellation : Unit -> <Clock, Exec "/bin/true"> Bool
+cancellation : Unit -> <Clock, Exec "/bin/true", FileRead> Bool
 cancellation () =
   let deadline = run (Deadline.after (millis 5000))
   let token = run (CancelToken.new ())
   let task = scope (owner => deferThen (Scope.spawn
     owner
     (deferThen (sleep (millis 50)) (_ => CancelToken.cancel token))) (_ =>
-    startUntil "/bin/true" options deadline token))
+    until
+      (CancelToken.wait token)
+      (until (Deadline.wait deadline) (start "/bin/true" options))))
   match run task
-    Ok (StartCancelled stop) => cleanup stop
+    None => childless ()
     _ => False
 
 main =

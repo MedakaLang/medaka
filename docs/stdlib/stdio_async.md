@@ -5,9 +5,19 @@ the async scheduler.
 
 Use it for a program that speaks a byte protocol with whatever started
 it, such as a server driven over its standard streams. `open` takes the
-two streams, `readUntil` and `writeUntil` move bytes with a `Deadline`
-of the `async.deadline` module and a `CancelToken` of the
-`async.cancel_token` module, and `release` gives the streams back.
+two streams, `read` and `write` move bytes, `writeAll` writes a whole
+message, and `release` gives the streams back.
+
+No operation here has a time limit of its own. Put `async.timeout` or
+`async.until` around one to bound it. A `read` that the task of the
+limit runs itself, and that is cut, has consumed nothing, and a `write`
+has written nothing. The limit also comes first when it is found
+together with the bytes. An operation written directly under one limit
+tries once before the limit can cut it, also when the limit was reached
+before it began; under two limits, one around the other, there is no
+such try once the outer one is reached. A read that has answered has
+consumed its bytes, also when an `async.race` or a limit that cuts a
+scope then drops the answer.
 
 While the channel is open, the protocol has standard output to itself.
 Anything else the program prints, with `println` for example, goes to
@@ -24,7 +34,7 @@ that signal, not with an exit code. More such signals are ignored for three seco
 one after that ends it at once, and SIGKILL always does. A signal that was
 ignored when the channel was opened stays ignored. A program that is not
 reading does not notice the request, not even one that waits in
-`writeUntil`.
+`write`.
 
 This works only in a program built with `medaka build`.
 
@@ -89,32 +99,47 @@ output back. `open` can then be called again.
 On `Err (StdioFailed _ _)` the channel is still open, and `release` can
 be called again.
 
-## `readUntil`
+## `read`
 
 ```
-readUntil : Stdio -> Int -> Deadline -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)
-readUntil stdio limit deadline cancelToken
+read : Stdio -> Int -> Async <Clock, Stdin | e> (Result StdioError Bytes)
+read stdio limit
 ```
 
 Reads one chunk of at most `limit` bytes, parking until some arrive.
 
 The result is whatever one read delivers, not a whole message: call it
-again for more. `limit` must be from 1 to 4096. When the token is
-cancelled, the deadline has passed and bytes are ready all at once,
-cancellation is reported first, then the deadline.
+again for more. No bytes at all means end of input. `limit` must be from
+1 to 4096. A read that is cut has consumed nothing.
 
-## `writeUntil`
+## `write`
 
 ```
-writeUntil : Stdio -> Bytes -> Deadline -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)
-writeUntil stdio bytes deadline cancelToken
+write : Stdio -> Bytes -> Async <Clock, Stdout | e> (Result StdioError Int)
+write stdio bytes
+```
+
+Writes as much of `bytes` as standard output takes at once, at most
+4096 bytes, parking until it takes some.
+
+The result is the number of bytes written, which may be fewer than
+given; `writeAll` is the form that writes everything. A write that is
+cut has written nothing.
+
+## `writeAll`
+
+```
+writeAll : Stdio -> Bytes -> Async <Clock, Stdout | e> (Result (StdioError, Int) Unit)
+writeAll stdio bytes
 ```
 
 Writes all of `bytes`, parking whenever standard output is full.
 
-Every result carries the number of bytes written so far, and so does a
-failure, in the second half of its `Err`. To resume after a write that
-stopped early, write the rest of `bytes`, from that count on. A write
-that has put every byte out answers that it finished, whatever has become
-of its deadline and its token by then.
+A failed write reports how many bytes had gone out, in the second half
+of its `Err`. A write that has put every byte out answers `Ok`, also
+when the task was cancelled while the last of them went.
+
+A write that is cut part of the way has put some of the bytes out, and
+nothing says how many: the other side holds part of a message. A caller
+that has to know writes with `write` in a loop of its own and counts.
 

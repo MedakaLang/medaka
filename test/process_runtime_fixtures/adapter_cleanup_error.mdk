@@ -1,11 +1,8 @@
-import async.{run}
-import async.cancel_token
-import async.deadline
-import process.{
-  rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..),
-  LaunchProgress(..), abortStart
-}
-import process_async.{startUntil, StartResult(..), LaunchStop(..)}
+import async.{run, timeout}
+import fs.{listDir}
+import process.{rootDir, SpawnOptions(..), PipeChoice(..), GroupChoice(..)}
+import process_async.{start}
+import string.{trim}
 import time.duration.{millis}
 
 options : SpawnOptions
@@ -19,29 +16,24 @@ options = SpawnOptions {
   group = SameGroup,
 }
 
--- The ticket settles after exactly one wait error.  The error comes with the
--- stop when the child was already published, and from a later `abortStart`
--- when the child was stopped before its execve returned.
-drain : LaunchTicket p -> Bool -> Int -> <Exec p, Clock> Bool
-drain _ _ 0 = False
-drain ticket failed n = match abortStart ticket
-  Ok LaunchAborted => failed
-  Ok LaunchPending =>
-    sleepMs 5
-    drain ticket failed (n - 1)
-  Err (WaitFailed e) if e.code == "EACCES" =>
-    not failed && drain ticket True (n - 1)
-  _ => False
+-- A cut start hands no ticket back: its finalizer aborts the launch, and an
+-- abort that fails with a wait error is asked again until the child has been
+-- collected.  What shows it is that no thread of this process has a child
+-- left, running or dead and uncollected.
+childless : Unit -> <FileRead> Bool
+childless () = match listDir "/proc/self/task"
+  Ok tasks => all taskChildless tasks
+  Err _ => False
+
+taskChildless : String -> <FileRead> Bool
+taskChildless task = match readFile "/proc/self/task/\{task}/children"
+  Ok pids => trim pids == ""
+  Err _ => False
 
 main =
-  let deadline = run (Deadline.after (millis 200))
-  let result = run (startUntil "/bin/true" options deadline CancelToken.never)
-  let passed = match result
-    Ok (StartTimedOut (LaunchCleanupPending ticket (Some (WaitFailed e)))) if e.code
-      == "EACCES" => drain ticket True 400
-    Ok (StartTimedOut (LaunchCleanupPending ticket None)) =>
-      drain ticket False 400
-    _ => False
+  let passed = match run (timeout (millis 200) (start "/bin/true" options))
+    None => childless ()
+    Some _ => False
   if passed then
     println "adapter cleanup error passed"
   else

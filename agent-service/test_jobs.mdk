@@ -10,26 +10,26 @@
    and `test_job_answer` words it. -}
 
 import async.{
-  Async, Semaphore, awaitAny, await, liftIO, newSemaphore, withPermit
+  Async, Semaphore, awaitAny, await, liftIO, newSemaphore, until, withPermit
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import async.scope.{Scope, scope}
-import bytes.{decodeUtf8Lossy, encodeUtf8}
+import bytes.{Bytes, decodeUtf8Lossy, encodeUtf8}
+import bytes as B
 import crypto.sha256_fast as Sha256
 import docs_tools.{formOf, textProperty, toolResult}
 import fs.{isFile, makeDir, makeDirAll, readFile, removeTree}
 import hex as Hex
 import int as Int
 import json.{Json(..), jArray, jObject, asString, get, parse}
-import list.{take, unique}
+import list.{reverse, take, unique}
 import map as M
 import path.{join}
-import process.{ExitStatus(..), OutputStream(..), PipeChoice(..), dispose}
-import process_async.{
-  DrainResult(..), ReadResult(..), WaitResult(..), drainUntil, readUntil,
-  waitUntil
+import process.{
+  ExitStatus(..), OutputStream(..), PipeChoice(..), ProcessError, dispose
 }
+import process_async.{read, wait}
 import string as Str
 import supervisor.{
   Outcome(..), Route(..), Slot, Supervisor, compilerStamp, compilerTrouble,
@@ -505,54 +505,90 @@ followed process limit token = scope
     halt <- CancelToken.child token
     quit <- CancelToken.new ()
     report <- Scope.spawnTask owner (defer
-      drained <- drainUntil
-        process
-        ChildStdout
-        (Some reportLimit)
-        Deadline.never
-        quit
+      drained <- reportOf process quit
       match drained
-        Ok (DrainLimited _) => CancelToken.cancel halt
+        Ok (Overlong _) => CancelToken.cancel halt
         _ => deferPure ()
       deferPure drained)
     complaints <- Scope.spawnTask owner (lastWords process quit)
-    waited <- waitUntil process limit halt
+    waited <- until
+      (CancelToken.wait halt)
+      (until (Deadline.wait limit) (wait process))
     match waited
-      Ok (ChildExited _) => deferPure ()
+      Some (Some (Ok _)) => deferPure ()
       _ => stopProcess process
     -- A process that left the group can hold the pipes open for ever.
-    read <- CancelToken.new ()
+    collected <- CancelToken.new ()
     Scope.spawn owner (defer
       grace <- Deadline.after (seconds 2)
-      awaitAny [Deadline.wait grace, CancelToken.wait read]
+      awaitAny [Deadline.wait grace, CancelToken.wait collected]
       CancelToken.cancel quit)
     drained <- await report
     said <- await complaints
-    CancelToken.cancel read
+    CancelToken.cancel collected
     liftIO (_ => bestEffort "a released process is released" (dispose process))
     let ending = match (waited, drained)
-      (Ok (ChildExited status), _) =>
+      (Some (Some (Ok status)), _) =>
         Ended (exitText status) (status == Exited 0)
-      (Ok WaitTimedOut, _) => OutOfTime
-      (Ok WaitCancelled, Ok (DrainLimited _)) if not
-        (CancelToken.isCancelledNow token) => TooLong reportLimit
-      (Ok WaitCancelled, _) => Cancelled
-      (Err why, _) => NotRun "its end was lost: \{display why}"
+      (Some None, _) => OutOfTime
+      (None, Ok (Overlong _)) if not (CancelToken.isCancelledNow token) =>
+        TooLong reportLimit
+      (None, _) => Cancelled
+      (Some (Some (Err why)), _) => NotRun "its end was lost: \{display why}"
     deferPure (ending, drainedText drained, said))
 
-drainedText : Result e DrainResult -> String
-drainedText (Ok (Drained bytes)) = decodeUtf8Lossy bytes
-drainedText (Ok (DrainCancelled bytes)) = decodeUtf8Lossy bytes
+-- How the reading of a run's standard output ended, with what it had read: the
+-- stream ended, the run wrote more than `reportLimit`, or `quit` fired.
+data Report = Whole Bytes | Overlong Bytes | Halted Bytes
+
+drainedText : Result e Report -> String
+drainedText (Ok (Whole bytes)) = decodeUtf8Lossy bytes
+drainedText (Ok (Halted bytes)) = decodeUtf8Lossy bytes
 drainedText _ = ""
+
+-- Reads a run's standard output until it ends or `quit` fires. A `drain` that
+-- is cut loses what it had read, and a run that is stopped still has a report.
+reportOf : Process * ->
+  CancelToken ->
+  Async <Clock, Exec | e> (Result ProcessError Report)
+reportOf process quit = go 0 []
+  where
+    go kept chunks = defer
+      -- One byte past the limit tells a report of exactly that size from a
+      -- longer one. The token is asked first because a cut region makes one
+      -- try, which a stream that never stops would always win.
+      got <- if CancelToken.isCancelledNow quit then
+        deferPure None
+      else
+        until
+          (CancelToken.wait quit)
+          (read process ChildStdout (min 65536 (reportLimit - kept + 1)))
+      match got
+        None => deferPure (Ok (Halted (joined chunks)))
+        Some (Err err) => deferPure (Err err)
+        Some (Ok bytes) if B.length bytes == 0 =>
+          deferPure (Ok (Whole (joined chunks)))
+        Some (Ok bytes) if kept + B.length bytes > reportLimit =>
+          deferPure
+            (Ok (Overlong (B.take reportLimit (joined (bytes :: chunks)))))
+        Some (Ok bytes) => go (kept + B.length bytes) (bytes :: chunks)
+
+-- The chunks of a report, held newest first, as one byte string.
+joined : List Bytes -> Bytes
+joined chunks = B.concat (reverse chunks)
 
 -- The end of what a run writes to standard error.
 lastWords : Process * -> CancelToken -> Async <Clock, Exec | e> String
 lastWords process quit = go ""
   where
     go said = defer
-      got <- readUntil process ChildStderr 4096 Deadline.never quit
+      got <- if CancelToken.isCancelledNow quit then
+        deferPure None
+      else
+        until (CancelToken.wait quit) (read process ChildStderr 4096)
       match got
-        Ok (Read bytes) => go (keepEnd 4000 (said ++ decodeUtf8Lossy bytes))
+        Some (Ok bytes) if B.length bytes > 0 =>
+          go (keepEnd 4000 (said ++ decodeUtf8Lossy bytes))
         _ => deferPure said
 
 -- The record a run left, unless it is about another file.
