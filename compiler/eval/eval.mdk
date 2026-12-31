@@ -40,11 +40,19 @@ import eval.file_place.{
 import eval.hash_externs.{
   pHashInt, pHashChar, pHashBool, pHashFloat, pHashString, pHashStringHex
 }
+import eval.host_externs.{
+  pWallTimeSec, pMonotonicSec, pSleepMs, pAllocBytes, pRegionEnter,
+  pRegionLeave, pWallTimeSecIO, pMonotonicSecIO, pSleepMsIO, pAllocBytesIO,
+  pArgs, pGetEnv, pExecutablePath, pCurrentDir, pEnvironment, pBuildTarget,
+  pProcessId, pHostName, pCpuCount, pIsTerminalFd, pTerminalWidthFd,
+  pTerminalHeightFd, pBuildFingerprint, pBuildCommit, pBuildDate, pReadLine,
+  pReadLineOpt, pReadAll, pReadAllBytes, pReadExactly, pOsEntropyBytes
+}
 import eval.impls.{declImplEntries, coalesceImpls, implMethodNames}
 import eval.marshal.{
   prim1, prim2, prim3, prim2M, prim3M, prim5M, prim1M, tokenErr, unString,
   resultToValue, unitResultToValue, mapResultOk, vStringList, vIntArray,
-  unIntArray, vOptionString
+  unIntArray
 }
 import eval.module_frames.{
   preludeShadowNames, globalFramesWith, moduleGlobalFrames, coreImportExports,
@@ -653,36 +661,6 @@ modulePathMap = Ref []
 moduleFileOf : String -> String
 moduleFileOf mid = optionOr "" (lookupAssoc mid !modulePathMap)
 
--- ORACLE-ONLY frozen constants for the clock/GC externs.  These are the
--- DIFFERENTIAL-ORACLE bindings: the oracle drivers diff captured stdout, so a
--- real clock would make every golden nondeterministic.  They live in the pure
--- `externBindings` table and are OVERRIDDEN under `medaka run` by the real host
--- clock/GC prims in `ioExternBindings` (last-write-wins on the duplicate name —
--- see the note there).  Historically these WERE the only implementation, and the
--- comment here claimed "the interpreter has no FFI to the clock" — a fossil from
--- when eval.mdk was purely a value oracle.  It is compiled by the LLVM backend
--- and linked against runtime/medaka_rt.c; there is no FFI barrier.
-pWallTimeSec : Value e -> <e> Value e
-pWallTimeSec _ = VFloat 1700000000.0
-
-pMonotonicSec : Value e -> <e> Value e
-pMonotonicSec _ = VFloat 1000.0
-
-pSleepMs : Value e -> <e> Value e
-pSleepMs (VInt _) = VUnit
-pSleepMs _ = panic "sleepMs: expected Int"
-
-pAllocBytes : Value e -> <e> Value e
-pAllocBytes _ = VFloat 0.0
-
--- The tree evaluator opens no region: `regionEnter` answers -1, which
--- `regionLeave` does not read, and `regionLeave` its second argument.
-pRegionEnter : Value e -> <e> Value e
-pRegionEnter _ = VInt (-1)
-
-pRegionLeave : Value e -> Value e -> <e> Value e
-pRegionLeave _ x = x
-
 -- B2: a FUNCTION (not a top-level value) so every consumer instantiates a
 -- fresh row `e` — a top-level Value-typed value would fall to the value
 -- restriction (function applications are not generalized) and pin one global
@@ -1290,22 +1268,6 @@ pHashFile (VString path) = match hashFile path
   Err m => VCon "Err" [VString m]
 pHashFile _ = panic "hashFile: not a String"
 
--- ── Clock / GC (was: frozen constants) ────────────────────────────────────
-pWallTimeSecIO : Value e -> <Clock | e> Value e
-pWallTimeSecIO _ = VFloat (wallTimeSec ())
-
-pMonotonicSecIO : Value e -> <Clock | e> Value e
-pMonotonicSecIO _ = VFloat (monotonicSec ())
-
-pSleepMsIO : Value e -> <Clock | e> Value e
-pSleepMsIO (VInt n) =
-  sleepMs n
-  VUnit
-pSleepMsIO _ = panic "sleepMs: expected Int"
-
-pAllocBytesIO : Value e -> <IO | e> Value e
-pAllocBytesIO _ = VFloat (allocBytes ())
-
 streamResult : (a -> Value e) -> Result (Int, String) a -> Value e
 streamResult f (Ok value) = VCon "Ok" [f value]
 streamResult _ (Err (kind, message)) =
@@ -1623,92 +1585,6 @@ pRenameLink _ _ = panic "renameLink: expected String String"
 pFsync : Value e -> <FileWrite | e> Value e
 pFsync (VString path) = unitResultToValue (fsync path)
 pFsync _ = panic "fsync: expected String"
-
--- ── Env ───────────────────────────────────────────────────────────────────
--- `args` is the interpreted PROGRAM's argv, not the host `medaka` process's:
--- under `medaka run [flags] prog.mdk a b c` the program must see ["a","b","c"].
--- The CLI's run arm knows where its own flags/target end, so it publishes the
--- trailing args here (setRef progArgsRef) before driving the evaluator; deriving
--- them inside eval.mdk would mean re-parsing the CLI's own grammar.  Default []
--- keeps every other driver (which never sets it) at "no program args".
-export
-progArgsRef : Ref (List String)
-progArgsRef = Ref []
-
-pArgs : Value e -> Value e
-pArgs _ = vStringList !progArgsRef
-
-pGetEnv : Value e -> <Env | e> Value e
-pGetEnv (VString name) = vOptionString (getEnv name)
-pGetEnv _ = panic "getEnv: not a String"
-
-pExecutablePath : Value e -> <Env | e> Value e
-pExecutablePath _ = VString (executablePath ())
-
-pCurrentDir : Value e -> <Env | e> Value e
-pCurrentDir _ = resultToValue (mapResultOk VString (currentDir ()))
-
-pEnvironment : Value e -> <Env | e> Value e
-pEnvironment _ =
-  VList (map ((n, v) => VTuple [VString n, VString v]) (environment ()))
-
-pBuildTarget : Value e -> Value e
-pBuildTarget _ = VString (buildTarget ())
-
-pProcessId : Value e -> <Env | e> Value e
-pProcessId _ = VInt (processIdRaw ())
-
-pHostName : Value e -> <Env | e> Value e
-pHostName _ = VString (hostNameRaw ())
-
-pCpuCount : Value e -> <Env | e> Value e
-pCpuCount _ = VInt (cpuCountRaw ())
-
-pIsTerminalFd : Value e -> <e> Value e
-pIsTerminalFd (VInt fd) = VBool (isTerminalFd fd)
-pIsTerminalFd _ = panic "isTerminalFd: expected Int"
-
-pTerminalWidthFd : Value e -> <e> Value e
-pTerminalWidthFd (VInt fd) = VInt (terminalWidthFd fd)
-pTerminalWidthFd _ = panic "terminalWidthFd: expected Int"
-
-pTerminalHeightFd : Value e -> <e> Value e
-pTerminalHeightFd (VInt fd) = VInt (terminalHeightFd fd)
-pTerminalHeightFd _ = panic "terminalHeightFd: expected Int"
-
-pBuildFingerprint : Value e -> Value e
-pBuildFingerprint _ = VString (buildFingerprint ())
-
-pBuildCommit : Value e -> Value e
-pBuildCommit _ = VString (buildCommit ())
-
-pBuildDate : Value e -> Value e
-pBuildDate _ = VString (buildDate ())
-
--- ── Stdin ─────────────────────────────────────────────────────────────────
-pReadLine : Value e -> <Stdin | e> Value e
-pReadLine _ = VString (readLine ())
-
-pReadLineOpt : Value e -> <Stdin | e> Value e
-pReadLineOpt _ = vOptionString (readLineOpt ())
-
-pReadAll : Value e -> <Stdin | e> Value e
-pReadAll _ = VString (readAll ())
-
-pReadAllBytes : Value e -> <Stdin | e> Value e
-pReadAllBytes _ = vIntArray (readAllBytes ())
-
-pReadExactly : Value e -> <Stdin | e> Value e
-pReadExactly (VInt n) = vOptionString (readExactly n)
-pReadExactly _ = panic "readExactly: expected Int"
-
--- ── OS entropy ────────────────────────────────────────────────────────────
--- This binding is installed only by `medaka run`. It stays out of the
--- deterministic oracle table, and out of the test/repl capability list: those
--- processes draw through the seeded program stream (see runRngRef) instead.
-pOsEntropyBytes : Value e -> <Rand | e> Value e
-pOsEntropyBytes (VInt n) = vIntArray (osEntropyBytes n)
-pOsEntropyBytes _ = panic "osEntropyBytes: expected Int"
 
 -- The pure build-stamp externs, shared by `medaka run` (ioExternBindings) and
 -- `medaka check-policy`'s sample run so an entry using them evaluates in both.
