@@ -2191,8 +2191,8 @@ public export data ModuleCells = ModuleCells {
   poisonedVars : Ref (Map Int Unit),  -- read through `isPoisoned`, written through `poisonVars`
   deferrableVarIds : Ref (Map Int Unit),  -- #838 I2: QUANTIFIED (forwarded) var ids of every generalized scheme — `undeterminedGoalExempt` defers a goal on these into the scheme
   liveMembersRef : Ref LiveMembers,  -- the types of the module's closed top-level members that generalization left a variable open in: a later group can still ground it (DICT-SEMANTICS §6.2 T2), so no boundary judges a goal on it (`liveMemberIds`)
-  quiescentGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals on such a variable, newest first, each with its boundary's rigid variables and window (`judgeQuiescentGoals`)
-  heldLiveGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, with the same boundary data (`recordLiveRoots`)
+  quiescentGoalsRef : Ref (List (GoalBoundary, UObligation)),  -- the goals on such a variable, newest first, each with its boundary (`judgeQuiescentGoals`)
+  heldLiveGoalsRef : Ref (List (GoalBoundary, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, each with that boundary (`recordLiveRoots`)
   heldWrittenGoals : Windowed HeldWrittenGoal,  -- the goals over a written context's variables that were open at its binder's close, newest first (`settleWrittenGoals`)
   annotatedGoalsRef : Ref (List AnnotatedGoal),  -- the goals that an annotation's predicates answer but for rows and authorities, newest first (`settleWrittenGoals`)
   determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance a determination commit or a boundary's verdict chose, with the goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
@@ -3124,11 +3124,19 @@ public export data LiveGoal = LiveGoal {
   lgGoal : UObligation,
 }
 
--- The verdict a held goal waits for: whether it is determined, with its boundary's rigid
--- variables less the live ones and its boundary's window (`undeterminedVectorVerdict`),
--- or whether the context a binder wrote gives it (`judgeWrittenGoal`).
+-- What an undetermined goal is judged against: the variables its boundary holds rigid,
+-- and the goals recorded beside it.
+public export data GoalBoundary = GoalBoundary {
+  gbRigidIds : OrdMap Unit,
+  gbWindow : GoalWindow,
+}
+
+-- The verdict a held goal waits for: whether it is determined, at its boundary with the
+-- live variables no longer rigid (`undeterminedVectorVerdict`), or whether the context a
+-- binder wrote gives it (`judgeWrittenGoal`).  Two questions, neither the other's failure.
+-- lint-disable-next-line rule-clone-type
 public export data HeldVerdict =
-  | HeldUndetermined (OrdMap Unit) GoalWindow
+  | HeldUndetermined GoalBoundary
   | HeldWritten WrittenContext
 
 -- A boundary's goals by position in the window, and the positions of the goals on

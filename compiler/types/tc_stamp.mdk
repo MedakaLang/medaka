@@ -185,13 +185,14 @@ judgeLiveGoal saved byModule (found, judged) lg =
 
 judgeHeldGoal : ModuleCtx -> LiveGoal -> Unit
 judgeHeldGoal stamp lg = match lg.lgVerdict
-  HeldUndetermined rigidIds window =>
+  HeldUndetermined boundary =>
     if monoVectorClosed (uOblArgs stamp.mcGraph lg.lgGoal) then
       judgeGroundedGoal stamp lg.lgGoal
     else
       each
-        (undeterminedVectorVerdict stamp rigidIds omEmpty window)
-        (lg.lgGoal :: nestedRequireGoals stamp rigidIds omEmpty [lg.lgGoal])
+        (undeterminedVectorVerdict stamp boundary omEmpty)
+        (lg.lgGoal
+          :: nestedRequireGoals stamp boundary.gbRigidIds omEmpty [lg.lgGoal])
   HeldWritten ctx => judgeWrittenGoal stamp ctx lg.lgGoal
 
 -- A held goal that a later module closed.  Its evidence comes from its own module's
