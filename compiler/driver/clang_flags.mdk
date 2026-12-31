@@ -3,7 +3,7 @@
 import fs.{findProgram}
 import support.util.{envOr}
 import string.{contains, startsWith, trimAscii}
-import driver.cc_version.{ccVersion, installedDir}
+import driver.cc_version.{ccVersionText, installedDir}
 import support.path.{joinPath}
 
 -- The C compiler a native build and its library probes run: `CC`, or clang.
@@ -54,8 +54,8 @@ detectLto : String -> <IO> Option (List String)
 detectLto cc =
   if envOr "MEDAKA_NO_LTO" "" /= "" then
     None
-  else match ccVersion cc
-    Ok (0, out, _) => if contains "clang" out then ltoLinker cc out else None
+  else match ccVersionText cc
+    Ok out => if contains "clang" out then ltoLinker cc out else None
     -- fail-open-by-design: a compiler that cannot report its version gets the
     -- plain link, which is what it got before ThinLTO existed.
     _ => None
@@ -96,8 +96,8 @@ lldFlags cc = match runCommand cc ["-print-prog-name=ld.lld"]
 export
 plainLinker : Option (List String) -> String -> <IO> List String
 plainLinker (Some _) _ = []
-plainLinker None cc = match ccVersion cc
-  Ok (0, out, _) =>
+plainLinker None cc = match ccVersionText cc
+  Ok out =>
     plainLinkFlags
       (if envOr "MEDAKA_NO_LLD" "" /= "" then SystemLinker else LldWhereBeside)
       (contains "clang" out && lldBeside out)
@@ -154,9 +154,9 @@ ltoCacheFlags _ _ = []
 -- library asks before the library probes (`linkInputsOf`), which run the same compiler.
 export
 probeClang : String -> <IO> Option Unit
-probeClang cc = match ccVersion cc
+probeClang cc = match ccVersionText cc
   -- fail-open-by-design: any other answer is a missing compiler.
-  Ok (0, _, _) => Some ()
+  Ok _ => Some ()
   _ => None
 
 -- The error for a compiler that `probeClang` did not find, with the platform's own install
