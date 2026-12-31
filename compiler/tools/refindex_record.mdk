@@ -12,18 +12,22 @@ import tools.refindex_keys.{
 }
 import tools.refindex_sites.{withUri, lastSegment, startLineOf}
 
--- Per-module walk bundle: the shared Ctx plus this module's identity and env.
---   useEnv : scope slot -> BinderKey  (names in scope: own + imports)
---   aliasM : qualifier -> the modules it names (from `import S as A`, and the
---            qualifier any other import derives)
---   clash  : scope slot -> the further keys two imports of one rung bind it to
-public export data W =
-  W Ctx String String (HashMap String String) (HashMap String (List String)) (HashMap String (List String))
+-- The module a walk is in: the build's state, the module's id and file, and its scope.
+--   names   : scope slot -> the key of its own or imported name
+--   aliases : qualifier -> the modules it names, from `import S as A` or derived from
+--             any other import
+--   clashes : scope slot -> the further keys two imports of one rung bind it to
+public export data Walk = Walk {
+  ctx : Ctx,
+  me : String,
+  uri : String,
+  names : HashMap String String,
+  aliases : HashMap String (List String),
+  clashes : HashMap String (List String),
+}
 
--- innermost-first scope lookup (shadowing: first frame wins).  Every frame hop
--- and every element comparison is `bump`ed, so the frame-stack walk (an O(nesting
--- depth) cost, NOT O(project)) IS counted in `riOps` — a deep sequential-`let`
--- chain that pushed one frame per binder shows up in the scaling ratio.
+-- The key of [n] in the innermost of the frames that has it.  The search costs the depth
+-- the source nests to, so each step is counted.
 export
 lookupScope : Ctx -> String -> List (List (String, String)) -> Option String
 lookupScope ctx n xs0 = go xs0
@@ -43,7 +47,6 @@ assocFind ctx n xs0 = go xs0
       bump ctx
       if k == n then Some v else go rest
 
--- ── record: def site, use site, occurrence ──────────────────────────────────
 export
 recordDef : Ctx -> String -> String -> Loc -> Unit
 recordDef ctx key uri loc =
@@ -58,27 +61,27 @@ recordRef ctx key uri loc =
 
 -- a use of [key], written [name], whose token the parse does not locate.
 export
-recordLoose : W -> String -> String -> Unit
+recordLoose : Walk -> String -> String -> Unit
 recordLoose w key name = pushLoose w key name None False
 
 export
-pushLoose : W -> String -> String -> Option Loc -> Bool -> Unit
-pushLoose (W ctx _ uri _ _ _) key name at isBinder =
-  let (first, last) = !ctx.span
+pushLoose : Walk -> String -> String -> Option Loc -> Bool -> Unit
+pushLoose w key name at isBinder =
+  let (first, last) = !w.ctx.span
   let use = LooseUse {
     luKey = key,
     luName = lastSegment name,
-    luUri = uri,
+    luUri = w.uri,
     luFirst = first,
     luLast = last,
     luAt = at,
     luBinder = isBinder,
   }
-  pushRow ctx ctx.looseIn uri use
+  pushRow w.ctx w.ctx.looseIn w.uri use
 
 -- a name that is written and names no binder.
 export
-recordInert : W -> String -> Unit
+recordInert : Walk -> String -> Unit
 recordInert w name = pushLoose w inertKey name None False
 
 export
@@ -92,21 +95,19 @@ pushRow ctx m k row = match hmGetC ctx m k
 -- a use of the name [name] of namespace [ns] at [loc].  When two imports of one rung
 -- bind the name, the position names each of them.
 export
-recordUse : W -> String -> String -> Loc -> Unit
+recordUse : Walk -> String -> String -> Loc -> Unit
 recordUse w ns name loc =
-  recordRef (ctxOf w) (resolveIn w ns name) (uriOf w) loc
+  recordRef w.ctx (resolveIn w ns name) w.uri loc
   recordClash w ns name loc
 
-recordClash : W -> String -> String -> Loc -> Unit
-recordClash (w@(W ctx _ uri _ _ _)) ns name loc =
-  each (pushOcc ctx uri loc) (clashKeys w ns name)
+recordClash : Walk -> String -> String -> Loc -> Unit
+recordClash w ns name loc = each (pushOcc w.ctx w.uri loc) (clashKeys w ns name)
 
 -- the keys besides `resolveIn`'s that [name] is bound to.
-clashKeys : W -> String -> String -> List String
-clashKeys (w@(W ctx _ _ _ _ clash)) ns name =
-  match splitLast (splitOnChar '.' name)
-    Some ([q], bare) => drop 1 (qualifiedKeys w [ns] q bare)
-    _ => optionOr [] (hmGetC ctx clash (scopeSlot ns name))
+clashKeys : Walk -> String -> String -> List String
+clashKeys w ns name = match splitLast (splitOnChar '.' name)
+  Some ([q], bare) => drop 1 (qualifiedKeys w [ns] q bare)
+  _ => optionOr [] (hmGetC w.ctx w.clashes (scopeSlot ns name))
 
 -- Records one declaration under [key], newest first; `defsOf` reverses.
 --
@@ -132,13 +133,7 @@ pushDefFresh ctx key uri loc = match hmGetC ctx ctx.defs key
     r := (uri, loc) :: !r
   None => hmSetC ctx ctx.defs key (Ref [(uri, loc)])
 
--- The identity of a def SITE: its binder key plus its exact (uri, span).  Joined
--- on `sep` (TAB), which separates cleanly for every identifier, namespace tag and
--- integer here.  A `uri` (or the module id inside `key`) is a filesystem path and
--- CAN in principle contain a TAB, so this is injective for every path that does
--- not — the same bound `mkKey` already lives with, and a collision would need two
--- def sites whose TAB-containing paths re-split identically.  Pre-existing parity,
--- not a new assumption; if `mkKey` ever gains a stricter separator, this follows.
+-- What tells one definition site from another: its key, file and span.
 defSiteId : String -> String -> Loc -> String
 defSiteId key uri (Loc _ sl sc el ec) =
   "\{key}\{sep}\{uri}\{sep}\{intToString sl}\{sep}\{intToString sc}\{sep}\{intToString el}\{sep}\{intToString ec}"
@@ -159,30 +154,22 @@ pushOcc ctx uri loc key = match hmGetC ctx ctx.occ uri
     r := (loc, key) :: !r
   None => hmSetC ctx ctx.occ uri (Ref [(loc, key)])
 
--- ── occurrence resolution (the shadow-correct core) ──────────────────────────
--- A lower-case occurrence is a local, a value, or an interface-method call
--- (pre-marker, `map`/`==`/`compare`/a user `interface` method are all plain
--- `EVar`s).  A local is read off the scope frames (`lookupScope`) before any of this.
--- A method's scope slot is a value's (`scopeSlot`), and its key keeps the `nsMethod`
--- namespace, so a call joins the method's definition.
---
 -- The key a module-level [name] of namespace [ns] denotes in this module, a dotted
 -- `A.name` through the modules `A` names.
 export
-resolveIn : W -> String -> String -> String
+resolveIn : Walk -> String -> String -> String
 resolveIn w ns name = optionOrElse (_ => extKey ns name) (lookupIn w ns name)
 
 export
-lookupIn : W -> String -> String -> Option String
-lookupIn (w@(W ctx _ _ useEnv _ _)) ns name =
-  match splitLast (splitOnChar '.' name)
-    Some ([q], bare) => qualifiedKey w [ns] q bare
-    _ => match hmGetC ctx useEnv (scopeSlot ns name)
-      Some k => Some k
-      None => hmGetC ctx ctx.prelude (scopeSlot ns name)
+lookupIn : Walk -> String -> String -> Option String
+lookupIn w ns name = match splitLast (splitOnChar '.' name)
+  Some ([q], bare) => qualifiedKey w [ns] q bare
+  _ => match hmGetC w.ctx w.names (scopeSlot ns name)
+    Some k => Some k
+    None => hmGetC w.ctx w.ctx.prelude (scopeSlot ns name)
 
 -- The key of [bare] in the first module [q] names that exports it, in any of [nss].
-qualifiedKey : W -> List String -> String -> String -> Option String
+qualifiedKey : Walk -> List String -> String -> String -> Option String
 qualifiedKey w nss q bare = match qualifiedKeys w nss q bare
   key :: _ => Some key
   [] => None
@@ -190,118 +177,69 @@ qualifiedKey w nss q bare = match qualifiedKeys w nss q bare
 -- The keys of [bare] in the modules [q] names, each once: two imports may share an
 -- alias, and a name both modules declare is ambiguous.
 export
-qualifiedKeys : W -> List String -> String -> String -> List String
-qualifiedKeys (W ctx me _ _ aliasM _) nss q bare =
-  let keyIn m = findMap (ns => originFor ctx me m ns bare) nss
+qualifiedKeys : Walk -> List String -> String -> String -> List String
+qualifiedKeys w nss q bare =
+  let keyIn m = findMap (ns => originFor w.ctx w.me m ns bare) nss
   -- Bound: the modules one qualifier names, which is one but for a shared alias.
   -- lint-disable-next-line rule-list-as-set
-  unique (filterMap keyIn (optionOr [] (hmGetC ctx aliasM q)))
+  unique (filterMap keyIn (optionOr [] (hmGetC w.ctx w.aliases q)))
 
--- An impl header's interface name → its ORIGIN key, resolved in the INTERFACE
--- namespace (#1044).  See `nsIface` for why this namespace and not `nsTy`.
+-- The key of the interface [name], in the namespace interfaces are in (`nsIface`).
 export
-resolveIface : W -> String -> String
+resolveIface : Walk -> String -> String
 resolveIface w name = resolveIn w nsIface name
 
--- The defining-module id of an impl's INTERFACE, for keying its method heads
--- (#1002).  Derived from the interface NAME the impl header itself spells —
--- `impl Alpha P where …` names `Alpha` right there — NOT from a the module's scope lookup
--- of the bare METHOD name.
---
--- Why the method name cannot be the handle: the module's scope has exactly one slot per
--- `method<TAB><name>` and carries NO interface identity, so two interfaces that
--- both declare `tag` share that slot.  Keying off it made every `impl Beta Q`
--- head land on `Alpha`'s key — a *confidently wrong* attribution, strictly worse
--- than the omission it replaced: references on `Alpha.tag` would return Beta's
--- impl head and a rename would edit it, orphaning Beta's own method.  That is the
--- #1002 failure mode re-created one dimension over.  It also failed the ordinary
--- spelling: writing an impl does NOT require importing the method name (only the
--- interface), and with `import a.{Alpha}` alone the `nsMethod` lookup missed and
--- every impl in the file collapsed onto one `?ext` key.
---
--- The interface name resolves through `nsIface` — the namespace the LANGUAGE
--- keeps interfaces in — so it works under selective import, `as`-alias and
--- re-export chains (all threaded for `nsIface` by the import pass and `reExportRows`), and it
--- needs no import of the method name at all.  `resolveIface` yields
--- `<mid>\t<ns>\t<name>`; the mid is its first component, and it is exactly the mid
--- `memberDef` used when the interface's own declaration was recorded, so heads
--- join their declaration.
---
--- `nsTy` would not do: it holds one slot per
--- name shared by every `data`/`newtype`/type alias/`interface`, so
--- an imported `data Foo` would take the slot of an imported `interface Foo` and file
--- the head under a method that does not exist.  A `data` cannot enter `nsIface`, because `defsOfDecl` only ever emits an `nsIface` env
--- entry from a `DInterface`, mirroring resolve's `expInterfaces`.
---
--- Two distinct interfaces with the same name imported into one module share the slot.
--- `env.interfaces` in resolve is a set of names too, so `impl Foo P` is ambiguous in
--- the source itself.
---
--- Unresolvable interface (a genuinely broken program) → `?ext`, and
--- `mkKey "?ext" nsMethod n` is byte-identical to `extKey nsMethod n`, so the
--- fallback stays consistent with how a method USE of an unknown name is keyed.
--- Two unknown interfaces sharing a method name still merge there; that is the
--- degenerate case, not the ordinary one.
---
--- Cost: ONE `resolveIface` + one split per `impl` DECL (not per method), so this
--- is O(1) per impl with a short-key constant, never per token.
+-- The module that declares the interface [ifaceName] of an `impl` header, for the keys of
+-- the methods the `impl` writes.  The method's name would not do: a scope has one slot for
+-- it, which two interfaces with a method of that name share, and an `impl` need not import
+-- it.  Nor would `nsTy`, where a type may have the interface's name.  An interface nothing
+-- declares gives `?ext`, the module a use of an unknown method is keyed under (`extKey`).
 export
-ifaceModId : W -> String -> String
+ifaceModId : Walk -> String -> String
 ifaceModId w ifaceName = keyModId (resolveIface w ifaceName)
 
 -- an interface named by a constraint, a `requires` or a superinterface.
 export
-recordIfaceMention : W -> String -> Unit
+recordIfaceMention : Walk -> String -> Unit
 recordIfaceMention w name =
   recordLoose w (ifaceTyKey (resolveIface w name)) name
 
--- ── local binder frames (each name → a fresh, shadow-distinct key) ───────────
--- Each binder records its DEF at its OWN name-token `Loc` (from `patBinders`), so
--- a click on the name of a function or declaration does not match a parameter or
--- a local.
--- The alternatives of an or-pattern each bind the same name, so a name met again
--- in one frame is another site of the binder already minted, not a new binder.
+-- A scope frame for the names [binds], each with a key of its own and recorded at its own
+-- token.  The alternatives of an or-pattern bind the same name, so a name met again is
+-- another site of the binder it has.
 export
-mkNamedFrame : W -> List (String, Loc) -> List (String, String)
+mkNamedFrame : Walk -> List (String, Loc) -> List (String, String)
 mkNamedFrame w binds = mkNamedFrameGo w [] binds
 
-mkNamedFrameGo : W ->
+mkNamedFrameGo : Walk ->
   List (String, String) ->
   List (String, Loc) ->
   List (String, String)
 mkNamedFrameGo _ acc [] = reverse acc
--- Bound: `acc` holds the distinct binder names of one binding group: a clause's parameter patterns, a let group's binders, or a property's parameters.
+-- Bound: `acc` holds the distinct names of one binding group, such as a clause's
+-- parameters.
 -- lint-disable-next-line rule-list-as-set
-mkNamedFrameGo w acc ((n, l) :: rest) = match assocFind (ctxOf w) n acc
+mkNamedFrameGo w acc ((n, l) :: rest) = match assocFind w.ctx n acc
   Some key =>
     recordLocal w key n l
     mkNamedFrameGo w acc rest
   None => mkNamedFrameGo w (mkOneLocal w n l :: acc) rest
 
-recordLocal : W -> String -> String -> Loc -> Unit
-recordLocal (w@(W ctx _ uri _ _ _)) key name loc =
+recordLocal : Walk -> String -> String -> Loc -> Unit
+recordLocal w key name loc =
   if startLineOf loc > 0 then
-    recordDef ctx key uri (withUri uri loc)
+    recordDef w.ctx key w.uri (locWithUriOf w loc)
   else
-    pushDef ctx key uri (withUri uri loc)
+    pushDef w.ctx key w.uri (locWithUriOf w loc)
     pushLoose w key name None True
 
-mkOneLocal : W -> String -> Loc -> (String, String)
-mkOneLocal (w@(W ctx mid _ _ _ _)) name loc =
-  let fid = nextFresh ctx
-  let key = "\{mid}\{sep}local\{sep}\{name}\{sep}\{intToString fid}"
+mkOneLocal : Walk -> String -> Loc -> (String, String)
+mkOneLocal w name loc =
+  let fid = nextFresh w.ctx
+  let key = "\{w.me}\{sep}local\{sep}\{name}\{sep}\{intToString fid}"
   recordLocal w key name loc
   (name, key)
 
--- ── accessors ────────────────────────────────────────────────────────────────
 export
-ctxOf : W -> Ctx
-ctxOf (W ctx _ _ _ _ _) = ctx
-
-export
-uriOf : W -> String
-uriOf (W _ _ uri _ _ _) = uri
-
-export
-locWithUriOf : W -> Loc -> Loc
-locWithUriOf w l = withUri (uriOf w) l
+locWithUriOf : Walk -> Loc -> Loc
+locWithUriOf w l = withUri w.uri l

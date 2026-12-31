@@ -13,32 +13,31 @@ import tools.refindex_keys.{
   nsVal, nsTy, nsCtor, nsField, nsMethod, nsEffect, mkKey, extKey
 }
 import tools.refindex_record.{
-  W, lookupScope, recordRef, recordLoose, pushLoose, recordInert, recordUse,
+  Walk, lookupScope, recordRef, recordLoose, pushLoose, recordInert, recordUse,
   pushRef, pushOcc, resolveIn, lookupIn, qualifiedKeys, recordIfaceMention,
-  mkNamedFrame, ctxOf, uriOf, locWithUriOf
+  mkNamedFrame, locWithUriOf
 }
 import tools.refindex_sites.{
   headIsUpper, patBinders, letBindSite, endToken, headToken, lastSegment,
   exprEnd, startLineOf, isTupleHead
 }
 
--- ── the expression walk (mirrors resolve.mdk stampExpr's frame-stack shape) ──
--- `curLoc` is the location of the nearest enclosing `ELoc` wrapper — the parser
--- wraps every atom (incl. every `EVar`) in one, so a leaf `EVar`/`ECon` sees its
--- own precise span here.
+-- The uses in an expression, under the scope frames it is in.  [curLoc] is the place of the
+-- nearest `ELoc`; the parser wraps every atom in one, so a name sees its own.
+--
 -- An arm is written out only for a node that names a binder, a constructor, a
 -- field or a type, or whose children see different scopes; every other node
 -- passes its scope unchanged to each of its `childExprs`.
 export
-walkExpr : W -> List (List (String, String)) -> Loc -> Expr -> Unit
+walkExpr : Walk -> List (List (String, String)) -> Loc -> Expr -> Unit
 walkExpr w scope _ (ELoc l e) = walkExpr w scope (locWithUriOf w l) e
 walkExpr w scope _ (EDoOrigin l e) = walkExpr w scope (locWithUriOf w l) e
 walkExpr _ _ _ (EVar "_") = ()
 walkExpr w scope curLoc (EVar n)
   | headIsUpper n =
     recordUse w (upperNamespace w n) n (endToken (lastSegment n) curLoc)
-  | otherwise = match lookupScope (ctxOf w) n scope
-    Some key => recordRef (ctxOf w) key (uriOf w) curLoc
+  | otherwise = match lookupScope w.ctx n scope
+    Some key => recordRef w.ctx key w.uri curLoc
     None => recordUse w nsVal n curLoc
 walkExpr w scope curLoc (ELam pats body) =
   each (walkPat w curLoc) pats
@@ -103,7 +102,7 @@ walkExpr w scope curLoc (e@(ESection s)) =
   walkEach w scope curLoc (childExprs e)
 walkExpr w scope curLoc e = walkEach w scope curLoc (childExprs e)
 
-recordSection : W -> Section -> Unit
+recordSection : Walk -> Section -> Unit
 recordSection w (SecBare op at | SecRight op _ at | SecLeft _ op at) =
   recordOperator w (binaryKey op) at
 
@@ -117,11 +116,11 @@ export
 unaryKey : String -> String
 unaryKey op = mkKey "?op" "unary" op
 
-recordOperator : W -> String -> Loc -> Unit
-recordOperator w key at = pushRef (ctxOf w) key (uriOf w) at
+recordOperator : Walk -> String -> Loc -> Unit
+recordOperator w key at = pushRef w.ctx key w.uri at
 
 -- A capitalized value is a constructor, or an `extern` so spelled (`Ref`).
-upperNamespace : W -> String -> String
+upperNamespace : Walk -> String -> String
 upperNamespace w n =
   if isNone (lookupIn w nsCtor n) && isSome (lookupIn w nsVal n) then
     nsVal
@@ -130,11 +129,11 @@ upperNamespace w n =
 
 -- `C { a, b }` parses as a set literal; it builds a record when `C` is a constructor
 -- with named fields, as `desugar.mdk`'s `rewriteRecordPun` decides.
-isRecordBrace : W -> String -> List Expr -> Bool
+isRecordBrace : Walk -> String -> List Expr -> Bool
 isRecordBrace w name es =
   not (isEmpty es)
     && all isNameExpr es
-    && option' False (takesFields (ctxOf w)) (lookupIn w nsCtor name)
+    && option' False (takesFields w.ctx) (lookupIn w nsCtor name)
 
 option' : b -> (a -> b) -> Option a -> b
 option' fallback f x = optionOr fallback (map f x)
@@ -151,7 +150,7 @@ nameExpr (EDoOrigin _ e) = nameExpr e
 -- lint-disable-next-line rule-walker-wildcard
 nameExpr _ = None
 
-recordPunLabel : W -> Expr -> Unit
+recordPunLabel : Walk -> Expr -> Unit
 recordPunLabel w e = match nameExpr e
   Some (f, loc) =>
     pushLoose w (resolveIn w nsField f) f (Some (locWithUriOf w loc)) False
@@ -160,7 +159,7 @@ recordPunLabel w e = match nameExpr e
 -- alias-qualified `A.f` vs a genuine record field access `record.field`.  The parse
 -- wraps the base in a span and the access itself in none, so the name's own token is
 -- measured from the end of the base.
-walkFieldAccess : W ->
+walkFieldAccess : Walk ->
   List (List (String, String)) ->
   Loc ->
   Expr ->
@@ -172,25 +171,24 @@ walkFieldAccess w scope curLoc e0 f = match qualifierOf w (peelLoc e0)
     key :: others =>
       recordMember w key f (exprEnd e0)
       match memberToken w f (exprEnd e0)
-        Some loc => each (pushOcc (ctxOf w) (uriOf w) loc) others
+        Some loc => each (pushOcc w.ctx w.uri loc) others
         None => ()
   None =>
     recordMember w (resolveIn w nsField f) f (exprEnd e0)
     walkExpr w scope curLoc e0
 
-recordMember : W -> String -> String -> Option (Int, Int) -> Unit
+recordMember : Walk -> String -> String -> Option (Int, Int) -> Unit
 recordMember w key f end = match memberToken w f end
   None => recordLoose w key f
-  Some loc => recordRef (ctxOf w) key (uriOf w) loc
+  Some loc => recordRef w.ctx key w.uri loc
 
-memberToken : W -> String -> Option (Int, Int) -> Option Loc
+memberToken : Walk -> String -> Option (Int, Int) -> Option Loc
 memberToken w f end =
   map
-    ((line, col) =>
-      Loc (uriOf w) line (col + 1) line (col + 1 + stringLength f))
+    ((line, col) => Loc w.uri line (col + 1) line (col + 1 + stringLength f))
     end
 
-qualifierOf : W -> Expr -> Option String
+qualifierOf : Walk -> Expr -> Option String
 qualifierOf _ (EVar a) = if headIsUpper a then Some a else None
 qualifierOf _ _ = None
 
@@ -199,7 +197,7 @@ peelLoc (ELoc _ e) = peelLoc e
 peelLoc (EDoOrigin _ e) = peelLoc e
 peelLoc e = e
 
-walkEach : W -> List (List (String, String)) -> Loc -> List Expr -> Unit
+walkEach : Walk -> List (List (String, String)) -> Loc -> List Expr -> Unit
 walkEach w scope curLoc xs0 = go xs0
   where
     go [] = ()
@@ -207,7 +205,7 @@ walkEach w scope curLoc xs0 = go xs0
       walkExpr w scope curLoc e
       go rest
 
-walkFields : W ->
+walkFields : Walk ->
   List (List (String, String)) ->
   Loc ->
   List FieldAssign ->
@@ -230,7 +228,7 @@ walkFields w scope curLoc xs0 = go xs0
           walkExpr w scope curLoc e
       go rest
 
-walkStmts : W -> List (List (String, String)) -> Loc -> List DoStmt -> Unit
+walkStmts : Walk -> List (List (String, String)) -> Loc -> List DoStmt -> Unit
 walkStmts w scope0 curLoc xs0 = go scope0 xs0
   where
     go _ [] = ()
@@ -259,11 +257,11 @@ walkStmts w scope0 curLoc xs0 = go scope0 xs0
       walkExpr w scope curLoc e
       go scope rest
 
-localOrValue : W -> List (List (String, String)) -> String -> String
+localOrValue : Walk -> List (List (String, String)) -> String -> String
 localOrValue w scope n =
-  optionOrElse (_ => resolveIn w nsVal n) (lookupScope (ctxOf w) n scope)
+  optionOrElse (_ => resolveIn w nsVal n) (lookupScope w.ctx n scope)
 
-walkArms : W -> List (List (String, String)) -> Loc -> List Arm -> Unit
+walkArms : Walk -> List (List (String, String)) -> Loc -> List Arm -> Unit
 walkArms w scope curLoc xs0 = go xs0
   where
     go [] = ()
@@ -275,7 +273,7 @@ walkArms w scope curLoc xs0 = go xs0
       walkExpr w scope2 curLoc body
       go rest
 
-walkGuardArms : W ->
+walkGuardArms : Walk ->
   List (List (String, String)) ->
   Loc ->
   List GuardArm ->
@@ -289,7 +287,7 @@ walkGuardArms w scope curLoc xs0 = go xs0
       go rest
 
 -- a guard list threads scope (a `Pat <- e` bind adds binders for later guards).
-walkGuards : W ->
+walkGuards : Walk ->
   List (List (String, String)) ->
   Loc ->
   List Guard ->
@@ -307,7 +305,7 @@ walkGuards w scope0 curLoc xs0 = go scope0 xs0
       go (frame :: scope) rest
 
 export
-walkBinds : W -> List (List (String, String)) -> Loc -> List LetBind -> Unit
+walkBinds : Walk -> List (List (String, String)) -> Loc -> List LetBind -> Unit
 walkBinds w scope curLoc xs0 = go xs0
   where
     go [] = ()
@@ -317,7 +315,7 @@ walkBinds w scope curLoc xs0 = go xs0
       go rest
 
 -- the name token of each clause after the first, which `LetBind` does not locate.
-recordLaterHeads : W ->
+recordLaterHeads : Walk ->
   List (List (String, String)) ->
   String ->
   List FunClause ->
@@ -328,7 +326,11 @@ recordLaterHeads w scope n (_ :: later) =
   each (_ => recordLoose w key n) later
 
 export
-walkClauses : W -> List (List (String, String)) -> Loc -> List FunClause -> Unit
+walkClauses : Walk ->
+  List (List (String, String)) ->
+  Loc ->
+  List FunClause ->
+  Unit
 walkClauses w scope curLoc xs0 = go xs0
   where
     go [] = ()
@@ -340,12 +342,12 @@ walkClauses w scope curLoc xs0 = go xs0
 
 -- A pattern's written types, constructors and field labels.
 export
-walkPat : W -> Loc -> Pat -> Unit
+walkPat : Walk -> Loc -> Pat -> Unit
 walkPat w curLoc p =
   each (walkTy w curLoc) (patAnnotTys p)
   walkPatNames w p
 
-walkPatNames : W -> Pat -> Unit
+walkPatNames : Walk -> Pat -> Unit
 walkPatNames _ (PVar _ _ _) = ()
 walkPatNames _ PWild = ()
 walkPatNames _ (PLit _) = ()
@@ -373,13 +375,13 @@ walkPatNames w (PRec c _ fields _) =
   each (walkFieldPat w) fields
 
 -- A constructor at the head of a pattern, whose place is that of its name.
-recordPatHead : W -> Loc -> String -> Unit
+recordPatHead : Walk -> Loc -> String -> Unit
 recordPatHead w loc c =
   recordUse w nsCtor c (endToken (lastSegment c) (locWithUriOf w loc))
 
 -- A punned field `{ x }` is one token for the field and the local it binds.  The
 -- position answers for the local, so the field's use is a loose one that says where.
-walkFieldPat : W -> RecPatField -> Unit
+walkFieldPat : Walk -> RecPatField -> Unit
 walkFieldPat w (RecPatField f loc _ pat) =
   let key = resolveIn w nsField f
   let token = locWithUriOf w (headToken f loc)
@@ -387,15 +389,11 @@ walkFieldPat w (RecPatField f loc _ pat) =
   match pat
     None => pushLoose w key f (if known then Some token else None) False
     Some p =>
-      if known then
-        recordRef (ctxOf w) key (uriOf w) token
-      else
-        recordLoose w key f
+      if known then recordRef w.ctx key w.uri token else recordLoose w key f
       walkPatNames w p
 
--- ── type walk (TyCon carries its OWN Option Loc — no curLoc threading needed) ─
 export
-walkTy : W -> Loc -> Ty -> Unit
+walkTy : Walk -> Loc -> Ty -> Unit
 walkTy w curLoc x0 = go x0
   where
     -- `(,)` is written with no name
@@ -435,7 +433,7 @@ walkTy w curLoc x0 = go x0
       each (recordInert w) tails
     go (TyAuth terms _) = each (walkTerm w) terms
 
-walkEffect : W -> EffAtomTy -> Unit
+walkEffect : Walk -> EffAtomTy -> Unit
 walkEffect w (EffAtomTy { eatLabel, eatLoc, eatParam, ... }) =
   match eatLoc
     None => recordLoose w (resolveIn w nsEffect eatLabel) eatLabel
@@ -444,7 +442,7 @@ walkEffect w (EffAtomTy { eatLabel, eatLoc, eatParam, ... }) =
   walkTerm w eatParam
 
 -- The names an effect's parameter is written with: an argument's label, or an axis.
-walkTerm : W -> EffParamTy -> Unit
+walkTerm : Walk -> EffParamTy -> Unit
 walkTerm _ (EPTop | EPLit _ | EPSet _) = ()
 walkTerm w (EPIn l _ _) = recordLoose w (resolveIn w nsEffect l) l
 walkTerm w (EPName n) = recordInert w n
@@ -457,12 +455,12 @@ walkTerm w (EPProduct axes) =
 
 -- A declaration's type parameters, with the kinds written on them.
 export
-walkTyParams : W -> List String -> List (Option KindAnn) -> Unit
+walkTyParams : Walk -> List String -> List (Option KindAnn) -> Unit
 walkTyParams w names kinds =
   each (recordInert w) names
   each (walkKind w) (flatMap toList kinds)
 
-walkKind : W -> KindAnn -> Unit
+walkKind : Walk -> KindAnn -> Unit
 walkKind w KindType = recordInert w "Type"
 walkKind w KindEffect = recordInert w "Effect"
 walkKind w (KindAuthority label _ _ loc) =
@@ -475,7 +473,7 @@ walkKind w (KindArrow a b) =
   walkKind w b
 
 export
-walkTys : W -> Loc -> List Ty -> Unit
+walkTys : Walk -> Loc -> List Ty -> Unit
 walkTys w curLoc xs0 = go xs0
   where
     go [] = ()

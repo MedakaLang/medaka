@@ -38,7 +38,7 @@ tools.printer	10
 tools.probe_backend	1
 tools.probe_transcript	4
 tools.prop_runner	5
-tools.refindex	2
+tools.refindex_prelude	2
 tools.repl	3
 tools.target_parse	2
 tools.test_record	1

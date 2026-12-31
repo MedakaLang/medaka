@@ -17,24 +17,21 @@ import tools.refindex_keys.{
 }
 import tools.refindex_sites.{bareDecl}
 
--- ── env + export assembly (per module, in dependency order) ──────────────────
--- Imports go into this module's useEnv first and its own defs (pub or not) over them,
--- since a module's own declaration is the nearer rung; PUBLIC defs also become
--- export origins.  Imports resolve local names to the ORIGIN key of an already-
--- processed dependency; `pub import` re-exports thread the true origin forward.
+-- A module's own declarations enter its scope after its imports and over them, exported
+-- or not: they are the nearer rung.
 export
 addOwnToEnv : Ctx ->
   HashMap String String ->
   HashMap String (List String) ->
   List DefEntry ->
   Unit
-addOwnToEnv ctx useEnv clash xs0 = go xs0
+addOwnToEnv ctx names clashes xs0 = go xs0
   where
     go [] = ()
     go ((DefEntry ns name key _ _ _) :: rest) =
       let slot = scopeSlot ns name
-      hmSetC ctx useEnv slot key
-      hmSetC ctx clash slot []
+      hmSetC ctx names slot key
+      hmSetC ctx clashes slot []
       go rest
 
 export
@@ -56,14 +53,15 @@ whenPub ctx mid ns name key True = addExport ctx mid ns name key
 whenPub ctx mid ns name key False =
   if isSubjectIn ctx.sibs mid then addPrivate ctx mid ns name key
 
--- record a non-exported name of a test subject, visible to its sibling only:
--- the subject's own private defs and every name the subject imports.
+-- A name a test subject does not export, kept for its sibling: its own private ones and
+-- every name it imports.
 export
 addPrivate : Ctx -> String -> String -> String -> String -> Unit
 addPrivate ctx mid ns name originKey = addEntry ctx True mid ns name originKey
 
--- record `<mid> exports <name>@<ns>` with origin key, both in the flat originOf
--- map (O(1) member lookup) and the per-module list (wildcard enumeration).
+-- Module [mid] exports [name], which is [originKey]: entered by name, for an import that
+-- names it, and among the module's rows, for a wildcard's.
+export
 addExport : Ctx -> String -> String -> String -> String -> Unit
 addExport ctx mid ns name originKey =
   addEntry ctx False mid ns name originKey
@@ -88,6 +86,7 @@ addEntry ctx hidden mid ns name originKey =
 
 -- The rows [mid]'s `export import`s carry, but for a name the module exports a
 -- declaration of its own under.
+export
 registerReExports : Ctx -> String -> List DefEntry -> List Decl -> Unit
 registerReExports ctx mid ownDefs decls = match reExportPaths decls
   [] => ()
@@ -131,9 +130,8 @@ carriedSlot ctx (NameRow ns name key) =
       ns
   scopeSlot space name
 
--- The rows an `export import` of [path] carries, in
--- every namespace its source exports the name under.  Only a `T(..)` member carries a
--- constructor.
+-- The rows an `export import` of [path] carries, in every namespace its
+-- source exports the name under.  Only a `T(..)` member carries a constructor.
 reExportRows : Ctx -> String -> UsePath -> List NameRow
 reExportRows ctx _ (UseName ns) = match splitLast ns
   Some (pre, nm) => exportedRows ctx (joinDotL pre) nm plainNamespaces

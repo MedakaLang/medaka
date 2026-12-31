@@ -1,6 +1,6 @@
 -- compiler/tools/token_account.mdk — which identifiers of a file the index accounts for.
 --
--- `tools/refindex.mdk` walks a parse, and a name the walk does not record is a use no
+-- `tools/refindex_walk.mdk` walks a parse, and a name the walk does not record is a use no
 -- answer mentions.  So every identifier token of a file is matched to what the walk
 -- recorded: an occurrence at its place, or, for a name the parse gives no place, one of
 -- as many recorded uses as its declaration has such tokens.  What is left over is

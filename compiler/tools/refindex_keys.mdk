@@ -8,9 +8,7 @@
 
 import support.util.{splitOnChar}
 
--- ── namespaces + key formation ───────────────────────────────────────────────
--- separator: a TAB can appear in neither an identifier, a module id (dotted /
--- slashed path), nor a namespace tag, so `mkKey` is injective.
+-- What parts of a key are joined on: no identifier, module id or namespace has a tab.
 export
 sep : String
 sep = "\t"
@@ -35,20 +33,10 @@ export
 nsMethod : String
 nsMethod = "method"
 
--- The INTERFACE namespace (#1044).  Deliberately separate from `nsTy`, and it is
--- NOT a "rarer namespace we hope does not collide" — it is the namespace the
--- LANGUAGE keeps interfaces in.  `resolve.mdk` carries `expInterfaces` as its own
--- field of `ModuleExports`, built directly from `DInterface` decls
--- ONLY, and `checkImplIface` admits an impl header solely on
--- `omHasKey iface env.interfaces` — so `impl Foo P` where `Foo` is a `data` is
--- rejected outright ("Unknown interface: Foo"), verified on the binary.  A data
--- type therefore cannot be a legal impl header, and must not occupy this slot.
---
--- NO def site is ever recorded under this namespace: it exists only to carry an
--- interface's ORIGIN through useEnv/exports/re-exports.  An interface's own name
--- keeps its single `nsTy` def entry (that is the token `walkTy` occurrences and a
--- rename must edit); a second recorded binder at the same span would give
--- two answers for one click.
+-- The namespace interfaces are resolved in: `resolve.mdk` keeps them apart from types, so
+-- an `impl` header can name no type.  Only the origin of an interface is filed here, for
+-- a scope and for what a module exports.  Its declaration and uses are filed under `nsTy`,
+-- so that a place has one key.
 export
 nsIface : String
 nsIface = "iface"
@@ -75,28 +63,19 @@ export
 scopeSlot : String -> String -> String
 scopeSlot ns name = (if ns == nsMethod then nsVal else ns) ++ sep ++ name
 
--- a top-level / exported binder key.
+-- The key of a top-level name.
 export
 mkKey : String -> String -> String -> String
 mkKey modId ns name = modId ++ sep ++ ns ++ sep ++ name
 
--- an EXTERNAL (prelude / out-of-project / unresolved) fallback key.  Still keyed
--- by (ns, name) so uses of the SAME external name group under one key; carries no
--- def site of its own, which is exactly right for F1 intra-project scope.
---
--- One deliberate exception (#1002): an `impl` whose INTERFACE NAME does not
--- resolve records its method clause heads under `mkKey "?ext" nsMethod n`, which
--- is byte-identical to `extKey nsMethod n`.  Those heads are inside the project,
--- so reporting them is F1-correct.  Note this is reached only when the interface
--- itself is unresolvable — a broken program — NOT merely because the method name
--- was not imported; `ifaceModId` keys off the interface name the impl header
--- spells, which an impl always has in scope.  Two unknown interfaces sharing a
--- method name do merge here; that is the degenerate case, not the ordinary one.
+-- The key of a name that resolves to nothing the index knows, by its spelling, so that
+-- its uses are together.  It has no definition site, but for the clause heads of an `impl`
+-- whose interface is not found (`ifaceModId`).
 export
 extKey : String -> String -> String
 extKey ns name = "?ext\{sep}\{ns}\{sep}\{name}"
 
--- First component of a BinderKey (`<mid>\t<ns>\t<name>`).  `sep` is that TAB.
+-- The module in a key, its first part.
 export
 keyModId : String -> String
 keyModId k = match splitOnChar '\t' k

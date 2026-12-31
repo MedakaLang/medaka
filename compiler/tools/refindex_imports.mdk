@@ -19,14 +19,10 @@ import tools.refindex_keys.{
   nsMethod, nsIface, nsEffect, scopeSlot, namespaces, plainNamespaces, joinDotL
 }
 
--- ── imports → this module's useEnv (all DUse, pub or not) ────────────────────
--- Where one module's imports land.
---   impEnv   : the module's useEnv
---   impAlias : the modules each of its qualifiers names
---   impClash : the further keys two imports of one rung bind a slot to
---   impTrack : the module is a test subject, so every name it imports is also
---              recorded private to it (`addPrivate`), which is how its sibling
---              sees "the names the subject itself imports"
+-- Where one module's imports land.  [impEnv] is the module's scope, [impAlias] the modules
+-- each of its qualifiers names, and [impClash] the further keys two imports of one rung
+-- bind a slot to.  [impTrack] says the module is a test subject, whose imported names are
+-- kept for its sibling too (`addPrivate`).
 public export data ImportScope = ImportScope {
   impCtx : Ctx,
   impMe : String,
@@ -127,9 +123,8 @@ importNsRows sc srcMod o l ns = match originFor sc.impCtx sc.impMe srcMod ns o
   Some originKey => [NameRow ns l originKey]
   None => []
 
--- bring `<ns> <l>` into scope as `originKey`.  Every import this module binds comes
--- through here before its own names do, so a slot already taken by another key is two
--- imports of one rung.
+-- Bind [name] of namespace [ns] to [originKey].  The module's own names come after every
+-- import, so a slot another key already has is two imports of one rung.
 bindImported : ImportScope -> String -> String -> String -> Unit
 bindImported sc ns l originKey =
   let slot = scopeSlot ns l

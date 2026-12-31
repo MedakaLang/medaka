@@ -262,10 +262,10 @@ tools.prop_helpers EVar "$prop_value" unspellable	1
 tools.prop_helpers PVar "$prop_value" unspellable	1
 tools.prop_helpers generatorName "$prop_gen_\{intToString i}" unspellable	1
 tools.prop_helpers shrinkerName "$prop_shrink_\{intToString i}" unspellable	1
-tools.refindex attributeName "deprecated" spellable	1
-tools.refindex attributeName "inline" spellable	1
-tools.refindex attributeName "must_use" spellable	1
-tools.refindex attributeName "noinline" spellable	1
+tools.refindex_decl_walk attributeName "deprecated" spellable	1
+tools.refindex_decl_walk attributeName "inline" spellable	1
+tools.refindex_decl_walk attributeName "must_use" spellable	1
+tools.refindex_decl_walk attributeName "noinline" spellable	1
 tools.repl replBinderName "$replExpr" unspellable	1
 tools.repl replWrapPrefix "expr () = " unspellable	1
 tools.repl_session resultName "$replValue" unspellable	1

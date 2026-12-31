@@ -12,10 +12,8 @@ import tools.refindex_keys.{
 }
 import tools.refindex_sites.{ifName}
 
--- Last parse per prelude slot, keyed by the FULL source string (never a path), so
--- an edited prelude re-parses.  The cached value is a function of `src` alone
--- (decls and positions); nothing downstream of seeding reads the parser's loc
--- state without a fresh parse priming it.
+-- The last parse of each prelude module, by its source text, so an edited one is parsed
+-- again.
 preludeParseRuntime : Ref (Option (String, Option (List Decl, Positions)))
 preludeParseRuntime = Ref None
 
@@ -32,13 +30,9 @@ preludeParseMemo mid src =
       slot := Some (src, r)
       r
 
--- ── prelude seeding (core + runtime): export origins WITHOUT def recording ───
--- F1: intra-project scope.  Prelude names resolve to stable `core`/`runtime`
--- origin keys so uses group, but the PRELUDE's own decls record no def site, and
--- we never walk prelude bodies.  A project-local `impl Eq MyType` DOES record its
--- method clause heads under `core\tmethod\teq` (#1002) — that is a project-local
--- location joining a prelude key, not a descent into stdlib, and it is what makes
--- references on a prelude method show the impls the user actually wrote.
+-- Enter what the prelude module [mid] exports, so that the uses of a prelude name have one
+-- key.  Its declarations are no definition sites and its bodies are not walked: the index
+-- is of the project, whose own `impl` of a prelude interface joins the method's key.
 export
 seedPrelude : Ctx -> String -> String -> Unit
 seedPrelude ctx mid src = match preludeParseMemo mid src
@@ -48,8 +42,7 @@ seedPrelude ctx mid src = match preludeParseMemo mid src
     addExports ctx mid (preludeDefEntries expSet mid decls)
     fillPrelude ctx
 
--- prelude def entries WITHOUT recording (no defs/occ), keyed like real exports.
--- `expSet` supplies sig-exported value names (same `export foo : T` idiom).
+-- The names a prelude module exports, [expSet] being its exported values.
 export
 preludeDefEntries : HashMap String Unit -> String -> List Decl -> List NameRow
 preludeDefEntries expSet mid xs0 = go xs0
@@ -72,9 +65,7 @@ preludeDefsOfDecl expSet mid x0 = go x0
       [ownRow mid nsTy n, ownRow mid nsCtor con]
     go (DTypeAlias { tyAliasPub = True, tyAliasName = n }) = [ownRow mid nsTy n]
     go (DEffect pub n _ _ _ _) = if pub then [ownRow mid nsEffect n] else []
-    -- A PRELUDE interface must seed `nsIface` too, or a project-local `impl Eq MyType`
-    -- would find no origin for `Eq` and file its heads on `?ext` instead of joining
-    -- `core<TAB>method<TAB>eq` (#1044).
+    -- a project's `impl Eq T` finds the origin of `Eq` in `nsIface`
     go (DInterface { pub, name, methods, ... }) =
       consIf
         pub
@@ -105,7 +96,7 @@ consIf False _ xs = xs
 consIf True x xs = x :: xs
 
 -- The scope every module starts from: `core`'s exports, then `runtime`'s.  Each
--- module reads it behind its own useEnv, so a file costs its own names only.
+-- module reads it behind its own scope, so a file costs its own names only.
 export
 fillPrelude : Ctx -> Unit
 fillPrelude ctx = each (bindPrelude ctx) preludeModules

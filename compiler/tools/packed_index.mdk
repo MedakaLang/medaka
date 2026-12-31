@@ -4,7 +4,7 @@
 -- An index of a large project is millions of small cells, and what outlives the build
 -- among them holds on to the memory of everything built beside them.  Here a binder
 -- key and a file are numbers, a site is three integers, and the texts of the keys are
--- joined in chunks.  The queries answer as `tools/refindex.mdk`'s of the same names do,
+-- joined in chunks.  The queries answer as `tools/refindex_data.mdk`'s of the same names do,
 -- except that a `Loc` leaves its file empty: the path beside it says it.
 
 import array.{get as arrayAt}

@@ -218,7 +218,6 @@ applyScope ctx (Member hidden mid ns name key) =
     mid
     (NameRow ns name key :: optionOr [] (hmGetC ctx perMod mid))
 
--- ── op-counting hash/ref primitives (NEVER a List-as-map; every op is O(1)) ──
 export
 bump : Ctx -> Unit
 bump ctx = ctx.opCnt := !ctx.opCnt + 1
@@ -241,8 +240,8 @@ nextFresh ctx =
   ctx.fresh := !ctx.fresh + 1
   !ctx.fresh
 
--- the origin key of `o` in `srcMod` as seen by importer `me`: its exports, and
--- for the subject's own test sibling also its private names.
+-- The key [o] of [srcMod] has for the importer [me]: among the module's exports, and for
+-- its test sibling among the names it keeps to itself too.
 export
 originFor : Ctx -> String -> String -> String -> String -> Option String
 originFor ctx me srcMod ns o =

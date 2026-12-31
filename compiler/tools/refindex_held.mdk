@@ -20,11 +20,11 @@ import tools.refindex_prelude.{
 }
 import tools.refindex_sites.{bareDecl}
 
--- What `buildSymbolIndex` indexes.  [siExamples] answers the doctests of a project file
--- that [siParse] has parsed, as `doctestDecls` gives them.  [siRead] answers a file's text, [siParse] its
--- declarations with each import naming a module id of [siProject] or [siLibrary]
--- (`driver.loader.rekeyImports`); each is called at most once per file.  [siRoots] are
--- the search roots the ids were minted over.
+-- What `buildSymbolIndex` indexes.  [siRead] answers a file's text and [siParse] its
+-- declarations, with each import naming a module id of [siProject] or [siLibrary]
+-- (`driver.loader.rekeyImports`); each is called at most once per file.  [siExamples]
+-- answers the doctests of a project file that [siParse] has parsed, as `doctestDecls`
+-- gives them.  [siRoots] are the search roots the ids were minted over.
 --
 -- The files are gone through with what each imports before it.  [siWalked] is called
 -- with what a file recorded once it is indexed, which is nobody else's to change, and

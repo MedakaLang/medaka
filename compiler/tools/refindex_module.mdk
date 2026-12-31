@@ -14,18 +14,14 @@ import tools.refindex_defs.{collectDefs, collectPreludeValues}
 import tools.refindex_exports.{addOwnToEnv, registerExports}
 import tools.refindex_imports.{ImportScope(..), processImports}
 import tools.refindex_order.{getSrc}
-import tools.refindex_record.{W(..)}
+import tools.refindex_record.{Walk(..)}
 
--- ── the per-module driver ────────────────────────────────────────────────────
 indexModule : Ctx -> String -> String -> String -> Unit
 indexModule ctx mid uri src = match parseWithPositionsOpt src
   None => ()
   Some (decls, positions) => indexParsed ctx mid uri decls positions
 
--- The indexing half of `indexModule`, over a module that is ALREADY parsed. The
--- whole-project path parses each file once (in `topoVisit`) and indexes from
--- that parse via `indexParsed`. Nothing here reads the source text, so no
--- `src` is taken.
+-- Index a parsed module of a project.
 export
 indexParsed : Ctx -> String -> String -> List Decl -> Positions -> Unit
 indexParsed ctx mid uri decls positions =
@@ -50,22 +46,29 @@ indexAs depth ctx mid uri decls positions examples =
   let paired = zipL decls (positionsDecls positions)
   let expSet = collectPreludeValues ctx mid decls
   let ownDefs = collectDefs ctx expSet mid uri paired
-  let useEnv = hmNew ()
-  let aliasM = hmNew ()
-  let clash = hmNew ()
+  let names = hmNew ()
+  let aliases = hmNew ()
+  let clashes = hmNew ()
   let sc = ImportScope {
     impCtx = ctx,
     impMe = mid,
-    impEnv = useEnv,
-    impAlias = aliasM,
-    impClash = clash,
+    impEnv = names,
+    impAlias = aliases,
+    impClash = clashes,
     impTrack = isSubjectIn ctx.sibs mid,
   }
   processImports sc decls (map fst examples)
-  addOwnToEnv ctx useEnv clash ownDefs
+  addOwnToEnv ctx names clashes ownDefs
   registerExports ctx mid ownDefs decls
   hmSetC ctx ctx.modules mid (useModuleIds decls)
-  let w = W ctx mid uri useEnv aliasM clash
+  let w = Walk {
+    ctx = ctx,
+    me = mid,
+    uri = uri,
+    names = names,
+    aliases = aliases,
+    clashes = clashes,
+  }
   if depth == Surface then
     walkSurface w paired
   else

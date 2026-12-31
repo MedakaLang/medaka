@@ -26,12 +26,8 @@ import tools.refindex_prelude.{seedPrelude}
 emptyIndex : Unit -> RefIndex
 emptyIndex _ = indexOf (newCtx [])
 
--- ── PUBLIC API (what the Stage-1 tools call) ─────────────────────────────────
-
--- Build the whole-project reference index rooted at `entry`.  `read` is the
--- editor-buffer override callback (return `None` to fall back to disk), exactly
--- as `analyzeProject`/`projectEntrySchemes` take it.  Best-effort on load error
--- (returns an empty index — Stage 1 decides how to surface a partial project).
+-- The index of what [entry] imports, itself included; empty when that does not load.
+-- [read] answers the text of a file open in an editor, `None` for the one on disk.
 buildRefIndex : (String -> Option String) ->
   String ->
   List String ->
@@ -46,24 +42,21 @@ buildRefIndex read entry roots runtimeSrc coreSrc =
       let ctx = newCtx (siblingPairsOf roots mods)
       seedPrelude ctx "runtime" runtimeSrc
       seedPrelude ctx "core" coreSrc
-      -- Reset the op counter after (constant-cost) prelude seeding so `riOps`
-      -- measures ONLY the project-indexing work — the quantity the scaling gate
-      -- grades N-vs-2N.  A large constant prelude term would otherwise drag the
-      -- linear ratio below 2.0 and mask the signal.
+      -- `riOps` counts the work on the project alone: the constant cost of the prelude
+      -- would hide its growth.
       ctx.opCnt := 0
       processModules ctx read mods
       indexOf ctx
 
--- Disk-only convenience (no editor-buffer overrides) — the CLI/probe entry.
+-- `buildRefIndex` of the files on disk.
 export
 buildRefIndexDisk : String -> List String -> String -> String -> <IO> RefIndex
 buildRefIndexDisk entry roots runtimeSrc coreSrc =
   buildRefIndex noOverride entry roots runtimeSrc coreSrc
 
--- Build the reference index over EVERY `.mdk` file under `projectRoot` — true
--- whole-project scope (see the section header above for why this differs
--- from `buildRefIndex`). `read` is the same editor-buffer override callback
--- (unsaved buffers win over disk).
+-- The index of every `.mdk` file under [projectRoot], so that a use in a file nothing the
+-- caller has open imports is found too.  A file that cannot be read or does not parse is
+-- left out.  [read] is as for `buildRefIndex`.
 buildRefIndexProject : (String -> Option String) ->
   String ->
   String ->
@@ -119,18 +112,15 @@ buildRefIndexOver parse projectRoot sources runtimeSrc coreSrc =
   let ctx = newCtx (siblingPairsAmong [projectRoot] midPaths)
   seedPrelude ctx "runtime" runtimeSrc
   seedPrelude ctx "core" coreSrc
-  -- Reset AFTER prelude seeding, same rationale as `buildRefIndex`: `riOps`
-  -- must measure only the project-indexing work the scaling gate grades.
+  -- as in `buildRefIndex`, the prelude is not counted
   ctx.opCnt := 0
   let mods = topoOrderModules ctx read parse [] midPaths
-  -- `topoOrderModules` has already read and parsed every module, so this
-  -- neither reads nor parses.
   each
     ((mid, path, decls, positions) => indexParsed ctx mid path decls positions)
     mods
   indexOf ctx
 
--- Disk-only convenience (no editor-buffer overrides) — the CLI/probe entry.
+-- `buildRefIndexProject` of the files on disk.
 export
 buildRefIndexProjectDisk : String -> String -> String -> <IO> RefIndex
 buildRefIndexProjectDisk projectRoot runtimeSrc coreSrc =

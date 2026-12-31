@@ -98,7 +98,21 @@ set of entries (#4141).
 | `mcp_reply.mdk` | A tool's answer, and the result it becomes in the style of the session | `ToolReply`, `toolResult` |
 | `mcp_schema.mdk` | The JSON Schema of an MCP tool's arguments, and the readers of `paths` | — |
 | `mcp_navigation.mdk` | The MCP navigation tools' schemas, argument decoding and JSON | — |
-| `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
+| `refindex.mdk` | The builds of the whole-project reference index under references and rename: from an entry's imports, or from every file of a project | `buildRefIndexDisk`, `buildRefIndexProjectDisk` |
+| `refindex_data.mdk` | A built reference index, and the questions asked of it | `RefIndex`, `defsOf`, `usesOf` |
+| `refindex_keys.mdk` | The keys the index files a name under, by what the name resolves to | `mkKey`, `scopeSlot` |
+| `refindex_context.mdk` | The state of an index while it is built, and the questions a module asks of the ones before it | `Ctx` |
+| `refindex_sites.mdk` | The token a name is written at, read off the places the parse gives | `patBinders` |
+| `refindex_record.mdk` | What a name in one module resolves to, and the record of its declarations and uses | `Walk`, `resolveIn` |
+| `refindex_walk.mdk` | The uses in expressions, patterns and types | `walkExpr` |
+| `refindex_defs.mdk` | The names a module's declarations declare | `collectDefs` |
+| `refindex_decl_walk.mdk` | The uses in declarations, `impl` heads and imports | `walkDecls` |
+| `refindex_exports.mdk` | What a module exports, its own names and those it re-exports | `registerExports` |
+| `refindex_imports.mdk` | The names a module's imports bring in scope | `processImports` |
+| `refindex_prelude.mdk` | The names of `core` and `runtime` every module has in scope | `seedPrelude` |
+| `refindex_module.mdk` | One module indexed after those it imports | `indexParsed` |
+| `refindex_order.mdk` | The files of a project, and its modules in dependency order | `topoOrderModules` |
+| `refindex_held.mdk` | The index built again after an edit, from what is kept of the modules nothing changed for | `buildSymbolIndex` |
 | `packed_index.mdk` | A reference index packed into flat arrays, one file at a time, and the packs of every file assembled into the index a server holds between calls | packed index |
 | `agent_symbols.mdk` | Snapshots of a project's sources, and search, definition, references and implementations over their reference index; matches a position by its token and resolves no name itself | snapshot, symbol handle |
 | `run_cmd.mdk` | Loads and checks the program for `run`, applies the target profile and hands the checked entry to the selected engine | `runRunCmd`, `runHelpText` |
@@ -177,7 +191,7 @@ Two further shapes cover the rules that are not a per-node check. A rule that re
 
 ## Laws that bind it
 - **A1** — `tools` may import any lower layer; only `driver` and `entries` import `tools`.
-- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp_documents.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex.mdk`, `lint_cmd.mdk`, `lint_settings.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
+- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp_documents.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex_prelude.mdk`, `lint_cmd.mdk`, `lint_settings.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
 - **A5** — `check.mdk` and the lint tier report diagnostics as data.
 - **A7** — `target_parse.mdk` is the compute-once memo for `medaka test`.
 

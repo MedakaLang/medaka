@@ -23,53 +23,9 @@ export
 noOverride : String -> Option String
 noOverride _ = None
 
--- ── WHOLE-PROJECT index build (#254 Stage 1.1) ───────────────────────────────
---
--- `buildRefIndex` above is ENTRY-ROOTED: `loadProgramFilesLocatedCachedE` walks
--- only the clicked file's OWN imports (downward), so a references query on a
--- leaf module's definition misses every use in a file that IMPORTS it (a
--- reverse-dependent is never on the entry's own import closure). This section
--- closes that gap: enumerate every `.mdk` file under the PROJECT ROOT
--- (recursive `listDir`, F1-scoped — never descends into stdlib, which is a
--- SEPARATE root never nested under a project root) and index the FULL file set
--- instead of one entry's closure, through `indexParsed` (the parsed half of
--- the SAME `indexModule` `buildRefIndex` uses). F2 (best-effort): `topoVisit`
--- drops a file that fails to read or parse, so it never reaches the
--- accumulator — one broken sibling never aborts the whole build,
--- whole-project or entry-rooted alike.
---
--- LINEARITY: indexing the walked modules does the same per-file indexing work as
--- `processModules` did (one O(1) hash/push per token, per file), with no second
--- read or parse — the only new cost is the recursive
--- directory walk itself, O(#dirs + #files) with an O(1) `Ref`-list push per
--- discovered file, never a `List`-as-set/`++`-in-a-fold. Total build stays
--- O(total project tokens); see test/diff_compiler_references_scaling.sh's
--- `--project` measurement.
---
--- Module key per file: the loader's own (`canonicalPathId`), with the project
--- root as the one root, so a file discovered by directory walk gets the
--- BinderKey module prefix a sibling's `import <id>` resolves to.  The index
--- has no stdlib root and no declared dependencies: a file named like a stdlib
--- module keeps its spelling here, since the index reads no stdlib module but
--- the prelude, and a declared dependency's modules are not keyed under its
--- name.
-
--- Recursively enumerate every `.mdk` file under `root`, depth-first, skipping
--- dot-entries (dotfiles/dot-dirs, e.g. `.git`) — mirrors
--- `support/cli_targets.mdk`'s `collectMdkFiles`, which reports a directory it
--- cannot list. `listDir` on an entry
--- doubles as the dir/file discriminator: `Ok` = directory (recurse), `Err` =
--- a file (or unreadable — either way, no further recursion). Best-effort
--- (F2): an unlistable directory just contributes nothing, never aborts the
--- walk. O(#dirs + #files); an O(1) `Ref`-list push per file, never `++`.
---
--- DETERMINISM: `listDir` order is a filesystem/OS detail, not a language
--- guarantee — it differs across runners (this cost a merge-queue bounce,
--- #912: a golden captured on one machine's enumeration order mismatched a
--- different CI runner's). Sorted here (`list.sort`, O(N log N) — negligible
--- next to the O(N) build it feeds) so BOTH the topo-sort's tie-break among
--- independent modules AND every downstream `RefIndex` built from this list
--- are reproducible byte-for-byte regardless of the host's directory order.
+-- Every `.mdk` file under [root], without the entries whose name starts with a dot.  A
+-- directory that cannot be listed gives nothing.  Entries are sorted, since the order a
+-- system lists them in differs between hosts and the index follows it.
 enumerateMdkFiles : String -> <IO> List String
 enumerateMdkFiles root = fst (enumerateWithin 1000000000 (_ => False) root)
 
@@ -127,42 +83,14 @@ enumerateOne closed left acc dir name =
 dropDotEntries : List String -> List String
 dropDotEntries names = filter (n => not (startsWith "." n)) names
 
--- Every enumerated file paired with its loader-consistent module id.
+-- Every file of the project with its module id, which is the loader's for the project root
+-- alone (`canonicalPathId`): the id an import of the file resolves to.
 export
 midPathsOf : String -> <IO> List (String, String)
 midPathsOf root =
   map (path => (canonicalPathId [] [root] path, path)) (enumerateMdkFiles root)
 
--- ── dependency-first ORDERING (the part `listDir` doesn't give you) ─────────
---
--- `indexParsed` (the project path; `processModules`/`indexModule`
--- serve entry-rooted `buildRefIndex`) assume dependency-first order:
--- `registerReExports`/`processImports` look up an imported module's origin in
--- `ctx.originOf`, which is only populated once
--- THAT module has itself been indexed (`registerOwnExports`). The entry-
--- rooted loader's DFS guarantees this by construction (a module is only
--- appended to its result after every import it walked); a plain `listDir`
--- enumeration has NO such guarantee — filesystem order is arbitrary, and
--- indexing a re-exporting module (`reexport.mdk`) before the module it
--- re-exports (`defs.mdk`) SILENTLY drops the re-export (a no-op lookup miss,
--- not an error), which then makes every USE reached only through that
--- re-export land under an `?ext` (unresolved) key instead of joining the real
--- BinderKey — a real regression, reproduced and
--- caught right here. Fix: a standard multi-root, dependency-first DFS over
--- the WHOLE enumerated set (not just one entry), same shape as the loader's
--- own `visitModF` — visited-set is a `HashMap String Unit` (O(1) membership,
--- never a `List`-as-set), and an import outside the enumerated set (stdlib,
--- an unreadable sibling) is simply not followed further (F2: best-effort,
--- never fatal; a cycle is broken the same way — mark-before-recurse).
---
--- COST: this is the ONLY read and parse of each project file. It parses every
--- file here (to read its own `DUse` imports) and keeps that parse in the
--- accumulator; `indexParsed` indexes from it, so nothing is parsed again. The
--- build stays O(total project tokens) (see
--- test/diff_compiler_references_scaling.sh's `--project` run).
--- The ordering pass's own hash-map ops are routed through the SAME `ctx`
--- op-counting wrappers (`hmGetC`/`hmSetC`) as the rest of the build, so this
--- cost is NOT invisible to `riOps` / the scaling gate.
+-- The modules [decls] import.
 export
 directImportIds : List Decl -> List String
 directImportIds [] = []
@@ -196,11 +124,9 @@ topoVisitAll ctx read parse byMid visited acc xs0 = go xs0
       topoVisit ctx read parse byMid visited acc mid
       go rest
 
--- Visit one module: mark it visited FIRST (breaks a cycle without looping),
--- then recurse into its OWN direct imports (dependency-first) before
--- appending it — a post-order DFS emit, so a dependency always lands earlier
--- in `acc` than its dependent. `mid`s outside the enumerated set (`byMid`
--- miss) or a file that fails to parse both no-op (F2: best-effort).
+-- Visit module [mid]: marked first, so that a cycle ends, then what it imports, then the
+-- module.  One that is no file of the project, cannot be read or does not parse is left
+-- out.
 topoVisit : Ctx ->
   (String -> <IO> Option String) ->
   (String -> String -> <IO> Option (List Decl, Positions)) ->
@@ -230,10 +156,8 @@ topoVisit ctx read parse byMid visited acc mid = match hmGetC ctx visited mid
               (directImportIds decls)
             acc := (mid, path, decls, positions) :: !acc
 
--- Order the whole-project file set dependency-first (see block comment
--- above). O(N) — each enumerated file is visited (read and parsed, hashed
--- twice) exactly once, regardless of how many OTHER files import it. The
--- result carries each module's parse, so indexing needs no second read.  The modules
+-- The modules of a project, each with its parse and after what it imports, since indexing
+-- one reads what those export.  Each file is read and parsed once, here.  The modules
 -- named in [first] come before the rest, with what they import.
 export
 topoOrderModules : Ctx ->

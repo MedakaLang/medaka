@@ -19,9 +19,8 @@ import tools.refindex_sites.{
   childLocOr
 }
 
--- ── def collection (top-level binders, with real #331 name Locs) ─────────────
--- a def entry: (namespace, name, key, defLoc, isPub, whether defLoc is the name's own
--- token rather than its declaration's).
+-- One declared name: its namespace, the name, its key, its place, whether it is exported
+-- and whether the place is the name's own token rather than its declaration's name.
 public export data DefEntry = DefEntry String String String Loc Bool Bool
 
 export
@@ -94,10 +93,8 @@ declOwner d = match bareDecl d
   DInterface { name, methods = _, ... } => Some name
   _ => None
 
--- A VALUE's export flag lives on its `export foo : T` SIGNATURE, not on the bare
--- `foo = …` definition (idiomatic Medaka), so a def's pub is `declPub OR the name
--- is in the module's sig/def/extern export set` — mirrors resolve's
--- direct value exports (which lists both `DTypeSig True` and `DFunDef True`).
+-- Whether a value is exported: `export` may stand at its signature alone, so a definition
+-- without it is exported when the name is among the exported values [expSet].
 valuePub : Ctx -> HashMap String Unit -> Bool -> String -> Bool
 valuePub _ _ True _ = True
 valuePub ctx expSet False n = isSome (hmGetC ctx expSet n)
@@ -314,27 +311,10 @@ memberDef ctx mid uri loc pub ns name site =
       pub
       (isSome site))
 
--- An interface method's DECLARATION def site is its OWN name token (#1013).
---
--- It must not be the decl's `loc` — the INTERFACE's name-token span — which
--- records weigh's def at `Weighed` for `interface Weighed a where weigh : …`.
--- Against references that is a misleading highlight; against `rename` it is
--- source corruption, because renaming weigh would overwrite the
--- interface's own type name (`interface newName a`) — the #964 / #1002 class.
---
--- Zipped with `declPosChildLocs` POSITIONALLY, which is exact here: the parser
--- emits one `IfaceMethod` per CLAUSE LINE of the `where` body (a default body is
--- its own entry with the same name — `interface Greet a where greet : … / greet _
--- = 0 / shout : …` parses to `[greet, greet, shout]`), and `methodNameIdxs`
--- emits one index per the same clause lines.  Measured on the binary, `Ord` in
--- `stdlib/core.mdk` gives `methods(13)` against `childLocs(13)`, aligned.  So a
--- defaulted method correctly ends up with TWO def sites under one key — its
--- signature head and its default head — exactly as a multi-clause `DFunDef` does
--- (#964), and a rename must edit both.
---
--- Defensive on a short/absent child list — fall back to the decl's own `Loc`
--- rather than dropping the entry, so a parser gap costs precision, never the
--- binder (the posture `implHeadsGo`/`zipFieldIdxs` already take).
+-- An interface's methods, each at its own token.  The parser gives one `IfaceMethod` a
+-- line of the body, a default a line of its own, and one place a line in the same order,
+-- so a method with a default has two sites under one key.  A line with no place given has
+-- the interface's name's.
 methodDefs : Ctx ->
   String ->
   String ->
@@ -343,7 +323,8 @@ methodDefs : Ctx ->
   List IfaceMethod ->
   List (Option Loc) ->
   List DefEntry
--- Bound: a where-local go would take seven parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
+-- Bound: a where-local go would take seven parameters and captures, past the lambda-lift
+-- cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 methodDefs _ _ _ _ _ [] _ = []
 methodDefs ctx mid uri loc pub (m :: ms) [] =
