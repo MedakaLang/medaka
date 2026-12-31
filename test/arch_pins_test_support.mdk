@@ -9,7 +9,7 @@ import int
 import test.{Expectation(..), expectGolden, fail, pass}
 import test_process.{underRoot}
 
--- A `name<TAB>count` row, as `iscount` in `test/arch_ratchet.sh` Check B reads it.
+-- A `name<TAB>count` row, as iscount in `test/arch_ratchet.sh` Check B reads it.
 countRow : String -> Option (String, Int)
 countRow l = match split "\t" l
   [k, n] =>

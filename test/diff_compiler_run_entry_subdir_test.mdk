@@ -1,7 +1,7 @@
 {- | P0-13 regression gate: module resolution for an entry file that lives in a
    subdirectory of a project with a `medaka.toml` at its root.
 
-   Before the fix, module resolution used a single `findProjectRoot` root, so a
+   Before the fix, module resolution used a single findProjectRoot root, so a
    bare sibling import next to the entry file (`import helper.{greet}` with
    `helper.mdk` beside `src/main.mdk`) failed with "unknown module: helper" when
    the verb was invoked from the project root, by absolute path, or from any

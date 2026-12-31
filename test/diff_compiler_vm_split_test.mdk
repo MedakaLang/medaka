@@ -957,7 +957,7 @@ digestMismatch dir built =
 
 -- The text of an interface file, `(medaka-package-interface <digest> <body>)`,
 -- with [old] replaced by [new] in the body and the digest recomputed over the
--- new body as `encodeInterface` does. Err when [old] is not in the body once.
+-- new body as encodeInterface does. Err when [old] is not in the body once.
 rewrittenInterface : String -> String -> String -> Result String String
 rewrittenInterface text old new =
   let header = "(medaka-package-interface "

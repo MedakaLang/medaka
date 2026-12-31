@@ -876,7 +876,7 @@ test "regions: a site's line counts its calls that opened no region" = withScrat
 
 -- ── the profile ──────────────────────────────────────────────────────────
 
--- `medaka` with `argv`, for a verb that ends with code 0.
+-- medaka with `argv`, for a verb that ends with code 0.
 verbOk : String -> List String -> <Exec, IO, FileRead> Expectation
 verbOk what argv = match boundedVerbSeconds 600 (medakaBin ()) argv
   Err e => fail "could not spawn \{what}: \{e}"

@@ -16,7 +16,7 @@
 
    A compiled binary has the same bug in libc's shape: `println` writes
    through buffered stdout, which every coded abort gets flushed for free by
-   `exit()`, but the fault handler must use `_exit()` — `fflush` is not
+   `exit()`, but the fault handler must use `_exit()` — fflush is not
    async-signal-safe — which skips it. `stack_overflow_build` pins that half.
 
    Every fixture but `panic_after_empty_chunk` prints the literal line

@@ -43,7 +43,7 @@
      genuine `R-PRIVATE-NAME` on `depdir/user.mdk` never fires.
    - the RELATIVE probe target through both native `medaka test` engines
      (#2749's corner): both spawn their probe inside a synthesized scratch
-     project (`scratchProbeManifest`, `compiler/driver/scratch_project.mdk`), and
+     project (scratchProbeManifest, `compiler/driver/scratch_project.mdk`), and
      joining a relative dep path onto a relative project root is a different
      code path than joining it onto an absolute one — an absolute
      invocation would pass vacuously.
@@ -87,9 +87,7 @@ corpus : String
 corpus = "test/cross_project_fixtures"
 
 -- | `s` with every occurrence of the repo root replaced by a stable token,
--- so a golden stays location-independent. Local to this module: one of the
--- ~7 independent `strip_paths`/`strip_unit` variants in the tree, not
--- consolidated here.
+-- so a golden stays location-independent.
 stripRootPaths : String -> <IO> String
 stripRootPaths s = replaceAll (medakaRoot ()) "<ROOT>" s
 
@@ -954,7 +952,7 @@ test "extent: a link to the stdlib is the stdlib, not the project's" = withScrat
 -- are made there.  A link into the directory of a package other than the
 -- importer's reaches a file of that package, and the import is a fault at its
 -- line naming that package.  A link to a directory outside every package is
--- judged by its spelling (`ctxsym` and `ctxcount` in
+-- judged by its spelling (ctxsym and ctxcount in
 -- `diff_compiler_run_entry_subdir_test.mdk`).
 
 -- [body] over a scratch copy of the tree [rel] under `extent/` in which each

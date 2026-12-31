@@ -69,7 +69,7 @@ test "check --json: every top-level fixture matches its golden" =
       expectEach (map (s => (s, singleRow s)) stems),
     ]
 
--- Multi-module projects (#159 lock): the imported module's `help`/`fix` must
+-- Multi-module projects (#159 lock): the imported module's help and fix fields must
 -- survive into `--json`. Each project is a directory with a `main.mdk` entry.
 projectRow : String -> <Exec, IO, FileRead> Expectation
 projectRow dir =

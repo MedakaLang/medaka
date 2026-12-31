@@ -2,7 +2,7 @@
    a table of families.
 
    Seven shell gates used to do this, 972 lines between them, each a near-copy
-   of the same `run_family` loop: spawn `medaka snapshot --check` over a
+   of the same run_family loop: spawn `medaka snapshot --check` over a
    corpus at a stage set, scrape the counts back out of its summary line, and
    add them up. The (subdir, stages, corpus) triples are the data; the loop is
    not. The rows here name them:
@@ -322,7 +322,7 @@ flatMdk dir = match fixtureFiles dir
       fs => Ok fs
 
 {- | The compiler's own sources, eight directories deep-first, `*_test.mdk`
-   subtracted — the same set `test/snapshot_bless.sh`'s `compiler_sources`
+   subtracted — the same set `test/snapshot_bless.sh`'s compiler_sources
    lists, and the same exclusion its `--bless` arm refuses on. -}
 compilerFiles : List String ->
   List String ->

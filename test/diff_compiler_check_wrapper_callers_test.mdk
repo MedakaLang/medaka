@@ -37,7 +37,7 @@ import list.{unique, sort, lookup, filter}
 import regex.{Regex, Match, compileOrPanic, isMatch, findAll}
 
 -- The live wrapper-family names. The keyed sibling `checkOneSchemeFullK`
--- came with PR #2494 (`checkCoreMemoized` prelude key);
+-- came with PR #2494 (checkCoreMemoized prelude key);
 -- `checkOneMatchToLines` joined 2026-09-19 (S-match-lines-module-arm, #1116);
 -- `checkOneToLinesWithRuntimeK` is the keyed sibling of
 -- `checkOneToLinesWithRuntime` (the clean single-file report reuses the

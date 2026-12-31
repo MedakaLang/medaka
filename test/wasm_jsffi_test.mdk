@@ -5,7 +5,7 @@
    Each fixture in `test/wasm_jsffi_fixtures` is built for wasm and run by
    `stub_host.mjs` with the functions `bindings.mjs` exports.  The stub host is
    test-local: it supplies `jsffi` itself, implementing
-   docs/spec/WASM-SEMANTICS.md section 3.1 over `createHost`'s channels.  Every
+   docs/spec/WASM-SEMANTICS.md section 3.1 over createHost's channels.  Every
    expected triple below is that section's answer: a `String` round trip
    (empty and non-ASCII included), `Int` at both ends of its range, a binding
    called directly, as a value and in tail position, the two `i64` results an

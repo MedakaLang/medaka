@@ -290,7 +290,7 @@ pinnedDirRun dir = match pinSetup dir
               ]
           _ => fail "read: unexpected file count"
 
--- C1 and C2, single-file run (`fmtOne`): refused with exit 1; a listed file
+-- C1 and C2, single-file run (fmtOne): refused with exit 1; a listed file
 -- that is already formatted is not refused.
 pinnedFileRun : String -> <Exec, IO, FileRead> Expectation
 pinnedFileRun dir = match pinSetup dir

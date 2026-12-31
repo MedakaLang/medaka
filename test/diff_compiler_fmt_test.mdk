@@ -10,7 +10,7 @@
 
    | retired gate | probe | corpus | golden |
    |---|---|---|---|
-   | `diff_compiler_diagnostics` | (in-process: `compiler/driver/diagnostics_test.mdk`) | `resolve`/`exhaust`/`check_match` fixtures | `.analyze.golden` |
+   | `diff_compiler_diagnostics` | (in-process: `compiler/driver/diagnostics_test.mdk`) | `resolve`/`exhaust`/check_match fixtures | `.analyze.golden` |
    | `diff_compiler_exhaust` | (in-process: `compiler/frontend/exhaust_test.mdk`) | `test/exhaust_fixtures` | `.expected` |
    | `diff_compiler_fmt` | `fmt_main` | `test/fmt_fixtures` + `test/parse_fixtures` | `.fmt.golden` |
    | `diff_compiler_lex_files` | `lex_main` | three lexer modules and twelve stdlib modules | `.lextok.golden` |
@@ -69,7 +69,7 @@
      stale no-op, so a mismatch is reviewed and hand-copied rather than
      captured.
    - `diff_compiler_entry_exit_codes` pins #440: five error paths through the
-     emitter probe's `driveModules`, each asserted on the exit code AND on
+     emitter probe's driveModules, each asserted on the exit code AND on
      stdout staying empty AND on stderr carrying a diagnostic, plus a control
      proving those five discriminate. Its inputs are synthesized, three of
      them being a file that must NOT exist, which no corpus can hold.
@@ -1129,7 +1129,7 @@ testReportSeconds = 120
 
    The three `array`/`vector`/`map` entries are #1712: all three had ZERO
    doctests or props running under any gate, which is how
-   `Array.concat`/`concatLookup`'s documented O(outer*total) quadratic and
+   `Array.concat`/concatLookup's documented O(outer*total) quadratic and
    its empty-inner-array boundary hazard went unobserved. -}
 testReportCorpus : List String
 testReportCorpus = [
@@ -1349,13 +1349,13 @@ hashNegativeHashReport = join "\n" [
 ]
 
 {- | #1292 (S0): `eval.runtimeTypeTag` tagged a `VCon` by its BARE
-   constructor name through the program-global `ctorToTypeRef`, so two
+   constructor name through the program-global ctorToTypeRef, so two
    modules declaring a same-named constructor collapsed to one entry and
    every value of the loser's type dispatched to the winner's impl, silently,
    at exit 0.
 
-   This grades the THIRD driver, `evalModulesRootEnvFacts` — the one the
-   `test` phase, the prop runner and the repl use, where `evalModulesWith`
+   This grades the THIRD driver, evalModulesRootEnvFacts — the one the
+   `test` phase, the prop runner and the repl use, where evalModulesWith
    serves doctests only; a fix wired into the other two module drivers alone
    passes every other check in this tree. It also pins the `Pass`/`Fail`
    exemption: `tools/test_runner.mdk` matches a test body's result as a bare

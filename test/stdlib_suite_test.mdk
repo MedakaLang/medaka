@@ -138,7 +138,7 @@ engineLabel VmAndNative = "vm+native"
    do for a file under test (#4414), or drives the process's own signals or
    terminal. A module that also has tests without such a need keeps those in
    a file of their own: `fs_system_test` holds the few rows about `fs` that
-   need `sh` or `mkfifo`, and `fs_test` runs on both arms.
+   need `sh` or mkfifo, and `fs_test` runs on both arms.
 
    `async` is `Vm` for a reason that is a bug rather than a policy: its
    native doctest build fails whole-file, so the native arm runs none of its

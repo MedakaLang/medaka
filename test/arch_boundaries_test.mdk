@@ -1298,7 +1298,7 @@ test "arch_boundaries: llvm/wasm twins match twins.golden" =
 -- `=>`, or in a clause head left of the first `=`) and is a read, so it is
 -- dropped. A line with no marker, or one whose marker comes first, is a write.
 -- Over-inclusion is tolerated; a missed write is not. A row is `spellable`
--- when the literal has the shape of the lexer's `scanLower` identifier
+-- when the literal has the shape of the lexer's scanLower identifier
 -- (`[a-z_][A-Za-z0-9_']*`), else `unspellable`. The `text` rows count the
 -- prefixes that doctest and probe generators write into source TEXT, which is
 -- lexed again.

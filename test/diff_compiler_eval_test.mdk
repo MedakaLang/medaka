@@ -21,7 +21,7 @@
    | `core_ir_typed_main` | `eval_typed_fixtures` | Core IR's typed `CMethod`/`RKey` dispatch |
    | `eval_typed_batch` | `eval_typed_fixtures` | batched == per-process |
    | `eval_dict_batch` | `eval_dict_fixtures` | batched == per-process, dict-passed dispatch |
-   | `eval_modules_main` | `eval_modules_fixtures` | the loader-driven untyped `evalModules` |
+   | `eval_modules_main` | `eval_modules_fixtures` | the loader-driven untyped evalModulesWith |
    | `core_ir_modules_main` | `eval_modules_fixtures` | the same corpus through per-module Core IR frames |
    | `eval_typed_modules_main` | `eval_typed_modules_fixtures` | route-stamped dispatch the untyped path cannot resolve |
 
@@ -605,7 +605,7 @@ test "every eval and Core IR oracle reproduces its corpus's goldens" =
    What they pin: a user-declared `<FFI "c">` extern that is REACHED must stop
    both engines with the same deliberate message.  Both are driven through
    their oracle entries, which run no target check: `medaka run` refuses the
-   program at check before either engine starts (`run_refuses_ffi` in
+   program at check before either engine starts (run_refuses_ffi in
    `test/target_fixtures_test.mdk`).  And the mutable classifier
    that decides "reached" must be reset between two fixtures sharing one
    process — an unreachable extern in the first must leave no trace on the
@@ -637,7 +637,7 @@ wallNeedles = [
   "cannot make a foreign C call",
 ]
 
-{- | Runs `cmd` under `MEDAKA_STRICT=1`, so a `medaka` built from older
+{- | Runs `cmd` under `MEDAKA_STRICT=1`, so a medaka built from older
    source than the tree fails loudly rather than answering.
 
    `boundedInTree` already pins `MEDAKA_ROOT` and `MEDAKA_EMITTER` and takes

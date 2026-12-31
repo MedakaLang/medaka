@@ -159,7 +159,7 @@ data Golden = SiblingExpected | TypesUserSnapshot String | InFixtureDir String
      whose `order` file names EVERY module inside it, space-separated,
      dependency-first. Unlike `DirFixture`, the driver goes straight at the
      named files (no loader, no trailing directory argument) — this is the
-     shape `resolve_modules_main` needs, since it threads `resolveModule`
+     shape `resolve_modules_main` needs, since it threads resolveModule
      over the given files in the caller's own order rather than resolving
      imports itself. -}
 data Shape = FileFixture | DirFixture | OrderedModules
@@ -990,7 +990,7 @@ test "a statement let-in's body mismatch is located at the body" =
 
    Repointing the 13 names at their real, current paths does NOT fix this,
    and is not attempted here: `resolve_modules_main` (`support/path.mdk`
-   `modIdOf`) derives a module's ID as its bare file basename, with no
+   modIdOf) derives a module's ID as its bare file basename, with no
    directory component — a scheme built for the OLD flat layout. Fed the
    real compiler files, every qualified import (`import frontend.ast.{…}`)
    resolves against the id `ast`, not `frontend.ast`, so the oracle reports
@@ -1139,7 +1139,7 @@ parseErrorFixtures () =
 {- | The first non-empty line of `err`, with any `…panic: ` prefix (up to and
    including the LAST such occurrence) and the `runtime error [E-PANIC]: `
    banner, with any `file:line:col: ` site before it, (`mdk_panic`, RUNTIME-TRAP-UNIFY) stripped — the parser/lexer
-   MESSAGE the retired script's `norm_self` isolated, not the runtime's
+   MESSAGE the retired script's norm_self isolated, not the runtime's
    framing around it.
 
    > normalizeParseErrorMessage "\nsome/path: panic: unexpected token\n"

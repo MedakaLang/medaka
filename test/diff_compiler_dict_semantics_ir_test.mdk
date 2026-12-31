@@ -647,7 +647,7 @@ gradeRow : String -> String -> (String, String, String, String) -> Expectation
 gradeRow entry ir (_, label, kind, pat) = gradeOne entry ir label kind pat
 
 -- The rows judge dictionary routing, not calling conventions: a function only
--- this module calls directly is emitted fastcc (`fastDefines`,
+-- this module calls directly is emitted fastcc (fastDefines,
 -- compiler/backend/llvm_text_coverage.mdk), and reads here as tailcc.
 readIr : String -> String -> <FileRead> Expectation
 readIr entry dir = match readFile "\{dir}/ir.ll"

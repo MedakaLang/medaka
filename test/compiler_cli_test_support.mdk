@@ -191,7 +191,7 @@ wasmBuildArgv src out =
    Both variables are passed rather than left to a default lookup: a gate
    shard does not export them, and a spawn that relies on the binary finding
    its own emitter is one refactor away from grading a verb that silently did
-   nothing. `env` carries them because Medaka has no `setEnv`, which is the
+   nothing. `env` carries them because Medaka has no setEnv, which is the
    same device `medaka gate run` uses to hand a gate its environment. A value
    already set in this process wins, since `medakaRoot ()` and `emitterBin ()` read it
    first. -}

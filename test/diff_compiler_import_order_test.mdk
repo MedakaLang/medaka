@@ -983,7 +983,7 @@ test "neither ledger names a case that is not in the corpus" =
           [] => pass
           failures => fail "stale ledger row(s):\n\{unlines failures}"
 
-{- | A missing `medaka_emitter` makes every `emitVerdictFor` answer
+{- | A missing medaka_emitter makes every `gradeEmitted` answer
    `emit=127:noir`, so every ledgered DISAGREE row observes AGREE and reads as
    DRAINED — pointing a reader at deleting four live rows for four open bugs.
    Named as a precondition instead, before any row is graded. -}

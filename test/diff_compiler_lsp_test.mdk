@@ -69,7 +69,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `b3-formatting` | didOpen an unformatted buffer, formatting | one whole-document `TextEdit` whose `newText` is `medaka fmt`'s answer |
    | `b3-formatting-clean` | didOpen a formatted buffer, formatting | `[]` — an already-formatted document earns no edit |
    | `b4-providers` | `initialize` | hover, completion and inlayHint are advertised |
-   | `b4-hover` | didOpen, hover on `double` | a Markdown `name : type`, rendered by `ppScheme` |
+   | `b4-hover` | didOpen, hover on `double` | a Markdown `name : type`, rendered by ppScheme |
    | `b4-hover-off-identifier` | didOpen, hover on `=` | `null`, not the nearest identifier |
    | `b4-completion-prefix` | didOpen, completion after `doub` | the prefix-filtered candidate set, with kinds and details |
    | `b4-completion-empty-prefix` | didOpen, completion at column 0 | the WHOLE typecheck env, this buffer's own names included |

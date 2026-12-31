@@ -419,7 +419,7 @@ wholeInits label modules ll =
 
 -- Whether [ll] defines [m]'s initialiser. Only `@mdk_program_main` calls it,
 -- directly, so the emitter may give it fastcc in place of tailcc
--- (`fastDefines`, compiler/backend/llvm_text_coverage.mdk).
+-- (fastDefines, compiler/backend/llvm_text_coverage.mdk).
 definesInit : String -> String -> Bool
 definesInit m ll =
   contains "\ndefine internal tailcc void \{initSym m}() {\n" ll

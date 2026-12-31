@@ -2,18 +2,18 @@
    run of `check`, `check --json`, `run`, `build`, `test` and `lint`.
 
    Each probe spawns the built `medaka` with MEDAKA_STAGE_COUNTS=1 and reads
-   the `[stage]` lines `stageDump` (compiler/support/stage_count.mdk) writes to
+   the `[stage]` lines stageDump (compiler/support/stage_count.mdk) writes to
    stderr. A row is `<probe>.<key>` and its count. A stage that runs a second
    time raises its count and fails the golden, and a count may fall only by
    rewriting `test/arch_goldens/stage_counts.golden` with `ARCH_PINS_WRITE=1`.
 
-   `build` runs its front end and typecheck in the `medaka_emitter` child
+   `build` runs its front end and typecheck in the medaka_emitter child
    (compiler/entries/llvm_emit_modules_main.mdk), which counts and dumps its own
    stages; the parent forwards that stderr, and the `build_*` rows are the SUM
    by key of both processes' `[stage]` lines.
 
    `probeRows` pins a probe that must exit 0; `probeRowsExit` names the exit
-   code it must meet. Every process exit goes through `stageExit`
+   code it must meet. Every process exit goes through stageExit
    (compiler/support/stage_count.mdk), so an error exit prints its counts too.
 
    The `lsp.` rows each feed one `medaka lsp` process a framed transcript
@@ -27,7 +27,7 @@
    counts whole-graph typecheck drives. Every count here is a pinned value that
    may only fall, and only by re-capturing with `ARCH_PINS_WRITE=1`; the issue
    that owns a duplicate drive is named beside its probe. Counts above 1 for
-   `desugar`, `parse.prescan` and `exhaust.oracle` are pinned values, not a
+   desugar, `parse.prescan` and `exhaust.oracle` are pinned values, not a
    claim that they are the minimum. The lint probe builds a cold stdlib index
    and indexes its isolated project, so it reads every source under `stdlib/`
    once; its rows for the stages that read one (`perStdlibSource`) are written
@@ -515,7 +515,7 @@ preludeInterfaceFresh core =
     fail
       "stdlib/core.mdki, core.mdke or core.mdkd is not fresh (\{trim out}); run `make medaka`"
 
--- Each command exit prints the stage dump through `stageExit`.
+-- Each command exit prints the stage dump through stageExit.
 test "stage_counts: no raw exit in the drivers" = expectAll [
   rawExitsIn "compiler/driver/medaka_cli.mdk",
   rawExitsIn "compiler/driver/cli_args.mdk",

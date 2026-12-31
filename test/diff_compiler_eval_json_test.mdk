@@ -6,7 +6,7 @@
    `driver.diag_json.cjAllToJson` serializer `medaka check --json` uses —
    `{"files":[{"file":...,"diagnostics":[{code,kind,message,range,severity,
    source}]}]}` — byte-identical in shape, just carrying the runtime E-*
-   code. `panic` (the noreturn C-abort `runtimePanic` hands the JSON string
+   code. `panic` (the noreturn C-abort runtimePanic hands the JSON string
    to) writes the envelope to STDERR, never stdout, on this path.
 
    #1542: `cross_module_panic.mdk` / `cross_module_panic_nested.mdk` pin the
@@ -72,7 +72,7 @@ declaredFixtureCount : Int
 declaredFixtureCount = 11
 
 {- | The fixed prefix of the source-staleness warning
-   (`checkSourceStaleness`, `compiler/driver/staleness_guard.mdk`), read live from
+   (checkSourceStaleness, `compiler/driver/staleness_guard.mdk`), read live from
    that module rather than hand-copied — so a wording change never rots this
    file, only changes what a stale-binary failure message says. `""` when
    that source no longer has this shape, in which case `staleNote` appends

@@ -215,7 +215,7 @@ buildIR work stem = match boundedInTree 600 (medakaBin ()) [
       map conventionBlind (readFile "\{work}/\{stem}.bin.ll")
 
 -- These rows judge call shapes, not calling conventions: a function only this
--- module calls directly is emitted fastcc (`fastDefines`,
+-- module calls directly is emitted fastcc (fastDefines,
 -- compiler/backend/llvm_text_coverage.mdk), and reads here as tailcc.
 conventionBlind : String -> String
 conventionBlind ir = S.replaceAll "fastcc " "tailcc " ir

@@ -277,7 +277,7 @@ binEngine bin = (bin, [])
 wasmEngine : String -> <IO> (String, List String)
 wasmEngine bin = ("node", ["\{medakaRoot ()}/test/wasm/run.js", bin])
 
--- The stdout of a clean run of `engine` under `MEDAKA_SEED=seed` (with
+-- The stdout of a clean run of one engine under `MEDAKA_SEED=seed` (with
 -- MEDAKA_SEED removed when `seed` is `None`: `medaka test` gives this process
 -- one), else the reason it was not one.
 drawOf : String ->
