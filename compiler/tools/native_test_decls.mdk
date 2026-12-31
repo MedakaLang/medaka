@@ -51,6 +51,7 @@ import tools.doctest.{ExResult(..), withPrinted}
 import tools.test_runner.{NamedTest(..)}
 import tools.probe_backend.{
   ProbeBackend,
+  ProbeSubject(..),
   buildProbe,
   probeBuildFailure,
   probeLabel,
@@ -133,27 +134,19 @@ expectedTags i (_ :: rest) =
 -- positionally aligned.  A target that cannot build reports the BUILD's own
 -- error on every test, which is loud by construction.
 export
-runNativeTests : ProbeBackend ->
-  String ->
-  String ->
-  List NamedTest ->
-  <IO> List ExResult
-runNativeTests backend target tsrc tests =
-  match nativeRendered backend target tsrc tests
-    Err reason => map (_ => Errored reason) tests
-    Ok results => results
+runNativeTests : ProbeSubject -> List NamedTest -> <IO> List ExResult
+runNativeTests subject tests = match nativeRendered subject tests
+  Err reason => map (_ => Errored reason) tests
+  Ok results => results
 
-nativeRendered : ProbeBackend ->
-  String ->
-  String ->
+nativeRendered : ProbeSubject ->
   List NamedTest ->
   <IO> Result String (List ExResult)
-nativeRendered backend target tsrc tests =
-  match heldOffer backend target tsrc tests
-    Some offer => match runInGroup backend target tsrc tests offer
-      Ok results if allPassed results => Ok results
-      _ => renderedAlone backend target tsrc tests
-    None => renderedAlone backend target tsrc tests
+nativeRendered subject tests = match heldOffer subject tests
+  Some offer => match runInGroup subject tests offer
+    Ok results if allPassed results => Ok results
+    _ => renderedAlone subject tests
+  None => renderedAlone subject tests
 
 -- A group's run stands only when every test passed in it.  The members of a
 -- group start in one process, so what one member's top-level bindings do to
@@ -170,12 +163,8 @@ allPassed _ = False
 -- byte, the member these tests make.  A file that changed after the group was
 -- planned, a selection of its tests, or another backend has no offer and
 -- builds its own probe.
-heldOffer : ProbeBackend ->
-  String ->
-  String ->
-  List NamedTest ->
-  <IO> Option GroupOffer
-heldOffer backend target tsrc tests = do
+heldOffer : ProbeSubject -> List NamedTest -> <IO> Option GroupOffer
+heldOffer (ProbeSubject backend target tsrc) tests = do
   offer <- memberOffer (probeLabel backend) target
   let member = groupMemberSource offer.goNonce offer.goMember tsrc tests
   if offerHolds offer member then Some offer else None
@@ -184,23 +173,16 @@ heldOffer backend target tsrc tests = do
 -- target alone when [tests] is empty.  The group's build is strict, so a held
 -- member typechecks as the target's own probe would.
 export
-testsHeldByGroup : ProbeBackend ->
-  String ->
-  String ->
-  List NamedTest ->
-  <IO> Bool
-testsHeldByGroup backend target tsrc tests =
-  isSome (heldOffer backend target tsrc tests)
+testsHeldByGroup : ProbeSubject -> List NamedTest -> <IO> Bool
+testsHeldByGroup subject tests = isSome (heldOffer subject tests)
 
 -- [tests] run as the member of the group probe [offer] names: the run a probe
 -- built alone gets, with the member's number ahead of the program arguments.
-runInGroup : ProbeBackend ->
-  String ->
-  String ->
+runInGroup : ProbeSubject ->
   List NamedTest ->
   GroupOffer ->
   <IO> Result String (List ExResult)
-runInGroup backend target tsrc tests offer =
+runInGroup (ProbeSubject backend target tsrc) tests offer =
   let nonce = offer.goNonce
   let section = testSection nonce 0 tests
   let splice = spliceAfter section.secImports tsrc
@@ -213,25 +195,24 @@ runInGroup backend target tsrc tests offer =
     tests
     nonce
 
-renderedAlone : ProbeBackend ->
-  String ->
-  String ->
+renderedAlone : ProbeSubject ->
   List NamedTest ->
   <IO> Result String (List ExResult)
-renderedAlone backend target tsrc tests = match makeTempDir ()
-  Err e =>
-    Err
-      "\{probeLabel backend} test runner: could not create a scratch directory: \{e}"
-  Ok tmpDir =>
-    -- The nonce is drawn HERE, before the probe source is written, so it
-    -- reaches `runInTmp` in time to land in the generated code the target's
-    -- own (already-fixed) source cannot see or influence.
-    let nonce = freshProbeNonce (mintNonce ()) testProbePrefixes tsrc
-    -- `results` is bound (and so fully forced — Medaka is strict) BEFORE the
-    -- teardown, so the probe binary still exists while it runs.
-    let results = runInTmp backend target tsrc tests tmpDir nonce
-    cleanupTempDir tmpDir
-    results
+renderedAlone (subject@(ProbeSubject backend _ tsrc)) tests =
+  match makeTempDir ()
+    Err e =>
+      Err
+        "\{probeLabel backend} test runner: could not create a scratch directory: \{e}"
+    Ok tmpDir =>
+      -- The nonce is drawn HERE, before the probe source is written, so it
+      -- reaches `runInTmp` in time to land in the generated code the target's
+      -- own (already-fixed) source cannot see or influence.
+      let nonce = freshProbeNonce (mintNonce ()) testProbePrefixes tsrc
+      -- `results` is bound (and so fully forced — Medaka is strict) BEFORE the
+      -- teardown, so the probe binary still exists while it runs.
+      let results = runInTmp subject tests tmpDir nonce
+      cleanupTempDir tmpDir
+      results
 
 -- ── the scratch project ─────────────────────────────────────────────────────
 -- The copy's internal externs are not judged here: `medaka test` judged them
@@ -245,14 +226,12 @@ renderedAlone backend target tsrc tests = match makeTempDir ()
 scratchEntryName : String -> String
 scratchEntryName target = "ts_" ++ baseOf target
 
-runInTmp : ProbeBackend ->
-  String ->
-  String ->
+runInTmp : ProbeSubject ->
   List NamedTest ->
   String ->
   String ->
   <IO> Result String (List ExResult)
-runInTmp backend target tsrc tests tmpDir nonce =
+runInTmp (ProbeSubject backend target tsrc) tests tmpDir nonce =
   let entryPath = joinPath tmpDir (scratchEntryName target)
   let section = testSection nonce 0 tests
   let outPath = joinPath tmpDir "ts_probe"

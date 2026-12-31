@@ -58,7 +58,7 @@ import tools.doctest.{
 import tools.native_test_decls.{testsHeldByGroup}
 import tools.test_record.{noteTestSources}
 import tools.native_probe.{NativeArmResults}
-import tools.probe_backend.{probeBackendOf}
+import tools.probe_backend.{ProbeSubject(..), probeBackendOf}
 import tools.prop_plan.{declaresArbitrary}
 import tools.prop_runner.{hasProps}
 import tools.eval_props.{EvalWorkerRows}
@@ -354,9 +354,7 @@ heldByGroup options target = match (options.engines, options.filter)
     Some backend =>
       isNone !selectedProfile
         && testsHeldByGroup
-          backend
-          target.path
-          target.source
+          (ProbeSubject backend target.path target.source)
           (nativeRawTests target.source)
     None => False
   _ => False

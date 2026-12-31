@@ -12,7 +12,7 @@ import types.publish.{TcDiag(..), eachReport, tcLoc}
 import tools.doctest.{Engine(..), engineName}
 import tools.native_props.{runNativePlannedPropRequests}
 import tools.native_probe.{NativeArmResults(..), NativePropLeaf, armResultsFor}
-import tools.probe_backend.{probeBackendOf}
+import tools.probe_backend.{ProbeSubject(..), probeBackendOf}
 import tools.prop_plan.{
   PlanModule(..), CustomPlan(..), GenPlan, PlanEnv, PlanError(..),
   PlanErrorReason(..), customPlansReachable, planErrorText
@@ -117,7 +117,9 @@ propsReportEngines options target pins trees worker = flatMap rowsOf options.eng
     rowsOf engine = match probeBackendOf engine
       None => workerPropRows worker
       Some backend =>
-        let leaf = runNativePlannedPropRequests backend
+        let leaf =
+          runNativePlannedPropRequests
+            (ProbeSubject backend target.path target.source)
         compiledPropRows options target pins engine leaf trees
 
 -- One compiled engine's properties, run on [leaf].  Bridges are elaborated only
@@ -133,8 +135,7 @@ compiledPropRows : TestOptions ->
   <IO> List PropResult
 compiledPropRows options target pins engine leaf trees =
   let requests = propRequestsFor options target pins engine
-  let structural =
-    _ => leaf target.path target.source (planModules trees) requests
+  let structural = _ => leaf (planModules trees) requests
   match planProps target trees (propRequestsFor options target pins EngInterp)
     Err _ => structural ()
     Ok (planEnv, planned) =>
@@ -321,7 +322,6 @@ bridgedPropRows engine leaf target requests validation =
         label
         leaf
         (rejectUnbridged env label validation planned)
-        target
         (planModules validation.trees)
 
 -- Marks the rows whose bridge did not elaborate.  When elaborating the bridges
@@ -341,14 +341,10 @@ rejectUnbridged env label validation rows = match validation.fault
 runPreparedNativeRows : String ->
   NativePropLeaf ->
   List PreparedPropRequest ->
-  TestTarget ->
   List PlanModule ->
   <IO> List PropResult
-runPreparedNativeRows engine leaf rows target modules =
-  mergeNativePreparedRows
-    engine
-    rows
-    (leaf target.path target.source modules (preparedRequests rows))
+runPreparedNativeRows engine leaf rows modules =
+  mergeNativePreparedRows engine rows (leaf modules (preparedRequests rows))
 
 preparedRequests : List PreparedPropRequest -> List PropRequest
 preparedRequests [] = []

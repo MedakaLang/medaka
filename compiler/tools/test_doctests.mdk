@@ -20,7 +20,7 @@ import tools.doctest.{
 }
 import tools.native_doctest.{runNativeDoctests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
-import tools.probe_backend.{ProbeBackend, probeBackendOf}
+import tools.probe_backend.{ProbeBackend, ProbeSubject(..), probeBackendOf}
 import support.ordmap.{OrdMap, omLookup}
 import support.util.{preludeModuleId}
 import tools.test_options.{TestOptions}
@@ -68,7 +68,8 @@ compiledDoctests : Engine ->
 compiledDoctests engine backend target merged batch =
   match armResultsFor engine merged
     Some (NativeArmResults _ result _ _ _) => result
-    None => runNativeDoctests backend target.path target.source batch
+    None =>
+      runNativeDoctests (ProbeSubject backend target.path target.source) batch
 
 -- What the interpreter evaluates examples in: the root environment of the
 -- elaborated module, and the message of each example the typechecker refused, by

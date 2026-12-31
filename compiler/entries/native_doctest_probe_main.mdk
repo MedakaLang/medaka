@@ -25,7 +25,7 @@ import tools.doctest.{
   runPassed,
 }
 import tools.native_doctest.{runNativeDoctests}
-import tools.probe_backend.{ProbeBackend(..)}
+import tools.probe_backend.{ProbeBackend(..), ProbeSubject(..)}
 import entries.entry_support.{failWith}
 
 main = match args ()
@@ -44,9 +44,7 @@ runProbe target = match readFile target
         report
           target
           (runNativeDoctests
-            NativeProbe
-            target
-            tsrc
+            (ProbeSubject NativeProbe target tsrc)
             (doctestBatch userModuleId userDecls examples))
 
 -- Same rendering as `medaka test`'s own doctest phase — deliberately, through

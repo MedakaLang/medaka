@@ -10,7 +10,7 @@ import tools.target_parse.{TestTarget}
 import tools.doctest.{ExResult(..), Engine, TestRow(..), engineName}
 import tools.native_test_decls.{runNativeTests}
 import tools.native_probe.{NativeArmResults(..), armResultsFor}
-import tools.probe_backend.{ProbeBackend, probeBackendOf}
+import tools.probe_backend.{ProbeBackend, ProbeSubject(..), probeBackendOf}
 import tools.eval_props.{EvalWorkerRows(..)}
 import tools.test_pins.{
   TargetPins, PinKind(..), TestExpectedFailure(..), TestPin, targetPin
@@ -108,10 +108,9 @@ compiledTestsReport options target pins engine backend merged =
       nativeTestsWithPinnedErrors engineText pins tests ordinary pinned
     None =>
       let (ordinary, pinned) = nativeTestArms engine pins tests
-      let ordinaryResults =
-        runNativeTests backend target.path target.source ordinary
-      let pinnedResults =
-        map (t => runNativeTests backend target.path target.source [t]) pinned
+      let subject = ProbeSubject backend target.path target.source
+      let ordinaryResults = runNativeTests subject ordinary
+      let pinnedResults = map (t => runNativeTests subject [t]) pinned
       nativeTestsWithPinnedErrors
         engineText
         pins
