@@ -86,7 +86,7 @@ doChainIsDeferred (EDoOrigin _ (EDictAt x _ _)) =
   isPreludeSpelling "deferThen" x
 doChainIsDeferred _ = False
 
--- The span of an application's outermost argument (Bite 3): peel any ELoc
+-- The span of an application's outermost argument: peel any ELoc
 -- wrapper on the `EApp` head, then read the argument Expr's span (an unwrapped
 -- argument included).  Non-EApp shapes (never passed as `appExpr`) return None.
 appArgLoc : Expr -> Option Loc
@@ -296,61 +296,12 @@ inferApp env appExpr ft xt =
     Some _ => inferAppNotFunction env.teDyn.dcModule appExpr ft xt r
     None => match containerParamScalarArg ft xt
       Some scalarTy =>
-        -- Batch B #6: container-consuming HOF handed a scalar.  Reframe here
-        -- (callee name + arg loc in scope) instead of letting the generic sink
-        -- leak `a b vs String`.  Skip the unify (it would push the leaked
-        -- mismatch as a SECOND diagnostic) and poison `r` to suppress cascade.
-        --
-        -- #894: the SAME shape also fires when this application is a `do`-lowered
-        -- `andThen` call (`x <- b` / a bare statement line — `lowerDo`,
-        -- `compiler/frontend/desugar.mdk`) whose bound value isn't monadic. That
-        -- is not "pass a List or Array" — it is "use `let`, not `<-`". Detected
-        -- by AST SHAPE off `appExpr`'s own callee (`isDoLoweredAndThenCallee`,
-        -- `callAndThen` tags exactly its synthesized callee), NOT by name +
-        -- the do-origin context: a name+ambient-state heuristic false-positives on a
-        -- user's OWN explicit `andThen` call nested inside a do-bind's scrutinee
-        -- (`x <- andThen b f`).  The shape check can't: the wrapper is only ever
-        -- placed on the exact node `lowerDo` builds.
-        let isDoBind = isDoLoweredAndThenCallee appExpr
-        let isUnitDo = isDoBind && scalarTy == "Unit"
-        let isDeferred = isDoBind && doChainIsDeferred appExpr
-        let isThenable = containerParamIsThenable env ft
-        let msg =
-          if isDoBind then
-            doBindArgMsg isDeferred scalarTy
-          else if isThenable then
-            thenableArgMsg (appSpineName appExpr) scalarTy
-          else
-            containerArgMsg (appSpineName appExpr) scalarTy
-        let hint =
-          if isDoBind then
-            doBindArgHint isDeferred scalarTy
-          else if isThenable then
-            thenableArgHint scalarTy
-          else
-            containerArgHint (appSpineName appExpr) scalarTy
-        if isUnitDo && doUnitAlready env.teDyn then
-          noteTypeErrorDetected env.teDyn.dcModule ()
-        else
-          pushTypeErrorHelpFixAt
-            env.teDyn.dcModule
-            TTypeMismatch
-            (orElseLoc (appArgLoc appExpr) env.teDyn.dcModule.mcLoc)
-            msg
-            hint
-            None
-        if isUnitDo then
-          each (doCtx => doCtx.doUnitReported := True) env.teDyn.dcDo
-        -- Poison the container tyvar + element vars (in ft) exactly as the generic
-        -- unify sink would (`monoUnboundIds a ++ b`), so the dangling `Mappable f`
-        -- obligation sees a poisoned var and suppresses its own cascade.
-        poisonMismatchVars env.teDyn.dcModule ft xt
+        refuseScalarArgument env appExpr ft xt scalarTy
         poisonMismatchVars env.teDyn.dcModule r r
         r
       None =>
-        -- Type-error span (Bite 3, fork 3 = ARGUMENT): a wrong-arg-type
-        -- mismatch is located at the argument expression rather than the
-        -- callee, so `len 5` (len : String -> Int) squiggles the `5`.
+        -- A mismatch is located at the argument, not the callee: `len 5`, for
+        -- `len : String -> Int`, underlines the `5`.
         let at = envAtIfSome (appArgLoc appExpr) env
         -- The argument flows INTO the callee's domain, so a closed~closed row
         -- pair there is checked directionally (`unifyInto`): a purer argument in
@@ -360,6 +311,40 @@ inferApp env appExpr ft xt =
         performEffect at.teDyn.dcModule at.teDyn.dcModule.mcCells.curEffect eff
         notePerformSite env eff
         r
+
+-- [appExpr] passes a value of the scalar type [scalarTy] where the parameter of its callee
+-- [ft] is `m a`.  Refused here, where the callee's name and the argument's span are known,
+-- and without the unification, which would report `a b vs String` beside it.  The variables
+-- of both types are poisoned as that unification would, so an obligation on them is silent.
+--
+-- The `andThen` a `do` statement lowers to is told from one the program wrote by its
+-- callee node (`isDoLoweredAndThenCallee`): the program's own may stand inside a bind.
+refuseScalarArgument : TcEnv -> Expr -> Mono -> Mono -> String -> Unit
+refuseScalarArgument env appExpr ft xt scalarTy =
+  let mctx = env.teDyn.dcModule
+  let isDoBind = isDoLoweredAndThenCallee appExpr
+  let isUnitDo = isDoBind && scalarTy == "Unit"
+  let callee = appSpineName appExpr
+  let (msg, hint) =
+    if isDoBind then
+      let isDeferred = doChainIsDeferred appExpr
+      (doBindArgMsg isDeferred scalarTy, doBindArgHint isDeferred scalarTy)
+    else if containerParamIsThenable env ft then
+      (thenableArgMsg callee scalarTy, thenableArgHint scalarTy)
+    else
+      (containerArgMsg callee scalarTy, containerArgHint callee scalarTy)
+  if isUnitDo && doUnitAlready env.teDyn then
+    noteTypeErrorDetected mctx ()
+  else
+    pushTypeErrorHelpFixAt
+      mctx
+      TTypeMismatch
+      (orElseLoc (appArgLoc appExpr) mctx.mcLoc)
+      msg
+      hint
+      None
+  if isUnitDo then each (doCtx => doCtx.doUnitReported := True) env.teDyn.dcDo
+  poisonMismatchVars mctx ft xt
 
 -- [dyn] is at the bind a `do` statement lowers to, whose span its goals are posed at.
 export

@@ -37,86 +37,52 @@ export
 checkWideLiterals : ModuleCtx ->
   List (Mono, String, Int, Int, Bool, Option Loc) ->
   Unit
-checkWideLiterals _mctx [] = ()
-checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
-  let at = orElseLoc loc mctx.mcLoc
+checkWideLiterals mctx literals = each (checkWideLiteral mctx) literals
+
+checkWideLiteral : ModuleCtx ->
+  (Mono, String, Int, Int, Bool, Option Loc) ->
+  Unit
+checkWideLiteral mctx (m, lx, hi, lo, negated, loc) =
+  let refuse = refuseLiteral mctx loc
   let shown = if negated then "-" ++ lx else lx
   let pow62 = hi == 1073741824 && lo == 0
   match normalize m
     -- A positive 2^62 is the one wide literal the lexer admits as an `Int` (for
     -- `-4611686018427387904`'s sake); at `Int` it gets the diagnostic that says so.
     TCon "Int" _ if pow62 && not negated =>
-      recordTypeError
-        mctx
-        (TcDiag
-          LIntOverflow
-          1
-          at
-          intMinLiteralMsg
-          (Some intMinLiteralHelp)
-          None
-          TcAlone)
+      refuse intMinLiteralMsg (Some intMinLiteralHelp)
     -- A negated 2^62 is `intMinBound`. The unparenthesised minus is accepted at `Int`,
     -- so only the parenthesised negation reaches this arm, and the message names the
     -- form to write instead.
     TCon "Int" _ if pow62 && negated =>
-      recordTypeError
-        mctx
-        (TcDiag
-          LIntOverflow
-          1
-          at
-          "integer literal `-(\{lx})` is not accepted at `Int`; write `\{shown}` instead"
-          None
-          None
-          TcAlone)
+      refuse
+        "integer literal `-(\{lx})` is not accepted at `Int`; write `\{shown}` instead"
+        None
     TCon tag _ if isU64Head tag =>
       if negated then
-        recordTypeError
-          mctx
-          (TcDiag
-            LIntOverflow
-            1
-            at
-            "integer literal \{shown} does not fit U64 (\{u64RangeText})"
-            None
-            None
-            TcAlone)
+        refuse
+          "integer literal \{shown} does not fit U64 (\{u64RangeText})"
+          None
     TCon tag _ if isI64Head tag =>
       if not (wideFitsI64 hi lo negated) then
-        recordTypeError
-          mctx
-          (TcDiag
-            LIntOverflow
-            1
-            at
-            "integer literal \{shown} does not fit I64 (\{i64RangeText})"
-            None
-            None
-            TcAlone)
+        refuse
+          "integer literal \{shown} does not fit I64 (\{i64RangeText})"
+          None
     TCon tag _ =>
-      recordTypeError
-        mctx
-        (TcDiag
-          LIntOverflow
-          1
-          at
-          "integer literal \{shown} does not fit \{tag}"
-          (Some "only a `U64` or an `I64` holds a literal above 2^62")
-          None
-          TcAlone)
+      refuse
+        "integer literal \{shown} does not fit \{tag}"
+        (Some "only a `U64` or an `I64` holds a literal above 2^62")
     _ =>
-      recordTypeError
-        mctx
-        (TcDiag
-          LIntOverflow
-          1
-          at
-          "integer literal \{shown} fits only `U64` or `I64`, and its type here is undetermined"
-          (Some (wideAnnotateHelp shown negated))
-          None
-          TcAlone)
-  checkWideLiterals mctx rest
+      refuse
+        "integer literal \{shown} fits only `U64` or `I64`, and its type here is undetermined"
+        (Some (wideAnnotateHelp shown negated))
+
+-- An integer literal at [loc], or where the check runs, that its type cannot hold.
+refuseLiteral : ModuleCtx -> Option Loc -> String -> Option String -> Unit
+refuseLiteral mctx loc msg help =
+  recordTypeError
+    mctx
+    (TcDiag LIntOverflow 1 (orElseLoc loc mctx.mcLoc) msg help None TcAlone)
 
 -- INTEGER-TYPES-DESIGN §3.2 item 2: a literal whose type grounded to a fixed-width
 -- head must lie in that head's range, or it is `L-INT-OVERFLOW` naming the type and
@@ -132,27 +98,17 @@ checkFixedWidthLiterals mctx literals =
       TCon tag _ => match taggedFixedRange tag
         Some (lo, hi) =>
           if n < lo || n > hi then
-            recordTypeError
+            refuseLiteral
               mctx
-              (TcDiag
-                LIntOverflow
-                1
-                (orElseLoc loc mctx.mcLoc)
-                "integer literal \{n} does not fit \{tag} (\{lo}..\{hi})"
-                None
-                None
-                TcAlone)
+              loc
+              "integer literal \{n} does not fit \{tag} (\{lo}..\{hi})"
+              None
         None =>
           if isU64Head tag && n < 0 then
-            recordTypeError
+            refuseLiteral
               mctx
-              (TcDiag
-                LIntOverflow
-                1
-                (orElseLoc loc mctx.mcLoc)
-                "integer literal \{n} does not fit U64 (\{u64RangeText})"
-                None
-                None
-                TcAlone)
+              loc
+              "integer literal \{n} does not fit U64 (\{u64RangeText})"
+              None
       _ => ())
     literals
