@@ -26,6 +26,8 @@ import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omInsert, omLookup, OrdMap
 }
 import support.util.{contains, isNonEmptyL}
+import types.tc_method_env.{originMethodName}
+import types.tc_impl_env.{ieRowsAll}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
   ImplHead(..), InstanceFacts(..), InterfaceId(..), MethodBody(..),
@@ -42,9 +44,7 @@ import types.runtime_ops.{arithmeticTag}
 import types.scopes as Scopes
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import types.solver_contract.{ClassPredicate(..)}
-import types.tc_env.{
-  builtinClassOfMethod, builtinIfaceRef, ieRowsAll, originMethodName
-}
+import types.tc_env.{builtinClassOfMethod, builtinIfaceRef}
 import types.tc_mono.{
   monoUnboundIds, monoVecSameGiven, selectionArgKey, tyvarId
 }

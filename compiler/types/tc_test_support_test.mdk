@@ -33,15 +33,17 @@ import frontend.ast.{
   IfaceMethod(..), tyConBuiltin, ImplMethod(..), Lit(..), ImplSource(..)
 }
 import frontend.resolve_stamp.{stampDeclWith, stampTopScope}
+import types.tc_term_env.{withCtors}
+import types.tc_param_kinds.{declParamKinds}
+import types.tc_method_env.{methodEnvGo}
+import types.tc_impl_env.{buildImplEnvGo, implAccFinish}
+import types.tc_class_env.{buildClassEnvGo, classEnvFinish}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin, monoTyvarIds}
 import types.publish.{TcDiag(..), tcCode, tcMsg}
 import types.tc_decls.{kindIsDeclared, registerAllData, declEnvModule}
 import types.tc_scope.{insertRecordPop}
-import types.tc_env.{
-  aliasTable, buildClassEnvGo, buildImplEnvGo, classEnvFinish, declParamKinds,
-  implAccFinish, methodEnvGo, tabNameIndexOnto, tyTabKey, withCtors
-}
+import types.tc_env.{aliasTable, tabNameIndexOnto, tyTabKey}
 import types.scopes.{ScopeOwner(..), freshScope, openScopeCursor}
 import types.tc_state.{
   blankModuleCtx, currentScopeStore, emptyClassEnv, freshModuleCtx,

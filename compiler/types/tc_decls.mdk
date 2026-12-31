@@ -21,6 +21,17 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_term_env.{addCtor}
+import types.tc_param_kinds.{
+  appliedKinds, padAnns, declGradedScope, declKindEntriesIn, declKindsReadKnown,
+  declKindEntriesPublicIn, declKindsIn, declParamKinds, kindHasArrow
+}
+import types.tc_method_env.{methodEnvGo, methodSlotKey}
+import types.tc_malformed_heads.{markMalformedHeads}
+import types.tc_impl_env.{buildImplEnvGo, implAccFinish, implScopesOf}
+import types.tc_class_env.{
+  buildClassEnvGo, ceRowDoneKey, ceRowSupers, classEnvFinish
+}
 import types.tc_decls_kinds.{
   kindScopeOf, reportWrittenKinds, recoveredVariants, recoveredScope
 }
@@ -56,14 +67,10 @@ import types.tc_mono.{
 import types.tc_state.{emptyBuiltinClasses, envAt, envAtIfSome, mctxAtIfSome}
 import types.tc_env.{
   ifaceTabKey, publicDataDecls, aliasRow, aliasTable, aliasTableWith,
-  appliedKinds, tabNameLookup, tabNameIndex, tabNameIndexOnto, padAnns, addCtor,
-  buildClassEnvGo, buildImplEnvGo, builtinIfaceRef, ceRowDoneKey, ceRowSupers,
-  classEnvFinish, declEnvDeclsOf, declEnvImportClosure, declEnvRowVisible,
-  declEnvSiblingSees, declEnvVisibleTo, declGradedScope, declKindEntriesIn,
-  declKindsReadKnown, declKindEntriesPublicIn, declKindsIn, declParamKinds,
-  declTopFnNames, definersIn, graphPubDefiners, dtopFor, effTailNames,
-  implAccFinish, implScopesOf, markMalformedHeads, importLocFor, moduleReaches,
-  kindHasArrow, kindPublicDataDecl, methodEnvGo, methodSlotKey, namesToSet,
+  tabNameLookup, tabNameIndex, tabNameIndexOnto, builtinIfaceRef,
+  declEnvDeclsOf, declEnvImportClosure, declEnvRowVisible, declEnvSiblingSees,
+  declEnvVisibleTo, declTopFnNames, definersIn, graphPubDefiners, dtopFor,
+  effTailNames, importLocFor, moduleReaches, kindPublicDataDecl, namesToSet,
   publicDataDecl, rangedOver, removeAllS, sameIfaceDecl, tyTabKey, useModuleId
 }
 import types.tc_diag.{pushTypeErrorOncePerSite}

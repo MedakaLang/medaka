@@ -19,6 +19,7 @@ import frontend.ast.{
   Ns(..), Pat(..), PropParam(..), Route(..), Super(..), Ty(..), TyConOrigin(..),
   UseMember(..), UsePath(..), Variant(..), EvTable
 }
+import types.tc_impl_env.{ieUniverse}
 import types.runtime_types.{
   BinderRow(..), RuntimeType(..), addBinderRows, binderOrdinal, runtimeTypeOf
 }
@@ -48,7 +49,6 @@ import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), Behind(..), tcLoc}
 import types.tc_diag.{recordTypeError, typeErrorsArmed}
 import types.tc_unify.{isPoisoned}
-import types.tc_env.{ieUniverse}
 import types.tc_mono.{monoUnboundIds, monoVectorClosed, resultAfterArrows}
 import support.util.{
   anyList, dedupBy, filterList, isEmptyL, isNonEmptyL, lenKey, reverseL

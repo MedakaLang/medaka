@@ -13,6 +13,10 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
+import types.tc_term_env.{
+  extendLocalLet, extendLocalVar, extendLocalVars, lookupBinding,
+  lookupLocalFlag, lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
+}
 import types.tc_scheme.{
   instantiateValueTracked, predicateSlotCSlots, predicateSlotArgs
 }
@@ -104,10 +108,7 @@ import types.tc_state.{
   wMark,
   wWindow,
 }
-import types.tc_env.{
-  extendLocalLet, extendLocalVar, extendLocalVars, funClausePair, lookupBinding,
-  lookupLocalFlag, lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
-}
+import types.tc_env.{funClausePair}
 import types.tc_diag.{
   erredDuring, noteExprPart, noteTypeErrorDetected, pushTypeError,
   pushTypeErrorHelpFixAt, ppTypeHere, recordTypeError, wholeExprOf

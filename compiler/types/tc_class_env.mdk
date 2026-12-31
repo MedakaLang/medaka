@@ -1,0 +1,412 @@
+-- `ClassEnv` (`CE`), the interfaces of the graph: a row per declaration, built once from the
+-- syntax, and the reads of it at a module's ordinal.
+--
+-- Spec: DICT section 8 (identity-keyed tables).
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_diag` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import frontend.ast.{
+  Decl(..), IfaceMethod(..), KindAnn(..), Loc(..), Super(..), TabKey(..),
+  TyConOrigin(..)
+}
+import types.repr.{IfaceRef(..)}
+import types.tc_types.{
+  CeRow(..), ClassEnv(..), DeclEnvModule(..), GraphCtx(..), Kind(..),
+  CeMethod(..), MethodTy(..)
+}
+import support.name_index.{niFromPairs, niLookup}
+import support.ordmap.{
+  OrdMap,
+}
+import list.{
+  mapWithIndex,
+}
+import support.util.{
+  allList,
+  anyList,
+  filterList,
+  isEmptyL,
+  listLen,
+  reverseL,
+  zipL,
+}
+import types.registry.{
+  regInsertK, RegKey, regKeyOfTab, regKeyRender, regLookupK
+}
+
+import types.tc_env.{
+  ifaceTabKey, declEnvVisibleAt, tabNameIndexOnto, kindPublicDataDecl
+}
+import types.tc_param_kinds.{
+  padAnns, kindOfParams, KindReads(..), constraintHeadsIn, kindHasArrow,
+  kindHeadOf, declKindEntriesIn, declKindsReadKnown, headKindsIn, kindsEq,
+  declGradedScope, ifaceParamKindsDecl
+}
+
+-- The type parameters and direct supers of one interface, by identity.
+export
+superLookup : GraphCtx -> IfaceRef -> Option (List String, List Super)
+superLookup gctx ir =
+  let key = regKeyOfTab (ifaceTabKey ir.irOrigin ir.irName)
+  map
+    (row => (ceRowTyparams row, ceRowSupers row))
+    (ceLookupGraph key gctx.declEnvsRef.value.deIfaces)
+
+export
+ceRowOfIface : ClassEnv -> IfaceRef -> Option CeRow
+ceRowOfIface ce iface =
+  ceLookupGraph (regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName)) ce
+
+-- ═══ THE `CE` REGISTRY — CE-BLOCK-BEGIN (its data declarations are in compiler/types/tc_types.mdk) ═══
+
+ceRowKey : CeRow -> RegKey
+ceRowKey (CeRow k _ _ _ _ _ _ _ _) = k
+
+export
+ceRowOrd : CeRow -> Int
+ceRowOrd (CeRow _ o _ _ _ _ _ _ _) = o
+
+export
+ceRowIface : CeRow -> IfaceRef
+ceRowIface (CeRow _ _ ir _ _ _ _ _ _) = ir
+
+export
+ceRowTyparams : CeRow -> List String
+ceRowTyparams (CeRow _ _ _ tp _ _ _ _ _) = tp
+
+export
+ceRowMethods : CeRow -> List CeMethod
+ceRowMethods (CeRow _ _ _ _ ms _ _ _ _) = ms
+
+export
+ceRowSupers : CeRow -> List Super
+ceRowSupers (CeRow _ _ _ _ _ sups _ _ _) = sups
+
+export
+ceRowParamKinds : CeRow -> List (List Kind)
+ceRowParamKinds (CeRow _ _ _ _ _ _ pk _ _) = pk
+
+export
+ceRowRequired : CeRow -> List String
+ceRowRequired (CeRow _ _ _ _ _ _ _ req _) = req
+
+export
+ceRowLoc : CeRow -> Option Loc
+ceRowLoc (CeRow _ _ _ _ _ _ _ _ l) = l
+
+export
+classEnvFinish : ClassEnv -> ClassEnv
+classEnvFinish env = ClassEnv { env | ceRows = reverseL env.ceRows }
+
+-- [known] is the kind table the heads outside each module answer from, and
+-- [knownIndex] its name index (`tabNameIndex`): extended by a module's own heads, it
+-- need not be rebuilt over every head before it.
+export
+buildClassEnvGo : GraphCtx ->
+  List (TabKey, List Kind) ->
+  OrdMap (List (TabKey, List Kind)) ->
+  List DeclEnvModule ->
+  ClassEnv ->
+  ClassEnv
+buildClassEnvGo gctx known knownIndex xs0 env0 = go xs0 env0
+  where
+    go [] env = env
+    go (m :: rest) env =
+      let rows = match classEnvDeclFacts m.demDecls
+        [] => []
+        facts => classEnvModuleRows gctx known knownIndex m env facts
+      go rest (ceAddRows rows env)
+
+-- One module's interface rows, each built against the rows before it.  A
+-- parameter's kind may follow from a head of the module or from another of
+-- its interfaces (`ifaceParamKindsDecl`); where an interface names one
+-- declared at or after it, the rows are built again against the last
+-- round's until no kind changes.
+classEnvModuleRows : GraphCtx ->
+  List (TabKey, List Kind) ->
+  OrdMap (List (TabKey, List Kind)) ->
+  DeclEnvModule ->
+  ClassEnv ->
+  List IfaceFacts ->
+  List CeRow
+classEnvModuleRows gctx known knownIndex m env facts =
+  let heads =
+    headKindsIn (tabNameIndexOnto (ownKindEntries gctx known m) knownIndex)
+  let readsIn =
+    ce => KindReads {
+      krSlots = heads,
+      krHeads = heads,
+      krIfaces = ceParamKindsAt m.demOrd ce,
+    }
+  let roundOf =
+    rows => classEnvRowsOf gctx readsIn m.demOrd (ceAddRows rows env) facts
+  let first = roundOf []
+  if refersAhead facts then
+    classEnvRowsFix roundOf (listLen facts) first
+  else
+    first
+
+-- The kinds of [m]'s own heads.  Where every head is public and none reads
+-- the heads before it, they are the memo of its public ones, solved as
+-- `declEnvRowKindEntries` would solve them; with no heads before it, none
+-- can be read.
+ownKindEntries : GraphCtx ->
+  List (TabKey, List Kind) ->
+  DeclEnvModule ->
+  List (TabKey, List Kind)
+ownKindEntries gctx known m =
+  if allList
+      (d => isNone (kindHeadOf gctx True d) || kindPublicDataDecl d)
+      m.demDecls
+    && (isEmptyL known
+      || not (anyList (e => anyList kindHasArrow (snd e)) known)
+        && not (declKindsReadKnown gctx m.demDecls)) then
+    m.demKindEntries
+  else
+    declKindEntriesIn gctx known m.demDecls
+
+-- Whether an interface of [facts] names, in its `requires` or in a method's
+-- constraint, one declared at or after it.
+refersAhead : List IfaceFacts -> Bool
+refersAhead facts = go 0 facts
+  where
+    -- Of two declarations of a name the last place stands: it is the one a reader of
+    -- the name is before.
+    places =
+      niFromPairs (mapWithIndex (i (f : IfaceFacts) => (f.name, i)) facts)
+    go _ [] = False
+    go i ((IfaceFacts { methods, supers, ... }) :: rest) =
+      let ahead h = option False (>= i) (niLookup h places)
+      anyList (s => ahead s.superHead) supers
+        || anyList
+          ((IfaceMethod _ mty _ _) => anyList ahead (constraintHeadsIn mty))
+          methods
+        || go (i + 1) rest
+
+classEnvRowsFix : (List CeRow -> List CeRow) -> Int -> List CeRow -> List CeRow
+classEnvRowsFix roundOf fuel rows
+  | fuel <= 0 || not (anyList ceRowHasConstructorParam rows) = rows
+  | otherwise =
+    let next = roundOf rows
+    if sameCeRowKinds rows next then
+      next
+    else
+      classEnvRowsFix roundOf (fuel - 1) next
+
+ceRowHasConstructorParam : CeRow -> Bool
+ceRowHasConstructorParam r =
+  anyList (slots => kindHasArrow (kindOfParams slots)) (ceRowParamKinds r)
+
+sameCeRowKinds : List CeRow -> List CeRow -> Bool
+sameCeRowKinds (a :: as2) (b :: bs) =
+  allList
+      (pair => kindsEq (fst pair) (snd pair))
+      (zipL (ceRowParamKinds a) (ceRowParamKinds b))
+    && sameCeRowKinds as2 bs
+sameCeRowKinds [] [] = True
+sameCeRowKinds _ _ = False
+
+-- Each parameter's kind of the interface [o]/[n] as a reader at ordinal [cur]
+-- sees it, `None` for an interface it does not see.
+export
+ceParamKindsAt : Int -> ClassEnv -> TyConOrigin -> String -> Option (List Kind)
+ceParamKindsAt cur ce o n =
+  map
+    (row => map kindOfParams (ceRowParamKinds row))
+    (ceLookupAt (regKeyOfTab (ifaceTabKey o n)) cur ce)
+
+-- What one interface declaration gives its row (`classEnvRowsOf`).
+public export data IfaceFacts = IfaceFacts {
+  name : String,
+  typarams : List String,
+  kinds : List (Option KindAnn),
+  methods : List IfaceMethod,
+  supers : List Super,
+  origin : TyConOrigin,
+  nameLoc : Option Loc,
+}
+
+export
+classEnvDeclFacts : List Decl -> List IfaceFacts
+classEnvDeclFacts prog = flatMap classEnvDeclFact prog
+
+classEnvDeclFact : Decl -> List IfaceFacts
+classEnvDeclFact (DAttrib _ d) = classEnvDeclFact d
+classEnvDeclFact (DInterface { name, typarams, typaramKinds, supers, methods, ifaceOrigin, ifaceNameLoc, ... }) = [
+  IfaceFacts name typarams typaramKinds methods supers ifaceOrigin ifaceNameLoc,
+]
+classEnvDeclFact _ = []
+
+-- Each row read against [ce] with the rows before it added.
+classEnvRowsOf : GraphCtx ->
+  (ClassEnv -> KindReads) ->
+  Int ->
+  ClassEnv ->
+  List IfaceFacts ->
+  List CeRow
+classEnvRowsOf gctx readsIn ord ce0 xs0 = go ce0 xs0
+  where
+    go _ [] = []
+    go ce ((IfaceFacts name typarams kinds methods supers o loc) :: rest) =
+      let reads = readsIn ce
+      let scope = declGradedScope gctx typarams kinds
+      let row =
+        CeRow
+          (regKeyOfTab (ifaceTabKey o name))
+          ord
+          IfaceRef {
+            irName = name,
+            irOrigin = o,
+          }
+          typarams
+          (map (ceMethodOf scope) methods)
+          supers
+          (map
+            (pa =>
+              ifaceParamKindsDecl gctx reads (snd pa) (fst pa) supers methods)
+            (zipL typarams (padAnns typarams kinds)))
+          (requiredMethodNames methods)
+          loc
+      row :: go (ceInsertRow row ce) rest
+
+ceMethodOf : List (String, List Kind) -> IfaceMethod -> CeMethod
+ceMethodOf scope (IfaceMethod n ty _ _) =
+  CeMethod { cmName = n, cmType = ty, cmScope = scope }
+
+ceAddRows : List CeRow -> ClassEnv -> ClassEnv
+ceAddRows rows env = fold (acc r => ceInsertRow r acc) env rows
+
+ceInsertRow : CeRow -> ClassEnv -> ClassEnv
+ceInsertRow r env = ClassEnv { env |
+  ceRows = r :: env.ceRows,
+  ceByKey = regInsertK (ceRowKey r) r env.ceByKey,
+}
+
+-- THE ONE `CE` READ ACCESSOR — the ordinal-filtered lookup routed through
+-- `declEnvVisibleAt`.  `IE` reads are scoped by the env's `ieScope`, not by the
+-- ordinal, so `CE` and the name tables are what keep this predicate live.  Looks up by IDENTITY rather than collecting a
+-- candidate set, per the shape argued at `ClassEnv` above.
+--
+-- This said "no caller today — construction only, per this unit's bar" while it was
+-- #1519's. Production callers include `ceSlotKindsAt` (graded impl-head kinds),
+-- `ifaceDfsCycleOneSuper` following a superinterface edge by identity, and
+-- `ceMethodTyAt` checking impl bodies; `ceRowsVisibleAt`/`ceRowsOwnedBy` are its population peers on the
+-- same ordinal predicate.  Anything reaching `ceByKey` directly instead of through
+-- here would bypass `declEnvVisibleAt` and silently widen the `CE` axis — which
+-- the name axis keeps on the ordinal; instance candidacy is the env's scope.
+export
+ceLookupAt : RegKey -> Int -> ClassEnv -> Option CeRow
+ceLookupAt key cur env = do
+  r <- regLookupK key env.ceByKey
+  if declEnvVisibleAt cur (ceRowOrd r) then Some r else None
+
+-- An interface named by a RESOLVED reference: the reference's origin was bound by
+-- resolve at a site that could see the declaration, so no ordinal filter applies.
+-- Reached from the superclass closure, whose seeds are resolved predicate
+-- interfaces and whose edges are `Super` occurrences stamped by resolve.
+ceLookupGraph : RegKey -> ClassEnv -> Option CeRow
+ceLookupGraph key env = regLookupK key env.ceByKey
+
+-- ── the two reads of a set of rows ────────────────────────────────────────
+-- `ceRowsVisibleAt` gives the rows of the prelude, of every earlier module and of the
+-- reader: what `checkInterfaceCycles` needs, since a cycle may close through an imported
+-- superinterface.  `ceRowsOwnedBy` gives the reader's own: what `checkPhantomMethods`
+-- needs, since the wider set would report an imported interface's phantom method once
+-- for each importing module.
+export
+ceRowsVisibleAt : Int -> ClassEnv -> List CeRow
+ceRowsVisibleAt cur env =
+  filterList (r => declEnvVisibleAt cur (ceRowOrd r)) env.ceRows
+
+export
+ceRowsOwnedBy : Int -> ClassEnv -> List CeRow
+ceRowsOwnedBy cur env = filterList (r => ceRowOrd r == cur) env.ceRows
+
+-- Slot [i]'s declared kind signature for interface [key], at the reading
+-- module's ordinal.  `ceRowParamKinds` is POSITIONAL with the interface's type parameters and
+-- holds each parameter's resolved slot kinds (`ifaceParamKindsDecl`).  An
+-- out-of-range slot ABSTAINS
+-- (`None`): the wrong number of interface arguments is `reportIfaceArity`'s error.
+export
+ceSlotKindsAt : RegKey -> Int -> Int -> ClassEnv -> Option (List Kind)
+ceSlotKindsAt key cur i env = do
+  r <- ceLookupAt key cur env
+  nthKindList i (ceRowParamKinds r)
+
+-- Interface [key]'s REQUIRED-method names at the reading module's
+-- ordinal — the one source of required-method names for impl completeness; no
+-- registry lookup or bare first-match scan stands beside it.
+--
+-- It goes through `ceLookupAt`: a read of `ceByKey` of its own would skip
+-- `declEnvVisibleAt` and see interfaces of later modules.
+--
+-- MISS POLICY, and it is the unit's primary hazard: `None` means "no interface of
+-- that IDENTITY is visible here", and `implCompletenessMsgsOfMap`'s `None` arm is `[]`
+-- — i.e. a miss produces NO diagnostic, a silent accept.  That is a severity
+-- INCREASE relative to a wrong-but-loud answer, so the population equality this
+-- lookup rests on is what the unit owes evidence for, not the key (which does not
+-- move on the Module arm — see `CeRow`'s field paragraph).
+export
+ceRequiredAt : RegKey -> Int -> ClassEnv -> Option (List String)
+ceRequiredAt key cur env = map ceRowRequired (ceLookupAt key cur env)
+
+nthKindList : Int -> List (List Kind) -> Option (List Kind)
+nthKindList _ [] = None
+nthKindList i (k :: rest)
+  | i == 0 = Some k
+  | otherwise = nthKindList (i - 1) rest
+
+export
+ceRowMethodNames : CeRow -> List String
+ceRowMethodNames r = map (m => m.cmName) (ceRowMethods r)
+
+-- the names of an interface's REQUIRED methods (those whose merged IfaceMethod
+-- carries NO default body).  This is called once per interface at
+-- `CeRow` construction (`classEnvRowsOf`) rather than once per impl-check, and it is
+-- a pure computation, so nothing stores it.
+requiredMethodNames : List IfaceMethod -> List String
+requiredMethodNames [] = []
+requiredMethodNames ((IfaceMethod n _ None _) :: rest) =
+  n :: requiredMethodNames rest
+requiredMethodNames ((IfaceMethod _ _ (Some _) _) :: rest) =
+  requiredMethodNames rest
+
+export
+ceRowIfaceName : CeRow -> String
+ceRowIfaceName r = match ceRowIface r
+  IfaceRef { irName = n, ... } => n
+
+-- The visited-set identity, rendered once.  `regKeyRender` is `RegKey`'s own
+-- collision-free renderer, so two same-spelled interfaces in unrelated modules
+-- get DIFFERENT set members — which is the whole point of the re-key.
+export
+ceRowDoneKey : CeRow -> String
+ceRowDoneKey r = regKeyRender (ceRowKey r)
+
+-- ── CE-BLOCK-END ─────────────────────────────────────────────────
+
+-- Resolve an impl body's declared method type from the identity-keyed class row at
+-- this module's ordinal.  The row owns the interface typarams and keeps each raw Ty
+-- beside its graded scope, so the body cannot be checked under another interface's
+-- same-spelled method.  Reading through ceLookupAt retains declaration visibility and
+-- avoids a whole-program scan per impl method.
+export
+ceMethodTyAt : IfaceRef -> String -> Int -> ClassEnv -> Option MethodTy
+ceMethodTyAt iface mname cur ce =
+  let key = regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName)
+  do
+    row <- ceLookupAt key cur ce
+    ceMethodTyIn (ceRowTyparams row) mname (ceRowMethods row)
+
+ceMethodTyIn : List String -> String -> List CeMethod -> Option MethodTy
+ceMethodTyIn typarams mname xs0 = go xs0
+  where
+    go [] = None
+    go (m :: rest)
+      | m.cmName == mname = Some MethodTy {
+        mtTyparams = typarams,
+        mtType = m.cmType,
+        mtScope = m.cmScope,
+      }
+      | otherwise = go rest

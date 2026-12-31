@@ -12,6 +12,7 @@
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
+import types.tc_term_env.{lookupBinding}
 import types.tc_types.{
   BindingRole(..),
   grantTopKey,
@@ -43,7 +44,6 @@ import types.tc_mono.{
   tyArrowCount,
 }
 import types.tc_state.{currentScopeStore, wPushAll, wRestore, wWindow}
-import types.tc_env.{lookupBinding}
 import types.tc_diag.{pushTypeErrorOncePerSite}
 import types.tc_unify.{captureScope}
 import types.tc_solve.{isLocalAbsName}

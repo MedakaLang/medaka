@@ -23,6 +23,14 @@
 -- `tc_module`.
 
 import frontend.route.{instanceRoute}
+import types.tc_method_env.{originMethodName}
+import types.tc_malformed_heads.{openMalformedHead}
+import types.tc_impl_env.{
+  scopeRows, ieCandidatesForIface, ieCandidatesForMethod, ieDefinesReqMethodAt,
+  ieIfaceHeadRows, ieRowHeadTriple, ieRowIface, ieRowOfIface, ieRowsAll,
+  ieRowTys, dispHeadTab
+}
+import types.tc_class_env.{superLookup}
 import types.tc_types.{
   DispatchTrace(..),
   SelectionNote(..),
@@ -115,24 +123,7 @@ import types.effect_authority.{
   isClosedLevel,
 }
 import types.tc_env.{
-  scopeRows,
-  ieCandidatesForIface,
-  ieCandidatesForMethod,
-  ieDefinesReqMethodAt,
-  ieIfaceHeadRows,
-  ieRowHeadTriple,
-  ieRowIface,
-  ieRowOfIface,
-  ieRowsAll,
-  ieRowTys,
-  originMethodName,
-  sameIfaceDecl,
-  superLookup,
-  builtinClassOfMethod,
-  builtinIfaceRef,
-  dispHeadTab,
-  oblIfaceKey,
-  openMalformedHead,
+  sameIfaceDecl, builtinClassOfMethod, builtinIfaceRef, oblIfaceKey
 }
 import types.publish.{Clash(..)}
 import types.tc_diag.{

@@ -21,6 +21,7 @@
 -- `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
+import types.tc_param_kinds.{appliedKinds}
 import types.tc_types.{
   WholeLabelRead(..),
   AbsorptionEvent(..),
@@ -87,7 +88,7 @@ import types.tc_state.{
   wPush,
   currentScopeStore,
 }
-import types.tc_env.{appliedKinds, declTopFnNames, domainHasPatterns, tyTabKey}
+import types.tc_env.{declTopFnNames, domainHasPatterns, tyTabKey}
 import frontend.ast_walk.{firstExprLoc}
 import types.tc_diag.{
   firstTupleCallHint, noteTypeErrorDetected, pushTypeError, pushTypeErrorAt,

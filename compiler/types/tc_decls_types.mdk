@@ -22,6 +22,11 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_param_kinds.{
+  appliedKinds, kindEq, kindsEq, kindParams, anyKRow, ifaceParamKindsOf,
+  kindAnnSlots, padAnns
+}
+import types.tc_class_env.{ceLookupAt, ceRowParamKinds}
 import types.tc_decls_alias.{
   aliasParamLabels, expandAliasHeadTy, refuseUnplacedParams, substRowTailsAt
 }
@@ -97,24 +102,8 @@ import types.tc_diag_text.{
 }
 import types.tc_state.{emptySigVars, mctxAtIfSome}
 import types.tc_env.{
-  aliasRow,
-  appliedKinds,
-  tabNameLookup,
-  kindEq,
-  kindParams,
-  anyKRow,
-  ceLookupAt,
-  ceRowParamKinds,
-  declEnvsOrdOf,
-  domainHasPatterns,
-  dtopFor,
-  effTailNames,
-  ifaceParamKindsOf,
-  ifaceTabKey,
-  kindAnnSlots,
-  padAnns,
-  removeAllS,
-  tyTabKey,
+  aliasRow, tabNameLookup, declEnvsOrdOf, domainHasPatterns, dtopFor,
+  effTailNames, ifaceTabKey, removeAllS, tyTabKey
 }
 import types.tc_diag.{
   pushTypeError,
@@ -237,7 +226,6 @@ import types.effect_param_decode.{
   writtenParam,
 }
 import types.registry.{regKeyOfTab}
-export import types.tc_env.{kindsEq}
 
 -- The effect-label domain registry maps a label's identity key (`labelKey`) to the
 -- top param of its declared domain.  A `PPrefix None` entry means "Prefix domain

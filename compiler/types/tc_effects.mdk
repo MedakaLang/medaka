@@ -11,6 +11,11 @@
 -- `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
+import types.tc_term_env.{
+  lookupVar, envVarType, envAlphaLets, lookupLocalFlag, lookupStandaloneValue
+}
+import types.tc_param_kinds.{appliedKinds, declGradedScope}
+import types.tc_method_env.{methodArgs}
 import types.tc_decls_alias.{expandAliasHeadTy}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
@@ -86,20 +91,7 @@ import types.tc_diag_text.{
 import types.tc_carried.{goalRoles, goalsReachingOut}
 import types.tc_solve_givens.{predicateSlotKnownArgs, stateContext}
 import types.tc_state.{mctxAt, wMark, wSnapshot}
-import types.tc_env.{
-  appliedKinds,
-  declGradedScope,
-  effTailNames,
-  funClausePair,
-  lookupVar,
-  methodArgs,
-  removeAllS,
-  tyTabKey,
-  envVarType,
-  envAlphaLets,
-  lookupLocalFlag,
-  lookupStandaloneValue,
-}
+import types.tc_env.{effTailNames, funClausePair, removeAllS, tyTabKey}
 import types.tc_diag.{
   pushTypeError, pushTypeErrorAt, pushTypeErrorHelp, pushTypeErrorOnceAt
 }

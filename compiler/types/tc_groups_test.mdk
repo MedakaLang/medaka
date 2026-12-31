@@ -22,6 +22,7 @@ import test.{
   expectFalse,
   expectTrue,
 }
+import types.tc_term_env.{addCtor}
 import types.effect_authority.{Authority(..)}
 import frontend.ast.{
   unminted,
@@ -46,7 +47,7 @@ import frontend.parser.{parse, parseLocated}
 import types.repr.{AuthResidual(..), Mono(..), ppMono}
 import types.tc_mono.{monoScheme, tconBuiltin}
 import types.tc_grants.{clausesOf}
-import types.tc_env.{addCtor, declTopFnNames, funDefs}
+import types.tc_env.{declTopFnNames, funDefs}
 import types.tc_groups.{
   allEVars,
   checkAnnotTooGeneral,

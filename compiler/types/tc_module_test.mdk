@@ -16,7 +16,7 @@ import types.tc_occurrence_test.{
   firstMethodRow, methodReturnProbeRequest, methodReturnProbeCodes,
   methodReturnProbeScope, methodReturnProbeSpelling, inFreshRun
 }
-import types.tc_env_test.{buildFlatImplEnv}
+import types.tc_impl_env_test.{buildFlatImplEnv}
 import support.diag_codes.{DiagCode(..), codeText}
 import frontend.exhaust.{oracleAccEmpty}
 import frontend.resolved_check.{GlobalStanding(..)}

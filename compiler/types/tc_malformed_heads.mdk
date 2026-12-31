@@ -1,0 +1,287 @@
+-- Impls whose head is not well formed: an argument count its interface does not have, or an
+-- argument of another kind.  The impl is reported where it is declared; these say whether a
+-- goal reaches one, so that the goal is not reported a second time, and whether a goal is
+-- itself ill kinded.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_diag` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.tc_mono.{matchTyMonos, tyAppSpine}
+import frontend.ast.{TabKey(..), Ty(..), TyConOrigin(..), mapTyFull}
+import types.repr.{IfaceRef(..), Mono(..), normalize}
+import types.tc_types.{
+  ClassEnv(..), ImplEnv(..), ImplRow(..), Kind(..), ModuleCtx(..), AliasDecl
+}
+import support.ordmap.{
+  omSize,
+  OrdMap,
+}
+import list.{
+  drop,
+  filterMap,
+  get,
+  mapWithIndex,
+  take,
+}
+import support.util.{
+  anyList,
+  listLen,
+}
+
+import types.tc_class_env.{ceRowOfIface, ceRowTyparams, ceParamKindsAt}
+import types.tc_env.{tyTabKey, declEnvsOrdOf, tabNameLookup}
+import types.tc_impl_env.{
+  ieRowIface, ieRowRequires, scopeRows, ieRowsAll, ieRowsRequiring,
+  ieRowIfaceMatches, ieRowOfIface, ieRowTys
+}
+import types.tc_param_kinds.{kindOfParams, kindClashes, headKindsIn}
+
+-- An alias left in an impl's head is one applied to the wrong number of arguments:
+-- `stampGraphDecls` expands every other.  The impl's own check reports it, and nothing
+-- says which type its writer meant, so every other reader of the head takes any type at
+-- that position (`openMalformedHead`).
+export
+markMalformedHeads : OrdMap (List (TabKey, AliasDecl)) -> ImplEnv -> ImplEnv
+markMalformedHeads byName env = ImplEnv { env |
+  ieMalformedHeads =
+    omSize byName > 0
+      && anyList
+        (row => anyList (tyHoldsAlias byName) (ieRowTys row))
+        env.ieRows,
+}
+
+tyHoldsAlias : OrdMap (List (TabKey, AliasDecl)) -> Ty -> Bool
+tyHoldsAlias aliases ty =
+  snd
+    (mapTyFull
+      (t => match t
+        TyCon { tyConName = n, tyConOrigin = o } =>
+          (t, isSome (tabNameLookup aliases (tyTabKey o n)))
+        _ => (t, False))
+      ty)
+
+-- Whether an impl of [iface] whose head its own check rejects admits the goal [args].
+export
+malformedHeadReaches : ModuleCtx -> IfaceRef -> List Mono -> Bool
+malformedHeadReaches mctx iface args =
+  headsMayBeMalformed mctx
+    && anyList
+      ((owner, opened) =>
+        ieRowIfaceMatches owner iface && isSome (matchTyMonos opened args))
+      (malformedHeads mctx)
+
+-- The heads and the `requires` of the impls in scope their own checks reject, opened
+-- (`openedHead`), each with its interface.  A `requires` poses its goal wherever the
+-- impl is used, over a type nothing can have an impl for.  A goal is reported once the
+-- module's declarations are registered, so the answer to the first holds for every
+-- later one.
+malformedHeads : ModuleCtx -> List (IfaceRef, List Ty)
+malformedHeads mctx = match mctx.mcCells.malformedHeadsRef.value
+  Some heads => heads
+  None =>
+    let impls = mctx.mcCells.bodyImplEnvRef.value
+    let openedOf (iface, tys) =
+      map (opened => (iface, opened)) (openedHead mctx iface tys)
+    let heads =
+      filterMap
+        openedOf
+        (map (row => (ieRowIface row, ieRowTys row)) (ieRowsAll impls)
+          ++ flatMap requiredHeads (ieRowsRequiring impls))
+    mctx.mcCells.malformedHeadsRef := Some heads
+    heads
+
+requiredHeads : ImplRow -> List (IfaceRef, List Ty)
+requiredHeads row =
+  map
+    (r => (
+      IfaceRef { irName = r.requireHead, irOrigin = r.requireOrigin },
+      r.requireArgs,
+    ))
+    (ieRowRequires row)
+
+-- Whether the goal [args] of [iface] is one a wrong number of interface arguments
+-- explains: the goal has another number than [iface] has parameters, as a refused
+-- constraint poses it, or a head with another number agrees with it on the
+-- arguments both have.
+export
+wrongCountReaches : ClassEnv -> ImplEnv -> IfaceRef -> List Mono -> Bool
+wrongCountReaches ce env iface args =
+  let agrees =
+    tys =>
+      let shared = min (listLen tys) (listLen args)
+      isSome (matchTyMonos (take shared tys) (take shared args))
+  match ceRowOfIface ce iface
+    None => False
+    Some row =>
+      listLen args /= listLen (ceRowTyparams row)
+        || anyList
+          (r => ieRowOfIface iface r && agrees (ieRowTys r))
+          (scopeRows env.ieScope env.ieWrongCount)
+
+-- A constructor applied to the wrong arguments for its kinds is reported before any
+-- goal is solved, and a misapplied alias is marked when the graph's impls are filed, so
+-- with neither no head is judged.
+headsMayBeMalformed : ModuleCtx -> Bool
+headsMayBeMalformed mctx =
+  mctx.mcGraph.typeErrorsSticky.value
+    || mctx.mcCells.bodyImplEnvRef.value.ieMalformedHeads
+
+-- The head [tys] of an impl of [iface] with any type at each position holding a
+-- misapplied alias or a constructor that is not of the position's kind; `None` for a
+-- head with neither.
+export
+openedHead : ModuleCtx -> IfaceRef -> List Ty -> Option (List Ty)
+openedHead mctx iface tys
+  | headsMayBeMalformed mctx =
+    let slots = map Some (ifaceKindsHere mctx iface)
+    match openHeadTys (headJudgeOf mctx) slots "0" tys
+      (opened, True) => Some opened
+      (_, False) => None
+  | otherwise = None
+
+-- [row]'s head as a reader other than the impl's own check takes it.
+export
+openMalformedHead : ModuleCtx -> ImplRow -> List Ty
+openMalformedHead mctx row =
+  match openedHead mctx (ieRowIface row) (ieRowTys row)
+    Some opened => opened
+    None => ieRowTys row
+
+-- The kinds of [iface]'s parameters, none for an interface not known here.
+ifaceKindsHere : ModuleCtx -> IfaceRef -> List Kind
+ifaceKindsHere mctx iface =
+  let envs = mctx.mcGraph.declEnvsRef.value
+  let cur = declEnvsOrdOf mctx.mcCells.currentModuleRef.value envs
+  optionOr [] (ceParamKindsAt cur envs.deIfaces iface.irOrigin iface.irName)
+
+-- What an impl's head is judged with: the parameter kinds of a type constructor, and
+-- whether a name is an alias.
+data HeadJudge = HeadJudge {
+  hjKinds : TyConOrigin -> String -> Option (List Kind),
+  hjAlias : TyConOrigin -> String -> Bool,
+}
+
+headJudgeOf : ModuleCtx -> HeadJudge
+headJudgeOf mctx = HeadJudge {
+  hjKinds = headKindsIn mctx.mcCells.dataParamNameIndexRef.value,
+  hjAlias =
+    o n =>
+      isSome
+        (tabNameLookup
+          mctx.mcGraph.declEnvsRef.value.deAliasesByName
+          (tyTabKey o n)),
+}
+
+-- Whether a head whose parameters have kinds [params], applied to [nArgs] arguments, is
+-- refused at a position of kind [want].  Neither unknown kind is judged.
+kindMisfits : Option Kind -> Option (List Kind) -> Int -> Bool
+kindMisfits _ None _ = False
+kindMisfits want (Some params) nArgs =
+  nArgs > listLen params
+    || (match want
+      Some k => kindClashes (kindOfParams (drop nArgs params)) k
+      None => False)
+
+-- [tys] at positions of kinds [wants], each refused occurrence, its arguments
+-- included, replaced by a variable of its own, and whether there was one.  The
+-- variable is named by its place, [at] and the argument positions below it: a digit
+-- starts no name a program writes, and a dot would make it an alias's parameter
+-- (`unplacedParam` in types/tc_diag_text).
+openHeadTys : HeadJudge ->
+  List (Option Kind) ->
+  String ->
+  List Ty ->
+  (List Ty, Bool)
+openHeadTys judge wants at tys =
+  let opened =
+    mapWithIndex
+      (i t =>
+        openHeadTy
+          judge
+          (optionOr None (get i wants))
+          "\{at}/\{intToString i}"
+          t)
+      tys
+  (map fst opened, anyList snd opened)
+
+openHeadTy : HeadJudge -> Option Kind -> String -> Ty -> (Ty, Bool)
+openHeadTy judge want at ty
+  | option False takesTerm want && isPlainType ty = (TyVar at, True)
+  | otherwise = openTypeHead judge want at ty
+
+-- Whether a position of kind [k] takes a row or an authority, for which no plain type
+-- stands (`rowArgOf`, `authArgOf` in types/tc_decls_types).
+takesTerm : Kind -> Bool
+takesTerm (KRow | KAuth _ _) = True
+takesTerm (KType | KArrow _ _) = False
+
+isPlainType : Ty -> Bool
+isPlainType (TyCon {} | TyApp _ _ | TyFun _ _ | TyTuple _) = True
+isPlainType _ = False
+
+openTypeHead : HeadJudge -> Option Kind -> String -> Ty -> (Ty, Bool)
+openTypeHead judge want at ty = match tyAppSpine ty
+  (hd@(TyCon { tyConName = n, tyConOrigin = o }), args) =>
+    let params = judge.hjKinds o n
+    if judge.hjAlias o n || kindMisfits want params (listLen args) then
+      (TyVar at, True)
+    else
+      openHeadArgs judge (map Some (optionOr [] params)) at hd args
+  (TyFun a b, []) => match openHeadTys judge [Some KType, Some KType] at [a, b]
+    ([a2, b2], found) => (TyFun a2 b2, found)
+    _ => (ty, False)
+  (TyTuple ts, []) =>
+    let (opened, found) = openHeadTys judge (map (_ => Some KType) ts) at ts
+    (TyTuple opened, found)
+  (hd, args) => openHeadArgs judge [] at hd args
+
+openHeadArgs : HeadJudge ->
+  List (Option Kind) ->
+  String ->
+  Ty ->
+  List Ty ->
+  (Ty, Bool)
+openHeadArgs judge wants at hd args =
+  let (opened, found) = openHeadTys judge wants at args
+  (fold (acc arg => TyApp acc arg) hd opened, found)
+
+-- Whether the goal [args] of [iface] is over a type that is of no kind, as one taken
+-- from a refused written type is.  Unification keeps kinds, so no other goal is.
+export
+goalIsIllKinded : ModuleCtx -> IfaceRef -> List Mono -> Bool
+goalIsIllKinded mctx iface args =
+  mctx.mcGraph.typeErrorsSticky.value
+    && anyMisfit
+      (headKindsIn mctx.mcCells.dataParamNameIndexRef.value)
+      (map Some (ifaceKindsHere mctx iface))
+      args
+
+anyMisfit : (TyConOrigin -> String -> Option (List Kind)) ->
+  List (Option Kind) ->
+  List Mono ->
+  Bool
+anyMisfit kinds wants monos =
+  anyList
+    identity
+    (mapWithIndex
+      (i m => monoMisfits kinds (optionOr None (get i wants)) m)
+      monos)
+
+monoMisfits : (TyConOrigin -> String -> Option (List Kind)) ->
+  Option Kind ->
+  Mono ->
+  Bool
+monoMisfits kinds want mono = match monoAppSpine mono
+  (TCon n o, args) =>
+    let params = kinds o n
+    kindMisfits want params (listLen args)
+      || anyMisfit kinds (map Some (optionOr [] params)) args
+  (TFun a _ b, []) => anyMisfit kinds [Some KType, Some KType] [a, b]
+  (_, args) => anyMisfit kinds [] args
+
+monoAppSpine : Mono -> (Mono, List Mono)
+monoAppSpine mono = go [] mono
+  where
+    go args m = match normalize m
+      TApp f x => go (x :: args) f
+      hd => (hd, args)

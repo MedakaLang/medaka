@@ -13,6 +13,14 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_term_env.{
+  envAlphaLets, extendLocalVar, lookupCtorIdent, seedAlphaLets
+}
+import types.tc_method_env.{originMethodName}
+import types.tc_impl_env.{
+  ieRowIface, ieRowInst, ieRowOrd, ieRowTys, ieRowsOwnedBy, implMethodNameTc
+}
+import types.tc_class_env.{ceLookupAt, ceRowOrd}
 import types.tc_scheme.{generalizeBindingDeclared, quantifiesNothing}
 import types.tc_decls_kinds.{writtenTypeRecovers}
 import support.diag_codes.{DiagCode(..)}
@@ -92,24 +100,7 @@ import types.tc_diag_text.{
 }
 import types.tc_state.{mctxAtIfSome, wLive}
 import types.tc_env.{
-  builtinIfaceRef,
-  ceLookupAt,
-  ceRowOrd,
-  envAlphaLets,
-  extendLocalVar,
-  foldFunClauses,
-  funClausePair,
-  ieRowIface,
-  ieRowInst,
-  ieRowOrd,
-  ieRowTys,
-  ieRowsOwnedBy,
-  ifaceTabKey,
-  implMethodNameTc,
-  lookupCtorIdent,
-  namesToSet,
-  originMethodName,
-  seedAlphaLets,
+  builtinIfaceRef, foldFunClauses, funClausePair, ifaceTabKey, namesToSet
 }
 import types.tc_diag.{
   boundaryOwnsOpen, ppTypeHere, pushTypeError, pushTypeErrorAt,

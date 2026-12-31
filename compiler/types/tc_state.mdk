@@ -283,8 +283,6 @@ export
 emptyClassEnv : ClassEnv
 emptyClassEnv = ClassEnv { ceRows = [], ceByKey = regEmpty, ceAcyclic = False }
 
--- ── CE-BLOCK-END ─────────────────────────────────────────────────
-
 export
 emptyMethodEnv : MethodEnv
 emptyMethodEnv = MethodEnv {

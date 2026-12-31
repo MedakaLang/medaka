@@ -42,6 +42,12 @@
 -- is no second stamper order; `checkOne*` and `elaborateOneFacts`
 -- supply the one-module entry surface.
 
+import types.tc_method_env.{ifaceNamedMethodRows, importerMethodRows}
+import types.tc_impl_env.{
+  ieRowInst, ieRowMethodNames, ieRowOrd, ieRowsAll, ieRowTriple, instRefMid,
+  instRefSeq
+}
+import types.tc_class_env.{ceLookupAt, ceRowMethodNames, ceRowRequired}
 import types.tc_scheme.{
   instantiateTracked, recordSchemeCallObligations, lookupSchemeObls
 }
@@ -306,10 +312,8 @@ import types.tc_state.{
   noteHighWater, noteInterners, raiseToHighWater, wMark, emptyDeclEnvAcc
 }
 import types.tc_env.{
-  aliasOwnAt, aliasUniverseAt, ceLookupAt, ceRowMethodNames, ceRowRequired,
-  funDefs, ieRowInst, ieRowMethodNames, ieRowOrd, ieRowsAll, ieRowTriple,
-  ifaceNamedMethodRows, ifaceTabKey, instRefMid, instRefSeq, importerMethodRows,
-  namesToSet, ordOfIndex, publicDataDecls
+  aliasOwnAt, aliasUniverseAt, funDefs, ifaceTabKey, namesToSet, ordOfIndex,
+  publicDataDecls
 }
 import types.tc_diag_text.{
   prependConflict,

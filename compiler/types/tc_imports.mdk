@@ -16,6 +16,7 @@ import frontend.ast.{
 import frontend.visibility.{explicitOverWild, useModId, writtenImportsOf}
 import support.ordmap.{omEmpty, omHasKey, omLookup, OrdMap}
 import support.util.{filterList, orElseOpt, preludeModuleId}
+import types.tc_term_env.{addCtor}
 import types.registry.{SpellingPop, spInsert, spLookupIdent}
 import types.repr.{Scheme, VecObl}
 import types.tc_decls.{
@@ -24,8 +25,8 @@ import types.tc_decls.{
 }
 import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
 import types.tc_env.{
-  addCtor, declEnvRowVisible, declEnvSiblingSees, declEnvVisibleTo,
-  declTopFnNames, importedBindings, namesToSet, publicDataDecl
+  declEnvRowVisible, declEnvSiblingSees, declEnvVisibleTo, declTopFnNames,
+  importedBindings, namesToSet, publicDataDecl
 }
 import types.tc_infer_records.{recordFieldNames}
 import types.tc_mark.{preludeDictNamesIn}

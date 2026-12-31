@@ -31,6 +31,8 @@ import frontend.ast.{
   Constraint(..), Decl(..), IfaceMethod(..), Require(..), Ty(..), tabKeyName
 }
 import support.ordmap.{omEmpty, omKeys, omLookup}
+import types.tc_term_env.{lookupCtor, lookupRecordByName}
+import types.tc_param_kinds.{declKindEntriesIn}
 import types.repr.{ppMono, ppScheme, ppTy}
 import types.tc_types.{
   CeRow(..),
@@ -42,9 +44,7 @@ import types.tc_types.{
   ModuleBindings(..),
   ExportBinding(..),
 }
-import types.tc_env.{
-  aliasTable, lookupCtor, lookupRecordByName, declKindEntriesIn
-}
+import types.tc_env.{aliasTable, aliasUniverseAt, definersIn}
 import types.tc_state.{probeGraphCtx, initialModuleCtx, emptyDeclEnvAcc}
 import types.typecheck.{defaultDriveInputs}
 import types.tc_mark_test.{answersOf, stampedUnits}
@@ -92,10 +92,8 @@ import frontend.ast.{
   tyConBuiltin
 }
 import support.ordmap.{OrdMap, omFromNames, omFromPairs}
-import types.tc_env.{aliasUniverseAt}
 import types.tc_state.{emptyDataEnv}
 import support.util.{joinWith, listLen, lookupAssoc, reverseL}
-import types.tc_env.{definersIn}
 
 -- the population half: `kindHeadOf` mirrors `registerData`/`registerVariants` ARM FOR
 -- ARM.  `registerData` unwraps `DAttrib`, so this mirror unwraps with it.  Keeping the

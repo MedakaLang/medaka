@@ -16,6 +16,11 @@
 -- tested in `tc_mark_test`, which reuses the fixtures here that build a marking and read its
 -- clauses.
 
+import types.tc_term_env.{
+  extendBindings, ordinaryEnvBinding, extendMethodRow, extendVar
+}
+import types.tc_method_env.{methodEnvGo, methodSlotKey}
+import types.tc_impl_env.{ieUniverse}
 import types.tc_scheme.{instantiateMethodTracked}
 import types.tc_decls.{ifaceMethodSchemeRows, declEnvModule}
 import test.{
@@ -55,10 +60,6 @@ import types.repr.{
   Scheme(..),
   VecObl(..),
   ppMono,
-}
-import types.tc_env.{
-  extendBindings, ordinaryEnvBinding, ieUniverse, extendMethodRow, extendVar,
-  methodEnvGo, methodSlotKey
 }
 import types.tc_mono.{monoScheme, argMentions, stripTyConstraints}
 import types.tc_mark.{
@@ -115,7 +116,7 @@ import types.tc_mono.{
 import types.tc_state.{emptyMethodEnv, freshGraphRun}
 import types.tc_unify.{unify}
 import types.tc_solve.{methodReturnArgs}
-import types.tc_env_test.{buildFlatImplEnv}
+import types.tc_impl_env_test.{buildFlatImplEnv}
 import types.tc_solve_check.{checkCallObligationsU}
 import support.diag_codes.{codeText}
 import types.tc_diag.{tcCode}

@@ -45,9 +45,10 @@ import frontend.ast.{
 import frontend.desugar.{desugar}
 import frontend.parser.{parse}
 import list.{drop, unique, range, reverse, sort, zip}
+import types.tc_term_env.{extendVar}
 import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), ppMono}
-import types.tc_env.{builtinClassName, extendVar}
+import types.tc_env.{builtinClassName}
 import types.tc_infer.{
   appArgLoc,
   checkDeferredMatches,

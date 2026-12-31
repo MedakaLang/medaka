@@ -12,6 +12,20 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`.
 
+import types.tc_term_env.{
+  ordinaryEnvBinding, bindingWithStandalone, extendBindings, extendLocalVar,
+  extendMethodRows, extendTermBindings, extendVars, legacyMethodSchemes,
+  withCtors
+}
+import types.tc_method_env.{
+  emptyMethodModulePredicateSlots, ifaceMethodNames, methodRowsByIdentity,
+  methodSlotKey
+}
+import types.tc_impl_env.{ieUniverse, ieScopedFor}
+import types.tc_class_env.{
+  ceLookupAt, ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd,
+  ceRowSupers, ceRowsVisibleAt
+}
 import types.tc_imports.{
   definerRowsOf, importDefinersOf, importedCtorTypeDecls,
   importedSchemeOblEntries, originRowsOf, registerImportOverlay
@@ -76,14 +90,9 @@ import types.publish.{
   freezePub, freezeRows, noEntryTables, publishBindings
 }
 import types.tc_env.{
-  aliasTable, ordinaryEnvBinding, bindingWithStandalone, ceLookupAt,
-  ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers,
-  ceRowsVisibleAt, aliasOwnAt, aliasUniverseAt, declEnvsOrdOf, declTopFnNames,
-  emptyMethodModulePredicateSlots, extendBindings, extendLocalVar,
-  extendMethodRows, extendTermBindings, extendVars, funDefs, ieUniverse,
-  ieScopedFor, ifaceMethodNames, ifaceTabKey, importLocFor, legacyMethodSchemes,
-  methodRowsByIdentity, methodSlotKey, namesToSet, publicDataDecl,
-  publicDataDecls, withCtors
+  aliasTable, aliasOwnAt, aliasUniverseAt, declEnvsOrdOf, declTopFnNames,
+  funDefs, ifaceTabKey, importLocFor, namesToSet, publicDataDecl,
+  publicDataDecls
 }
 import types.tc_decls.{
   astTypeFreshTbl, builtinClassesGo, builtinClassesOf, declEnvSeedDataUniverse,
