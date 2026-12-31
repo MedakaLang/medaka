@@ -45,6 +45,8 @@ set of entries (#4141).
 | `lint_cmd.mdk` | The `medaka lint` engine: targets, cached pass, project-rule tier, JSON | lint engine |
 | `lint_cache.mdk` | The on-disk per-file cache behind `lint --cache`: sexp shards keyed by content and binary, with two finding groups, per-rule summaries, and the index fingerprint plus the recorded index answers the index-reading group depends on | content-keyed shards |
 | `lint_baseline.mdk` | The per-file, per-rule finding-count baseline | `--baseline` reader |
+| `lint_settings.mdk` | `medaka-lint.toml`: which settings file holds a linted file, and what it says | `settingsOf` |
+| `lint_changed.mdk` | `medaka lint --changed`: the findings a change added, by linting each changed file as it is and as the commit has it | `changedTargets`, `lintChanged` |
 | `codemod.mdk` | Named source-preserving AST transforms and their registry | codemod registry |
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
 | `lsp.mdk` | The language server: hover, completion, references, rename, code actions, signature help | LSP server |
@@ -150,13 +152,13 @@ Two further shapes cover the rules that are not a per-node check. A rule that re
 
 ## Laws that bind it
 - **A1** — `tools` may import any lower layer; only `driver` and `entries` import `tools`.
-- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
+- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex.mdk`, `lint_cmd.mdk`, `lint_settings.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
 - **A5** — `check.mdk` and the lint tier report diagnostics as data.
 - **A7** — `target_parse.mdk` is the compute-once memo for `medaka test`.
 
 ## Boundaries and checks
 - `test/arch_boundaries_test.mdk`, `test/arch_goldens/layering.golden`, `cells.golden`.
-- The pre-commit hook (`.githooks/pre-commit`): format, lint rules and snapshot check over staged `.mdk`. The hook and `test/diff_compiler_lint_baseline.sh` pass `--internal` for every root, not only `stdlib/`, so the internal-scope rules are enforced wherever they lint, whatever a project's manifest says; both derive their rule lists through `test/lint_rule_lists.sh`.
+- The pre-commit hook (`.githooks/pre-commit`): format, lint rules and snapshot check over staged `.mdk`. The hook and `test/diff_compiler_lint_baseline.sh` run plain `medaka lint`, whose strictness for this repository is `medaka-lint.toml`: internal-scope rules on, `gated` rules at zero, `baselined` rules at their rows, whatever a project's manifest says. Both add `--deny` for the cross-file rules.
 - `test/gates.toml` and `medaka gate verify`: the registry these modules read.
 - Module tests are `*_test.mdk` siblings.
 

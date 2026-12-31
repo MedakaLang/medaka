@@ -616,10 +616,8 @@ test "internal rules are off unless a manifest or --internal turns them on" = ex
       expectEqual [] (internalDisabledFor True "stdlib/list.mdk"),
     ),
     (
-      "no manifest",
-      expectEqual
-        internalRuleNames
-        (internalDisabledFor False "stdlib/list.mdk"),
+      "no manifest, under this repository's settings file",
+      expectEqual [] (internalDisabledFor False "stdlib/list.mdk"),
     ),
     (
       "[lint] internal = true",
@@ -817,7 +815,7 @@ test "an internal cross-file rule's findings are dropped where internal is off" 
           (dropInactiveInternalProject
             [probeRule Internal Gated]
             False
-            [probeFindingIn "stdlib/list.mdk"])),
+            [probeFindingIn "test/lint_internal_fixtures/no_key/a.mdk"])),
     ),
     (
       "a project with [lint] internal = true",
@@ -862,7 +860,7 @@ test "an internal cross-file rule's findings are dropped where internal is off" 
             [probeRule Internal Gated]
             False
             [
-              probeFindingIn "stdlib/list.mdk",
+              probeFindingIn "test/lint_internal_fixtures/no_key/a.mdk",
               probeFindingIn "compiler/tools/lint.mdk",
             ])),
     ),
@@ -900,12 +898,15 @@ test "naming an internal rule where internal is off is reported" = expectEach [
         (inactiveInternalRuleUse
           False
           ["rule-match-on-param"]
-          ["stdlib/list.mdk"])),
+          ["test/lint_internal_fixtures/no_key/a.mdk"])),
   ),
   (
     "the flag",
     expectNone
-      (inactiveInternalRuleUse True ["rule-match-on-param"] ["stdlib/list.mdk"]),
+      (inactiveInternalRuleUse
+        True
+        ["rule-match-on-param"]
+        ["test/lint_internal_fixtures/no_key/a.mdk"]),
   ),
   (
     "an active project",
@@ -918,7 +919,10 @@ test "naming an internal rule where internal is off is reported" = expectEach [
   (
     "a universal rule",
     expectNone
-      (inactiveInternalRuleUse False ["rule-not-eq"] ["stdlib/list.mdk"]),
+      (inactiveInternalRuleUse
+        False
+        ["rule-not-eq"]
+        ["test/lint_internal_fixtures/no_key/a.mdk"]),
   ),
 ]
 

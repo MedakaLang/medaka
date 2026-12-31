@@ -38,12 +38,14 @@ checked per-staged-file (it needs the whole project graph to detect a duplicate)
 additionally runs one whole-project scan, `medaka lint compiler stdlib sqlite`, on top of the
 per-file checks.
 
-The hook derives its rule lists from the binary (`medaka lint --list-rules --names
---ratchet=... --tier=...`), so a rule added to `compiler/tools/lint_registry.mdk` is enforced
-with no hook edit, and it runs ONE `medaka lint --cache --internal` process per commit over the
-staged files plus the project roots (the roots replay from the cache). Internal-scope rules
-(this repository's conventions; `--list-rules --scope=internal`) run only under `--internal`
-or a manifest whose `[lint]` section says `internal = true`, in the CLI and in `medaka_check` with `lint`
+What a file is held to is `medaka-lint.toml` at the repository root, which every `medaka lint`
+reads, so a plain `medaka lint <file>` gives the hook's verdict on the file and a rule added to
+`compiler/tools/lint_registry.mdk` is enforced with no hook edit. The hook runs ONE
+`medaka lint --cache` process per commit over the staged files plus the project roots (the roots
+replay from the cache), with `--deny` for the cross-file rules. `medaka lint --changed` reports
+what a change adds, cross-file findings included. Internal-scope rules
+(this repository's conventions; `--list-rules --scope=internal`) run only under `--internal`,
+a `medaka-lint.toml` or a manifest whose `[lint]` section says `internal = true`, in the CLI and in `medaka_check` with `lint`
 over MCP alike. Adding a rule: `.claude/skills/add-lint-rule/SKILL.md`.
 
 ## [H-SNAPSHOT] what the snapshot check actually covers

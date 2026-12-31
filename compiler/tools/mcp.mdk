@@ -117,7 +117,7 @@ import tools.lsp.{
   unit,
 }
 import tools.lint_cmd.{
-  internalDisabledFor,
+  lintFilesToDiagQuads,
   lintRunOf,
   projectJsonFindings,
   dropQuadParse,
@@ -137,7 +137,6 @@ import support.replace_file.{rewriteSource}
 import tools.lint.{
   Finding,
   LintedSource,
-  lintFileDiagTripleParsed,
   mergeProjectIntoTriples,
   splitLintNames,
   StdlibIndexError(..),
@@ -2058,15 +2057,7 @@ lintPathsToDiagQuads : StdlibIndex ->
   List String ->
   <IO> List LintedSource
 lintPathsToDiagQuads idx disable only deny paths =
-  map
-    (f =>
-      lintFileDiagTripleParsed
-        idx
-        (disable ++ internalDisabledFor False f)
-        only
-        deny
-        f)
-    paths
+  lintFilesToDiagQuads (lintRunOf idx disable only deny) paths
 
 -- The project rules' findings of a request, as `medaka lint --json` makes them.
 export

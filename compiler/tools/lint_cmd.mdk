@@ -26,7 +26,7 @@ import support.path.{canonicalOrSelf, hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import list.{indexed}
+import list.{findMap, indexed}
 import string as Str
 import json.{Json(..), jArray, jObject, render}
 import frontend.ast.{Decl, Loc(..)}
@@ -117,6 +117,9 @@ import tools.lint_cache.{
   shardKeyOf,
   staleShard,
 }
+import tools.lint_settings.{
+  LintSettings(..), settingsFile, settingsKey, settingsOf
+}
 import tools.lint_baseline.{
   LintBaseline,
   LintExempt,
@@ -124,13 +127,13 @@ import tools.lint_baseline.{
   applyBaselineToFindings,
   baselineDiagViolations,
   baselineKeyOf,
-  Overrun,
+  Overrun(..),
   baselineViolationLine,
   baselineViolations,
-  noExempt,
   diagCodeOf,
   exemptRulesFor,
   findingRuleOf,
+  promoteDiags,
 }
 
 -- ── `medaka lint --help`, `--list-rules`, `--explain` ──────────────────────────
@@ -142,8 +145,11 @@ lintHelpText : String
 lintHelpText = stringConcat [
   "medaka lint — Lint files/dirs against style rules\n", "\n", "Usage:\n",
   "  medaka lint [paths...] [flags]\n",
+  "  medaka lint --changed [--since <rev>] [flags]\n",
   "  medaka lint --list-rules [filters] [--json|--markdown]\n",
   "  medaka lint --explain <rule>\n", "\n",
+  "Lint reads style, not types: a file with an unknown name or a type error can\n",
+  "have no finding. `medaka check` checks it.\n", "\n",
   "  --fix                 rewrite fixable findings in-place\n",
   "  --unsafe-fixes        with --fix: also apply fixes that may change behavior\n",
   "                       or leave a type to be annotated\n",
@@ -160,6 +166,11 @@ lintHelpText = stringConcat [
   "  --exempt=<file>        drop each listed file's findings of its listed rules\n",
   "                       before --deny and --baseline; every row of <file>\n",
   "                       needs a reason (test/lint_path_exempt.toml)\n",
+  "  --changed              lint the .mdk files under this directory that differ\n",
+  "                       from the last commit or are untracked, and report only\n",
+  "                       the findings the change added; takes no file\n",
+  "  --since <rev>          with --changed: the commit to compare with (default:\n",
+  "                       HEAD)\n",
   "  --list-rules           list every rule with its metadata (--json for the\n",
   "                       machine form, --markdown for docs/ops/LINT-RULES.md)\n",
   "  --scope=universal|internal     with --list-rules: keep one scope\n",
@@ -169,6 +180,11 @@ lintHelpText = stringConcat [
   "  --explain <rule>       print a rule's summary and documentation\n",
   "  --internal             run the internal-scope rules on every target (they are\n",
   "                       otherwise on only under a manifest with [lint] internal = true)\n",
+  "\n",
+  "Settings: the nearest medaka-lint.toml at or above a file holds it, with the\n",
+  "keys internal (true or false), baseline and exempt (the paths of those flags'\n",
+  "files) and outside (paths it leaves alone), all relative to it. With a baseline,\n",
+  "a rule of the `gated` ratchet may not fire at all. A flag replaces its key.\n",
   "\n", "Target resolution: explicit file args are linted in order; a single\n",
   "directory arg lints every .mdk under it, recursively (dot-entries skipped);\n",
   "no args finds the medaka.toml project root and lints every .mdk under it.\n",
@@ -481,7 +497,7 @@ activeProjectFindings : LintRun ->
 activeProjectFindings run summaries =
   runProjectRules run.lrOnly run.lrDisable run.lrIndex summaries
     |> dropInactiveInternalProject allProjectRules run.lrInternal
-    |> dropExemptFindings run.lrExempt
+    |> dropExemptFindings run
 
 -- A parsed file's project-rule summaries, from the parse alone.
 export
@@ -511,19 +527,21 @@ fileDiagQuad : LintRun -> String -> <IO> LintedSource
 fileDiagQuad run file =
   let disable = run.lrDisable ++ fileDisabledFor run file
   applyBaselineQuad
-    run.lrBaseline
+    run
     (lintFileDiagTripleParsed run.lrIndex disable run.lrOnly run.lrDeny file)
 
 -- Reports on stderr what the text path does: stdout stays one JSON document, and a
 -- reader of the terminal still learns which count moved.
-applyBaselineQuad : Option (String, LintBaseline) ->
-  LintedSource ->
-  <IO> LintedSource
-applyBaselineQuad None quad = quad
-applyBaselineQuad (Some (cwd, base)) file =
-  let key = baselineKeyOf cwd file.path
-  reportBaselineViolations key (baselineDiagViolations base key file.diags)
-  { file | diags = applyBaselineToDiags base key file.diags }
+applyBaselineQuad : LintRun -> LintedSource -> <IO> LintedSource
+applyBaselineQuad run file = match ratchetOf run file.path
+  None => file
+  Some (FileRatchet { key, rows, gated }) =>
+    reportBaselineViolations
+      key
+      (countedBy gated (baselineDiagViolations rows key file.diags))
+    { file |
+      diags = promoteDiags gated (applyBaselineToDiags rows key file.diags),
+    }
 
 -- Every file's diagnostics alone, for `--write-baseline`.
 export
@@ -535,20 +553,80 @@ lintFilesToDiagTriples run = map (file => dropQuadParse (fileDiagQuad run file))
 cjLintTripleHasErr : (String, String, List Diag) -> Bool
 cjLintTripleHasErr (_, _, diags) = anyList diagIsError diags
 
-applyBaselineFindings : Option (String, LintBaseline) ->
-  String ->
-  List Finding ->
-  <IO> List Finding
-applyBaselineFindings None _ findings = findings
-applyBaselineFindings (Some (cwd, base)) target findings =
-  let key = baselineKeyOf cwd target
-  reportBaselineViolations
-    key
-    (baselineViolations base key (map findingRuleOf findings))
-  applyBaselineToFindings base key findings
+applyBaselineFindings : LintRun -> String -> List Finding -> <IO> List Finding
+applyBaselineFindings _ _ [] = []
+applyBaselineFindings run target findings =
+  let (promoted, overruns) = ratcheted run target findings
+  reportBaselineViolations overruns.key overruns.found
+  promoted
+
+-- The counts of one file that its rows do not cover, under the file's key.
+public export data Overruns = Overruns { key : String, found : List Overrun }
+
+-- The findings of one file with those that break its ratchet made errors, and the
+-- counts that did.
+export
+ratcheted : LintRun -> String -> List Finding -> <IO> (List Finding, Overruns)
+ratcheted run target findings = match ratchetOf run target
+  None => (findings, Overruns { key = target, found = [] })
+  Some (FileRatchet { key, rows, gated }) => (
+    applyFindingDeny gated (applyBaselineToFindings rows key findings),
+    Overruns {
+      key = key,
+      found =
+        countedBy
+          gated
+          (baselineViolations rows key (map findingRuleOf findings)),
+    },
+  )
+
+-- The [overruns] a row could cover: a rule of [gated] has no count to pass.
+countedBy : List String -> List Overrun -> List Overrun
+countedBy gated = filter ((over : Overrun) => not (contains over.rule gated))
+
+-- What may not rise in one file: its [key] in the baseline [rows], and the rules
+-- that may not fire in it whatever a row says.
+data FileRatchet = FileRatchet {
+  key : String,
+  rows : LintBaseline,
+  gated : List String,
+}
+
+ratchetOf : LintRun -> String -> <IO> Option FileRatchet
+ratchetOf run target = match run.lrBaseline
+  NoBaseline => None
+  GivenBaseline cwd rows =>
+    Some FileRatchet { key = baselineKeyOf cwd target, rows = rows, gated = [] }
+  SettingsBaseline => andThen (settingsHolding target) (settings =>
+    map
+      (rows => FileRatchet {
+        key = settingsKey settings (canonicalOrSelf target),
+        rows = rows,
+        gated = gatedRuleNames,
+      })
+      settings.lsBaseline)
+
+-- Whether a finding of a `gated` rule in [target] is an error by the settings.
+export
+holdsGated : LintRun -> String -> <IO> Bool
+holdsGated run target =
+  option False (held => not (isEmpty held.gated)) (ratchetOf run target)
+
+-- The settings that hold [target]; the verb has already refused a fault in them
+-- (`settingsFault`).
+settingsHolding : String -> <IO> Option LintSettings
+settingsHolding target = resultOr None (settingsOf target)
+
+-- The first fault in the settings files that hold [targets].
+export
+settingsFault : List String -> <IO> Option String
+settingsFault = findMap (target => match settingsOf target
+  Err why => Some why
+  Ok _ => None)
 
 -- On stderr, beside the promoted findings on stdout: the finding text says what
 -- the rule found, this says which count moved and what it was allowed to be.
+export
 reportBaselineViolations : String -> List Overrun -> <IO> Unit
 reportBaselineViolations key = each (over =>
   ePutStrLn "medaka lint: baseline: \{baselineViolationLine key over}")
@@ -578,10 +656,15 @@ baselineFileCodes cwd (path, _, diags) =
 export
 runProjectReport : LintRun -> List LintEntry -> <IO> Bool
 runProjectReport run entries =
+  reportProjectFindings (projectFindings run entries)
+
+-- The project rules' findings over [entries], without the suppressed ones.
+export
+projectFindings : LintRun -> List LintEntry -> <IO> List Finding
+projectFindings run entries =
   activeProjectFindings run (map entrySummaries entries)
     |> applySuppressionsMultiDirs (map entryDirTable entries)
     |> applyFindingDeny run.lrDeny
-    |> reportProjectFindings
 
 entrySummaries : LintEntry -> (String, List (String, Summary))
 entrySummaries e = (e.path, e.summaries)
@@ -592,6 +675,7 @@ entryDirTable e = (e.path, e.directives)
 -- Tail of the project-rule report: render (after the per-file
 -- output, under a `cross-file:` header) and report whether anything was an
 -- error.
+export
 reportProjectFindings : List Finding -> <IO> Bool
 reportProjectFindings [] = False
 reportProjectFindings findings =
@@ -606,6 +690,7 @@ reportProjectFindings findings =
 renderCrossFinding : Finding -> String
 renderCrossFinding f = ppDiagCliSrc "" (locFileOf f.loc) (findingToDiag f)
 
+export
 locFileOf : Option Loc -> String
 locFileOf (Some (Loc file _ _ _ _)) = file
 locFileOf None = ""
@@ -631,15 +716,20 @@ resolveLintTargets targets = flatMap expandLintTarget targets
 
 -- ── internal-scope activation ───────────────────────────────────────────────
 -- An internal rule (`scope = Internal`) enforces this repository's own
--- conventions, so it runs only where asked: `--internal`, or a manifest whose
--- `[lint]` section says `internal = true` (checked per target file, against the
--- nearest `medaka.toml`).  Everywhere else the rule is added to the disable list,
+-- conventions, so it runs only where asked: `--internal`, a settings file that
+-- says `internal = true` (`lint_settings.mdk`), or a manifest whose `[lint]`
+-- section does (each checked per target file, the manifest being the nearest
+-- `medaka.toml`).  Everywhere else the rule is added to the disable list,
 -- which also keeps it out of a `--cache` replay (the cache holds the full roster;
 -- findings are filtered at render time).
 export
 internalRuleNames : List String
 internalRuleNames =
   map rowName (filter (row => isInternalScope row.rrMeta.scope) allRuleRows)
+
+gatedRuleNames : List String
+gatedRuleNames =
+  map rowName (filter (row => row.rrMeta.ratchet == Gated) allRuleRows)
 
 isInternalScope : Scope -> Bool
 isInternalScope Internal = True
@@ -653,17 +743,26 @@ internalDisabledFor internalFlag target =
   if internalActiveFor internalFlag target then [] else internalRuleNames
 
 -- Everything switched off for one target beyond the run's own `--disable`: the
--- inactive internal-scope rules and the target's `--exempt` row.
+-- inactive internal-scope rules and the target's exemption row.
+export
 fileDisabledFor : LintRun -> String -> <IO> List String
 fileDisabledFor run target =
-  internalDisabledFor run.lrInternal target
-    ++ exemptRulesFor run.lrExempt target
+  internalDisabledFor run.lrInternal target ++ exemptRulesOf run target
+
+-- The rules whose findings in [target] a table drops: the one `--exempt` gave, else
+-- that of the settings.
+exemptRulesOf : LintRun -> String -> <IO> List String
+exemptRulesOf run target = match run.lrExempt
+  Some table => exemptRulesFor table target
+  None => match settingsHolding target
+    Some settings => exemptRulesFor settings.lsExempt (canonicalOrSelf target)
+    None => []
 
 -- The project tier's half of `--exempt`: a finding is dropped when its rule is
 -- exempt for the file it lands in.
-dropExemptFindings : LintExempt -> List Finding -> List Finding
-dropExemptFindings exempt = filter (f =>
-  not (contains (findingRuleOf f) (exemptRulesFor exempt (findingFileOf f))))
+dropExemptFindings : LintRun -> List Finding -> <IO> List Finding
+dropExemptFindings run = filter (f =>
+  not (contains (findingRuleOf f) (exemptRulesOf run (findingFileOf f))))
 
 findingFileOf : Finding -> String
 findingFileOf f = locFileOf f.loc
@@ -672,7 +771,9 @@ export
 internalActiveFor : Bool -> String -> <IO> Bool
 internalActiveFor True _ = True
 internalActiveFor False target =
-  internalActiveForDir (canonicalOrSelf (entryDirOf (lintStdlibDir ()) target))
+  option False (settings => settings.lsInternal) (settingsHolding target)
+    || internalActiveForDir
+      (canonicalOrSelf (entryDirOf (lintStdlibDir ()) target))
 
 -- CLI-CONFORMANCE §5f: `--only`/`--deny` naming an internal rule where internal
 -- rules are not active matches nothing and would exit 0 like a clean file.
@@ -693,7 +794,7 @@ firstInactiveTarget : String -> List String -> <IO> Option String
 firstInactiveTarget named files =
   find (f => not (internalActiveFor False f)) files
     |> map (f =>
-      "internal rule \{named} is not active for `\{f}`; pass --internal or set `[lint] internal = true` in the project's medaka.toml")
+      "internal rule \{named} is not active for `\{f}`; pass --internal, or set `internal = true` in a \{settingsFile} above it or under `[lint]` in the project's medaka.toml")
 
 -- The project-rule tier sees every target at once, so its internal-scope rules
 -- cannot be switched off by a per-file disable list.  Their findings are
@@ -759,25 +860,33 @@ memoStore key active =
   active
 
 -- What one run of the linter was asked for: the declaration index its rules read,
--- `--disable`, `--only` and `--deny`, `--internal`, the `--exempt` table, the
--- `--baseline` with the directory its rows are relative to, `--fix` with
--- `--unsafe-fixes`, and whether it has more than one target, which adds a "path:"
--- header to each file's report and runs the project rules.
+-- `--disable`, `--only` and `--deny`, `--internal`, the `--exempt` table when one was
+-- given in place of the settings', where the counts it holds files to come from,
+-- `--fix` with `--unsafe-fixes`, and whether it has more than one target, which adds
+-- a "path:" header to each file's report and runs the project rules.
 public export data LintRun = LintRun {
   lrIndex : StdlibIndex,
   lrDisable : List String,
   lrOnly : List String,
   lrDeny : List String,
   lrInternal : Bool,
-  lrExempt : LintExempt,
-  lrBaseline : Option (String, LintBaseline),
+  lrExempt : Option LintExempt,
+  lrBaseline : BaselineSource,
   lrFix : Bool,
   lrUnsafe : Bool,
   lrMulti : Bool,
 }
 
--- A run that reports one file with no table, given `--disable`, `--only` and
--- `--deny`.
+-- Where a run's baseline comes from.  [GivenBaseline] is `--baseline`, with the
+-- directory its rows are relative to; a file no settings hold has none by
+-- [SettingsBaseline].
+public export data BaselineSource =
+  | NoBaseline
+  | SettingsBaseline
+  | GivenBaseline String LintBaseline
+
+-- A run that reports one file and holds it to no counts, given `--disable`, `--only`
+-- and `--deny`.
 export
 lintRunOf : StdlibIndex -> List String -> List String -> List String -> LintRun
 lintRunOf idx disable only deny = LintRun {
@@ -786,8 +895,8 @@ lintRunOf idx disable only deny = LintRun {
   lrOnly = only,
   lrDeny = deny,
   lrInternal = False,
-  lrExempt = noExempt,
-  lrBaseline = None,
+  lrExempt = None,
+  lrBaseline = NoBaseline,
   lrFix = False,
   lrUnsafe = False,
   lrMulti = False,
@@ -869,31 +978,34 @@ lintOneFileRender : LintRun ->
   LintEntry ->
   <IO> (Bool, List LintEntry)
 lintOneFileRender run target src entry =
-  -- Suppress findings silenced by inline `-- lint-disable-*` directives before
-  -- applying the CLI flag filters (--only/--disable/--deny).  Both the cached
-  -- and uncached paths render from THIS one expression over the entry, so a
-  -- hit and a miss cannot print different things: the only difference between
-  -- them is where `entry` came from.
-  let allFindings = applySuppressionsDirs entry.directives (entryFindings entry)
-  let filtered =
-    applyFindingFilters run.lrDisable run.lrOnly run.lrDeny allFindings
-  let findings = applyBaselineFindings run.lrBaseline target filtered
-  -- `srcLinesArr` scans the whole of `src` — deferred until there is at
-  -- least one finding to render, since a clean file (the common case
-  -- across a large corpus) never needs it.
-  let output = match findings
-    [] => ""
-    _ =>
-      let srcLines = srcLinesArr src
-      joinNl
-        (map (f => ppDiagCliLines srcLines target (findingToDiag f)) findings)
-  let hasOutput = stringLength output > 0
-  let _ = if run.lrMulti && hasOutput then putStrLn (target ++ ":")
-  let _ = if hasOutput then putStrLn output
+  let findings = applyBaselineFindings run target (reportedFindings run entry)
+  printFindings run.lrMulti target src findings
   (anyList isFindingError findings, [entry])
+
+-- What a run reports of one file's entry: its findings without those an inline
+-- `-- lint-disable-*` directive silences, then through the CLI flag filters
+-- (--only/--disable/--deny).  A cached entry and a fresh one both come through
+-- here, so a hit and a miss cannot print different things.
+export
+reportedFindings : LintRun -> LintEntry -> List Finding
+reportedFindings run entry =
+  applySuppressionsDirs entry.directives (entryFindings entry)
+    |> applyFindingFilters run.lrDisable run.lrOnly run.lrDeny
+
+-- The findings of one file, under a "path:" line where [withHeader] asks for one.
+export
+printFindings : Bool -> String -> String -> List Finding -> <IO> Unit
+printFindings _ _ _ [] = ()
+printFindings withHeader target src findings =
+  let srcLines = srcLinesArr src
+  if withHeader then putStrLn "\{target}:"
+  putStrLn
+    (joinNl
+      (map (f => ppDiagCliLines srcLines target (findingToDiag f)) findings))
 
 -- One file's entry: from the cache when `cacheCtx` is set and a shard answers,
 -- else from a parse.  An unparsable file has no entry.
+export
 entryOfFile : StdlibIndex ->
   Option (String, String) ->
   List String ->
