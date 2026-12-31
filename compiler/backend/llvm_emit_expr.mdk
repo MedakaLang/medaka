@@ -52,7 +52,7 @@ import backend.llvm_emit_ctors.{
   switchDiscRep, ctag
 }
 import backend.llvm_emit_dest.{
-  emitDestCell, gDispIsFn, gDispFnArity, trmcStoreParamSlots, gDispLabel,
+  emitDestCell, gDispHooks, gDispFnArity, trmcStoreParamSlots, gDispLabel,
   gDispSpine
 }
 import backend.llvm_emit_dicts.{
@@ -137,8 +137,8 @@ import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), emitterCall
 }
 import backend.trmc_analysis.{
-  flattenApp, freeVars, bindNames, isCtorTail, isSelfSatApp, selfFree,
-  consTailArgs, ctorTailName, ctorTailLeadFields, ctorTailSelfIdx,
+  flattenApp, freeVars, bindNames, TrmcSubject(..), isCtorTail, isSelfSatApp,
+  selfFree, consTailArgs, ctorTailName, ctorTailLeadFields, ctorTailSelfIdx,
   dispIsBaseLeaf, dispCallee, dispSaturates, lastStmtExpr
 }
 import frontend.ast.{
@@ -3167,7 +3167,7 @@ emitTrmcLeaf : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
 emitTrmcLeaf e env ex = match !e.trmcCtx
   TrmcOff => emitValueRet e env ex
   TrmcOn self arity destSlot loopL exitL pslots =>
-    if isCtorTail (isCtor e) (ctorArity e) self arity ex then
+    if isCtorTail (TrmcSubject (isCtor e) (ctorArity e) self arity) ex then
       emitTrmcCtor
         e
         env
@@ -3329,13 +3329,7 @@ emitGDispBase : Emit ->
   String ->
   Unit
 emitGDispBase e env members ex destSlot exitL =
-  if not
-    (dispIsBaseLeaf
-      (canonFnName e)
-      (gDispIsFn e)
-      (gDispFnArity e)
-      members
-      ex) then
+  if not (dispIsBaseLeaf (gDispHooks e) members ex) then
     gapU e "a group call is left inside the loop that replaces it"
   emitTrmcBase e env ex destSlot exitL
 

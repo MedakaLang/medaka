@@ -1,6 +1,6 @@
 import backend.bc_emit_prim.{
-  binaryPrimitive, unaryPrimitive, binaryFramed, unaryFramed, appendFramed,
-  operandHead
+  ScalarOp(..), binaryPrimitive, unaryPrimitive, binaryFramed, unaryFramed,
+  appendFramed, operandHead
 }
 import backend.bc_emit_state.{EmitFault(..), newState}
 import frontend.ast.{noDeclLoc, Lit(..), Addr(..), BinderId(..)}
@@ -14,32 +14,36 @@ float : CExpr
 float = CLit (LFloat 2.0)
 
 test "Int arithmetic checks overflow and division traps" = expectAll [
-  expectEqual (Ok (38, 0, True)) (binaryPrimitive "+" "Int" int int),
-  expectEqual (Ok (40, 0, True)) (binaryPrimitive "-" "Int" int int),
-  expectEqual (Ok (42, 0, True)) (binaryPrimitive "*" "Int" int int),
-  expectEqual (Ok (44, 0, True)) (binaryPrimitive "/" "Int" int int),
-  expectEqual (Ok (46, 0, True)) (binaryPrimitive "%" "Int" int int),
+  expectEqual (Ok (ScalarOp 38 0 True)) (binaryPrimitive "+" "Int" int int),
+  expectEqual (Ok (ScalarOp 40 0 True)) (binaryPrimitive "-" "Int" int int),
+  expectEqual (Ok (ScalarOp 42 0 True)) (binaryPrimitive "*" "Int" int int),
+  expectEqual (Ok (ScalarOp 44 0 True)) (binaryPrimitive "/" "Int" int int),
+  expectEqual (Ok (ScalarOp 46 0 True)) (binaryPrimitive "%" "Int" int int),
 ]
 
 test "fixed integers wrap arithmetic but check zero divisors" = expectAll [
-  expectEqual (Ok (37, 2, False)) (binaryPrimitive "+" "U8" int int),
-  expectEqual (Ok (41, 3, False)) (binaryPrimitive "*" "U16" int int),
-  expectEqual (Ok (39, 4, False)) (binaryPrimitive "-" "U32" int int),
+  expectEqual (Ok (ScalarOp 37 2 False)) (binaryPrimitive "+" "U8" int int),
+  expectEqual (Ok (ScalarOp 41 3 False)) (binaryPrimitive "*" "U16" int int),
+  expectEqual (Ok (ScalarOp 39 4 False)) (binaryPrimitive "-" "U32" int int),
   expectEqual
-    (Ok (44, 5, True))
+    (Ok (ScalarOp 44 5 True))
     (binaryPrimitive "/" "U64" (CLit (LU64 0 2)) (CLit (LU64 0 2))),
-  expectEqual (Ok (46, 6, True)) (binaryPrimitive "%" "I32" int int),
+  expectEqual (Ok (ScalarOp 46 6 True)) (binaryPrimitive "%" "I32" int int),
   expectEqual
-    (Ok (44, 7, True))
+    (Ok (ScalarOp 44 7 True))
     (binaryPrimitive "/" "I64" (CLit (LI64 0 2)) (CLit (LI64 0 2))),
 ]
 
 test "Float arithmetic and comparisons retain their representation" = expectAll
   [
-    expectEqual (Ok (37, 1, False)) (binaryPrimitive "+" "Float" float float),
-    expectEqual (Ok (43, 1, False)) (binaryPrimitive "/" "" float float),
-    expectEqual (Ok (48, 1, False)) (binaryPrimitive "/=" "" float float),
-    expectEqual (Ok (49, 1, False)) (binaryPrimitive "<" "" float float),
+    expectEqual
+      (Ok (ScalarOp 37 1 False))
+      (binaryPrimitive "+" "Float" float float),
+    expectEqual (Ok (ScalarOp 43 1 False)) (binaryPrimitive "/" "" float float),
+    expectEqual
+      (Ok (ScalarOp 48 1 False))
+      (binaryPrimitive "/=" "" float float),
+    expectEqual (Ok (ScalarOp 49 1 False)) (binaryPrimitive "<" "" float float),
   ]
 
 test "unknown and inconsistent representations never default to Int" = expectAll
@@ -61,7 +65,7 @@ test "unknown and inconsistent representations never default to Int" = expectAll
 test "append requires String evidence and cons is handled outside scalar lowering" = expectAll
   [
     expectEqual
-      (Ok (56, 10, False))
+      (Ok (ScalarOp 56 10 False))
       (binaryPrimitive "++" "" (CLit (LString "a")) (CLit (LString "b"))),
     expectErrContains
       "no scalar representation evidence"
@@ -92,7 +96,7 @@ test "explicit tags reject incompatible literal boxes without rejecting fixed In
     expectErrContains
       "conflicts with literal representation"
       (binaryPrimitive "+" "I64" (CLit (LU64 0 2)) (CLit (LU64 0 3))),
-    expectEqual (Ok (37, 6, False)) (binaryPrimitive "+" "I32" int int),
+    expectEqual (Ok (ScalarOp 37 6 False)) (binaryPrimitive "+" "I32" int int),
   ]
 
 import backend.bc_frames.{
@@ -128,9 +132,9 @@ test "framed scalar evidence follows binder identity through locals and captures
   let u = variable 3 (LocalSlot 1)
   let generic = variable 4 (LocalSlot 2)
   expectAll [
-    expectEqual (Ok (37, 1, False)) (binaryFramed state "+" "" f f),
-    expectEqual (Ok (38, 0, True)) (binaryFramed state "+" "" i i),
-    expectEqual (Ok (37, 3, False)) (binaryFramed state "+" "" u u),
+    expectEqual (Ok (ScalarOp 37 1 False)) (binaryFramed state "+" "" f f),
+    expectEqual (Ok (ScalarOp 38 0 True)) (binaryFramed state "+" "" i i),
+    expectEqual (Ok (ScalarOp 37 3 False)) (binaryFramed state "+" "" u u),
     expectEqual (Ok (53, [1])) (unaryFramed state "-" "" f),
     expectErrContains
       "no scalar representation evidence"
@@ -253,7 +257,7 @@ test "tagged fixed-width comparisons accept their Int word proof" =
                   ((op, opcode) => (
                     op,
                     expectEqual
-                      (Ok (opcode, 0, False))
+                      (Ok (ScalarOp opcode 0 False))
                       (binaryFramed state op "Int" value value),
                   ))
                   [
@@ -271,7 +275,7 @@ test "tagged fixed-width comparisons accept their Int word proof" =
           ))
         kinds),
     expectEqual
-      (Ok (47, 0, False))
+      (Ok (ScalarOp 47 0 False))
       (binaryPrimitive "==" "Int" (CLit (LByte 7)) (CLit (LByte 7))),
     expectErrContains
       "conflicts with literal representation"
@@ -311,7 +315,9 @@ test "word comparison compatibility preserves other representation boundaries" =
               (binaryFramed state "==" "Int" value value),
           ))
         kinds),
-    expectEqual (Ok (47, 0, False)) (binaryFramed state "==" "Int" call call),
+    expectEqual
+      (Ok (ScalarOp 47 0 False))
+      (binaryFramed state "==" "Int" call call),
     expectErrContains
       "conflicts with binder representation"
       (binaryFramed state "+" "Int" call call),

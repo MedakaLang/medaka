@@ -30,7 +30,7 @@ import support.ordmap.{
 import support.util.{joinNl, joinWith}
 import support.stage_count.{stageBump}
 import driver.loader.{
-  LoadedDecls, ModuleParser, loadedSourceDigest, loadedSourceOf
+  LoadedDecls(..), ModuleParser, loadedSourceDigest, loadedSourceOf
 }
 import frontend.visibility.{useModuleIds}
 import driver.prelude_write.{elaborateCore}
@@ -449,7 +449,7 @@ storeCutsOff () = getEnv storeCutoffEnv == Some "1"
 
 -- The ids of the modules [loaded] holds.
 amongOf : List LoadedDecls -> OrdMap Unit
-amongOf loaded = omFromNames (map ((mid, _, _) => mid) loaded) omEmpty
+amongOf loaded = omFromNames (map (m => m.modId) loaded) omEmpty
 
 -- What an emitter's store keeps the digest of a module under: its id, its
 -- source's digest, the ids its imports are loaded under and whether its test
@@ -476,16 +476,17 @@ savedObservedOf : ModuleStore ->
   OrdMap Unit ->
   LoadedDecls ->
   <IO> Option String
-savedObservedOf store inputs among (mid, path, decls) = do
-  src <- loadedSourceOf path
-  savedObserved
-    store
-    inputs
-    (emitterAsk
-      among
-      mid
-      (loadedSourceDigest path src)
-      (dedup (useModuleIds decls)))
+savedObservedOf store inputs among (LoadedDecls { modId = mid, path, decls }) =
+  do
+    src <- loadedSourceOf path
+    savedObserved
+      store
+      inputs
+      (emitterAsk
+        among
+        mid
+        (loadedSourceDigest path src)
+        (dedup (useModuleIds decls)))
 
 -- [pending] without the modules and the parses of the files under the
 -- directory [under], a path that ends in `/`.  The scratch modules of a
@@ -1060,8 +1061,7 @@ persistFacts said join recorded pending found writable (m, key, base) = match (
         -- The store's one reader steps over the schemes of the module's row and
         -- its binder rows and reads each as empty
         -- (`module_interface_sexp.factsSectionReader`), so the file holds neither.
-        let (mid, (_, errs, warns)) = mi.miRow
-        let read = { mi | miRow = (mid, ([], errs, warns)), miBinders = [] }
+        let read = { mi | miRow = { mi.miRow | schemes = [] }, miBinders = [] }
         let sections = [ModuleSection { msJoins = [join], msInterface = read }]
         let high = max (highWaterOfSections sections) (interfaceHighWater ())
         let facts =
@@ -1080,9 +1080,7 @@ persistFacts said join recorded pending found writable (m, key, base) = match (
 
 -- The error rows of the check that recorded [mi].
 interfaceErrors : ModuleInterface -> List TcDiag
-interfaceErrors mi =
-  let (_, (_, errs, _)) = mi.miRow
-  errs
+interfaceErrors mi = mi.miRow.errors
 
 persistParse : ModuleStore -> Bool -> ParsedMiss -> <IO> Bool
 persistParse store writable (ParsedMiss file digest decls) = storeWrite

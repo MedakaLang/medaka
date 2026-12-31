@@ -1,4 +1,4 @@
-import driver.diagnostic_value.{Diag}
+import driver.diagnostic_value.{Diag, FileDiags(..)}
 import driver.diag_text.{ppDiagCliLines, readFileSafe, srcLinesArr}
 import driver.symbol_diags.{llvmSymbolDefectDiags, symbolDefectDiags}
 import driver.emit_child.{emitDiagExitCode}
@@ -20,8 +20,12 @@ refusePhysical : List (String, Diag) -> <IO> Unit
 refusePhysical diags =
   let _ = match diagJsonPathOfEnv ()
     Some path =>
-      let triples = map ((at, diag) => (at, readFileSafe at, [diag])) diags
-      writeDiagJson path (CjParts "" triples)
+      let files =
+        map
+          ((at, diag) =>
+            FileDiags { path = at, source = readFileSafe at, diags = [diag] })
+          diags
+      writeDiagJson path (CjParts "" files)
     None =>
       let _ =
         map

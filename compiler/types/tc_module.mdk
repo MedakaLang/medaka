@@ -45,8 +45,8 @@ import frontend.ast.{
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
-  DeclaredIndices(..), emptyMethodRowUniverse, qualPrepend, QualTable,
-  MethodSchemeRow, MethodRowUniverse(..), AliasKeyBinding(..),
+  CheckedModule(..), DeclaredIndices(..), emptyMethodRowUniverse, qualPrepend,
+  QualTable, MethodSchemeRow, MethodRowUniverse(..), AliasKeyBinding(..),
   funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
@@ -701,7 +701,7 @@ checkBodyImpl : GraphCtx ->
   String ->
   Option (List Decl) ->
   List Decl ->
-  (ModuleBindings, List Decl, ModuleCtx)
+  CheckedModule (List Decl)
 checkBodyImpl gctx runSeed moduleSeed mid priorIfaces prog0 =
   let body _ = checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0
   withRegion CheckModuleBody body
@@ -712,7 +712,7 @@ checkBodyInRegion : GraphCtx ->
   String ->
   Option (List Decl) ->
   List Decl ->
-  (ModuleBindings, List Decl, ModuleCtx)
+  CheckedModule (List Decl)
 checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0 =
   let seed = moduleSeed.msSchemes
   let mctx = freshModuleCtx gctx runSeed mid
@@ -1198,18 +1198,14 @@ checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- `mid` is BOUND here: `appendDataUniverse`'s reload reads the alias universe at this
   -- module's own ordinal.
   appendDataUniverse mctx mid prog0
-  let result = (
-    ModuleBindings {
-      mbSchemes = globalS ++ publishedSchemes,
-      mbStandaloneSchemes = omFromPairs (reverseL publishedSchemes) omEmpty,
-      mbMethodContexts = methodContexts mctx currentMethodRows,
-    },
-    progOut,
-    mctx,
-  )
+  let bindings = ModuleBindings {
+    mbSchemes = globalS ++ publishedSchemes,
+    mbStandaloneSchemes = omFromPairs (reverseL publishedSchemes) omEmpty,
+    mbMethodContexts = methodContexts mctx currentMethodRows,
+  }
   enterPass "graph"
   closeScope mctx ()
-  result
+  CheckedModule { bindings = bindings, checked = progOut, ctx = mctx }
 
 -- Phase 4.55: infer each prop body with its declared params in scope, so the
 -- prepass-marked EDictAt/EMethodAt route refs inside resolve.
@@ -2783,7 +2779,7 @@ export
 checkModuleFull : ModuleCtx ->
   List (String, Scheme) ->
   List Decl ->
-  (ModuleBindings, List Decl, ModuleCtx)
+  CheckedModule (List Decl)
 checkModuleFull prev seedVars prog =
   elabModuleStamp prev preludeModuleId seedVars [] prog
 
@@ -2806,18 +2802,17 @@ checkModuleFullImpl : GraphCtx ->
   List Decl ->
   List Decl ->
   (ModuleBindings -> List Decl -> ModuleCtx -> Option InitStep) ->
-  (ModuleBindings, List Decl, ModuleCtx)
+  CheckedModule (List Decl)
 checkModuleFullImpl gctx runSeed mid seedVars priorIfaces prog initOf =
-  let (schemes, marked, mctx) =
-    checkBodyImpl gctx runSeed seedVars mid (Some priorIfaces) prog
+  let done = checkBodyImpl gctx runSeed seedVars mid (Some priorIfaces) prog
   -- #2705 (M2 phase 2): solving is not optional.  Every module a Module-arm driver
   -- checks — `check`, `run`, `build`, the LSP alike — cuts its stamping context
   -- here, for the one graph-end drain
   -- (`drainStampQueue`, DICT §6.2 T4).  A driver that queues and never drains
   -- leaves the queue for the next driver entry, so every Module-arm driver ends
   -- with a drain (`driveGraphK`'s, or `checkGraphFinish` on a memo path).
-  enqueueStampCtx mctx mid (initOf schemes marked mctx)
-  (schemes, marked, mctx)
+  enqueueStampCtx done.ctx mid (initOf done.bindings done.checked done.ctx)
+  done
 
 -- Impl-completeness is not part of this fold: it reads stage K's `CE`, whose rows carry
 -- their declaring module's ordinal, and `declEnvVisibleAt cur o` (`o <= cur`) admits the
@@ -3183,7 +3178,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
   -- (#739's `q.f`, attributed nowhere), so no over-rejection is reintroduced.
   -- L1's initialisation graph (`types/tc_init`) is built from the module's check, and
   -- its rules, purity (I2) and cycles (I3), run in the drain with the module's order.
-  let (schemes, marked, mctx) = checkModuleFullImpl
+  let (CheckedModule schemes marked mctx) = checkModuleFullImpl
     gctx
     runSeed
     mid
@@ -3447,7 +3442,7 @@ elabModuleStamp : ModuleCtx ->
   List (String, Scheme) ->
   List Decl ->
   List Decl ->
-  (ModuleBindings, List Decl, ModuleCtx)
+  CheckedModule (List Decl)
 elabModuleStamp prev mid seedVars priorIfaces prog =
   -- Stampers execute after graph inference via `drainStampQueue`, not here.
   -- See `StampCtx` and `moduleStampOrder` for the replay mechanism.

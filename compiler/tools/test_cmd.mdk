@@ -26,7 +26,7 @@ import tools.doctest.{
   printNotRun
 }
 import tools.native_probe.{NativeArmResults, runMergedNativeArms}
-import tools.probe_backend.{probeBackendOf}
+import tools.probe_backend.{ProbeSubject(..), probeBackendOf}
 import tools.prop_runner.{hasProps}
 import tools.test_pins.{TargetPins}
 import tools.test_pins_report.{
@@ -359,9 +359,7 @@ nativeRunsFor merging run trees batch = do
   backend <- probeBackendOf engine
   Some
     (runMergedNativeArms
-      backend
-      run.target.path
-      run.target.source
+      (ProbeSubject backend run.target.path run.target.source)
       (if isNonEmptyL batch.examples then Some batch else None)
       (nativeTestArmsOf run.options run.target run.pins engine)
       (nativePropPhase run.options run.target run.pins engine trees))

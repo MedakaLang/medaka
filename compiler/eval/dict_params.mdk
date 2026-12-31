@@ -7,7 +7,7 @@ import frontend.ast.{
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import support.util.{reverseL, startsWith}
-import types.dispatch_keys.{buildIfaceDispatch}
+import types.dispatch_keys.{MethodPositions, buildIfaceDispatch}
 import types.disposition.{DispositionTable, inheritorsOf}
 import types.route_key.{implRouteKeyWord, ifaceWordOf}
 
@@ -23,7 +23,7 @@ methodReqCountRef = Ref omEmpty
 export
 installDispatchTables : Option DispositionTable ->
   List Decl ->
-  List ((String, String, String), List Int)
+  List MethodPositions
 installDispatchTables dispositions allDecls =
   let disp = buildIfaceDispatch allDecls
   methodReqCountRef :=

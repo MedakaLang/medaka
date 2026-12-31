@@ -99,8 +99,10 @@ import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position,
   clampSourcePositionToOffset, sourceEndUtf16Position
 }
-import driver.diagnostic_value.{messageText, diagIsError, Diag(..)}
-import driver.diag_json.{cjAllToJson, cjTriple}
+import driver.diagnostic_value.{
+  messageText, diagIsError, Diag(..), FileDiags(..)
+}
+import driver.diag_json.{cjAllToJson, cjFileDiags}
 import driver.check_json.{
   checkJsonText, checkJsonFileParts, CheckFiles(..), ppCheckJson
 }
@@ -2117,14 +2119,17 @@ lintReadable paths args =
         (DiagnosticFiles
           (cjAllToJson
             (map
-              ((StdlibIndexError { path, source, diagnostic }) =>
-                (path, source, [diagnostic]))
+              ((StdlibIndexError { path, source, diagnostic }) => FileDiags {
+                path = path,
+                source = source,
+                diags = [diagnostic],
+              })
               faults)))
     Ok idx =>
       let quads = lintPathsToDiagQuads idx disable only deny paths
-      let triples = map dropQuadParse quads
+      let perFile = map dropQuadParse quads
       let cross = projectMcpFindings idx disable only deny quads
-      let merged = mergeProjectIntoTriples cross triples
+      let merged = mergeProjectIntoTriples cross perFile
       succeeded (DiagnosticFiles (cjAllToJson merged))
 
 -- ── medaka_test tool ──────────────────────────────────────────────────────────
@@ -2296,17 +2301,16 @@ testReportOk (Ok graded) =
 typeErrorField : Result TestReportError a -> List (String, Json)
 typeErrorField (Ok _) = []
 typeErrorField (Err (TestSetupError errText)) = [("typeError", JString errText)]
-typeErrorField (Err (TestDiagnosticError triples)) = [
+typeErrorField (Err (TestDiagnosticError files)) = [
   (
     "typeError",
-    JString (joinWith "\n" (flatMap testDiagnosticMessages triples)),
+    JString (joinWith "\n" (flatMap testDiagnosticMessages files)),
   ),
-  ("typeDiagnostics", jArray (map cjTriple triples)),
+  ("typeDiagnostics", jArray (map cjFileDiags files)),
 ]
 
-testDiagnosticMessages : (String, String, List Diag) -> List String
-testDiagnosticMessages (_, _, diags) =
-  map messageText (filter diagIsError diags)
+testDiagnosticMessages : FileDiags -> List String
+testDiagnosticMessages file = map messageText (filter diagIsError file.diags)
 
 -- One `test "…"` declaration's row.  A pass gives no operands: a file has many,
 -- and what a passing comparison compared is not what a caller reads.
@@ -2425,7 +2429,14 @@ testFileReport prelude engines only path tsrc =
   let outcome = match parseResult tsrc
     Err err =>
       let judge = judgeText prelude.pnStdlibDir path
-      Err (TestDiagnosticError [(path, tsrc, errorsBeside judge path tsrc err)])
+      Err
+        (TestDiagnosticError [
+          FileDiags {
+            path = path,
+            source = tsrc,
+            diags = errorsBeside judge path tsrc err,
+          },
+        ])
     Ok decls =>
       let roots = targetSearchRoots prelude.pnStdlibDir path
       let moduleId = singleRootId roots path

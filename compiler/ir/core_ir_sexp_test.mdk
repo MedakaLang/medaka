@@ -1,3 +1,4 @@
+import types.tc_types.{Driven(..)}
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
 import support.ordmap.{omEmpty, omInsert}
 import types.program_facts.{withSymbolOrigins}
@@ -56,7 +57,7 @@ import ir.dce.{dceFilter}
 import backend.core_validate.{validateBinderStamps}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import driver.loader.{
-  dropPathTriple,
+  idAndDecls,
   loadErrorMessage,
   loadProgramFilesLocatedE,
   stdlibOwnership,
@@ -566,10 +567,10 @@ loweredEntry runtimeDecls coreDecls entry roots =
   match loadProgramFilesLocatedE (_ => None) entry roots
     Err e => Err (loadErrorMessage e)
     Ok mods =>
-      let pairs = map dropPathTriple mods
+      let pairs = map idAndDecls mods
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership entry roots (underRoot "stdlib") pairs
-      let (elab, _, outputs) =
+      let Driven { made = elab, outputs, ... } =
         elaborateModulesWithReport
           (driveInputsFor None flatStdlib ownedStdlib)
           False

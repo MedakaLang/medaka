@@ -32,7 +32,7 @@ import frontend.visibility.{ExportView(..)}
 import list.{partition}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{preludeModuleId, contains, lookupAssoc}
-import types.dispatch_keys.{buildCtorToType}
+import types.dispatch_keys.{MethodPositions, buildCtorToType}
 import types.private_mangle.{mangleCtorCollisions}
 import types.program_facts.{ProgramFacts, emptyFacts}
 
@@ -171,7 +171,7 @@ installModGroups ((ModInfo _ decls grps cells menv) :: rest) =
 -- A module's impl methods and interface defaults, which close over its environment and
 -- join the dispatchers all modules share.
 modImplEntries : ProgramFacts ->
-  List ((String, String, String), List Int) ->
+  List MethodPositions ->
   ModInfo (Value e) ->
   List (String, (Int, Value e))
 modImplEntries facts disp (ModInfo _ decls _ _ menv) =

@@ -50,7 +50,7 @@ import types.typecheck.{
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.dce.{dceFilter}
-import types.tc_types.{DriveOutputs}
+import types.tc_types.{Driven(..)}
 import types.private_mangle.{mangleUnits, mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
 import backend.emit_plan.{buildEmitPlan}
@@ -228,7 +228,7 @@ runStaged on targetPath rsrc csrc tsrc =
   -- The per-module schemes and residual diagnostics `elaborateModules` also returns
   -- have no consumer here: this driver measures stages and throws its emitted IR
   -- away, so it has no diagnostic surface to route them to.
-  let (elab, _, outputs) =
+  let Driven { made = elab, outputs, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       False

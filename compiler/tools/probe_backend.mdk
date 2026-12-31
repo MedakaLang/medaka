@@ -44,6 +44,14 @@ public export data ProbeBackend =
   | VmProbe
   deriving (Eq, Debug)
 
+-- What a probe is built from: the test file at [path], whose text is [source], for
+-- [backend].
+public export data ProbeSubject = ProbeSubject {
+  backend : ProbeBackend,
+  path : String,
+  source : String,
+}
+
 -- The backend a compiled engine builds its probes with; the interpreter builds
 -- none.
 export

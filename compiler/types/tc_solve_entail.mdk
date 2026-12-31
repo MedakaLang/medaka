@@ -144,7 +144,7 @@ import types.tc_diag.{
 import types.tc_scope.{methodAdmissionHere, methodEntryHere, methodIfaceHere}
 import types.tc_unify.{atomsEscape, wantAuthority}
 import types.tc_decls_types.{reqTyToMono}
-import types.tc_decls.{implHeadScope}
+import types.tc_decls.{ImplHeadVars(..), implHeadScope}
 import types.tc_solve_givens.{
   answersAsItStands, contextVectorsAt, givenEntryRoute, givenFor,
   noteAssumption, statedAsItStands
@@ -1046,7 +1046,7 @@ openRowReqMatch : ModuleCtx ->
 openRowReqMatch mctx goals (row@(ImplRow _ _ _ itys reqs _ _))
   | not (rowTakesGoal goals row) = None
   | otherwise =
-    let (_, headSig, heads) = implHeadScope mctx itys
+    let (ImplHeadVars _ headSig heads) = implHeadScope mctx itys
     let headIds = map effvarIdOf headSig.svRows
     -- Links each row variable of the head to what it meets first.
     let _ =
@@ -1077,7 +1077,7 @@ headScopeAt mctx tys goals = match matchTyMonos tys goals
     if not (anyList tyWritesRow tys) then
       HeadHolds subst
     else match implHeadScope mctx tys
-      (_, headSig, heads) =>
+      ImplHeadVars _ headSig heads =>
         let headIds = map effvarIdOf headSig.svRows
         if allList
           (p => rowsAgree mctx.mcGraph headIds (fst p) (snd p))
@@ -1158,7 +1158,7 @@ headRowTakes gctx headIds headRow goalRow =
 export
 reportHeadRowsDiffer : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
 reportHeadRowsDiffer sx iface tys goals = match implHeadScope sx.sxModule tys
-  (_, _, heads) =>
+  ImplHeadVars _ _ heads =>
     pushTypeErrorOnceAt
       sx.sxModule
       TEffectLeak
@@ -1171,7 +1171,7 @@ reportHeadRowsDiffer sx iface tys goals = match implHeadScope sx.sxModule tys
 export
 reportHeadDiffers : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
 reportHeadDiffers sx iface tys goals = match implHeadScope sx.sxModule tys
-  (_, _, heads) =>
+  ImplHeadVars _ _ heads =>
     pushTypeErrorOnceAt
       sx.sxModule
       TEffectLeak
@@ -1209,7 +1209,7 @@ reportHeadQualifiers : SiteCtx ->
 reportHeadQualifiers sx iface tys subst goals =
   let debts = headQualifierDebts sx.sxModule tys subst goals
   if not (allList qualifierDebtHolds debts) then
-    let (_, _, heads) = implHeadScope sx.sxModule tys
+    let heads = (implHeadScope sx.sxModule tys).types
     pushTypeErrorOnceAt
       sx.sxModule
       TAuthority
@@ -2467,7 +2467,7 @@ freshRowHeadsTvs : ModuleCtx -> ImplRow -> (List (String, Mono), List Mono)
 freshRowHeadsTvs mctx row =
   let head = openMalformedHead mctx row
   match implHeadScope mctx head
-    (tvs, _, heads) => (tvs, heads)
+    ImplHeadVars tvs _ heads => (tvs, heads)
 
 export
 rowHeadMatches : List Mono -> ImplRow -> Bool

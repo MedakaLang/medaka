@@ -19,7 +19,9 @@ import frontend.resolve_error_text.{ppResError}
 import types.typecheck.{defaultDriveInputs, tcMsg}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{withSymbolOrigins}
-import types.publish.{PubScheme, TcReport, CheckedProgram, ppPubScheme}
+import types.publish.{
+  ModDiags(..), PubScheme, TcReport, CheckedProgram, ppPubScheme
+}
 import ir.core_ir.{LinkedRows(..), LinkedBinding(..)}
 import ir.core_ir_lower.{lowerProgramEmitLinked}
 import ir.core_pass.{defaultPassConfig}
@@ -42,7 +44,7 @@ phrase input rows = do
     (report =>
       let errors =
         flatMap
-          ((_, (_, es, _)) => map tcMsg es)
+          ((ModDiags { errors = es, ... }) => map tcMsg es)
           (report : TcReport).trDiagnostics
       join "\n" (errors ++ map (e => tcMsg (snd e)) report.trResidual))
     (checkInput defaultDriveInputs input)

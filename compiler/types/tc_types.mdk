@@ -524,7 +524,7 @@ public export data ImplRow =
   ImplRow Int InstRef IfaceRef (List Ty) (List Require) (List String) ImplSource
 
 -- The registry.  `ieRows` is the POPULATION in build order (ordinal order across
--- modules, `implDeclsWithReqs` order within one); the rest are INDEXES over it.
+-- modules, `tc_env.implDeclFacts` order within one); the rest are INDEXES over it.
 -- `ieConcrete`/`ieHeadless` are the obligation channel's own two,
 -- with the SAME keys, minted through the SAME `oblIfaceKeys`/`dispHeadTab` calls
 -- (see `ieFileRow`), so `IE` mints no parallel keying scheme; `ieByHead` is
@@ -972,6 +972,14 @@ public export data DriveOutputs = DriveOutputs {
   doServed : List String,
   doInitOrders : List (String, List String),
   doCarried : OrdMap (List TcDiag),
+}
+
+-- What one graph drive hands back: [made], what its caller asked it for, beside the
+-- report and the outputs of the same drive.
+public export data Driven a = Driven {
+  made : a,
+  report : TcReport,
+  outputs : DriveOutputs,
 }
 
 -- The outputs of a program no drive checked.
@@ -3864,12 +3872,21 @@ public export data Accumulate = AccumulateNone | AccumulateBoth
 -- module, or any earlier one.
 public export data ModulePlace = LastModule | NotLastModule
 
+-- What a check of one module hands back: the bindings its importers read, [checked],
+-- which is what this pass over the module makes, and the module's record, which the
+-- drive continues from.
+public export data CheckedModule p = CheckedModule {
+  bindings : ModuleBindings,
+  checked : p,
+  ctx : ModuleCtx,
+}
+
 -- What `foldModules` and `workModules` take unchanged for every module: the
 -- accumulator policy, the per-module worker, the combiner `collect` applies to the
 -- payloads, the base seed rows, and the prelude's export bindings (coreV).
 public export data FoldPlan e acc = FoldPlan {
   fpAccumulate : Accumulate,
-  fpWorker : ModuleCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> (ModuleBindings, e, ModuleCtx),
+  fpWorker : ModuleCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> CheckedModule e,
   fpCollect : ModulePlace -> String -> e -> acc -> acc,
   fpBaseSeed : List (String, Scheme),
   fpCoreV : List (String, ExportBinding),

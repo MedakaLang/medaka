@@ -124,7 +124,7 @@ import types.typecheck.{
   driveInputsFor,
   elaborateModules,
   elaborateOneFacts,
-  ModDiags,
+  ModDiags(..),
   checkModulesEntryReportOut,
   checkOneReportKGraph,
   elabTreesDrive,
@@ -3452,8 +3452,8 @@ moduleIoJoinErrors = moduleIoJoinErrorsAs tcMsg
 moduleIoJoinErrorsAs : (TcDiag -> String) ->
   ModDiags ->
   List (String, Int, String, String)
-moduleIoJoinErrorsAs text (mid, (_, errors, _)) =
-  map (d => (mid, diagLine d, codeText (tcCode d), text d)) errors
+moduleIoJoinErrorsAs text row =
+  map (d => (row.modId, diagLine d, codeText (tcCode d), text d)) row.errors
 
 -- Each error as (module, line, code, shown), the message then its help.
 ioJoinErrorsShown : List ModDiags -> List (String, Int, String, String)
@@ -3835,7 +3835,7 @@ preludeOutcome prelude sources =
   let codes =
     flatMap
       (row => match row
-        (_, (_, errors, _)) => map (d => codeText (tcCode d)) errors)
+        ModDiags { errors, ... } => map (d => codeText (tcCode d)) errors)
       (checkModulesDiagsChain
         defaultDriveInputs
         ""
@@ -6319,8 +6319,8 @@ data ReturnMemoRequestView = ReturnMemoRequestView {
 
 returnMemoModuleView : ModDiags ->
   (String, List (String, String), List (String, String))
-returnMemoModuleView (moduleId, (schemes, errors, warnings)) = (
-  moduleId,
+returnMemoModuleView (ModDiags { modId, schemes, errors, warnings }) = (
+  modId,
   map (entry => (fst entry, ppScheme (snd entry).psScheme)) schemes,
   map (diag => (codeText (tcCode diag), tcMsg diag)) (errors ++ warnings),
 )
@@ -6608,10 +6608,10 @@ accRender (r, views) =
     ++ accRenderChecked r.trChecked
 
 accRenderMod : ModDiags -> List String
-accRenderMod (mid, (ss, errs, warns)) =
-  ["module \{mid}"]
-    ++ rendered ss
-    ++ map (d => "diag \{tcCode d}: \{tcMsg d}") (errs ++ warns)
+accRenderMod (ModDiags { modId, schemes, errors, warnings }) =
+  ["module \{modId}"]
+    ++ rendered schemes
+    ++ map (d => "diag \{tcCode d}: \{tcMsg d}") (errors ++ warnings)
 
 -- Each module's schemes and diagnostics alone: what a served module reports as
 -- the checked one does.  Its evidence cells are not carried, so the checked
@@ -6622,7 +6622,7 @@ accRenderRows (r, _) = flatMap accRenderMod r.trDiagnostics
 accLinks : (TcReport, List MethodReturnMemoView) -> Int
 accLinks (r, _) =
   fold
-    (acc (_, (ss, _, _)) =>
+    (acc (ModDiags { schemes = ss, ... }) =>
       acc + fold (a e => a + linkCount (snd e).psScheme) 0 ss)
     0
     r.trDiagnostics
@@ -6870,16 +6870,16 @@ test "an attributed abstract record is as abstract to an importer as the bare on
 -- observes that record after the drive.
 elaborateModulesGraph : DriveArgs -> (ElabResult, GraphCtx)
 elaborateModulesGraph args =
-  let ((result, _, _), gctx) = elabTreesDrive args
-  (result, gctx)
+  let (driven, gctx) = elabTreesDrive args
+  (driven.made, gctx)
 
 -- `checkOneDiags` beside the graph record its drive ends in, for a test that observes
 -- that record after the drive.
 checkOneDiagsGraph : DriveArgs -> ((List TcDiag, List TcDiag), GraphCtx)
 checkOneDiagsGraph args =
   let (report, gctx) = checkOneReportKGraph args
-  let (_, _, errs, warns) = entrySplit report
-  ((errs, warns), gctx)
+  let (_, entry) = entrySplit report
+  ((entry.errors, entry.warnings), gctx)
 
 -- render the entry report: type errors win (each `TYPE ERROR: …`), else the
 -- entry's `name : scheme` lines followed by its non-exhaustive-match warnings.

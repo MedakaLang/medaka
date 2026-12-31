@@ -71,6 +71,7 @@ import tools.packed_index.{
 import tools.refindex.{
   ImplSite(..), LooseUse(..), nsCtor, nsEffect, nsField, nsTy
 }
+import tools.source_edits.{Replacement(..)}
 import tools.text_edits.{FileEdit(..), TextEdit(..), editFile}
 
 -- Why there are no edits: a code for programs, a sentence, and the places it is about.
@@ -699,7 +700,7 @@ fileEdits snap isField old new path sites =
   let part (Site _ (loc@(Loc _ sl sc el ec))) = do
     from <- sourcePositionToOffset index sl sc
     to <- sourcePositionToOffset index el ec
-    Some (from, to, replacementAt isField puns old new loc)
+    Some (Replacement from to (replacementAt isField puns old new loc))
   let known (Site _ loc) = hmGet (startKey loc) written
   match filter (s => isNone (known s)) sites
     [] =>
@@ -1401,9 +1402,9 @@ withProse all plan = match if all then plan.rnStale else plan.rnMarked
         let part (Site _ (Loc _ sl sc el ec)) = do
           from <- sourcePositionToOffset index sl sc
           to <- sourcePositionToOffset index el ec
-          Some (from, to, plan.rnNew)
+          Some (Replacement from to plan.rnNew)
         let parts = filterMap part sites
-        let kept = map (t => (t.teFrom, t.teTo, t.teNew)) e.feEdits
+        let kept = map (t => Replacement t.teFrom t.teTo t.teNew) e.feEdits
         match editFile e.fePath e.feBefore (kept ++ parts)
           Ok edit if length parts == length sites =>
             each (s => hmSet (siteText s) () done) sites

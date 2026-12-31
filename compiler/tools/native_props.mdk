@@ -33,8 +33,8 @@ import tools.doctest.{printedUnder}
 import string.{stripPrefix}
 import int as Int
 import tools.probe_backend.{
-  ProbeBackend, buildProbe, probeBuildFailure, probeLabel, probeLinksLibraries,
-  probeNamed, runProbeWith
+  ProbeBackend, ProbeSubject(..), buildProbe, probeBuildFailure, probeLabel,
+  probeLinksLibraries, probeNamed, runProbeWith
 }
 import tools.probe_transcript.{
   Chunk(..), ProbeRun, Section(..), abortLine, chunksOf, decodeValue, endTag,
@@ -95,19 +95,15 @@ expectedTags i (_ :: rest) =
 -- The command path supplies paired raw/runtime declarations so the native
 -- renderer can share identity-aware planning with the evaluator.
 export
-runNativePlannedPropRequests : ProbeBackend ->
-  String ->
-  String ->
+runNativePlannedPropRequests : ProbeSubject ->
   List PlanModule ->
   List PropRequest ->
   <IO> List PropResult
-runNativePlannedPropRequests backend target tsrc modules requests =
+runNativePlannedPropRequests subject modules requests =
   runNativePropPlan
-    backend
-    target
-    tsrc
+    subject
     modules
-    (planNativePropRequests backend target tsrc modules requests)
+    (planNativePropRequests subject modules requests)
 
 -- The planning half of `runNativePlannedPropRequests`: either every requested
 -- result is already decided (no probe is needed), or the planned laws that a
@@ -119,13 +115,11 @@ export data NativePropPlan =
 -- The plan for the file `target`, whose modules' import spellings are read
 -- from disk; the planning itself is `plannedRequests`.
 export
-planNativePropRequests : ProbeBackend ->
-  String ->
-  String ->
+planNativePropRequests : ProbeSubject ->
   List PlanModule ->
   List PropRequest ->
   <IO> NativePropPlan
-planNativePropRequests backend target tsrc modules requests =
+planNativePropRequests (ProbeSubject backend target tsrc) modules requests =
   plannedRequests
     backend
     (probeImportSpellings target modules)
@@ -172,19 +166,17 @@ nativePropsSettled (NativePropsToRun _ _ _ _) = None
 
 -- The plan run through this engine's own probe.
 export
-runNativePropPlan : ProbeBackend ->
-  String ->
-  String ->
+runNativePropPlan : ProbeSubject ->
   List PlanModule ->
   NativePropPlan ->
   <IO> List PropResult
-runNativePropPlan _ _ _ _ (NativePropsSettled rows) = rows
-runNativePropPlan backend target tsrc modules (NativePropsToRun env spellings outcomes runnable) =
+runNativePropPlan _ _ (NativePropsSettled rows) = rows
+runNativePropPlan (subject@(ProbeSubject backend _ _)) modules (NativePropsToRun env spellings outcomes runnable) =
   plannedRowsFrom
     backend
     outcomes
     runnable
-    (nativeRenderedPlanned backend target tsrc spellings modules env runnable)
+    (nativeRenderedPlanned subject spellings modules env runnable)
 
 plannedRowsFrom : ProbeBackend ->
   List NativePlanOutcome ->
@@ -567,15 +559,13 @@ nativeFailure backend failure (_, r) =
     (propRequestSeed r)
     (propRequestCases r)
 
-nativeRenderedPlanned : ProbeBackend ->
-  String ->
-  String ->
+nativeRenderedPlanned : ProbeSubject ->
   ImportSpellings ->
   List PlanModule ->
   PlanEnv ->
   List NativePlanOutcome ->
   <IO> Result NativeFailure (List PropResult)
-nativeRenderedPlanned backend target tsrc spellings modules env jobs =
+nativeRenderedPlanned (subject@(ProbeSubject backend _ tsrc)) spellings modules env jobs =
   match makeTempDir ()
     Err e =>
       Err
@@ -584,13 +574,11 @@ nativeRenderedPlanned backend target tsrc spellings modules env jobs =
     Ok tmp =>
       let nonce = freshProbeNonce (mintNonce ()) propProbePrefixes tsrc
       let rendered =
-        runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce
+        runInTmpPlanned subject spellings modules env jobs tmp nonce
       cleanupTempDir tmp
       rendered
 
-runInTmpPlanned : ProbeBackend ->
-  String ->
-  String ->
+runInTmpPlanned : ProbeSubject ->
   ImportSpellings ->
   List PlanModule ->
   PlanEnv ->
@@ -598,7 +586,7 @@ runInTmpPlanned : ProbeBackend ->
   String ->
   String ->
   <IO> Result NativeFailure (List PropResult)
-runInTmpPlanned backend target tsrc spellings modules env jobs tmp nonce =
+runInTmpPlanned (ProbeSubject backend target tsrc) spellings modules env jobs tmp nonce =
   let entry = joinPath tmp (scratchEntryName target)
   let out = joinPath tmp "prop_probe"
   match scratchProbeManifest ScratchProbe {
@@ -883,7 +871,7 @@ plannedSection : String ->
   Section
 plannedSection nonce spellings modules env jobs =
   let graph = sharedGraph env jobs
-  let prefix = genNodePrefix nonce
+  let printed = GraphPrint nonce modules env graph (genNodePrefix nonce)
   Section {
     secPrefix = noncedPrefix sentinelBase nonce,
     secImports = plannedImports nonce spellings modules graph,
@@ -946,9 +934,9 @@ plannedSection nonce spellings modules env jobs =
           "\{generatedPrefix nonce}replace_each f (x :: xs) = \{coreAlias nonce}.map (ys => ys :: xs) (f x) ++ \{coreAlias nonce}.map (ys => x :: ys) (\{generatedPrefix nonce}replace_each f xs)",
           "",
         ]
-        ++ plannedPropLines nonce modules graph jobs 0
-        ++ graphLines nonce modules env (coreAlias nonce) prefix graph
-        ++ graphAuxLines nonce modules env (coreAlias nonce) prefix graph
+        ++ plannedPropLines printed jobs 0
+        ++ graphLines printed
+        ++ graphAuxLines printed
         ++ plannedRunnerLines nonce jobs 0,
     secEntry =
       ["  match \{runtimeAlias nonce}.args ()"]
@@ -1093,26 +1081,14 @@ nominalSourceTy nonce modules (TypeKey name _) plans =
 typeKeyName : TypeKey -> String
 typeKeyName (TypeKey name _) = name
 
-plannedPropLines : String ->
-  List PlanModule ->
-  NativeGraph ->
-  List NativePlanOutcome ->
-  Int ->
-  List String
-plannedPropLines nonce modules graph outcomes0 i0 = go outcomes0 i0
+plannedPropLines : GraphPrint -> List NativePlanOutcome -> Int -> List String
+plannedPropLines (g@(GraphPrint nonce _ _ _ _)) outcomes0 i0 = go outcomes0 i0
   where
     go [] _ = []
     go ((NativeRunnable (DProp _ _ params _ body) r plans) :: rest) i =
       fnLines nonce i params body
-        ++ plannedRunLines
-          nonce
-          modules
-          graph
-          i
-          params
-          plans
-          (propRequestCases r)
-        ++ plannedShrinkLines nonce graph i params plans
+        ++ plannedRunLines g i params plans (propRequestCases r)
+        ++ plannedShrinkLines g i params plans
         ++ go rest (i + 1)
     go (_ :: rest) i = go rest i
 
@@ -1322,31 +1298,25 @@ genNodePrefix nonce = "\{generatedPrefix nonce}gen"
 graphNodeName : String -> Int -> String
 graphNodeName prefix ident = "\{prefix}_node_\{intToString ident}"
 
-graphRef : NativeGraph -> String -> GenPlan -> String -> String
-graphRef (NativeGraph nodes _ _) prefix plan depth =
+graphRef : GraphPrint -> GenPlan -> String -> String
+graphRef (GraphPrint _ _ _ (NativeGraph nodes _ _) prefix) plan depth =
   match omLookup (genPlanWord plan) nodes
     Some (GraphNode ident _ _) => "\{graphNodeName prefix ident} \{depth}"
     None => "panic \"native property runner: missing closed generator plan\""
 
-graphLines : String ->
-  List PlanModule ->
-  PlanEnv ->
-  String ->
-  String ->
-  NativeGraph ->
-  List String
-graphLines nonce modules env core prefix (NativeGraph nodes order _) =
-  graphLinesGo nonce modules env core prefix nodes (reverseL order)
+-- What printing the probe reads: the run's [nonce], the planned [modules] whose
+-- names the text writes, the [env] the plans were made in, and the [prefix] of the
+-- helpers' own names.
+data GraphPrint = GraphPrint {
+  nonce : String,
+  modules : List PlanModule,
+  env : PlanEnv,
+  graph : NativeGraph,
+  prefix : String,
+}
 
-graphLinesGo : String ->
-  List PlanModule ->
-  PlanEnv ->
-  String ->
-  String ->
-  OrdMap GraphNode ->
-  List String ->
-  List String
-graphLinesGo nonce modules env core prefix nodes xs0 = go xs0
+graphLines : GraphPrint -> List String
+graphLines (g@(GraphPrint nonce modules _ (NativeGraph nodes order _) prefix)) = go (reverseL order)
   where
     go [] = []
     go (word :: rest) = match omLookup word nodes
@@ -1354,65 +1324,44 @@ graphLinesGo nonce modules env core prefix nodes xs0 = go xs0
       Some (GraphNode ident plan _) =>
         [
             "\{graphNodeName prefix ident} : Int -> \{effectfulPlanSourceTy nonce modules plan}",
-            "\{graphNodeName prefix ident} depth = \{graphNodeBody nonce modules env core (NativeGraph nodes [] 0) prefix plan}",
+            "\{graphNodeName prefix ident} depth = \{graphNodeBody g plan}",
             "",
           ]
           ++ go rest
 
-graphDraw : List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
-  GenPlan ->
-  String
-graphDraw _ _ graph prefix plan = graphRef graph prefix plan "depth"
+graphDraw : GraphPrint -> GenPlan -> String
+graphDraw g plan = graphRef g plan "depth"
 
-graphCtorDraw : List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
-  GenPlan ->
-  String
-graphCtorDraw _ _ graph prefix plan = graphRef graph prefix plan "(depth + 1)"
+graphCtorDraw : GraphPrint -> GenPlan -> String
+graphCtorDraw g plan = graphRef g plan "(depth + 1)"
 
-graphNodeBody : String ->
-  List PlanModule ->
-  PlanEnv ->
-  String ->
-  NativeGraph ->
-  String ->
-  GenPlan ->
-  String
-graphNodeBody nonce _ _ _ _ _ GInt = "\{generatedPrefix nonce}int ()"
-graphNodeBody nonce _ _ _ _ _ GBool = "\{generatedPrefix nonce}bool ()"
-graphNodeBody nonce _ _ _ _ _ GFloat =
+graphNodeBody : GraphPrint -> GenPlan -> String
+graphNodeBody (GraphPrint nonce _ _ _ _) GInt = "\{generatedPrefix nonce}int ()"
+graphNodeBody (GraphPrint nonce _ _ _ _) GBool =
+  "\{generatedPrefix nonce}bool ()"
+graphNodeBody (GraphPrint nonce _ _ _ _) GFloat =
   "\{runtimeAlias nonce}.intToFloat (\{generatedPrefix nonce}choose 2000001) * (1.0 / 1000000.0) - 1.0"
-graphNodeBody nonce _ _ _ _ _ GChar = "\{generatedPrefix nonce}char ()"
-graphNodeBody nonce _ _ _ _ _ GString = stringExpr nonce 0
-graphNodeBody _ _ _ _ _ _ GUnit = "()"
-graphNodeBody nonce _ _ core _ _ (GCustom _) = customDrawExpr nonce core
-graphNodeBody nonce modules env _core graph prefix (GList p) =
-  renderListByDepth nonce "[" "]" env p (graphDraw modules env graph prefix p)
-graphNodeBody nonce modules env _core graph prefix (GArray p) =
-  renderListByDepth nonce "[|" "|]" env p (graphDraw modules env graph prefix p)
-graphNodeBody nonce modules env _core graph prefix (GOption p) =
-  renderOptionByDepth nonce env p (graphDraw modules env graph prefix p)
-graphNodeBody nonce modules env _core graph prefix (GResult err ok) =
-  renderResultByDepth
-    nonce
-    env
-    err
-    ok
-    (graphDraw modules env graph prefix err)
-    (graphDraw modules env graph prefix ok)
-graphNodeBody _ modules env _core graph prefix (GTuple ps) =
-  "(\{joinWith ", " (map (graphDraw modules env graph prefix) ps)})"
-graphNodeBody nonce modules env _core graph prefix (plan@(GNominal key _)) =
+graphNodeBody (GraphPrint nonce _ _ _ _) GChar =
+  "\{generatedPrefix nonce}char ()"
+graphNodeBody (GraphPrint nonce _ _ _ _) GString = stringExpr nonce 0
+graphNodeBody _ GUnit = "()"
+graphNodeBody (GraphPrint nonce _ _ _ _) (GCustom _) =
+  customDrawExpr nonce (coreAlias nonce)
+graphNodeBody (g@(GraphPrint nonce _ env _ _)) (GList p) =
+  renderListByDepth nonce "[" "]" env p (graphDraw g p)
+graphNodeBody (g@(GraphPrint nonce _ env _ _)) (GArray p) =
+  renderListByDepth nonce "[|" "|]" env p (graphDraw g p)
+graphNodeBody (g@(GraphPrint nonce _ env _ _)) (GOption p) =
+  renderOptionByDepth nonce env p (graphDraw g p)
+graphNodeBody (g@(GraphPrint nonce _ env _ _)) (GResult err ok) =
+  renderResultByDepth nonce env err ok (graphDraw g err) (graphDraw g ok)
+graphNodeBody g (GTuple ps) = "(\{joinWith ", " (map (graphDraw g) ps)})"
+graphNodeBody (g@(GraphPrint _ _ env _ _)) (plan@(GNominal key _)) =
   match planDef env key
     Err _ => "panic \"native property runner: missing planned constructor\""
     Ok (PlanDef _ owner _ visibility ctors) =>
       if nominalCtorsVisible env owner visibility then
-        graphCtorByDepth nonce modules env graph prefix plan owner ctors
+        graphCtorByDepth g plan owner ctors
       else
         "panic \"native property runner: inaccessible constructor\""
 
@@ -1427,17 +1376,9 @@ byDepth below atBound =
   else
     "if depth < \{intToString maxGenDepth} then \{below} else \{atBound}"
 
-graphCtorByDepth : String ->
-  List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
-  GenPlan ->
-  String ->
-  List PlanCtor ->
-  String
-graphCtorByDepth nonce modules env graph prefix plan owner ctors =
-  let choice = graphCtorChoice nonce modules env graph prefix plan owner ctors
+graphCtorByDepth : GraphPrint -> GenPlan -> String -> List PlanCtor -> String
+graphCtorByDepth (g@(GraphPrint _ _ env _ _)) plan owner ctors =
+  let choice = graphCtorChoice g plan owner ctors
   byDepth
     (choice (softCtorWeights env plan))
     (choice (map SoftFixed (ctorWeights env plan maxGenDepth)))
@@ -1468,44 +1409,36 @@ softWeightTotalGo ((SoftFixed weight) :: rest) fixed decaying =
 softWeightTotalGo ((weight@(SoftDecaying _)) :: rest) fixed decaying =
   softWeightTotalGo rest fixed (softWeightExpr weight :: decaying)
 
-graphCtorChoice : String ->
-  List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
+graphCtorChoice : GraphPrint ->
   GenPlan ->
   String ->
   List PlanCtor ->
   List SoftWeight ->
   String
-graphCtorChoice _ _ _ _ _ _ _ [] _ =
+graphCtorChoice _ _ _ [] _ =
   "panic \"native property runner: no finite constructor\""
-graphCtorChoice nonce modules env graph prefix plan owner ctors weights =
+graphCtorChoice (g@(GraphPrint nonce _ _ _ _)) plan owner ctors weights =
   if not (any softWeightPositive weights) then
     "panic \"native property runner: no finite constructor\""
   else
     let picked = generatedName nonce "ctor_choice"
-    "(let \{picked} = \{generatedPrefix nonce}choose \{softWeightTotal weights} in \{graphCtorChoiceAt nonce modules env graph prefix plan owner ctors weights picked})"
+    "(let \{picked} = \{generatedPrefix nonce}choose \{softWeightTotal weights} in \{graphCtorChoiceAt g plan owner ctors weights picked})"
 
-graphCtorChoiceAt : String ->
-  List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
+graphCtorChoiceAt : GraphPrint ->
   GenPlan ->
   String ->
   List PlanCtor ->
   List SoftWeight ->
   String ->
   String
-graphCtorChoiceAt nonce modules env graph prefix plan owner xs0 xs1 picked0 = go xs0 xs1 picked0
+graphCtorChoiceAt g plan owner xs0 xs1 picked0 = go xs0 xs1 picked0
   where
     go [] _ _ = "panic \"native property runner: no finite constructor\""
     go (ctor :: rest) (weight :: weights) picked =
       if not (softWeightPositive weight) then
         go rest weights picked
       else
-        let here = graphCtorValue nonce modules env graph prefix plan owner ctor
+        let here = graphCtorValue g plan owner ctor
         let tail = go rest weights "(\{picked} - \{softWeightExpr weight})"
         if not (any softWeightPositive weights) then
           here
@@ -1513,20 +1446,12 @@ graphCtorChoiceAt nonce modules env graph prefix plan owner xs0 xs1 picked0 = go
           "if \{picked} < \{softWeightExpr weight} then \{here} else \{tail}"
     go _ _ _ = "panic \"native property runner: no finite constructor\""
 
-graphCtorValue : String ->
-  List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
-  GenPlan ->
-  String ->
-  PlanCtor ->
-  String
-graphCtorValue nonce modules env graph prefix plan owner (ctor@(PlanCtor source _ _)) =
+graphCtorValue : GraphPrint -> GenPlan -> String -> PlanCtor -> String
+graphCtorValue (g@(GraphPrint nonce modules env _ _)) plan owner (ctor@(PlanCtor source _ _)) =
   match instantiateCtor env plan ctor
     Err _ => "panic \"native property runner: invalid constructor plan\""
     Ok fields =>
-      let values = map (snd >> graphCtorDraw modules env graph prefix) fields
+      let values = map (snd >> graphCtorDraw g) fields
       let ref = qualifiedCtor nonce modules owner source
       if hasNamedField fields then
         "\{ref} { \{joinWith ", " (namedAssignments fields values)} }"
@@ -1664,14 +1589,14 @@ shrinkNodeName prefix ident = "\{prefix}_shrink_\{intToString ident}"
 displayNodeName : String -> Int -> String
 displayNodeName prefix ident = "\{prefix}_display_\{intToString ident}"
 
-graphShrinkRef : NativeGraph -> String -> GenPlan -> String -> String
-graphShrinkRef (NativeGraph nodes _ _) prefix plan name =
+graphShrinkRef : GraphPrint -> GenPlan -> String -> String
+graphShrinkRef (GraphPrint _ _ _ (NativeGraph nodes _ _) prefix) plan name =
   match omLookup (genPlanWord plan) nodes
     Some (GraphNode ident _ _) => "\{shrinkNodeName prefix ident} \{name}"
     None => "[]"
 
-graphDisplayRef : NativeGraph -> String -> GenPlan -> String -> String
-graphDisplayRef (NativeGraph nodes _ _) prefix plan name =
+graphDisplayRef : GraphPrint -> GenPlan -> String -> String
+graphDisplayRef (GraphPrint _ _ _ (NativeGraph nodes _ _) prefix) plan name =
   match omLookup (genPlanWord plan) nodes
     Some (GraphNode ident _ _) => "\{displayNodeName prefix ident} \{name}"
     None => "\"<unavailable>\""
@@ -1679,105 +1604,75 @@ graphDisplayRef (NativeGraph nodes _ _) prefix plan name =
 -- Shrinking and rendering use the generator's exact closed graph.  In
 -- particular, a recursive nominal is a call to its helper, never another
 -- source-level expansion of its constructors.
-graphAuxLines : String ->
-  List PlanModule ->
-  PlanEnv ->
-  String ->
-  String ->
-  NativeGraph ->
-  List String
-graphAuxLines nonce modules env core prefix (NativeGraph nodes order _) =
-  graphAuxLinesGo nonce modules env core prefix nodes (reverseL order)
-
-graphAuxLinesGo : String ->
-  List PlanModule ->
-  PlanEnv ->
-  String ->
-  String ->
-  OrdMap GraphNode ->
-  List String ->
-  List String
-graphAuxLinesGo nonce modules env core prefix nodes xs0 = go xs0
+graphAuxLines : GraphPrint -> List String
+graphAuxLines (g@(GraphPrint nonce modules _ (NativeGraph nodes order _) prefix)) = go (reverseL order)
   where
     go [] = []
     go (word :: rest) = match omLookup word nodes
       None => go rest
       Some (GraphNode ident plan _) =>
-        let graph = NativeGraph nodes [] 0
         [
             "\{shrinkNodeName prefix ident} : \{planSourceTy nonce modules plan} -> List (\{planSourceTy nonce modules plan})",
-            "\{shrinkNodeName prefix ident} value = \{candidateNodeBody nonce modules env core graph prefix plan "value"}",
+            "\{shrinkNodeName prefix ident} value = \{candidateNodeBody g plan "value"}",
             "",
             "\{displayNodeName prefix ident} : \{planSourceTy nonce modules plan} -> String",
-            "\{displayNodeName prefix ident} value = \{displayNodeBody nonce modules env graph prefix plan "value"}",
+            "\{displayNodeName prefix ident} value = \{displayNodeBody g plan "value"}",
             "",
           ]
           ++ go rest
 
-candidateNodeBody : String ->
-  List PlanModule ->
-  PlanEnv ->
-  String ->
-  NativeGraph ->
-  String ->
-  GenPlan ->
-  String ->
-  String
-candidateNodeBody _ _ _ _ _ _ GInt name = nativeIntCandidates name
-candidateNodeBody _ _ _ _ _ _ GBool name = "if \{name} then [False] else []"
-candidateNodeBody _ _ _ _ _ _ GFloat name =
+candidateNodeBody : GraphPrint -> GenPlan -> String -> String
+candidateNodeBody _ GInt name = nativeIntCandidates name
+candidateNodeBody _ GBool name = "if \{name} then [False] else []"
+candidateNodeBody _ GFloat name =
   "if \{name} == 0.0 then [] else [0.0, \{name} / 2.0]"
-candidateNodeBody _ _ _ _ _ _ GChar _ = "[]"
-candidateNodeBody nonce _ _ _ _ _ GString name =
+candidateNodeBody _ GChar _ = "[]"
+candidateNodeBody (GraphPrint nonce _ _ _ _) GString name =
   "if \{name} == \"\" then [] else [\{runtimeAlias nonce}.stringSlice 0 (\{runtimeAlias nonce}.stringLength \{name} / 2) \{name}]"
-candidateNodeBody _ _ _ _ _ _ GUnit _ = "[]"
-candidateNodeBody _ _ _ core _ _ (GCustom _) name = "\{core}.shrink \{name}"
-candidateNodeBody nonce _modules _env _ graph prefix (GList p) name =
-  graphListCandidates nonce graph prefix p name (shrinkActions (GList p))
-candidateNodeBody nonce _modules _env _ graph prefix (GArray p) name =
-  graphArrayCandidates nonce graph prefix p name (shrinkActions (GArray p))
-candidateNodeBody nonce _modules _env _ graph prefix (GOption p) name =
-  graphOptionCandidates nonce graph prefix p name (shrinkActions (GOption p))
-candidateNodeBody nonce _modules _env _ graph prefix (result@(GResult err ok)) name =
-  graphResultCandidates nonce graph prefix err ok name (shrinkActions result)
-candidateNodeBody nonce _ _ _ graph prefix (GTuple ps) name =
-  graphTupleCandidates nonce graph prefix ps name (shrinkActions (GTuple ps))
-candidateNodeBody nonce modules env _ graph prefix (plan@(GNominal key _)) name =
-  graphNominalCandidates nonce modules env graph prefix plan key name
+candidateNodeBody _ GUnit _ = "[]"
+candidateNodeBody (GraphPrint nonce _ _ _ _) (GCustom _) name =
+  "\{coreAlias nonce}.shrink \{name}"
+candidateNodeBody g (GList p) name =
+  graphListCandidates g p name (shrinkActions (GList p))
+candidateNodeBody g (GArray p) name =
+  graphArrayCandidates g p name (shrinkActions (GArray p))
+candidateNodeBody g (GOption p) name =
+  graphOptionCandidates g p name (shrinkActions (GOption p))
+candidateNodeBody g (result@(GResult err ok)) name =
+  graphResultCandidates g err ok name (shrinkActions result)
+candidateNodeBody g (GTuple ps) name =
+  graphTupleCandidates g ps name (shrinkActions (GTuple ps))
+candidateNodeBody g (plan@(GNominal key _)) name =
+  graphNominalCandidates g plan key name
 
-displayNodeBody : String ->
-  List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
-  GenPlan ->
-  String ->
-  String
-displayNodeBody nonce _ _ _ _ GInt name =
+displayNodeBody : GraphPrint -> GenPlan -> String -> String
+displayNodeBody (GraphPrint nonce _ _ _ _) GInt name =
   "\{runtimeAlias nonce}.intToString \{name}"
-displayNodeBody _ _ _ _ _ GBool name = "if \{name} then \"True\" else \"False\""
-displayNodeBody nonce _ _ _ _ GFloat name = "\{coreAlias nonce}.debug \{name}"
-displayNodeBody nonce _ _ _ _ GChar name = "\{coreAlias nonce}.debug \{name}"
-displayNodeBody nonce _ _ _ _ GString name = "\{coreAlias nonce}.debug \{name}"
-displayNodeBody _ _ _ _ _ GUnit _ = "\"()\""
-displayNodeBody nonce modules env graph prefix (GCustom (custom@(CustomPlan key _ _))) name =
+displayNodeBody _ GBool name = "if \{name} then \"True\" else \"False\""
+displayNodeBody (GraphPrint nonce _ _ _ _) GFloat name =
+  "\{coreAlias nonce}.debug \{name}"
+displayNodeBody (GraphPrint nonce _ _ _ _) GChar name =
+  "\{coreAlias nonce}.debug \{name}"
+displayNodeBody (GraphPrint nonce _ _ _ _) GString name =
+  "\{coreAlias nonce}.debug \{name}"
+displayNodeBody _ GUnit _ = "\"()\""
+displayNodeBody (g@(GraphPrint _ _ env _ _)) (GCustom (custom@(CustomPlan key _ _))) name =
   match customStructuralPlan env custom
-    Some plan =>
-      graphNominalDisplay nonce modules env graph prefix plan key name
+    Some plan => graphNominalDisplay g plan key name
     None => "\"<\{typeKeyName key}>\""
-displayNodeBody nonce _ _ graph prefix (GList p) name =
-  "\"[\" ++ \{generatedPrefix nonce}join_strings \", \" (\{coreAlias nonce}.map (x => \{graphDisplayRef graph prefix p "x"}) \{name}) ++ \"]\""
-displayNodeBody nonce _ _ graph prefix (GArray p) name =
-  "\"[|\" ++ \{generatedPrefix nonce}join_strings \", \" (\{coreAlias nonce}.map (x => \{graphDisplayRef graph prefix p "x"}) (\{generatedPrefix nonce}array_to_list \{name})) ++ \"|]\""
-displayNodeBody nonce _ _ graph prefix (GOption p) name =
-  "match \{name}\n  None => \"None\"\n  Some x => \"Some \" ++ \{graphArgDisplay nonce graph prefix p "x"}"
-displayNodeBody nonce _ _ graph prefix (GResult err ok) name =
-  "match \{name}\n  Err x => \"Err \" ++ \{graphArgDisplay nonce graph prefix err "x"}\n  Ok x => \"Ok \" ++ \{graphArgDisplay nonce graph prefix ok "x"}"
-displayNodeBody _ _ _ graph prefix (GTuple ps) name =
+displayNodeBody (g@(GraphPrint nonce _ _ _ _)) (GList p) name =
+  "\"[\" ++ \{generatedPrefix nonce}join_strings \", \" (\{coreAlias nonce}.map (x => \{graphDisplayRef g p "x"}) \{name}) ++ \"]\""
+displayNodeBody (g@(GraphPrint nonce _ _ _ _)) (GArray p) name =
+  "\"[|\" ++ \{generatedPrefix nonce}join_strings \", \" (\{coreAlias nonce}.map (x => \{graphDisplayRef g p "x"}) (\{generatedPrefix nonce}array_to_list \{name})) ++ \"|]\""
+displayNodeBody g (GOption p) name =
+  "match \{name}\n  None => \"None\"\n  Some x => \"Some \" ++ \{graphArgDisplay g p "x"}"
+displayNodeBody g (GResult err ok) name =
+  "match \{name}\n  Err x => \"Err \" ++ \{graphArgDisplay g err "x"}\n  Ok x => \"Ok \" ++ \{graphArgDisplay g ok "x"}"
+displayNodeBody g (GTuple ps) name =
   let vars = tupleVars (listLen ps)
-  "match \{name}\n  (\{joinWith ", " vars}) => \"(\" ++ \{graphJoinDisplays graph prefix ps vars} ++ \")\""
-displayNodeBody nonce modules env graph prefix (plan@(GNominal key _)) name =
-  graphNominalDisplay nonce modules env graph prefix plan key name
+  "match \{name}\n  (\{joinWith ", " vars}) => \"(\" ++ \{graphJoinDisplays g ps vars} ++ \")\""
+displayNodeBody g (plan@(GNominal key _)) name =
+  graphNominalDisplay g plan key name
 
 nativeIntCandidates : String -> String
 nativeIntCandidates name =
@@ -1794,224 +1689,165 @@ joinCandidateFamilies [family] = family
 joinCandidateFamilies (family :: families) =
   "\{family} ++ \{joinCandidateFamilies families}"
 
-graphListCandidates : String ->
-  NativeGraph ->
-  String ->
+graphListCandidates : GraphPrint ->
   GenPlan ->
   String ->
   List ShrinkAction ->
   String
-graphListCandidates nonce graph prefix plan name actions =
-  joinCandidateFamilies
-    (graphListCandidateFamilies nonce graph prefix plan name actions)
+graphListCandidates g plan name actions =
+  joinCandidateFamilies (graphListCandidateFamilies g plan name actions)
 
-graphListCandidateFamilies : String ->
-  NativeGraph ->
-  String ->
+graphListCandidateFamilies : GraphPrint ->
   GenPlan ->
   String ->
   List ShrinkAction ->
   List String
-graphListCandidateFamilies nonce graph prefix plan name xs0 = go xs0
+graphListCandidateFamilies (g@(GraphPrint nonce _ _ _ _)) plan name xs0 = go xs0
   where
     go [] = []
     go (DeleteElements :: actions) =
       "\{generatedPrefix nonce}delete_each \{name}" :: go actions
     go (ShrinkChildren :: actions) =
-      "\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef graph prefix plan "x"}) \{name}"
+      "\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef g plan "x"}) \{name}"
         :: go actions
     go (_ :: actions) = go actions
 
-graphArrayCandidates : String ->
-  NativeGraph ->
-  String ->
+graphArrayCandidates : GraphPrint ->
   GenPlan ->
   String ->
   List ShrinkAction ->
   String
-graphArrayCandidates nonce graph prefix plan name actions =
-  joinCandidateFamilies
-    (graphArrayCandidateFamilies nonce graph prefix plan name actions)
+graphArrayCandidates g plan name actions =
+  joinCandidateFamilies (graphArrayCandidateFamilies g plan name actions)
 
-graphArrayCandidateFamilies : String ->
-  NativeGraph ->
-  String ->
+graphArrayCandidateFamilies : GraphPrint ->
   GenPlan ->
   String ->
   List ShrinkAction ->
   List String
-graphArrayCandidateFamilies nonce graph prefix plan name xs0 = go xs0
+graphArrayCandidateFamilies (g@(GraphPrint nonce _ _ _ _)) plan name xs0 = go xs0
   where
     go [] = []
     go (DeleteElements :: actions) =
       "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}delete_each (\{generatedPrefix nonce}array_to_list \{name}))"
         :: go actions
     go (ShrinkChildren :: actions) =
-      "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef graph prefix plan "x"}) (\{generatedPrefix nonce}array_to_list \{name}))"
+      "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef g plan "x"}) (\{generatedPrefix nonce}array_to_list \{name}))"
         :: go actions
     go (_ :: actions) = go actions
 
-graphOptionCandidates : String ->
-  NativeGraph ->
-  String ->
+graphOptionCandidates : GraphPrint ->
   GenPlan ->
   String ->
   List ShrinkAction ->
   String
-graphOptionCandidates nonce graph prefix plan name actions =
-  "match \{name}\n  None => []\n  Some x => \{joinCandidateFamilies (graphOptionCandidateFamilies nonce graph prefix plan actions)}"
+graphOptionCandidates g plan name actions =
+  "match \{name}\n  None => []\n  Some x => \{joinCandidateFamilies (graphOptionCandidateFamilies g plan actions)}"
 
-graphOptionCandidateFamilies : String ->
-  NativeGraph ->
-  String ->
+graphOptionCandidateFamilies : GraphPrint ->
   GenPlan ->
   List ShrinkAction ->
   List String
-graphOptionCandidateFamilies nonce graph prefix plan xs0 = go xs0
+graphOptionCandidateFamilies (g@(GraphPrint nonce _ _ _ _)) plan xs0 = go xs0
   where
     go [] = []
     go (ReplaceEarlierNullary :: actions) = "[None]" :: go actions
     go (ShrinkChildren :: actions) =
-      "\{coreAlias nonce}.map Some (\{graphShrinkRef graph prefix plan "x"})"
-        :: go actions
+      "\{coreAlias nonce}.map Some (\{graphShrinkRef g plan "x"})" :: go actions
     go (_ :: actions) = go actions
 
-graphResultCandidates : String ->
-  NativeGraph ->
-  String ->
+graphResultCandidates : GraphPrint ->
   GenPlan ->
   GenPlan ->
   String ->
   List ShrinkAction ->
   String
-graphResultCandidates nonce graph prefix err ok name actions =
-  "match \{name}\n  Err x => \{joinCandidateFamilies (graphResultCandidateFamilies nonce graph prefix err "Err" actions)}\n  Ok x => \{joinCandidateFamilies (graphResultCandidateFamilies nonce graph prefix ok "Ok" actions)}"
+graphResultCandidates g err ok name actions =
+  "match \{name}\n  Err x => \{joinCandidateFamilies (graphResultCandidateFamilies g err "Err" actions)}\n  Ok x => \{joinCandidateFamilies (graphResultCandidateFamilies g ok "Ok" actions)}"
 
-graphResultCandidateFamilies : String ->
-  NativeGraph ->
-  String ->
+graphResultCandidateFamilies : GraphPrint ->
   GenPlan ->
   String ->
   List ShrinkAction ->
   List String
-graphResultCandidateFamilies nonce graph prefix plan tag xs0 = go xs0
+graphResultCandidateFamilies (g@(GraphPrint nonce _ _ _ _)) plan tag xs0 = go xs0
   where
     go [] = []
     go (ShrinkChildren :: actions) =
-      "\{coreAlias nonce}.map \{tag} (\{graphShrinkRef graph prefix plan "x"})"
+      "\{coreAlias nonce}.map \{tag} (\{graphShrinkRef g plan "x"})"
         :: go actions
     go (_ :: actions) = go actions
 
-graphTupleCandidates : String ->
-  NativeGraph ->
-  String ->
+graphTupleCandidates : GraphPrint ->
   List GenPlan ->
   String ->
   List ShrinkAction ->
   String
-graphTupleCandidates nonce graph prefix plans name actions =
+graphTupleCandidates g plans name actions =
   let values = tupleVars (listLen plans)
-  "match \{name}\n  (\{joinWith ", " values}) => \{graphTupleCandidatesByActions nonce graph prefix plans values values actions}"
+  "match \{name}\n  (\{joinWith ", " values}) => \{graphTupleCandidatesByActions g plans values values actions}"
 
-graphTupleCandidatesByActions : String ->
-  NativeGraph ->
-  String ->
+graphTupleCandidatesByActions : GraphPrint ->
   List GenPlan ->
   List String ->
   List String ->
   List ShrinkAction ->
   String
-graphTupleCandidatesByActions nonce graph prefix plans all values xs0 = go xs0
+graphTupleCandidatesByActions g plans all values xs0 = go xs0
   where
     go [] = "[]"
     go (ShrinkChildren :: actions) =
-      "\{graphTupleCandidateLists nonce graph prefix plans all values 0} ++ \{go actions}"
+      "\{graphTupleCandidateLists g plans all values 0} ++ \{go actions}"
     go (_ :: actions) = go actions
 
-graphTupleCandidateLists : String ->
-  NativeGraph ->
-  String ->
+graphTupleCandidateLists : GraphPrint ->
   List GenPlan ->
   List String ->
   List String ->
   Int ->
   String
-graphTupleCandidateLists nonce graph prefix xs0 all xs1 i0 = go xs0 xs1 i0
+graphTupleCandidateLists (g@(GraphPrint nonce _ _ _ _)) xs0 all xs1 i0 = go xs0 xs1 i0
   where
     go [] _ _ = "[]"
     go (plan :: plans) (value :: values) index =
-      "\{coreAlias nonce}.map (candidate => (\{joinWith ", " (replaceName index "candidate" all)})) (\{graphShrinkRef graph prefix plan value}) ++ \{go plans values (index + 1)}"
+      "\{coreAlias nonce}.map (candidate => (\{joinWith ", " (replaceName index "candidate" all)})) (\{graphShrinkRef g plan value}) ++ \{go plans values (index + 1)}"
     go _ _ _ = "[]"
 
-graphNominalCandidates : String ->
-  List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
-  GenPlan ->
-  TypeKey ->
-  String ->
-  String
-graphNominalCandidates nonce modules env graph prefix plan key name =
+graphNominalCandidates : GraphPrint -> GenPlan -> TypeKey -> String -> String
+graphNominalCandidates (g@(GraphPrint _ _ env _ _)) plan key name =
   match planDef env key
     Err _ => "[]"
     Ok (PlanDef _ owner _ visibility ctors) =>
       if nominalCtorsVisible env owner visibility then
-        "match \{name}\n\{joinNl (graphNominalCandidateArms nonce modules env graph prefix plan owner ctors None)}"
+        "match \{name}\n\{joinNl (graphNominalCandidateArms g plan owner ctors None)}"
       else
         "[]"
 
-graphNominalCandidateArms : String ->
-  List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
+graphNominalCandidateArms : GraphPrint ->
   GenPlan ->
   String ->
   List PlanCtor ->
   Option PlanCtor ->
   List String
--- Bound: a where-local go would take 9 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
--- lint-disable-next-line rule-threaded-invariant
-graphNominalCandidateArms _ _ _ _ _ _ _ [] _ = []
-graphNominalCandidateArms nonce modules env graph prefix plan owner (ctor :: ctors) earlier =
-  graphNominalCandidateArm
-      nonce
-      modules
-      env
-      graph
-      prefix
-      plan
-      owner
-      earlier
-      ctor
-    :: graphNominalCandidateArms
-      nonce
-      modules
-      env
-      graph
-      prefix
-      plan
-      owner
-      ctors
-      (nextEarlierNullary earlier ctor)
+graphNominalCandidateArms g plan owner ctors0 earlier0 = go ctors0 earlier0
+  where
+    go [] _ = []
+    go (ctor :: ctors) earlier =
+      graphNominalCandidateArm g plan owner earlier ctor
+        :: go ctors (nextEarlierNullary earlier ctor)
 
 nextEarlierNullary : Option PlanCtor -> PlanCtor -> Option PlanCtor
 nextEarlierNullary None (ctor@(PlanCtor _ _ [])) = Some ctor
 nextEarlierNullary earlier (PlanCtor _ _ []) = earlier
 nextEarlierNullary earlier _ = earlier
 
-graphNominalCandidateArm : String ->
-  List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
+graphNominalCandidateArm : GraphPrint ->
   GenPlan ->
   String ->
   Option PlanCtor ->
   PlanCtor ->
   String
-graphNominalCandidateArm nonce modules env graph prefix plan owner earlier (ctor@(PlanCtor source _ _)) =
+graphNominalCandidateArm (g@(GraphPrint nonce modules env _ _)) plan owner earlier (ctor@(PlanCtor source _ _)) =
   match instantiateCtor env plan ctor
     Err _ => "  _ => []"
     Ok fields =>
@@ -2025,11 +1861,11 @@ graphNominalCandidateArm nonce modules env graph prefix plan owner earlier (ctor
           earlier
           (shrinkActions plan)
       if hasNamedField fields then
-        "  \{ref} { \{joinWith ", " (namedAssignments fields values)} } => \{joinCandidateFamilies [replacements, graphNominalFieldCandidatesByActions nonce graph prefix ref fields fields values values True 0 (shrinkActions plan)]}"
+        "  \{ref} { \{joinWith ", " (namedAssignments fields values)} } => \{joinCandidateFamilies [replacements, graphNominalFieldCandidatesByActions g ref fields fields values values True 0 (shrinkActions plan)]}"
       else if listLen values == 0 then
         "  \{ref} => \{joinCandidateFamilies [replacements]}"
       else
-        "  \{ref} \{joinWith " " values} => \{joinCandidateFamilies [replacements, graphNominalFieldCandidatesByActions nonce graph prefix ref fields fields values values False 0 (shrinkActions plan)]}"
+        "  \{ref} \{joinWith " " values} => \{joinCandidateFamilies [replacements, graphNominalFieldCandidatesByActions g ref fields fields values values False 0 (shrinkActions plan)]}"
 
 graphNominalReplacementByActions : String ->
   List PlanModule ->
@@ -2054,9 +1890,7 @@ graphNominalReplacement nonce modules owner (Some (PlanCtor source _ [])) =
   "[\{qualifiedCtor nonce modules owner source}]"
 graphNominalReplacement _ _ _ (Some _) = "[]"
 
-graphNominalFieldCandidatesByActions : String ->
-  NativeGraph ->
-  String ->
+graphNominalFieldCandidatesByActions : GraphPrint ->
   String ->
   List (Option String, GenPlan) ->
   List (Option String, GenPlan) ->
@@ -2066,16 +1900,14 @@ graphNominalFieldCandidatesByActions : String ->
   Int ->
   List ShrinkAction ->
   String
-graphNominalFieldCandidatesByActions nonce graph prefix ref all fields allValues values named index xs0 = go xs0
+graphNominalFieldCandidatesByActions g ref all fields allValues values named index xs0 = go xs0
   where
     go [] = "[]"
     go (ShrinkChildren :: actions) =
-      "\{graphNominalFieldCandidates nonce graph prefix ref all fields allValues values named index} ++ \{go actions}"
+      "\{graphNominalFieldCandidates g ref all fields allValues values named index} ++ \{go actions}"
     go (_ :: actions) = go actions
 
-graphNominalFieldCandidates : String ->
-  NativeGraph ->
-  String ->
+graphNominalFieldCandidates : GraphPrint ->
   String ->
   List (Option String, GenPlan) ->
   List (Option String, GenPlan) ->
@@ -2084,64 +1916,39 @@ graphNominalFieldCandidates : String ->
   Bool ->
   Int ->
   String
-graphNominalFieldCandidates nonce graph prefix ref all xs0 allValues xs1 named index0 = go xs0 xs1 index0
+graphNominalFieldCandidates (g@(GraphPrint nonce _ _ _ _)) ref all xs0 allValues xs1 named index0 = go xs0 xs1 index0
   where
     go [] _ _ = "[]"
     go ((_, plan) :: rest) (value :: values) index =
-      "\{coreAlias nonce}.map (candidate => \{rebuildCtor ref all (replaceName index "candidate" allValues) named}) (\{graphShrinkRef graph prefix plan value}) ++ \{go rest values (index + 1)}"
+      "\{coreAlias nonce}.map (candidate => \{rebuildCtor ref all (replaceName index "candidate" allValues) named}) (\{graphShrinkRef g plan value}) ++ \{go rest values (index + 1)}"
     go _ _ _ = "[]"
 
-graphJoinDisplays : NativeGraph ->
-  String ->
-  List GenPlan ->
-  List String ->
-  String
-graphJoinDisplays _ _ [] _ = "\"\""
-graphJoinDisplays graph prefix (plan :: plans) (value :: values) =
-  graphDisplayRef graph prefix plan value
-    ++ graphJoinDisplaysTail graph prefix plans values
-graphJoinDisplays _ _ _ _ = "\"\""
+graphJoinDisplays : GraphPrint -> List GenPlan -> List String -> String
+graphJoinDisplays _ [] _ = "\"\""
+graphJoinDisplays g (plan :: plans) (value :: values) =
+  graphDisplayRef g plan value ++ graphJoinDisplaysTail g plans values
+graphJoinDisplays _ _ _ = "\"\""
 
-graphJoinDisplaysTail : NativeGraph ->
-  String ->
-  List GenPlan ->
-  List String ->
-  String
-graphJoinDisplaysTail graph prefix xs0 xs1 = go xs0 xs1
+graphJoinDisplaysTail : GraphPrint -> List GenPlan -> List String -> String
+graphJoinDisplaysTail g xs0 xs1 = go xs0 xs1
   where
     go [] _ = ""
     go (plan :: plans) (value :: values) =
-      " ++ \", \" ++ \{graphDisplayRef graph prefix plan value}\{go plans values}"
+      " ++ \", \" ++ \{graphDisplayRef g plan value}\{go plans values}"
     go _ _ = ""
 
-graphNominalDisplay : String ->
-  List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
-  GenPlan ->
-  TypeKey ->
-  String ->
-  String
-graphNominalDisplay nonce modules env graph prefix plan (TypeKey typeName origin) name =
+graphNominalDisplay : GraphPrint -> GenPlan -> TypeKey -> String -> String
+graphNominalDisplay (g@(GraphPrint _ _ env _ _)) plan (TypeKey typeName origin) name =
   match planDef env (TypeKey typeName origin)
     Err _ => "\"<unavailable>\""
     Ok (PlanDef _ owner _ visibility ctors) =>
       if nominalCtorsVisible env owner visibility then
-        "match \{name}\n\{joinNl (map (graphNominalDisplayArm nonce modules env graph prefix plan owner) ctors)}"
+        "match \{name}\n\{joinNl (map (graphNominalDisplayArm g plan owner) ctors)}"
       else
         "\"<\{typeName}>\""
 
-graphNominalDisplayArm : String ->
-  List PlanModule ->
-  PlanEnv ->
-  NativeGraph ->
-  String ->
-  GenPlan ->
-  String ->
-  PlanCtor ->
-  String
-graphNominalDisplayArm nonce modules env graph prefix plan owner (ctor@(PlanCtor source _ _)) =
+graphNominalDisplayArm : GraphPrint -> GenPlan -> String -> PlanCtor -> String
+graphNominalDisplayArm (g@(GraphPrint nonce modules env _ _)) plan owner (ctor@(PlanCtor source _ _)) =
   match instantiateCtor env plan ctor
     Err _ => "  _ => \"<unavailable>\""
     Ok fields =>
@@ -2149,11 +1956,11 @@ graphNominalDisplayArm nonce modules env graph prefix plan owner (ctor@(PlanCtor
       let ref = qualifiedCtor nonce modules owner source
       let text =
         if hasNamedField fields then
-          "\"\{source} { \" ++ \{graphNamedDisplays graph prefix fields values} ++ \" }\""
+          "\"\{source} { \" ++ \{graphNamedDisplays g fields values} ++ \" }\""
         else if listLen values == 0 then
           "\"\{source}\""
         else
-          "\"\{source}\"\{graphArgDisplays nonce graph prefix (map snd fields) values}"
+          "\"\{source}\"\{graphArgDisplays g (map snd fields) values}"
       let pat =
         if hasNamedField fields then
           "\{ref} { \{joinWith ", " (namedAssignments fields values)} }"
@@ -2171,79 +1978,67 @@ graphNominalDisplayArm nonce modules env graph prefix plan owner (ctor@(PlanCtor
 -- constructor, `True`, `False`, `None` and `NaN` hold no space; a string, char,
 -- tuple, list, array, `()` and a `<...>` placeholder start with their own quote
 -- or bracket and are already atomic.
-graphArgDisplay : String -> NativeGraph -> String -> GenPlan -> String -> String
-graphArgDisplay nonce graph prefix plan value =
-  "\{generatedPrefix nonce}arg (\{graphDisplayRef graph prefix plan value})"
+graphArgDisplay : GraphPrint -> GenPlan -> String -> String
+graphArgDisplay (g@(GraphPrint nonce _ _ _ _)) plan value =
+  "\{generatedPrefix nonce}arg (\{graphDisplayRef g plan value})"
 
 -- Each argument is preceded by one space, so the result continues a constructor
 -- name already written.
-graphArgDisplays : String ->
-  NativeGraph ->
-  String ->
-  List GenPlan ->
-  List String ->
-  String
-graphArgDisplays nonce graph prefix xs0 xs1 = go xs0 xs1
+graphArgDisplays : GraphPrint -> List GenPlan -> List String -> String
+graphArgDisplays g xs0 xs1 = go xs0 xs1
   where
     go (plan :: plans) (value :: values) =
-      " ++ \" \" ++ \{graphArgDisplay nonce graph prefix plan value}\{go plans values}"
+      " ++ \" \" ++ \{graphArgDisplay g plan value}\{go plans values}"
     go _ _ = ""
 
-graphNamedDisplays : NativeGraph ->
-  String ->
+graphNamedDisplays : GraphPrint ->
   List (Option String, GenPlan) ->
   List String ->
   String
-graphNamedDisplays _ _ [] _ = ""
-graphNamedDisplays graph prefix ((Some field, plan) :: rest) (value :: values) =
-  "\"\{field} = \" ++ \{graphDisplayRef graph prefix plan value}\{graphNamedDisplaysTail graph prefix rest values}"
-graphNamedDisplays _ _ _ _ = ""
+graphNamedDisplays _ [] _ = ""
+graphNamedDisplays g ((Some field, plan) :: rest) (value :: values) =
+  "\"\{field} = \" ++ \{graphDisplayRef g plan value}\{graphNamedDisplaysTail g rest values}"
+graphNamedDisplays _ _ _ = ""
 
-graphNamedDisplaysTail : NativeGraph ->
-  String ->
+graphNamedDisplaysTail : GraphPrint ->
   List (Option String, GenPlan) ->
   List String ->
   String
-graphNamedDisplaysTail graph prefix plans0 values0 = go plans0 values0
+graphNamedDisplaysTail g plans0 values0 = go plans0 values0
   where
     go [] _ = ""
     go ((Some field, plan) :: rest) (value :: values) =
-      " ++ \", \" ++ \"\{field} = \" ++ \{graphDisplayRef graph prefix plan value}\{go rest values}"
+      " ++ \", \" ++ \"\{field} = \" ++ \{graphDisplayRef g plan value}\{go rest values}"
     go _ _ = ""
 
-plannedRunLines : String ->
-  List PlanModule ->
-  NativeGraph ->
+plannedRunLines : GraphPrint ->
   Int ->
   List PropParam ->
   List GenPlan ->
   Int ->
   List String
-plannedRunLines nonce _modules graph i ps plans _ =
+plannedRunLines (g@(GraphPrint nonce _ _ _ _)) i ps plans _ =
   [
       "\{runName nonce i} \{generatedPrefix nonce}cases =",
       "  if \{generatedPrefix nonce}cases <= 0 then (True, \"\", (_ => True)) else",
     ]
-    ++ plannedBindings nonce graph i ps plans 0
+    ++ plannedBindings g i ps plans 0
     ++ [
       "    let ok = \{fnName nonce i} \{joinWith " " (paramSlots nonce i ps)}",
     ]
     ++ plannedFailureLines nonce i ps plans
     ++ [""]
 
-plannedBindings : String ->
-  NativeGraph ->
+plannedBindings : GraphPrint ->
   Int ->
   List PropParam ->
   List GenPlan ->
   Int ->
   List String
-plannedBindings nonce graph i xs0 xs1 j0 = go xs0 xs1 j0
+plannedBindings (g@(GraphPrint nonce _ _ _ _)) i xs0 xs1 j0 = go xs0 xs1 j0
   where
     go ((PropParam _ _ _ _) :: rest) (plan :: plans) j =
-      [
-          "    let \{slotName nonce i j} = \{graphRef graph (genNodePrefix nonce) plan "0"}",
-        ]
+      ["    let \{slotName nonce i j} = \{graphRef g plan "0"}"]
         ++ go rest plans (j + 1)
     go _ _ _ = []
 
@@ -2289,29 +2084,26 @@ shrinkName nonce i = "\{generatedPrefix nonce}shrink_\{intToString i}"
 -- from parameter zero after each successful reduction.  Only custom plans may
 -- invoke `shrink`; structural plans deliberately use the shared construction
 -- policy above and remain displayable without imposing Debug on a nominal.
-plannedShrinkLines : String ->
-  NativeGraph ->
+plannedShrinkLines : GraphPrint ->
   Int ->
   List PropParam ->
   List GenPlan ->
   List String
-plannedShrinkLines _ _ _ [] _ = []
-plannedShrinkLines nonce graph i ps plans =
-  shrinkTopLines nonce graph i ps plans
-    ++ shrinkTryLines nonce graph i ps plans 0
+plannedShrinkLines _ _ [] _ = []
+plannedShrinkLines g i ps plans =
+  shrinkTopLines g i ps plans ++ shrinkTryLines g i ps plans 0
 
-shrinkTopLines : String ->
-  NativeGraph ->
+shrinkTopLines : GraphPrint ->
   Int ->
   List PropParam ->
   List GenPlan ->
   List String
-shrinkTopLines nonce graph i ps plans =
+shrinkTopLines (g@(GraphPrint nonce _ _ _ _)) i ps plans =
   let startCandidates =
-    candidateExprAt nonce graph i 0 (nthPlan 0 plans) (slotName nonce i 0)
+    candidateExprAt g i 0 (nthPlan 0 plans) (slotName nonce i 0)
   [
     "\{shrinkName nonce i} \{generatedPrefix nonce}fuel \{joinWith " " (paramSlots nonce i ps)} =",
-    "  if \{generatedPrefix nonce}fuel <= 0 then (False, \{plannedDetailSlots nonce graph i ps plans} ++ \" (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)\", \{replayThunk nonce i ps}) else \{shrinkTryName nonce i 0} \{generatedPrefix nonce}fuel \{startCandidates} \{joinWith " " (paramSlots nonce i ps)}",
+    "  if \{generatedPrefix nonce}fuel <= 0 then (False, \{plannedDetailSlots g i ps plans} ++ \" (WARNING: shrink fuel exhausted, counterexample may not be minimal — see #1307)\", \{replayThunk nonce i ps}) else \{shrinkTryName nonce i 0} \{generatedPrefix nonce}fuel \{startCandidates} \{joinWith " " (paramSlots nonce i ps)}",
     "",
   ]
 
@@ -2319,37 +2111,34 @@ shrinkTryName : String -> Int -> Int -> String
 shrinkTryName nonce i j =
   "\{generatedPrefix nonce}try_\{intToString i}_\{intToString j}"
 
-shrinkTryLines : String ->
-  NativeGraph ->
+shrinkTryLines : GraphPrint ->
   Int ->
   List PropParam ->
   List GenPlan ->
   Int ->
   List String
-shrinkTryLines nonce graph i ps0 plans j0 = go ps0 j0
+shrinkTryLines g i ps0 plans j0 = go ps0 j0
   where
     go [] _ = []
     go ps j
       | j >= listLen ps = []
-    go ps j = shrinkTryLine nonce graph i ps plans j ++ go ps (j + 1)
+    go ps j = shrinkTryLine g i ps plans j ++ go ps (j + 1)
 
-shrinkTryLine : String ->
-  NativeGraph ->
+shrinkTryLine : GraphPrint ->
   Int ->
   List PropParam ->
   List GenPlan ->
   Int ->
   List String
-shrinkTryLine nonce graph i ps plans j =
+shrinkTryLine (g@(GraphPrint nonce _ _ _ _)) i ps plans j =
   let params = paramSlots nonce i ps
   let after =
     if j + 1 >= listLen ps then
-      "(False, \{plannedDetailSlots nonce graph i ps plans}, \{replayThunk nonce i ps})"
+      "(False, \{plannedDetailSlots g i ps plans}, \{replayThunk nonce i ps})"
     else
       let nextCandidates =
         candidateExprAt
-          nonce
-          graph
+          g
           i
           (j + 1)
           (nthPlan (j + 1) plans)
@@ -2370,15 +2159,8 @@ nthPlan 0 (p :: _) = p
 nthPlan n (_ :: rest) = nthPlan (n - 1) rest
 nthPlan _ [] = GUnit
 
-candidateExprAt : String ->
-  NativeGraph ->
-  Int ->
-  Int ->
-  GenPlan ->
-  String ->
-  String
-candidateExprAt nonce graph _ _ plan name =
-  "(\{graphShrinkRef graph (genNodePrefix nonce) plan name})"
+candidateExprAt : GraphPrint -> Int -> Int -> GenPlan -> String -> String
+candidateExprAt g _ _ plan name = "(\{graphShrinkRef g plan name})"
 
 replaceName : Int -> String -> List String -> List String
 replaceName _ _ [] = []
@@ -2386,40 +2168,36 @@ replaceName 0 replacement (_ :: rest) = replacement :: rest
 replaceName n replacement (x :: rest) =
   x :: replaceName (n - 1) replacement rest
 
-plannedDetailSlots : String ->
-  NativeGraph ->
+plannedDetailSlots : GraphPrint ->
   Int ->
   List PropParam ->
   List GenPlan ->
   String
-plannedDetailSlots _ _ _ [] _ = "\"\{noInputsDetail}\""
-plannedDetailSlots nonce graph i ps plans =
-  plannedDetailSlotsGo nonce graph i ps plans 0
+plannedDetailSlots _ _ [] _ = "\"\{noInputsDetail}\""
+plannedDetailSlots g i ps plans = plannedDetailSlotsGo g i ps plans 0
 
-plannedDetailSlotsGo : String ->
-  NativeGraph ->
+plannedDetailSlotsGo : GraphPrint ->
   Int ->
   List PropParam ->
   List GenPlan ->
   Int ->
   String
-plannedDetailSlotsGo _ _ _ [] _ _ = "\"counterexample\""
-plannedDetailSlotsGo nonce graph i ((PropParam name _ _ _) :: rest) (plan :: plans) j =
-  "\"\{name} = \" ++ \{graphDisplayRef graph (genNodePrefix nonce) plan (slotName nonce i j)}\{plannedDetailSlotsTail nonce graph i rest plans (j + 1)}"
-plannedDetailSlotsGo _ _ _ _ _ _ = "\"counterexample\""
+plannedDetailSlotsGo _ _ [] _ _ = "\"counterexample\""
+plannedDetailSlotsGo (g@(GraphPrint nonce _ _ _ _)) i ((PropParam name _ _ _) :: rest) (plan :: plans) j =
+  "\"\{name} = \" ++ \{graphDisplayRef g plan (slotName nonce i j)}\{plannedDetailSlotsTail g i rest plans (j + 1)}"
+plannedDetailSlotsGo _ _ _ _ _ = "\"counterexample\""
 
-plannedDetailSlotsTail : String ->
-  NativeGraph ->
+plannedDetailSlotsTail : GraphPrint ->
   Int ->
   List PropParam ->
   List GenPlan ->
   Int ->
   String
-plannedDetailSlotsTail nonce graph i p0 pl0 j0 = go p0 pl0 j0
+plannedDetailSlotsTail (g@(GraphPrint nonce _ _ _ _)) i p0 pl0 j0 = go p0 pl0 j0
   where
     go [] _ _ = ""
     go ((PropParam name _ _ _) :: rest) (plan :: plans) j =
-      " ++ \"\\n\" ++ \"\{name} = \" ++ \{graphDisplayRef graph (genNodePrefix nonce) plan (slotName nonce i j)}\{go rest plans (j + 1)}"
+      " ++ \"\\n\" ++ \"\{name} = \" ++ \{graphDisplayRef g plan (slotName nonce i j)}\{go rest plans (j + 1)}"
     go _ _ _ = ""
 
 tupleVars : Int -> List String

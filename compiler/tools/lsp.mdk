@@ -89,6 +89,7 @@ import tools.lsp_actions.{
 }
 import tools.lsp_imports.{importActions}
 import tools.format_range.{rangeEdits}
+import tools.source_edits.{Replacement(..)}
 import tools.lsp_client.{
   Client(..), actionFor, clientOf, plainClient, watchRegistration, workspaceEdit
 }
@@ -469,8 +470,8 @@ docEnv prelude docId userRaw =
 -- prelude's (see `docEnv`), with the locals and seed of its partial analysis.
 reportEnv : String -> TcReport -> HoverEnv
 reportEnv docId report =
-  let (preludeSchemes, ownSchemes, _, _) = entrySplit report
-  let env = hoverEnvOf ownSchemes preludeSchemes report.trPartial
+  let (preludeSchemes, entry) = entrySplit report
+  let env = hoverEnvOf entry.schemes preludeSchemes report.trPartial
   { env | heTypeScope = scopeOfFile docId env.heTypeScope }
 
 -- `docEnv` answered from what the buffer's last publish kept, when that
@@ -2744,7 +2745,7 @@ handleRangeFormatting idJson params docs =
           idJson
           (jArray
             (map
-              ((from, to, new) => jObject [
+              ((Replacement from to new) => jObject [
                 ("range", jObject [("start", place from), ("end", place to)]),
                 ("newText", JString new),
               ])

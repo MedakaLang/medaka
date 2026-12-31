@@ -12,7 +12,7 @@ import support.util.{
   lookupAssoc, envOr, dedup, joinNl, joinWith, initList, anyList
 }
 import driver.loader.{
-  LoadedDecls, ModuleParser, JudgedLoad(..),
+  LoadedDecls(..), ModuleParser, JudgedLoad(..), idAndDecls,
   loadProgramFilesLocatedCachedSourcesJudgedE, loadErrorMessage, loadedSourceOf,
   loadedSourceDigest, availableModuleIds
 }
@@ -795,17 +795,18 @@ loadProbe probe =
     Ok (mods, _) =>
       traverse
         (loadedFrom load.jlSources)
-        (filter ((_, path, _) => path /= probe.pbEntry) mods)
+        (filter (m => m.path /= probe.pbEntry) mods)
 
 loadedFrom : OrdMap String -> LoadedDecls -> Result String LoadedModule
-loadedFrom sources (mid, path, decls) = match omLookup path sources
-  None => Err "the load returned no source for `\{path}`"
-  Some src => Ok LoadedModule {
-    lmId = mid,
-    lmPath = path,
-    lmSource = src,
-    lmImports = dedup (useModuleIds decls),
-  }
+loadedFrom sources (LoadedDecls { modId = mid, path, decls }) =
+  match omLookup path sources
+    None => Err "the load returned no source for `\{path}`"
+    Some src => Ok LoadedModule {
+      lmId = mid,
+      lmPath = path,
+      lmSource = src,
+      lmImports = dedup (useModuleIds decls),
+    }
 
 -- The file key each of [mods] is written under by the running compiler, in the
 -- order of [mods] (a load order), for the prelude texts of [inputs].
@@ -1028,13 +1029,13 @@ export
 headedAmong : DriveInputs -> (String -> Bool) -> List LoadedDecls -> OrdMap Unit
 headedAmong inputs eligible loaded =
   let capture = captureModulesOf inputs None
-  let sharers = symbolSharers (map ((mid, _, decls) => (mid, decls)) loaded)
+  let sharers = symbolSharers (map idAndDecls loaded)
   headedModules
     (mid =>
       eligible mid
         && fileServable inputs.diSibling capture mid
         && not (omHasKey mid sharers))
-    (map ((mid, _, decls) => (mid, dedup (useModuleIds decls))) loaded)
+    (map (m => (m.modId, dedup (useModuleIds m.decls))) loaded)
 
 -- `servedHeads` of the whole program, from [loaded] as `stdlibPartParser`
 -- gave it reading the heads of the files [partial] names: a module read as its
@@ -1053,9 +1054,9 @@ servedFromHeads inputs served partial loaded =
   let read = omFromNames partial omEmpty
   let checkedAsHeads =
     anyList
-        ((mid, path, _) => omHasKey path read && not (omHasKey mid headed))
+        (m => omHasKey m.path read && not (omHasKey m.modId headed))
         (initList loaded)
-      || any ((_, path, _) => omHasKey path read) (last loaded)
+      || any (m => omHasKey m.path read) (last loaded)
   if checkedAsHeads || isSome !selectedProfile then
     None
   else
@@ -1076,7 +1077,7 @@ readAsLoaded loaded held =
   let sources =
     omFromPairs
       (filterMap
-        ((_, path, _) => map (src => (path, src)) (loadedSourceOf path))
+        (m => map (src => (m.path, src)) (loadedSourceOf m.path))
         loaded)
       omEmpty
   path => match omLookup path sources
@@ -1105,13 +1106,16 @@ headsBefore heads already loaded = go loaded
   where
     go [] = []
     go [entry] = [entry]
-    go ((mid, path, decls) :: rest) =
+    go (m :: rest) =
       let kept =
-        if heads mid && not (already path) then headsOfModule decls else decls
-      (mid, path, kept) :: go rest
+        if heads m.modId && not (already m.path) then
+          headsOfModule m.decls
+        else
+          m.decls
+      { m | decls = kept } :: go rest
 
 -- Seed the module cache from the files of the stdlib modules among [loaded] (the
--- loader's triples, entry last; [owned] the ids the loader found stdlib-owned),
+-- loader's modules, entry last; [owned] the ids the loader found stdlib-owned),
 -- each against the key it has now for the prelude texts of [inputs].  Returns
 -- the seeded identities and file verdicts; `MEDAKA_NO_INTERFACE` disables
 -- every file.  The largest existential or pattern-authority id the files hold is
@@ -1450,7 +1454,7 @@ observedUnminted among mid decls =
       (observedRead among mid decls))
 
 loadedModuleOf : LoadedDecls -> <IO> Option LoadedModule
-loadedModuleOf (mid, path, decls) =
+loadedModuleOf (LoadedDecls { modId = mid, path, decls }) =
   map
     (src => LoadedModule {
       lmId = mid,
@@ -1471,8 +1475,8 @@ packageSourceDigests inputs loaded = do
     ((mid, path) =>
       map (src => (mid, loadedSourceDigest path src)) (loadedSourceOf path))
     (filterMap
-      ((_, path, _) =>
-        map (mid => (mid, path)) (moduleIdUnder inputs.pnStdlibDir path))
+      (m =>
+        map (mid => (mid, m.path)) (moduleIdUnder inputs.pnStdlibDir m.path))
       loaded)
   Some
     (("runtime", preludeSourceHash inputs.pnRuntimeSrc)
@@ -1496,16 +1500,13 @@ stdlibModulesOf : String ->
 stdlibModulesOf stdlibDir owned loaded =
   let ownedSet = omFromNames owned omEmpty
   filterMap
-    ((mid, path, decls) =>
-      if isStdlibModule stdlibDir ownedSet (mid, path, decls) then
-        loadedModuleOf (mid, path, decls)
-      else
-        None)
+    (m =>
+      if isStdlibModule stdlibDir ownedSet m then loadedModuleOf m else None)
     (initList loaded)
 
 isStdlibModule : String -> OrdMap Unit -> LoadedDecls -> Bool
-isStdlibModule stdlibDir owned (mid, path, _) =
-  omHasKey mid owned && moduleIdUnder stdlibDir path == Some mid
+isStdlibModule stdlibDir owned m =
+  omHasKey m.modId owned && moduleIdUnder stdlibDir m.path == Some m.modId
 
 -- The seed so far: the identity each seeded module was given, the largest
 -- high-water of the files read, and each module's verdict, newest first.

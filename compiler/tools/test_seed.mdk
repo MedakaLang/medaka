@@ -6,7 +6,7 @@ import eval.abort.{currentEvalFile, runJsonMode}
 import eval.random_externs.{seedRunRng}
 import tools.doctest.{Engine}
 import tools.probe_transcript.{testSeedRef}
-import driver.diagnostic_value.{mkDiag, Severity(..)}
+import driver.diagnostic_value.{FileDiags(..), mkDiag, Severity(..)}
 import driver.diag_json.{cjAllToJsonWith}
 import driver.run_envelope.{abortEnvelopeFields}
 import string.{replaceAll}
@@ -64,7 +64,9 @@ armAbortReport engines = match !testSeedRef
 abortEnvelopeTemplate : Unit -> String
 abortEnvelopeTemplate _ =
   let diag = mkDiag SevError EPanic "\u{02}" None
-  cjAllToJsonWith (abortEnvelopeFields ()) [(!currentEvalFile, "", [diag])]
+  cjAllToJsonWith (abortEnvelopeFields ()) [
+      FileDiags { path = !currentEvalFile, source = "", diags = [diag] },
+    ]
     |> replaceAll "\"code\":\"E-PANIC\"" "\"code\":\"\u{01}\""
     |> replaceAll "\"message\":\"\\u0002\"" "\"message\":\"\u{02}\""
 

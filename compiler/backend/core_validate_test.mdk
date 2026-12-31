@@ -66,6 +66,7 @@ import ir.core_ir.{
   CField(..),
   CImplBody(..),
   CImplEntry(..),
+  ImplPin(..),
   ImplSym(..),
   MethodEvidence(..),
   CProgram(..),
@@ -3832,7 +3833,7 @@ test "impl groups survive the LLVM prelude and program halves" =
         []
         half
         []
-        [("m", "I|Box Int|", "first")]
+        [ImplPin "m" "I|Box Int|" "first"]
         "")
       plan
       cp

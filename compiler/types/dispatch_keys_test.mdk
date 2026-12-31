@@ -8,6 +8,7 @@ import types.dispatch_keys.{
   tyvarsInArgs,
   buildCtorToType,
   buildIfaceDispatch,
+  MethodPositions(..),
 }
 
 con : String -> Ty
@@ -64,9 +65,9 @@ interface Pair a where
 """
   expectEqual
     [
-      (("", "Pair", "both"), [0, 1]),
-      (("", "Pair", "tag"), [1]),
-      (("", "Pair", "plain"), []),
+      MethodPositions "" "Pair" "both" [0, 1],
+      MethodPositions "" "Pair" "tag" [1],
+      MethodPositions "" "Pair" "plain" [],
     ]
     (buildIfaceDispatch decls)
 
@@ -75,4 +76,4 @@ test "only the first interface parameter is the receiver" =
 interface Conv c e where
   conv : c -> e -> String
 """
-  expectEqual [(("", "Conv", "conv"), [0])] (buildIfaceDispatch decls)
+  expectEqual [MethodPositions "" "Conv" "conv" [0]] (buildIfaceDispatch decls)

@@ -1158,16 +1158,21 @@ sigToSchemeTvsIn outer scope ty = atSignature
         body
     SigScheme { ssScheme = scheme, ssVars = tvs, ssSigVars = etbl })
 
+-- An impl head's variables and types: [tvMap] is each type variable it writes, [vars]
+-- its row variables and authority binders, and [types] its types under both.
+public export data ImplHeadVars = ImplHeadVars {
+  tvMap : List (String, Mono),
+  vars : SigVars,
+  types : List Mono,
+}
+
 -- An impl head elaborated as the declaration it is (EFFECTS-SEMANTICS §6):
 -- every name it writes is a variable of the instance, a type variable in the
 -- map and a row variable or an authority binder in the table.  A row name is a
 -- variable wherever it is written, on an arrow or in an `Effect` slot, so the
--- head never reads it as the empty row.  Returned are the type-variable map,
--- the table, and the head's types under both.
+-- head never reads it as the empty row.
 export
-implHeadScope : ModuleCtx ->
-  List Ty ->
-  (List (String, Mono), SigVars, List Mono)
+implHeadScope : ModuleCtx -> List Ty -> ImplHeadVars
 implHeadScope mctx tys =
   let auths = dedupByName (flatMap (authArgBindersIn mctx []) tys) []
   let pats = flatMap (patternSlotNamesIn mctx []) tys
@@ -1183,7 +1188,11 @@ implHeadScope mctx tys =
     svKinds = [],
     svAlias = None,
   }
-  (tvMap, etbl, map (fromAstTypeE mctx etbl tvMap) tys)
+  ImplHeadVars {
+    tvMap = tvMap,
+    vars = etbl,
+    types = map (fromAstTypeE mctx etbl tvMap) tys,
+  }
 
 -- The type a signature's body writes, then each type its `=>` context does.
 signatureTypes : Ty -> List Ty

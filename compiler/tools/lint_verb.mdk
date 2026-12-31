@@ -9,7 +9,9 @@ import support.path.{canonicalOrSelf, hostTextAt}
 import args.{
   ArgSpec, Args(..), spec, switch, value, flag, flagValue, withStrictDash
 }
-import driver.diagnostic_value.{Diag(..), diagIdIsSyntax, Severity(..)}
+import driver.diagnostic_value.{
+  FileDiags(..), Diag(..), diagIdIsSyntax, Severity(..)
+}
 import driver.diag_text.{ppDiagOrBare, ppDiagCliSrc}
 import driver.diag_json.{cjAllToJson}
 import tools.lint.{
@@ -295,8 +297,11 @@ runLintTargets a =
         putStr
           (cjAllToJson
             (map
-              ((StdlibIndexError { path, source, diagnostic }) =>
-                (path, source, [diagnostic]))
+              ((StdlibIndexError { path, source, diagnostic }) => FileDiags {
+                path = path,
+                source = source,
+                diags = [diagnostic],
+              })
               faults))
       else
         each
@@ -494,9 +499,11 @@ runLintWriteBaselineCmd run cwd out files =
         ePutStrLn
           "medaka lint: wrote \{out} from \{intToString (listLen files)} file(s)"
 
-lintBaselineParseFailures : (String, String, List Diag) -> List String
-lintBaselineParseFailures (path, src, diags) =
-  map (ppDiagCliSrc src path) (filter isLintParseDiagnostic diags)
+lintBaselineParseFailures : FileDiags -> List String
+lintBaselineParseFailures file =
+  map
+    (ppDiagCliSrc file.source file.path)
+    (filter isLintParseDiagnostic file.diags)
 
 isLintParseDiagnostic : Diag -> Bool
 isLintParseDiagnostic (Diag _ code _ _ _ _ _) = diagIdIsSyntax code

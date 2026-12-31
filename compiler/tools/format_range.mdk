@@ -8,6 +8,7 @@ import frontend.parser.{
 import list.{drop, take, zip}
 import string.{contains, join, split}
 import tools.fmt.{formatSourceChecked}
+import tools.source_edits.{Replacement(..)}
 import tools.source_tokens.{lastLineOf}
 import tools.text_edits.{lineEdits}
 
@@ -17,9 +18,9 @@ import tools.text_edits.{lineEdits}
    not parse.
 
    > rangeEdits "a=1\nb=2\nc=3\n" 2 2
-   [(4, 8, "b = 2\n")] -}
+   [Replacement { from = 4, to = 8, text = "b = 2\n" }] -}
 export
-rangeEdits : String -> Int -> Int -> List (Int, Int, String)
+rangeEdits : String -> Int -> Int -> List Replacement
 rangeEdits src first last' = optionOr [] (do
   whole <- formatted src
   before <- declarationLines src

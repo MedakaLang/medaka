@@ -44,7 +44,7 @@ import types.typecheck.{
   preludeArgPosDictNames,
   preludeReturnPosDictNames,
 }
-import types.tc_types.{DriveInputs(..)}
+import types.tc_types.{Driven(..), DriveInputs(..)}
 import ir.core_pass.{asJitted}
 import ir.core_ir_lower.{lowerProgramEmitConfigured}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
@@ -67,7 +67,8 @@ runEmit : DriveInputs -> ResolvedProgram -> <IO> Unit
 runEmit inputs resolved =
   let runtimeDecls = resolvedRuntime resolved
   -- #2809: elaborate the program as written, then mangle its elaborated trees.
-  let (elab, _, outputs) = elaborateModulesWithReport inputs False None resolved
+  let Driven { made = elab, outputs, ... } =
+    elaborateModulesWithReport inputs False None resolved
   let coreE = elab.erCore
   let modulesE = elab.erModules
   let evTable = elab.erEvidence

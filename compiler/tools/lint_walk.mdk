@@ -68,7 +68,8 @@ import tools.lint_index.{
 }
 import driver.parse_failures.{parseFailureDiags}
 import driver.diagnostics.{
-  sourceReadDiag, Severity(..), Diag(..), Places(..), DiagId(..), parseErrDiag
+  FileDiags(..), sourceReadDiag, Severity(..), Diag(..), Places(..), DiagId(..),
+  parseErrDiag
 }
 import driver.diag_text.{ppSeverity, readFileSafe}
 import support.diag_codes.{DiagCode(..)}
@@ -1991,7 +1992,7 @@ summariesOfRule name files =
     ((path, ss) => map (s => (path, snd s)) (filter (s => fst s == name) ss))
     files
 
--- Fold project-rule findings into the per-file `(path, src, List Diag)` triples
+-- Fold project-rule findings into the per-file `FileDiags`
 -- the JSON envelope (`cjAllToJson`) and the medaka_check MCP tool both
 -- serialize.  Each `Finding` already carries ITS OWN occurrence's file in
 -- `loc` (`emitDupGroup` emits one finding per occurrence), so a finding is
@@ -2006,29 +2007,26 @@ summariesOfRule name files =
 -- project-rule shape used today always sets one) is skipped: there is no
 -- file to attribute it to.
 export
-mergeProjectIntoTriples : List Finding ->
-  List (String, String, List Diag) ->
-  List (String, String, List Diag)
+mergeProjectIntoTriples : List Finding -> List FileDiags -> List FileDiags
 mergeProjectIntoTriples findings triples =
   fold (flip mergeOneFinding) triples findings
 
-mergeOneFinding : Finding ->
-  List (String, String, List Diag) ->
-  List (String, String, List Diag)
+mergeOneFinding : Finding -> List FileDiags -> List FileDiags
 mergeOneFinding f triples = match f.loc
   None => triples
   Some (Loc file _ _ _ _) =>
     if anyList (tripleHasPath file) triples then
       map (appendIfPath file (findingToDiag f)) triples
     else
-      triples ++ [(file, "", [findingToDiag f])]
+      triples
+        ++ [FileDiags { path = file, source = "", diags = [findingToDiag f] }]
 
-tripleHasPath : String -> (String, String, List Diag) -> Bool
-tripleHasPath file (path, _, _) = path == file
+tripleHasPath : String -> FileDiags -> Bool
+tripleHasPath file entry = entry.path == file
 
-appendIfPath : String ->
-  Diag ->
-  (String, String, List Diag) ->
-  (String, String, List Diag)
-appendIfPath file diag (path, src, diags) =
-  if path == file then (path, src, diags ++ [diag]) else (path, src, diags)
+appendIfPath : String -> Diag -> FileDiags -> FileDiags
+appendIfPath file diag entry =
+  if entry.path == file then
+    { entry | diags = entry.diags ++ [diag] }
+  else
+    entry

@@ -3,7 +3,9 @@
 -- program.
 
 import driver.diag_json.{cjAllToJsonWith}
-import driver.diagnostic_value.{Diag(..), Places(..), DiagId(..), Severity(..)}
+import driver.diagnostic_value.{
+  FileDiags(..), Diag(..), Places(..), DiagId(..), Severity(..)
+}
 import driver.run_envelope.{flushRunEnvelope, runEnvelopeFields}
 import eval.marshal.{unString}
 import eval.value.{Value(..)}
@@ -33,7 +35,7 @@ runJsonMode = Ref False
 -- in its own envelope, and the driver writes them itself when the program ends without
 -- a panic.  Empty without `--json`.
 export
-pendingRunDiags : Ref (List (String, String, List Diag))
+pendingRunDiags : Ref (List FileDiags)
 pendingRunDiags = Ref []
 
 -- Records a location, unless it is the placeholder `Loc "" 1 0 1 0` that an unlocated
@@ -75,7 +77,7 @@ runtimePanic code msg = match !currentEvalLoc
           None
           Alone
       panic
-        "\{fmtSentinel}\{cjAllToJsonWith (runEnvelopeFields ()) (!pendingRunDiags ++ [(ff, "", [diag])])}"
+        "\{fmtSentinel}\{cjAllToJsonWith (runEnvelopeFields ()) (!pendingRunDiags ++ [FileDiags { path = ff, source = "", diags = [diag] }])}"
     else
       panic
         "\{fmtSentinel}\{ff}:\{intToString sl}:\{intToString sc}: runtime error [\{code}]: \{msg}"

@@ -47,7 +47,7 @@ test "what an entry is made by holds every file the loader reads for the index, 
       let closure = closureHere root texts
       let held = hmNew ()
       each (path => hmSet path () held) closure
-      let read = filterMap ((_, path, _) => stripPrefix "\{root}/" path) mods
+      let read = filterMap (m => stripPrefix "\{root}/" m.path) mods
       expectEach [
         ("the loader read the index's modules", expectTrue (length read > 40)),
         (

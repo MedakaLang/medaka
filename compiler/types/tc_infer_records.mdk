@@ -15,6 +15,7 @@
 import types.tc_scheme.{freshSubst, freshRecordRows, freshInferenceAuthvar}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  MethodInstantiationSubst(..),
   CtorFieldConflict(..),
   DynCtx,
   GraphCtx,
@@ -376,35 +377,37 @@ ctorsOfHead mctx hk = do
   keys <- oGetCtors mctx.mcCells.matchOracle.value tk
   Some (map identityName keys)
 
--- Each constructor that declares `fname`, with the field's index in that
--- constructor's declaration-order field list — the index both emitters read —
--- and the constructor's record.
+-- A constructor that declares a field: [index] is the field's place in the
+-- constructor's declaration-order field list, the index both emitters read, and
+-- [record] the constructor's record.
+data CtorFieldSlot = CtorFieldSlot {
+  ctor : String,
+  index : Int,
+  record : RecordInfo,
+}
+
+-- Each constructor that declares `fname`.
 ctorFieldSlots : ModuleCtx ->
   HeadKey ->
   String ->
   List String ->
-  List (String, Int, RecordInfo)
+  List CtorFieldSlot
 ctorFieldSlots mctx hk fname ctors =
   filterMap (ctorFieldSlot mctx hk fname) ctors
 
-ctorFieldSlot : ModuleCtx ->
-  HeadKey ->
-  String ->
-  String ->
-  Option (String, Int, RecordInfo)
+ctorFieldSlot : ModuleCtx -> HeadKey -> String -> String -> Option CtorFieldSlot
 ctorFieldSlot mctx hk fname k = do
   ri <- ctorRecordOfType mctx hk k
-  map (i => (k, i, ri)) (elemIndex fname (recordFieldNames ri))
+  map (i => CtorFieldSlot k i ri) (elemIndex fname (recordFieldNames ri))
 
-firstSlotDisagreement : List (String, Int, RecordInfo) ->
-  Option CtorFieldConflict
+firstSlotDisagreement : List CtorFieldSlot -> Option CtorFieldConflict
 firstSlotDisagreement [] = None
-firstSlotDisagreement ((a, i, _) :: rest) =
+firstSlotDisagreement ((CtorFieldSlot a i _) :: rest) =
   map ((b, j) => CtorSlotsDiffer a i b j) (slotOtherThan i rest)
 
-slotOtherThan : Int -> List (String, Int, RecordInfo) -> Option (String, Int)
+slotOtherThan : Int -> List CtorFieldSlot -> Option (String, Int)
 slotOtherThan i slots =
-  findMap ((b, j, _) => if j /= i then Some (b, j) else None) slots
+  findMap ((CtorFieldSlot b j _) => if j /= i then Some (b, j) else None) slots
 
 -- The first constructor whose declared type for `fname` is not the first
 -- constructor's.  Each constructor's record is registered over its OWN
@@ -413,10 +416,10 @@ slotOtherThan i slots =
 -- B { x : a }` agrees.
 firstTypeDisagreement : GraphCtx ->
   String ->
-  List (String, Int, RecordInfo) ->
+  List CtorFieldSlot ->
   Option CtorFieldConflict
 firstTypeDisagreement _gctx _ [] = None
-firstTypeDisagreement gctx fname ((a, _, ra) :: rest) = do
+firstTypeDisagreement gctx fname ((CtorFieldSlot a _ ra) :: rest) = do
   ta <- omLookup fname (recordFieldMap ra)
   typeOtherThan gctx fname a ra ta rest
 
@@ -425,21 +428,25 @@ typeOtherThan : GraphCtx ->
   String ->
   RecordInfo ->
   Mono ->
-  List (String, Int, RecordInfo) ->
+  List CtorFieldSlot ->
   Option CtorFieldConflict
 typeOtherThan gctx fname a ra ta xs0 = go xs0
   where
     go [] = None
-    go ((b, _, rb) :: rest) = match omLookup fname (recordFieldMap rb)
-      Some tb =>
-        let (tsub, esub, asub) =
-          paramRenaming (recordResultMono rb) (recordResultMono ra) ([], [], [])
-        let tbOverA = substMono gctx tsub esub asub tb
-        if fieldTypeSame ta tbOverA then
-          go rest
-        else
-          Some (CtorTypesDiffer a ta b tbOverA)
-      None => go rest
+    go ((CtorFieldSlot b _ rb) :: rest) =
+      match omLookup fname (recordFieldMap rb)
+        Some tb =>
+          let (MethodInstantiationSubst tsub esub asub) =
+            paramRenaming
+              (recordResultMono rb)
+              (recordResultMono ra)
+              (MethodInstantiationSubst [] [] [])
+          let tbOverA = substMono gctx tsub esub asub tb
+          if fieldTypeSame ta tbOverA then
+            go rest
+          else
+            Some (CtorTypesDiffer a ta b tbOverA)
+        None => go rest
 
 -- Pairs each parameter of `from`'s head application with the argument at the
 -- same position of `to`'s — a type, row or authority parameter, each into its
@@ -447,8 +454,8 @@ typeOtherThan gctx fname a ra ta xs0 = go xs0
 -- parameters over `to`'s.
 paramRenaming : Mono ->
   Mono ->
-  (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority)) ->
-  (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority))
+  MethodInstantiationSubst ->
+  MethodInstantiationSubst
 paramRenaming from to acc = match normalize from
   TApp f1 a1 => match normalize to
     TApp f2 a2 => paramRenaming f1 f2 (renameParam (normalize a1) a2 acc)
@@ -457,13 +464,14 @@ paramRenaming from to acc = match normalize from
 
 renameParam : Mono ->
   Mono ->
-  (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority)) ->
-  (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority))
-renameParam (TVar c) to (ts, es, qs) = ((tyvarId c, to) :: ts, es, qs)
-renameParam (TEff (EffRow [] (Some e1))) (TEff (EffRow [] (Some e2))) (ts, es, qs) =
-  (ts, (effvarId e1, e2) :: es, qs)
-renameParam (TAuth (AVar q1)) (TAuth q2) (ts, es, qs) =
-  (ts, es, (authvarId q1, q2) :: qs)
+  MethodInstantiationSubst ->
+  MethodInstantiationSubst
+renameParam (TVar c) to acc =
+  { acc | misTypeSubst = (tyvarId c, to) :: acc.misTypeSubst }
+renameParam (TEff (EffRow [] (Some e1))) (TEff (EffRow [] (Some e2))) acc =
+  { acc | misEffectSubst = (effvarId e1, e2) :: acc.misEffectSubst }
+renameParam (TAuth (AVar q1)) (TAuth q2) acc =
+  { acc | misAuthSubst = (authvarId q1, q2) :: acc.misAuthSubst }
 renameParam _ _ acc = acc
 
 -- One declared type, read the way a field's value is used: the same shape,

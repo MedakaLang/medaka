@@ -19,7 +19,7 @@ import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{Decl(..), SiblingPair(..)}
 import types.tc_types.{DriveOutputs}
-import ir.core_ir.{CProgram(..), CBind(..)}
+import ir.core_ir.{CProgram(..), CBind(..), ImplPin}
 import ir.core_pass.{PassConfig}
 import ir.instance_symbols.{ifaceImplHeadTable}
 import ir.core_ir_lower.{lowerProgramEmitChecked}
@@ -39,6 +39,7 @@ import backend.llvm_emit_impls.{preludeImplSymbols}
 import ir.dce.{dceFilter, valueRoots}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emitter_stamp.{sayEmitterStamp}
+import driver.loader.{LoadedDecls(..), idAndDecls}
 import entries.entry_support.{
   driveEmitLocatedFirst,
   failWith,
@@ -103,8 +104,8 @@ emitModulesProgram () = driveEmitLocatedFirst emitFirst emitTail
 -- When it is not so emitted the whole of it is driven, without the bodies of
 -- the modules `withoutBodiesOf` names.
 emitFirst : (String, String) ->
-  List (String, String, List Decl) ->
-  (PartAsk -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO, FFI "c"> Unit) -> <IO, FFI "c"> Unit) ->
+  List LoadedDecls ->
+  (PartAsk -> (List LoadedDecls -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO, FFI "c"> Unit) -> <IO, FFI "c"> Unit) ->
   <IO, FFI "c"> FirstLook
 emitFirst texts mods part =
   let dir = optionOr "." (getEnv "MEDAKA_UNIT_DIR")
@@ -150,9 +151,7 @@ emitFirst texts mods part =
 -- bodies of (`tools.emit_units.bodiesWanted`), said on standard error when
 -- there are any.  The emission of a test's probe says so only under
 -- `MEDAKA_PERF`: a test run prints nothing else of its probe's build.
-withoutBodiesOf : (String, String) ->
-  List (String, String, List Decl) ->
-  <IO> OrdMap Unit
+withoutBodiesOf : (String, String) -> List LoadedDecls -> <IO> OrdMap Unit
 withoutBodiesOf texts mods =
   let forecast =
     bodiesWanted
@@ -165,9 +164,7 @@ withoutBodiesOf texts mods =
     None => omEmpty
     Some wanted =>
       let without =
-        filter
-          (mid => not (omHasKey mid wanted))
-          (map ((mid, _, _) => mid) mods)
+        filter (mid => not (omHasKey mid wanted)) (map (m => m.modId) mods)
       if not (standsIn ()) || perfEnabled () then
         ePutStrLn
           "units: \{debug (length without)} of \{debug (length mods)} modules are handed on without their bodies: the store holds their units"
@@ -177,7 +174,7 @@ withoutBodiesOf texts mods =
 -- record.
 partTail : String ->
   PartPlan ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   ManifestRequirement ->
   DriveOutputs ->
   ProgramFacts ->
@@ -225,7 +222,7 @@ emitHalfOfEnv () = match getEnv "MEDAKA_EMIT_HALF"
 preludeSymsOf : PassConfig ->
   ProgramFacts ->
   List Decl ->
-  (List String, List (String, String, String))
+  (List String, List ImplPin)
 preludeSymsOf config facts coreD = match preludeProgram config facts coreD
   CProgram groups _ _ impls _ _ => (
     filterList (/= encodePair "core" autoPrintPinName) (map cbindNameOf groups),
@@ -242,7 +239,7 @@ cbindNameOf (CBind n _ _ _) = n
 -- Install the emitter side tables and emit, from an already elaborated program.
 -- [mods] is the loader's (module, path, decls), whose paths name each module's
 -- trap sites.
-emitTail : List (String, String, List Decl) ->
+emitTail : List LoadedDecls ->
   ManifestRequirement ->
   DriveOutputs ->
   ProgramFacts ->
@@ -264,7 +261,7 @@ emitTail mods requirement outputs facts runtimeDecls coreD modules1 =
         facts
         (srcNameFromArgs (args ()))
         (siteFilesOf mods)
-        (map ((mid, _, decls) => (mid, decls)) mods)
+        (map idAndDecls mods)
         (("core", coreD) :: stampSiteFiles mods modules1)
     _ => emitWhole mods requirement profile facts runtimeDecls coreD modules1
 
@@ -282,7 +279,7 @@ profileAsked requirement outputs = match getEnv confineEmitEnv
       None
   _ => None
 
-emitWhole : List (String, String, List Decl) ->
+emitWhole : List LoadedDecls ->
   ManifestRequirement ->
   Option String ->
   ProgramFacts ->

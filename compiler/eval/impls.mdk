@@ -12,7 +12,7 @@ import frontend.ast.{
 }
 import list.{drop, take}
 import support.util.{dedup, noneHeadTag}
-import types.dispatch_keys.{headTyconHead, tyvarsInArgs}
+import types.dispatch_keys.{MethodPositions(..), headTyconHead, tyvarsInArgs}
 import types.disposition.{DispositionTable, inheritorsOf}
 import types.expr_loc.{noTrapLoc}
 import types.route_key.{implRouteKeyWord, ifaceWordOf}
@@ -29,35 +29,26 @@ import types.route_key.{implRouteKeyWord, ifaceWordOf}
 -- has an identity must carry it.
 --
 -- With no row of either kind the answer is `[0]`.
-lookupPositions : String ->
-  String ->
-  String ->
-  List ((String, String, String), List Int) ->
-  List Int
+lookupPositions : String -> String -> String -> List MethodPositions -> List Int
 lookupPositions ifaceId iface mname tbl = match positionsById ifaceId mname tbl
   Some p => p
   None => positionsByName iface mname tbl
 
-positionsById : String ->
-  String ->
-  List ((String, String, String), List Int) ->
-  Option (List Int)
+positionsById : String -> String -> List MethodPositions -> Option (List Int)
 positionsById ifaceId mname xs0 = go xs0
   where
     go [] = None
-    go (((i, _, m), p) :: rest)
-      | ifaceIdMatches ifaceId i && mname == m = Some p
+    go (row :: rest)
+      | ifaceIdMatches ifaceId row.ifaceId && mname == row.method =
+        Some row.positions
       | otherwise = go rest
 
-positionsByName : String ->
-  String ->
-  List ((String, String, String), List Int) ->
-  List Int
+positionsByName : String -> String -> List MethodPositions -> List Int
 positionsByName iface mname table = go table
   where
     go [] = [0]
-    go (((_, i, m), p) :: rest)
-      | iface == i && mname == m = p
+    go (row :: rest)
+      | iface == row.iface && mname == row.method = row.positions
       | otherwise = go rest
 
 -- A no-param impl/default body is a VThunk, evaluated at each occurrence as a
@@ -73,7 +64,7 @@ implMethodValue env pats body = VClosure env pats body noTrapLoc
 export
 declImplEntries : Option DispositionTable ->
   EvalEnv (Value e) ->
-  List ((String, String, String), List Int) ->
+  List MethodPositions ->
   Decl ->
   List (String, (Int, Value e))
 declImplEntries dispositions env disp decl0 = go decl0
@@ -108,7 +99,7 @@ orMethod (ImplMethod mname pats body) =
   map (ps => ImplMethod mname ps body) (paramCandidates pats)
 
 implMethodEntry : EvalEnv (Value e) ->
-  List ((String, String, String), List Int) ->
+  List MethodPositions ->
   TyConOrigin ->
   String ->
   List Ty ->
@@ -128,7 +119,7 @@ implMethodEntry env disp o ifaceName typeArgs (ImplMethod mname pats body) =
 -- (`applyMethodDicts`) -- so a sibling or superclass call inside the body reads the
 -- caller's dictionary, never one rebuilt for the instance.
 inheritedDefaultEntries : EvalEnv (Value e) ->
-  List ((String, String, String), List Int) ->
+  List MethodPositions ->
   DispositionTable ->
   TyConOrigin ->
   String ->

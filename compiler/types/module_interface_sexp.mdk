@@ -94,7 +94,7 @@ import types.module_interface.{
   freshModuleSerial, moduleKeyText
 }
 import types.prelude_interface.{joinKey}
-import types.publish.{ModDiags, PubScheme, TcDiag(..), Behind(..)}
+import types.publish.{ModDiags(..), PubScheme, TcDiag(..), Behind(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
@@ -197,11 +197,11 @@ carriedText diags =
   renderSExp (tagged "carried" [listSExp diagNode diags]) ++ "\n"
 
 modDiagsNode : ModDiags -> SExp
-modDiagsNode (mid, (schemes, errs, warns)) = tagged "moddiags" [
-  SAtom mid,
-  listSExp (b => bindingSExp (fst b) (snd b)) schemes,
-  listSExp diagNode errs,
-  listSExp diagNode warns,
+modDiagsNode row = tagged "moddiags" [
+  SAtom row.modId,
+  listSExp (b => bindingSExp (fst b) (snd b)) row.schemes,
+  listSExp diagNode row.errors,
+  listSExp diagNode row.warnings,
 ]
 
 exportNode : FrozenExport -> SExp
@@ -292,13 +292,12 @@ interfaceNode (ModuleInterface _key _keyText _serial _content row exports _priva
 export
 observedInterfaceText : ModuleInterface -> String
 observedInterfaceText mi =
-  let (mid, _) = mi.miRow
   let effIds = ids => tagged effIdsTag [listSExp intNode ids]
   renderSExp
     (canonicalIds
       (tagged "observed" [
         interfaceNode { mi |
-          miRow = (mid, ([], [], [])),
+          miRow = { mi.miRow | schemes = [], errors = [], warnings = [] },
           miBinders = [],
           miExistentials = [],
           miPatternAuth = [],
@@ -453,11 +452,11 @@ decDiag path node = misfit path [("tcdiag", 6)] node
 
 decModDiags : Reader ModDiags
 decModDiags path (SList [SAtom "moddiags", m, ss, es, ws]) = do
-  mid <- expectAtom (at path "moddiags" 1) m
+  modId <- expectAtom (at path "moddiags" 1) m
   schemes <- listOfSExp bindingUnder (at path "moddiags" 2) ss
-  errs <- listOfSExp decDiag (at path "moddiags" 3) es
-  warns <- listOfSExp decDiag (at path "moddiags" 4) ws
-  Ok (mid, (schemes, errs, warns))
+  errors <- listOfSExp decDiag (at path "moddiags" 3) es
+  warnings <- listOfSExp decDiag (at path "moddiags" 4) ws
+  Ok ModDiags { modId, schemes, errors, warnings }
 decModDiags path node = misfit path [("moddiags", 4)] node
 
 -- A standalone alternative: `none`, `(some <pub>)`, or `same` for [scheme] itself.

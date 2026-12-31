@@ -45,9 +45,9 @@ import args.{
 import frontend.ast.{letBindName, Decl(..), ExternDecl(..), Loc(..)}
 import frontend.resolve_trust.{moduleTrusted}
 import driver.loader.{
-  loadProgramFilesUsing, heldSourceOverride, readTargetE, readKeptTarget,
-  typedFile, targetSearchRoots, dropPathTriple, foreignFiles, projectTrust,
-  stdlibOwnership
+  LoadedDecls(..), loadProgramFilesUsing, heldSourceOverride, readTargetE,
+  readKeptTarget, typedFile, targetSearchRoots, idAndDecls, foreignFiles,
+  projectTrust, stdlibOwnership
 }
 import driver.front_gate.{loadFailureText, loadFailureTextBy}
 import driver.diagnostics.{
@@ -55,7 +55,7 @@ import driver.diagnostics.{
   emitOverrideNotes, siblingPairsOf, diagIsError, diagIsWarn
 }
 import driver.diag_text.{ppDiagCliLines, ppDiagBuckets, srcLinesArr}
-import driver.diag_report.{renderTripleWarnings}
+import driver.diag_report.{renderFileWarnings}
 import driver.main_shape.{mainShapeWarnings}
 import driver.interface_files.{PreludeInputs(..)}
 import driver.check_json.{
@@ -271,7 +271,7 @@ runCheckCmd argv =
                   Some _ => parseModule
                 let planned (first, notes) =
                   if not judging then emitOverrideNotes notes
-                  let mods = map dropPathTriple first
+                  let mods = map idAndDecls first
                   let (trusted, classes) =
                     projectTrust target roots stdlibDir mods
                   -- Who may stamp an FFI declaration: by the stdlib's root alone,
@@ -307,9 +307,7 @@ runCheckCmd argv =
                           prelude
                           ownedStdlib
                           first
-                      if all
-                        ((mid, _, _) => omHasKey mid named)
-                        (initList first) then
+                      if all (m => omHasKey m.modId named) (initList first) then
                         librariesPlan inputs libraries parts again first
                       else
                         if not second && not judging then
@@ -410,8 +408,8 @@ checkRoute : Bool ->
 checkRoute second foreignOf plan front typesMode entry =
   endEditedFirst second
   match plan.ckProgram
-    FrontFile (_, file, decls) | FrontNamedFile _ (_, file, decls) =>
-      checkFileReport typesMode entry file decls front
+    FrontFile file | FrontNamedFile _ file =>
+      checkFileReport typesMode entry file.path file.decls front
     FrontGraph mods _ => checkProjectReport foreignOf entry mods front
 
 -- The file one check is of: as it was typed, its text, and the prelude it is
@@ -479,7 +477,7 @@ checkFileReport typesMode entry file decls front =
 -- error as the entry file.
 checkProjectReport : (Unit -> <IO> OrdMap Unit) ->
   CheckEntry ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   FrontOutput CheckDump ->
   <IO> Unit
 checkProjectReport foreignOf entry mods front = match front.foDriven
@@ -498,12 +496,12 @@ checkProjectReport foreignOf entry mods front = match front.foDriven
       checkTargetGate entry dump.cdDrive
       putStrLn (displayText report)
       putStrLn (checkOkLine entry.typed report)
-      emitWarningLines (flatMap renderTripleWarnings projWarns)
+      emitWarningLines (flatMap renderFileWarnings projWarns)
       -- A clean-looking report must not stand for warnings it left out.
       emitHiddenDiagNote hiddenCount
       -- The main-shape warning reads the entry module's raw decls alone, so its
       -- first three (ignored) parameters are passed empty.
-      let mainWarns = match last (map dropPathTriple mods)
+      let mainWarns = match last (map idAndDecls mods)
         Some (_, edecls) => mainShapeWarnings [] [] [] edecls
         None => []
       emitLocatedWarnings entry.text entry.typed mainWarns

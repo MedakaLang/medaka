@@ -1,6 +1,6 @@
 import tools.vm_report.{VmReportSpec(..), VmReport(..), prepareVmReport}
 import backend.bc_object.{SourceSite(..)}
-import driver.diagnostic_value.{mkDiag, Severity(..)}
+import driver.diagnostic_value.{FileDiags(..), mkDiag, Severity(..)}
 import driver.diag_json.{cjAllToJsonWith}
 import frontend.ast.{Loc(..)}
 import support.diag_codes.{DiagCode(..)}
@@ -49,7 +49,7 @@ test "VM reports preserve complete ranges and unknown-site fallback" =
 
 test "VM warning and notice envelopes match the diagnostic serializer" =
   let warning = mkDiag SevWarning WNonexhaustive "notice" None
-  let warnings = [("main.mdk", "", [warning])]
+  let warnings = [FileDiags "main.mdk" "" [warning]]
   let notices = [("nested", jObject [("files", JArray [||])])]
   let spec = VmReportSpec "main.mdk" warnings notices
   let report = prepareVmReport spec
@@ -57,7 +57,9 @@ test "VM warning and notice envelopes match the diagnostic serializer" =
   expectAll [
     expectEqual (cjAllToJsonWith notices warnings) report.clean,
     expectEqual
-      (cjAllToJsonWith notices (warnings ++ [("main.mdk", "", [failure])]))
+      (cjAllToJsonWith
+        notices
+        (warnings ++ [FileDiags "main.mdk" "" [failure]]))
       (render report (SourceSite "main.mdk" 3 2 3 8)),
   ]
 

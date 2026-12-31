@@ -482,6 +482,15 @@ export
 noImplSym : ImplSym
 noImplSym = ImplSym "" "" ""
 
+-- The symbol tag of the entry of [method] for the instance whose canonical key is
+-- [key], where the entry is not itself at hand: a name already given to it by the
+-- lowering of a library that is linked against, or one to compare with others.
+public export data ImplPin = ImplPin {
+  method : String,
+  key : String,
+  symTag : String,
+}
+
 -- ── programs ───────────────────────────────────────────────────────────────
 -- The method-context table, the fifth field of `CProgram`: per interface method of the lowered declarations whose
 -- own `=>` context has a slot, keyed by `ifaceMethodArityKey`, the

@@ -25,12 +25,11 @@ import support.util.{envOr, isNonEmptyL, joinNl, listLen}
 import list.{indexed, partition, reverse, splitAt, zip}
 import int as Int
 import fs.{makeDirAll}
-import frontend.ast.{Expr}
 import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import driver.package_graph.{entryDirOf}
 import tools.doctest.{Engine(..)}
 import tools.target_parse.{parseTargetResult, targetExamples}
-import tools.test_runner.{collectTests}
+import tools.test_runner.{NamedTest, collectTests}
 import tools.prop_runner.{hasProps}
 import tools.native_test_decls.{groupMemberSource, testProbePrefixes}
 import tools.probe_group.{
@@ -114,7 +113,7 @@ data Candidate = Candidate {
   cdReal : String,
   cdTarget : String,
   cdSource : String,
-  cdTests : List (String, Int, Expr),
+  cdTests : List NamedTest,
 }
 
 -- [file] as a candidate.  The tests are the raw parse's, the ones the child's

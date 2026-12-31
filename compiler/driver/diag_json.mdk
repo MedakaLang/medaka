@@ -4,8 +4,8 @@
 
 import json.{Json(..), jObject, render}
 import driver.diagnostic_value.{
-  Severity(..), Fix(..), Diag(..), diagIdText, diagKind, eachPlace, repeatOf,
-  shownDiag
+  Severity(..), Fix(..), FileDiags(..), Diag(..), diagIdText, diagKind,
+  eachPlace, repeatOf, shownDiag
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
@@ -175,14 +175,14 @@ cjFileEntry path src diags =
   ]
 
 export
-cjTriple : (String, String, List Diag) -> Json
-cjTriple (path, src, diags) = cjFileEntry path src diags
+cjFileDiags : FileDiags -> Json
+cjFileDiags file = cjFileEntry file.path file.source file.diags
 
 -- Serialize the analyzeProject result as the top-level JSON object:
 -- { "files": [ { "file": ..., "diagnostics": [...] }, ... ] }
 export
-cjAllToJson : List (String, String, List Diag) -> String
-cjAllToJson triples = cjAllToJsonWith [] triples
+cjAllToJson : List FileDiags -> String
+cjAllToJson files = cjAllToJsonWith [] files
 
 -- `cjAllToJson` plus caller-supplied top-level fields, appended AFTER "files"
 -- so the schema every existing consumer reads is unchanged and the extras are
@@ -196,27 +196,22 @@ cjAllToJson triples = cjAllToJsonWith [] triples
 -- (compiler/tools/mcp.mdk), which already splices a "staleBinary" field onto an
 -- MCP tool result rather than inventing a second channel.
 export
-cjAllToJsonWith : List (String, Json) ->
-  List (String, String, List Diag) ->
-  String
-cjAllToJsonWith extra triples =
+cjAllToJsonWith : List (String, Json) -> List FileDiags -> String
+cjAllToJsonWith extra files =
   render
     (jObject
-      ([("files", JArray (arrayFromList (map cjTriple triples)))] ++ extra))
+      ([("files", JArray (arrayFromList (map cjFileDiags files)))] ++ extra))
 
 -- Adds [extra] to the diagnostics of the file [path], which has a bucket even when
 -- it is clean (`seedAll`), so that no file has two entries.  A path with no bucket
 -- leaves the list as it is.  `driver/front_gate.envelopeWithNotes` does the same to
 -- the envelope an emitter child wrote.
 export
-cjFoldIntoFile : String ->
-  List Diag ->
-  List (String, String, List Diag) ->
-  List (String, String, List Diag)
-cjFoldIntoFile _ [] triples0 = triples0
-cjFoldIntoFile path extra triples0 = go triples0
+cjFoldIntoFile : String -> List Diag -> List FileDiags -> List FileDiags
+cjFoldIntoFile _ [] files0 = files0
+cjFoldIntoFile path extra files0 = go files0
   where
     go [] = []
-    go ((p, s, ds) :: rest)
-      | p == path = (p, s, ds ++ extra) :: rest
-      | otherwise = (p, s, ds) :: go rest
+    go (file :: rest)
+      | file.path == path = { file | diags = file.diags ++ extra } :: rest
+      | otherwise = file :: go rest

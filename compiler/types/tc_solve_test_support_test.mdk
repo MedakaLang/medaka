@@ -29,8 +29,8 @@ import types.scopes_test as ScopesTest
 import types.tc_state.{currentScopeStore}
 import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{
-  ModDiags, checkOneDiags, defaultDriveInputs, elaborateModules, tcCode, tcMsg,
-  checkOneSchemeFullK
+  ModDiags(..), checkOneDiags, defaultDriveInputs, elaborateModules, tcCode,
+  tcMsg, checkOneSchemeFullK
 }
 import types.repr.{Mono(..), Tyvar(..), Scheme(..), IfaceRef(..), VecObl(..)}
 import types.effect_domain.{Param(..)}
@@ -38,7 +38,7 @@ import types.effect_rows.{EffRow(..), Effvar(..), Atom(..), EffLabel(..)}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.publish.{
   PubScheme(..), VarKind(..), LiveCell(..), ppPubScheme, TcReport(..),
-  CheckedProgram(..), EntryOutcome(..), PartialAnalysis(..), ModDiags,
+  CheckedProgram(..), EntryOutcome(..), PartialAnalysis(..), ModDiags(..),
   TcDiag(..)
 }
 import types.disposition.{
@@ -172,7 +172,8 @@ absentReturnSource reverseImpls ambient =
 
 export
 modErrorCount : List ModDiags -> Int
-modErrorCount mods = fold (n (_, (_, errors, _)) => n + listLen errors) 0 mods
+modErrorCount mods =
+  fold (n (ModDiags { errors, ... }) => n + listLen errors) 0 mods
 
 export
 drive : String -> String -> List (String, PubScheme)

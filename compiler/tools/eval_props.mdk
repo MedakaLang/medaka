@@ -28,7 +28,7 @@
 
 import json.{Json(..), jObject, parse, render, get, asInt, asString}
 import support.util.{splitNl, joinNl, startsWith, anyList}
-import tools.doctest.{ExResult(..), exResultJsonFields}
+import tools.doctest.{ExResult(..), TestRow(..), exResultJsonFields}
 import tools.probe_transcript.{
   Chunk(..),
   chunksOf,
@@ -60,7 +60,7 @@ public export data EvalWorkerRequest =
 -- What the worker answered: its property rows and its `test` or example rows,
 -- each in request order.
 public export data EvalWorkerRows =
-  EvalWorkerRows (List PropResult) (List (String, Int, ExResult))
+  EvalWorkerRows (List PropResult) (List TestRow)
 
 -- One decoded row, before the two kinds are split apart.
 data WorkerRow = WorkerPropRow PropResult | WorkerTestRow String Int ExResult
@@ -232,7 +232,7 @@ splitRows (row :: rest) = match (row, splitRows rest)
   (WorkerPropRow result, EvalWorkerRows props tests) =>
     EvalWorkerRows (result :: props) tests
   (WorkerTestRow name line result, EvalWorkerRows props tests) =>
-    EvalWorkerRows props ((name, line, result) :: tests)
+    EvalWorkerRows props (TestRow name line result :: tests)
 
 prefixRows : List EvalWorkerRequest -> List Chunk -> Int -> List WorkerRow
 prefixRows (request :: rest) ((Chunk tag lines True) :: chunks) i

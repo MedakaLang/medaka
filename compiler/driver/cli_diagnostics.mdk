@@ -5,11 +5,11 @@ import driver.interface_files.{
 import support.util.{joinNl}
 import support.stage_count.{stageExit}
 import support.timer.{emitAbortTotal, flushPerfSinkProse}
-import driver.diagnostics.{Diag(..), sourceReadDiag}
+import driver.diagnostics.{FileDiags(..), Diag(..), sourceReadDiag}
 import driver.diag_json.{cjAllToJson}
 import driver.run_envelope.{pendingStaleNotice, pendingPreludeNotices}
 import driver.diag_report.{
-  readDiagSrc, joinedOrNone, projectWarnings, renderTripleErrors
+  readDiagSrc, joinedOrNone, projectWarnings, renderFileErrors
 }
 import support.ordmap.{OrdMap}
 import driver.loader.{sourceNotUtf8Message}
@@ -110,13 +110,13 @@ emitWarningLines ls = ePutStrLn (joinNl ls)
 export
 locatedProjectDiags : (Unit -> <IO> OrdMap Unit) ->
   List (String, List Diag) ->
-  <IO> (Option String, List (String, String, List Diag), Int)
+  <IO> (Option String, List FileDiags, Int)
 locatedProjectDiags foreignOf results =
-  let triples = map readDiagSrc results
-  match joinedOrNone (flatMap renderTripleErrors triples)
+  let files = map readDiagSrc results
+  match joinedOrNone (flatMap renderFileErrors files)
     Some errText => (Some errText, [], 0)
     None =>
-      let (warns, hidden) = projectWarnings foreignOf triples
+      let (warns, hidden) = projectWarnings foreignOf files
       (None, warns, hidden)
 
 -- The check family's prelude: load `<stdlibDir>/core.mdki` into the prelude
@@ -171,8 +171,9 @@ testExit code =
 -- file that does not exist from a module that does not (`R-MODULE-LOAD`).
 export
 cjSourceReadJson : String -> Option String -> String
-cjSourceReadJson target why =
-  cjAllToJson [(target, "", [sourceReadDiag target why])]
+cjSourceReadJson target why = cjAllToJson [
+  FileDiags { path = target, source = "", diags = [sourceReadDiag target why] },
+]
 
 -- The line `fmt` and the codemods print for a file they could not read: the
 -- encoding refusal carries its own path, any other failure is prefixed with it.

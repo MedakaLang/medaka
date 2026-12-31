@@ -1,5 +1,5 @@
 import frontend.lex_layout.{
-  applyLayoutTokens, applyLayoutStarts, applyLayoutRanges
+  PlacedToken(..), applyLayoutTokens, applyLayoutStarts, applyLayoutRanges
 }
 import frontend.lex_scan.{scanRaw}
 import frontend.lex_token.{Token(..), tokenToString}
@@ -16,8 +16,8 @@ projectionRow (label, source) =
     label,
     expectAll [
       expectEqual tokens (map ((t, _) => tokenToString t) starts),
-      expectEqual tokens (map ((t, _, _) => tokenToString t) ranges),
-      expectEqual (map snd starts) (map ((_t, s, _e) => s) ranges),
+      expectEqual tokens (map (p => tokenToString p.token) ranges),
+      expectEqual (map snd starts) (map (p => p.start) ranges),
     ],
   )
 
@@ -53,18 +53,20 @@ main =
 """)
   let relevant =
     filter
-      ((t, _, _) => match t
+      ((PlacedToken t _ _) => match t
         TIndent => True
         TEof => True
         _ => False)
       ranges
   expectEqual
     [("INDENT", 6, 6), ("INDENT", 15, 15), ("EOF", 18, 18)]
-    (map ((t, s, e) => (tokenToString t, s, e)) relevant)
+    (map ((PlacedToken t s e) => (tokenToString t, s, e)) relevant)
 
 projectionDump : String -> List (String, Int, Int)
 projectionDump src =
-  map ((t, s, e) => (tokenToString t, s, e)) (applyLayoutRanges (scanRaw src))
+  map
+    ((PlacedToken t s e) => (tokenToString t, s, e))
+    (applyLayoutRanges (scanRaw src))
 
 test "layout closes a final block at EOF after trailing trivia" =
   let source = "main = do\n  x <- Some 3\n  Some x  -- 魚"

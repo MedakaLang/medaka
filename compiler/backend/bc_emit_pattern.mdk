@@ -3,7 +3,7 @@ import backend.bc_emit_state.{
   freshLabel, literal
 }
 import backend.bc_frames.{SlotBinding}
-import backend.bc_emit_prim.{binaryPrimitive}
+import backend.bc_emit_prim.{ScalarOp(..), binaryPrimitive}
 import backend.bc_emit_data.{constructorInfo, fieldRead}
 import ir.core_ir.{CExpr(..)}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..)}
@@ -113,8 +113,8 @@ constructorPattern env input name patterns =
 rangePattern : PatternEmit -> Int -> Lit -> Lit -> Bool -> Result EmitFault Unit
 rangePattern env input lo hi inclusive = match (lo, hi)
   (LInt _, LInt _) | (LChar _, LChar _) => do
-    (lower, kind, _) <- binaryPrimitive "<=" "" (CLit lo) (CLit hi)
-    (upper, _, _) <- binaryPrimitive
+    (ScalarOp lower kind _) <- binaryPrimitive "<=" "" (CLit lo) (CLit hi)
+    (ScalarOp upper _ _) <- binaryPrimitive
       (if inclusive then "<=" else "<")
       ""
       (CLit lo)

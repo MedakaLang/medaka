@@ -45,7 +45,7 @@ import tools.lint_cache.{
 import string.{replaceFirst, lines, concat as concatStr}
 import list.{take}
 import support.util.{anyList, listLen, sortUniqS}
-import driver.diagnostics.{Diag(..), Severity(..), diagIdText}
+import driver.diagnostics.{FileDiags(..), Diag(..), Severity(..), diagIdText}
 import frontend.ast.{Loc(..)}
 import test_process.{underRoot}
 import tools.lint.{
@@ -133,30 +133,30 @@ fixtureFiles = [
 diagCode : Diag -> String
 diagCode (Diag _ code _ _ _ _ _) = diagIdText code
 
-tripleDiags : (String, String, List Diag) -> List Diag
-tripleDiags (_, _, diags) = diags
+tripleDiags : FileDiags -> List Diag
+tripleDiags file = file.diags
 
-diagCodesOf : List (String, String, List Diag) -> List String
+diagCodesOf : List FileDiags -> List String
 diagCodesOf triples = map diagCode (flatMap tripleDiags triples)
 
-hasDupRuleDiag : List (String, String, List Diag) -> Expectation
+hasDupRuleDiag : List FileDiags -> Expectation
 hasDupRuleDiag triples =
   expectSatisfies
     "diagnostic codes including rule-duplicate-body"
     (any (== "rule-duplicate-body"))
     (diagCodesOf triples)
 
-lacksDupRuleDiag : List (String, String, List Diag) -> Expectation
+lacksDupRuleDiag : List FileDiags -> Expectation
 lacksDupRuleDiag triples =
   expectEqual [] (filter (== "rule-duplicate-body") (diagCodesOf triples))
 
 -- (path, code, message) keys, sorted — a set representation two triple lists
 -- can be compared by, independent of file/rule ordering.
-tripleKeys : List (String, String, List Diag) -> List String
+tripleKeys : List FileDiags -> List String
 tripleKeys triples = sortUniqS (flatMap tripleKeysOne triples)
 
-tripleKeysOne : (String, String, List Diag) -> List String
-tripleKeysOne (path, _, diags) = map (diagKeyOf path) diags
+tripleKeysOne : FileDiags -> List String
+tripleKeysOne file = map (diagKeyOf file.path) file.diags
 
 diagKeyOf : String -> Diag -> String
 diagKeyOf path (Diag _ code msg _ _ _ _) = "\{path}::\{diagIdText code}::\{msg}"
@@ -589,16 +589,14 @@ verbFixtures = [
   "test/lint_fix_fixtures/test_verb_foreign_wildcard.mdk",
 ]
 
-reportsTestVerbRule : List (String, String, List Diag) ->
-  String ->
-  (String, Expectation)
+reportsTestVerbRule : List FileDiags -> String -> (String, Expectation)
 reportsTestVerbRule triples path = (
   path,
   expectTrue (anyList isTestVerbDiag (flatMap (diagsOfFile path) triples)),
 )
 
-diagsOfFile : String -> (String, String, List Diag) -> List Diag
-diagsOfFile path (p, _, diags) = if p == path then diags else []
+diagsOfFile : String -> FileDiags -> List Diag
+diagsOfFile path file = if file.path == path then file.diags else []
 
 isTestVerbDiag : Diag -> Bool
 isTestVerbDiag d =

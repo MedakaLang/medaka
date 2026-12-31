@@ -2,7 +2,7 @@
 
 import tools.test_seed.{abortEnvelopeTemplate}
 import eval.abort.{currentEvalFile}
-import driver.diagnostic_value.{mkDiag, Severity(..)}
+import driver.diagnostic_value.{FileDiags(..), mkDiag, Severity(..)}
 import driver.diag_json.{cjAllToJsonWith}
 import driver.run_envelope.{abortEnvelopeFields}
 import support.diag_codes.{DiagCode(..)}
@@ -35,7 +35,7 @@ hostileMessage = "q\"b\\n\nu\u{01}é"
 test "the runtime fills the abort template as the envelope serializer renders the diagnostic" =
   let tmpl = abortEnvelopeTemplate ()
   let expected = cjAllToJsonWith (abortEnvelopeFields ()) [
-    (!currentEvalFile, "", [mkDiag SevError EPanic hostileMessage None]),
+    FileDiags !currentEvalFile "" [mkDiag SevError EPanic hostileMessage None],
   ]
   withScratchDir (dir => match writeFile "\{dir}/esc.mdk" (escSrc tmpl)
     Err e => fail e

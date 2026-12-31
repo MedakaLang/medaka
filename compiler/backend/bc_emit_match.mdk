@@ -35,24 +35,28 @@ jump env label = write env.output (Emit 19 [LabelTarget label])
 label : MatchEmit -> Int -> Unit
 label env target = write env.output (Label target)
 
-literalHead : MatchEmit -> Lit -> Result EmitFault (Int, List Int, Int)
-literalHead _ LUnit = Ok (26, [], 0)
+-- The instruction that tests a head, and how many fields the head has.
+data HeadTest = HeadTest { opcode : Int, operands : List Int, arity : Int }
+
+literalHead : MatchEmit -> Lit -> Result EmitFault HeadTest
+literalHead _ LUnit = Ok (HeadTest 26 [] 0)
 literalHead env value = do
   index <- literal env.state value
-  Ok (22, [index], 0)
+  Ok (HeadTest 22 [index] 0)
 
-headTest : MatchEmit -> CHead -> Result EmitFault (Int, List Int, Int)
+headTest : MatchEmit -> CHead -> Result EmitFault HeadTest
 headTest env (HLit value) = literalHead env value
-headTest _ HUnit = Ok (26, [], 0)
-headTest _ HNil = Ok (25, [], 0)
-headTest _ HCons = Ok (24, [], 2)
+headTest _ HUnit = Ok (HeadTest 26 [] 0)
+headTest _ HNil = Ok (HeadTest 25 [] 0)
+headTest _ HCons = Ok (HeadTest 24 [] 2)
 headTest env (HTuple arity) =
   if arity < 0 then
     failure env.output "negative tuple head arity"
   else
-    Ok (23, [arity], arity)
+    Ok (HeadTest 23 [arity] arity)
 headTest env (HCon name arity) = match constructorInfo env.state name
-  Some (constant, expected) if arity == expected => Ok (21, [constant], arity)
+  Some (constant, expected) if arity == expected =>
+    Ok (HeadTest 21 [constant] arity)
   Some _ =>
     failure
       env.output
@@ -60,8 +64,8 @@ headTest env (HCon name arity) = match constructorInfo env.state name
   None => match (namedRuntimeCtor name, arity)
     (Some RuntimeTrue, 0) => literalHead env (LBool True)
     (Some RuntimeFalse, 0) => literalHead env (LBool False)
-    (Some RuntimeNil, 0) => Ok (25, [], 0)
-    (Some RuntimeCons, 2) => Ok (24, [], 2)
+    (Some RuntimeNil, 0) => Ok (HeadTest 25 [] 0)
+    (Some RuntimeCons, 2) => Ok (HeadTest 24 [] 2)
     _ => failure env.output "decision constructor has no supported identity"
 
 headOwner : CHead -> String
@@ -178,7 +182,7 @@ emitBranches emitValue env input rest = go
   where
     go [] = Ok ()
     go ((CTBranch head subtree) :: branches) = do
-      (opcode, operands, arity) <- headTest env head
+      (HeadTest opcode operands arity) <- headTest env head
       let next = freshLabel env.output
       let _ = instruction env.output 1 [input]
       let _ = instruction env.output opcode operands

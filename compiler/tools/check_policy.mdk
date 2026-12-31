@@ -74,9 +74,10 @@ import types.repr.{Scheme(..), Mono(..), normalize}
 import types.private_mangle.{
   ScopedUnit(..), mangleCtorCollisionsPair, scopeUnitNames
 }
-import types.publish.{TcReport, moduleSchemes}
+import types.publish.{moduleSchemes}
 import types.tc_types.{
-  ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys, DeclEnvModule(..)
+  Driven(..), ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys,
+  DeclEnvModule(..)
 }
 import frontend.resolve.{
   ResolvedProgram, resolvedRuntime, resolvedCore, resolvedModules
@@ -598,8 +599,7 @@ analyzeProgram : DriveInputs ->
   ResolvedProgram ->
   EntryAnalysis
 analyzeProgram inputs valueMain executes resolved =
-  match analyzeProgramReport inputs valueMain executes resolved
-    (analysis, _, _) => analysis
+  (analyzeProgramReport inputs valueMain executes resolved).made
 
 -- `analyzeProgram` handing back its drive's whole report and outputs beside the
 -- analysis.
@@ -608,7 +608,7 @@ analyzeProgramReport : DriveInputs ->
   Bool ->
   Option String ->
   ResolvedProgram ->
-  (EntryAnalysis, TcReport, DriveOutputs)
+  Driven EntryAnalysis
 analyzeProgramReport inputs valueMain executes resolved =
   analyzeKeyedReport None inputs valueMain executes resolved
 
@@ -620,16 +620,16 @@ analyzeKeyedReport : Option StepKeys ->
   Bool ->
   Option String ->
   ResolvedProgram ->
-  (EntryAnalysis, TcReport, DriveOutputs)
+  Driven EntryAnalysis
 analyzeKeyedReport keyed inputs valueMain executes resolved =
   let rtD = resolvedRuntime resolved
   let coreD = resolvedCore resolved
   let modsD = resolvedModules resolved
-  let ((elaborated, report, outputs), rows) = match keyed
+  let (Driven { made = elaborated, report, outputs }, rows) = match keyed
     Some keys =>
       elaborateModulesKeyed inputs valueMain executes "" keys resolved
     None => (elaborateModulesWithReport inputs valueMain executes resolved, [])
-  let (preludePub, ownPub, _, _) = entrySplit report
+  let (preludePub, entry) = entrySplit report
   let preludeSchemes = pubSchemes preludePub
   let named = effectModules modsD
   let autoPrintCall =
@@ -637,8 +637,8 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
       lookupAssoc "println" preludeSchemes
     else
       None
-  (
-    EntryAnalysis {
+  Driven {
+    made = EntryAnalysis {
       eaElab = elaborated,
       eaStdlibDecls =
         if isEmpty outputs.doServed then
@@ -652,7 +652,7 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
                 [])
             rows,
       eaTarget = TargetInputs {
-        tiSchemes = pubSchemes ownPub ++ preludeSchemes,
+        tiSchemes = pubSchemes entry.schemes ++ preludeSchemes,
         tiEntryDecls = entryModuleDecls modsD,
         tiAutoPrintCall = autoPrintCall,
         tiCore = coreD,
@@ -665,9 +665,9 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
       },
       eaLinked = [],
     },
-    report,
-    outputs,
-  )
+    report = report,
+    outputs = outputs,
+  }
 
 -- The entry module's decls: the last of the loader's dependency-first list.
 entryModuleDecls : List (String, List Decl) -> List Decl

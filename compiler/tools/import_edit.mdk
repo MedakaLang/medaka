@@ -16,6 +16,7 @@ import list.{drop, findMap, head, last, reverse, splitAt, takeWhile, zip}
 import string.{contains, join, split, stripSuffix}
 import support.source_index.{indexSource, sourcePositionToOffset}
 import tools.fmt.{formatSourceChecked}
+import tools.source_edits.{Replacement(..)}
 
 {- | An import: the module as an import writes it, and the members, `f` or `T(..)`.
    Without a member it is `import m`, which binds the module's qualifier. -}
@@ -35,12 +36,12 @@ importText wanted = match wanted.imMembers
    the source does not parse or has the import.
 
    > importEdit "import list.{sort, take}\n\na = 1\n" (Import { imModule = "list", imMembers = ["sum"] })
-   Some (0, 24, "import list.{sort, sum, take}")
+   Some (Replacement { from = 0, to = 24, text = "import list.{sort, sum, take}" })
 
    > importEdit "a = 1\n" (Import { imModule = "map", imMembers = [] })
-   Some (0, 0, "import map\n\n") -}
+   Some (Replacement { from = 0, to = 0, text = "import map\n\n" }) -}
 export
-importEdit : String -> Import -> Option (Int, Int, String)
+importEdit : String -> Import -> Option Replacement
 importEdit src wanted = do
   (decls, positions) <- parseWithPositionsOpt src
   let index = indexSource src
@@ -73,12 +74,12 @@ importEdit src wanted = do
       if text == written then
         None
       else
-        Some (from, to, formattedAs src written text)
+        Some (Replacement from to (formattedAs src written text))
     (None, Some loc, names) => do
       (from, to) <- spanOf loc
       let written = stringSlice from to src
       let text = importText wanted
-      Some (from, to, formattedAs src written text)
+      Some (Replacement from to (formattedAs src written text))
     (None, None, _) => do
       let lines = zip decls (map declPosLine (positionsDecls positions))
       newLine src lines wanted
@@ -149,7 +150,7 @@ formatted text = match tokenizeWithOffsetPairs "\{text}\n"
 
 -- The import on a line of its own.  [lines] are the declarations with the line each
 -- starts on.
-newLine : String -> List (Decl, Int) -> Import -> Option (Int, Int, String)
+newLine : String -> List (Decl, Int) -> Import -> Option Replacement
 newLine src lines wanted =
   let index = indexSource src
   let eol = if contains "\r\n" src then "\r\n" else "\n"
@@ -160,11 +161,11 @@ newLine src lines wanted =
       |> filterMap ((d, line) => map (path => (path, line, d)) (importedPath d))
   let text = formattedAs src "import a" (importText wanted)
   let atLine line written = match sourcePositionToOffset index line 0
-    Some offset => Some (offset, offset, "\{written}\{eol}")
+    Some offset => Some (Replacement offset offset "\{written}\{eol}")
     -- the line before is the last, and has no end
     None =>
       let end = stringLength src
-      Some (end, end, "\{eol}\{written}")
+      Some (Replacement end end "\{eol}\{written}")
   let before =
     if isSorted (map ((path, _, _) => path) imports) then
       takeWhile ((path, _, _) => path <= wanted.imModule) imports

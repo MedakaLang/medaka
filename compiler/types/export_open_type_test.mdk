@@ -2,7 +2,7 @@
 -- module's end (`closeExports`, types/tc_module.mdk).  Programs of one or more modules
 -- are checked over the real prelude, in the order given.
 import types.tc_types.{DriveInputs(..), StepKeys(..)}
-import types.publish.{TcDiag(..)}
+import types.publish.{ModDiags(..), TcDiag(..)}
 import types.typecheck.{checkModulesDiagsChain, defaultDriveInputs}
 import frontend.desugar.{desugar, desugarPrelude}
 import frontend.parser.{parse, parseLocated}
@@ -25,7 +25,7 @@ errorsWith inputs modules = do
     checkModulesDiagsChain inputs "" (Recording []) (resolveGraph walk parsed)
   Ok
     (flatMap
-      ((mid, (_, errors, _)) =>
+      ((ModDiags { modId = mid, errors, ... }) =>
         map
           ((TcDiag code _ _ msg help _ _) =>
             (mid, codeText code, msg, optionOr "" help))
