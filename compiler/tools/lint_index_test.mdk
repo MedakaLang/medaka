@@ -1341,11 +1341,25 @@ qualifiedCase dir =
         (writeFile "\{dir}/proj/\{path}" text))
     [
       ("medaka.toml", "[package]\nname = \"p\"\n"),
-      ("ir/keys.mdk", "export\ncacheKey : Int\ncacheKey = 1\n"),
-      ("ir/old_keys.mdk", "export\nother : Int\nother = 1\n"),
+      ("ir/keys.mdk", """
+        export
+        cacheKey : Int
+        cacheKey = 1
+        """),
+      ("ir/old_keys.mdk", """
+        export
+        other : Int
+        other = 1
+        """),
       (
         "ir/keys_test.mdk",
-        "probeKey : Int\nprobeKey = 1\n\nbase : Int\nbase = 1\n",
+        """
+        probeKey : Int
+        probeKey = 1
+
+        base : Int
+        base = 1
+        """,
       ),
       ("tools/a.mdk", qualifiedSource),
       ("tools/a_test.mdk", qualifiedSource),

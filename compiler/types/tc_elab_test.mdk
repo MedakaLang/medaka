@@ -1356,7 +1356,10 @@ test "a file-read bound wraps only its own declaration's body, not main" = expec
   [("main", joinNl (pathReader "f" ++ ["main = println 1"]))]
 
 test "the self-declaration mask holds the names the module declares" =
-  let prog = desugar (parse "f = 1\ng x = x\n")
+  let prog = desugar (parse """
+    f = 1
+    g x = x
+    """)
   expectAll [
     expectEqual ["f", "g"] (omKeys (selfDeclMask prog)),
     expectFalse (omHasKey "h" (selfDeclMask prog)),

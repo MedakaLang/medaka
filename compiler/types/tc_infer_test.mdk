@@ -447,7 +447,11 @@ test "an alternative is unreachable once an arm or an alternative before it has 
     checksOf [armOf "Ta", orArm ["Ta", "Tb"]] ["W-UNREACHABLE-ALT"],
     checksOf [orArm ["Ta", "Ta"], armOf "Tb"] ["W-UNREACHABLE-ALT"],
     checksOf [armOf "Ta", armOf "Tb", orArm ["Ta", "Tb"]] ["W-UNREACHABLE-ARM"],
-    warnsOver "a list" "main = match [Ta]\n  [(Ta | Ta)] => 'a'\n  _ => 'b'\n" [
+    warnsOver "a list" """
+      main = match [Ta]
+        [(Ta | Ta)] => 'a'
+        _ => 'b'
+      """ [
       "W-UNREACHABLE-ALT",
     ],
   ]
@@ -479,14 +483,31 @@ test "a wildcard arm is unreachable once every constructor heads an arm, and not
     checksOf [wildArm, wildArm] ["W-UNREACHABLE-ARM"],
     checksOf [armOf "Ta", wildArm, wildArm] ["W-UNREACHABLE-ARM"],
     checksOf [armOf "Ta", armOf "Ta", wildArm] ["W-UNREACHABLE-ARM"],
-    warnsOver "Bool" "main = match True\n  True => 'a'\n  _ => 'b'\n" [],
-    warnsOver "Int" "main = match 1\n  1 => 'a'\n  2 => 'b'\n  _ => 'c'\n" [],
-    warnsOver "a pair" "main = match (Ta, Tb)\n  (x, y) => 'a'\n  _ => 'c'\n" [
+    warnsOver "Bool" """
+      main = match True
+        True => 'a'
+        _ => 'b'
+      """ [],
+    warnsOver "Int" """
+      main = match 1
+        1 => 'a'
+        2 => 'b'
+        _ => 'c'
+      """ [],
+    warnsOver "a pair" """
+      main = match (Ta, Tb)
+        (x, y) => 'a'
+        _ => 'c'
+      """ [
       "W-UNREACHABLE-ARM",
     ],
     warnsOver
       "a pair"
-      "main = match (Ta, Tb)\n  (Ta, y) => 'a'\n  _ => 'c'\n"
+      """
+      main = match (Ta, Tb)
+        (Ta, y) => 'a'
+        _ => 'c'
+      """
       [],
   ]
 

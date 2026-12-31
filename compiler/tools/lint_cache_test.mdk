@@ -1143,7 +1143,11 @@ test "a name that leaves the module A asked about re-lints A" = withScratchDir
         [askModule "b" "f"]
         bBase
         cBase
-        [Edit bPath (Some "export\ng : Int\ng = 1\n")]
+        [Edit bPath (Some """
+          export
+          g : Int
+          g = 1
+          """)]
         dir
     expectEach [
       ("re-linted and true", relintsA outcome),

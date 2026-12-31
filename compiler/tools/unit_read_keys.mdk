@@ -77,7 +77,7 @@ plainName text = if plainField text then text else "#" ++ sha256Hex text
 -- the name it declares.  No other module makes such a name, so a unit that
 -- reads what is told of one reads its owner.  `core` tells nothing by name:
 -- lowering names its functions whatever the program holds
--- (`ir.core_ir_lower.siteTrapCalls`).
+-- (`ir.trap_sites.siteTrapCalls`).
 ownedBy : String -> String -> Bool
 ownedBy mid =
   if mid == "core" then

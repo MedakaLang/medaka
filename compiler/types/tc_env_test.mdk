@@ -1080,8 +1080,15 @@ pickHubSources : Bool -> List Bool -> List (String, String)
 pickHubSources dFirst forms =
   let both = ["export import c.*\n", "export import d.*\n"]
   [
-      ("c", "export interface Pick a where\n  pick : a -> Int\n"),
-      ("d", "export\npick : Int -> Int\npick n = n\n"),
+      ("c", """
+        export interface Pick a where
+          pick : a -> Int
+        """),
+      ("d", """
+        export
+        pick : Int -> Int
+        pick n = n
+        """),
       ("h0", joinWith "" (if dFirst then reverseL both else both)),
     ]
     ++ zipWith
@@ -1170,8 +1177,15 @@ pickIface name = "export interface \{name} a where\n  pick : a -> Int\n"
 
 test "a module's own value hides a carried method's spelling at every later hop, and naming an interface carries the methods of that declaration alone" =
   let ab = [("a", pickIface "Box"), ("b", pickIface "Other")]
-  let both = ("both", "export import a.*\nexport import b.*\n")
-  let value = "export\npick : Int -> Int\npick n = n\n"
+  let both = ("both", """
+    export import a.*
+    export import b.*
+    """)
+  let value = """
+    export
+    pick : Int -> Int
+    pick n = n
+    """
   let own = ("own", "export import a.*\n\{value}")
   let same = ("same", "export import a.*\n\{pickIface "Box"}")
   expectEach
@@ -1215,14 +1229,20 @@ test "a module's own value hides a carried method's spelling at every later hop,
           ab
             ++ [
               ("v", value),
-              ("h", "export import a.*\nexport import v.{pick}\n"),
+              ("h", """
+                export import a.*
+                export import v.{pick}
+                """),
             ],
           [],
         ),
         (
           "a method a list names hides another a wildcard brings",
           "h",
-          ab ++ [("h", "export import a.*\nexport import b.{pick}\n")],
+          ab ++ [("h", """
+            export import a.*
+            export import b.{pick}
+            """)],
           [("pick", "b")],
         ),
         (
@@ -1230,7 +1250,10 @@ test "a module's own value hides a carried method's spelling at every later hop,
           "k",
           [("a", pickIface "Box"), ("b", pickIface "Box")]
             ++ [
-              ("h", "export import a.*\nexport import b.{Box}\n"),
+              ("h", """
+                export import a.*
+                export import b.{Box}
+                """),
               ("k", "export import h.{Box}\n"),
             ],
           [("pick", "b")],
@@ -1277,7 +1300,12 @@ test "an impl is indexed under distinct keys, one of them the bare spelling" =
 test "a private interface's methods are in no row but the one its test sibling reads" =
   let g = probeGraphCtx ()
   let src =
-    "export interface Open a where\n  shown : a -> Int\ninterface Closed a where\n  hidden : a -> Int\n"
+    """
+    export interface Open a where
+      shown : a -> Int
+    interface Closed a where
+      hidden : a -> Int
+    """
   let row = declEnvModule g 1 "m" (parsedIn "m" src)
   let subject = { row | demSiblingOrd = Some 2 }
   let methods = index => map (rs => map fst rs) (omLookup "m" index)

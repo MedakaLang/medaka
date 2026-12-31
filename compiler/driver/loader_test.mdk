@@ -666,9 +666,21 @@ test "a second load in one process reads a link's new target" = withScratchDir
     let actual = do
       _ <- mapErr display (makeDirAll "\{dir}/one")
       _ <- mapErr display (makeDirAll "\{dir}/two")
-      _ <- writeFile "\{dir}/one/m.mdk" "export\nx : Int\nx = 1\n"
-      _ <- writeFile "\{dir}/two/m.mdk" "export\nx : Int\nx = 2\n"
-      _ <- writeFile entry "import lib.m.{x}\n\nmain = x\n"
+      _ <- writeFile "\{dir}/one/m.mdk" """
+        export
+        x : Int
+        x = 1
+        """
+      _ <- writeFile "\{dir}/two/m.mdk" """
+        export
+        x : Int
+        x = 2
+        """
+      _ <- writeFile entry """
+        import lib.m.{x}
+
+        main = x
+        """
       _ <- makeSymlink "one" "\{dir}/lib"
       first <- keys ()
       _ <- removeFile "\{dir}/lib"

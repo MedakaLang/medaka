@@ -83,7 +83,7 @@ public export data ChangeCheck = ChangeCheck {
 
 -- The project's import graph.  A load looks for the imports of its entry in the entry's
 -- directory, its home, before the project's, and for those of any other file after it
--- (`driver.loader.contextRootOf`), so one file can import different ones in two loads.
+-- (`driver.import_edges.contextRootOf`), so one file can import different ones in two loads.
 data Graph = Graph {
   -- which files may import a file, whatever the entry
   grImporters : HashMap String (List String),
@@ -506,7 +506,7 @@ setOf xs =
 --
 -- An entry is loaded so when it can be imported by its path below the project's
 -- directory, and when every file of its load imports the same files there as under the
--- entry itself (`driver.loader.contextRootOf`).  A check of a program also judges what
+-- entry itself (`driver.import_edges.contextRootOf`).  A check of a program also judges what
 -- its `main` gives, which a load that imports the program does not; a `main` that gives
 -- `Unit` leaves nothing to judge (`types.entry_outcome.mainIsUnitNow`), and a program
 -- with any other is checked on its own too (`ownChecks`).  The load says which they

@@ -472,9 +472,16 @@ test "rejectCyclicAliases keeps an acyclic alias beside a cycle and drops the cy
 
 test "each module reads the aliases of the modules before it, the latest first" =
   let envs = envsOf [
-    ("a", "export type A1 = Int\ntype A2 = A1\n"),
+    ("a", """
+      export type A1 = Int
+      type A2 = A1
+      """),
     ("b", "import a\n"),
-    ("c", "import a\nexport type C = Bool\nexport type A1 = String\n"),
+    ("c", """
+      import a
+      export type C = Bool
+      export type A1 = String
+      """),
     ("d", "import c\n"),
   ]
   let read mid =
@@ -492,7 +499,10 @@ test "a graph is known to have no alias cycle and no interface cycle, or not kno
   let judged mods =
     let envs = envsOf mods
     (envs.deAliasesAcyclic, envs.deIfaces.ceAcyclic)
-  let top = ("a", "export interface P a where\n  p : a -> Int\n")
+  let top = ("a", """
+    export interface P a where
+      p : a -> Int
+    """)
   expectAll [
     expectEqual
       (True, True)
@@ -500,19 +510,33 @@ test "a graph is known to have no alias cycle and no interface cycle, or not kno
         top,
         (
           "b",
-          "import a.{P}\ninterface Q a requires P a where\n  q : a -> Int\ntype T = U\ntype U = Int\n",
+          """
+          import a.{P}
+          interface Q a requires P a where
+            q : a -> Int
+          type T = U
+          type U = Int
+          """,
         ),
       ]),
     expectEqual
       (False, True)
-      (judged [top, ("b", "type T = List U\ntype U = Option T\n")]),
+      (judged [top, ("b", """
+        type T = List U
+        type U = Option T
+        """)]),
     expectEqual
       (True, False)
       (judged [
         top,
         (
           "b",
-          "interface Q a requires R a where\n  q : a -> Int\ninterface R a requires Q a where\n  r : a -> Int\n",
+          """
+          interface Q a requires R a where
+            q : a -> Int
+          interface R a requires Q a where
+            r : a -> Int
+          """,
         ),
       ]),
   ]
@@ -1472,7 +1496,10 @@ test "an extern reached by two paths is one declaration" =
   let envs = envsOf [
     ("a", "export extern foo : Int -> <FFI \"c\"> Int\n"),
     ("h1", "export import a.*\n"),
-    ("h2", "export import a.{foo}\nexport import h1.*\n"),
+    ("h2", """
+      export import a.{foo}
+      export import h1.*
+      """),
   ]
   expectEqual
     ([("foo", ("a", "foo"))], [("foo", ("a", "foo"))], [])
@@ -1480,7 +1507,10 @@ test "an extern reached by two paths is one declaration" =
 
 test "a hub's own method settles a name it also carries as a value" =
   let envs = envsOf [
-    ("a", "export foo : Int -> Int\nfoo n = n\n"),
+    ("a", """
+      export foo : Int -> Int
+      foo n = n
+      """),
     (
       "h",
       """

@@ -56,7 +56,11 @@ test "folds" =
     ("of CRLF lines", expectEqual want (shown (replaceAll "\n" "\r\n" good))),
     (
       "with a tab",
-      expectEqual [(0, 1, "")] (shown "f x =\n\tx\na = 1\n"),
+      expectEqual [(0, 1, "")] (shown """
+        f x =
+        \tx
+        a = 1
+        """),
     ),
     (
       "with a bracket nothing closes",

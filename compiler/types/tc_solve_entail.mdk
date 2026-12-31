@@ -2525,7 +2525,7 @@ bucketArgsMatch rows args = anyList (rowHeadMatches args) rows
 -- Both legs select by [iface]'s identity: two modules may each declare a `Same` with an
 -- impl at `Box a`, and a leg that compared spellings would discharge the other module's
 -- `requires` (`test/dict_fixtures/b4bii-*`).  The identity is the one
--- `resolve.fillIfaceOccOrigin` stamped on the `requires` from its declaring module's
+-- `frontend.resolve_origins.fillIfaceOccOrigin` stamped on the `requires` from its declaring module's
 -- scope.  An interface with none matches by name (`ieRowIfaceMatches`).
 export
 findMatchingImplReqsU : HeadUse ->

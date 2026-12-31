@@ -420,7 +420,7 @@ noSampleRun why = NoSample "   no sample run: \{why}\n"
 -- the effect domains and the grants flag are read from.
 --
 -- A verdict, a manifest and a policy speak of a label as the project names its
--- module (`driver.loader.moduleNameOf`), and a drive keys a module by its
+-- module (`driver.load_records.moduleNameOf`), and a drive keys a module by its
 -- file's identity, so the manifests and the domains of `tiOutputs` are named
 -- here, once (`namedOutputs`).  `tiEffectModules` is the names of the modules
 -- that declare a label, by key.

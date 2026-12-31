@@ -335,7 +335,7 @@ public export data FirstLook = EmittedAlready | DriveWhole EmitHeads
 
 -- What a drive of the whole program is told of the modules it need not hold
 -- the bodies of.  [ehWithout] names them: a unit store holds the unit of
--- each, so the tail lowers none of them (`tools.emit_units.bodiesWanted`).
+-- each, so the tail lowers none of them (`tools.unit_bodies.bodiesWanted`).
 -- [ehCaptured] names the modules whose invocation views the drive captures:
 -- it checks those whatever a store holds of them.  [ehAgain] runs the emission
 -- again in a process that holds every body and ends this one as that one
@@ -1630,7 +1630,7 @@ siteBaseOfArgs _ = None
 -- spans its trap sites are read from (a located `ELoc`, a block `let`'s site,
 -- a function's or local binding's first-clause site) here, in the emitter only, so no diagnostic of the build sees a filled one.
 -- The path is the loader's, the spelling `medaka run` prints, unless the
--- entry's project names a `site-root` (`driver.loader.manifestSiteRoot`): a
+-- entry's project names a `site-root` (`driver.project_manifest.manifestSiteRoot`): a
 -- path under that directory is then written relative to it.
 modulePath : Option String -> LoadedDecls -> <IO> (String, String)
 modulePath base m = (m.modId, sitePath base m.path)

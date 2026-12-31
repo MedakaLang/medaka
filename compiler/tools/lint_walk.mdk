@@ -295,7 +295,7 @@ withFilePlace path ff =
     |> withSiblingReads (memoNew (_ => siblingReadsOf canon sibling))
 
 -- The source of the test sibling of the file at `path`, "" when it has none.
--- The loader pairs the two by canonical directory (`loader.siblingSubjectId`).
+-- The loader pairs the two by canonical directory (`driver.test_siblings.siblingSubjectId`).
 export
 testSiblingSource : String -> <IO> String
 testSiblingSource path =

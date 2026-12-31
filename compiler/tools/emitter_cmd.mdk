@@ -102,7 +102,7 @@ emitFirst texts mods part =
   let dir = optionOr "." (getEnv "MEDAKA_UNIT_DIR")
   -- A scratch program of `medaka test` leaves no record: its own modules have
   -- no key.  So it has no part to emit from, and is forecast from the record
-  -- the tree was handed (`tools.emit_units.handedRecord`).
+  -- the tree was handed (`tools.program_record.handedRecord`).
   let plan =
     if standsIn () then
       None
@@ -139,7 +139,7 @@ emitFirst texts mods part =
     }
 
 -- The modules of [mods] the drive of the whole program need not hold the
--- bodies of (`tools.emit_units.bodiesWanted`), said on standard error when
+-- bodies of (`tools.unit_bodies.bodiesWanted`), said on standard error when
 -- there are any.  The emission of a test's probe says so only under
 -- `MEDAKA_PERF`: a test run prints nothing else of its probe's build.
 withoutBodiesOf : (String, String) -> List LoadedDecls -> <IO> OrdMap Unit

@@ -92,7 +92,7 @@ keptDecls among mid decls =
 -- imports for the bodies nobody else reads says nothing.  Which modules it
 -- sees is no part of that: a reader is keyed on the modules it sees by their
 -- names (`driver.interface_files.observedFileKeys`,
--- `tools.emit_units.weakKey`).  A member written `T(..)` brings the type and
+-- `tools.unit_keys.weakKey`).  A member written `T(..)` brings the type and
 -- names the imported module decides (`frontend.visibility.expandMemberNames`).
 -- Where [brought] gives the names it brings at most, it is read as written
 -- when another of [decls] writes one of them, and as `T` alone when one

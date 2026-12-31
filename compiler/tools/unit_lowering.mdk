@@ -219,7 +219,7 @@ siteIn known tables table (loc@(Loc file line col _ _)) =
 -- itself.  Every other binding is hidden: a private function nothing exposed
 -- calls, and a copy the optimiser made for one.  Nothing is hidden in the
 -- entry's unit, which no unit sees; in `core`, whose private functions lowering
--- names itself (`ir.core_ir_lower.siteTrapCalls`); or under
+-- names itself (`ir.trap_sites.siteTrapCalls`); or under
 -- `MEDAKA_UNIT_HIDE=0`.  A test sibling of the module names its private
 -- functions: it is lowered against what the unit keeps of them (`Kept`).
 hiddenOf : UnitRun ->

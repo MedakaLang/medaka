@@ -623,7 +623,7 @@ export
 stdlibSigIn : StdlibIndex -> String -> String -> Option Ty
 stdlibSigIn idx modName name = lookupAssoc modName (stdlibEntriesOf idx name)
 
--- …rendered.  `printer.ppTy` is the precedence type printer, so `list.reverse`
+-- …rendered.  `ppTy` is the precedence type printer, so `list.reverse`
 -- reads back as exactly the `List a -> List a` its source declares.
 export
 stdlibSigTextIn : StdlibIndex -> String -> String -> Option String

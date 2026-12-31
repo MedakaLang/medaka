@@ -22,7 +22,7 @@ import tools.refindex_sites.{bareDecl}
 
 -- What `buildSymbolIndex` indexes.  [siRead] answers a file's text and [siParse] its
 -- declarations, with each import naming a module id of [siProject] or [siLibrary]
--- (`driver.loader.rekeyImports`); each is called at most once per file.  [siExamples]
+-- (`driver.import_edges.rekeyImports`); each is called at most once per file.  [siExamples]
 -- answers the doctests of a project file that [siParse] has parsed, as `doctestDecls`
 -- gives them.  [siRoots] are the search roots the ids were minted over.
 --
