@@ -16,6 +16,9 @@ import eval.abort.{
   fmtSentinel, pPanic, pIndexErrorAt, pIndexErrorAtSite, pPanicAt, pSliceError,
   pExit
 }
+import eval.compare.{
+  valueEq, boolEq, boolToInt, valueCompare, u64ShapeMismatch, ordLt, ordGt
+}
 import eval.constructors.{
   ctorToTypeRef, ctorFieldOrdersRef, installCtorFieldOrders, namedCtorFields,
   collectCtors, boolSeeds
@@ -257,120 +260,6 @@ runtimeTypeTag (VRecord name _) = match lookupAssoc name !ctorToTypeRef
   None => Some (displayCtorName name)
 runtimeTypeTag (VTypedImpl t _ _ _ _) = Some t
 runtimeTypeTag _ = None
-
--- ── structural equality & ordering (mirror OCaml = / compare on `value`) ───
-valueEq : Value e -> Value e -> Bool
-valueEq (VInt a) (VInt b) = a == b
-valueEq (VFloat a) (VFloat b) = a == b
-valueEq (VString a) (VString b) = a == b
-valueEq (VChar a) (VChar b) = a == b
-valueEq (VBool a) (VBool b) = boolEq a b
-valueEq VUnit VUnit = True
-valueEq (VTuple a) (VTuple b) = valueListEq a b
-valueEq (VList a) (VList b) = valueListEq a b
-valueEq (VArray a) (VArray b) = valueListEq (toList a) (toList b)
--- By CONTENT, not by cell identity -- the native peer is mdk_value_eq's
--- byte-block arm (runtime/medaka_rt.c), which must give the same answer.
-valueEq (VByteBlock a) (VByteBlock b) = toList a == toList b
-valueEq (VU64 ah al) (VU64 bh bl) = ah == bh && al == bl
-valueEq (VI64 ah al) (VI64 bh bl) = ah == bh && al == bl
-valueEq (VCon n1 a1) (VCon n2 a2) = n1 == n2 && valueListEq a1 a2
-valueEq (VRecord n1 f1) (VRecord n2 f2) = n1 == n2 && fieldListEq f1 f2
-valueEq (VRef a) (VRef b) = valueEq !a !b
--- A `U64` meets only a `U64` in a typechecked program, and an `I64` only an
--- `I64`; anywhere else the program was run without its types (an untyped eval
--- path), and ordering the two by `valueTag` would be a silent wrong answer, so it
--- is refused.
-valueEq (VU64 _ _) _ = u64ShapeMismatch ()
-valueEq _ (VU64 _ _) = u64ShapeMismatch ()
-valueEq (VI64 _ _) _ = u64ShapeMismatch ()
-valueEq _ (VI64 _ _) = u64ShapeMismatch ()
--- Bound: a pairwise fallthrough: two values with different constructors, and any function, thunk or primitive value, are never equal, so naming the swallowed constructors could not make the match total.
--- lint-disable-next-line rule-walker-wildcard
-valueEq _ _ = False
-
-valueListEq : List (Value e) -> List (Value e) -> Bool
-valueListEq [] [] = True
-valueListEq (x :: xs) (y :: ys) = valueEq x y && valueListEq xs ys
-valueListEq _ _ = False
-
-fieldListEq : List (String, Value e) -> List (String, Value e) -> Bool
-fieldListEq [] [] = True
-fieldListEq ((k1, v1) :: r1) ((k2, v2) :: r2) =
-  k1 == k2 && valueEq v1 v2 && fieldListEq r1 r2
-fieldListEq _ _ = False
-
-boolEq : Bool -> Bool -> Bool
-boolEq True True = True
-boolEq False False = True
-boolEq _ _ = False
-
-boolToInt : Bool -> Int
-boolToInt False = 0
-boolToInt True = 1
-
-valueTag : Value e -> Int
-valueTag (VInt _) = 0
-valueTag (VFloat _) = 1
-valueTag (VString _) = 2
-valueTag (VChar _) = 3
-valueTag (VBool _) = 4
-valueTag VUnit = 5
-valueTag (VTuple _) = 6
-valueTag (VList _) = 7
-valueTag (VArray _) = 8
-valueTag (VCon _ _) = 9
-valueTag (VRecord _ _) = 10
-valueTag (VRef _) = 11
-valueTag (VByteBlock _) = 12
-valueTag (VU64 _ _) = 13
-valueTag (VI64 _ _) = 14
-valueTag _ = 99
-
-valueCompare : Value e -> Value e -> Ordering
-valueCompare (VInt a) (VInt b) = compare a b
-valueCompare (VFloat a) (VFloat b) = compare a b
-valueCompare (VString a) (VString b) = compare a b
-valueCompare (VChar a) (VChar b) = stringCompare a b
-valueCompare (VBool a) (VBool b) = compare (boolToInt a) (boolToInt b)
-valueCompare VUnit VUnit = Eq
-valueCompare (VList a) (VList b) = compareValueLists a b
-valueCompare (VArray a) (VArray b) = compareValueLists (toList a) (toList b)
--- Lexicographic over the bytes, shorter prefix first -- the native peer is
--- mdk_value_cmp_raw's byte-block arm.
-valueCompare (VByteBlock a) (VByteBlock b) = compare (toList a) (toList b)
-valueCompare (VTuple a) (VTuple b) = compareValueLists a b
-valueCompare (VU64 ah al) (VU64 bh bl) = H.compareU64 (ah, al) (bh, bl)
-valueCompare (VI64 ah al) (VI64 bh bl) = H.compareI64 (ah, al) (bh, bl)
-valueCompare (VCon n1 a1) (VCon n2 a2) = match compare n1 n2
-  Eq => compareValueLists a1 a2
-  o => o
-valueCompare (VU64 _ _) _ = u64ShapeMismatch ()
-valueCompare _ (VU64 _ _) = u64ShapeMismatch ()
-valueCompare (VI64 _ _) _ = u64ShapeMismatch ()
-valueCompare _ (VI64 _ _) = u64ShapeMismatch ()
-valueCompare a b = compare (valueTag a) (valueTag b)
-
-u64ShapeMismatch : Unit -> a
-u64ShapeMismatch _ =
-  panic
-    "a U64 compared with a value of another type: the program was not typechecked"
-
-compareValueLists : List (Value e) -> List (Value e) -> Ordering
-compareValueLists [] [] = Eq
-compareValueLists [] (_ :: _) = Lt
-compareValueLists (_ :: _) [] = Gt
-compareValueLists (x :: xs) (y :: ys) = match valueCompare x y
-  Eq => compareValueLists xs ys
-  o => o
-
-ordLt : Ordering -> Bool
-ordLt Lt = True
-ordLt _ = False
-
-ordGt : Ordering -> Bool
-ordGt Gt = True
-ordGt _ = False
 
 -- ── pattern matching ──────────────────────────────────────────────────────
 export
