@@ -117,13 +117,22 @@ tcLoc (TcDiag _ _ l _ _ _ _) = l
 
 -- One module's row in a graph drive's per-module diagnostics: its own value
 -- schemes, each with the context its module recorded for it, its isolated errors
--- and its isolated warnings, under its module id.  The context is taken when the
+-- and its isolated warnings.  The context is taken when the
 -- module closes, because the table it is read from is overwritten by the next
 -- module's check.
 -- The schemes half is what lets the ENTRY REPORT be a projection of the same list
 -- rather than a second pass (`checkModulesEntryFromDiags`); `dropModSchemes` is the
 -- narrower `(errs, warns)` view the bucketing fold consumes.
-export type ModDiags = (String, (List (String, PubScheme), List TcDiag, List TcDiag))
+public export data ModDiags = ModDiags {
+  modId : String,
+  schemes : List (String, PubScheme),
+  errors : List TcDiag,
+  warnings : List TcDiag,
+}
+
+export
+modSchemes : ModDiags -> (String, List (String, PubScheme))
+modSchemes row = (row.modId, row.schemes)
 
 -- ── published shapes ───────────────────────────────────────────────────────
 
@@ -209,10 +218,10 @@ publishSelected : GraphFacts ->
   (List ManifestRequest, List CapabilityManifest, List TcDiag)
 publishSelected _ _ [] _ _ _ _ _ = ([], [], [])
 publishSelected facts resolveOps selectors perMod core outcome executes valueMain =
-  let entry = optionOr ("", ([], [], [])) (last perMod)
+  let entryId = option "" (row => row.modId) (last perMod)
   let byModule =
     IdMap.fromList
-      (map (m => (fst m, IdMap.fromList (reverse (modSchemes (snd m))))) perMod)
+      (map (row => (row.modId, IdMap.fromList (reverse row.schemes))) perMod)
   let coreRows = IdMap.fromList (reverse core)
   let rows owner = match owner
     SourceModule mid => optionOr Map.empty (IdMap.get mid byModule)
@@ -223,7 +232,7 @@ publishSelected facts resolveOps selectors perMod core outcome executes valueMai
       ShippedPrelude
     else
       SourceModule key.moduleId
-  let own = rows (SourceModule (fst entry))
+  let own = rows (SourceModule entryId)
   let resolve selector = match selector
     ExactEntry key protocol =>
       (ManifestRequest { entry = key, protocol = protocol }, ownerOf key)
@@ -232,12 +241,12 @@ publishSelected facts resolveOps selectors perMod core outcome executes valueMai
       (
         ManifestRequest {
           entry = EntryKey {
-            moduleId = if isOwn then fst entry else "core",
+            moduleId = if isOwn then entryId else "core",
             binding = name,
           },
           protocol = protocol,
         },
-        if isOwn then SourceModule (fst entry) else ShippedPrelude,
+        if isOwn then SourceModule entryId else ShippedPrelude,
       )
   let resolved = map resolve selectors
   let selected = map fst resolved
@@ -246,7 +255,7 @@ publishSelected facts resolveOps selectors perMod core outcome executes valueMai
   let wrappers request = match request.protocol
     HostInvocation => []
     ExecutedMain =>
-      if request.entry.moduleId /= fst entry
+      if request.entry.moduleId /= entryId
         || request.entry.binding /= "main"
         || not valueMain
         || outcome.eoMainIsUnit then
@@ -291,7 +300,7 @@ publishSelected facts resolveOps selectors perMod core outcome executes valueMai
       (request => match request.protocol
         HostInvocation => []
         ExecutedMain =>
-          if request.entry.moduleId == fst entry
+          if request.entry.moduleId == entryId
             && request.entry.binding == "main"
             && valueMain
             && outcome.eoMainIsAsync
@@ -674,8 +683,7 @@ freezeRows = map (b => (fst b, freezePub (snd b).psScheme (snd b).psContext))
 
 export
 freezeModDiags : ModDiags -> ModDiags
-freezeModDiags (mid, (schemes, errs, warns)) =
-  (mid, (freezeRows schemes, errs, warns))
+freezeModDiags row = { row | schemes = freezeRows row.schemes }
 
 -- ── the report of one graph drive ──────────────────────────────────────────
 
@@ -693,7 +701,7 @@ graphReportWithOutcome : EntryOutcome ->
   EntryTables ->
   TcReport
 graphReportWithOutcome outcome manifests manifestDiags perMod core residual evidence dispositions binders trees tables =
-  let schemes = map (m => (fst m, modSchemes (snd m))) perMod
+  let schemes = map modSchemes perMod
   let cells = graphCells (core :: map snd schemes)
   let judged =
     if not tables.etRejected
@@ -741,14 +749,8 @@ rowCells acc rows =
     acc
     rows
 
-modSchemes : (List (String, PubScheme), List TcDiag, List TcDiag) ->
-  List (String, PubScheme)
-modSchemes (s, _, _) = s
-
 noModErrors : List ModDiags -> Bool
-noModErrors [] = True
-noModErrors ((_, (_, [], _)) :: rest) = noModErrors rest
-noModErrors _ = False
+noModErrors = all (row => isEmpty row.errors)
 
 isWeak : LiveCell -> Bool
 isWeak (WeakVar _ _ _) = True
@@ -874,4 +876,4 @@ walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
 export
 moduleSchemes : TcReport -> List (String, List (String, Scheme))
 moduleSchemes r =
-  map ((mid, (schemes, _, _)) => (mid, pubSchemes schemes)) r.trDiagnostics
+  map (row => (row.modId, pubSchemes row.schemes)) r.trDiagnostics

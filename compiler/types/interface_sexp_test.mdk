@@ -71,7 +71,7 @@ import types.tc_types.{
 import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   checkModulesChainReportFor, checkModulesEntryFullReportK, defaultDriveInputs,
-  driveInputsFor, entrySplit
+  ModDiags(..), driveInputsFor, entrySplit
 }
 
 readFixed : FixedRoot a -> SExp -> Result SexpError a
@@ -226,15 +226,15 @@ moduleIds prefix names =
 publishedRows : TcReport -> Result String (List (String, PubScheme))
 publishedRows r = match filter hasErrors r.trDiagnostics
   [] => Ok (r.trPartial.paCore ++ flatMap ownRows r.trDiagnostics)
-  bad => Err "modules with errors: \{map fst bad}"
+  bad => Err "modules with errors: \{map (row => row.modId) bad}"
 
 -- A module's rows, each named `<module>.<binding>`.
-ownRows : (String, (List (String, PubScheme), a, b)) -> List (String, PubScheme)
-ownRows (mid, (rows, _, _)) = map (row => ("\{mid}.\{fst row}", snd row)) rows
+ownRows : ModDiags -> List (String, PubScheme)
+ownRows (ModDiags { modId, schemes, ... }) =
+  map (row => ("\{modId}.\{fst row}", snd row)) schemes
 
-hasErrors : (String, (a, List b, c)) -> Bool
-hasErrors (_, (_, [], _)) = False
-hasErrors _ = True
+hasErrors : ModDiags -> Bool
+hasErrors row = not (isEmpty row.errors)
 
 -- A dotted path imported bare reads as an item of its first segment, so each
 -- module is imported under an alias of its own.
@@ -285,9 +285,10 @@ flatRows inputs src = do
         (openWalk runtimeDecls coreDecls)
         "__user__"
         (desugar (parseLocated src)))
-  match entrySplit report
-    (_, rows, [], _) => Ok rows
-    (_, _, errs, _) => Err "the file has \{length errs} type error(s)"
+  match snd (entrySplit report)
+    ModDiags { schemes = rows, errors = [], ... } => Ok rows
+    ModDiags { errors = errs, ... } =>
+      Err "the file has \{length errs} type error(s)"
 
 -- A battery of synthetic signatures: user classes, binder domains,
 -- authority-indexed types, higher-kinded parameters, effect tails and joins,

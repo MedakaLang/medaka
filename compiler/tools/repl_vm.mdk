@@ -30,7 +30,7 @@ import tools.repl_session.{
   linkedWith, checkedAs, prepareModule, acceptModule, holdsModule, inputMethods,
   LibraryModule(..), withLibraries
 }
-import types.publish.{PubScheme(..), TcReport(..), ppPubScheme}
+import types.publish.{ModDiags(..), PubScheme(..), TcReport(..), ppPubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{selectedProfile}
 import types.tc_types.{DriveInputs}
@@ -128,7 +128,9 @@ expressionOf source = match parseLocatedResult (expressionPrefix ++ source)
 reportLines : TcReport -> List String
 reportLines report =
   unique
-    (flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
+    (flatMap
+        ((ModDiags { errors, ... }) => map tcDiagText errors)
+        report.trDiagnostics
       ++ map (e => tcDiagText (snd e)) report.trResidual)
 
 resolveLines : Result (List ResError) a -> Result (List String) a

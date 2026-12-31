@@ -34,7 +34,7 @@ import types.module_interface_test_support_test.{
   renderRow, stepKeys
 }
 import types.publish.{
-  CheckedProgram(..), ModDiags, PubScheme(..), ppPubScheme, TcReport(..)
+  CheckedProgram(..), ModDiags(..), PubScheme(..), ppPubScheme, TcReport(..)
 }
 import types.capability_manifest.{
   CapabilityManifest, ManifestSelector(..), EntryKey(..), InvocationProtocol(..)
@@ -228,7 +228,7 @@ rowIds : String -> List ModDiags -> List Int
 rowIds mid rows =
   flatMap
     (r => match r
-      (m, (schemes, _, _)) =>
+      ModDiags { modId = m, schemes, ... } =>
         if m == mid then flatMap (s => quantified (snd s)) schemes else [])
     rows
 

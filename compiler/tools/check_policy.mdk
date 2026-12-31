@@ -627,7 +627,7 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
     Some keys =>
       elaborateModulesKeyed inputs valueMain executes "" keys resolved
     None => (elaborateModulesWithReport inputs valueMain executes resolved, [])
-  let (preludePub, ownPub, _, _) = entrySplit report
+  let (preludePub, entry) = entrySplit report
   let preludeSchemes = pubSchemes preludePub
   let named = effectModules modsD
   let autoPrintCall =
@@ -650,7 +650,7 @@ analyzeKeyedReport keyed inputs valueMain executes resolved =
                 [])
             rows,
       eaTarget = TargetInputs {
-        tiSchemes = pubSchemes ownPub ++ preludeSchemes,
+        tiSchemes = pubSchemes entry.schemes ++ preludeSchemes,
         tiEntryDecls = entryModuleDecls modsD,
         tiAutoPrintCall = autoPrintCall,
         tiCore = coreD,

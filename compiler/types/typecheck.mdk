@@ -158,7 +158,7 @@ export import types.publish.{
   TcDiag(..),
   tcCode,
   tcMsg,
-  ModDiags,
+  ModDiags(..),
   pubSchemes,
 }
 import types.publish.{
@@ -1652,7 +1652,7 @@ graphCollect gctx sel place mid payload (markedRest, diagsRest, views) =
     GOutTrees => (mid, payload.dpMarked) :: markedRest
   (
     markedOut,
-    (mid, (payload.dpSchemes, payload.dpErrs, payload.dpWarns)) :: diagsRest,
+    ModDiags mid payload.dpSchemes payload.dpErrs payload.dpWarns :: diagsRest,
     option views (v => (mid, v) :: views) payload.dpView,
   )
 
@@ -1660,10 +1660,10 @@ graphCollect gctx sel place mid payload (markedRest, diagsRest, views) =
 -- drivers whose contract is the narrower pair.
 export
 dropModSchemes : ModDiags -> (String, (List TcDiag, List TcDiag))
-dropModSchemes (mid, (_, errs, warns)) = (mid, (errs, warns))
+dropModSchemes row = (row.modId, (row.errors, row.warnings))
 
 -- The ENTRY REPORT as a projection over the full per-module list: the TERMINAL
--- module's own schemes and warnings, and every module's errors accumulated
+-- module's row, its own schemes and warnings, with every module's errors accumulated
 -- dependency-first — a type error in an IMPORTED module is still a hard error of
 -- `check`ing the entry graph and must surface (else it silently reaches codegen, the
 -- G1-class soundness hole).  This is what makes the entry report and the diagnostics
@@ -1676,22 +1676,21 @@ dropModSchemes (mid, (_, errs, warns)) = (mid, (errs, warns))
 -- front of the accumulated list, which differs only on a graph that has both a
 -- conflict and an imported-module type error — a graph whose caller has already
 -- reported errors and exited.
-checkModulesEntryFromDiags : List ModDiags ->
-  (List (String, PubScheme), List TcDiag, List TcDiag)
-checkModulesEntryFromDiags [] = ([], [], [])
-checkModulesEntryFromDiags [(_, (s, e, w))] = (s, e, w)
-checkModulesEntryFromDiags ((_, (_, e, _)) :: rest) =
-  let (eS, eE, eW) = checkModulesEntryFromDiags rest
-  (eS, e ++ eE, eW)
+checkModulesEntryFromDiags : List ModDiags -> ModDiags
+checkModulesEntryFromDiags [] = ModDiags "" [] [] []
+checkModulesEntryFromDiags [entry] = entry
+checkModulesEntryFromDiags (row :: rest) =
+  let entry = checkModulesEntryFromDiags rest
+  { entry | errors = row.errors ++ entry.errors }
 
 -- The one renderer of an entry report: the entry's schemes and warnings, or the type
 -- errors of every module.
 export
 entryReportFromDiags : TcReport -> String
 entryReportFromDiags r = match checkModulesEntryFromDiags r.trDiagnostics
-  (schemes, [], warns) =>
+  ModDiags _ schemes [] warns =>
     joinNl (schemeLines r.trPartial.paTypeScope schemes ++ map tcMsg warns)
-  (_, errs, _) => joinNl (typeErrorLines (map tcMsg errs))
+  entry => joinNl (typeErrorLines (map tcMsg entry.errors))
 
 -- The SET-OR-CLEAR write itself, on the terminal (entry) module only.  Split out of
 -- `graphCollect` so the "never a partial write" property is one two-clause
@@ -2233,18 +2232,17 @@ attachCoherenceConflict mctx perMod = match graphCoherenceConflict mctx
   (None, None) => perMod
   (hard, soft) => attachEntryPayload (cohOntoFull hard soft) perMod
 
-cohOntoFull : Option String ->
-  Option String ->
-  (List (String, PubScheme), List TcDiag, List TcDiag) ->
-  (List (String, PubScheme), List TcDiag, List TcDiag)
-cohOntoFull hard soft (schemes, errs, warns) =
-  (schemes, prependConflict hard errs, prependIncomparable soft warns)
+cohOntoFull : Option String -> Option String -> ModDiags -> ModDiags
+cohOntoFull hard soft row = { row |
+  errors = prependConflict hard row.errors,
+  warnings = prependIncomparable soft row.warnings,
+}
 
--- rewrite the LAST module's payload in a per-module diag list (the entry module is
+-- rewrite the LAST module's row in a per-module diag list (the entry module is
 -- last in dependency-first order).
-attachEntryPayload : (p -> p) -> List (String, p) -> List (String, p)
+attachEntryPayload : (ModDiags -> ModDiags) -> List ModDiags -> List ModDiags
 attachEntryPayload _ [] = []
-attachEntryPayload f [(mid, p)] = [(mid, f p)]
+attachEntryPayload f [entry] = [f entry]
 attachEntryPayload f (m :: rest) = m :: attachEntryPayload f rest
 
 -- The auto-print obligation of a value `main` (driver/main_autoprint.mdk), posed
@@ -2317,7 +2315,7 @@ autoPrintWanted mctx True executes findings perMod coreDecls modules =
 -- Every error a drive has reported so far, the drain's included.
 driveErrs : List DrainFinding -> List ModDiags -> List TcDiag
 driveErrs findings perMod =
-  map (f => f.dfDiag) findings ++ flatMap modDiagErrs perMod
+  map (f => f.dfDiag) findings ++ flatMap (row => row.errors) perMod
 
 -- The printing use of `main` is a closed boundary, as a test body is (see
 -- `settleClosedBody`): it instantiates `main`'s scheme with its context, poses
@@ -2345,7 +2343,8 @@ asyncDriverFindings : ModuleCtx ->
   List ModDiags ->
   List DrainFinding
 asyncDriverFindings mctx executes mid entry scheme perMod =
-  let published = option [] ((rows, _, _) => rows) (lookupAssoc "async" perMod)
+  let published =
+    option [] (row => row.schemes) (find (row => row.modId == "async") perMod)
   let shape = asyncPayloadDiags mctx entry
   match option None (d => lookupAssoc d published) executes
     Some driver if isEmpty shape =>
@@ -2433,20 +2432,16 @@ autoPrintEvidence mctx mid scope iface tau =
 -- module list.  So every clause below must be correct on a 1-module graph, not
 -- merely defensible on one. A single-file check exercises the singleton clause
 -- of `foldModules` and the whole-graph coherence prepend.
-checkModulesEntryFull : DriveInputs ->
-  ResolvedProgram ->
-  (List (String, PubScheme), List TcDiag, List TcDiag)
+checkModulesEntryFull : DriveInputs -> ResolvedProgram -> ModDiags
 checkModulesEntryFull inputs resolved =
   checkModulesEntryFullK inputs None resolved
 
 checkModulesEntryFullK : DriveInputs ->
   Option (Int, Int) ->
   ResolvedProgram ->
-  (List (String, PubScheme), List TcDiag, List TcDiag)
+  ModDiags
 checkModulesEntryFullK inputs preludeKey resolved =
-  let (_, schemes, errs, warns) =
-    checkModulesEntryFullSplitK inputs False preludeKey resolved
-  (schemes, errs, warns)
+  snd (checkModulesEntryFullSplitK inputs False preludeKey resolved)
 
 -- `checkModulesEntryFullK` with the prelude's own schemes in front, which the drive
 -- computes anyway.
@@ -2460,17 +2455,14 @@ checkModulesEntryFullSplitK : DriveInputs ->
   Bool ->
   Option (Int, Int) ->
   ResolvedProgram ->
-  (List (String, PubScheme), List (String, PubScheme), List TcDiag, List TcDiag)
+  (List (String, PubScheme), ModDiags)
 checkModulesEntryFullSplitK inputs valueMain preludeKey resolved =
   entrySplit (entryReport inputs valueMain preludeKey resolved)
 
--- `checkModulesEntryFullSplitK`'s four parts, read off its drive's report.
+-- `checkModulesEntryFullSplitK`'s two parts, read off its drive's report.
 export
-entrySplit : TcReport ->
-  (List (String, PubScheme), List (String, PubScheme), List TcDiag, List TcDiag)
-entrySplit r =
-  let (schemes, errs, warns) = checkModulesEntryFromDiags r.trDiagnostics
-  (r.trPartial.paCore, schemes, errs, warns)
+entrySplit : TcReport -> (List (String, PubScheme), ModDiags)
+entrySplit r = (r.trPartial.paCore, checkModulesEntryFromDiags r.trDiagnostics)
 
 -- `checkModulesEntryFullSplitK` returning its drive's whole report beside its
 -- outputs.
@@ -2538,8 +2530,7 @@ checkModulesEntryReportOut inputs resolved =
 -- the resolved graph (entry or imported — see checkModulesEntryFromDiags).
 checkModulesEntryHasErrors : DriveInputs -> ResolvedProgram -> Bool
 checkModulesEntryHasErrors inputs resolved =
-  let (_, errs, _) = checkModulesEntryFull inputs resolved
-  isNonEmptyL errs
+  isNonEmptyL (checkModulesEntryFull inputs resolved).errors
 
 -- ── ONE-MODULE Module-arm wrapper ─────────
 -- The scheme/diagnostic-tree analogue of `elaborateOneFacts` (above): runs a SINGLE
@@ -2564,8 +2555,7 @@ checkModulesEntryHasErrors inputs resolved =
 export
 checkOneScheme : DriveInputs -> ResolvedProgram -> List (String, Scheme)
 checkOneScheme inputs resolved =
-  let (schemes, _, _) = checkModulesEntryFull inputs resolved
-  pubSchemes schemes
+  pubSchemes (checkModulesEntryFull inputs resolved).schemes
 
 -- FULL-ENVIRONMENT sibling of `checkOneScheme`,
 -- `checkOneSchemeFullK`:
@@ -2602,8 +2592,8 @@ checkOneSchemeFullKGraph : DriveArgs ->
   ((List (String, PubScheme), List (String, PubScheme)), GraphCtx)
 checkOneSchemeFullKGraph args =
   let (report, gctx) = checkOneReportKGraph args
-  let (coreSchemes, schemes, _, _) = entrySplit report
-  ((coreSchemes, schemes), gctx)
+  let (coreSchemes, entry) = entrySplit report
+  ((coreSchemes, entry.schemes), gctx)
 
 -- diagnostics-returning sibling of `checkOneScheme`, matching the former wrapper's
 -- return shape (`(errs, warns)`) exactly, so a call site can swap targets with no
@@ -2611,8 +2601,8 @@ checkOneSchemeFullKGraph args =
 export
 checkOneDiags : DriveInputs -> ResolvedProgram -> (List TcDiag, List TcDiag)
 checkOneDiags inputs resolved =
-  let (_, _, errs, warns) = entrySplit (entryReport inputs False None resolved)
-  (errs, warns)
+  let (_, entry) = entrySplit (entryReport inputs False None resolved)
+  (entry.errors, entry.warnings)
 
 -- The report-returning sibling of `checkOneSchemeFullK`: the one-module drive's whole
 -- report, which it projects.
@@ -2754,8 +2744,8 @@ elaborateModulesWithSchemes : DriveInputs ->
 elaborateModulesWithSchemes inputs valueMain resolved =
   let Driven { made, report, ... } =
     elaborateModulesWithReport inputs valueMain None resolved
-  let (core, entrySchemes, _, _) = entrySplit report
-  (made, core, entrySchemes)
+  let (core, entry) = entrySplit report
+  (made, core, entry.schemes)
 
 -- `elaborateModulesWithSchemes` returning its drive's whole report and outputs
 -- beside the elaboration.  `executes` names the `async` driver of a caller that runs or
@@ -2835,26 +2825,25 @@ attachDrainFindings : List DrainFinding -> List ModDiags -> List ModDiags
 attachDrainFindings [] perMod = perMod
 attachDrainFindings findings perMod =
   let orphans =
-    filterList (f => not (anyList (pm => fst pm == f.dfModule) perMod)) findings
+    filterList
+      (f => not (anyList (pm => pm.modId == f.dfModule) perMod))
+      findings
   match orphans
     [] => ()
     f :: _ =>
       panic
         "evidence hole in module `\{f.dfModule}`, which has no diagnostics list: \{tcMsg f.dfDiag}"
-  let erred = anyList (pm => isNonEmptyL (modDiagErrs pm)) perMod
+  let erred = anyList (pm => isNonEmptyL pm.errors) perMod
   let kept = if erred then filterList (f => not f.dfLive) findings else findings
   map (pm => findingsOnto kept pm) perMod
 
-modDiagErrs : ModDiags -> List TcDiag
-modDiagErrs (_, (_, errs, _)) = errs
-
 findingsOnto : List DrainFinding -> ModDiags -> ModDiags
-findingsOnto findings (mid, (schemes, errs, warns)) =
-  let mine = filterList (f => f.dfModule == mid) findings
+findingsOnto findings row =
+  let mine = filterList (f => f.dfModule == row.modId) findings
   let verdicts = map (f => f.dfDiag) (filterList (f => f.dfVerdict) mine)
-  match errs ++ verdicts
-    [] => (mid, (schemes, map (f => f.dfDiag) mine, warns))
-    all => (mid, (schemes, all, warns))
+  match row.errors ++ verdicts
+    [] => { row | errors = map (f => f.dfDiag) mine }
+    all => { row | errors = all }
 
 -- Writes `argDispatchIdxByIdRef` and `markSetsRef` as a side effect: the first is read by
 -- the inference of a marked tree (`argDispatchOf`), the second by `checkBodyImpl`, which

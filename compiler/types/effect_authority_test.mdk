@@ -21,7 +21,7 @@ import frontend.parser.{parseLocated}
 import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{
   defaultDriveInputs, checkOneDiags, checkOneSchemeFullK,
-  checkModulesDiagsChain, ModDiags, tcCode, tcMsg, TcDiag(..)
+  checkModulesDiagsChain, ModDiags(..), tcCode, tcMsg, TcDiag(..)
 }
 import types.repr.{Scheme(..), ppScheme}
 import frontend.ast.{Loc(..)}
@@ -944,7 +944,7 @@ claimCodes : String -> List String
 claimCodes body = moduleCodesOf provider body
 
 moduleCodes : ModDiags -> List String
-moduleCodes (_, (_, errors, _)) = map (d => codeText (tcCode d)) errors
+moduleCodes (ModDiags { errors, ... }) = map (d => codeText (tcCode d)) errors
 
 claimAccepts : String -> Expectation
 claimAccepts body = expectEqual [] (claimCodes body)
@@ -2049,7 +2049,7 @@ libCodes : String -> List String
 libCodes body =
   flatMap
     (m => match m
-      (_, (_, errors, _)) => map (d => codeText (tcCode d)) errors)
+      ModDiags { errors, ... } => map (d => codeText (tcCode d)) errors)
     (checkModulesDiagsChain
       defaultDriveInputs
       ""
@@ -2141,7 +2141,7 @@ aliasResidualLine =
   let diags =
     flatMap
       (m => match m
-        (_, (_, errors, _)) => errors)
+        ModDiags { errors, ... } => errors)
       (checkModulesDiagsChain
         defaultDriveInputs
         ""

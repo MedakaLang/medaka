@@ -27,7 +27,7 @@ import types.effect_authority.{
 import types.publish.{
   PubScheme(..), VarKind(..), LiveCell(..), emptyZonk, zonkScheme, freezePub,
   liveCells, graphCells, ppPubScheme, TcReport(..), CheckedProgram(..),
-  EntryOutcome(..), PartialAnalysis(..), ModDiags, TcDiag(..), Behind(..),
+  EntryOutcome(..), PartialAnalysis(..), ModDiags(..), TcDiag(..), Behind(..),
   noEntryTables, noEntryOutcome, graphReportWithOutcome, BinderTypeTable,
   EntryTables
 }
@@ -411,7 +411,7 @@ test "checked scheme indexes preserve the first published row in own and core sc
           EntryKey { moduleId = "core", binding = "same" }
           HostInvocation,
       ]
-      [("entry", (rows, [], []))]
+      [ModDiags "entry" rows [] []]
       rows
       noEntryOutcome
       None
@@ -451,7 +451,7 @@ test "frozen selected manifests survive source cell mutation and P U P publicati
       (factsOf [("Net", PPrefix None)])
       (_ => Some ops)
       [EntryOverPrelude "p" HostInvocation]
-      [("entry", (rows, [], []))]
+      [ModDiags "entry" rows [] []]
       []
       noEntryOutcome
       None
@@ -949,7 +949,8 @@ weakChain held =
         ])
   let errorsOf (report, _) =
     flatMap
-      ((mid, (_, errors, _)) => map (d => (mid, codeText (tcCode d))) errors)
+      ((ModDiags { modId = mid, errors, ... }) =>
+        map (d => (mid, codeText (tcCode d))) errors)
       report.trDiagnostics
   let first = drive ()
   let second = drive ()
@@ -1037,7 +1038,8 @@ instErrorsSalted salt key withImpl =
       ])
   flatMap
     (m => match m
-      (mid, (_, errs, _)) => map (d => "\{mid}: \{tcMsg d}") errs)
+      ModDiags { modId = mid, errors = errs, ... } =>
+        map (d => "\{mid}: \{tcMsg d}") errs)
     mods
 
 test "a graph-visible instance dropped from a later prefix module: warm equals cold" =
@@ -1171,7 +1173,7 @@ test "the keyed drive serves the prefix after a body edit and not after an orpha
 -- ── graphReport ────────────────────────────────────────────────────────────
 
 modOf : List (String, PubScheme) -> List TcDiag -> ModDiags
-modOf ss errs = ("m", (ss, errs, []))
+modOf ss errs = ModDiags "m" ss errs []
 
 -- The weak variables of the checked program, or None when it is withheld.
 checkedWeak : List ModDiags -> List (String, TcDiag) -> Option (List LiveCell)
@@ -1782,7 +1784,7 @@ entry = useX 1
     report.trDiagnostics
 
 ownErrs : ModDiags -> List TcDiag
-ownErrs (_, (_, errs, _)) = errs
+ownErrs row = row.errors
 
 test "the chain memo does not serve a hit across a stdlib ownership change" =
   let owned = ownDrive ["m"]
@@ -2020,7 +2022,7 @@ test "missing selected owner view withholds checked manifests" =
           EntryKey { moduleId = "dep", binding = "make" }
           HostInvocation,
       ]
-      [("dep", ([("make", pub (plainScheme intM))], [], []))]
+      [ModDiags "dep" [("make", pub (plainScheme intM))] [] []]
       []
       noEntryOutcome
       None

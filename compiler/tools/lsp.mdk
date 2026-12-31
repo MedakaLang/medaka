@@ -469,8 +469,8 @@ docEnv prelude docId userRaw =
 -- prelude's (see `docEnv`), with the locals and seed of its partial analysis.
 reportEnv : String -> TcReport -> HoverEnv
 reportEnv docId report =
-  let (preludeSchemes, ownSchemes, _, _) = entrySplit report
-  let env = hoverEnvOf ownSchemes preludeSchemes report.trPartial
+  let (preludeSchemes, entry) = entrySplit report
+  let env = hoverEnvOf entry.schemes preludeSchemes report.trPartial
   { env | heTypeScope = scopeOfFile docId env.heTypeScope }
 
 -- `docEnv` answered from what the buffer's last publish kept, when that

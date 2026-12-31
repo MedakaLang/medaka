@@ -76,8 +76,8 @@ import test.{
   expectAtLeast, expectTextContainsAll, fail
 }
 import types.publish.{
-  TcDiag(..), Behind(..), PubScheme(..), LiveCell(..), TcReport(..), graphCells,
-  pubSchemes
+  modSchemes, TcDiag(..), Behind(..), PubScheme(..), LiveCell(..), TcReport(..),
+  graphCells, pubSchemes
 }
 import types.repr.{ppSchemeCon}
 import test_process.{withScratchDir}
@@ -148,10 +148,7 @@ graphRows rsrc csrc read entry roots =
     analyzeProjectFull
       noStdlibExports
       (openQuery (freshLoad read entry roots rsrc csrc))
-  map
-    (m => match m
-      (mid, (schemes, _, _)) => (mid, schemes))
-    full
+  map modSchemes full
 
 onDisk : String -> Option String
 onDisk _ = None

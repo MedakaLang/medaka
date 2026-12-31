@@ -28,7 +28,7 @@ import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
 import types.program_facts.{factsOfElab, withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEv, mangledName, MangledUnits(..)}
-import types.publish.{TcReport}
+import types.publish.{ModDiags(..), TcReport}
 import types.tc_types.{Driven(..), ElabResult}
 import frontend.parser.{parse, parseLocated}
 import frontend.ast.{Decl(..)}
@@ -88,7 +88,7 @@ checkedModules sources = do
           sources))
   let errors =
     flatMap
-      ((_, (_, errors, _)) => map tcMsg errors)
+      ((ModDiags { errors, ... }) => map tcMsg errors)
       (report : TcReport).trDiagnostics
   _ <- match errors
     [] => Ok ()

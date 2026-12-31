@@ -57,7 +57,7 @@ import types.type_spelling.{scopeOfFile}
 import types.publish.{
   Behind(..), PubScheme(..), pubSchemes, TcReport(..), PartialAnalysis(..),
   partialAnalysis, noEntryTables, publishedEntrySchemes, pubSchemeIn,
-  schemeLines, moduleSchemes
+  schemeLines, modSchemes, moduleSchemes
 }
 import types.typecheck.{
   TcDiag(..), chainFullKey, checkModulesChainReportFor,
@@ -217,7 +217,7 @@ graphCheckDrive : TcReport ->
   CheckDrive
 graphCheckDrive r outputs modPairs paths = CheckDrive {
   cdEntrySchemes =
-    pubSchemes (publishedEntrySchemes (map modOwnSchemes r.trDiagnostics)),
+    pubSchemes (publishedEntrySchemes (map modSchemes r.trDiagnostics)),
   cdCoreSchemes = pubSchemes r.trPartial.paCore,
   cdOutputs = outputs,
   cdMods = modPairs,
@@ -225,9 +225,6 @@ graphCheckDrive r outputs modPairs paths = CheckDrive {
   cdModuleSchemes = moduleSchemes r,
   cdStdlibOwned = [],
 }
-
-modOwnSchemes : ModDiags -> (String, List (String, PubScheme))
-modOwnSchemes (mid, (schemes, _, _)) = (mid, schemes)
 
 -- [inputs] for a drive over [modules] whose outputs the selected profile judges:
 -- they ask for the manifest of the entry's `main`, which `targetRefusal` reads.
@@ -301,9 +298,9 @@ checkDriveOf owned mods resolved r outputs = match (
   resolvedModules resolved,
 )
   ([], [up]) =>
-    let (coreSchemes, schemes, _, _) = entrySplit r
+    let (coreSchemes, entry) = entrySplit r
     CheckDrive {
-      cdEntrySchemes = pubSchemes schemes,
+      cdEntrySchemes = pubSchemes entry.schemes,
       cdCoreSchemes = pubSchemes coreSchemes,
       cdOutputs = outputs,
       cdMods = [up],
@@ -335,14 +332,14 @@ checkFrontDriveWith steps target roots d =
   let driven = checkDriveReportWith steps (chainKeyOf target roots) d
   let lines = match (d.fdMods, resolvedModules d.fdResolved)
     ([], [_]) =>
-      let (_, schemes, _, tcWarns) = entrySplit driven.report
+      let (_, entry) = entrySplit driven.report
       let scope =
         option
           identity
           scopeOfFile
           d.fdFileModule
           driven.report.trPartial.paTypeScope
-      schemeLines scope schemes ++ map tcMsg tcWarns
+      schemeLines scope entry.schemes ++ map tcMsg entry.warnings
     _ => []
   Driven {
     made = CheckDump { cdLines = lines, cdDrive = driven.made },

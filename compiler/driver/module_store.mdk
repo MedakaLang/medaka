@@ -1061,8 +1061,7 @@ persistFacts said join recorded pending found writable (m, key, base) = match (
         -- The store's one reader steps over the schemes of the module's row and
         -- its binder rows and reads each as empty
         -- (`module_interface_sexp.factsSectionReader`), so the file holds neither.
-        let (mid, (_, errs, warns)) = mi.miRow
-        let read = { mi | miRow = (mid, ([], errs, warns)), miBinders = [] }
+        let read = { mi | miRow = { mi.miRow | schemes = [] }, miBinders = [] }
         let sections = [ModuleSection { msJoins = [join], msInterface = read }]
         let high = max (highWaterOfSections sections) (interfaceHighWater ())
         let facts =
@@ -1081,9 +1080,7 @@ persistFacts said join recorded pending found writable (m, key, base) = match (
 
 -- The error rows of the check that recorded [mi].
 interfaceErrors : ModuleInterface -> List TcDiag
-interfaceErrors mi =
-  let (_, (_, errs, _)) = mi.miRow
-  errs
+interfaceErrors mi = mi.miRow.errors
 
 persistParse : ModuleStore -> Bool -> ParsedMiss -> <IO> Bool
 persistParse store writable (ParsedMiss file digest decls) = storeWrite
