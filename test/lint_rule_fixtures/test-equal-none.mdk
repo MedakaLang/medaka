@@ -3,7 +3,7 @@
 import test.{Expectation, expectEqual, expectNotEqual}
 
 -- expect-next-line rule-test-equal-none
-absent xs = expectEqual None (find even xs)
+absent xs = expectEqual None (find isEven xs)
 
 -- The operand's brackets stay, and an atom takes none.
 -- expect-next-line rule-test-equal-none
@@ -21,13 +21,13 @@ piped o = o |> expectEqual None
 every os = map (expectEqual None) os
 
 -- expect-next-line rule-test-equal-none
-test "nothing in a test body" = expectEqual None (find even [1, 3])
+test "nothing in a test body" = expectEqual None (find isEven [1, 3])
 
 -- expect-next-line rule-test-equal-none
 prop "nothing in a prop body" (n : Int) = expectEqual None (find (/= n) [n])
 
 -- expect-next-line rule-test-equal-none
-let rec loop n = expectEqual None (find even [n])
+let rec loop n = expectEqual None (find isEven [n])
 
 interface Probe a where
   probe : Option a -> Expectation
