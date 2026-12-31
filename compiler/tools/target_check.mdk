@@ -106,11 +106,12 @@ targetNotProvidedCode = TTargetNotProvided
 runPolicyCode : DiagCode
 runPolicyCode = TRunPolicy
 
--- What a run is held to beyond its profile: the policy it was started under,
+-- What a run is held to: its profile, the policy it was started under,
 -- whether its engine is the VM, which starts the built-ins a policy
 -- admits (`policyHeld`); the tree evaluator binds none of them; and whose run
 -- it is.
 public export data RunTerms = RunTerms {
+  profile : TargetProfile,
   policy : Option RunPolicy,
   vm : Bool,
   asker : RunAsker,
@@ -123,8 +124,13 @@ public export data RunTerms = RunTerms {
 public export data RunAsker = RunVerb | TestVerb
 
 -- A check or a build is held to its profile alone.
-profileAlone : RunTerms
-profileAlone = RunTerms { policy = None, vm = True, asker = RunVerb }
+profileAlone : TargetProfile -> RunTerms
+profileAlone profile = RunTerms {
+  profile = profile,
+  policy = None,
+  vm = True,
+  asker = RunVerb,
+}
 
 -- The refusals of the program whose entry file is `file`; `[]` admits it.
 -- `paths` maps each module to its file, where a refused extern is located.  A
@@ -142,21 +148,20 @@ targetRefusal : TargetProfile ->
   List (String, String) ->
   TargetInputs ->
   List Diag
-targetRefusal = runRefusal profileAlone
+targetRefusal profile = runRefusal (profileAlone profile)
 
--- `targetRefusal` for a run held to `terms` as well.  A policy is judged once
+-- `targetRefusal` for a run held to `terms`.  A policy is judged once
 -- the profile's capability rule admits the entry, and a policy that refuses
 -- it is the verdict: no built-in is judged for a program that will not start.
 -- A policy that admits it admits the built-ins held for one (`policyHeld`),
 -- on an engine that starts them.
 export
 runRefusal : RunTerms ->
-  TargetProfile ->
   String ->
   List (String, String) ->
   TargetInputs ->
   List Diag
-runRefusal terms profile file paths analysis =
+runRefusal terms file paths analysis =
   -- An interface method named `main` has a scheme and is no entry.
   let entry =
     if any (== "main") (declaredNames NsValue analysis.tiEntryDecls) then
@@ -164,16 +169,16 @@ runRefusal terms profile file paths analysis =
     else
       None
   match entry
-    None => [missingEntryDiag profile file]
+    None => [missingEntryDiag terms.profile file]
     Some sch =>
-      let bound = bindingRefusals profile paths analysis
-      match capabilityRefusal profile analysis sch
+      let bound = bindingRefusals terms.profile paths analysis
+      match capabilityRefusal terms.profile analysis sch
         Some d => match bound
           [] => [d]
           ds => ds
         None => match policyRefusal terms analysis
           Some d => bound ++ [d]
-          None => bound ++ builtinRefusals terms profile file paths analysis
+          None => bound ++ builtinRefusals terms file paths analysis
 
 -- The file a target refusal is located in: a refused extern's module, else
 -- the entry.
@@ -741,18 +746,17 @@ noBindingDiag profile path (ed, chain) =
 -- any column leaves unprovided (`core_validate_test`), so a program none of
 -- whose modules names one skips the reach.
 builtinRefusals : RunTerms ->
-  TargetProfile ->
   String ->
   List (String, String) ->
   TargetInputs ->
   List Diag
-builtinRefusals terms profile file paths analysis =
-  let column = profileColumn profile
+builtinRefusals terms file paths analysis =
+  let column = profileColumn terms.profile
   let named =
     anyList
       ((_, decls) =>
         anyList
-          (d => anyList (n => isSome (lackedOn profile n)) (declRefs d))
+          (d => anyList (n => isSome (lackedOn terms.profile n)) (declRefs d))
           decls)
       analysis.tiModules
   if named then
@@ -764,7 +768,6 @@ builtinRefusals terms profile file paths analysis =
         analysis.tiModules
     groupedRefusals
       terms
-      profile
       file
       paths
       analysis
@@ -802,17 +805,16 @@ routeBuiltin ((_, name), _) = name
 -- rest.  One missing policy is one thing to fix, however many of a
 -- subprocess's built-ins the program reaches.
 groupedRefusals : RunTerms ->
-  TargetProfile ->
   String ->
   List (String, String) ->
   TargetInputs ->
   List ((String, String), List (String, String)) ->
   List Diag
-groupedRefusals terms profile file paths analysis routes = go routes
+groupedRefusals terms file paths analysis routes = go routes
   where
     go [] = []
     go (r :: rest) =
-      let column = profileColumn profile
+      let column = profileColumn terms.profile
       let name = routeBuiltin r
       let (alike, others) = match heldOnPurpose column name
         Some reason =>
@@ -824,7 +826,6 @@ groupedRefusals terms profile file paths analysis routes = go routes
       let told =
         refusedBuiltin
           terms
-          profile
           file
           paths
           analysis
@@ -870,7 +871,6 @@ startedOnVm terms EvalBackend name =
 startedOnVm _ _ _ = False
 
 refusedBuiltin : RunTerms ->
-  TargetProfile ->
   String ->
   List (String, String) ->
   TargetInputs ->
@@ -878,13 +878,14 @@ refusedBuiltin : RunTerms ->
   List String ->
   List (String, String) ->
   Option Diag
-refusedBuiltin terms profile file paths analysis name alike route =
+refusedBuiltin terms file paths analysis name alike route =
+  let profile = terms.profile
   let column = profileColumn profile
   map
     ((kind, why) =>
       if deliberateRefusal column kind name then
         let (msg, help) =
-          deliberateMessage terms profile file analysis name why alike route
+          deliberateMessage terms file analysis name why alike route
         withHelp
           (Some help)
           (mkDiag
@@ -936,7 +937,6 @@ deliberateRefusal EvalBackend GapPermanent name =
 deliberateRefusal _ _ _ = False
 
 deliberateMessage : RunTerms ->
-  TargetProfile ->
   String ->
   TargetInputs ->
   String ->
@@ -944,16 +944,16 @@ deliberateMessage : RunTerms ->
   List String ->
   List (String, String) ->
   (String, String)
-deliberateMessage (RunTerms { asker = TestVerb }) _ _ analysis name why alike route =
+deliberateMessage (RunTerms { asker = TestVerb }) _ analysis name why alike route =
   testRefusal name why alike (map snd route) (testPolicyLines analysis)
-deliberateMessage terms profile file analysis name why alike route =
+deliberateMessage terms file analysis name why alike route =
   let chain = map snd route
   let located = nearestFrameNote analysis route
   let (reason, help) =
     if not (contains name policyHeld) then
-      (why, buildHelp profile file ++ unheldByPolicy terms)
+      (why, buildHelp terms.profile file ++ unheldByPolicy terms)
     else match terms.policy
-      None => (why, "\{policyHelp file}, or \{buildHelp profile file}")
+      None => (why, "\{policyHelp file}, or \{buildHelp terms.profile file}")
       Some _ => ("the tree evaluator starts no subprocess", engineHelp)
   (
     "the built-in `\{name}` is reached\{reachRoute chain}, and `medaka run` refuses it on purpose (\{reason})\{alikeNote alike}\{located}",
