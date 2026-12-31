@@ -2,8 +2,8 @@
 -- self calls that are jumps.
 
 import backend.wasm_symbol_names as WN
-import backend.wasm_demand.{Env, JsImport(..)}
-import backend.wasm_demand as WD
+import backend.wasm_scope.{Env, EnvRef(..), envLookup}
+import backend.wasm_host_imports.{JsImport(..)}
 import backend.wasm_closures as WC
 import support.util.{reverseL}
 import support.symbol_origin.{SymbolOrigin(..)}
@@ -29,8 +29,8 @@ selfLoopBodyW prog lines = match (progFnCtx prog).selfLoop
 -- function given all its parameters is called itself.
 export
 applyLocalW : Prog -> Env -> String -> CallEndW -> Int -> List String
-applyLocalW prog env x end n = match WD.envLookup x env
-  WD.LocalFunction _ symbol arity if arity == n =>
+applyLocalW prog env x end n = match envLookup x env
+  LocalFunction _ symbol arity if arity == n =>
     let packed =
       if WC.isDirectArity n then
         []

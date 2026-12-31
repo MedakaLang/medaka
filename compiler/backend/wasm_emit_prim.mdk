@@ -2,7 +2,8 @@
 -- between a boxed value and the raw one it holds.
 
 import backend.wasm_repr.{WasmRepr(..)}
-import backend.wasm_demand.{Env, selectWasmBin}
+import backend.wasm_scope.{Env}
+import backend.wasm_static_types.{selectWasmBin}
 import frontend.ast.{Lit(..), fixedWidthMask}
 import ir.core_ir.{CExpr(..)}
 import support.util.{contains, reverseL}

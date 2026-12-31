@@ -1,8 +1,8 @@
 -- Declares, defines and uses the module's physical identities, one step of
 -- `wasm_symbols.mdk`'s registry at a time, keeping the defects found.
 
-import backend.wasm_demand.{WasmDemandPlan}
-import backend.wasm_demand as WD
+import backend.wasm_demand_plan.{WasmDemandPlan}
+import backend.wasm_helper_manifest.{helperFunctionNames}
 import backend.wasm_closures as WC
 import support.util.{contains, reverseL}
 import backend.wasm_symbols.{
@@ -138,7 +138,7 @@ symbolDefectsW emit =
     ++ (if emit.closureChecked && emit.completionChecked then
       unresolved !emit.symbols
     else if not emit.closureChecked && emit.completionChecked then
-      unresolvedFunctions WD.helperFunctionNames !emit.symbols
+      unresolvedFunctions helperFunctionNames !emit.symbols
     else
       [])
 

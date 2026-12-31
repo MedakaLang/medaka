@@ -1,14 +1,15 @@
 -- The head of a WAT module, and the runtime helpers its plan selects: each a block of
--- fixed text.  `helperManifest` (`wasm_demand.mdk`) states what every block defines and
--- calls, so the registry judges a call of a helper without reading its text.
+-- fixed text.  `helperManifest` (`wasm_helper_manifest.mdk`) states what every block
+-- defines and calls, so the registry judges a call of a helper without reading its text.
 --
 -- The text is assembled as it stands and compared whole, so the order of the lines of a
 -- block, and of the blocks (`helperOrder`), is part of the output.
 
-import backend.wasm_demand.{
-  HelperManifest(..), PlannedImport, WasmDemandPlan, hasWasmHelper,
-  helperManifest, helperOrder
+import backend.wasm_demand_plan.{WasmDemandPlan, hasWasmHelper}
+import backend.wasm_helper_manifest.{
+  HelperManifest(..), helperManifest, helperOrder
 }
+import backend.wasm_host_imports.{PlannedImport}
 import backend.wasm_closures.{closureReach}
 import backend.wasm_symbols.{
   SymbolDefect, SymbolRegistry, WasmShape(..), WasmSymbol(..), checkRef,
@@ -124,7 +125,7 @@ checkPlannedHelperUses plan =
     (plannedHelpers plan)
 
 -- The text of helper block [name] as [plan] selects it.  `helperManifest`
--- (wasm_demand.mdk) states what this text defines and calls.
+-- (`wasm_helper_manifest.mdk`) states what this text defines and calls.
 plannedHelperBlock : WatCall ->
   WatCall ->
   WasmDemandPlan ->

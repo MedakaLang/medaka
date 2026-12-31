@@ -223,12 +223,16 @@ for required in \
 done
 # Physical prerequisites are selected before rendering; the semantic re-emission
 # probes below still exercise strict, record and gap routes in one process.
-DEMAND_SRC="$ROOT/compiler/backend/wasm_demand.mdk"
-DEMAND_FLAT="$(tr -s '[:space:]' ' ' < "$DEMAND_SRC")"
+DEMAND_SRCS=(
+  "$ROOT/compiler/backend/wasm_demand.mdk"
+  "$ROOT/compiler/backend/wasm_demand_plan.mdk"
+  "$ROOT/compiler/backend/wasm_source_demand.mdk"
+)
+DEMAND_FLAT="$(cat "${DEMAND_SRCS[@]}" | tr -s '[:space:]' ' ')"
 PREAMBLE_SRC="$ROOT/compiler/backend/wasm_preamble.mdk"
 PREAMBLE_FLAT="$(tr -s '[:space:]' ' ' < "$PREAMBLE_SRC")"
 has_demand_pin() {
-  grep -F -q -- "$1" "$DEMAND_SRC" || printf '%s' "$DEMAND_FLAT" | grep -F -q -- "$1"
+  grep -F -q -- "$1" "${DEMAND_SRCS[@]}" || printf '%s' "$DEMAND_FLAT" | grep -F -q -- "$1"
 }
 has_preamble_pin() {
   grep -F -q -- "$1" "$PREAMBLE_SRC" || printf '%s' "$PREAMBLE_FLAT" | grep -F -q -- "$1"

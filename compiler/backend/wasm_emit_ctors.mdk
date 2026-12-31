@@ -9,7 +9,8 @@ import frontend.runtime_constructors.{
   runtimeCtorName, runtimeOwnerWord, runtimeRoster
 }
 import backend.wasm_symbol_names as WN
-import backend.wasm_demand as WD
+import backend.wasm_demand.{reservedTypeRootName}
+import backend.wasm_program_modes.{isReservedCtor}
 import ir.core_ir.{CHead(..), CTBranch(..)}
 import support.ordmap.{omLookup}
 import support.util.{listLen, minI, startsWith}
@@ -41,7 +42,7 @@ export
 isCtor : Prog -> String -> Bool
 isCtor prog name =
   isSome (omLookup name (progIndex prog).ctor.arities)
-    || WD.isReservedCtor name
+    || isReservedCtor name
     || isSyntheticCtor name
 
 -- The list's and Bool's constructors and the tuples, which no user table declares.  A
@@ -104,7 +105,7 @@ ctorArity prog name = match declaredCtorArity (progIndex prog).ctor name
 ctorTypeName : Prog -> String -> String
 ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
   Some ty =>
-    if WD.isReservedCtor name then
+    if isReservedCtor name then
       optionOr ty (declaredRuntimeType (progIndex prog).ctor ty)
     else
       ty
@@ -119,7 +120,7 @@ ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
 export
 ctorOrdinal : Prog -> String -> Int
 ctorOrdinal prog name =
-  if WD.isReservedCtor name then
+  if isReservedCtor name then
     syntheticCtorOrdinal name
   else match declaredCtorOrdinal (progIndex prog).ctor name
     Some ordinal => ordinal
@@ -212,7 +213,7 @@ export
 typeRootName : String -> String
 typeRootName ty =
   if ty == "List" || isReservedType ty || startsWith "$Tuple" ty then
-    WD.reservedTypeRootName ty
+    reservedTypeRootName ty
   else
     WN.wasmName (WN.WUserType ty)
 
@@ -224,7 +225,7 @@ typeRootName ty =
 export
 ctorStructName : String -> String
 ctorStructName ctor
-  | WD.isReservedCtor ctor || isTupleCtorName ctor = "C_" ++ ctor
+  | isReservedCtor ctor || isTupleCtorName ctor = "C_" ++ ctor
   | otherwise = WN.wasmName (WN.WConstructorType ctor)
 
 -- the struct type a switch on this head casts to: `HCons` is the list's own cell,

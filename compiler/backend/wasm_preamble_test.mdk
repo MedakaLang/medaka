@@ -1,7 +1,7 @@
 -- Sibling test for `compiler/backend/wasm_preamble.mdk` ([P-TEST-SIBLING]).
 --
 -- The registry declares each planned helper block from its manifest row
--- (`helperManifest`, wasm_demand.mdk), never from the block's text.  This file
+-- (`helperManifest`, wasm_helper_manifest.mdk), never from the block's text.  This file
 -- is where the two meet: for every block, under every plan input that changes
 -- its text, the functions the text defines (with the parameters each declares)
 -- and its counted named type/global uses must agree with its row. The mutation
@@ -11,15 +11,12 @@
 import backend.wasm_closures.{
   ClosureUse(..), closureReach, closureTypes, everyClosureUse, isDirectArity
 }
-import backend.wasm_demand.{
-  HelperManifest(..),
-  JsImport(..),
-  jsWrapperUses,
-  WasmDemand(..),
-  WasmDemandPlan(..),
-  helperManifest,
-  helperOrder,
+import backend.wasm_demand_plan.{WasmDemandPlan(..)}
+import backend.wasm_source_demand.{WasmDemand(..)}
+import backend.wasm_helper_manifest.{
+  HelperManifest(..), helperManifest, helperOrder
 }
+import backend.wasm_host_imports.{JsImport(..), jsWrapperUses}
 import backend.wasm_preamble.{declarePlannedHelpers, plannedHelperBlock}
 import backend.wasm_preamble_js.{jsffiWrapperLines}
 import backend.wasm_text_coverage.{namedUses}

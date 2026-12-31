@@ -253,7 +253,7 @@ import surface part of the semantics, with laws:
 > declares only the core quartet (`mdk_write_byte`, `mdk_write_err_byte`,
 > `mdk_float_fmt`, `mdk_float_fmt_byte`; probe-verified 2026-07-16).
 
-| Import | Declared (`wasm_demand.mdk`) | Emitted when | `run.js` | `worker.js` | `compile.mjs` | Contract | Law risk |
+| Import | Declared (`wasm_host_imports.mdk`) | Emitted when | `run.js` | `worker.js` | `compile.mjs` | Contract | Law risk |
 |---|---|---|---|---|---|---|---|
 | `mdk_write_byte` | ~184 | unconditional | real (accumulate, decode at end) | real (accumulate, flush on `\n`) | real (accumulate, decode at end) | one stdout byte | — |
 | `mdk_write_words` | `hostImportAbiOf` | any String use | real (as `mdk_write_byte`) | same | same | `(n, a, b, c, d)`: `n` stdout bytes are left to write, and the four `i32` words hold the first sixteen of them, low byte first | — |

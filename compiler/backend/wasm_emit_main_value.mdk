@@ -2,7 +2,8 @@
 -- prints any other scalar.
 
 import backend.wasm_repr.{WasmRepr(..)}
-import backend.wasm_demand.{appHead, envEmpty}
+import backend.wasm_core_shapes.{appHead}
+import backend.wasm_scope.{envEmpty}
 import ir.core_walk.{patBinders}
 import ir.core_ir.{CArm(..), CBind(..), CClause(..), CExpr(..), CStmt(..)}
 import types.runtime_types.{RuntimeType(..)}

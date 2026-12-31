@@ -2,7 +2,8 @@
 -- far.  Every cell is a field of a `WasmEmit` made fresh for the emission.
 
 import backend.package_identity.{IdentityPlan(..)}
-import backend.wasm_demand.{WasmDemand(..), WasmDemandPlan, hasWasmHelper}
+import backend.wasm_demand_plan.{WasmDemandPlan, hasWasmHelper}
+import backend.wasm_source_demand.{WasmDemand(..)}
 import backend.wasm_closures as WC
 import backend.trmc_analysis.{DispGroup(..)}
 import ir.extern_types.{ExternDeclFact(..)}

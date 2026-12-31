@@ -1058,7 +1058,7 @@ test "wrapped gate exec failure remains observable through the native test runne
 
 manifestProbe : String
 manifestProbe = join "\n" [
-  "import backend.wasm_demand.{helperManifest, HelperManifest(..)}",
+  "import backend.wasm_helper_manifest.{helperManifest, HelperManifest(..)}",
   "import backend.emit_plan.{prepareWasmPlan}",
   "import backend.extern_catalog.{RuntimeExternDomain(..)}",
   "import frontend.parser.{parse}",
