@@ -50,6 +50,7 @@ implDeclFact	Decl	2/14
 implDeclLoc	Decl	2/14
 implHeadGround	Decl	2/14
 implHeadParametric	Decl	2/14
+implHeadStands	Decl	2/14
 importDeclNames	Decl	2/14
 importLocOf	Decl	1/14
 importLocReaching	Decl	1/14
