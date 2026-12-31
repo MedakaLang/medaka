@@ -200,83 +200,28 @@ manifestDriverFor _ (Some name) =
   Some EntryKey { moduleId = "async", binding = name }
 manifestDriverFor inputs None = inputs.diExecutedMainDriver
 
--- Shared preamble of the ONE graph driver (`driveGraphK`), and of the schemes-only
--- drivers (`checkModules`, `checkModulesPartialLast`) beside it: reset the
--- cross-module accumulators, derive the graph identity indexes and the
--- declaration envelope, register abstract record types, compute the mark sets,
--- and run the core pass.  `graphPreamble` below is the function; the
--- schemes-only drivers read a subset of its components.
+-- What the preamble of a drive derives from the prelude alone: the prelude's part of the
+-- declaration envelope and its facts for the mark sets.  A long-lived process keeps one
+-- (`preludePreambleFor`) and resumes from it, since the prelude is most of what the preamble
+-- walks and does not change under a process.
 --
--- The caller acquires type-constructor identity FIRST
--- (`stampGraphTyOrigins`, the resolve→typecheck channel) and hands this preamble
--- the ALREADY-STAMPED prelude and modules.  It is not done here, where one line
--- would serve both callers: each caller stamps first and hands the stamped decls
--- in, so the preamble's result does not carry them back out.
--- ── the core pass's cache key ────────────────────────────────────────────────
--- The prelude (runtime + core) is typechecked at the head of EVERY driver entry
--- (`graphPreamble` below): `medaka check`, the LSP on each didChange, and
--- the playground on each keystroke all pay it again for the same two decl lists.
--- So the diagnostics arm caches the core pass's result as a value
--- (`PreludeInterface`, types/prelude_interface.mdk) keyed by the prelude trees'
--- identity plus the section chosen by the drive's IO join; the identity a caller
--- hands down EXPLICITLY as the desugar cache's generation
--- pair (`desugaredPreludeKey`, frontend/desugar_cache.mdk; the K-suffixed entry
--- points below).  An unkeyed call (`None`) never hits and never stores: the AST
--- carries mutable Refs and no equality, so identity cannot be recovered from the
--- decls themselves, and a caller that hands in a MODIFIED prelude
--- (`autoPrintPinCore`) must not be able to hit by accident.
-
--- ── prelude-preamble memo ────────────────────────────────────────────────────
--- The whole-graph derivations below run on every analyze, and on an LSP keystroke
--- almost everything they walk is the PRELUDE: the entry module's source changed,
--- its imports' did not, and core's cannot change under a process.  So the
--- prelude's own contribution to each is derived once and RESUMED -- the envelope
--- fold from its accumulator (`DeclEnvAcc`), the three graph identity indexes from
--- core's rows, the mark sets from core's decl-level facts.  On a warm analyze
--- the preamble is a large share of the work, most of it `buildDeclEnvs` and
--- `markSetsOf`.
+-- The key is the generation pair of the desugared prelude (`desugaredPreludeKey`), which a
+-- caller hands down: a tree carries cells and has no equality, so nothing can be recovered
+-- from the declarations.  A caller with a modified prelude (`autoPrintPinCore`) passes
+-- `None`, which neither hits nor stores.
 --
--- The key is the SAME `desugaredPreludeKey` generation pair `checkCoreMemoized`
--- uses, and for the same reason: the AST carries mutable Refs and no equality, so
--- identity cannot be recovered from the decls, and a caller handing in a MODIFIED
--- prelude (`autoPrintPinCore`) passes `None` and must not be able to hit.  An
--- unkeyed call neither hits nor stores, so a one-shot `run`/`build` pays exactly
--- what it paid before -- no key is hashed and no source is concatenated.
---
--- what a hit may carry: every field must be a pure function of coreDecls.  Not
--- "holds no `Ref`" -- that is weaker, and the weaker reading is what let an
--- effect-domain READ into an earlier draft of this record.  Two consequences:
---   * no `Decl` and no `Ref`.  The tree is re-stamped into FRESH decls on every
---     analyze (`stampGraphTyOrigins`), so a shared decl would hand this analyze a
---     live cell minted into an older tree.  A `Scheme` is excluded for the same
---     reason read the other way -- it carries live union-find cells -- so
---     `externSchemes` is still derived per analyze.
---   * no read of process-global state either, however immutable the RESULT looks:
---     a cached value derived through such a read is a function of WHEN it was
---     first taken, and a hit pins that reading for the process.  `DeclEnvAcc`'s
---     own note carries the worked instance (the atom seed, and why it is derived
---     per call instead).
---
--- Two things a hit does not do, neither of them load-bearing: it retains
--- `pmfConstrainedNames` (every `=>`-constrained prelude name) for the process
--- lifetime, where the parent recomputed it transiently;
--- and it does not re-walk the prelude, so `opBump` (`support/opcount.mdk`, default
--- off, profiler-only) counts the prelude's steps once per process rather than once
--- per analyze.
+-- Every field must be a pure function of the prelude's declarations, for the reasons that
+-- `DeclEnvAcc` gives: no declaration, no cell, no read of other state.  A `Scheme` carries
+-- live cells, so the externs' schemes are derived at every analysis.
 public export data PreludePreamble = PreludePreamble {
   ppEnvAcc : DeclEnvAcc,
   ppMarkFacts : PreludeMarkFacts,
 }
 
--- preludeKey: the desugar-cache generation pair identifying `runtimeDecls` /
--- coreDecls (see the core pass's cache key above); `None` = unkeyed, no cache.
--- What a graph drive is asked to PRODUCE.  It is one driver either way
--- (`driveGraphK`): the same preamble, the same per-module worker, the same
--- graph-end drain.  The selection names the three points where the two output
--- contracts genuinely part company — the promotion-eligible seed, the core pass
--- (the tree arm needs core's dict-passed decls back, so it continues from the
--- prelude interface only when the shipped trees are held too), and whether the
--- marked trees are dict-passed and published.
+-- What a graph drive is asked to produce (`driveGraphK`).  It decides the promotion-eligible
+-- seed, how the core pass runs (the trees need core's dictionary-passed declarations back, so
+-- it goes on from the prelude interface only when that holds the shipped trees too), and
+-- whether the marked trees are dictionary-passed and published.
 --   * `GOutDiags` — per-module diagnostics and schemes.  What `check`, the LSP,
 --     the playground, MCP and `medaka test`'s gate consume.
 --   * `GOutTrees` — the same diagnostics PLUS the elaborated, dict-passed trees,
@@ -304,7 +249,6 @@ public export data ServeStep e =
   | ServeHit (List (String, ExportBinding)) (List (String, ExportBinding)) e (ModuleServe e)
   | ServeCheck (ModuleCtx -> List (String, ExportBinding) -> List (String, ExportBinding) -> List (String, e) -> (List (String, e), ModuleServe e))
 
--- ── THE graph driver ─────────────────────────────────────────────────────────
 -- What a whole-graph drive produces, for either output selection.  `gdPerMod`,
 -- `gdCoreSchemes` and `gdCoreContexts` are filled on both; `gdCore`, `gdModules`
 -- and `gdResidual` are the tree arm's and are empty on `GOutDiags`.  `gdEvTable`
@@ -335,8 +279,8 @@ public export data GraphDrive = GraphDrive {
   gdOutputs : DriveOutputs,
 }
 
--- ── TYPED multi-module elaboration (bootstrap eval front-end) ──────────────
--- The BINDER-TYPE table and selected entry outcome an elaboration produced.
+-- What an elaboration produced beside its trees: the manifests, the binders' types, the
+-- selected entry's outcome and each module's initialisation order.
 public export data ElabFacts = ElabFacts {
   efManifests : List CapabilityManifest,
   efBinders : BinderTypeTable,
@@ -414,43 +358,9 @@ public export data PassEvidence = PassEvidence EvIndex (Ref (OrdMap EvVal))
 -- route and dict routes (impl dicts first).
 public export data PassMethod = PassMethod String Route (List Route)
 
--- ── UNIFIED per-module fold ───────────────────────────────────────────────────
--- The single home for the identical per-module skeleton the four module drivers
--- (checkModules / checkModulesDiagsChain / checkModulesEntryFull / elaborateModules)
--- share, so the next import-scoped-seed-style fix touches ONE place instead of
--- four (the miss would otherwise be path-specific — LSP-only or emit-only).  It
--- owns: the IMPORT-SCOPED seed (`baseSeed ++ importSeed prog depEnv` — a flat
--- union let `string.reverse` shadow the `list.reverse` a module imports), the
--- per-module PUBLIC accumulator (`pubV = pickSchemes (exportedValueNames prog) schemes
--- ++ reexportSeed coreV prog depEnv`), and the DEPENDENCY-FIRST threading of
--- depEnv (PREPEND `(mid,pubV)::depEnv`, so importSeed's first-match picks the
--- nearest dependency), the data oracle accumulator (`oracleAccExtend` by
--- `publicDataDecls prog`) and the earlier interface declarations, newest first.
--- Each driver supplies:
---   * worker  : prev mid seed oracleAcc priorIfaces prog -> (schemes, extra, mctx) — runs
---               the per-module pass; MUST surface schemes (pubV needs it for the
---               next depEnv) plus its driver-specific payload extra.  [prev] is the
---               record current before the module; [mctx] the one it was checked in,
---               which the next module starts from and the fold returns last.
---   * collect : place mid extra restResult -> result — a foldr combiner, where
---               restResult is the fold over the REMAINING modules (`base` for []).
---               place is `LastModule` only for the terminal (entry) module — the one
---               place checkModulesEntryFull keeps the module's OWN schemes/warns
---               rather than the recursion's.
---   * serve   : the drive's serve policy (`ModuleServe`), `None` for a drive that
---               checks every module.  It is consulted once for each module before the
---               entry; a module it serves skips the worker, and the policy supplies
---               its own export bindings and its payload.  The policy comes back last.
--- foldModules owns ONLY the loop and performs NO mintGraphCtx: the reset
--- boundary stays in each driver's preamble (a reset leaking in here would hand the
--- `check*` drivers a reset they must not have).
--- `Accumulate` is the per-worker "needs" signal gating the two accumulator
--- extensions.  Each worker declares which accumulator it reads; under
--- `AccumulateNone` neither is read, so both are threaded unchanged (no copy of the
--- growing left operand, which would make the graph O(modules^2) in allocation) and
--- a path that consumes neither does O(|prog|) per module.  Under `AccumulateBoth`
--- both are extended by the declarations they use. A checked module restores
--- source order when it consumes the interface prefix.
+-- Whether a fold's worker reads the two accumulators, the data oracle's and the earlier
+-- interface declarations.  Under `AccumulateNone` both are passed on unchanged; extending
+-- one copies it, which over the modules of a graph is quadratic in allocation.
 public export data Accumulate = AccumulateNone | AccumulateBoth
 
 -- Where a module sits in the fold's right-to-left `collect`: the terminal (entry)
@@ -466,9 +376,16 @@ public export data CheckedModule p = CheckedModule {
   ctx : ModuleCtx,
 }
 
--- What `foldModules` and `workModules` take unchanged for every module: the
--- accumulator policy, the per-module worker, the combiner `collect` applies to the
--- payloads, the base seed rows, and the prelude's export bindings (coreV).
+-- What `foldModules` and `workModules` take unchanged for every module: the accumulator
+-- policy, the per-module worker, the combiner, the base seed rows, and the prelude's export
+-- bindings.
+--
+-- The fold gives each module the seed its imports make (`baseSeed ++ importSeed`): a flat
+-- union of every module's names would let one module's `reverse` answer for another's.  The
+-- worker is given the record current before the module, the module's id, its seed, the data
+-- oracle, the earlier interface declarations and the module's own, and hands back what
+-- its importers read.  The combiner folds from the right, and is told which module is the
+-- last, the entry.  The fold mints no graph state: a drive's preamble does.
 public export data FoldPlan e acc = FoldPlan {
   fpAccumulate : Accumulate,
   fpWorker : ModuleCtx -> String -> ModuleSeed -> OracleAcc -> List Decl -> List Decl -> CheckedModule e,

@@ -17,20 +17,14 @@ import types.effect_authority.{Authority(..), Authvar(..)}
 import types.registry.{RegKey, Registry, MultiRegistry, SpellingPop}
 import types.publish.{PubScheme(..)}
 
--- record metadata: name → (quantified param ids, result mono, field types).  A
--- global Ref (like the reference's record table) so field access / create /
--- update / patterns can look records up without threading an env field.
--- `RecordInfo params result fields fieldIndex`.  `fields` keeps DECLARATION ORDER
--- (record construction / exhaustiveness / owner rendering read it); fieldIndex
--- is a name→raw-Mono OrdMap built ONCE at registration so the hot per-access read
--- paths (field access + record update) do an O(log N) lookup instead of an O(N)
--- `lookupAssoc` scan, and instantiate ONLY the accessed field rather than rebuilding
--- all N fields per access (issue #980 — the typecheck sibling of resolve's ownersOf
--- record quadratic).  The two views are kept in lockstep by the sole constructor
--- site (`registerRecordInfoKeyed`); on a duplicate field name the OrdMap is built
--- from the REVERSED list so the FIRST declared entry wins, matching `lookupAssoc`.
--- param tyvar ids, quantified authority ids (the head's `Authority` params
--- and the constructor's existentials), result, fields, field index
+-- A record's metadata: the ids of its type parameters, the ids of its quantified
+-- authorities (the head's `Authority` parameters and the constructor's existentials), its
+-- type, its fields in declaration order, and the same fields by name.
+--
+-- Construction, exhaustiveness and owner rendering read the list.  A field access or an
+-- update reads the index, and instantiates only the field it names.
+-- `registerRecordInfoKeyed` builds both; where a field name is declared twice the first
+-- declaration wins in the index, as it does in the list.
 public export data RecordInfo =
   RecordInfo (List Int) (List Int) Mono (List (String, Mono)) (OrdMap Mono)
 
@@ -46,28 +40,21 @@ public export data RecordInfo =
 -- does, and elaborate an argument as a type, exactly as `KType` does.
 public export data Kind = KType | KRow | KAuth EffLabel Bool | KArrow Kind Kind
 
--- ── per-parameter VARIANCE (#1098 / #1121) ─────────────────────
--- Variance of a data-type parameter, inferred from how it OCCURS in the
--- declaration's constructor field types, exactly as `Kind` above is inferred
--- from usage rather than written.  `PCo` = every occurrence is covariant
--- (or the parameter is phantom), `PContra` = every occurrence is
--- contravariant, `PInv` = mixed, or reached through a slot that is itself
--- invariant.  Per-type, positional, keyed the same way `dataParamKindsRef`
--- is (`tyTabKey`) — see `dataParamPolarityRef`.
+-- The variance of a type's parameter, inferred from how it occurs in the constructors'
+-- field types, as `Kind` above is, and never written.  `PCo`: every occurrence is covariant,
+-- or there is none.  `PContra`: every occurrence is contravariant.  `PInv`: both, or one
+-- reached through a slot that is itself invariant.  `PPhantom` is the bottom the variance
+-- fixpoint starts from (`declEnvPolarityEntriesFix`), which publishes a parameter with no
+-- occurrence as `PCo`.
 --
--- the only consumer is `unifyN`'s `TApp`/`TApp` ARM, and the ONLY thing a
--- non-`PCo` verdict buys is that an effect row sitting inside that argument
--- must be EQUAL rather than merely compatible.  It is deliberately NOT a
--- general subtyping engine: Medaka has no variance annotations,
--- so this table exists to CLOSE a laundering hole, not to open a subtyping one.
--- `PPhantom` is "no occurrence yet", the bottom the variance fixpoint starts
--- from (`declEnvPolarityEntriesFix`); it never leaves the fixpoint, which
--- publishes a parameter with no occurrence as `PCo`.
+-- This is not a subtyping relation.  Its one use is that an effect row inside an argument
+-- whose slot is not `PCo` must be equal to the other side's rather than compatible with it
+-- (`paramVarianceGuard`), so that no effect is dropped through a cell or a function's domain.
 public export data Polarity = PCo | PContra | PInv | PPhantom
 
--- ── the declaration environments of the whole graph ───────────────────────
--- One analysis of every declaration of the loaded module graph, built once in the
--- driver's preamble by `buildDeclEnvs` (`compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §2 K).
+-- The declaration environments of the whole graph: one analysis of every declaration of the
+-- loaded modules, built once in the driver's preamble by `buildDeclEnvs`
+-- (`compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §2 K).
 --
 -- Every entry carries the ordinal of the module that declared it: 0 for the prelude, then
 -- the loader's dependency-first order.  A reader sees the entries of its own ordinal and
@@ -118,27 +105,20 @@ public export data OverlayHit = OverlayHit {
   ohDecl : Decl,
 }
 
--- ── the envelope fold's state ────────────────────────────────────────────────
--- One accumulator per table.  The point of the record is that the fold can be
--- RESUMED: the prelude row is the same rows on every analyze of the same prelude,
--- so a driver that has a prelude key folds it once per process
--- (`preludePreambleFor`) and resumes here with the user modules.
+-- The state of the fold that builds `DeclEnvs`, one accumulator per table.  It is a record so
+-- that the fold can be resumed: a driver with a prelude key folds the prelude's row once per
+-- process (`preludePreambleFor`) and goes on from here with the user's modules.
 --
--- what may be a field here: a table whose prelude contribution is a pure function
--- of coreDecls -- of the DECLS, and of nothing else a process carries.  Two
--- disqualifications, and the second is the one that is easy to miss:
---   * it may not hold a `Decl`.  `Decl` carries mutable `Ref`s, and the tree is
---     re-stamped (`stampGraphTyOrigins`) into FRESH decls on every analyze, so a
---     shared decl would be a live cell from an older tree.  `DeclEnvs`' two
---     decl-carrying fields (`deModules`, `deAllDecls`) are rebuilt from the
---     caller's decls every call and are NOT in this record.
---   * it may not READ process-global state.  A read is as disqualifying as a
---     `Ref` field: the value is then a function of WHEN it was first derived, and
---     a resumed prefix pins that first reading for the life of the process.  This
---     is why the ATOM-GUARANTEE seed is not here -- `declEnvRowAtomEntries`
---     bottoms out in `dtopFor`, which reads `GraphCtx.effectDomains`, a table
---     the graph's own `effect` decls fill.  `buildDeclEnvs` derives it over
---     every row on every call, the way `deReach` is derived.
+-- A field may hold only what is a pure function of the prelude's declarations.
+--   * It may not hold a `Decl`.  A declaration carries cells, and every analysis stamps the
+--     tree into fresh declarations (`stampGraphTyOrigins`), so a kept one would be a live
+--     cell of an older tree.  `deModules` and `deAllDecls` are therefore rebuilt from the
+--     caller's declarations at each call.
+--   * It may not be derived through a read of state outside the declarations.  Its value
+--     would depend on when it was first derived, and a resumed fold would keep that first
+--     reading for the life of the process.  The rows' atoms are such a read
+--     (`declEnvRowAtomEntries` reads `GraphCtx.effectDomains`), so `buildDeclEnvs` derives
+--     them at every call.
 public export data DeclEnvAcc = DeclEnvAcc {
   daOrdIndex : OrdMap Int,
   daDefiners : OrdMap (List (String, (String, String))),
@@ -152,64 +132,17 @@ public export data DeclEnvAcc = DeclEnvAcc {
   daOwnerModules : OrdMap (List String),
 }
 
--- `dataParamKindsRef`'s cross-module seed.  `deModules` is ASCENDING, and each
--- row's entries go on the LEFT of the accumulator, so the highest visible ordinal
--- ends up FIRST — which is what `recordParamKinds`' prepend / `lookupTab`'s
--- first-match ordering means (the reader's own registrations are then prepended
--- ON TOP of this by `registerAllData … prog0`, so the live list still reads
--- [prog0, overlay, universe]).
+-- The state of the walk that gives each module its seeds: what every earlier module declares
+-- of parameter kinds, field owners and type names.  [dsKAcc], [dsOAcc] and [dsNAcc]
+-- accumulate the rows before the next module, in ordinal order; [dsKinds], [dsOwners] and
+-- [dsNames] keep, by module id, what each accumulator held when the walk reached the module.
 --
--- The order shows only between two entries of one key.  Two modules' types have two keys,
--- so that takes a bare key, which a program checked without a loader has.
--- The chain itself, walked ONCE over the ordinal-ascending rows.  Before folding
--- row [m] in, both accumulators hold exactly "every row strictly earlier than
--- [m]", which IS [m]'s own seed — so it is stamped under [m]'s module id here and
--- read back by one `omLookup` per module.
+-- A module's kinds go in front of the accumulator's, so the last module declaring a key is
+-- found first, as `recordParamKinds` has it.  Two entries of one key need a bare key, which
+-- only a program checked without a loader has.
 --
--- the projection is read at `m.demOrd + 1`, the ordinal of the next reader, and
--- that is not a trick: `declEnvVisibleTo`'s publicity conjunct is CONSTANT over
--- every `cur > m.demOrd` (all of them take the non-own arm), so one evaluation at
--- the smallest such reader is the projection every later reader sees.  Doing it
--- this way keeps the projection defined in exactly one place —
--- `declEnvRowKindEntries` / `declEnvRowVisible` — instead of open-coding
--- `m.demKindEntries` / `m.demPubDecls` here, which is drift a later re-scoping of
--- the name axis would then have to find twice.
---
--- The field-owner population is `declEnvRowVisible` walked through the SAME
--- `Variant`/`ConNamed` filter `registerVariants` → `registerNamedFieldVariants` →
--- `registerRecordInfoKeyed` applies, so the owner string is the same `Variant`
--- constructor name off the same `Decl` node.  `DNewtype` contributes nothing (its
--- payload is always a synthesised `ConPos`), which is why there is no arm for it,
--- and `DAttrib` unwraps and recurses, mirroring `registerData` (#1228/#1586 — see
--- `tc_env.kindHeadOf`, which unwraps it for the kinds).
--- ── #2158: The bare-name accumulator, a third one in *THIS* FOLD ─────────
--- nacc/nm is kacc/km's membership-set shadow: the `tabKeyName` of every
--- key kacc holds, as an `OrdMap Unit`, stamped under the same module id at the
--- same point in the walk.  `noImplHintFor` asks a bare-name MEMBERSHIP question
--- of `dataParamKindsRef` and nothing else does, so answering it needs a set, not
--- the list.
---
--- it is folded in here rather than given its own walk, and the difference is
--- measured, not stylistic.  #2158 first shipped as a per-module REBUILD in
--- `declEnvSeedDataUniverse` (`omFromNames (map … dataParamKindsRef.value)`), and
--- that list is `deKindsBefore[mid]`, whose length grows with the module ordinal —
--- an O(M² log M) term paid unconditionally on every compile.  stage_ir_scaling's
--- `modules:typecheck` row went 2.219 → 2.500 (ceiling 2.45) on that one line.  The
--- accumulator below pays O(entries log entries) for the WHOLE graph instead, and
--- the read is one `omLookup`.
---
--- NOT `declEnvPolarityChain`'s SEPARATE-WALK SHAPE, and that is the
--- discriminator to check before adding a fourth: the polarity chain needs its own
--- walk because `declEnvRowPolarityEntries` READS pacc while building it.  This
--- accumulator is WRITE-ONLY — insert and forget, exactly like oacc — so it
--- composes into the existing fold with no new read edge.  It also shares kents
--- with the kind half rather than re-deriving the projection, which is what keeps
--- the two provably the same rows: the name set is kacc's key set by
--- construction, not by a parallel definition that could drift.
--- The chain's state: the three write-only accumulators (`ds*Acc` -- "everything
--- strictly before the next row") and the three per-module seed tables stamped from
--- them.  A record rather than six positional arguments so the fold is resumable
--- from a prefix -- see `DeclEnvAcc`.
+-- The names are the kinds' rows by bare type name.  They are accumulated here because a
+-- table built from each module's seed would cost the square of the number of modules.
 public export data DeclEnvSeedAcc = DeclEnvSeedAcc {
   dsKAcc : List (TabKey, List Kind),
   dsOAcc : OrdMap (List String),
@@ -237,21 +170,11 @@ public export data AliasDecl = AliasDecl {
   adOrd : Int,
 }
 
--- `deFieldOwnerIdents` is the identity-keyed field-owner table: the bare-String-keyed
--- owner table (`deOwnersBefore`) has no identity companion today
--- (unlike the constructor and record tables).  Mirrors `deCtorIdents`/`deRecordIdents`'s shape: field
--- name -> every (owning ctor Ident, owning ctor name) that declares it, in
--- declaration order.
+-- Every type, constructor, record and alias of the graph by its identity.
 --
--- The bare owner table's `addFieldOwners` is ALREADY a multimap, so two
--- DIFFERENT ctor names sharing a field are NOT the case this table adds
--- anything for — the bare table shows both rows already.  What only THIS
--- table can state is the case where the owning ctor name repeats: two
--- records both named "Pt" (in different modules) sharing a field "x" append
--- the SAME bare string "Pt" twice to the bare table's owner list, which a
--- reader cannot tell apart from one declaration counted twice.
--- `deFieldOwnerIdents` keeps the two as distinct `Ident`s (different
--- `TyConOrigin`) — see the doctests below.
+-- `deFieldOwnerIdents` gives, for a field, each constructor that declares it, in declaration
+-- order.  `deOwnersBefore` gives the owners' names alone, which cannot tell two records of
+-- one name in two modules from one record counted twice.
 public export data DataEnv = DataEnv {
   deTypes : List (TabKey, DataTypeDecl),
   deCtorIdents : OrdMap (List (Ident, String, Variant)),
@@ -334,12 +257,9 @@ public export data ImplEnv = ImplEnv {
 -- lint-disable-next-line rule-clone-type
 public export data ImplScope = ScopeAll | ScopeReach (Map Int Unit)
 
--- Fold the envelope's modules, in ordinal order, into one whole-graph registry.
--- The sequence number runs across the WHOLE build (not per module), which is what
--- makes `InstRef` unique without relying on `(mid, ord)` being injective.
--- The impl fold's whole state: the registry and the build-wide sequence number.
--- One record so the fold can be RESUMED from a prefix rather than restarted -- see
--- `DeclEnvAcc`.
+-- The state of the fold that builds an `ImplEnv` over the modules in ordinal order: the
+-- registry so far, and the sequence number, which runs across the whole build and so makes an
+-- `InstRef` unique.  A record for the reason `DeclEnvAcc` is one.
 public export data ImplAcc = ImplAcc { iaEnv : ImplEnv, iaSeq : Int }
 
 -- ═══ THE `CE` REGISTRY ═══════════════════════════
@@ -397,19 +317,18 @@ public export data ClassEnv = ClassEnv {
   ceAcyclic : Bool,  -- no interface of `ceRows` lies on a superinterface cycle; False also where nothing decided it
 }
 
--- ── #2563: the METHOD namespace, keyed by declaration identity (stage K) ──────
--- Which interface declaration does the method spelling `n` mean in module M?  One
--- table answers it for every driver: `deMethods`, folded with the rest of
--- `DeclEnvs` from the stamped graph (so every driver builds the same one), and
--- read at M's ordinal through `declEnvVisibleAt`.
+-- The method namespace, keyed by declaration identity.  Which interface declaration the
+-- method spelling `n` means in a module is answered by one table for every driver:
+-- `deMethods`, folded with the rest of `DeclEnvs` from the stamped graph and read at the
+-- module's ordinal through `declEnvVisibleAt`.
 --
--- The answer is per (module, spelling) and is computed on first read and memoized in
--- `ModuleCtx` (`methodScopeHere`).  Never rebuild a per-module projection of the whole
--- table: that is O(modules × methods), the shape `compiler/AGENTS.md` keeps finding.
+-- The answer for a module and a spelling is computed on first read and kept in `ModuleCells`
+-- (`methodScopeHere`).  A projection of the whole table for each module would cost the
+-- modules times the methods.
 --
--- The payload every reader consumes: the declaring interface, its typarams, the
--- method's declared `Ty`, and the interface's graded scope (#822 — stored with the
--- `Ty` it elaborates so the two are never resolved apart).
+-- A row says what every reader consumes: the declaring interface, its type parameters, the
+-- method's declared type, and the interface's graded scope, which is stored beside the type
+-- it elaborates so that the two are never resolved apart.
 public export data MethodEntry = MethodEntry {
   meIface : IfaceRef,
   meTyparams : List String,
@@ -470,14 +389,11 @@ public export data MethodScope =
   | MsOne MethodRow
   | MsMany (List IfaceRef)
 
--- ── the invocation summary's view (#3463) ─────────────────────────────────
--- What `types/effect_invocation.mdk` reads of a checked program, as the last
--- module `checkBodyImpl` checked saw it (the entry of a single drive):
--- every constructor it can name, from its own environment and from the
--- identity-keyed universe (so two same-spelled constructors both count), and
--- its variance and kind tables, its own declarations over everything it
--- imports.  Written once per module, right after its data environment is
--- built; a drive's caller reads it through `DriveOutputs` (`lastInvocationOps`).
+-- What `types/effect_invocation.mdk` reads of a checked program, as the check of the last
+-- module left it (the entry of a single drive): every constructor the module can name, from
+-- its own environment and from the graph's (so two of one spelling both count), and its
+-- variance and kind tables, its own declarations over everything it imports.  A drive's
+-- caller reads it through `DriveOutputs` (`lastInvocationOps`).
 public export data PublishedInvocationView =
   PublishedInvocationView (List PubScheme) (List (TabKey, List Polarity)) (List (TabKey, List Kind))
 
@@ -517,22 +433,6 @@ public export data AliasUse = AliasUse {
   auGiven : List (String, Ty),
   auWithin : Option AliasUse,
 }
-
--- The binder-name and grant state belong to the lineage (`Lineage`), so a row
--- outlives the drive that wrote it, and each table is kept by what its key is:
---   * each drive starts empty occurrence tables (`gsOccs`, `gsGrantOnly`).
---     A saved module restores the rows under its evidence ordinals;
---   * a variable id or scope ordinal the drive mints afresh (`lasQuantified`,
---     `gsSourceless`, `gsBodies`) and a module's file-bound site (`gsBounds`,
---     `gsValueBounds`) are cleared when the lineage starts (`graphLineageRun`); a
---     served module's sourceless ids and bounds come back with its trees;
---   * a name a module owns (`mid|name` in `gsTopIds`, a renamed local `x$mid$decl$k$lb`
---     in `lasBinders`, `lasRecOccs` and `gsLocalIds`, `mid::Iface#method` in
---     `gsMethods`) is minted again by every check of that module id, so each check
---     and each tree serve of the module replaces the row under every such key it
---     decides, deleting the rows it has none for (`setGrantIds`, `forgetLocalRows`
---     in `types/module_interface.mdk`).
--- The `gsLast*` and `gsPassing*` cells are set before each read.
 
 -- How the constructors of one type disagree about a field: a constructor that
 -- does not declare it, two that declare it at different (0-based,
@@ -580,35 +480,19 @@ public export data BuiltinClasses = BuiltinClasses {
 public export data RecordSubst =
   RecordSubst (List (Int, Mono)) (List (Int, Ref Effvar)) (List (Int, Authority))
 
--- ── Error-path B4: missing-impl dispatch-obligation check ──────────────────
--- The `No impl of … for …` reject.  For each recorded interface-method occurrence, recover the types the
--- interface params resolved to at this site (dispatchMonosOf), and — ONLY when
--- they are all CONCRETE (a resolved head tycon, no remaining polymorphic var, so
--- a constrained-generic `Ord a =>` site whose receiver is still `a` is correctly
--- deferred to the caller) — verify the program declares a matching impl.  None →
--- `No impl of <iface> for <args>`.  An impl block (even one defaulting every
--- method to its interface default body) creates a head entry, so a default-method
--- call on a type WITH an impl is satisfied; a default-method call on a type with
--- NO impl is rejected — both matching the oracle.
--- The KEYED impl universe consumed by the obligation checkers below: the impl
--- env's two interface-keyed buckets, concrete-head impls keyed "iface|tag" and
--- HEADLESS-receiver impls keyed by iface (matched against ANY receiver), under the
--- env's scope.  It is a view of the env (`ieUniverse`), not a second table, so the
--- obligation check and the selector read the same rows.
--- Both buckets are IDENTITY-KEYED registries.  What each
--- key carries, and what it deliberately does NOT:
---   * the INTERFACE half is an IDENTITY key on both the writer and every reader
---     `tabKeyOf NsIface` over the occurrence's `TyConOrigin`, see
---     `oblIfaceKey`.  An impl that HAS an identity is additionally indexed under its
---     bare spelling, for goals that cannot supply one: see `oblIfaceKeys`.
---   * the RECEIVER-HEAD half is the `TabKey` inside the `HeadKey` that
---     `headTyconTy` projected, so it carries the head's declaring module
---     wherever the pipeline has one (module path) and lands in `TkBare`
---     wherever it does not (flat path, while #1115 is open).
--- `MultiRegistry` rather than `Registry (List …)`: these buckets are explicitly
--- COMMUTATIVE — every impl ever added is kept, none can be lost to arrival
--- order — which is the invariant the ratchet asks a cross-module table to
--- declare.  `ieIndexRows` files them so that within one bucket
--- the FORWARD declaration order is semantic (`findMatchingImplReqsU`).
+-- The impls an obligation is checked against: the two interface-keyed buckets of an
+-- `ImplEnv` under its scope, the impls of a concrete head by interface and head, and those
+-- whose receiver is a variable by interface, which are matched against any receiver.  It is a
+-- view of the env (`ieUniverse`) and not a second table, so the check and the selector read
+-- the same rows.
+--
+-- The interface of a key is its identity.  An impl that has one is also filed under its bare
+-- spelling, for a goal that cannot supply one (`oblIfaceKeys`).  A head's key carries the
+-- declaring module wherever the origin is known and is a `TkBare` where it is not (a program
+-- checked without a loader).
+--
+-- A bucket is a `MultiRegistry` because no impl may be lost to the order of arrival;
+-- `ieIndexRows` files them so that one bucket keeps declaration order, which
+-- `findMatchingImplReqsU` reads.
 public export data ImplUniverse =
   ImplUniverse ImplScope (MultiRegistry ImplRow) (MultiRegistry ImplRow)

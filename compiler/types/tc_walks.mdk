@@ -136,22 +136,14 @@ public export data MethodTemplateGivenResult =
 -- lint-disable-next-line rule-clone-type
 public export data Undetermined = KeepNone | CountImpls IfaceRef | CommitSuper
 
--- The SiteKind-parametrized entailment core.  ONE `assum → inst → fallback`
--- ladder that both the genuine return-position method resolver (`resolveSite`, EKReturn)
--- and the nested/top constrained-call router (`routeOfD`, EKNestedTop) route through.
--- Returns `(primary route, element-dict route list)`.  Genuine sites carry their element
--- routes in the SEPARATE implRef (primary is `RKey key []`), so `snd` is non-empty and
--- the adapter stamps it into implRef; nested/top PACK their `requires` into the primary
--- RKey (byte-identical to the pre-S3b `routeOfD`) and leave `snd` empty.
---   * assum: every kind reads the given that states its goal (`givenFor`).  EKReturn routes
---     RDictFwd when the method is return-position (name∈rpNames), else RDict; the others
---     route RDict.
---   * inst: EKReturn selects one row for its canonical key and element routes;
---     EKNestedTop stamps the
---     canonical key of the min⊑ winner + `argImplRequiresRoutesForRow`-packed requires (under
---     the shared W2 measure, `reqWalkEnter`).
---   * fallback: EKReturn → RNone; EKNestedTop → the caller-supplied `Undetermined` policy.
--- Arg-position + operator sites are wired in (EKArg / EKOp below).
+-- What a goal of the entailment core (`entail`) is posed for.  Each kind takes the same three
+-- steps: a given that states the goal, else the selected instance, else a fallback.  The
+-- answer is a primary route and the routes of the instance's own requirements.
+--   * the given: a return-position method's is an `RDictFwd`, every other an `RDict`.
+--   * the instance: a method occurrence keeps the requirements' routes apart, for the cell
+--     its node has for them; a nested or top-level constrained call and an operator pack
+--     them into the primary `RKey`.
+--   * the fallback: `RNone`, or for a constrained call what its `Undetermined` says.
 public export data EntailKind =
   -- return-position method site: the method's full (un-stripped) mono (for
   -- ifaceParamMonos), and whether the method is return-position.

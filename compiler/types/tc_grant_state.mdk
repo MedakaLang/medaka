@@ -65,6 +65,21 @@ public export data MethodGrant = MethodGrant {
 -- binding that takes none (any other extern).
 public export data GrantCallee = SourceCallee | FileExternCallee | NoGrantCallee
 
+-- The grant state of one lineage (`Lineage`), so a row outlives the drive that wrote it.
+-- Each table is kept by what its key is:
+--   * each drive starts empty occurrence tables (`gsOccs`, `gsGrantOnly`).
+--     A saved module restores the rows under its evidence ordinals;
+--   * a variable id or scope ordinal the drive mints afresh (`gsSourceless`, `gsBodies`, and
+--     `lasQuantified` of the binder names) and a module's file-bound site (`gsBounds`,
+--     `gsValueBounds`) are cleared when the lineage starts (`graphLineageRun`); a
+--     served module's sourceless ids and bounds come back with its trees;
+--   * a name a module owns (`mid|name` in `gsTopIds`, a renamed local `x$mid$decl$k$lb`
+--     in `lasBinders`, `lasRecOccs` and `gsLocalIds`, `mid::Iface#method` in
+--     `gsMethods`) is minted again by every check of that module id, so each check
+--     and each tree serve of the module replaces the row under every such key it
+--     decides, deleting the rows it has none for (`setGrantIds`, `forgetLocalRows`
+--     in `types/module_interface.mdk`).
+-- The `gsLast*` and `gsPassing*` cells are set before each read.
 public export data GrantState = GrantState {
   -- keyed by the use's evidence ordinal
   gsOccs : Ref (Map Int GrantOcc),

@@ -236,21 +236,17 @@ public export data ForeignSymbol = ForeignSymbol {
   fsHeads : (List String, String),
 }
 
--- #158 PR2: the per-run cross-module accumulators declared above (the six
--- crossModule* dict-arity mirrors of #143/#144, plus the #154 universe*/obUniv* universe
--- accumulators) are bundled into ONE typed record so their survive/clear lifecycle is a
--- TYPE FACT, not prose.  `freshCrossRun` constructs exactly the field-Refs that
--- `mintGraphCtx` installs, so "what survives a module" == "what CrossRun holds"
--- == "what a per-run reset clears" — enforced by the constructor: a new accumulator cannot
--- be added to the survive-set without appearing in freshCrossRun (and thus the reset).
--- This is a record OF Refs (fields stay `Ref …`), NOT a record of values: the grow helpers
--- (appendUniverseAccums / appendDataUniverse) and the Module-arm copies
--- mutate the field-Refs in place, so no whole-record copy is allocated per grow/push.
+-- What one drive accumulates across its modules.  `freshCrossRun` constructs the record and
+-- `mintGraphCtx` installs it, so what survives a module is what this record holds, and what
+-- a drive clears is the same: an accumulator cannot be added to one without the other.
+--
+-- It is a record of cells and not of values, so that growing one table does not copy the
+-- record.
 public export data CrossRun = CrossRun {
   -- The method rows of every interface a module of the drive has read, built once for
   -- the drive (`growMethodRows`).
   universeMethodRowsRef : Ref MethodRowUniverse,
-  universeMethodDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),  -- #1351: the interface dispatch-index universe, keyed ((IfaceRef, method name), Int).  Its bare-name-keyed predecessor `universeMethodDispatchIdxRef` was RETIRED by L5 (CONTRACT) once `dispatchIdxScoped` stopped falling back to it — read via `methodDispatchIdxByIdRef`.
+  universeMethodDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),  -- the dispatch index of each interface's method; a module reads its own copy, `methodDispatchIdxByIdRef`
   -- Every registered head's parameters and constructors, from every module
   -- the universe has registered (the prelude's included), keyed by identity
   -- and read by `tyCarries`; a head absent here is abstract.
@@ -278,7 +274,7 @@ public export data CrossRun = CrossRun {
   -- marshalling order.
   -- Constructor and record rows are folded into one population per namespace
   -- instead, because their payload is elaborated and stage K is syntactic.
-  builtinClassesRef : Ref BuiltinClasses,  -- #1446 P1 + #1539 / DICT §8 I7: the four operator/literal classes' identities AND presence, read off the PRELUDE's own DInterface decls — see seedBuiltinClasses
+  builtinClassesRef : Ref BuiltinClasses,  -- #1446 P1 + #1539 / DICT §8 I7: the four operator/literal classes' identities and presence, read off the PRELUDE's own DInterface decls — see seedBuiltinClasses
   -- one cross-run row per function, one carrier element per dictionary
   -- slot.  The bare table deliberately stores `PSArgsUnknown`; only the source-exact
   -- qualified table may transport signature-instantiation vectors across modules.
@@ -305,29 +301,19 @@ public export data CrossRun = CrossRun {
   foreignSymbolsRef : Ref (OrdMap ForeignSymbol),
 }
 
--- ── graph-lifetime state (#2547 unit 1, ARCH M1) ─────────────────────────────
--- What a module's `ModuleCtx` mint does NOT clear: the cells that must outlive a module so a
--- whole-graph resolve pass (#2548) can read them at quiescence, and the two counters
--- that keep every tyvar/effvar id unique across the graph so an entry recorded in one
--- module can never alias one recorded in another.  Minted once per graph by
--- `graphLineageRun` — from `mintGraphCtx` (every Module driver's preamble)
--- and from every graph preamble, including the one-module projection.
---
--- The channels are still drained per module today, by the stamper sequence in
--- `elabModuleStamp`, and that drain must see exactly this module's
--- entries: `recordModuleStart` notes each channel's length as the module begins and
--- `moduleRanges` keeps the (module id, marks) pairs — every entry a module records is
--- consed after its mark, contiguously, because modules are processed one at a time.
--- `moduleWindow` cuts the slice.  A graph-end drain takes the same slices from
--- `moduleRanges` instead of from its head.
---
--- Deliberately still per-module: `funPredicateSlotsRef` (keyed by bare binding NAME —
--- graph-global it would collide across modules; it is seeded from and written back to
--- CrossRun's tables per module already).  It is NOT a given table: its readers are the
--- DECLARED-slot consumers (`declaredConstraintFor`, `declaredConstraintIds`,
--- `inferDictAtFound`, `goalIdsClaimed`).
+-- Where a module's entries begin in the graph's channels: the length of each as the module
+-- starts (`recordModuleStart`).  Modules are checked one at a time, so a module's entries
+-- are the contiguous stretch after its marks, which `moduleWindow` cuts.
 public export data GraphMarks = GraphMarks { mGoals : Int, mNumlit : Int }
 
+-- The state that outlives a module: the channels a module's goals wait in until they are
+-- drained, and the counters that keep the id of every type and effect variable unique across
+-- the graph, so that an entry one module records never names a variable of another.
+-- `graphLineageRun` mints it once for a graph.
+--
+-- `funPredicateSlotsRef` is not here but in `ModuleCells`: it is keyed by a binding's bare
+-- name, which two modules can share, and is seeded from and written back to `CrossRun`'s
+-- tables.
 public export data GraphRun = GraphRun {
   tyvarCounter : Ref Int,
   effvarCounter : Ref Int,
@@ -345,12 +331,9 @@ public export data GraphRun = GraphRun {
   -- set once any constructor with an existential binder is registered, so a
   -- program without one pays nothing per pattern
   anyExistentialsRef : Ref Bool,
-  -- #2547 unit 2: the ONE channel for the route-stamped site goals (return sites,
-  -- arg stamps, binop/unop sites, arithmetic sites) — see `Obligation`.
+  -- the goals that wait for their evidence, newest first (`Obligation`, `GoalKind`)
   goals : Ref (List Obligation),
-  -- #991 ask 3, RULED: the numeric-literal channel STAYS BESPOKE — it is
-  -- Float-DEFAULTING machinery, not obligation checking, so it is
-  -- deliberately NOT ported onto `UObligation` like `implObls` was.
+  -- the numeric literals, apart from `goals` because one is defaulted and not solved
   numlitRefs : Ref (List (Mono, Ref (Option Float), Int, Ref Route)),
   -- the numlit channel's length, maintained by `pushNumlit` beside every write, so a
   -- mark is O(1) — the goals channel's `goalsN`, for the one other windowed channel
@@ -386,7 +369,7 @@ public export data GraphRun = GraphRun {
   -- the stampers wrote into their cells, read back from those same cells, never an
   -- independently-derived answer.
   evTable : Ref EvTable,
-  -- #2705: the method-occurrence cells, indexed by the node's evidence ORDINAL less
+  -- The method-occurrence cells, indexed by the node's evidence ORDINAL less
   -- `evBase`, so a stamper's lookup is O(1) and the array spans one lineage, not the
   -- process.  Sized by doubling as ids are minted.  `graphLineageRun` starts it empty.
   evCells : Ref (Array (Option EvCell)),
@@ -497,9 +480,17 @@ public export data ModuleCtx = ModuleCtx {
   mcJudged : Option Loc,
 }
 
+-- The cells of one module's state (`ModuleCtx.mcCells`).  It is a record of cells and not of
+-- values, because the accumulators grow at every diagnostic, goal and binder and a record of
+-- values would be copied at each.  A `Windowed` field is a value whose own fields are cells.
+--
+-- The fields after `markingRef` are the module's inputs and tables.  `checkBodyImpl`
+-- writes each before any read, except `currentModuleRef`, `matchOracle` and
+-- `matchWarnings`, which the mint sets: the module id, and the `CheckRunSeed` (or, on a
+-- path that does not seed, the previous record's oracle and warnings).
 public export data ModuleCells = ModuleCells {
   currentScope : Ref ScopeCursor,
-  -- #2705 / S2-DECL (d): method occurrences whose bare spelling has two or more
+  -- S2-DECL (d): method occurrences whose bare spelling has two or more
   -- admitted declarations in this module's scope — (name, the occurrence's
   -- instantiated method type, its location), checked by `checkAdmittedOccObls`
   -- once the receiver has grounded.  See `recordImplObligation`.
@@ -619,12 +610,11 @@ public export data ModuleCells = ModuleCells {
   currentImportOriginsRef : Ref (OrdMap String),
   importedSchemeOblsRef : Ref (OrdMap (List VecObl)),  -- #1114/#845: this module's imported bindings' scheme contexts, keyed by LOCAL spelling (see importedSchemeOblEntries)
   obls : Windowed UObligation,  -- the call channel: a constrained callee's instantiated obligations (`recordCallObligations`)
-  absorptions : Windowed AbsorptionEvent,  -- #839 2a: row-unifier atom-discard trail (write-only in 2a); windowed per body by the existing obls brackets
-  -- #837: keyed by (binding-name, binding-id) — the id from resolve's
-  -- stampTopScope, so a where-helper `g`'s obligations can no longer leak onto
-  -- an unrelated top-level `g` (retires the three snapshot/restore windows).
+  absorptions : Windowed AbsorptionEvent,  -- the atoms the row unifier absorbed into an open tail, windowed per body as `obls` is
+  -- keyed by a binding's name and its `stampTopScope` id, so a `where` helper's
+  -- obligations never answer for a top-level binding of its name
   schemeObligationsRef : Ref (List ((String, Int), List VecObl)),
-  -- #837: each TOP-LEVEL value binder → its stampTopScope id, set once per
+  -- each top-level value binder's `stampTopScope` id, set once per
   -- module (checkBodyImpl) right after stamping.  registerSchemeObligations reads
   -- it to tag a top-level member's obligations with its binding id.
   schemeDefIdsRef : Ref (OrdMap Int),
@@ -635,13 +625,13 @@ public export data ModuleCells = ModuleCells {
   promotedRef : Ref (List String),
   fieldOwnerModulesRef : Ref (OrdMap (List String)),  -- #1597: field-owner KEY → declaring module ids, graph-global — see fieldOwnerReachable
   fieldOwnerReachRef : Ref (OrdMap Unit),  -- #1597: the module ids THIS module can reach through DUse — see declEnvSeedDataUniverse
-  typeErrors : Windowed TcDiag,  -- issue 1146: the diagnostic OUTPUT channel, on the Windowed discipline
+  typeErrors : Windowed TcDiag,  -- the diagnostics to print, newest first
   typeErrorMsgSetRef : Ref (OrdMap Unit),  -- #2068: membership INDEX over typeErrors' rendered messages and message-at-site keys — see recordTypeError
   typeErrorSitesRef : Ref (OrdMap ReportSites),  -- where each message was reported, by message and help (`helpedKey`) — see recordTypeError
   exprPartsRef : Ref (Map Int (List (Loc, Loc))),  -- a span that poses one goal with others of its expression, by where it starts, with a span that stands for them all — see noteExprPart
   ambiguitySitesRef : Ref (OrdMap Bool),  -- the spans holding a `T-AMBIGUOUS-INSTANCE`, each with whether its message names the goal (`pushAmbiguityAt`)
   ambiguityVarsRef : Ref (Map Int Unit),  -- the boundary-owned variables a boundary has reported a `T-AMBIGUOUS-INSTANCE` on (`pushBoundaryAmbiguity`)
-  errorsDetected : Ref Int,  -- issue 1146: the CONTROL signal split out of it — see recordTypeError / erredDuring
+  errorsDetected : Ref Int,  -- how many errors were found, printed or not, which is what control reads (`erredDuring`)
   explainedSpans : Ref (List String),  -- the spans (`locKey`) of goals left unreported beside the diagnostic of the impl they may have wanted — see `noteMalformedImplAnswer`
   performingLocals : Ref (List (BinderId, String)),  -- the locals that keep one type for the sole reason that evaluating their right-hand side performs — see `localIsValue`
   occursCheckFailed : Ref Bool,
@@ -653,7 +643,7 @@ public export data ModuleCells = ModuleCells {
   matchWarnings : Ref (List TcDiag),
   sigNameSetRef : Ref (OrdMap Unit),
   sigTyMapRef : Ref (OrdMap Ty),
-  -- #2544 (M4): the module whose body `checkBodyImpl` is inferring.  Read by `recordTypeError` to tag each residual diagnostic with its
+  -- The module whose body `checkBodyImpl` is inferring.  Read by `recordTypeError` to tag each residual diagnostic with its
   -- module, since a `Loc` carries no file on the elaborate path and the graph's
   -- residual would otherwise be unattributable.
   currentModuleRef : Ref String,
@@ -665,30 +655,21 @@ public export data ModuleCells = ModuleCells {
   ownPopsRef : Ref (SpellingPop Scheme, SpellingPop RecordInfo),
 }
 
--- ── environment ───────────────────────────────────────────────────────────
--- The type environment uses the shared `OrdMap` (support.ordmap): a persistent
--- String-keyed weight-balanced tree.  The env is looked up on EVERY variable
--- occurrence and carries the whole prelude + every imported module's public
--- bindings, so an assoc-list env made inference O(n^2); OrdMap gives O(log n)
--- lookup and structure-sharing inserts (the branching/backtracking inference env
--- stays valid).  Insert OVERWRITES on equal keys, matching the old assoc-list
--- "newest binding shadows older" semantics (prepend + first-match).
--- alphaLets (3rd field, EFFECTS WS-2 / E3 precision): same-function-body
--- `let`-bound (name, rhs) pairs in scope, seeded into α's known-prefix analysis
--- so an outer-body `let dest = "idp.example.com/page"` then `fetch dest` recovers
--- the literal prefix instead of collapsing to ⊤.  Intraprocedural ONLY —
--- accumulated as infer descends ELet/ELetGroup/block lets (PVar / single-clause
--- zero-arg only, mirroring α's own binding rule); read at the fill site via α's
--- initial lets.  A literal laundered through a helper stays ⊤ (spec §5
--- non-goal).  Sound: only turns over-rejections into acceptances.
--- The 4th field (`teIsLocal`) is a name→is-local channel — a FAITHFUL
--- lexical-scope carrier for "does this name currently denote a body-local
--- binding?", in place of a table reset at body entry.  It
--- is immutable and restored on inference return, so an out-of-scope local is
--- simply ABSENT — no stale entries, no lifetime management (the exact wish the
--- old `(name, schemeIds)` key worked around).  Only `extendLocalVar[s]` set it;
--- top-level / interface-method / ctor / SCC seeds use `extendVar[s]` and leave
--- it absent.  Read by `lookupLocalFlag` at the two `recordImplObligation` guards.
+-- The type environment.  Every occurrence of a variable is looked up in it, and it holds the
+-- prelude and every import, so its tables are persistent maps: an insert shares the rest,
+-- and an enclosing environment stays valid.  An insert replaces the entry of an equal key, so
+-- an inner binding shadows an outer one.
+--
+-- [teAlphaLets] are the `let`s of the function body in scope, each with its right-hand side:
+-- the effect analysis reads them to find the known prefix of a path or a program named by a
+-- local (`let dest = "idp.example.com/page"`, then `fetch dest`).  It holds only a plain
+-- variable, or a single clause without arguments, and only of the same function: a literal
+-- that passes through a helper has no known prefix.
+--
+-- [teIsLocal] says of a name whether it denotes a local of the body now.  A local that has
+-- gone out of scope is absent, because the environment is restored on return.  Only
+-- `extendLocalVar` and `extendLocalVars` set it; a top-level binding, an interface method
+-- and a constructor are added by `extendVar` and `extendVars`.
 public export data TcEnv = TcEnv {
   teVars : OrdMap EnvBinding,
   teCtors : SpellingPop Scheme,
@@ -697,45 +678,10 @@ public export data TcEnv = TcEnv {
   teDyn : DynCtx,
 }
 
--- The dynamic context of one inference walk: what the construct being checked
--- tells the checks below it.  A nested walk is handed an updated copy, so the
--- caller's copy is untouched when it returns and nothing is restored.  `TcEnv`
--- carries it through inference; the unification core, which takes no env,
--- takes it as its first parameter.
---   dcJoin — the construct whose alternatives a value join is equating, which
---     names the mismatch (an `if` without `else` is a missing branch).
---   dcNonCovariant — inside a non-covariant type argument, where two closed
---     effect rows must be equal and their mismatch takes the variance wording.
---   dcDo — inside a do-lowered chain: a monad-shape mismatch is reported as
---     "do requires a monad" at the block's span.  The one Ref in the record is
---     minted by the `EDoOrigin` arm and set by the first such report, so a later
---     mismatch in the same chain is plain; a nested chain mints its own.
---   dcCallee — while unifying one argument or result of an application, the
---     spelling of the application's head when that head is not a body-local
---     binder; a mismatch there can name a selectively imported head as the cause.
---   dcArgument — while unifying one argument of an application with the slot it
---     fills, or a part of one with the slot of that part (`ArgumentRead`).
---   dcBuilding — while reading an argument that builds a value against the type
---     its parameter declares: the application's head, as `dcCallee` has it, and
---     that type.
---   dcTupleCall — while applying a function to a tuple of as many elements as the
---     function takes arguments: the help and the edit for a call written `f(a, b)`,
---     which a mismatch there carries.
---   dcBlame — while a pattern meets the type of what it matches: where the part of
---     the pattern that a mismatch of two types comes from is written.
---   dcPins — inside a method body: the variables the body must leave free, and where
---     it fixed one.
---   dcMethodMismatch — while unifying an interface default body against its
---     declared type: a leaf mismatch names the method.
---   dcGroup — inside the inference of a top-level binding group: that group's
---     record.  Absent in a tail body and anywhere outside a group.
---   dcPerformSites — inside an impl method body whose signature charges an
---     effect variable only in a result index: each call there that runs a row
---     with a variable tail, with the call's span, newest first.  The body's
---     effect checks after inference name the call that ran the variable.  The
---     one Ref is minted per such body.
---   dcModule — the record of the module the walk is checking (or of the stamp
---     context the drain entered).
+-- A chain lowered from a `do` block: the block's place, whether the block is a `defer`'s,
+-- and whether each of the block's two reports was made, so that a later mismatch
+-- in the same chain is reported plainly.  The `EDoOrigin` arm mints it, and a nested chain
+-- mints its own.
 public export data DoCtx = DoCtx {
   doLoc : Loc,
   doDeferred : Bool,
@@ -775,9 +721,6 @@ public export data PinWatch = PinWatch {
   pwPins : Ref (List (String, Option Loc)),
 }
 
--- [dcForcing]: the expression is evaluated while a top-level value is forced,
--- with no function around it.  [dcBody]: the body of the innermost function the
--- expression is in.
 -- What is unified against the type a parameter declares: a whole argument, with its
 -- application, the slot's type and the argument's, all of which a mismatch inside them
 -- names; or a part of an argument that builds a value, before the argument has a type.
@@ -785,6 +728,46 @@ public export data ArgumentRead =
   | WholeArgument Expr Mono Mono
   | PartOfArgument Mono
 
+-- The dynamic context of one inference walk: what the construct being checked
+-- tells the checks below it.  A nested walk is handed an updated copy, so the
+-- caller's copy is untouched when it returns and nothing is restored.  `TcEnv`
+-- carries it through inference; the unification core, which takes no env,
+-- takes it as its first parameter.
+--   dcJoin — the construct whose alternatives a value join is equating, which
+--     names the mismatch (an `if` without `else` is a missing branch).
+--   dcNonCovariant — inside a non-covariant type argument, where two closed
+--     effect rows must be equal and their mismatch takes the variance wording.
+--   dcDo — inside a do-lowered chain: a monad-shape mismatch is reported as
+--     "do requires a monad" at the block's span (`DoCtx`).
+--   dcMethodMismatch — while unifying an interface default body against its
+--     declared type: a leaf mismatch names the method.
+--   dcCallee — while unifying one argument or result of an application, the
+--     spelling of the application's head when that head is not a body-local
+--     binder; a mismatch there can name a selectively imported head as the cause.
+--   dcArgument — while unifying one argument of an application with the slot it
+--     fills, or a part of one with the slot of that part (`ArgumentRead`).
+--   dcBuilding — while reading an argument that builds a value against the type
+--     its parameter declares: the application's head, as `dcCallee` has it, and
+--     that type.
+--   dcTupleCall — while applying a function to a tuple of as many elements as the
+--     function takes arguments: the help and the edit for a call written `f(a, b)`,
+--     which a mismatch there carries.
+--   dcBlame — while a pattern meets the type of what it matches: where the part of
+--     the pattern that a mismatch of two types comes from is written.
+--   dcPins — inside a method body: the variables the body must leave free, and where
+--     it fixed one.
+--   dcGroup — inside the inference of a top-level binding group: that group's
+--     record.  Absent in a tail body and anywhere outside a group.
+--   dcPerformSites — inside an impl method body whose signature charges an
+--     effect variable only in a result index: each call there that runs a row
+--     with a variable tail, with the call's span, newest first.  The body's
+--     effect checks after inference name the call that ran the variable.  The
+--     one Ref is minted per such body.
+--   dcForcing — the expression is evaluated while a top-level value is forced,
+--     with no function around it.
+--   dcBody — the body of the innermost function the expression is in.
+--   dcModule — the record of the module the walk is checking (or of the stamp
+--     context the drain entered).
 public export data DynCtx = DynCtx {
   dcJoin : Option JoinContext,
   dcNonCovariant : Bool,
@@ -848,12 +831,6 @@ export
 siteFor : ModuleCtx -> SiteCtx
 siteFor mctx = SiteCtx { sxSite = None, sxInner = None, sxModule = mctx }
 
--- a constrained-function occurrence (`f` where `f : C a => …`): instantiate f's
--- scheme (the call's type), and record the routes ref + the instantiated
--- constraint monos so resolveDictApps can pick a dict route once the call's args
--- pin those monos.  funPredicateSlotsRef[f] gives f's constraint tyvar ids, mapped
--- through the instantiation subst to this call's fresh vars.
--- ── dictionary-abstracted local bindings ─────────────────────────────────────
 -- A generalized local whose scheme keeps class predicates takes one dictionary
 -- parameter per predicate, exactly as a top-level binding does.  The scope-threaded
 -- pre-pass renamed every candidate let binder to a name no other binder carries
@@ -890,9 +867,8 @@ public export data LocalAbsState = LocalAbsState {
 -- level discipline and found at the close.
 public export data ExistentialScope = ExistentialScope (List (Ref Authvar)) Int
 
--- ── #2548 / DICT §6.2 T4: the stamper order, written once ────────────────────
--- One step per route-stamping resolver, plus the Float literal stamp.  #1116: the
--- sequence is a value, so the schedule that runs it states its order in one vocabulary.
+-- The steps of the drain, one per resolver that stamps routes and one for the literals of
+-- type `Float` (DICT-SEMANTICS §6.2 T4).  They are values so that their order is stated once.
 public export data StampStep =
   | SSNumlitFloats
   | SSReturnSites
