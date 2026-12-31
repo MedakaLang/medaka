@@ -85,6 +85,8 @@ import frontend.parser.{
   declPosEndLine,
 }
 import driver.loader.{
+  LoadedDecls(..),
+  siblingPairsAmong,
   siblingPairsOf,
   loadProgramFilesLocatedCachedE,
   canonicalPathId,
@@ -2597,15 +2599,15 @@ doctestDecls sources =
 
 processModules : Ctx ->
   (String -> Option String) ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> Unit
 processModules ctx read xs0 = go xs0
   where
     go [] = ()
-    go ((mid, path, _) :: rest) =
-      let _ = match getSrc read path
+    go (m :: rest) =
+      match getSrc read m.path
         None => ()
-        Some src => indexModule ctx mid path src
+        Some src => indexModule ctx m.modId m.path src
       go rest
 
 getSrc : (String -> <IO> Option String) -> String -> <IO> Option String
@@ -3010,11 +3012,7 @@ buildRefIndexOver parse projectRoot sources runtimeSrc coreSrc =
       None => ())
     sources
   let read path = hmGet path texts
-  let ctx =
-    newCtx
-      (siblingPairsOf
-        [projectRoot]
-        (map ((mid, path) => (mid, path, [])) midPaths))
+  let ctx = newCtx (siblingPairsAmong [projectRoot] midPaths)
   seedPrelude ctx "runtime" runtimeSrc
   seedPrelude ctx "core" coreSrc
   -- Reset AFTER prelude seeding, same rationale as `buildRefIndex`: `riOps`
@@ -3133,12 +3131,19 @@ importsOf plan path = match plan.plSources.siHeld path
     Some held.hdIndexed.ixImports
   _ => map ((decls, _) => directImportIds decls) (parseOf plan path)
 
--- `topoOrderModules` over a plan: each module with its path and what it imports.
+-- A module of a plan: its id, its file and the ids of the modules it imports.
+data PlannedModule = PlannedModule {
+  modId : String,
+  path : String,
+  imports : List String,
+}
+
+-- `topoOrderModules` over a plan.
 orderModules : Ctx ->
   Plan ->
   List String ->
   List (String, String) ->
-  <IO> List (String, String, List String)
+  <IO> List PlannedModule
 orderModules ctx plan first midPaths =
   let byMid = hmNew ()
   registerMidPaths ctx byMid midPaths
@@ -3151,7 +3156,7 @@ orderVisit : Ctx ->
   Plan ->
   HashMap String String ->
   HashMap String Unit ->
-  Ref (List (String, String, List String)) ->
+  Ref (List PlannedModule) ->
   String ->
   <IO> Unit
 orderVisit ctx plan byMid visited acc mid = match hmGetC ctx visited mid
@@ -3164,7 +3169,9 @@ orderVisit ctx plan byMid visited acc mid = match hmGetC ctx visited mid
         None => ()
         Some imports =>
           each (orderVisit ctx plan byMid visited acc) imports
-          acc := (mid, path, imports) :: !acc
+          acc :=
+            PlannedModule { modId = mid, path = path, imports = imports }
+              :: !acc
 
 -- Index a project and the library it reads: every use in the project, and the
 -- declarations and instances of the library.  `runtime` and `core` come from the
@@ -3177,11 +3184,7 @@ orderVisit ctx plan byMid visited acc mid = match hmGetC ctx visited mid
 export
 buildSymbolIndex : SymbolSources -> <IO> Unit
 buildSymbolIndex srcs =
-  let ctx =
-    newCtx
-      (siblingPairsOf
-        srcs.siRoots
-        (map ((mid, path) => (mid, path, [])) srcs.siProject))
+  let ctx = newCtx (siblingPairsAmong srcs.siRoots srcs.siProject)
   let library = hmNew ()
   each ((mid, _) => hmSetC ctx library mid ()) srcs.siLibrary
   let plan = Plan { plSources = srcs, plTexts = hmNew (), plParses = hmNew () }
@@ -3202,23 +3205,15 @@ buildSymbolIndex srcs =
 preludeModules : List String
 preludeModules = ["core", "runtime"]
 
-pathOf : List (String, String, List String) -> String -> Option String
-pathOf mods wanted =
-  map ((_, path, _) => path) (find ((mid, _, _) => mid == wanted) mods)
+pathOf : List PlannedModule -> String -> Option String
+pathOf mods wanted = map (m => m.path) (find (m => m.modId == wanted) mods)
 
-preludeDigest : Plan ->
-  List (String, String, List String) ->
-  String ->
-  <IO> String
+preludeDigest : Plan -> List PlannedModule -> String -> <IO> String
 preludeDigest plan mods wanted = match pathOf mods wanted
   Some path => textDigest plan path
   None => "-"
 
-seedScope : Ctx ->
-  Plan ->
-  List (String, String, List String) ->
-  String ->
-  <IO> Unit
+seedScope : Ctx -> Plan -> List PlannedModule -> String -> <IO> Unit
 seedScope ctx plan mods wanted =
   match andThen (pathOf mods wanted) (parseOf plan)
     None => ()
@@ -3248,9 +3243,9 @@ indexFile : Ctx ->
   HashMap String Unit ->
   HashMap String String ->
   String ->
-  (String, String, List String) ->
+  PlannedModule ->
   <IO> Unit
-indexFile ctx plan library roles prelude (mid, path, imports) =
+indexFile ctx plan library roles prelude (PlannedModule { modId = mid, path, imports }) =
   let srcs = plan.plSources
   let text = textDigest plan path
   let depth = if isSome (hmGetC ctx library mid) then Surface else Whole

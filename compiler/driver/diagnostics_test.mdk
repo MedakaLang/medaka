@@ -57,7 +57,7 @@ import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..), Decl, injectIntoLast, SiblingPair(..)}
 import driver.loader.{
-  JudgedLoad(..), LoadError, heldSourceOverride,
+  LoadedDecls(..), JudgedLoad(..), LoadError, heldSourceOverride,
   loadProgramFilesLocatedCachedSourcesJudgedE
 }
 import support.source_index.{indexSource, offsetToUtf16Position}
@@ -380,7 +380,11 @@ frontOfFile rsrc csrc src = frontEnd noStdlibExports (checkFrontDrive
   fiRuntimeSrc = rsrc,
   fiCoreSrc = csrc,
   fiPolicy = NeverDriveRejected,
-  fiProgram = FrontFile ("main", "main.mdk", parseLocated src),
+  fiProgram = FrontFile LoadedDecls {
+    modId = "main",
+    path = "main.mdk",
+    decls = parseLocated src,
+  },
 }
 
 test "a derive error outside the drive withholds the checked program" = match (
@@ -970,7 +974,7 @@ loadWithSources : Ref (OrdMap (List Decl)) ->
   (String -> <FileRead> Option String) ->
   String ->
   List String ->
-  <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
+  <IO> (Result LoadError (List LoadedDecls), OrdMap String)
 loadWithSources cache read entry roots =
   let load =
     loadProgramFilesLocatedCachedSourcesJudgedE
@@ -2073,7 +2077,7 @@ bucketTexts buckets = map (b => (stem (fst b), map diagText (snd b))) buckets
 
 -- The program at [entry], loaded under [dir] and the stdlib through a fresh parse
 -- cache; `None` when it did not load.
-loadedGraph : String -> String -> <IO> Option (List (String, String, List Decl))
+loadedGraph : String -> String -> <IO> Option (List LoadedDecls)
 loadedGraph dir entry =
   let loaded = loadWithSources (Ref omEmpty) (_ => None) entry [dir, "stdlib"]
   match loaded
@@ -2083,7 +2087,7 @@ loadedGraph dir entry =
 -- [check] over the warm-cache pair written under [dir] and loaded, or the
 -- failure that says which of the two did not happen.
 withWarmGraph : String ->
-  (List (String, String, List Decl) -> <IO, FileWrite> Expectation) ->
+  (List LoadedDecls -> <IO, FileWrite> Expectation) ->
   <IO, FileWrite> Expectation
 withWarmGraph dir check = match writeWarmPair dir
   Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
@@ -2096,7 +2100,7 @@ withWarmGraph dir check = match writeWarmPair dir
 gateTexts : String ->
   String ->
   FrontPolicy ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List (String, List Decl) ->
   List (String, List String)
 gateTexts rsrc csrc policy mods pairs =
@@ -2118,10 +2122,7 @@ warmEntryCheck rsrc csrc dir = withWarmGraph dir (warmEntryExpect rsrc csrc)
 -- The loaded pair [mods] goes through the pass cache as written first, so the
 -- entry resolved again afterwards is read against a warm cache; then an example
 -- binding is appended to its entry.
-warmEntryExpect : String ->
-  String ->
-  List (String, String, List Decl) ->
-  <IO> Expectation
+warmEntryExpect : String -> String -> List LoadedDecls -> <IO> Expectation
 warmEntryExpect rsrc csrc mods =
   let pairs = desugaredModPairs mods
   let injectedPairs = injectIntoLast (desugar (parse "dt0 = nowhere\n")) pairs
@@ -2170,7 +2171,7 @@ test "an entry resolved again after its graph warmed the pass cache is the injec
 -- with [trees]: the same across passes that serve it, new whenever one resolves it.
 treeIdentity : String ->
   String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   LibraryTrees ->
   Option Int
 treeIdentity rsrc csrc mods trees =
@@ -2182,10 +2183,7 @@ treeIdentity rsrc csrc mods trees =
 treeRowsCheck : String -> String -> String -> <IO, FileWrite> Expectation
 treeRowsCheck rsrc csrc dir = withWarmGraph dir (treeRowsExpect rsrc csrc)
 
-treeRowsExpect : String ->
-  String ->
-  List (String, String, List Decl) ->
-  <IO> Expectation
+treeRowsExpect : String -> String -> List LoadedDecls -> <IO> Expectation
 treeRowsExpect rsrc csrc mods =
   let checked = omFromNames ["wclib"] omEmpty
   let heads = LibraryTrees { ltChecked = checked, ltHeaded = True }
@@ -2226,22 +2224,21 @@ wclibView pairs =
 memoRowsCheck : String -> <IO, FileWrite> Expectation
 memoRowsCheck dir = withWarmGraph dir memoRowsExpect
 
-memoRowsExpect : List (String, String, List Decl) -> <IO> Expectation
+memoRowsExpect : List LoadedDecls -> <IO> Expectation
 memoRowsExpect mods =
   moduleDesugarCacheRef := omEmpty
   let given =
     map
-      ((mid, path, decls) => (
-        mid,
-        path,
-        if mid == "wclib" then declHeads (_ => False) decls else decls,
-      ))
+      (m =>
+        if m.modId == "wclib" then
+          { m | decls = declHeads (_ => False) m.decls }
+        else
+          m)
       mods
   let viaHeads = desugarGraphSkipping ["wclib"] given
   let recorded = omSize !moduleDesugarCacheRef
   let later = desugarGraph mods
-  let raw =
-    map ((_, _, decls) => decls) (filter ((m, _, _) => m == "wclib") mods)
+  let raw = map (m => m.decls) (filter (m => m.modId == "wclib") mods)
   expectEach [
     (
       "the module given as its heads is not recorded",

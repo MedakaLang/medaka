@@ -11,7 +11,7 @@ import driver.interface_files.{
   PreludeInputs, seedCheckedLibraries, seedStdlibTreeFiles
 }
 import driver.diagnostics.{FrontDriveIn(..), servingKeys, servingTreeKeys}
-import driver.loader.{LoadedDecls}
+import driver.loader.{LoadedDecls(..)}
 import driver.main_autoprint.{
   asyncMainShapeError, executedMainInputs, valueMainCandidate
 }

@@ -19,7 +19,7 @@ import frontend.ast.{
 import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import frontend.parser.{parse, parseLocated}
 import driver.loader.{
-  loadProgramFilesLocatedE, dropPathTriple, stdlibOwnership, loadErrorMessage
+  loadProgramFilesLocatedE, idAndDecls, stdlibOwnership, loadErrorMessage
 }
 import support.ordmap.{omKeys, omEmpty, omInsert}
 import support.sexp_value.{
@@ -254,7 +254,7 @@ stdlibRows dir = do
   loaded <- mapErr
     loadErrorMessage
     (loadProgramFilesLocatedE (_ => None) entry roots)
-  let pairs = map dropPathTriple loaded
+  let pairs = map idAndDecls loaded
   let (flat, owned) = stdlibOwnership entry roots (underRoot "stdlib") pairs
   let (report, _) =
     checkModulesChainReportFor

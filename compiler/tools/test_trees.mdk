@@ -26,8 +26,9 @@ import frontend.resolve.{
 }
 import frontend.resolve_trust.{ownClasses}
 import driver.loader.{
-  JudgedLoad(..), entryFileOf, loadProgramFilesLocatedCachedSourcesJudgedE,
-  stdlibOwnership, fileOwnership, dropPathTriple, modIdToPath
+  LoadedDecls(..), JudgedLoad(..), entryFileOf,
+  loadProgramFilesLocatedCachedSourcesJudgedE, stdlibOwnership, fileOwnership,
+  idAndDecls, idAndPath
 }
 import driver.interface_files.{
   loadPreludeInterface, loadPreludeElab, treesLoaded, seedStdlibTreeFiles,
@@ -246,7 +247,11 @@ singleFileGate prelude target =
         fiProgram =
           FrontNamedFile
             FrontNaming { fnDriveName = rootId, fnStampedUnder = "" }
-            ("", "", targetRaw target.source),
+            LoadedDecls {
+              modId = "",
+              path = "",
+              decls = targetRaw target.source,
+            },
       })
   let judged =
     withTargetRefusal
@@ -405,13 +410,13 @@ prepareMulti request =
   match load.jlResult
     Err le => Err (loadFailure stdlibDir path le)
     Ok (mods, _) =>
-      modulePathMap := map modIdToPath mods
+      modulePathMap := map idAndPath mods
       let sibling = siblingPairsOf roots mods
       -- The graph as written is resolved once, and every reader of it (the gate,
       -- the held gate, the examples, the injected drive) reads this value.
       -- Internal externs are judged as `medaka check` judges them.
       let (trusted, classes) =
-        graphTrust path roots stdlibDir (map dropPathTriple mods)
+        graphTrust path roots stdlibDir (map idAndDecls mods)
       let walk =
         guardedFrontWalk False trusted classes sibling pnRuntimeSrc pnCoreSrc
       let written = resolveGraph walk (desugaredModPairs mods)
@@ -437,11 +442,7 @@ prepareMulti request =
                 GraphScope {
                   walk = walk,
                   ownership =
-                    stdlibOwnership
-                      path
-                      roots
-                      stdlibDir
-                      (map dropPathTriple mods),
+                    stdlibOwnership path roots stdlibDir (map idAndDecls mods),
                 }
                 load.jlSources
                 mods
@@ -486,7 +487,7 @@ unlessRefused value None = Ok value
 gatedDrive : MultiRequest ->
   GraphScope ->
   OrdMap String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   ResolvedProgram ->
   (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
   <IO> Result TestReportError (Option ElabResult)
@@ -646,7 +647,7 @@ data GraphScope = GraphScope {
 elaborateFor : MultiRequest ->
   GraphScope ->
   OrdMap String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   ResolvedProgram ->
   List Decl ->
   Option ResolvedProgram ->
@@ -693,7 +694,7 @@ elaborateFor request scope sources mods written synthDecls injectedProgram =
 -- remains a fresh check so a test sibling sees the subject's private bindings.
 oneShotElab : MultiRequest ->
   GraphScope ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   ResolvedProgram ->
   <IO> (ElabResult, TcReport, DriveOutputs)
 oneShotElab request scope mods resolved =
@@ -711,7 +712,7 @@ oneShotElab request scope mods resolved =
 
 seedTestTrees : MultiRequest ->
   GraphScope ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   ResolvedProgram ->
   <IO> OrdMap String
 seedTestTrees request scope mods resolved = match shippedTrees request
@@ -787,7 +788,7 @@ type TestTreeDrive = Bool -> ResolvedProgram -> <IO> (ElabResult, TcReport, Driv
 -- Relocate their files once so an in-process recording keeps its imports' identities.
 recordingTestDrive : MultiRequest ->
   GraphScope ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   TestTreeDrive
 recordingTestDrive request scope mods =
   let chainKey = chainKeyOf request.target.path request.target.roots
@@ -796,7 +797,7 @@ recordingTestDrive request scope mods =
     let keys = match held.value
       Some before => before
       None =>
-        retainModuleInterfaces (map ((mid, _, _) => mid) mods)
+        retainModuleInterfaces (map (m => m.modId) mods)
         let seeded = seedTestTrees request scope mods resolved
         let first = RecordingWithTrees (graphIdOf mods).giSteps seeded
         held := Some first
@@ -863,7 +864,7 @@ firstMessagePerLine lineMsgs =
 forceInjected : TestPrelude ->
   GraphScope ->
   TestTreeDrive ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List Decl ->
   ResolvedProgram ->
   Option ResolvedProgram ->

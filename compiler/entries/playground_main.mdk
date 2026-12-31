@@ -103,7 +103,9 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.visibility.{corePrivateNames}
 import driver.loader.{
   LoadError(..),
-  LoadedDecls,
+  LoadedDecls(..),
+  idAndDecls,
+  idAndPath,
   stdlibOwnership,
   loadProgramFilesLocatedCachedE,
   loadErrorSite,
@@ -247,7 +249,7 @@ runWithShipped emit runtimeP coreP entry rest =
     if canonicalOrSelf stdlibDir == canonicalOrSelf (dirOf entry) then
       shipped
     else
-      snd (stdlibOwnership entry roots stdlibDir (map dropPath mods))
+      snd (stdlibOwnership entry roots stdlibDir (map idAndDecls mods))
   run emit runtimeP coreP entry roots ownedOf (names =>
     exportsAmong names (sourcesMentioning hintRoot shipped names))
 
@@ -315,7 +317,7 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
                   ])
               None => emitLoadFail entry (loadErrorMessage le)
             Ok triples =>
-              let mods = map dropPath triples
+              let mods = map idAndDecls triples
               match mods
                 [_] =>
                   analyzeSingle
@@ -342,9 +344,6 @@ run emit runtimeP coreP entry roots ownedOf exportsFor = match readFile runtimeP
                     (ownedOf triples)
                     triples
                     exportsFor
-
-dropPath : (String, String, List Decl) -> (String, List Decl)
-dropPath (mid, _, decls) = (mid, decls)
 
 -- The loader's parse memo, kept for the life of the instance: the host
 -- (playground/compile.mjs) enters `main` on one instance for every analyze, so an
@@ -388,17 +387,17 @@ analyzeSingle : Bool ->
   String ->
   String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   (List String -> <IO> List (String, List String)) ->
   <IO> Unit
 analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP owned loaded exportsFor =
-  let paths = map ((mid, path, _) => (mid, path)) loaded
+  let paths = map idAndPath loaded
   let front =
     fileFront
       exportsFor
       ""
       False
-      (if any ((mid, _, _) => elem mid owned) loaded then
+      (if any (m => elem m.modId owned) loaded then
         InternalAllowed
       else
         InternalGuarded)
@@ -412,7 +411,7 @@ analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP owned loaded exportsFor
     False => guardedEmit front.foOutputs (resolveLoaded
       rsrc
       csrc
-      (map dropPath loaded)) emit tsrc entry paths [] [
+      (map idAndDecls loaded)) emit tsrc entry paths [] [
       (entry, tsrc, filterWarnings diags),
     ]
 
@@ -438,11 +437,11 @@ analyzeMulti : Bool ->
   String ->
   List String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   (List String -> <IO> List (String, List String)) ->
   <IO> Unit
 analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots owned loaded exportsFor =
-  let paths = map ((mid, path, _) => (mid, path)) loaded
+  let paths = map idAndPath loaded
   let load = { freshLoad (_ => None) entry roots rsrc csrc |
     plParseCache = playgroundParseCache,
     plOwnership = _ => (False, owned),

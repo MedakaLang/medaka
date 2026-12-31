@@ -137,7 +137,8 @@ import backend.core_validate.{checkedTarget, checkedTargetOf}
 import eval.eval.{evalOneOutputFacts, funNamesOf, dropShadowed}
 import driver.package_graph.{entryDirOf}
 import driver.loader.{
-  dropPathTriple,
+  LoadedDecls(..),
+  idAndDecls,
   foreignFiles,
   LoadError(..),
   loadErrorMessage,
@@ -145,7 +146,7 @@ import driver.loader.{
   loadProgramFilesUsing,
   findProjectRoot,
   manifestSiteRoot,
-  modIdToPath,
+  idAndPath,
   scratchOwnership,
   standInOwnership,
   stdlibOwnership,
@@ -405,7 +406,7 @@ stubbedOf : Option EmitStore ->
   Option PreludeInputs ->
   EmitHeads ->
   List SiblingPair ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> OrdMap String
 stubbedOf (Some (EmitStore store _ _)) (Some inputs) heads sibling mods =
   if omSize heads.ehWithout == 0
@@ -413,26 +414,27 @@ stubbedOf (Some (EmitStore store _ _)) (Some inputs) heads sibling mods =
     || getEnv headsFirstEnv == Some "0" then
     omEmpty
   else
-    let among = omFromNames (map ((mid, _, _) => mid) mods) omEmpty
+    let among = omFromNames (map (m => m.modId) mods) omEmpty
     let captured = omFromNames heads.ehCaptured omEmpty
-    let sharers = symbolSharers (map ((mid, _, decls) => (mid, decls)) mods)
+    let sharers = symbolSharers (map idAndDecls mods)
     let kept =
       omFromPairs
         (filterMap
-          (m => match m
-            (mid, _, _) if omHasKey mid heads.ehWithout
-              && fileServable sibling captured mid
-              && not (omHasKey mid sharers) =>
+          (m =>
+            if omHasKey m.modId heads.ehWithout
+              && fileServable sibling captured m.modId
+              && not (omHasKey m.modId sharers) then
               map
-                (digest => (mid, digest))
+                (digest => (m.modId, digest))
                 (savedObservedOf store inputs among m)
-            _ => None)
+            else
+              None)
           mods)
         omEmpty
     let chosen =
       headedModules
         (mid => omHasKey mid kept)
-        (map ((mid, _, decls) => (mid, dedup (useModuleIds decls))) mods)
+        (map (m => (m.modId, dedup (useModuleIds m.decls))) mods)
     omFromPairs
       (filterMap
         (mid => map (digest => (mid, digest)) (omLookup mid kept))
@@ -443,20 +445,18 @@ stubbedOf _ _ _ _ _ = omEmpty
 -- [mods] with each module [stubbed] names given as its heads
 -- (`frontend.decl_heads.declHeads`): every declaration keeps its name, its
 -- patterns and its place, and no function holds what it computes.
-withHeads : OrdMap String ->
-  List (String, String, List Decl) ->
-  List (String, String, List Decl)
+withHeads : OrdMap String -> List LoadedDecls -> List LoadedDecls
 withHeads stubbed mods =
   if omSize stubbed == 0 then
     mods
   else
     map
-      ((mid, path, decls) =>
-        if omHasKey mid stubbed then
+      (m =>
+        if omHasKey m.modId stubbed then
           stageBump "emit.heads"
-          (mid, path, declHeads (_ => False) decls)
+          { m | decls = declHeads (_ => False) m.decls }
         else
-          (mid, path, decls))
+          m)
       mods
 
 -- `EmitResolved resolved`: the graph as `build`'s gate resolved it, or as an
@@ -512,7 +512,7 @@ holdShippedPrelude (Some inputs) =
 -- render against.  It is the door of the emitters `medaka build` and `medaka
 -- test` spawn, which refuse a program their resolve rejects.
 export
-driveModulesLocated : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+driveModulesLocated : (EmitAsk -> List LoadedDecls -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveModulesLocated runEmit =
   driveModulesFor EmitterChild (_ _ _ => DriveWhole (everyBody ())) runEmit
@@ -525,8 +525,8 @@ driveModulesLocated runEmit =
 -- whole program to [runEmit].  When [first] answers that the program is
 -- emitted, nothing more is driven.  Only a load with no front-end gate asks.
 export
-driveModulesLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (PartAsk -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
-  (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+driveModulesLocatedFirst : ((String, String) -> List LoadedDecls -> (PartAsk -> (EmitAsk -> List LoadedDecls -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
+  (EmitAsk -> List LoadedDecls -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveModulesLocatedFirst first runEmit =
   driveModulesFor EmitterChild first runEmit
@@ -540,8 +540,8 @@ partEntryFile = "zz_part_entry.mdk"
 data EmitRole = EmitterChild | OracleProbe
 
 driveModulesFor : EmitRole ->
-  ((String, String) -> List (String, String, List Decl) -> (PartAsk -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
-  (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+  ((String, String) -> List LoadedDecls -> (PartAsk -> (EmitAsk -> List LoadedDecls -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
+  (EmitAsk -> List LoadedDecls -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveModulesFor role first runEmit = match args ()
   runtimeP :: coreP :: entry :: roots =>
@@ -565,9 +565,8 @@ desugarPair : (String, List Decl) -> (String, List Decl)
 desugarPair (mid, p) = (mid, desugarIn mid p)
 
 -- [mods] without their paths, each desugared.
-desugaredWithoutPaths : List (String, String, List Decl) ->
-  List (String, List Decl)
-desugaredWithoutPaths mods = map (dropPathTriple >> desugarPair) mods
+desugaredWithoutPaths : List LoadedDecls -> List (String, List Decl)
+desugaredWithoutPaths mods = map (idAndDecls >> desugarPair) mods
 
 -- [entry]'s module graph parsed with real spans, as `medaka run` loads it.  An
 -- interpreter oracle needs them: the import frame tells a synthesized alias
@@ -580,7 +579,7 @@ loadModulesLocated : String ->
 loadModulesLocated entry roots =
   match loadProgramFilesLocatedE (_ => None) entry roots
     Err e => Err (loadErrorMessage e)
-    Ok mods => Ok (map dropPathTriple mods)
+    Ok mods => Ok (map idAndDecls mods)
 
 -- The loader is the LOCATED one (`parseLocatedResult`, real spans + each
 -- module's path), not `loadProgram`: this driver renders the build's type
@@ -588,8 +587,8 @@ loadModulesLocated entry roots =
 -- `(module <mid>)` with no caret.  `ELoc` is transparent to every backend, so
 -- the emitted IR is unchanged by the swap.
 driveModulesGo : EmitRole ->
-  ((String, String) -> List (String, String, List Decl) -> (PartAsk -> (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
-  (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+  ((String, String) -> List LoadedDecls -> (PartAsk -> (EmitAsk -> List LoadedDecls -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
+  (EmitAsk -> List LoadedDecls -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   String ->
   String ->
   String ->
@@ -786,7 +785,7 @@ emitStoreOfEnv () = match moduleStoreOfEnv ()
 refuseResolved : EmitRole ->
   List String ->
   String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   ResolvedProgram ->
   <IO> Unit
 refuseResolved OracleProbe _ _ _ _ = ()
@@ -820,7 +819,7 @@ emitPreludeSources () = !emitPreludeRef
 -- root is `dirOf coreP`: this driver's CLI shape hands it the stdlib's own
 -- `core.mdk`, which is the file the parent spells `<root>/stdlib/core.mdk`.
 -- [frontOf] gives the route's front end from the graph's test sibling pairs.
-emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+emitLoaded : (EmitAsk -> List LoadedDecls -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   (String, String) ->
   Option PreludeInputs ->
   Option EmitStore ->
@@ -828,7 +827,7 @@ emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List D
   String ->
   String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
@@ -838,7 +837,7 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
   -- A store's prelude is held inside the drive, once its profile is selected.
   if isNone store then holdShippedPrelude shipped
   let standsFor = stoodFor entry
-  let loaded = map dropPathTriple mods
+  let loaded = map idAndDecls mods
   let standIns = groupStandIns ()
   let ownership =
     standInOwnership
@@ -863,7 +862,7 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
       -- target's own warnings are `check`'s to report.
       _ =>
         if isSome standsFor || omSize standIns /= 0 then
-          omFromNames (map ((_, path, _) => path) mods) omEmpty
+          omFromNames (map (m => m.path) mods) omEmpty
         else
           foreignFiles entry roots (dirOf coreP) mods,
   }
@@ -875,7 +874,7 @@ emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD co
 siblingPairsFor : Option String ->
   OrdMap String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> List SiblingPair
 siblingPairsFor (Some real) _ roots mods = siblingPairsAt real roots mods
 siblingPairsFor None standIns roots mods =
@@ -919,16 +918,16 @@ groupStandIns _ = match getEnv siblingStandInsEnv
 
 -- The modules of [mods] that are copies: each one's id with the file it stands
 -- for.
-standInModules : OrdMap String ->
-  List (String, String, List Decl) ->
-  <IO> List (String, String)
+standInModules : OrdMap String -> List LoadedDecls -> <IO> List (String, String)
 standInModules standIns mods =
   if omSize standIns == 0 then
     []
   else
     filterMap
-      ((mid, own, _) =>
-        map (real => (mid, real)) (omLookup (canonicalOrSelf own) standIns))
+      (m =>
+        map
+          (real => (m.modId, real))
+          (omLookup (canonicalOrSelf m.path) standIns))
       mods
 
 -- #1796: `usageModules`' `[root ...]` bracket notation reads as "root args are
@@ -984,13 +983,13 @@ emitResidualGate pathMap target report =
 -- backend.  `emitDiagExitCode` tells the parent that what reached its stderr is a
 -- located diagnostic and needs no "emitter failed" preamble wrapped around it.
 emitFullGate : (Unit -> <IO> OrdMap Unit) ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List (String, List Diag) ->
   TcReport ->
   <IO> Unit
 emitFullGate foreignOf modsWithPath buckets report =
   let (errLines, warnLines) = emitGateDiags foreignOf modsWithPath buckets
-  let pathMap = map modIdToPath modsWithPath
+  let pathMap = map idAndPath modsWithPath
   match errLines
     -- Warnings ride the CLEAN path only, which is what `check` does with the same
     -- diagnostics: once a program has an error the errors are the whole report.
@@ -1007,9 +1006,9 @@ emitFullGate foreignOf modsWithPath buckets report =
 
 -- The entry module's path, for the residual's fallback text.  The loader is
 -- dependency-first, so the entry is last.
-entryPathOf : List (String, String, List Decl) -> String
+entryPathOf : List LoadedDecls -> String
 entryPathOf [] = ""
-entryPathOf [(_, path, _)] = path
+entryPathOf [m] = m.path
 entryPathOf (_ :: rest) = entryPathOf rest
 
 -- ── the target check ─────────────────────────────────────────────────────────
@@ -1033,9 +1032,7 @@ selectTargetProfileOfEnv _ = match selectProfile (getEnv targetProfileEnv) None
 
 -- What the drive of [mods] owes the store, without the scratch modules of a
 -- `medaka test` program: those in the directory of its entry.
-unscratched : List (String, String, List Decl) ->
-  StorePending ->
-  <IO> StorePending
+unscratched : List LoadedDecls -> StorePending -> <IO> StorePending
 unscratched mods pending =
   if isNone (getEnv siblingTargetEnv)
     && optionOr "" (getEnv siblingStandInsEnv) == "" then
@@ -1113,7 +1110,7 @@ elaborateForTarget : Option StepKeys ->
   DriveInputs ->
   EntryKey ->
   Option TargetProfile ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List (String, String) ->
   ResolvedProgram ->
   (ElabResult, TcReport, DriveOutputs, List Diag)
@@ -1150,7 +1147,7 @@ elaborateForTarget keys _requirement inputs asyncDriver (Some p) modsWithPath pa
 -- The refusal `check --target` gives, located in the entry file, under the
 -- exit code that tells `build` it is a diagnostic.  An admitted program's
 -- target is published for the backend's extern check (`checkedTarget`).
-emitTargetGate : List (String, String, List Decl) ->
+emitTargetGate : List LoadedDecls ->
   List Decl ->
   Option TargetProfile ->
   List Diag ->
@@ -1171,7 +1168,7 @@ emitTargetGate modsWithPath _ (Some _) ds =
 -- envelope is returned, to be written once the emit has returned.
 emitJsonGate : String ->
   JsonFront ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List Decl ->
   List (String, List Diag) ->
   TcReport ->
@@ -1185,7 +1182,7 @@ emitJsonGate path front modsWithPath runtimeDecls buckets report profile refusal
       refused
     Ok cj =>
       emitResidualGate
-        (map modIdToPath modsWithPath)
+        (map idAndPath modsWithPath)
         (entryPathOf modsWithPath)
         report
       emitTargetGate modsWithPath runtimeDecls profile []
@@ -1196,7 +1193,7 @@ runEmitWith : ManifestRequirement ->
   EntryKey ->
   (ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
   EmitAsk ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
@@ -1231,7 +1228,7 @@ runEmitAsked : EmitAsk ->
   ManifestRequirement ->
   EntryKey ->
   (ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
@@ -1245,7 +1242,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
   -- verdict equal `check`'s; `emitElaborated` then mangles once, after the
   -- driver's wrap, renaming the elaborated trees
   -- (`mangleUnitsEv`).
-  let paths = map modIdToPath modsWithPath
+  let paths = map idAndPath modsWithPath
   let reported = match ask.askFront
     EmitResolved _ => paths
     EmitJson _ front =>
@@ -1370,7 +1367,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
 -- build's and not the modules', so they join the buckets the gate prints and
 -- never the ones the check store keeps.
 withRegionSiteWarnings : List Decl ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List (String, List Diag) ->
   <IO> List (String, List Diag)
 withRegionSiteWarnings coreDecls modsWithPath buckets =
@@ -1381,8 +1378,7 @@ withRegionSiteWarnings coreDecls modsWithPath buckets =
     else
       unknownSites
         asked
-        ((preludeModuleId, coreDecls)
-          :: map ((mid, _, decls) => (mid, decls)) modsWithPath)
+        ((preludeModuleId, coreDecls) :: map idAndDecls modsWithPath)
   let warnings =
     map
       (name =>
@@ -1463,7 +1459,7 @@ emitElaborated sibling outputs requirement asyncDriver emitTail runtimeDecls cor
 -- the loader's (module, path, decls): its `Async` main is run by
 -- `runMain`.
 export
-driveEmitLocated : (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+driveEmitLocated : (List LoadedDecls -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveEmitLocated emitTail =
   driveEmitLocatedFirst (_ _ _ => DriveWhole (everyBody ())) emitTail
@@ -1473,17 +1469,15 @@ driveEmitLocated emitTail =
 -- loaded modules and a drive of the part whose entry text it is given, to the
 -- emit tail it is given.
 export
-driveEmitLocatedFirst : ((String, String) -> List (String, String, List Decl) -> (PartAsk -> (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
-  (List (String, String, List Decl) -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
+driveEmitLocatedFirst : ((String, String) -> List LoadedDecls -> (PartAsk -> (List LoadedDecls -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) -> <IO | e> Unit) -> <IO | e> FirstLook) ->
+  (List LoadedDecls -> ManifestRequirement -> DriveOutputs -> ProgramFacts -> List Decl -> List Decl -> List (String, List Decl) -> <IO | e> Unit) ->
   <IO | e> Unit
 driveEmitLocatedFirst first emitTail =
   let driven =
     tail ask mods =>
       runEmitAsked
         ask
-        (CheckedEntry
-          (mainEntryKey (map ((mid, _, decls) => (mid, decls)) mods))
-          ExecutedMain)
+        (CheckedEntry (mainEntryKey (map idAndDecls mods)) ExecutedMain)
         (asyncMainDriver ())
         (tail mods)
         mods
@@ -1604,7 +1598,7 @@ driveParseSources render = match args ()
 -- (module, path, decls) and [modules1] the elaborated modules; the entry path is
 -- argv[2] (`<runtime> <core> <entry> [root ...]`).
 export
-stampSiteFiles : List (String, String, List Decl) ->
+stampSiteFiles : List LoadedDecls ->
   List (String, List Decl) ->
   <IO> List (String, List Decl)
 stampSiteFiles mods modules1 =
@@ -1613,7 +1607,7 @@ stampSiteFiles mods modules1 =
 
 -- Each module of [mods] with the path `stampSiteFiles` stamps into it, in order.
 export
-siteFilesOf : List (String, String, List Decl) -> <IO> List (String, String)
+siteFilesOf : List LoadedDecls -> <IO> List (String, String)
 siteFilesOf mods =
   let base = siteBaseOfArgs (args ())
   map (modulePath base) mods
@@ -1654,10 +1648,8 @@ siteBaseOfArgs _ = None
 -- The path is the loader's, the spelling `medaka run` prints, unless the
 -- entry's project names a `site-root` (`driver.loader.manifestSiteRoot`): a
 -- path under that directory is then written relative to it.
-modulePath : Option String ->
-  (String, String, List Decl) ->
-  <IO> (String, String)
-modulePath base (mid, path, _) = (mid, sitePath base path)
+modulePath : Option String -> LoadedDecls -> <IO> (String, String)
+modulePath base m = (m.modId, sitePath base m.path)
 
 -- The canonical `site-root` directory of [entry]'s project, found from the
 -- directory its package is found from over [stdlibDir] (`entryDirOf`), if it

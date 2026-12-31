@@ -54,10 +54,10 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.desugar.{desugarIn}
 import driver.loader.{
   loadProgramFilesUsing, stdinEntry, readStdinProgram, stdinReadOverride,
-  typedFile, targetEntryRoots, dropPathTriple, modIdToPath, projectTrust,
-  heldTrust, foreignFiles, heldEntryTrust, moduleNameOf, stdlibOwnership,
-  scratchOwnership, LoadedDecls, loadedSourceOf, loadedSourceDigest,
-  noteStandIn, readTargetE, stdinPath
+  typedFile, targetEntryRoots, idAndDecls, idAndPath, projectTrust, heldTrust,
+  foreignFiles, heldEntryTrust, moduleNameOf, stdlibOwnership, scratchOwnership,
+  LoadedDecls(..), loadedSourceOf, loadedSourceDigest, noteStandIn, readTargetE,
+  stdinPath
 }
 import driver.front_gate.{loadFailureDiags, loadFailureText}
 import driver.judge_text.{judgeText}
@@ -389,10 +389,10 @@ runSlot facts = do
     None
 
 moduleField : LoadedDecls -> Option String
-moduleField (mid, path, _) =
+moduleField m =
   map
-    (src => framedFields [mid, path, loadedSourceDigest path src])
-    (loadedSourceOf path)
+    (src => framedFields [m.modId, m.path, loadedSourceDigest m.path src])
+    (loadedSourceOf m.path)
 
 boolField : Bool -> String
 boolField flag = if flag then "1" else "0"
@@ -689,12 +689,12 @@ prepareInvocation invocation sourcesMatch argv =
             if first && not jsonMode then emitOverrideNotes notes
             mp
       let probed = loadWith probeParser readEntry True
-      let probedMods = map dropPathTriple probed
+      let probedMods = map idAndDecls probed
       match (invocation, last probedMods)
         (ProbeBuild { sourceTarget }, Some (mid, _)) =>
           noteStandIn stdlibDir mid sourceTarget
         _ => ()
-      let pathMap = map modIdToPath probed
+      let pathMap = map idAndPath probed
       modulePathMap := pathMap
       match (invocation, terms.policy)
         (UserRun, Some held) if not jsonMode =>
@@ -754,7 +754,7 @@ prepareInvocation invocation sourcesMatch argv =
                 (wholeAfter parts parseModule)
                 (readAsLoaded probed readEntry)
                 False
-          let mods = map dropPathTriple modsWithPath
+          let mods = map idAndDecls modsWithPath
           let rtD = desugaredPrelude rsrc
           let coreD = desugaredPrelude csrc
           let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
@@ -854,7 +854,7 @@ prepareInvocation invocation sourcesMatch argv =
                     (PerfMarks perfT0 perfTCheck allocCheck opCheck))
           -- An import graph reports paths relative to the root.
           match modsWithPath
-            [(_, file, _)] =>
+            [only] =>
               let tsrc = if isStdin then stdinText else readFileSafe target
               let diags = flatMap snd front.foDiags
               match (filter diagIsError diags, front.foDriven)
@@ -876,13 +876,15 @@ prepareInvocation invocation sourcesMatch argv =
                         pathMap
                         mods
                         analysis
-                      execute (allWarnTriples tsrc file diags)
+                      execute (allWarnTriples tsrc only.path diags)
                 (errs, _) => match jsonMode
                   True => rejectedJson [(target, tsrc, diags)]
                   False =>
                     rejected
                       (joinNl
-                        (map (ppDiagCliLines (srcLinesArr tsrc) file) errs))
+                        (map
+                          (ppDiagCliLines (srcLinesArr tsrc) only.path)
+                          errs))
             _ => match front.foDriven
               None => match jsonMode
                 True =>

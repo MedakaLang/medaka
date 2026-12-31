@@ -30,8 +30,8 @@ import frontend.desugar.{desugarIn}
 import tools.target_parse.{parseTargetResult, targetExamples}
 import tools.test_manifest.{testsRefusal, testsSource}
 import driver.loader.{
-  loadProgramFilesLocatedE, heldSourceOverride, readKeptTarget,
-  targetSearchRoots, dropPathTriple, modIdToPath, heldTrust, stdlibOwnership
+  LoadedDecls(..), loadProgramFilesLocatedE, heldSourceOverride, readKeptTarget,
+  targetSearchRoots, idAndDecls, idAndPath, heldTrust, stdlibOwnership
 }
 import driver.front_gate.{loadFailureText}
 import driver.diagnostics.{
@@ -284,13 +284,13 @@ analyzeLoaded : PreludeInputs ->
   List String ->
   String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> Result String EntryAnalysis
 analyzeLoaded prelude target roots stdlibDir fns modsWithPath =
   let rsrc = prelude.pnRuntimeSrc
   let csrc = prelude.pnCoreSrc
-  let mods = map dropPathTriple modsWithPath
-  let pathMap = map modIdToPath modsWithPath
+  let mods = map idAndDecls modsWithPath
+  let pathMap = map idAndPath modsWithPath
   -- A sample run that fails names the file of the module it failed in.
   modulePathMap := pathMap
   let (trusted, classes) = heldTrust target roots stdlibDir mods

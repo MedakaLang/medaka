@@ -12,7 +12,7 @@ import frontend.ast.{Decl(..), Loc(..)}
 import list.{last, partition}
 import support.ordmap.{OrdMap, omHasKey}
 import types.typecheck.{TcDiag(..)}
-import driver.loader.{loadedSourceOf}
+import driver.loader.{LoadedDecls(..), loadedSourceOf}
 import support.util.{joinNl, startsWith}
 import backend.llvm_symbols as LlvmSymbols
 
@@ -131,7 +131,7 @@ isCompositionWarn _ = False
 -- (`projectWarnings`).  The main-shape warning rides last, as in `check`.
 export
 emitGateDiags : (Unit -> <IO> OrdMap Unit) ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List (String, List Diag) ->
   <IO> (List String, List String)
 emitGateDiags foreignOf modsWithPath buckets =
@@ -145,13 +145,13 @@ emitGateDiags foreignOf modsWithPath buckets =
 -- `main`'s shape warning as a renderable triple against the ENTRY module's own
 -- file.  `mainShapeWarnings` reads `mainSchemeRef`, so the caller's elaboration
 -- must already have run over this graph.
-mainShapeTriple : List (String, String, List Decl) ->
-  <IO> List (String, String, List Diag)
+mainShapeTriple : List LoadedDecls -> <IO> List (String, String, List Diag)
 mainShapeTriple mods = match last mods
   None => []
-  Some (_, path, decls) => match mainShapeWarnings [] [] [] decls
-    [] => []
-    ws => [readDiagSrc (path, ws)]
+  Some (LoadedDecls { path, decls, ... }) =>
+    match mainShapeWarnings [] [] [] decls
+      [] => []
+      ws => [readDiagSrc (path, ws)]
 
 -- [path] below the install root, or [path] itself when it is not there: a stdlib
 -- module is loaded by an absolute path, and the envelope names it `stdlib/list.mdk`

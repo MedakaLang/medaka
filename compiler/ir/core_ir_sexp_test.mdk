@@ -56,7 +56,7 @@ import ir.dce.{dceFilter}
 import backend.core_validate.{validateBinderStamps}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import driver.loader.{
-  dropPathTriple,
+  idAndDecls,
   loadErrorMessage,
   loadProgramFilesLocatedE,
   stdlibOwnership,
@@ -566,7 +566,7 @@ loweredEntry runtimeDecls coreDecls entry roots =
   match loadProgramFilesLocatedE (_ => None) entry roots
     Err e => Err (loadErrorMessage e)
     Ok mods =>
-      let pairs = map dropPathTriple mods
+      let pairs = map idAndDecls mods
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership entry roots (underRoot "stdlib") pairs
       let (elab, _, outputs) =

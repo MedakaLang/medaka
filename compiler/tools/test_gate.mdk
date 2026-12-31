@@ -10,8 +10,8 @@ import tools.target_parse.{TestTarget}
 import frontend.resolve.{ResolvedProgram, resolvedErrorsByFile}
 import frontend.resolve_trust.{TrustClasses}
 import driver.loader.{
-  modIdToPath, LoadError, readSource, projectTrust, heldTrust, EntryTrust,
-  entryTrust, heldEntryTrust
+  LoadedDecls(..), idAndPath, LoadError, readSource, projectTrust, heldTrust,
+  EntryTrust, entryTrust, heldEntryTrust
 }
 import tools.probe_transcript.{testPolicyRef}
 import support.ordmap.{OrdMap, omLookup}
@@ -97,7 +97,7 @@ diagnosticGate sources results =
 export
 resolveGate : List String ->
   OrdMap String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   ResolvedProgram ->
   <IO> Option TestReportError
 resolveGate roots sources mods written =
@@ -107,7 +107,7 @@ resolveGate roots sources mods written =
       ((file, errs) => (file, map diagOfResError errs))
       (hintResErrorPairs
         (stdlibExportsReader roots)
-        (resolvedErrorsByFile (map modIdToPath mods) written)))
+        (resolvedErrorsByFile (map idAndPath mods) written)))
 
 -- What a gate's refusal prints: [err]'s diagnostics under the line that says
 -- which kind of fault refused the file.

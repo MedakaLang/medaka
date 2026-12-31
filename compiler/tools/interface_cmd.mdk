@@ -47,7 +47,7 @@ import driver.stdlib_exports.{stdlibExportsReader}
 import driver.diag_text.{ppDiagCliSrc}
 import driver.loader.{
   isPreludeFile, loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust,
-  dropPathTriple
+  idAndDecls
 }
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parser.{parseLocated}
@@ -411,7 +411,7 @@ probeDiagnostics inputs probe =
           exports
           (openQuery (freshLoad (_ => None) entry roots rt core)))
     Ok (mods, _) =>
-      let pairs = map dropPathTriple mods
+      let pairs = map idAndDecls mods
       let (flat, owned) = stdlibOwnership entry roots inputs.pnStdlibDir pairs
       let chain = chainKeyOf entry roots
       let record =

@@ -7,7 +7,7 @@ import frontend.resolve.{ResolvedModule}
 import frontend.visibility.{ModuleExports, useModuleIds}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys, omRestrict}
 import types.tc_types.{DriveOutputs(..)}
-import driver.loader.{loadedSourceOf}
+import driver.loader.{LoadedDecls(..), loadedSourceOf}
 import support.util.{joinNl, anyList, allList, filterList, lenKey}
 import backend.llvm_symbols as LlvmSymbols
 
@@ -120,13 +120,13 @@ export
 servedPass : PassSlot a ->
   Option String ->
   OrdMap Int ->
-  (String, String, List Decl) ->
+  LoadedDecls ->
   (Unit -> <e> (List Diag, a)) ->
   <e> (List Diag, a, Option Int)
 servedPass _ None _ _ compute =
   let (diags, value) = compute ()
   (diags, value, None)
-servedPass slot (Some g) ids (mid, path, prog) compute =
+servedPass slot (Some g) ids (LoadedDecls { modId = mid, path, decls = prog }) compute =
   match loadedSourceOf path
     None =>
       let (diags, value) = compute ()
@@ -166,20 +166,19 @@ servedPass slot (Some g) ids (mid, path, prog) compute =
 export
 foldGraphPart : String ->
   DriveOutputs ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   Int ->
   OrdMap (List Decl) ->
   Option String
 foldGraphPart chainFull outputs mods count pool =
   let declarers =
     filterList
-      ((mid, _, _) =>
-        anyList declaresInterface (optionOr [] (omLookup mid pool)))
+      (m => anyList declaresInterface (optionOr [] (omLookup m.modId pool)))
       mods
   let rows =
     map
-      ((_, path, _) =>
-        map (src => "\{lenKey path}\{lenKey src}") (loadedSourceOf path))
+      (m =>
+        map (src => "\{lenKey m.path}\{lenKey src}") (loadedSourceOf m.path))
       declarers
   if allList isSome rows then
     Some

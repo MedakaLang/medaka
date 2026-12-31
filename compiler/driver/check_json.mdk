@@ -27,8 +27,8 @@ import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..), TraceSink}
 import types.target_profile.{selectedProfile}
 import driver.loader.{
-  LoadError(..), LoadedDecls, ModuleParser, OverrideNote(..), textEntry,
-  loadProgramFilesUsing, dropPathTriple, projectTrust, stdlibOwnership,
+  LoadError(..), LoadedDecls(..), ModuleParser, OverrideNote(..), textEntry,
+  loadProgramFilesUsing, idAndDecls, projectTrust, stdlibOwnership,
   targetSearchRoots, availableModulesText, entryDirectory, importWritten,
   missingModuleHelp, findProjectRootOrSelf, siblingPairsOf
 }
@@ -130,13 +130,13 @@ checkJsonFileParts files allowInternal prelude target =
           sfFull = _ => frontProgramOf modsWithPath [],
         })
       let (cj, hasErr) = match modsWithPath
-        [(_, _, decls)] =>
+        [LoadedDecls { decls, ... }] =>
           cjSingleParts target src decls (flatMap snd front.foDiags)
         _ =>
           cjGraphParts
             target
             stdlibDir
-            (map dropPathTriple modsWithPath)
+            (map idAndDecls modsWithPath)
             front.foDiags
       (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
 
@@ -174,10 +174,8 @@ loadJudgement stdlibDir text target le =
 
 -- The diagnostics [buckets] hold of the module [entry].
 export
-entryBucket : (String, String, List Decl) ->
-  List (String, List Diag) ->
-  List Diag
-entryBucket (_, path, _) buckets = optionOr [] (lookupAssoc path buckets)
+entryBucket : LoadedDecls -> List (String, List Diag) -> List Diag
+entryBucket entry buckets = optionOr [] (lookupAssoc entry.path buckets)
 
 -- The front end of `check --json` over the loaded program [modsWithPath], under the
 -- policy [policyOf] makes of the modules served from files and whether they are held
@@ -192,7 +190,7 @@ checkedFront : CheckFiles ->
 checkedFront files allowInternal prelude target modsWithPath policyOf =
   let stdlibDir = prelude.pnStdlibDir
   let roots = targetSearchRoots stdlibDir target
-  let mods = map dropPathTriple modsWithPath
+  let mods = map idAndDecls modsWithPath
   -- One trust set guards every module count, as in the human report.
   let (trusted, classes) = projectTrust target roots stdlibDir mods
   -- Who may stamp an FFI declaration: by the stdlib's root alone, where `trusted`
@@ -249,13 +247,13 @@ checkJsonText prelude src =
             stdlibDir)
       (cjLoadFailure judge textEntry src stdlibDir le, True)
     Ok (modsWithPath, _) => match modsWithPath
-      [(_, _, decls)] =>
+      [LoadedDecls { decls, ... }] =>
         cjSingleParts textEntry src decls (flatMap snd analysis.paDiags)
       _ =>
         cjGraphParts
           textEntry
           stdlibDir
-          (map dropPathTriple modsWithPath)
+          (map idAndDecls modsWithPath)
           analysis.paDiags
 
 -- [cj] with the notes of the replaced requirements added, each to the entry of

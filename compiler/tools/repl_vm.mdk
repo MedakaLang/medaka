@@ -68,13 +68,13 @@ loadLibraries : String ->
   <IO> Result String (List LibraryModule, List Decl)
 loadLibraries stdlibDir roots parsed source = do
   (modules, sources, entry) <- importedModules roots parsed source
-  let library (mid, path, decls) =
+  let library m =
     LibraryModule
-      mid
-      path
-      (optionOr "" (omLookup path sources))
-      decls
-      (startsWith "\{stdlibDir}/" path)
+      m.modId
+      m.path
+      (optionOr "" (omLookup m.path sources))
+      m.decls
+      (startsWith "\{stdlibDir}/" m.path)
   Ok (map library modules, entry)
 
 -- The host over the prelude [prelude] of the stdlib at [stdlibDir], whose

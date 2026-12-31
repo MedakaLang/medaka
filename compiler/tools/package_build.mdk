@@ -17,7 +17,7 @@ import types.typecheck.{
 }
 import driver.loader.{
   loadProgramFilesLocatedE, loadErrorMessage, stdinEntry, stdinReadOverride,
-  stdlibOwnership, modIdToPath, dropPathTriple, loadedSourceOf
+  stdlibOwnership, idAndPath, idAndDecls, loadedSourceOf
 }
 import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, internalFrontWalk
@@ -123,12 +123,12 @@ buildPackageAt runtimeP coreP stdlibRoot = do
       (stdinReadOverride (packageEntrySource ids))
       stdinEntry
       roots)
-  _ <- match packageStrays root (map modIdToPath loaded)
+  _ <- match packageStrays root (map idAndPath loaded)
     [] => Ok ()
     strays =>
       Err
         "package: modules read from outside the stdlib root \{root}: \{join ", " strays}"
-  let mods = map dropPathTriple loaded
+  let mods = map idAndDecls loaded
   entryId <- match last mods
     Some (mid, _) => Ok mid
     None => Err "package: the stdlib graph is empty"
@@ -155,7 +155,7 @@ buildPackageAt runtimeP coreP stdlibRoot = do
   let stamped =
     stampModulePaths
       (map
-        (loadedModule => packageFileName root (modIdToPath loadedModule))
+        (loadedModule => packageFileName root (idAndPath loadedModule))
         loaded)
       libraries
   let facts =
@@ -169,7 +169,7 @@ buildPackageAt runtimeP coreP stdlibRoot = do
     fold
       (acc (mid, path) => omInsert mid path acc)
       omEmpty
-      (map modIdToPath loaded)
+      (map idAndPath loaded)
   sources <- traverse
     (mid => match omLookup mid paths
       Some path => match loadedSourceOf path

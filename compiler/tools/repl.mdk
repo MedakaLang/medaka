@@ -46,7 +46,7 @@ import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
 import driver.stage_diags.{resDiagText}
 import driver.diag_text.{tcDiagText}
 import driver.loader.{
-  EntryTrust(..), LoadedDecls, dropPathTriple, entryTrust, loadErrorMessage,
+  EntryTrust(..), LoadedDecls(..), idAndDecls, entryTrust, loadErrorMessage,
   JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE, packageFaultsOf,
   projectTrust, stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
 }
@@ -247,9 +247,9 @@ importedModules roots parsed source =
   match load.jlResult
     Err fault => Err (loadErrorMessage fault)
     Ok (modules, _) => Ok (
-      filter ((mid, path, _) => path /= stdinEntry && mid /= "core") modules,
+      filter (m => m.path /= stdinEntry && m.modId /= "core") modules,
       load.jlSources,
-      flatMap thirdOf (filter ((_, path, _) => path == stdinEntry) modules),
+      flatMap (m => m.decls) (filter (m => m.path == stdinEntry) modules),
     )
 
 -- The roots the imports of a session resolve against: the working directory's
@@ -271,7 +271,7 @@ sessionImports session inputs =
         roots
         session.seParsed
         (joinWith "" (map fst importing))
-      let pairs = map dropPathTriple loaded
+      let pairs = map idAndDecls loaded
       let (trusted, classes) =
         projectTrust stdinEntry roots session.seStdlibDir pairs
       let (_, owned) =
@@ -331,9 +331,6 @@ runPipeline src newDecls =
 isImport : Decl -> Bool
 isImport (DUse _ _ _) = True
 isImport _ = False
-
-thirdOf : (a, b, c) -> c
-thirdOf (_, _, c) = c
 
 runSession : Session -> Imported -> List Decl -> <IO> PipelineResult
 runSession session imported combined =

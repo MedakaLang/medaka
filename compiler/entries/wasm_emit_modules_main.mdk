@@ -45,6 +45,7 @@ import backend.wasm_emit.{
   makeWasmEmitInput,
 }
 import backend.wasm_reach.{buildEmitPlanReachedWith}
+import driver.loader.{LoadedDecls(..)}
 import entries.entry_support.{
   driveEmitLocated,
   wasmConfigOfEnv,
@@ -77,7 +78,7 @@ oracleMain () = driveEmitLocated emitTail
 -- compiler-graph main) is unchanged → emitter output byte-identical.
 
 -- Build the explicit WasmGC input and emit an already-elaborated program.
-emitTail : List (String, String, List Decl) ->
+emitTail : List LoadedDecls ->
   ManifestRequirement ->
   DriveOutputs ->
   ProgramFacts ->
