@@ -116,18 +116,18 @@ scanRawChars src = dedentTripleInterp (scanRawUndedentedChars src)
 
 export
 scanRawUndedentedChars : Array Char -> List RawTok
-scanRawUndedentedChars src = scanAll ScanCursor {
+scanRawUndedentedChars src = scan ScanCursor {
   cursorSource = src,
   cursorPos = Ref 0,
   cursorFrame = Ref CodeFrame,
 }
 
-scanAll : ScanCursor -> List RawTok
-scanAll cursor = go ()
-  where
-    go () = match scanOne cursor !cursor.cursorPos
-      end@(REnd _) => [end]
-      token => token :: go ()
+-- A function of its own, which the Wasm emitter compiles to a loop: a token takes no
+-- frame of a browser's stack.
+scan : ScanCursor -> List RawTok
+scan cursor = match scanOne cursor !cursor.cursorPos
+  end@(REnd _) => [end]
+  token => token :: scan cursor
 
 moveTo : ScanCursor -> Int -> RawTok -> RawTok
 moveTo cursor next token =
@@ -619,9 +619,9 @@ notAnOperator _ pos c =
 (DTypeSig true "scanRawChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "RawTok"))))
 (DFunDef false "scanRawChars" ((PVar "src")) (EApp (EVar "dedentTripleInterp") (EApp (EVar "scanRawUndedentedChars") (EVar "src"))))
 (DTypeSig true "scanRawUndedentedChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "RawTok"))))
-(DFunDef false "scanRawUndedentedChars" ((PVar "src")) (EApp (EVar "scanAll") (ERecordCreate "ScanCursor" ((fa "cursorSource" (EVar "src")) (fa "cursorPos" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "cursorFrame" (EApp (EVar "Ref") (EVar "CodeFrame")))))))
-(DTypeSig false "scanAll" (TyFun (TyCon "ScanCursor") (TyApp (TyCon "List") (TyCon "RawTok"))))
-(DFunDef false "scanAll" ((PVar "cursor")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EApp (EVar "scanOne") (EVar "cursor")) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorPos"))) (arm (PAs "end" (PCon "REnd" PWild)) () (EListLit (EVar "end"))) (arm (PVar "token") () (EBinOp "::" (EVar "token") (EApp (EVar "go") (ELit LUnit)))))))) (EApp (EVar "go") (ELit LUnit))))
+(DFunDef false "scanRawUndedentedChars" ((PVar "src")) (EApp (EVar "scan") (ERecordCreate "ScanCursor" ((fa "cursorSource" (EVar "src")) (fa "cursorPos" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "cursorFrame" (EApp (EVar "Ref") (EVar "CodeFrame")))))))
+(DTypeSig false "scan" (TyFun (TyCon "ScanCursor") (TyApp (TyCon "List") (TyCon "RawTok"))))
+(DFunDef false "scan" ((PVar "cursor")) (EMatch (EApp (EApp (EVar "scanOne") (EVar "cursor")) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorPos"))) (arm (PAs "end" (PCon "REnd" PWild)) () (EListLit (EVar "end"))) (arm (PVar "token") () (EBinOp "::" (EVar "token") (EApp (EVar "scan") (EVar "cursor"))))))
 (DTypeSig false "moveTo" (TyFun (TyCon "ScanCursor") (TyFun (TyCon "Int") (TyFun (TyCon "RawTok") (TyCon "RawTok")))))
 (DFunDef false "moveTo" ((PVar "cursor") (PVar "next") (PVar "token")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cursor") "cursorPos")) (EVar "next"))) (DoExpr (EVar "token"))))
 (DTypeSig false "emit" (TyFun (TyCon "ScanCursor") (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "RawTok"))))))
@@ -841,9 +841,9 @@ notAnOperator _ pos c =
 (DTypeSig true "scanRawChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "RawTok"))))
 (DFunDef false "scanRawChars" ((PVar "src")) (EApp (EVar "dedentTripleInterp") (EApp (EVar "scanRawUndedentedChars") (EVar "src"))))
 (DTypeSig true "scanRawUndedentedChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyCon "List") (TyCon "RawTok"))))
-(DFunDef false "scanRawUndedentedChars" ((PVar "src")) (EApp (EVar "scanAll") (ERecordCreate "ScanCursor" ((fa "cursorSource" (EVar "src")) (fa "cursorPos" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "cursorFrame" (EApp (EVar "Ref") (EVar "CodeFrame")))))))
-(DTypeSig false "scanAll" (TyFun (TyCon "ScanCursor") (TyApp (TyCon "List") (TyCon "RawTok"))))
-(DFunDef false "scanAll" ((PVar "cursor")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EApp (EVar "scanOne") (EVar "cursor")) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorPos"))) (arm (PAs "end" (PCon "REnd" PWild)) () (EListLit (EVar "end"))) (arm (PVar "token") () (EBinOp "::" (EVar "token") (EApp (EVar "go") (ELit LUnit)))))))) (EApp (EVar "go") (ELit LUnit))))
+(DFunDef false "scanRawUndedentedChars" ((PVar "src")) (EApp (EVar "scan") (ERecordCreate "ScanCursor" ((fa "cursorSource" (EVar "src")) (fa "cursorPos" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "cursorFrame" (EApp (EVar "Ref") (EVar "CodeFrame")))))))
+(DTypeSig false "scan" (TyFun (TyCon "ScanCursor") (TyApp (TyCon "List") (TyCon "RawTok"))))
+(DFunDef false "scan" ((PVar "cursor")) (EMatch (EApp (EApp (EVar "scanOne") (EVar "cursor")) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorPos"))) (arm (PAs "end" (PCon "REnd" PWild)) () (EListLit (EVar "end"))) (arm (PVar "token") () (EBinOp "::" (EVar "token") (EApp (EVar "scan") (EVar "cursor"))))))
 (DTypeSig false "moveTo" (TyFun (TyCon "ScanCursor") (TyFun (TyCon "Int") (TyFun (TyCon "RawTok") (TyCon "RawTok")))))
 (DFunDef false "moveTo" ((PVar "cursor") (PVar "next") (PVar "token")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cursor") "cursorPos")) (EVar "next"))) (DoExpr (EVar "token"))))
 (DTypeSig false "emit" (TyFun (TyCon "ScanCursor") (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "RawTok"))))))

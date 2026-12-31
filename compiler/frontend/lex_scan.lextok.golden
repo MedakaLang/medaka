@@ -553,7 +553,7 @@ NEWLINE
 IDENT "scanRawUndedentedChars"
 IDENT "src"
 EQUAL
-IDENT "scanAll"
+IDENT "scan"
 UPPER "ScanCursor"
 LBRACE
 IDENT "cursorSource"
@@ -572,25 +572,15 @@ UPPER "CodeFrame"
 COMMA
 RBRACE
 NEWLINE
-IDENT "scanAll"
+IDENT "scan"
 COLON
 UPPER "ScanCursor"
 ARROW
 UPPER "List"
 UPPER "RawTok"
 NEWLINE
-IDENT "scanAll"
+IDENT "scan"
 IDENT "cursor"
-EQUAL
-IDENT "go"
-LPAREN
-RPAREN
-INDENT
-WHERE
-INDENT
-IDENT "go"
-LPAREN
-RPAREN
 EQUAL
 MATCH
 IDENT "scanOne"
@@ -615,13 +605,8 @@ IDENT "token"
 FAT_ARROW
 IDENT "token"
 CONS
-IDENT "go"
-LPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
+IDENT "scan"
+IDENT "cursor"
 NEWLINE
 DEDENT
 NEWLINE

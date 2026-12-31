@@ -34,7 +34,7 @@ openingLiteral : Array Char -> Int -> LiteralCursor
 opensByteLiteral : Array Char -> Int -> Bool
 opensRawLiteral : Array Char -> Int -> Bool
 pairOp : Char -> Char -> Option Token
-scanAll : ScanCursor -> List RawTok
+scan : ScanCursor -> List RawTok
 scanAt : ScanCursor -> Array Char -> Int -> Char -> RawTok
 scanBacktick : ScanCursor -> Array Char -> Int -> RawTok
 scanBlockComment : ScanCursor -> Array Char -> Int -> RawTok

@@ -112,18 +112,18 @@ scanRawChars src = dedentTripleInterp (scanRawUndedentedChars src)
 
 export
 scanRawUndedentedChars : Array Char -> List RawTok
-scanRawUndedentedChars src = scanAll ScanCursor {
+scanRawUndedentedChars src = scan ScanCursor {
   cursorSource = src,
   cursorPos = Ref 0,
   cursorFrame = Ref CodeFrame,
 }
 
-scanAll : ScanCursor -> List RawTok
-scanAll cursor = go ()
-  where
-    go () = match scanOne cursor !cursor.cursorPos
-      end@(REnd _) => [end]
-      token => token :: go ()
+-- A function of its own, which the Wasm emitter compiles to a loop: a token takes no
+-- frame of a browser's stack.
+scan : ScanCursor -> List RawTok
+scan cursor = match scanOne cursor !cursor.cursorPos
+  end@(REnd _) => [end]
+  token => token :: scan cursor
 
 moveTo : ScanCursor -> Int -> RawTok -> RawTok
 moveTo cursor next token =
