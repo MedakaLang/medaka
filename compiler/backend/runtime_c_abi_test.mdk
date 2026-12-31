@@ -5,7 +5,7 @@ import backend.llvm_preamble.{
   RuntimeDecl(..), runtimeDecls, ffiRuntimeDecls, siteTrapDecls, siteTrapDecl,
   declareLine
 }
-import test.{expectAll, expectEqual, expectOkThen, expectAtLeast}
+import test.{expectAll, expectEqual, expectNone, expectOkThen, expectAtLeast}
 
 test "runtime descriptors classify representations and reject unknown types" = expectAll
   [
@@ -83,7 +83,7 @@ test "located traps and panic carry the emitted noreturn prototypes" = expectAll
     expectEqual
       (Some "declare void @mdk_variant_update_miss_at(i64, i64) noreturn")
       (map declareLine (siteTrapDecl "mdk_variant_update_miss")),
-    expectEqual None (siteTrapDecl "unknown"),
+    expectNone (siteTrapDecl "unknown"),
     expectEqual
       ["declare void @mdk_panic(i64) noreturn"]
       (map

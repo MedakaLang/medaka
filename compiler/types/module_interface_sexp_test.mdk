@@ -937,7 +937,7 @@ test "an empty compiler identity is stale on either side" =
     ),
     (
       "both are stamped alike",
-      expectEqual None (keyDifference expected expected),
+      expectNone (keyDifference expected expected),
     ),
   ]
 

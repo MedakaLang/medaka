@@ -13,6 +13,7 @@ import test.{
   Expectation(..),
   expectEach,
   expectEqual,
+  expectNone,
   expectTextContainsAll,
   expectTrue,
   fail,
@@ -151,25 +152,25 @@ test "a subject in a subdirectory is named by its dotted id" =
   expectEqual (Some "real.h") (sibling "\{proj}/real/h_test.mdk")
 
 test "a test file in another directory than its subject has no subject" =
-  expectEqual None (sibling "\{proj}/sub/f_test.mdk")
+  expectNone (sibling "\{proj}/sub/f_test.mdk")
 
 test "a nested project's test file does not pair with the outer project's subject" =
-  expectEqual None (sibling "\{proj}/nested/x_test.mdk")
+  expectNone (sibling "\{proj}/nested/x_test.mdk")
 
 test "a nested project's own pair is a sibling" =
   expectEqual (Some "nested.g") (sibling "\{proj}/nested/g_test.mdk")
 
 test "a user-root net_test.mdk is not the sibling of stdlib net" =
-  expectEqual None (sibling "\{proj}/net_test.mdk")
+  expectNone (sibling "\{proj}/net_test.mdk")
 
 test "a test of a test file is not a sibling" =
-  expectEqual None (sibling "\{proj}/c_test_test.mdk")
+  expectNone (sibling "\{proj}/c_test_test.mdk")
 
 test "a test file with no subject file has no subject" =
-  expectEqual None (sibling "\{proj}/b_test.mdk")
+  expectNone (sibling "\{proj}/b_test.mdk")
 
 test "a file without the test suffix has no subject" =
-  expectEqual None (sibling "\{proj}/a.mdk")
+  expectNone (sibling "\{proj}/a.mdk")
 
 test "a symlinked directory decides as its target does" =
   expectEqual
@@ -180,7 +181,7 @@ test "a symlinked test file decides as its target does" =
   expectEqual (Some "real.j") (sibling "\{proj}/real/i_test.mdk")
 
 test "a subject symlinked into another directory is not in the test file's directory" =
-  expectEqual None (sibling "\{proj}/real/k_test.mdk")
+  expectNone (sibling "\{proj}/real/k_test.mdk")
 
 test "a real stdlib pair is a sibling" =
   expectEqual (Some "json") (sibling "stdlib/json_test.mdk")
@@ -2077,7 +2078,7 @@ test "the finder answers the derived root for the home and walks for any other d
     ),
     (
       "a directory under no project has no root",
-      expectEqual None (projectRootFrom (claimed "\{dir}/a/src") "\{dir}/loose"),
+      expectNone (projectRootFrom (claimed "\{dir}/a/src") "\{dir}/loose"),
     ),
   ])
 

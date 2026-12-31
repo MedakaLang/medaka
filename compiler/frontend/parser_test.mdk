@@ -1695,7 +1695,7 @@ test "a brace-opened record with no base is answered with the constructor form" 
 
 test "the guard of fmt --write says what the parser says of text that does not parse" = expectAll
   [
-    expectEqual None (formattedParseFault "f n = n\n"),
+    expectNone (formattedParseFault "f n = n\n"),
     expectEqual
       (Some "unexpected `where`")
       (formattedParseFault """

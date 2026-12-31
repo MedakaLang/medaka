@@ -1,19 +1,8 @@
-# test/lint_rule_lists.sh -- the lint rule lists the hook and the CI twin enforce.
+# test/lint_rule_lists.sh -- the lint rule lists that an installed commit hook derives.
 #
-# Sourced by .githooks/pre-commit and test/diff_compiler_lint_baseline.sh, so the
-# two derive the SAME lists one way.  The caller defines `rule_names ARGS...`
-# (`medaka lint --list-rules --names ARGS`); nothing here names a rule.
-#
-# After `derive_lint_rules`:
-#   LINT_CROSS       gated rules with a cross-file tier, comma-separated
-#   LINT_BASELINED   baselined rules, comma-separated (may be EMPTY: draining the
-#                    last one must not leave a dangling comma in --only)
-#   LINT_GATED_FILE  gated per-file rules that are not also cross-file
-#   LINT_DENY        every gated rule: per-file plus cross-file
-#   LINT_ONLY        --only= value: LINT_DENY plus the baselined rules
-# A rule that exists as both a same-file rule and a cross-file rule under one
-# name (rule-duplicate-body) is named once, in LINT_CROSS; naming it selects both
-# tiers.
+# Kept for hooks installed (.git/hooks/pre-commit) before `medaka-lint.toml`: they
+# source this file from whichever tree they commit in. The hook and the gate of this
+# tree do not read it. Nothing here names a rule; the caller defines `rule_names`.
 
 csv() { paste -sd, - ; }
 

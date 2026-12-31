@@ -5,7 +5,7 @@ import tools.lsp_publish.{
 import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
 import support.diag_codes.{DiagCode(..)}
 import list.{drop, take}
-import test.{expectEach, expectEqual}
+import test.{expectEach, expectEqual, expectNone}
 
 graphFault : String -> Diag
 graphFault msg = mkDiag SevError RPackageManifest msg None
@@ -208,8 +208,8 @@ test "a document analysed twice in one project has not moved" =
   let (afterClose, _) =
     homing mainUri "/w/other" (snd (closing mainUri [] homed))
   expectEach [
-    ("the first analysis has no previous home", expectEqual None first),
-    ("the same project twice reports no move", expectEqual None second),
+    ("the first analysis has no previous home", expectNone first),
+    ("the same project twice reports no move", expectNone second),
     (
       "a closed document's home is kept",
       expectEqual (Some "/w/app") afterClose,
@@ -668,9 +668,9 @@ test "a URI names a local file only through file: on this machine" = expectEach
       expectEqual (Some "/p") (uriLocalPath "FILE://LocalHost/p"),
     ),
     ("no authority", expectEqual (Some "/p") (uriLocalPath "file:/p")),
-    ("another host", expectEqual None (uriLocalPath "file://otherhost/p")),
-    ("another scheme", expectEqual None (uriLocalPath "untitled:Untitled-1")),
-    ("no path", expectEqual None (uriLocalPath "file://localhost")),
+    ("another host", expectNone (uriLocalPath "file://otherhost/p")),
+    ("another scheme", expectNone (uriLocalPath "untitled:Untitled-1")),
+    ("no path", expectNone (uriLocalPath "file://localhost")),
     (
       "a query is not the path",
       expectEqual (Some "/p") (uriLocalPath "file:///p?x=1"),
@@ -705,7 +705,7 @@ test "a URI names a local file only through file: on this machine" = expectEach
     ),
     (
       "a query on another scheme",
-      expectEqual None (uriLocalPath "untitled:x?y"),
+      expectNone (uriLocalPath "untitled:x?y"),
     ),
     (
       "a scheme-less path keeps ? and #",

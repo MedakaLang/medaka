@@ -47,6 +47,7 @@ import tools.lint_rule_shell_interpolation as ShellInterpolation
 import tools.lint_rule_hashed_raw_block as HashedRawBlock
 import tools.lint_rule_internal_test_bool_helper as TestBoolHelper
 import tools.lint_rule_internal_test_equal_in_true as TestEqualInTrue
+import tools.lint_rule_internal_test_equal_none as TestEqualNone
 import tools.lint_rule_unused_import as UnusedImport
 import tools.lint_rule_unused_param as UnusedParam
 import tools.lint_rule_unused_local as UnusedLocal
@@ -121,6 +122,7 @@ perFileRules = [
   TestBoolLiteralEqual.rule,
   TestBoolHelper.rule,
   TestEqualInTrue.rule,
+  TestEqualNone.rule,
   PreludeShadow.rule,
   AccumulatorAppend.rule,
   ResliceInLoop.rule,

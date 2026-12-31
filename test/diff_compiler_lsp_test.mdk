@@ -32,7 +32,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
                 ["byte-pinned", "not rewritten"]
                 (render (optionOr JNull (replyTo 1 objs))),
             ),
-            ("pinned has no result", expectEqual None (resultTo 1 objs)),
+            ("pinned has no result", expectNone (resultTo 1 objs)),
             (
               "clean pinned file earns no edit",
               expectEqual (Some (jArray [])) (resultTo 2 objs),
@@ -189,6 +189,7 @@ import test.{
   expectTrue,
   expectEach,
   expectEqual,
+  expectNone,
   expectTextContainsAll,
 }
 import test_process.{makeSymlink, medakaBin, medakaRoot, withScratchDir}
@@ -3990,43 +3991,43 @@ test "a buffer that does not parse is judged against its package graph" = withSc
 
 -- The code and first line of each diagnostic of the last publication on [uri].
 codesAndLines : List Json -> String -> List (Option Json, Option Json)
-codesAndLines objs uri = map
-  (d => (
-    get "code" d,
-    andThen (andThen (get "range" d) (get "start")) (get "line"),
-  ))
-  (onUri objs uri)
+codesAndLines objs uri =
+  map
+    (d => (
+      get "code" d,
+      andThen (andThen (get "range" d) (get "start")) (get "line"),
+    ))
+    (onUri objs uri)
 
-test "a buffer that does not parse shows each syntax error, and the errors of the rest" =
-  withScratchDir
-    (dir =>
-      let uri = "file://\{realDir dir}/main.mdk"
-      let body = "f x = x $ 1\n\ng x = nosuch x\n\nh x = x $ 2\n\nk : Int -> String\nk n = n + 1\n"
-      let shown text =
-        let (errors, out) = drive [didOpenMsg uri text, bye]
-        map (objs => (errors, codesAndLines objs uri)) (decodeFrames out)
-      let expected line =
-        let at code n = (Some (JString code), Some (JInt (line + n)))
-        Ok
-          (
-            [],
-            [
-              at "L-HS-DOLLAR" 0,
-              at "L-HS-DOLLAR" 4,
-              at "R-UNBOUND" 2,
-              at "T-TYPE-MISMATCH" 7,
-            ],
-          )
-      expectEach [
-        (
-          "a buffer without imports",
-          expectEqual (expected 0) (shown body),
-        ),
-        (
-          "a buffer with one",
-          expectEqual (expected 2) (shown "import list.{sort}\n\n\{body}"),
-        ),
-      ])
+test "a buffer that does not parse shows each syntax error, and the errors of the rest" = withScratchDir
+  (dir =>
+    let uri = "file://\{realDir dir}/main.mdk"
+    let body =
+      "f x = x $ 1\n\ng x = nosuch x\n\nh x = x $ 2\n\nk : Int -> String\nk n = n + 1\n"
+    let shown text =
+      let (errors, out) = drive [didOpenMsg uri text, bye]
+      map (objs => (errors, codesAndLines objs uri)) (decodeFrames out)
+    let expected line =
+      let at code n = (Some (JString code), Some (JInt (line + n)))
+      Ok (
+        [],
+        [
+          at "L-HS-DOLLAR" 0,
+          at "L-HS-DOLLAR" 4,
+          at "R-UNBOUND" 2,
+          at "T-TYPE-MISMATCH" 7,
+        ],
+      )
+    expectEach [
+      (
+        "a buffer without imports",
+        expectEqual (expected 0) (shown body),
+      ),
+      (
+        "a buffer with one",
+        expectEqual (expected 2) (shown "import list.{sort}\n\n\{body}"),
+      ),
+    ])
 
 -- An importer of `dep`'s module `m`.
 depMMain : String
@@ -5875,7 +5876,7 @@ test "unfixable parse diagnostic has no snapshot identity" =
     Err e => fail e
     Ok objs => match publishes objs
       pub :: _ => match diagsOf pub
-        d :: _ => expectEqual None (get "data" d)
+        d :: _ => expectNone (get "data" d)
         [] => fail "expected diagnostic"
       [] => fail "expected publication"
 

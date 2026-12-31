@@ -7,7 +7,7 @@ import frontend.parse_diagnostic.{
   ParseDiagnostic(..), ParseEdit(..), EditApplicability(..),
   ParseDiagnosticKind(..)
 }
-import test.{expectEach, expectEqual}
+import test.{expectEach, expectEqual, expectNone}
 import json.{Json(..), jObject, jArray, get}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 import driver.diagnostic_value.{
@@ -145,8 +145,8 @@ test "adapter selects the first machine edit" =
             (path, (sl, sc), (el, ec), replacement))
           fix
   expectEach [
-    ("no edit", expectEqual None (selected [])),
-    ("human only", expectEqual None (selected [human])),
+    ("no edit", expectNone (selected [])),
+    ("human only", expectNone (selected [human])),
     (
       "first machine",
       expectEqual
@@ -217,7 +217,7 @@ test "a fix whose location does not fit its text is omitted, the diagnostic stay
     ),
     (
       "single edit past the end",
-      expectEqual None (fixOf (diagnostic (Some (Fix past "x")))),
+      expectNone (fixOf (diagnostic (Some (Fix past "x")))),
     ),
     (
       "fitting multi edit",
@@ -239,8 +239,7 @@ test "a fix whose location does not fit its text is omitted, the diagnostic stay
     ),
     (
       "multi edit with one edit past the end",
-      expectEqual
-        None
+      expectNone
         (fixOf (diagnostic (Some (FixEdits "safe" [(fits, "x"), (past, "y")])))),
     ),
     (

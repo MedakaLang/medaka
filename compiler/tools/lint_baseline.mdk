@@ -234,6 +234,8 @@ export
 diagCodeOf : Diag -> String
 diagCodeOf (Diag _ code _ _ _ _ _) = diagIdText code
 
+-- `applyFindingDeny` for serialized diagnostics.
+export
 promoteDiags : List String -> List Diag -> List Diag
 promoteDiags [] diags = diags
 promoteDiags names diags = map (d => promoteDiag names d) diags

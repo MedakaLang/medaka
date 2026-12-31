@@ -2,8 +2,8 @@
 -- an error, and the matcher's metavariable, side-condition and nesting rules.
 
 import test.{
-  expectSatisfies, Expectation, expectEach, expectEqual, expectErr, expectFalse,
-  expectOk, expectTrue
+  expectSatisfies, Expectation, expectEach, expectEqual, expectNone, expectErr,
+  expectFalse, expectOk, expectTrue
 }
 import frontend.ast.{Decl(..), Expr}
 import frontend.parser.{parseResult}
@@ -244,5 +244,5 @@ test "a rewrite that writes a name the file binds says whose name is meant" = ex
 test "the empty list is a template" = expectEach [
   ("equal", expectEqual (Some True) (fixOf "nil xs = xs == []\n")),
   ("not equal", expectEqual (Some True) (fixOf "full xs = [] /= xs\n")),
-  ("a one-element list", expectEqual None (fixOf "one xs = xs == [1]\n")),
+  ("a one-element list", expectNone (fixOf "one xs = xs == [1]\n")),
 ]

@@ -373,6 +373,7 @@ importName path = match moduleStem path
 -- The `.mdk` files under the directory [dir] that git lists there, tracked or
 -- neither tracked nor ignored.  git follows no link and enters no repository
 -- nested in the one [dir] is in.  None for a directory that is not there.
+export
 sourcesUnder : String -> <IO> Result String (List String)
 sourcesUnder dir =
   if not (isDirectory dir) then

@@ -5,8 +5,8 @@
 -- is refused with its path.
 import types.tc_types.{StepKeys(..)}
 import test.{
-  expectErr, Expectation, expectEqual, expectEach, expectAll, expectAtLeast,
-  expectTextContainsAll, labelFail, fail
+  expectErr, Expectation, expectEqual, expectNone, expectEach, expectAll,
+  expectAtLeast, expectTextContainsAll, labelFail, fail
 }
 import list.{sort, indexed, take, drop}
 import map as M
@@ -1787,7 +1787,7 @@ test "the digest hashes the file's bytes after the header line" =
             (map snd (toOption (readInterface good)))),
         labelFail
           "a changed body byte"
-          (expectEqual None (map snd (toOption (readInterface (good ++ " "))))),
+          (expectNone (map snd (toOption (readInterface (good ++ " "))))),
       ]
 
 failureOf : String -> Option (String, String)
@@ -2035,7 +2035,7 @@ test "the prelude's file round-trips with its key, joins and every row" =
                   ([[ioUnit]], pi),
                   ([[], [ioSet, ioUnit]], pi),
                 ]))),
-          labelFail "key" (expectEqual None (keysMatch fileKey back.ifKey)),
+          labelFail "key" (expectNone (keysMatch fileKey back.ifKey)),
           labelFail
             "sections"
             (expectEqual

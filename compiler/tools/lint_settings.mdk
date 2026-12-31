@@ -1,0 +1,137 @@
+-- compiler/tools/lint_settings.mdk — the settings file of a source tree,
+-- `medaka-lint.toml`: which rules hold the files under it, and by which tables.
+--
+-- The nearest one at or above a file decides, whatever the working directory and
+-- whatever `medaka.toml` lies between them.  A tree of several projects therefore
+-- needs one file, and a directory that belongs to no project is held as well.
+-- A tree without the file is linted as `medaka.toml` and the flags say.
+--
+-- A file that cannot be read as settings is a fault and never "no settings", as a
+-- baseline that cannot answer is an error in `lint_baseline.mdk`.
+
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import support.path.{canonicalOrSelf, dirOf, hostTextAt}
+import support.util.{joinWith}
+import list.{lookup}
+import string.{startsWith}
+import toml.{Toml(..), TomlValue(..), parse}
+import tools.lint.{allRuleNames}
+import tools.lint_baseline.{
+  LintBaseline, LintExempt, baselineKeyOf, noExempt, readLintBaseline,
+  readLintExempt
+}
+
+-- What one settings file says.  [lsRoot] is its directory, canonical, which the keys
+-- of [lsBaseline] and [lsExempt] and the paths [lsOutside] are relative to.
+public export data LintSettings = LintSettings {
+  lsRoot : String,
+  lsInternal : Bool,
+  lsBaseline : Option LintBaseline,
+  lsExempt : LintExempt,
+  lsOutside : List String,
+}
+
+export
+settingsFile : String
+settingsFile = "medaka-lint.toml"
+
+-- The settings that hold the file [target], if any does: those of the nearest
+-- settings file at or above it, unless they leave its path outside.
+export
+settingsOf : String -> <IO> Result String (Option LintSettings)
+settingsOf target =
+  let path = canonicalOrSelf target
+  map (found => andThen found (holding path)) (settingsAt (dirOf path))
+
+-- The settings that would hold [target] if they did not leave its path outside.
+export
+settingsLeavingOut : String -> <IO> Option LintSettings
+settingsLeavingOut target =
+  let path = canonicalOrSelf target
+  let nearest = resultOr None (settingsAt (dirOf path))
+  if isNone (andThen nearest (holding path)) then nearest else None
+
+holding : String -> LintSettings -> Option LintSettings
+holding path settings =
+  let key = settingsKey settings path
+  let isLeftOut dir = key == dir || startsWith "\{dir}/" key
+  if any isLeftOut settings.lsOutside then None else Some settings
+
+-- The key of a file, given its canonical path, in the tables of [settings].
+export
+settingsKey : LintSettings -> String -> String
+settingsKey settings path = baselineKeyOf settings.lsRoot path
+
+-- One answer per directory for the process, so that a run over many files reads
+-- each settings file and its tables once.
+settingsMemo : Ref (OrdMap (Result String (Option LintSettings)))
+settingsMemo = Ref omEmpty
+
+settingsAt : String -> <IO> Result String (Option LintSettings)
+settingsAt dir = match omLookup dir !settingsMemo
+  Some known => known
+  None =>
+    let found = findSettings dir
+    settingsMemo := omInsert dir found !settingsMemo
+    found
+
+-- [dir] is canonical, or "" for the root of the filesystem.
+findSettings : String -> <IO> Result String (Option LintSettings)
+findSettings dir
+  | fileExists "\{dir}/\{settingsFile}" = map Some (readSettings dir)
+  | dir == "" || dir == "." = Ok None
+  | otherwise = settingsAt (dirOf dir)
+
+readSettings : String -> <IO> Result String LintSettings
+readSettings root =
+  let origin = "\{root}/\{settingsFile}"
+  match readFile origin
+    Err why => Err "cannot read `\{origin}`: \{hostTextAt origin why}"
+    Ok src => do
+      said <- mapErr (why => "\{origin}: \{why}") (parseSettings src)
+      baseline <- traverse (f => readLintBaseline "\{root}/\{f}") said.baseline
+      exempt <- option
+        (Ok noExempt)
+        (f => readLintExempt allRuleNames root "\{root}/\{f}")
+        said.exempt
+      Ok LintSettings {
+        lsRoot = root,
+        lsInternal = said.internal,
+        lsBaseline = baseline,
+        lsExempt = exempt,
+        lsOutside = said.outside,
+      }
+
+-- The keys of a settings file as written.
+data Said = Said {
+  internal : Bool,
+  baseline : Option String,
+  exempt : Option String,
+  outside : List String,
+} deriving (Eq, Debug)
+
+parseSettings : String -> Result String Said
+parseSettings src =
+  let nothing =
+    Said { internal = False, baseline = None, exempt = None, outside = [] }
+  match parse src
+    Err why => Err "not valid TOML: \{why}"
+    Ok (Toml entries) => foldThen sayKey nothing entries
+
+sayKey : Said -> (String, TomlValue) -> Result String Said
+sayKey said ("internal", TBool on) = Ok ({ said | internal = on })
+sayKey said ("baseline", TString path) = Ok ({ said | baseline = Some path })
+sayKey said ("exempt", TString path) = Ok ({ said | exempt = Some path })
+sayKey said ("outside", TArray paths) = Ok ({ said | outside = paths })
+sayKey _ (key, _) = match lookup key settingsKeys
+  Some shape => Err "`\{key}` is not \{shape}"
+  None =>
+    Err "unknown key `\{key}` (known: \{joinWith ", " (map fst settingsKeys)})"
+
+settingsKeys : List (String, String)
+settingsKeys = [
+  ("internal", "a boolean; write `true` or `false`"),
+  ("baseline", "a path in quotes"),
+  ("exempt", "a path in quotes"),
+  ("outside", "a list of paths, such as `[\"test\"]`"),
+]

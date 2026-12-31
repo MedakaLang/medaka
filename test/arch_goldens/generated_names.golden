@@ -209,6 +209,7 @@ tools.lint_rule_clause_map EVar "map" spellable	1
 tools.lint_rule_internal_passthrough_arm ownerName "" unspellable	2
 tools.lint_rule_internal_test_bool_literal_equal EVar "expectFalse" spellable	2
 tools.lint_rule_internal_test_bool_literal_equal EVar "expectTrue" spellable	2
+tools.lint_rule_internal_test_equal_none EVar "expectNone" spellable	1
 tools.lint_rule_match_to_map EVar "map" spellable	1
 tools.lint_rule_option_eliminators EVar "isNone" spellable	1
 tools.lint_rule_option_eliminators EVar "isSome" spellable	1

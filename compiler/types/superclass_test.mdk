@@ -1,7 +1,7 @@
 -- Sibling tests for the superclass closure.  The lookups are hand-built
 -- interface graphs, so each case states the declared supers it walks.
 
-import test.{expectEqual}
+import test.{expectEqual, expectNone}
 import frontend.ast.{Super(..), TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
 import types.superclass.{
@@ -102,5 +102,5 @@ test "an interface the lookup does not know contributes no supers" =
 
 test "lookupPos and mapAll" =
   let _ = expectEqual (Some 20) (lookupPos "b" ["a", "b"] [10, 20])
-  let _ = expectEqual None (lookupPos "c" ["a", "b"] [10, 20])
-  expectEqual None (mapAll (x => if x > 0 then Some x else None) [1, 0])
+  let _ = expectNone (lookupPos "c" ["a", "b"] [10, 20])
+  expectNone (mapAll (x => if x > 0 then Some x else None) [1, 0])

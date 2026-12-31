@@ -3,8 +3,8 @@ import tools.run_args.{
   runPolicyFlag, misplacedFlagNote
 }
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectTrue, expectFalse,
-  expectErrContains
+  Expectation, expectAll, expectEach, expectEqual, expectNone, expectTrue,
+  expectFalse, expectErrContains
 }
 
 engineName : List String -> Result String String
@@ -46,10 +46,10 @@ test "a flag of run among the program's arguments is noted" =
       (Some
         "`--engine`, `--no-confine` after `p.mdk` go to the program, not to `medaka run`; write them before `p.mdk`, or `--` before the program's arguments if that is meant")
       (noteOf ["in.txt", "--engine=eval", "--no-confine", "--engine", "vm"]),
-    expectEqual None (noteOf ["--", "--policy", "p.toml"]),
-    expectEqual None (noteOf ["policy", "--help", "--out=x"]),
-    expectEqual None (noteOf ["--json", "--release", "--target=x"]),
-    expectEqual None (noteOf []),
+    expectNone (noteOf ["--", "--policy", "p.toml"]),
+    expectNone (noteOf ["policy", "--help", "--out=x"]),
+    expectNone (noteOf ["--json", "--release", "--target=x"]),
+    expectNone (noteOf []),
   ]
 
 test "run target and diagnostics scans share the engine prefix" = expectAll [
@@ -61,7 +61,7 @@ test "run target and diagnostics scans share the engine prefix" = expectAll [
     (runTargetFlag [
       "--target=first", "--engine", "vm", "--target", "second", "main.mdk"
     ]),
-  expectEqual None (runTargetFlag ["main.mdk", "--target=host"]),
+  expectNone (runTargetFlag ["main.mdk", "--target=host"]),
   expectEqual ["--engine"] (runArgvFilter ["--engine"]),
 ]
 

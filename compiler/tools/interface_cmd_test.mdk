@@ -7,8 +7,9 @@
 -- `showLines`, which is the text the verb prints, and `verify` through
 -- `verdictOf`, which is what the verb prints the text of.
 import test.{
-  Expectation, expectAll, expectEqual, expectTrue, expectErrContains, expectOk,
-  expectErr, expectOkThen, expectAtLeast, expectTextContainsAll, fail, labelFail
+  Expectation, expectAll, expectEqual, expectNone, expectTrue,
+  expectErrContains, expectOk, expectErr, expectOkThen, expectAtLeast,
+  expectTextContainsAll, fail, labelFail
 }
 import test_process.{underRoot, withScratchDir, medakaBin}
 import list.{zipWith, take, drop}
@@ -883,7 +884,7 @@ test "an unstamped binary's write is refused with one text, a stamped one's is n
       (expectEqual
         (Some True)
         (map (S.startsWith "medaka interface write: ") (unstampedRefusal ""))),
-    labelFail "a stamped binary" (expectEqual None (unstampedRefusal "abc123")),
+    labelFail "a stamped binary" (expectNone (unstampedRefusal "abc123")),
   ]
 
 brokenSrc : String

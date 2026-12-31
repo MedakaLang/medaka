@@ -1,7 +1,7 @@
 -- The command report preserves the engine's raw result and grades a matching
 -- known-red pin separately. These tests exercise that boundary directly.
 
-import test.{expectSatisfies, Expectation, expectEach, expectEqual}
+import test.{expectSatisfies, Expectation, expectEach, expectEqual, expectNone}
 import tools.doctest.{Engine(..), ExResult(..)}
 import tools.test_gate.{TestReportError}
 import tools.test_json.{cliGradedTestReportJson}
@@ -164,7 +164,7 @@ test "a property's row states its line" =
       Err _ => None
   expectEach [
     ("its own", expectEqual (Some 7) (rowLine [("other", 3), ("law", 7)])),
-    ("none known", expectEqual None (rowLine [("other", 3)])),
+    ("none known", expectNone (rowLine [("other", 3)])),
   ]
 
 test "unit pins require their exact assertion message" =

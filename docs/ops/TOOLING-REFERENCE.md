@@ -447,6 +447,8 @@ medaka lint --fix file.mdk         # apply safe autofixes in place
 medaka lint --deny=rule-name f.mdk # treat a rule's findings as errors (exit 1)
 medaka lint --disable=r1,r2 src/   # turn rules off (or --only=r1,r2)
 medaka lint --cache src/           # skip files whose content is unchanged
+medaka lint --changed              # only the findings added since the last commit
+medaka lint --changed --since main # only those added since another commit
 ```
 
 The linter flags style issues the formatter deliberately will not change because
@@ -456,6 +458,22 @@ re-implemented stdlib functions; a cross-file rule flags structurally duplicated
 function bodies across modules. Rules are warnings by default (exit 0); `--deny`
 promotes a rule to an error. Adding a rule is one function plus one registry
 entry in `compiler/tools/lint_registry.mdk`.
+
+`medaka lint` does not typecheck: a file with an unknown name or a type error can
+have no finding. `medaka check` checks it.
+
+A `medaka-lint.toml` says what the files under its directory are held to, so that
+`medaka lint` gives everyone the same verdict, a commit hook and CI included:
+
+```toml
+internal = true                    # run the internal-scope rules
+baseline = "lint/baseline.toml"     # as --baseline; `gated` rules may not fire
+exempt = "lint/exempt.toml"         # as --exempt
+outside = ["fixtures"]              # paths these settings do not reach
+```
+
+Every key may be left out, and the paths are relative to the file. The nearest one
+at or above a file is the one that holds it.
 
 `--cache` (opt-in) reuses the previous run's results for every file whose
 content is unchanged. Results are keyed on a hash of the file's contents (never

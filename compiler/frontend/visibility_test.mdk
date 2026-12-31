@@ -805,7 +805,7 @@ test "a plain re-export of a type keeps the constructors the wildcard of its own
   let ctorsAt known = andThen (omLookup "h" known) (typeCtorsOf "T")
   expectAll [
     expectEqual (Some ["C", "Only_pa"]) (ctorsAt (hubOf "pa")),
-    expectEqual None (ctorsAt (hubOf "pb")),
+    expectNone (ctorsAt (hubOf "pb")),
   ]
 
 -- `h` declares the value `foo` and carries `pb`'s method; `h2` names the interface.

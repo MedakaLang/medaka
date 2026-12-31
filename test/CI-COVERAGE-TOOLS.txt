@@ -553,12 +553,6 @@ test/lib_stale_warning         shell library, not a script (#482): sourced by th
                                opaque `differing sections: CRASH`. Defines functions only; running
                                it does nothing observable. Its behavior IS asserted — by those five
                                gates, which are each in a shard.
-test/lint_rule_lists           shell library, not a script: sourced by .githooks/pre-commit and
-                               test/diff_compiler_lint_baseline.sh to derive the gated / cross /
-                               baselined rule lists one way. Defines functions only; running it
-                               does nothing observable. Its behavior IS asserted — by
-                               diff_compiler_lint_baseline, whose self-test feeds it scratch
-                               registry listings.
 test/pinned_paths              drain tool, executed (not sourced): `--census RULE` is run by hand before a lint
                                drain; its default (check) mode is called by
                                diff_compiler_lint_baseline, which therefore asserts that

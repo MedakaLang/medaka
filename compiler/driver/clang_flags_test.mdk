@@ -1,4 +1,4 @@
-import test.{expectAll, expectEqual, fail}
+import test.{expectAll, expectEqual, expectNone, fail}
 import driver.clang_flags.{
   profileClang, lldBeside, plainLinkFlags, LinkerChoice(..), BuildProfile(..),
   ltoCacheFlags
@@ -38,7 +38,7 @@ test "the installed directory of a clang is read off its version text, and a gcc
     expectEqual
       (Some "/usr/lib/llvm-21/bin")
       (installedDir (clangText "/usr/lib/llvm-21/bin")),
-    expectEqual None (installedDir "gcc (Debian 14.2.0-19) 14.2.0\n"),
+    expectNone (installedDir "gcc (Debian 14.2.0-19) 14.2.0\n"),
   ]
 
 test "lld is taken unasked only when a program of that name stands beside clang" =

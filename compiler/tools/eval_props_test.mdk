@@ -8,8 +8,8 @@ import list.{take}
 import string.{unlines, lines}
 import support.path.{dirOf}
 import test.{
-  Expectation, expectAll, expectEqual, expectErrContains, expectTextContainsAll,
-  fail, labelFail, pass
+  Expectation, expectAll, expectEqual, expectNone, expectErrContains,
+  expectTextContainsAll, fail, labelFail, pass
 }
 import test_process.{boundedVerbSeconds, medakaBin}
 import tools.native_fixture_test_support_test.{writeFixtureFiles}
@@ -698,11 +698,8 @@ test "the prefix decoder keeps the rows that finished and nothing else" = expect
       (Some [])
       (finishedNames
         (decodeEvalPropPrefix "nonce" twoRequests (prefixWire "prepared"))),
-    expectEqual
-      None
-      (finishedNames (decodeEvalPropPrefix "nonce" twoRequests "")),
-    expectEqual
-      None
+    expectNone (finishedNames (decodeEvalPropPrefix "nonce" twoRequests "")),
+    expectNone
       (finishedNames
         (decodeEvalPropPrefix
           "nonce"

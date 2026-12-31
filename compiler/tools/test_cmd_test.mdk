@@ -14,9 +14,9 @@ import string.{
 }
 import list.{reverse, take}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectLessThan,
-  expectLineContainsAll, expectNotEqual, expectSatisfies, expectTextContainsAll,
-  expectTrue, fail, labelFail
+  Expectation, expectAll, expectEach, expectEqual, expectNone, expectFalse,
+  expectLessThan, expectLineContainsAll, expectNotEqual, expectSatisfies,
+  expectTextContainsAll, expectTrue, fail, labelFail
 }
 import json.{Json(..)}
 import test_process.{makeSymlink, medakaBin, underRoot, withScratchDir}
@@ -899,7 +899,7 @@ test "--json carries the seed only when the run failed, and leaves stderr empty"
         "\{dir}/ok_test.mdk",
       ]) ((code, out, err) => expectAll [
         expectEqual 0 code,
-        expectEqual None (jsonMember "seed" out),
+        expectNone (jsonMember "seed" out),
         expectEqual "" err,
       ]),
     ])
@@ -982,7 +982,7 @@ test "a --json type-error refusal carries no seed" =
       "\{dir}/ill.mdk",
     ]) ((code, out, _) => expectAll [
       expectEqual 1 code,
-      expectEqual None (jsonMember "seed" out),
+      expectNone (jsonMember "seed" out),
     ]))
 
 -- The seed lines on stdout and on stderr of a seeded eval-engine run in which an
@@ -1482,8 +1482,8 @@ test "a --json parse-error refusal prints no seed" =
     ]) ((code, out, err) => expectAll [
       expectNotEqual 0 code,
       expectEqual [] (seedLines (lines "\{out}\n\{err}")),
-      expectEqual None (jsonMember "seed" err),
-      expectEqual None (jsonMember "seed" out),
+      expectNone (jsonMember "seed" err),
+      expectNone (jsonMember "seed" out),
     ]))
 
 siblingFixtureRun : String ->
@@ -1990,7 +1990,7 @@ test "a passing --json test run on a stale binary reports on stdout and warns as
       expectEqual 0 code,
       expectTrue (isSome (jsonMember "summary" out)),
       expectTrue (contains staleNeedle err),
-      expectEqual None (jsonMember "staleBinary" err),
+      expectNone (jsonMember "staleBinary" err),
     ]))
 
 test "MEDAKA_STRICT stops a --json test run on a stale binary with the warning, no envelope" =
@@ -2006,7 +2006,7 @@ test "MEDAKA_STRICT stops a --json test run on a stale binary with the warning, 
       expectNotEqual 0 code,
       expectEqual "" (trim out),
       expectTrue (contains staleNeedle err),
-      expectEqual None (jsonMember "files" err),
+      expectNone (jsonMember "files" err),
     ]))
 
 test "run --json on a stale binary still carries the notice in its envelope" =
@@ -2032,7 +2032,7 @@ test "a --json type-error refusal on a stale binary prints the notice as prose" 
       "\{dir}/ill.mdk",
     ]) ((code, out, err) => expectAll [
       expectEqual 1 code,
-      expectEqual None (jsonMember "seed" out),
+      expectNone (jsonMember "seed" out),
       expectTrue (contains staleNeedle err),
     ]))
 
@@ -2050,7 +2050,7 @@ parseRefusalRow dir root = withSpawn (underStaleRoot root "" [
   "\{dir}/bad.mdk",
 ]) ((code, out, err) => expectAll [
   expectEqual humanCode code,
-  expectEqual None (jsonMember "seed" out),
+  expectNone (jsonMember "seed" out),
   expectEqual [] (seedLines (lines err)),
   expectEqual
     (Some True)

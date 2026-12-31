@@ -26,9 +26,10 @@ import test_process.{
   medakaBin, medakaRoot, boundedVerbSeconds, makeSymlink, withScratchDir
 }
 import test.{
-  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
-  expectNotEqual, expectTextContainsAll, expectTextStartsWithAndContains,
-  expectFalse, expectSatisfies, expectTrue, fail, pass
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
+  expectGolden, expectNotEqual, expectTextContainsAll,
+  expectTextStartsWithAndContains, expectFalse, expectSatisfies, expectTrue,
+  fail, pass
 }
 import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
@@ -2432,7 +2433,7 @@ textAlone plain structured = match (
   andThen (parsedMessage structured) (get "result"),
 )
   (Some alone, Some both) => expectAll [
-    expectEqual None (get "structuredContent" alone),
+    expectNone (get "structuredContent" alone),
     expectEqual (get "content" both) (get "content" alone),
     expectEqual (get "isError" both) (get "isError" alone),
   ]

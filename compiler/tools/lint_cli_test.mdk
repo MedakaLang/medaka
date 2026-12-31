@@ -868,3 +868,266 @@ test "a cached lint of a link retargeted to a byte-identical copy is not served 
           graded 1 reportsDerivable fresh,
         ),
       ])
+
+-- ── the settings file ───────────────────────────────────────────────────────
+
+settingsSrc : String
+settingsSrc =
+  """
+internal = true
+baseline = "tables/baseline.toml"
+exempt = "tables/exempt.toml"
+outside = ["loose"]
+"""
+
+-- `rule-comment-shout`, a baselined rule.
+shoutSrc : String
+shoutSrc = "-- THIS LINE SHOUTS.\nexport\nn : Int\nn = 1\n"
+
+-- The tree under [dir]: a settings file over `kept` (a module of its own project,
+-- where `medaka.toml` says nothing of lint), `loose` and `spared`, each with a file
+-- that breaks a gated rule, and `kept/loud.mdk`, whose one shout the baseline counts.
+stageSettings : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageSettings dir = do
+  _ <- boundedVerb "rm" ["-rf", "\{dir}/t"]
+  _ <- boundedVerb "mkdir" [
+    "-p",
+    "\{dir}/t/tables",
+    "\{dir}/t/kept",
+    "\{dir}/t/loose",
+    "\{dir}/t/spared",
+  ]
+  _ <- writeFile "\{dir}/t/medaka-lint.toml" settingsSrc
+  _ <- writeFile
+    "\{dir}/t/tables/baseline.toml"
+    "[[entry]]\nfile = \"kept/loud.mdk\"\nrule = \"rule-comment-shout\"\ncount = 1\n"
+  _ <- writeFile
+    "\{dir}/t/tables/exempt.toml"
+    "[[entry]]\nfile = \"spared/f.mdk\"\nrules = [\"rule-match-on-param\", \"rule-option-eliminators\", \"rule-dead-code\"]\nreason = \"its bytes are pinned\"\n"
+  _ <- writeFile "\{dir}/t/kept/medaka.toml" "[package]\nname = \"kept\"\n"
+  _ <- writeFile "\{dir}/t/kept/f.mdk" fixtureSrc
+  _ <- writeFile "\{dir}/t/loose/f.mdk" fixtureSrc
+  _ <- writeFile "\{dir}/t/spared/f.mdk" fixtureSrc
+  writeFile "\{dir}/t/kept/loud.mdk" shoutSrc
+
+test "a settings file holds the files under it, wherever lint is run" = withScratchDir
+  (dir => match stageSettings dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      let gatedError = contains "error: "
+      expectEach [
+        (
+          "a gated finding is an error from the root",
+          graded
+            1
+            (out => gatedError out && not (contains "baseline" out))
+            (lintIn "\{dir}/t" ["kept/f.mdk"]),
+        ),
+        (
+          "and from the file's own directory",
+          graded 1 gatedError (lintIn "\{dir}/t/kept" ["f.mdk"]),
+        ),
+        (
+          "and in the --json report",
+          graded
+            1
+            (contains "\"severity\":1")
+            (lintIn "\{dir}/t" ["--json", "kept/f.mdk"]),
+        ),
+        (
+          "a count within its row is a warning",
+          graded
+            0
+            (contains "warning: loud.mdk:1:0: [rule-comment-shout]")
+            (lintIn "\{dir}/t/kept" ["loud.mdk"]),
+        ),
+        (
+          "an exempt file's finding is dropped",
+          graded 0 (== "") (lintIn "\{dir}/t" ["spared/f.mdk"]),
+        ),
+        (
+          "an empty --exempt replaces the table",
+          graded
+            1
+            reportsMatchOnParam
+            (lintIn "\{dir}/t" ["--exempt=/dev/null", "spared/f.mdk"]),
+        ),
+        (
+          "a path left outside runs no internal rule",
+          graded
+            0
+            (out => not (reportsMatchOnParam out || contains "error: " out))
+            (lintIn "\{dir}/t" ["loose/f.mdk"]),
+        ),
+      ])
+
+test "a second shout passes neither the settings' baseline nor a replaced one" = withScratchDir
+  (dir => match stageLouder dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ => expectEach [
+      (
+        "above its row",
+        graded 1 (contains "2 finding(s)") (lintIn "\{dir}/t" ["kept/loud.mdk"]),
+      ),
+      (
+        "with a baseline that has no row",
+        graded
+          1
+          (contains "no baseline row")
+          (lintIn "\{dir}/t" ["--baseline=/dev/null", "kept/loud.mdk"]),
+      ),
+    ])
+
+stageLouder : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageLouder dir = do
+  _ <- stageSettings dir
+  writeFile "\{dir}/t/kept/loud.mdk" "-- AND THIS ONE TOO.\n\{shoutSrc}"
+
+-- A settings file that cannot be read as one stops the run: a finding it would have
+-- refused must not pass.
+test "a fault in a settings file is an error" = withScratchDir (dir =>
+  let faulted src = do
+    _ <- stageSettings dir
+    _ <- writeFile "\{dir}/t/medaka-lint.toml" src
+    lintIn "\{dir}/t" ["kept/f.mdk"]
+  expectEach [
+    (
+      "an unknown key",
+      graded 1 (contains "unknown key `intern`") (faulted "intern = true\n"),
+    ),
+    (
+      "a value of another shape",
+      graded
+        1
+        (contains "`internal` is not a boolean")
+        (faulted "internal = \"true\"\n"),
+    ),
+    (
+      "a baseline that is not there",
+      graded 1 (contains "gone.toml") (faulted "baseline = \"gone.toml\"\n"),
+    ),
+    (
+      "text that is not TOML",
+      graded 1 (contains "not valid TOML") (faulted "internal\n"),
+    ),
+  ])
+
+-- ── --changed ───────────────────────────────────────────────────────────────
+
+gitIn : String -> List String -> <Exec, IO> Result String Unit
+gitIn dir args =
+  let settings = [
+    "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c",
+    "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"
+  ]
+  match boundedVerb "git" (["-C", dir] ++ settings ++ args)
+    Ok (0, _, _) => Ok ()
+    Ok (_, _, err) => Err "git: \{err}"
+    Err e => Err e
+
+-- A function long enough for `rule-duplicate-body`.
+bulky : String -> String
+bulky name =
+  "export\n\{name} : Int -> Int -> Int\n\{name} x y =\n  let a = x * 3 + y\n  let b = a * a - x\n  let c = b + a * y\n  if c > 100 then c - b else c + b\n"
+
+-- `stageSettings` committed, with the function `one` in `kept/a.mdk`.
+stageCommitted : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
+stageCommitted dir = do
+  _ <- stageSettings dir
+  _ <- writeFile "\{dir}/t/kept/a.mdk" (bulky "one")
+  _ <- gitIn "\{dir}/t" ["init", "-q"]
+  _ <- gitIn "\{dir}/t" ["add", "-A"]
+  gitIn "\{dir}/t" ["commit", "-q", "-m", "start"]
+
+-- Runs `medaka lint --changed ARGS` after `stageCommitted` and [change].
+changedAfter : String ->
+  (Unit -> <Exec, IO, FileRead, FileWrite> Result String Unit) ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String)
+changedAfter dir change args = do
+  _ <- stageCommitted dir
+  _ <- change ()
+  lintIn "\{dir}/t" ("--changed" :: args)
+
+test "--changed reports the findings a change added and counts no others" = withScratchDir
+  (dir =>
+    let write path src _ = writeFile "\{dir}/t/\{path}" src
+    let nothingAdded = contains "0 finding(s) added"
+    expectEach [
+      (
+        "nothing changed",
+        graded 0 (contains "0 changed file(s)") (changedAfter dir Ok []),
+      ),
+      (
+        "a finding that only moved",
+        graded
+          0
+          nothingAdded
+          (changedAfter
+            dir
+            (write "kept/f.mdk" "-- A comment.\n\{fixtureSrc}")
+            []),
+      ),
+      (
+        "a second one beside it",
+        graded
+          1
+          (out =>
+            contains "function 'g'" out && not (contains "function 'f'" out))
+          (changedAfter
+            dir
+            (write
+              "kept/f.mdk"
+              "\{fixtureSrc}\ng : Option Int -> Int\ng x = match x\n  Some n => n\n  None => 1\n")
+            []),
+      ),
+      (
+        "a new untracked file",
+        graded
+          1
+          (contains "kept/new.mdk")
+          (changedAfter dir (write "kept/new.mdk" fixtureSrc) []),
+      ),
+      (
+        "a path left outside is named, not linted",
+        graded
+          0
+          (contains "leaves them outside: loose/f.mdk")
+          (changedAfter dir (write "loose/f.mdk" "\{fixtureSrc}\n-- x\n") []),
+      ),
+      (
+        "a copy of a function in an unchanged file",
+        graded
+          1
+          (out =>
+            contains "cross-file:" out && contains "[rule-duplicate-body]" out)
+          (changedAfter dir (write "spared/b.mdk" (bulky "two")) []),
+      ),
+      (
+        "a commit that is not there",
+        graded
+          1
+          (contains "no-such-commit")
+          (changedAfter dir Ok ["--since=no-such-commit"]),
+      ),
+    ])
+
+test "--changed refuses what it would ignore" = withScratchDir
+  (dir => match stageCommitted dir
+    Err e => fail "could not stage the scratch tree: \{e}"
+    Ok _ =>
+      let reject label args want =
+        (label, graded 1 (contains want) (lintIn "\{dir}/t" args))
+      expectEach [
+        reject "a file" ["--changed", "kept/f.mdk"] "takes no file",
+        reject "--fix" ["--changed", "--fix"] "--fix cannot be combined",
+        reject "--json" ["--changed", "--json"] "--json cannot be combined",
+        reject
+          "--since alone"
+          ["--since=HEAD", "kept/f.mdk"]
+          "--since goes with --changed",
+        reject
+          "a registry view"
+          ["--list-rules", "--changed"]
+          "--changed cannot be combined",
+      ])

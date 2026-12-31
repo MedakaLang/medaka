@@ -57,7 +57,8 @@ should sort. Cross-file rules are `ProjectRule`s and go in the project registry 
 
 - `Universal`: the pattern is worse in any Medaka program, whatever the project.
 - `Internal`: this repository's taste, convention or compiler-private code. It runs only under
-  `--internal` or a manifest whose `[lint]` section says `internal = true`; the CLI and
+  `--internal`, a `medaka-lint.toml` (this repository's is at the root) or a manifest whose
+  `[lint]` section says `internal = true`; the CLI and
   `medaka_check` with `lint` over MCP share one activation helper (`internalDisabledFor`, `lint_cmd.mdk`).
 - `ratchet = Gated` means zero findings across every per-file root: `compiler stdlib sqlite` and
   the five other top-level directories holding tracked `.mdk` outside `test/` (eight in all),
@@ -87,7 +88,8 @@ entry there raises the expected count in the matching narrowed-failures call in
 
 ## 5. Ratchet and drain (same PR)
 
-1. Census: `medaka lint --only=<rule> compiler stdlib sqlite` (add `--internal` for an internal rule).
+1. Census: `medaka lint --only=<rule> compiler stdlib sqlite` (`medaka-lint.toml` turns the
+   internal rules on; `--exempt=/dev/null` shows the findings of byte-pinned files too).
 2. Read the findings. A false positive is fixed by TIGHTENING the rule, never by suppressing sites.
 3. Drain the real findings in the same PR so the rule lands gated at zero.
 4. A site-specific `-- lint-disable-next-line <rule>` needs a comment in its block stating the
@@ -116,7 +118,7 @@ Wall time for the whole tree is the fourth arm: three runs of
 ## 7. Generated page, goldens, snapshots
 
 - `medaka lint --list-rules --markdown > docs/ops/LINT-RULES.md` (`lint_test.mdk` fails on drift).
-- `medaka fmt --write` and `medaka lint --internal` on every touched file, then `make medaka`.
+- `medaka fmt --write` and `medaka lint` on every touched file, then `make medaka`.
 - A new `.mdk`: `sh test/snapshot_bless.sh --new`; a moved one: `--bless <path>`; then
   `make snapshot-check`. Stage `test/snapshots/` last.
 - `medaka test test/arch_boundaries_test.mdk` for the module-shape goldens
@@ -124,7 +126,7 @@ Wall time for the whole tree is the fourth arm: three runs of
   `test/lint_baseline.toml`, moved by step 5's `--write`.
 - `MEDAKA_STRICT=1 medaka test compiler/tools`.
 
-Before pushing, drain the whole tree the way the hook and the CI twin do: `lint --internal` over
+Before pushing, drain the whole tree the way the hook and the CI twin do: `medaka lint` over
 every top-level directory, not only `compiler stdlib sqlite`.
 
 ## 8. Fixes

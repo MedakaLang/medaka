@@ -7,7 +7,9 @@ import frontend.exhaust.{
 import frontend.exhaust_search.{newSearch, searchSpent, searchUseful}
 import list.{replicate, take}
 import support.ordmap.{omEmpty, omFromPairs}
-import test.{expectAll, expectEqual, expectFalse, expectTrue, labelFail}
+import test.{
+  expectAll, expectEqual, expectNone, expectFalse, expectTrue, labelFail
+}
 
 -- `K` has three constructors, `A`, `B Bool K` and `C (Int, K)`.
 arities : List (String, Int)
@@ -172,5 +174,5 @@ test "a search whose budget is spent claims nothing is covered" =
   expectAll [
     expectTrue answer,
     expectTrue (searchSpent search),
-    expectEqual None (map (_ => ()) (usefulWitness oracle None (chain 12) 12)),
+    expectNone (map (_ => ()) (usefulWitness oracle None (chain 12) 12)),
   ]

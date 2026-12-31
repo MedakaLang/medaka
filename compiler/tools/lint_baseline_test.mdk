@@ -7,7 +7,7 @@
 -- The missing file is tested through `missingBaselineErr`, the message
 -- `readLintBaseline` fails with, since a `test` body reads no file.
 
-import test.{expectEqual, expectTrue}
+import test.{expectEqual, expectNone, expectTrue}
 import tools.lint_baseline.{
   LintExempt(..),
   baselineAllowed,
@@ -94,8 +94,7 @@ test "findings for a rule with no baseline row is a violation, not a pass" = exp
     Err _ => None
     Ok base => Some (baselineViolations base "a.mdk" ["rule-x"]))
 
-test "a rule the baseline never mentions has no allowance" = expectEqual
-  None
+test "a rule the baseline never mentions has no allowance" = expectNone
   (match parseLintBaseline "origin.toml" ""
     Err _ => Some 999  -- unreachable: proves the Err branch wasn't taken
     Ok base => baselineAllowed base "a.mdk" "rule-x")

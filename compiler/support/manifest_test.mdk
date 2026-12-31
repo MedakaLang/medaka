@@ -8,8 +8,8 @@
 -- twice is two lines to it, and the module that reads the section reports it.
 
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectLessThan,
-  fail
+  Expectation, expectAll, expectEach, expectEqual, expectNone, expectFalse,
+  expectLessThan, fail
 }
 import test_process.{makeSymlink, withScratchDir}
 import fs.{makeDirAll}
@@ -424,8 +424,7 @@ test "a key and a header segment are read as TOML reads them" = expectEach [
   ),
   (
     "the first occurrence decides, written quoted or not",
-    expectEqual
-      None
+    expectNone
       (firstKey
         "lint"
         "internal"

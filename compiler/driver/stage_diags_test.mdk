@@ -5,7 +5,7 @@ import driver.diagnostic_value.{Fix(..)}
 import driver.stage_diags.{resDiagText, resErrorHelpFix}
 import frontend.ast.{Loc(..)}
 import frontend.resolve_error.{CtorPlace(..), ResError(..)}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 
 test "a resolve error's suggestion is its help, written once" =
   let typo = UnboundVariable "getArgs" None (Some "args")
@@ -32,7 +32,7 @@ test "an unknown constructor in a pattern keeps its help and offers no edit; a r
     expectEqual
       (Some "did you mean `Some`? (Haskell's `Just` is `Some` in Medaka)")
       (fst (resErrorHelpFix inPattern)),
-    expectEqual None (map fixSpan (snd (resErrorHelpFix inPattern))),
+    expectNone (map fixSpan (snd (resErrorHelpFix inPattern))),
     expectEqual
       (Some ((3, 2, 3, 5), "Box"))
       (map fixSpan (snd (resErrorHelpFix head))),

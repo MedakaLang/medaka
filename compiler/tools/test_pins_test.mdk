@@ -2,7 +2,9 @@
 -- classifier directly so the eventual CLI integration cannot make malformed
 -- ledger rows, XPASSes, or a differently-shaped failure look healthy.
 
-import test.{expectEach, expectEqual, expectFalse, expectOk, expectTrue}
+import test.{
+  expectEach, expectEqual, expectNone, expectFalse, expectOk, expectTrue
+}
 import tools.test_pins.{
   PinKind(..), PinObservation(..), PinVerdict(..), TestExpectedFailure(..),
   TestPin(..), classifyPin, parsePins, pinVerdictDetail, pinVerdictPassed,
@@ -191,20 +193,17 @@ test "pins remain separate by file kind name and engine" =
     ),
     (
       "a different engine does not match",
-      expectEqual
-        None
+      expectNone
         (pinFor pins "compiler/types/example.mdk" PropPin "a law" "eval"),
     ),
     (
       "a different kind does not match",
-      expectEqual
-        None
+      expectNone
         (pinFor pins "compiler/types/example.mdk" TestPin "a law" "native"),
     ),
     (
       "a different file does not match",
-      expectEqual
-        None
+      expectNone
         (pinFor pins "compiler/tools/example.mdk" PropPin "a law" "native"),
     ),
   ]

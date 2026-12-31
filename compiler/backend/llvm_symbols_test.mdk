@@ -17,7 +17,8 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{EmitPlan, buildEmitPlan}
 import ir.core_ir.{CProgram}
 import test.{
-  expectAll, expectEqual, expectTrue, expectSatisfies, labelFail, fail
+  expectAll, expectEqual, expectNone, expectTrue, expectSatisfies, labelFail,
+  fail
 }
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
@@ -519,7 +520,7 @@ main = f 2
     (Ok text, Ok (record, _), Ok (stats, _)) => expectAll [
       expectEqual text record,
       expectEqual text stats,
-      expectEqual None (stringIndexOf "\u{1e}L" text),
+      expectNone (stringIndexOf "\u{1e}L" text),
       expectSatisfies
         "a named call was emitted"
         isSome
@@ -730,12 +731,8 @@ main = publicationprobe 1
                             expectTrue (fileExists good),
                             expectSpawnOkLine good [] "42",
                             rejection,
-                            expectEqual
-                              None
-                              (stringIndexOf "\u{1e}" (out ++ err)),
-                            expectEqual
-                              None
-                              (stringIndexOf "\u{1f}" (out ++ err)),
+                            expectNone (stringIndexOf "\u{1e}" (out ++ err)),
+                            expectNone (stringIndexOf "\u{1f}" (out ++ err)),
                           ]
                   Ok (code, out, err) =>
                     fail
