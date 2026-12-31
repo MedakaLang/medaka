@@ -1414,7 +1414,7 @@ if printf '%s\n' "$ordinary_return_complete_check" | grep -Fq 'checkOneCallOblig
 fi
 # The absent-formals and non-return projections are the licensed legacy arms.
 ordinary_return_legacy_check="$(printf '%s\n' "$ordinary_return_check_body" | sed -n '/      None =>/,/    _ =>/p' | tr '\n' ' ' | tr -s ' ')"
-if ! printf '%s\n' "$ordinary_return_legacy_check" | grep -Fq 'checkOneCallObligation mctx deferNonGround univ iface occs loc o.uoScope'; then
+if ! printf '%s\n' "$ordinary_return_legacy_check" | grep -Fq 'checkOneCallObligation mctx deferNonGround univ (PredAt iface occs loc) o.uoScope'; then
   echo "FAIL: absent-formals ordinary return no longer retains the legacy checker"
   exit 1
 fi
