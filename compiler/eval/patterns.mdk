@@ -1,13 +1,11 @@
 -- Matching a value against a pattern, and the names the match binds.
 
-import eval.compare.{boolEq, ordLt, ordGt}
 import eval.constructors.{namedCtorFields}
 import eval.value.{Value(..)}
 import frontend.ast.{Lit(..), Pat(..), RecPatField(..), patBindings}
 import list.{findMap}
 import support.util.{lookupAssoc}
 
--- ── pattern matching ──────────────────────────────────────────────────────
 export
 matchPat : Pat -> Value e -> Option (List (String, Value e))
 matchPat (PVar x _ _) v = Some [(x, v)]
@@ -17,7 +15,7 @@ matchPat (PLit (LFloat f)) (VFloat g) = if f == g then Some [] else None
 matchPat (PLit (LString s)) (VString t) = if s == t then Some [] else None
 matchPat (PLit (LChar c)) (VChar d) = if c == d then Some [] else None
 matchPat (PLit (LByte n)) (VInt m) = if n == m then Some [] else None
-matchPat (PLit (LBool b)) (VBool c) = if boolEq b c then Some [] else None
+matchPat (PLit (LBool b)) (VBool c) = if b == c then Some [] else None
 matchPat (PLit LUnit) VUnit = Some []
 matchPat (PCon "True" _ []) (VBool True) = Some []
 matchPat (PCon "False" _ []) (VBool False) = Some []
@@ -68,12 +66,11 @@ inIntRange : Int -> Int -> Int -> Bool -> Bool
 inIntRange v lo hi incl = v >= lo && (if incl then v <= hi else v < hi)
 
 inCharRange : String -> String -> String -> Bool -> Bool
-inCharRange c lo hi incl =
-  not (ordLt (stringCompare c lo)) && charUpper c hi incl
+inCharRange c lo hi incl = stringCompare c lo /= Lt && charUpper c hi incl
 
 charUpper : String -> String -> Bool -> Bool
-charUpper c hi True = not (ordGt (stringCompare c hi))
-charUpper c hi False = ordLt (stringCompare c hi)
+charUpper c hi True = stringCompare c hi /= Gt
+charUpper c hi False = stringCompare c hi == Lt
 
 matchRecFields : List RecPatField ->
   List (String, Value e) ->

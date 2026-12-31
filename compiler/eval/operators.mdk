@@ -1,7 +1,7 @@
 -- Unary and binary operators and ranges, on operands already evaluated.
 
 import eval.abort.{updateEvalLoc, runtimePanic}
-import eval.compare.{valueEq, valueCompare, u64ShapeMismatch, ordLt, ordGt}
+import eval.compare.{valueEq, valueCompare, u64ShapeMismatch}
 import eval.records.{evalValueField}
 import eval.u64_halves as H
 import eval.value.{Value(..), u64Value, i64Value}
@@ -9,7 +9,6 @@ import frontend.ast.{Loc, fixedWidthMask}
 import support.diag_codes.{DiagCode(..)}
 import u64 as U64
 
--- ── small helpers ─────────────────────────────────────────────────────────
 intSeq : Int -> Int -> List Int
 intSeq lo end
   | lo >= end = []
@@ -59,9 +58,7 @@ evalUnop "-" (VFloat f) = VFloat (negFloatIEEE f)
 evalUnop "-" (VU64 hi lo) = u64Value (H.sub (0, 0) (hi, lo))
 evalUnop "-" (VI64 hi lo) = i64Value (H.negate64 (hi, lo))
 evalUnop "-" _ = panic "unary minus on non-number"
--- #1739 half A: `!x` DEREFERENCES a Ref (it was boolean-not).  Routed to the very
--- function `x.value` uses, because the two spellings are the same operation — a
--- separate arm here would be a second answer to "what does reading a cell do".
+-- `!x` and `x.value` are two spellings of one operation.
 evalUnop "!" v = evalValueField v
 evalUnop "not" (VBool b) = VBool (not b)
 evalUnop "not" _ = panic "'!' on non-Bool"
@@ -118,19 +115,16 @@ evalArith _ (VI64 _ _) _ = u64ShapeMismatch ()
 evalArith _ _ (VI64 _ _) = u64ShapeMismatch ()
 evalArith "==" a b = VBool (valueEq a b)
 evalArith "/=" a b = VBool (not (valueEq a b))
--- Float comparisons use IEEE ordered semantics directly (these compile to native
--- `fcmp o*`).  They MUST precede the generic `valueCompare` arms below: on a NaN
--- operand `valueCompare` yields neither LT nor GT, so `not (ordGt …)` / `not (ordLt …)`
--- would wrongly report `nan <= nan` etc. as True (#288).  IEEE: every ordered
--- relational compare against NaN is False; only `/=` is True (handled above).
+-- Every ordered comparison with a NaN is False, which no `Ordering` can say, so the
+-- `Float` arms stand ahead of the `valueCompare` ones.
 evalArith "<" (VFloat a) (VFloat b) = VBool (a < b)
 evalArith ">" (VFloat a) (VFloat b) = VBool (a > b)
 evalArith "<=" (VFloat a) (VFloat b) = VBool (a <= b)
 evalArith ">=" (VFloat a) (VFloat b) = VBool (a >= b)
-evalArith "<" a b = VBool (ordLt (valueCompare a b))
-evalArith ">" a b = VBool (ordGt (valueCompare a b))
-evalArith "<=" a b = VBool (not (ordGt (valueCompare a b)))
-evalArith ">=" a b = VBool (not (ordLt (valueCompare a b)))
+evalArith "<" a b = VBool (valueCompare a b == Lt)
+evalArith ">" a b = VBool (valueCompare a b == Gt)
+evalArith "<=" a b = VBool (valueCompare a b /= Gt)
+evalArith ">=" a b = VBool (valueCompare a b /= Lt)
 evalArith op _ _ = panic ("unknown op '" ++ op ++ "'")
 
 -- `U64` arithmetic and comparison, modulo 2^64 and unsigned.  The value shape
@@ -145,13 +139,7 @@ evalArithU64 "/" a b
 evalArithU64 "%" a b
   | H.isZero b = runtimePanic EModZero "modulo by zero"
   | otherwise = u64Value (snd (H.divMod a b))
-evalArithU64 "==" a b = VBool (H.compareU64 a b == Eq)
-evalArithU64 "/=" a b = VBool (H.compareU64 a b /= Eq)
-evalArithU64 "<" a b = VBool (H.compareU64 a b == Lt)
-evalArithU64 ">" a b = VBool (H.compareU64 a b == Gt)
-evalArithU64 "<=" a b = VBool (H.compareU64 a b /= Gt)
-evalArithU64 ">=" a b = VBool (H.compareU64 a b /= Lt)
-evalArithU64 op _ _ = panic ("unknown op '" ++ op ++ "' on U64")
+evalArithU64 op a b = evalComparison "U64" op (H.compareU64 a b)
 
 -- `I64` arithmetic and comparison, modulo 2^64 and signed: `+`, `-` and `*` are
 -- the unsigned operations bit for bit, `/` and `%` truncate toward zero, and
@@ -166,13 +154,17 @@ evalArithI64 "/" a b
 evalArithI64 "%" a b
   | H.isZero b = runtimePanic EModZero "modulo by zero"
   | otherwise = i64Value (snd (H.divModI64 a b))
-evalArithI64 "==" a b = VBool (H.compareI64 a b == Eq)
-evalArithI64 "/=" a b = VBool (H.compareI64 a b /= Eq)
-evalArithI64 "<" a b = VBool (H.compareI64 a b == Lt)
-evalArithI64 ">" a b = VBool (H.compareI64 a b == Gt)
-evalArithI64 "<=" a b = VBool (H.compareI64 a b /= Gt)
-evalArithI64 ">=" a b = VBool (H.compareI64 a b /= Lt)
-evalArithI64 op _ _ = panic ("unknown op '" ++ op ++ "' on I64")
+evalArithI64 op a b = evalComparison "I64" op (H.compareI64 a b)
+
+-- The comparison [op] of two operands of type [ty] that compare as given.
+evalComparison : String -> String -> Ordering -> Value e
+evalComparison _ "==" o = VBool (o == Eq)
+evalComparison _ "/=" o = VBool (o /= Eq)
+evalComparison _ "<" o = VBool (o == Lt)
+evalComparison _ ">" o = VBool (o == Gt)
+evalComparison _ "<=" o = VBool (o /= Gt)
+evalComparison _ ">=" o = VBool (o /= Lt)
+evalComparison ty op _ = panic "unknown op '\{op}' on \{ty}"
 
 -- `Int` arithmetic traps: a result outside `intMinBound .. intMaxBound` is the
 -- located E-INT-OVERFLOW runtime error, never a wrapped value.  The check comes

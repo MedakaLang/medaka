@@ -11,8 +11,7 @@ import eval.value.{Value(..), EvalEnv}
 import frontend.ast.{Loc, FunClause, LetBind(..), Decl(..)}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.util.{
-  dedup, preludeModuleId, contains, reverseL, lookupAssoc, isEmptyL, filterList,
-  dedup
+  dedup, preludeModuleId, contains, reverseL, lookupAssoc, isEmptyL, filterList
 }
 import types.program_facts.{ProgramFacts}
 

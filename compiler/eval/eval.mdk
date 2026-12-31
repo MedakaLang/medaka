@@ -26,7 +26,7 @@ import eval.impls.{declImplEntries, coalesceImpls, implMethodNames}
 import eval.module_frames.{
   preludeShadowNames, globalFramesWith, moduleGlobalFrames, coreImportExports,
   CoreSurface, moduleCoreExports, moduleExports, importsMapFor, withSubjectFull,
-  foreignCells, ModExports, importFrameOf
+  foreignCells, importFrameOf
 }
 import eval.output.{readOutput, resetOutput}
 import eval.performed_log.{performedLog, markPerformed}
@@ -36,11 +36,11 @@ import eval.top_groups.{
   oneModuleFacts
 }
 import eval.value.{Value(..), EvalEnv(..), EnvFrame(..), force}
-import frontend.ast.{Decl}
-import frontend.ast.{SiblingPair}
+import frontend.ast.{Decl, SiblingPair}
 import frontend.visibility.{ExportView(..)}
+import list.{partition}
 import support.diag_codes.{DiagCode(..)}
-import support.util.{preludeModuleId, contains, lookupAssoc, filterList}
+import support.util.{preludeModuleId, contains, lookupAssoc}
 import types.dispatch_keys.{buildCtorToType}
 import types.private_mangle.{mangleCtorCollisions}
 import types.program_facts.{ProgramFacts, emptyFacts}
@@ -82,9 +82,7 @@ noMainMsg = "no `main` in this file; add `main = ...`"
 export
 evalMain : List Decl -> String
 evalMain prog =
-  match lookupBinding "main" (evalOneFacts emptyFacts [] ("__main__", prog))
-    Some v => ppValue (force v)
-    None => runtimePanic ENoMain noMainMsg
+  ppValue (runMain (evalOneFacts emptyFacts [] ("__main__", prog)))
 
 -- Run the program for its OUTPUT (forcing `main`, whose IO side-effects append
 -- to outputChunks) and return the captured stdout — diffs against === EVAL ===.
@@ -94,13 +92,12 @@ evalMain prog =
 -- coalesce with the prelude's point-free `sum` into a mixed-arity VMulti.
 export
 evalOutputWithFacts : ProgramFacts -> List Decl -> List Decl -> String
-evalOutputWithFacts facts preludeDecls userDecls = evalOneOutputFacts facts [] (
-  "__main__",
-  dropShadowed (funNamesOf userDecls) preludeDecls ++ userDecls,
-)
+evalOutputWithFacts facts preludeDecls userDecls =
+  let prelude = dropShadowed (funNamesOf userDecls) preludeDecls
+  evalOneOutputFacts facts [] ("__main__", prelude ++ userDecls)
 
-runMainForEffect : List (String, Value e) -> <e> Value e
-runMainForEffect binds = match lookupBinding "main" binds
+runMain : List (String, Value e) -> <e> Value e
+runMain binds = match lookupBinding "main" binds
   Some v => force v
   None => runtimePanic ENoMain noMainMsg
 
@@ -124,16 +121,6 @@ runMainForEffect binds = match lookupBinding "main" binds
 -- kind-inference note on `Value`
 data ModInfo v =
   ModInfo String (List Decl) (List (String, List SitedClause)) (List (String, Ref v)) (EvalEnv v)
-
-groupsNamedIn : List String ->
-  List (String, List SitedClause) ->
-  List (String, List SitedClause)
-groupsNamedIn names gs = filterList (g => contains (fst g) names) gs
-
-groupsNotNamedIn : List String ->
-  List (String, List SitedClause) ->
-  List (String, List SitedClause)
-groupsNotNamedIn names gs = filterList (g => not (contains (fst g) names)) gs
 
 -- B2 (RUN-EFFECTS): evalModulesWith with EXTRA extern bindings installed alongside
 -- externBindings — the seam `medaka run` uses to install real-I/O prims
@@ -169,11 +156,9 @@ buildModInfos : ProgramFacts ->
   EnvFrame (Value e) ->
   CoreSurface (Value e) ->
   List SiblingPair ->
-  List (String, ModExports (Value e)) ->
-  List (String, ModExports (Value e)) ->
   List (String, List Decl) ->
   List (ModInfo (Value e))
-buildModInfos facts globalFrame privateCells runtimeFrame coreSurface sibling fulls exportsMap mods =
+buildModInfos facts globalFrame privateCells runtimeFrame coreSurface sibling mods =
   let go fullsSoFar exportsSoFar pending = match pending
     [] => []
     (mid, decls) :: rest =>
@@ -215,7 +200,7 @@ buildModInfos facts globalFrame privateCells runtimeFrame coreSurface sibling fu
           (withSubjectFull sibling mid (exportsUnder FullView) fullsSoFar)
           ((mid, exportsUnder ExportedView) :: exportsSoFar)
           rest
-  go fulls exportsMap mods
+  go [] [] mods
 
 -- pass 2: install each module's funDef groups into its own cells (its env)
 installModGroups : List (ModInfo (Value e)) -> <e> Unit
@@ -322,8 +307,8 @@ buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
   let preludeGroups = groupsOf preludeDecls
   -- S1-PRELUDE (a), #1497/#1492 — see `preludeShadowNames` for the full mechanism.
   let shadowNames = preludeShadowNames moduleDecls
-  let preludeShared = groupsNotNamedIn shadowNames preludeGroups
-  let preludePrivate = groupsNamedIn shadowNames preludeGroups
+  let (preludePrivate, preludeShared) =
+    partition (g => contains (fst g) shadowNames) preludeGroups
   let globalNames =
     map fst boolSeeds
       ++ map fst externs
@@ -344,8 +329,6 @@ buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
       runtimeFrame
       (coreImportExports privateCells globalCells preludeDecls)
       facts.pfSibling
-      []
-      []
       modules
   let implEntries =
     flatMap (declImplEntries dispositions globalEnv disp) preludeDecls
@@ -385,10 +368,7 @@ rootFullEvalEnv facts xs0 globalCells = go xs0
     go (_ :: rest) = go rest
 
 flattenEnv : EvalEnv (Value e) -> <e> List (String, Value e)
-flattenEnv env = map cellResult (concatList (envFrameCells env))
-
-concatList : List (List a) -> List a
-concatList xss = flatMap identity xss
+flattenEnv env = flatMap (map cellResult) (envFrameCells env)
 
 export
 evalModulesOutputFacts : ProgramFacts ->
@@ -398,7 +378,7 @@ evalModulesOutputFacts : ProgramFacts ->
 evalModulesOutputFacts facts preludeDecls modules =
   resetOutput ()
   let binds = evalModulesWith facts [] preludeDecls modules
-  let _ = runMainForEffect binds
+  let _ = runMain binds
   readOutput ()
 
 -- `medaka run`'s output driver: evalModulesOutputFacts plus the real-I/O externs.
@@ -418,7 +398,7 @@ evalModulesOutputRunFacts facts preludeDecls modules =
   performedLog := optionOr "" (getEnv "MEDAKA_PERFORMED_LOG")
   markPerformed "begin"
   let binds = evalModulesWith facts (ioExternBindings ()) preludeDecls modules
-  let _ = runMainForEffect binds
+  let _ = runMain binds
   let output = readOutput ()
   -- The caller prints [output] after the program has ended, so the program's
   -- write to stdout is logged here.
@@ -435,21 +415,17 @@ evalOneFacts : ProgramFacts ->
   List Decl ->
   (String, List Decl) ->
   <e> List (String, Value e)
-evalOneFacts facts preludeDecls (rootId, prog) = evalModulesWith (oneModuleFacts
-  facts
-  preludeDecls
-  rootId) [] preludeDecls [
-  (rootId, prog),
-]
+evalOneFacts facts preludeDecls (rootId, prog) =
+  let rootFacts = oneModuleFacts facts preludeDecls rootId
+  evalModulesWith rootFacts [] preludeDecls [(rootId, prog)]
 
 -- run a single program for OUTPUT: the 1-module driver already forces the root
 -- module's `main` for effects and returns captured stdout.
 export
 evalOneOutputFacts : ProgramFacts -> List Decl -> (String, List Decl) -> String
-evalOneOutputFacts facts preludeDecls (rootId, prog) = evalModulesOutputFacts
-  (oneModuleFacts facts preludeDecls rootId)
-  preludeDecls
-  [(rootId, prog)]
+evalOneOutputFacts facts preludeDecls (rootId, prog) =
+  let rootFacts = oneModuleFacts facts preludeDecls rootId
+  evalModulesOutputFacts rootFacts preludeDecls [(rootId, prog)]
 
 -- the root module's FULL frame (locals ∪ imports ∪ globals) over [extraExterns]:
 -- the prop runner needs prelude methods (eq/compare) visible, and repl installs a
@@ -461,8 +437,6 @@ evalOneRootEnvFacts : ProgramFacts ->
   List Decl ->
   (String, List Decl) ->
   <e> List (String, Value e)
-evalOneRootEnvFacts facts extraExterns preludeDecls (rootId, prog) = evalModulesRootEnvFacts
-  (oneModuleFacts facts preludeDecls rootId)
-  extraExterns
-  preludeDecls
-  [(rootId, prog)]
+evalOneRootEnvFacts facts extraExterns preludeDecls (rootId, prog) =
+  let rootFacts = oneModuleFacts facts preludeDecls rootId
+  evalModulesRootEnvFacts rootFacts extraExterns preludeDecls [(rootId, prog)]

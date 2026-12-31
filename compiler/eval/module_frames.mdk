@@ -6,10 +6,9 @@ import eval.env.{
 }
 import eval.impls.{implMethodNames}
 import eval.value.{Value(..), EnvFrame}
-import frontend.ast.{SiblingPair}
 import frontend.ast.{
-  variantName, implMethodName, IfaceMethod(..), UsePath(..), UseMember(..),
-  useMemberOrigin, useMemberLocal, qualifiedLocal, Decl(..)
+  SiblingPair, variantName, implMethodName, IfaceMethod(..), UsePath(..),
+  UseMember(..), useMemberOrigin, useMemberLocal, qualifiedLocal, Decl(..)
 }
 import frontend.visibility.{
   ExportView(..), directUnder, carriedPaths, carriedRows, nsValues,
@@ -19,7 +18,7 @@ import frontend.visibility.{
 import list.{last}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import support.util.{
-  dedup, contains, listLen, lookupAssoc, filterList, initList, joinDot, dedup
+  dedup, contains, listLen, lookupAssoc, filterList, initList, joinDot
 }
 import types.runtime_abi.{runtimeAbi}
 
@@ -245,7 +244,6 @@ public export data ModExports v =
 -- `declExportsCtors`): `public export data` only; abstract data, private data and a
 -- newtype's constructor are not importable.  The import frame out-ranks
 -- `globalCells`, so an over-indexed name would shadow the binding resolve chose.
-export
 ctorsByTypeOf : List Decl -> List (String, List String)
 ctorsByTypeOf decls = ctorsByTypeUnder ExportedView decls
 

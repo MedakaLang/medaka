@@ -3,14 +3,13 @@
 import eval.u64_halves as H
 import eval.value.{Value(..)}
 
--- ── structural equality & ordering (mirror OCaml = / compare on `value`) ───
 export
 valueEq : Value e -> Value e -> Bool
 valueEq (VInt a) (VInt b) = a == b
 valueEq (VFloat a) (VFloat b) = a == b
 valueEq (VString a) (VString b) = a == b
 valueEq (VChar a) (VChar b) = a == b
-valueEq (VBool a) (VBool b) = boolEq a b
+valueEq (VBool a) (VBool b) = a == b
 valueEq VUnit VUnit = True
 valueEq (VTuple a) (VTuple b) = valueListEq a b
 valueEq (VList a) (VList b) = valueListEq a b
@@ -45,12 +44,6 @@ fieldListEq [] [] = True
 fieldListEq ((k1, v1) :: r1) ((k2, v2) :: r2) =
   k1 == k2 && valueEq v1 v2 && fieldListEq r1 r2
 fieldListEq _ _ = False
-
-export
-boolEq : Bool -> Bool -> Bool
-boolEq True True = True
-boolEq False False = True
-boolEq _ _ = False
 
 export
 boolToInt : Bool -> Int
@@ -113,13 +106,3 @@ compareValueLists (_ :: _) [] = Gt
 compareValueLists (x :: xs) (y :: ys) = match valueCompare x y
   Eq => compareValueLists xs ys
   o => o
-
-export
-ordLt : Ordering -> Bool
-ordLt Lt = True
-ordLt _ = False
-
-export
-ordGt : Ordering -> Bool
-ordGt Gt = True
-ordGt _ = False

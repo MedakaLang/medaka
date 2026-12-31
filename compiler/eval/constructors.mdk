@@ -63,7 +63,6 @@ ctorsOfDecl _ = []
 ctorEntry : Variant -> (String, Value e)
 ctorEntry (Variant n payload) = (n, makeCtor n (payloadArity payload))
 
-export
 payloadArity : ConPayload -> Int
 payloadArity (ConPos tys) = listLen tys
 payloadArity (ConNamed fs _) = listLen fs

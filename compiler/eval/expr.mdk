@@ -545,12 +545,7 @@ letRefuted site =
   runtimePanic ELetRefute "let pattern match failed"
 
 blockRecLet : EvalEnv (Value e) -> String -> Expr -> List DoStmt -> <e> Value e
-blockRecLet env f e rest =
-  let cell = Ref VUnit
-  let recEnv = pushFrame env [(f, cell)]
-  let v = eval recEnv e
-  cell := v
-  evalBlock recEnv rest
+blockRecLet env f e rest = evalBlock (recEnv env f e) rest
 
 blockLet : Loc -> EvalEnv (Value e) -> Pat -> Expr -> List DoStmt -> <e> Value e
 blockLet site env pat e rest = match matchPat pat (eval env e)
@@ -558,12 +553,16 @@ blockLet site env pat e rest = match matchPat pat (eval env e)
   Some binds => evalBlock (extendEnv env binds) rest
 
 evalRecLet : EvalEnv (Value e) -> String -> Expr -> Expr -> <e> Value e
-evalRecLet env f e1 e2 =
+evalRecLet env f e1 e2 = eval (recEnv env f e1) e2
+
+-- [env] with [f] bound to the value of [e], which may read [f].
+recEnv : EvalEnv (Value e) -> String -> Expr -> <e> EvalEnv (Value e)
+recEnv env f e =
   let cell = Ref VUnit
-  let recEnv = pushFrame env [(f, cell)]
-  let v = eval recEnv e1
+  let inner = pushFrame env [(f, cell)]
+  let v = eval inner e
   cell := v
-  eval recEnv e2
+  inner
 
 evalLet : Loc -> EvalEnv (Value e) -> Pat -> Expr -> Expr -> <e> Value e
 evalLet site env pat e1 e2 = match matchPat pat (eval env e1)

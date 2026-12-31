@@ -19,14 +19,11 @@ import types.private_mangle.{displayCtorName}
 export
 recordCreateValue : String -> List (String, Value e) -> Value e
 recordCreateValue name assigns = match omLookup name !ctorFieldOrdersRef
-  Some order => VCon name (recordCreateVals name order assigns)
+  Some order => VCon name (recordCreateVals order assigns)
   None => VRecord name assigns
 
-recordCreateVals : String ->
-  List String ->
-  List (String, Value e) ->
-  List (Value e)
-recordCreateVals _ fields assigns = go fields
+recordCreateVals : List String -> List (String, Value e) -> List (Value e)
+recordCreateVals fields assigns = go fields
   where
     go [] = []
     go (f :: fs) = match lookupAssoc f assigns
