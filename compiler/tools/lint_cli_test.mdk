@@ -1047,7 +1047,7 @@ changedAfter : String ->
 changedAfter dir change args = do
   _ <- stageCommitted dir
   _ <- change ()
-  lintIn "\{dir}/t" ("--changed" :: args)
+  lintIn "\{dir}/t" (["--changed"] ++ args)
 
 test "--changed reports the findings a change added and counts no others" = withScratchDir
   (dir =>
