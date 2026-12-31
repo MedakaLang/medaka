@@ -14,11 +14,12 @@ import driver.loader.{readSource}
 import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
-import eval.eval.{evalModulesRootEvalEnvFacts, testCapableExterns}
+import eval.eval.{evalModulesRootEvalEnvFacts}
 import eval.value.{Value, EvalEnv}
 import eval.abort.{currentEvalFile}
 import eval.output.{readOutput, resetOutput}
 import eval.random_externs.{seedRunRng}
+import eval.externs.{testCapableExterns}
 import tools.doctest.{
   ExResult(..), withPrinted, Engine(..), DoctestBatch, Example, RunResult,
   exampleLabel, exampleLine, hasUseDecls, judgeExample, runResultOf

@@ -10,14 +10,12 @@ import tools.target_parse.{TestTarget}
 import frontend.resolve.{ResolvedProgram}
 import types.typecheck.{elaborateModules}
 import types.program_facts.{factsOfElab}
-import eval.eval.{
-  evalOneRootEnvFacts, evalModulesRootEnvFacts, modulePathMap,
-  testCapableExterns
-}
+import eval.eval.{evalOneRootEnvFacts, evalModulesRootEnvFacts, modulePathMap}
 import eval.value.{Value(..), force}
 import eval.render.{ppValue}
 import eval.env.{lookupBinding}
 import eval.expr.{applyValue}
+import eval.externs.{testCapableExterns}
 import tools.doctest.{
   Example, RunResult(..), Engine, DoctestBatch, buildSynthDecls, exampleLabel,
   exampleLines, exampleNamed, synthBinderName

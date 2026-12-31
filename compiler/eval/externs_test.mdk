@@ -1,10 +1,10 @@
 -- Sibling tests for the extern tables (externs.mdk).
 
 import test.{expectAll, expectEqual, expectNotEqual}
-import eval.eval.{externBindings, ioExternBindings, testCapableExterns}
 import eval.value.{Value(..)}
 import eval.render.{ppValue}
 import eval.random_externs.{seedRunRng}
+import eval.externs.{externBindings, ioExternBindings, testCapableExterns}
 import list.{lookup}
 
 applyPrim : Value <IO> -> Value <IO> -> <IO> Value <IO>

@@ -57,7 +57,6 @@ import support.util.{dedup, contains, filterList, preludeModuleId}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
 import types.dispatch_keys.{buildCtorToType}
-import eval.eval.{externBindings}
 import eval.value.{Value(..), EvalEnv(..), EnvFrame, force}
 import eval.constructors.{
   makeCtor, boolSeeds, ctorToTypeRef, collectCtors, installCtorFieldOrders
@@ -90,6 +89,7 @@ import eval.module_frames.{
   moduleCoreExports, CoreSurface(..), foreignCells
 }
 import eval.output.{readOutput, resetOutput}
+import eval.externs.{externBindings}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export
