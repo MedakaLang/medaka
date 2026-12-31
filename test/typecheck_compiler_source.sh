@@ -353,9 +353,9 @@ compiler/types/interface_sexp.mdk
 compiler/types/prelude_elab_test.mdk
 compiler/types/route_key.mdk
 compiler/types/scopes_test.mdk
+compiler/types/tc_class_env_test.mdk
 compiler/types/tc_decls_types.mdk
 compiler/types/tc_dispatch_evidence.mdk
-compiler/types/tc_class_env_test.mdk
 compiler/types/tc_impl_env_test.mdk
 compiler/types/tc_mono.mdk
 compiler/types/tc_solve.mdk
@@ -1494,15 +1494,15 @@ fi
 # `settleLocalBoundary` before it closes the effect scope, and says only what becomes of
 # its numeric variables.  A recursive `let` does so in `inferRecursiveValue`.
 local_boundaries='inferRecursiveValue sourceBindingArity NumBoundaryOwnedMember
-blockLet inferRecordCreate NumBoundaryOwnedMember
-inferLetSimple inferLetBody NumBoundaryOwnedMember
+inferLetVar bindLetPattern NumBoundaryOwnedMember
+inferLetPattern inferIf NumBoundaryOwnedMember
 processLetGroup inferLetBinds NumBoundaryOwnedGroup'
 printf '%s\n' "$local_boundaries" | while read -r reader next disposition; do
   require_typecheck_arm_flat "$reader" "$next" "finishValueEffectsKeeping env.teDyn $disposition"
 done || exit 1
-for reader in 'blockLet inferRecordCreate' 'inferLetSimple inferLetBody' \
+for reader in 'inferLetVar bindLetPattern' 'inferLetPattern inferIf' \
   'processLetGroup inferLetBinds' 'blockRecLet blockLet'; do
-  require_typecheck_arm ${reader% *} ${reader#* } 'exitLevel env.teDyn.dcModule ()'
+  require_typecheck_arm ${reader% *} ${reader#* } 'exitLevel mctx ()'
 done
 require_typecheck_arm blockRecLet blockLet 'inferRecursiveValue env x'
 # An inline recursive `let` is a block's, so it needs no level or summary scope of its own.
