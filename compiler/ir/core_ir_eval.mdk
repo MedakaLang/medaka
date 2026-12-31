@@ -60,10 +60,10 @@ import types.dispatch_keys.{buildCtorToType}
 import eval.eval.{
   externBindings, readOutput, resetOutput, applyDicts, applyMethodDicts,
   coalesceImpls, installDispatchTables, implMethodNames, moduleExports,
-  importsMapFor, withSubjectFull, importFrameOf, narrowToIface, ModExports(..),
-  methodAtNarrow, requireMethodRoute, applyValues, preludeShadowNames,
-  globalFramesWith, moduleGlobalFrames, coreImportExports, moduleCoreExports,
-  CoreSurface(..), foreignCells, oneModuleFacts, initScope
+  importsMapFor, withSubjectFull, importFrameOf, ModExports(..), methodAtNarrow,
+  requireMethodRoute, applyValues, preludeShadowNames, globalFramesWith,
+  moduleGlobalFrames, coreImportExports, moduleCoreExports, CoreSurface(..),
+  foreignCells, oneModuleFacts, initScope
 }
 import eval.value.{Value(..), EvalEnv(..), EnvFrame, force}
 import eval.constructors.{
@@ -85,6 +85,7 @@ import eval.operators.{
   rangeArrayMk
 }
 import eval.clauses.{isNullary}
+import eval.dispatch.{narrowToIface}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export

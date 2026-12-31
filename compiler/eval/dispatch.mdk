@@ -1,0 +1,280 @@
+-- Choosing an impl among the candidates a method name holds: by the runtime tag of
+-- an argument, by the key a route selected, or by the interface the occurrence
+-- names.
+
+import eval.abort.{runtimePanic}
+import eval.constructors.{ctorToTypeRef}
+import eval.value.{Value(..), EvalEnv}
+import support.diag_codes.{DiagCode(..)}
+import support.util.{
+  listLen, anyList, allList, lookupAssoc, filterList, splitOnChar, startsWith
+}
+import types.dispatch_keys.{tupleHeadTag}
+import types.private_mangle.{displayCtorName}
+import types.route_key.{typeTagName}
+
+-- runtime "head type" tag for a value, for filtering VMulti candidates
+runtimeTypeTag : Value e -> Option String
+runtimeTypeTag (VInt _) = Some "Int"
+runtimeTypeTag (VFloat _) = Some "Float"
+runtimeTypeTag (VString _) = Some "String"
+runtimeTypeTag (VChar _) = Some "Char"
+runtimeTypeTag (VBool _) = Some "Bool"
+runtimeTypeTag VUnit = Some "Unit"
+runtimeTypeTag (VList _) = Some "List"
+runtimeTypeTag (VArray _) = Some "Array"
+runtimeTypeTag (VByteBlock _) = Some "ByteBlock"
+runtimeTypeTag (VU64 _ _) = Some "U64"
+runtimeTypeTag (VI64 _ _) = Some "I64"
+runtimeTypeTag (VTuple vs) = Some (tupleHeadTag (listLen vs))
+runtimeTypeTag (VCon cname _) = lookupAssoc cname !ctorToTypeRef
+-- A record value's type is its constructor's, from the same table (#1397); a
+-- record the table does not hold keeps its constructor's display name (#1292).
+runtimeTypeTag (VRecord name _) = match lookupAssoc name !ctorToTypeRef
+  Some t => Some t
+  None => Some (displayCtorName name)
+runtimeTypeTag (VTypedImpl t _ _ _ _) = Some t
+runtimeTypeTag _ = None
+
+export
+isClauseGroup : List (Value e) -> Bool
+isClauseGroup [] = False
+isClauseGroup vs = allList isClosureClause vs
+
+isClosureClause : Value e -> Bool
+isClosureClause (VClosure _ _ _ _) = True
+isClosureClause (VClosureF _ _ _) = True
+isClosureClause _ = False
+
+export
+reTag : String -> String -> List Int -> Int -> Value e -> Value e
+reTag t key pos seen r
+  | isPartial r = VTypedImpl t key pos seen r
+  | otherwise = r
+
+-- filter VMulti candidates by the arg's runtime tag, but only those candidates
+-- that are at a dispatching slot; if every tagged candidate is filtered out,
+-- keep the original set
+export
+filterByTag : List (Value e) -> Value e -> List (Value e)
+filterByTag vs arg
+  | not (anyList isDispatching vs) = vs
+  | otherwise = filterByTagT vs (runtimeTypeTag arg)
+
+filterByTagT : List (Value e) -> Option String -> List (Value e)
+filterByTagT vs None = vs
+filterByTagT vs (Some tag) = keepOrAll vs (filter (keepCand tag) vs)
+
+keepOrAll : List (Value e) -> List (Value e) -> List (Value e)
+keepOrAll original [] = original
+keepOrAll _ kept = kept
+
+keepCand : String -> Value e -> Bool
+keepCand tag v = not (isDispatching v) || matchesTag tag v
+
+isDispatching : Value e -> Bool
+isDispatching (VTypedImpl _ _ pos seen _) = elem seen pos
+isDispatching _ = False
+
+-- Panics when the receiver's run-time tag cannot choose between the candidates left.
+-- `collectPartials` takes the first that applies, which is an answer only when one is
+-- left: `impl Wrap (Pair Int)` and `impl Wrap (Pair String)` share the tag of `Pair`.
+-- The native backend refuses the same call.
+--
+-- A candidate with a later dispatching slot (`hasLaterSlot`) is left out: two impls of
+-- a multi-parameter interface may agree here and differ there.  Two candidates collide
+-- by key, not by tag, because an impl imported twice appears twice under one key.
+--
+-- This runs on every application of a `VMulti`, and `twoDistinctKeys` is quadratic in
+-- the candidates of one method.
+export
+checkArgTagDecidable : List (Value e) -> Value e -> Unit
+checkArgTagDecidable vs arg
+  | not (anyList isDispatching vs) = ()
+  | otherwise = match runtimeTypeTag arg
+    None => ()
+    Some tag => reportIfUndecidable tag (filterList (undecidableCand tag) vs)
+
+undecidableCand : String -> Value e -> Bool
+undecidableCand tag v =
+  isDispatching v && matchesTag tag v && not (hasLaterSlot v)
+
+-- is there a dispatching slot AFTER the argument being applied right now?  [seen] is
+-- the count of arguments already consumed, so the slot now being filled is [seen] and
+-- anything strictly greater can still discriminate.
+hasLaterSlot : Value e -> Bool
+hasLaterSlot (VTypedImpl _ _ pos seen _) = anyList (> seen) pos
+hasLaterSlot _ = False
+
+reportIfUndecidable : String -> List (Value e) -> Unit
+reportIfUndecidable tag cands
+  | twoDistinctKeys cands [] =
+    runtimePanic
+      EAmbiguousDispatch
+      "dispatch on a receiver of type `\{typeTagName tag}` is undecidable: more than one impl is declared at that type head"
+  | otherwise = ()
+
+-- Whether two candidates of one interface have different keys.  Impls of two
+-- interfaces that spell a method alike may stand in one `VMulti`; which interface a
+-- call means is the typechecker's answer (`narrowToIface`), so those do not collide.
+twoDistinctKeys : List (Value e) -> List (String, String) -> Bool
+twoDistinctKeys [] _ = False
+twoDistinctKeys (v :: rest) seen
+  | ifaceRivalSeen (candIfaceKey v) seen = True
+  | otherwise = twoDistinctKeys rest (candIfaceKey v :: seen)
+
+-- an earlier candidate of the SAME interface word carrying a DIFFERENT canonical
+-- key — the only pair the runtime tag was asked to tell apart and could not.
+ifaceRivalSeen : (String, String) -> List (String, String) -> Bool
+ifaceRivalSeen _ [] = False
+ifaceRivalSeen (i, k) ((i2, k2) :: rest)
+  | i == i2 && k /= k2 = True
+  | otherwise = ifaceRivalSeen (i, k) rest
+
+candIfaceKey : Value e -> (String, String)
+candIfaceKey v = (candIface v, candKey v)
+
+candKey : Value e -> String
+candKey (VTypedImpl _ k _ _ _) = k
+candKey _ = ""
+
+-- the `<iface word>` head of a canonical impl key.  `implRouteKeyWord` joins its
+-- three components with `|` and the iface word is the first, so the head of the
+-- split IS the word — and a value carrying no key ("") splits to [""], which
+-- groups the keyless candidates together where `candKey` already makes them
+-- indistinguishable.
+candIface : Value e -> String
+candIface v = match splitOnChar '|' (candKey v)
+  [] => ""
+  w :: _ => w
+
+-- return-position dispatch (RKey): narrow a method's VMulti to the impl filed under
+-- the instance key the typechecker selected (no runtime arg).  An empty key (an
+-- unresolved route, or a dict whose key is blank) leaves the VMulti for arg-tag
+-- fallback.
+export
+narrowMethod : EvalEnv (Value e) -> String -> Value e -> String -> <e> Value e
+narrowMethod _ _ (VMulti vs) "" = VMulti vs
+narrowMethod _ _ (VMulti vs) key = stripResolved (pickByKey vs key)
+-- A single-impl interface method binds to a BARE VTypedImpl (never coalesced into
+-- a VMulti).  A resolved route (non-empty tag) still has to strip its dispatch
+-- wrapper for a nullary return-position body — there's only one impl, so it IS the
+-- chosen one — the Phase-96 strip, which fires for any
+-- VTypedImpl after routing.  An empty tag (RNone / unresolved) leaves it for
+-- arg-tag fallback.
+narrowMethod _ _ (VTypedImpl t k p s inner) "" = VTypedImpl t k p s inner
+narrowMethod _ _ (VTypedImpl t k p s inner) _ =
+  stripResolved (VTypedImpl t k p s inner)
+narrowMethod _ _ v _ = v
+
+-- A route key picks the impl filed under it -- a general instance's too, whose
+-- entries carry its own canonical key.  An inherited default is one of those
+-- candidates, installed per inheriting instance under the instance's key
+-- (`inheritedDefaultEntries`), so no default tier exists below this.
+pickByKey : List (Value e) -> String -> <e> Value e
+pickByKey vs key = match filterList (hasKey key) vs
+  [] => VMulti vs
+  (VTypedImpl tag word positions seen body) :: rest@(_ :: _) =>
+    VTypedImpl
+      tag
+      word
+      positions
+      seen
+      (VMulti (body :: map selectedImplBody rest))
+  matched => oneOrMultiV matched vs
+
+-- A selected instance owns the dispatch key across partial applications. Its
+-- clauses need only match their parameters after that choice.
+selectedImplBody : Value e -> Value e
+selectedImplBody (VTypedImpl _ _ _ _ body) = body
+selectedImplBody other = other
+
+-- Once a route has pinned a single impl, strip the dispatch wrapper iff its body
+-- is a terminal value (a nullary return-position method like `empty`/`minBound`
+-- that is never applied — its wrapper must not leak into the program).  A body
+-- still awaiting application (a closure / partial impl, e.g. `pure`) keeps the
+-- wrapper so `apply` strips the tag on application.  (Phase 96.)
+stripResolved : Value e -> <e> Value e
+stripResolved (VTypedImpl t k p s inner) =
+  stripBody (VTypedImpl t k p s inner) inner
+stripResolved v = v
+
+stripBody : Value e -> Value e -> <e> Value e
+stripBody _ (VThunk f) = forceThunks (f ())
+stripBody wrapper (VTypedImpl _ _ _ _ inner) = stripBody wrapper inner
+stripBody wrapper v = if awaitsArgs v then wrapper else v
+
+-- A nullary body is evaluated once per occurrence and the occurrence is the
+-- value, even when that value is a function: keeping the wrapper around the
+-- thunk would hand a later application a suspended body.
+forceThunks : Value e -> <e> Value e
+forceThunks (VThunk f) = forceThunks (f ())
+forceThunks v = v
+
+export
+awaitsArgs : Value e -> Bool
+awaitsArgs (VClosure _ _ _ _) = True
+awaitsArgs (VClosureF _ _ _) = True
+awaitsArgs (VPrim _) = True
+awaitsArgs (VMulti _) = True
+awaitsArgs (VTypedImpl _ _ _ _ _) = True
+awaitsArgs _ = False
+
+oneOrMultiV : List (Value e) -> List (Value e) -> Value e
+oneOrMultiV [v] _ = v
+oneOrMultiV [] original = VMulti original
+oneOrMultiV many _ = VMulti many
+
+-- A candidate matches a route string only when the string is its canonical impl
+-- key, the ground route the typechecker stamps.  A bare head tycon names no
+-- instance, so it matches nothing.  That keeps two same-head non-overlapping impls
+-- (Pair Int Bool vs Pair Bool Int) distinct.
+export
+hasKey : String -> Value e -> Bool
+hasKey key (VTypedImpl _ k _ _ _) = k == key
+hasKey _ _ = False
+
+matchesTag : String -> Value e -> Bool
+matchesTag tag (VTypedImpl t k _ _ _) = t == tag || k == tag
+matchesTag _ _ = True
+
+-- A clause taking one more argument has run its body once it accepts it, so a
+-- function it returns is the call's answer and no later clause may run.
+export
+isLastParamClause : Value e -> Bool
+isLastParamClause (VClosure _ [_] _ _) = True
+isLastParamClause (VClosureF _ [_] _) = True
+isLastParamClause _ = False
+
+export
+isPartial : Value e -> Bool
+isPartial (VClosure _ _ _ _) = True
+isPartial (VClosureF _ _ _) = True
+isPartial (VPrim _) = True
+isPartial (VMulti _) = True
+isPartial (VTypedImpl _ _ _ _ _) = True
+isPartial _ = False
+
+-- The candidates of the interface an occurrence resolved to.  Every interface whose
+-- method is spelled [name] installs under that one name, so the coalesced `VMulti`
+-- holds them all; a candidate's interface is the first field of its canonical key
+-- (`candIface`), the same `ifaceWordOf` word the occurrence carries.  Two
+-- interfaces' same-spelled methods at one type (#1265) or a same-spelled interface
+-- beside an inherited default (#1619) are therefore never candidates for one
+-- another.  `""` (an occurrence with no recorded interface) narrows nothing.
+export
+narrowToIface : String -> Value e -> Value e
+narrowToIface "" v = v
+narrowToIface iface (VMulti vs) =
+  let ofIface =
+    candOfIface (isNone (stringIndexOf "|" iface)) iface (iface ++ "|")
+  oneOrMultiV (filterList ofIface vs) []
+narrowToIface _ v = v
+
+-- `candIface v == iface` without splitting every candidate's key on every method
+-- occurrence: the key's first `|`-field is `iface` exactly when `iface`
+-- holds no `|` and the key is `iface` or begins with `iface|`.
+candOfIface : Bool -> String -> String -> Value e -> Bool
+candOfIface barFree iface prefix (VTypedImpl _ key _ _ _) =
+  barFree && (key == iface || startsWith prefix key)
+candOfIface _ _ _ _ = True
