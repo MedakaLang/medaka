@@ -890,8 +890,8 @@ test "arch_boundaries: types.tc_literal_ranges closure matches its golden" =
 test "arch_boundaries: types.tc_discard closure matches its golden" =
   closurePin "types.tc_discard"
 
-test "arch_boundaries: types.tc_slots closure matches its golden" =
-  closurePin "types.tc_slots"
+test "arch_boundaries: types.tc_value_slots closure matches its golden" =
+  closurePin "types.tc_value_slots"
 
 test "arch_boundaries: types.tc_application closure matches its golden" =
   closurePin "types.tc_application"
@@ -1789,7 +1789,7 @@ typecheckFamily = [
   "types.tc_match_checks",
   "types.tc_literal_ranges",
   "types.tc_discard",
-  "types.tc_slots",
+  "types.tc_value_slots",
   "types.tc_application",
   "types.tc_operators",
   "types.tc_infer_names",

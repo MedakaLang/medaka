@@ -344,7 +344,7 @@ types.tc_scheme
 types.tc_scope
 types.tc_shadow
 types.tc_signatures
-types.tc_slots
+types.tc_value_slots
 types.tc_solve
 types.tc_solve_check
 types.tc_solve_entail

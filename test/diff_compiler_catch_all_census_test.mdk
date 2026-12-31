@@ -86,7 +86,7 @@ censused = [
   "compiler/types/tc_match_checks.mdk",
   "compiler/types/tc_literal_ranges.mdk",
   "compiler/types/tc_discard.mdk",
-  "compiler/types/tc_slots.mdk",
+  "compiler/types/tc_value_slots.mdk",
   "compiler/types/tc_application.mdk",
   "compiler/types/tc_operators.mdk",
   "compiler/types/tc_infer_names.mdk",

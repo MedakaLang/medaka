@@ -201,7 +201,7 @@ import types.tc_signatures.{
   openAnnotationScope, checkAnnotatedGoals, writtenPredicates, standsAtLevel,
   checkAnnotationRow
 }
-import types.tc_slots.{
+import types.tc_value_slots.{
   builtAt, givesSlots, partInto, meetsBuilt, returningAtSlots, parameterSlot,
   isArrow, funDomain, argumentInto, argumentIntoOrd, checkedInto, storedAt
 }

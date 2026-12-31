@@ -72,7 +72,7 @@ SRCS = [
     f"{ROOT}/compiler/types/tc_match_checks.mdk",
     f"{ROOT}/compiler/types/tc_literal_ranges.mdk",
     f"{ROOT}/compiler/types/tc_discard.mdk",
-    f"{ROOT}/compiler/types/tc_slots.mdk",
+    f"{ROOT}/compiler/types/tc_value_slots.mdk",
     f"{ROOT}/compiler/types/tc_application.mdk",
     f"{ROOT}/compiler/types/tc_operators.mdk",
     f"{ROOT}/compiler/types/tc_infer_names.mdk",

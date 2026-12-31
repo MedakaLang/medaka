@@ -69,7 +69,7 @@ import support.util.{
 import frontend.desugar.{exprSpanLoc}
 
 import types.tc_expr_shape.{calleeName, appArgExpr, appCalleeExpr}
-import types.tc_slots.{argumentInto}
+import types.tc_value_slots.{argumentInto}
 
 -- is this lowered do-chain a `defer` block?  Its head callee is the tagged
 -- `deferThen` (see `callAndThen` in desugar.mdk), seen unmarked or, once the

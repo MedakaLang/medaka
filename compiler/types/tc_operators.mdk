@@ -47,7 +47,7 @@ import types.repr.{Mono(..), normalize}
 import frontend.desugar.{exprSpanLoc, joinLocs}
 
 import types.tc_application.{applicationRow}
-import types.tc_slots.{resultStoredAt, storedAtHead}
+import types.tc_value_slots.{resultStoredAt, storedAtHead}
 
 -- `l <op> r` with its operands' types [lt] and [rt] already inferred.
 export

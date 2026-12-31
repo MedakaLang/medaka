@@ -94,7 +94,7 @@ types.tc_expr_shape
 types.tc_match_checks
 types.tc_literal_ranges
 types.tc_discard
-types.tc_slots
+types.tc_value_slots
 types.tc_application
 types.tc_operators
 types.tc_infer_names
