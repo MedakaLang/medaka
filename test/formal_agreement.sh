@@ -49,7 +49,8 @@
 #     bound, and a program reads the lead and then the name under the bound
 #     on the bytecode machine, the tree evaluator and as a built binary;
 #     the model (formal/effect-core/scripts/PathCases.lean) says of the
-#     same text what its checker and its pattern say.
+#     same text what its checker says and what its reading of the runtime
+#     says in that working directory.
 # Reports, and does not fail on, the cases the model accepts and the compiler
 # refuses: the compiler is coarser than the model where its spec says so.
 #
@@ -349,8 +350,8 @@ fi
 # The path order (formal/effect-core/README.md, "Paths"). The model says of a
 # text whether the checker takes it to be within the pattern `d/*`
 # (`Path.within`) and whether the runtime, in a given working directory,
-# admits it by its text (`Path.admitsAt`), and its theorems are about those
-# two. Here the compiler and the runtime are asked the same, of a lead and
+# admits it by its text (`Path.admitsAt`): its theorems put the first within
+# the second, by way of what a pattern of the model means. Here the compiler and the runtime are asked the same, of a lead and
 # then every name over `a`, `.` and `/` up to a length:
 #   * seen: one function for each name reads the lead and the name as one
 #     literal under the bound, and `medaka check` accepts the function or

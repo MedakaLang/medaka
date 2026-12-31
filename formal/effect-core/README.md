@@ -143,6 +143,9 @@ readings of it, each a function to a `Bool`, and the place a text names.
   relative, the text's components begin with those of `d`, a `..` among them compared
   as any other component is, and no `..` follows them. So `"a/../x"` is within `"a/../*"`
   and within no pattern that does not begin `a/..`, and `"../x"` is within `"../*"`.
+  The compiler differs on two texts, by what it takes them for and not by the order:
+  the empty text and `"*"` alone are the whole domain to it, so it puts them within no
+  pattern, where the model reads `*` as a name.
 - `Path.admits d t`: what the pattern admits, whatever the working directory is. It
   differs from `Path.within` in one thing: a `..` may follow the components of `d` where
   it removes none of them (`"d/a/.."` is admitted and is not within). This is what a
@@ -152,7 +155,9 @@ readings of it, each a function to a `Bool`, and the place a text names.
   place it names"). `Path.over` makes a path's absolute names as `mdk_path_text` does: a
   `..` that leads the path removes a name of the working directory, a `..` after a
   component stays, and at the root a `..` removes nothing. The text is admitted when its
-  names begin with those of `d` and no `..` after them removes one of them. It admits
+  names begin with those of `d` and no `..` after them removes one of them. The runtime
+  also refuses a path whose absolute text is longer than the system reads (`PATH_MAX`),
+  which the model, with no such length, admits. It admits
   more than `Path.admits`: a relative pattern admits an absolute text into it, and a text
   that climbs out of the working directory and comes back in by its name
   (`Path.admitsAt_wider`).
@@ -217,8 +222,10 @@ Not in the model yet:
 - The file system. `Path.beneath` is the place where no component is a link. For a
   pattern whose directory has a `..` after a named directory, the runtime also asks
   the system where that directory is and admits a text beneath that place, which
-  `Path.admitsAt` does not: the measured shapes of such a pattern read a lead that
-  spells the pattern's directory, where the two agree.
+  `Path.admitsAt` does not, and where the named directory is missing or is a file it
+  refuses every text, which `Path.admitsAt` does not either. The measured shapes of
+  such a pattern have the directory there and read a lead that spells the pattern's
+  directory, where the two agree.
 - Generated programs: the generator writes no path pattern, and its programs use a
   label of the text order, so of paths the comparison says only what the two
   measurements above say: a literal within a pattern, and a name read after a lead.
