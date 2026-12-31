@@ -4,31 +4,18 @@ import frontend.ast.{Loc(..), Ty(..), Pat(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{joinWith}
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import hash_map.{HashMap, fromListWith, get, getOr}
 import list.{head, indexed, partition, sortOn, take, transpose, unique, zip}
 import map as M
 import set as S
 import string.{stripPrefix}
 import tools.lint_core.{
-  Category(..),
-  FileFacts(..),
-  Finding(..),
-  Fixability(..),
-  Ratchet(..),
-  Rule,
-  RuleMeta(..),
-  Scope(..),
-  StdlibIndex,
-  factDeclLocs,
-  mkRule,
-  noFix,
+  Category(..), FileFacts(..), Finding(..), Fixability(..), Ratchet(..), Rule,
+  RuleMeta(..), Scope(..), StdlibIndex, factDeclLocs, mkRule, noFix
 }
 import tools.lint_shared.{
-  appSpineOf,
-  declHeadHits,
-  isEVarNamed,
-  ruleNameParamClump,
+  appSpineOf, declHeadHits, isEVarNamed, ruleNameParamClump
 }
 
 export

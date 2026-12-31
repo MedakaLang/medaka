@@ -17,14 +17,8 @@
 -- `medaka test --native compiler/tools/lint_cache_test.mdk`.
 
 import test.{
-  Expectation(..),
-  expectEqual,
-  expectNotEqual,
-  expectTrue,
-  expectFalse,
-  expectEach,
-  fail,
-  pass,
+  Expectation(..), expectEqual, expectNotEqual, expectTrue, expectFalse,
+  expectEach, fail, pass
 }
 import test_process.{withScratchDir}
 import frontend.ast.{Decl}
@@ -33,56 +27,27 @@ import driver.diagnostics.{Severity(..)}
 import string.{replaceFirst}
 import path.{dirname}
 import support.util.{joinWith, listLen, filterList}
-import tools.printer.{ppTy}
+import tools.printer_types.{ppTy}
 import tools.lint_index.{
-  IndexRow(..),
-  RowKind(..),
-  Ns(..),
-  rowSig,
-  rowsIn,
-  rowsNamed,
-  projectRows,
-  fileRootOf,
-  rootKnowsWord,
-  rootRowsNamed,
+  IndexRow(..), RowKind(..), Ns(..), rowSig, rowsIn, rowsNamed, projectRows,
+  fileRootOf, rootKnowsWord, rootRowsNamed
 }
 import tools.lint.{
-  StdlibIndex,
-  Rule,
-  Finding(..),
-  Category(..),
-  Scope(..),
-  Ratchet(..),
-  Fixability(..),
-  Need(..),
-  RuleMeta(..),
-  lintParseSource,
-  lintProgram,
-  projectIndexOf,
+  StdlibIndex, Rule, Finding(..), Category(..), Scope(..), Ratchet(..),
+  Fixability(..), Need(..), RuleMeta(..), lintParseSource, lintProgram,
+  projectIndexOf
 }
 import tools.lint_core.{
-  mkRule,
-  FileFacts(..),
-  noFix,
-  stdlibSigTextIn,
-  recordingStdlibIndex,
+  mkRule, FileFacts(..), noFix, stdlibSigTextIn, recordingStdlibIndex
 }
 import tools.lint_walk.{
-  indexForRosterIn,
-  indexKeyFor,
-  indexKeyWith,
-  rosterNeeds,
-  mkFileFactsAt,
-  lintProgramFacts,
+  indexForRosterIn, indexKeyFor, indexKeyWith, rosterNeeds, mkFileFactsAt,
+  lintProgramFacts
 }
 import tools.lint_cmd.{cachedEntryOf, cachedEntryWith}
 import tools.lint_rule_internal_stale_backtick.{rule as staleRule}
 import tools.lint_cache.{
-  LintEntry(..),
-  entryFindings,
-  storeEntries,
-  cacheDirOf,
-  shardPathOf,
+  LintEntry(..), entryFindings, storeEntries, cacheDirOf, shardPathOf
 }
 
 -- ── the probe ───────────────────────────────────────────────────────────────

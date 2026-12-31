@@ -1,0 +1,986 @@
+-- compiler/tools/printer_expr.mdk — an expression as source, with the blocks, arms, guards and
+-- bindings in it.  They nest in each other, so they are one recursion.
+
+import frontend.ast.{
+  stripLocE, Loc, Ty, Pat(..), Guard(..), Arm(..), DoStmt(..), InterpPart(..),
+  GuardArm(..), FieldAssign(..), Section(..), FunClause(..), LetBind(..),
+  Expr(..)
+}
+import list.{last, zipWith}
+import support.char.{hiddenInSource}
+import support.util.{u64HalvesHex, isNonEmptyL, initList}
+import tools.printer_comments.{
+  pcText, popBefore, popTrailingAt, withBound, withinBrackets, noClaimRef,
+  noClaimDoc, pendingWithin
+}
+import tools.printer_doc.{
+  Doc(..), text, group, nest, sepBy, concatD, indentBlock, hangInline, flatDoc,
+  renderFlat, docHasHardline
+}
+import tools.printer_literals.{escSChars, printLit}
+import tools.printer_patterns.{
+  printPat, printPatAtom, lamParamsDoc, printPatNoBareOr, printPatListElem,
+  printPatArm
+}
+import tools.printer_pieces.{
+  Piece(..), pieceOutDoc, pieceDocs, pieceDocsHard, leadingCommentsDoc, noSep,
+  soloDoc, joinHard, joinLine, anyCommented, bracketedRef, bracketed,
+  delimitedPieces, filledDocs, bracedPieces, bracedAfter, inHoleRef,
+  literalForced
+}
+import tools.printer_precedence.{
+  precTop, precAssign, precPipe, precInfix, precApp, precUnary, precPostfix,
+  precAtom, binopPrec, isRightAssoc, exprPrec
+}
+import tools.printer_shapes.{
+  isKeywordBlock, ifLetParts, isBareBlock, isGuardsBody, isUnitLit,
+  isDelimitedBody, appHugsLast, isFillable, startsWithMinus, endsWithBrace,
+  dottedAssigns, looserThanPipe, letBinderNeedsParens, letAnnotRhs,
+  endsIndentedWhenBroken, unwrapLams, danglesElse, hugsPerLineLiteral,
+  endsInLayoutBlock, topOp, collectChain, argBefore, ctorArgNeedsParens,
+  isTightDerefArg, isTightNegLitArg, headIsNumericHead, collectApp, guardArmsOf
+}
+import tools.printer_spans.{
+  Span(..), exprSpan, kvSpan, clauseSpan, armSpan, guardArmSpan, stmtSpan,
+  unitStartAt
+}
+import tools.printer_types.{printType}
+
+exprPiece : Expr -> Piece
+exprPiece e = match exprSpan e
+  Span s sc en ec => Piece s sc en ec (_ => printExpr precTop e)
+
+-- `[…]` / `[|…|]`: exploded when the source pins it with a trailing comma;
+-- packed when every element is an atom; else one element per line when broken.
+collectionDoc : String -> String -> Option Loc -> List Expr -> Doc
+collectionDoc open_ close_ loc es =
+  let forced = literalForced loc
+  let ps = map exprPiece es
+  if not forced && isFillable es && not (anyCommented ps) then
+    filledDocs open_ close_ (map (e => printExpr precTop e) es)
+  else
+    delimitedPieces open_ close_ forced ps
+
+export
+printExpr : Int -> Expr -> Doc
+printExpr minPrec e =
+  if exprPrec e < minPrec then parenDoc e else printExprRaw None e
+
+-- An expression in parentheses of its own.
+parenDoc : Expr -> Doc
+parenDoc e =
+  let d = match ifLetParts e
+    Some parts => group (ifLetDoc parts)
+    None => printExprRaw None e
+  Cat (text "(") (Cat d (text ")"))
+
+-- Parentheses that are written only where the document breaks over lines.
+bracketedWhenBroken : Doc -> Doc
+bracketedWhenBroken d =
+  group (Cat (FlatAlt (text "(") Nil) (Cat d (FlatAlt (text ")") Nil)))
+
+-- The raw form; `loc` is the outermost ELoc seen on the way down (a literal's
+-- own span, for the magic trailing comma).
+doKeyword : Bool -> String
+doKeyword True = "defer"
+doKeyword False = "do"
+
+printExprRaw : Option Loc -> Expr -> Doc
+printExprRaw _ (ELit l) = printLit l
+-- A number is printed as it was written, so its radix and separators survive
+-- (`0xD800`, `1_000`); a synthesized one has no lexeme.
+printExprRaw _ (ENumLit n _ lx) = text (if lx == "" then intToString n else lx)
+printExprRaw _ (EWideLit hi lo _ lx) =
+  text (if lx == "" then "0x" ++ u64HalvesHex hi lo else lx)
+printExprRaw _ (EVar n) = text n
+printExprRaw _ (ERef n _) = text n
+printExprRaw _ (EMethodRef n) = text n
+printExprRaw _ (EDictApp n) = text n
+printExprRaw _ (EApp f x) = printAppSpine (EApp f x)
+printExprRaw _ (ELam pats body) = Cat (lamParamsDoc pats) (sepBody " =>" body)
+printExprRaw _ (e@(ELet _ isf pat rhs e2)) = match letBlockPieces e
+  Some pieces => printBlockPieces pieces
+  None => printELet isf pat rhs e2
+printExprRaw _ (e@(ELetGroup bindings body)) = match letBlockPieces e
+  Some pieces => printBlockPieces pieces
+  None => letRecInDoc bindings body
+printExprRaw _ (EIf c t e) = printIf c t e
+printExprRaw _ (EBinOp op l r rf) = printBinOp (EBinOp op l r rf)
+printExprRaw _ (EUnOp op e _) =
+  -- `f !-1` reads as a subtraction from `f`.
+  if startsWithMinus e || op == "!" && isTightDerefArg e then
+    Cat (text op) (Cat (text "(") (Cat (printExpr precUnary e) (text ")")))
+  else
+    Cat (text op) (printExpr precUnary e)
+printExprRaw _ (EFieldAccess e f _) =
+  Cat (printExpr precPostfix e) (Cat (text ".") (text f))
+printExprRaw loc (ERecordCreate n _ fs) =
+  Cat
+    (text n)
+    (Cat
+      (text " ")
+      (bracedPieces "{" (literalForced loc) (map fieldAssignPiece fs)))
+printExprRaw loc (ERecordUpdate e fs _) =
+  let headD = Cat (text "{ ") (Cat (updateBaseDoc e) (text " |"))
+  updatePieces headD loc e fs
+printExprRaw loc (EVariantUpdate c _ e fs) =
+  let headD =
+    Cat (text c) (Cat (text " { ") (Cat (updateBaseDoc e) (text " |")))
+  updatePieces headD loc e fs
+printExprRaw loc (EArrayLit es) = collectionDoc "[|" "|]" loc es
+printExprRaw loc (EListLit es) = collectionDoc "[" "]" loc es
+printExprRaw loc (EMapLit n kvs) =
+  Cat
+    (text n)
+    (Cat (text " ") (bracedPieces "{" (literalForced loc) (map mapKvPiece kvs)))
+printExprRaw loc (ESetLit n es) =
+  Cat
+    (text n)
+    (Cat
+      (text " ")
+      (bracedPieces "{" (literalForced loc) (map setElemPiece es)))
+printExprRaw loc (ETuple es) =
+  delimitedPieces "(" ")" (literalForced loc) (map exprPiece es)
+printExprRaw _ (EIndex e i) =
+  Cat (indexedDoc e) (Cat (text "[") (Cat (printExpr precTop i) (text "]")))
+printExprRaw _ (EMatch sc arms) = match ifLetParts (EMatch sc arms)
+  Some parts => bracketedWhenBroken (ifLetDoc parts)
+  None => printMatch sc arms
+printExprRaw _ (EGuards arms) = printGuardArms arms
+printExprRaw _ (ESection (SecBare op _)) =
+  Cat (text "(") (Cat (text op) (text ")"))
+printExprRaw _ (ESection (SecRight op e _)) =
+  Cat
+    (text "(")
+    (Cat (text op) (Cat (text " ") (Cat (printExpr precTop e) (text ")"))))
+printExprRaw _ (ESection (SecLeft e op _)) =
+  -- The operand binds as the left operand of `e op _` does.
+  let prec = if isRightAssoc op then binopPrec op + 1 else binopPrec op
+  Cat
+    (text "(")
+    (Cat (printExpr prec e) (Cat (text " ") (Cat (text op) (text " _)"))))
+printExprRaw _ (EAsPat x e) =
+  Cat (text x) (Cat (text "@") (printExpr precAtom e))
+printExprRaw _ (EOrPat es) =
+  Cat
+    (text "(")
+    (Cat (sepBy (text " | ") (map (printExpr precTop) es)) (text ")"))
+printExprRaw _ (EBlock stmts) = printBlock stmts
+printExprRaw _ (EDo d stmts) = Cat (text (doKeyword d)) (printBlock stmts)
+-- A lambda, an `if` or a `let` would take the annotation into its last part.
+printExprRaw _ (EAnnot e t) =
+  Cat (printExpr precAssign e) (Cat (text " : ") (printType t))
+printExprRaw _ (EHeadAnnot e _) = printExpr precTop e
+printExprRaw _ (EInfix op l r) =
+  Cat
+    (printExpr (precInfix + 1) l)
+    (Cat
+      (text " `")
+      (Cat (text op) (Cat (text "` ") (printExpr (precInfix + 1) r))))
+printExprRaw _ (EStringInterp parts) =
+  Cat (text "\"") (Cat (concatD (map interpPartDoc parts)) (text "\""))
+printExprRaw _ (ERangeList lo hi incl) =
+  Cat
+    (text "[")
+    (Cat
+      (closedBefore lo (printExpr precTop lo))
+      (Cat
+        (text (if incl then "..=" else ".."))
+        (Cat (printExpr precTop hi) (text "]"))))
+printExprRaw _ (ERangeArray lo hi incl) =
+  Cat
+    (text "[|")
+    (Cat
+      (closedBefore lo (printExpr precTop lo))
+      (Cat
+        (text (if incl then "..=" else ".."))
+        (Cat (printExpr precTop hi) (text "|]"))))
+printExprRaw _ (ESlice e lo hi incl) =
+  Cat
+    (printExpr precPostfix e)
+    (Cat
+      (text ".[")
+      (Cat
+        (closedBefore lo (printExpr precTop lo))
+        (Cat
+          (text (if incl then "..=" else ".."))
+          (Cat (printExpr precTop hi) (text "]")))))
+-- typed-pipeline-only nodes: print the name / inner transparently.
+printExprRaw _ (EVarAt n _) = text n
+printExprRaw _ (EMethodAt n _ _) = text n
+printExprRaw _ (EDictAt n _ _) = text n
+-- ELoc is transparent: print the wrapped expr, remembering the span.
+printExprRaw _ (ELoc l e) = printExprRaw (Some l) e
+-- Desugar's `do` marker: a native property body is printed after desugaring,
+-- so the marker is met here and prints as the lowered expression it wraps.
+printExprRaw loc (EDoOrigin _ e) = printExprRaw loc e
+
+-- What an index follows.  A `[` right after a `}` opens a list, not an index.
+indexedDoc : Expr -> Doc
+indexedDoc e =
+  if endsWithBrace e then
+    Cat (text "(") (Cat (printExpr precTop e) (text ")"))
+  else
+    printExpr precPostfix e
+
+-- The base of an update is read as a brace item is (`setElemPiece`), except that an
+-- annotation needs no parentheses, and `|` follows it on its last line.
+updateBaseDoc : Expr -> Doc
+updateBaseDoc e =
+  let prec = match stripLocE e
+    EAnnot _ _ => precTop
+    _ => if looserThanPipe e then precPipe else precTop
+  let d = closedBefore e (noClaimDoc (_ => printExpr prec e))
+  if docHasHardline d then d else text (renderFlat d)
+
+updatePieces : Doc -> Option Loc -> Expr -> List FieldAssign -> Doc
+updatePieces headD loc base fs =
+  bracedAfter
+    headD
+    (literalForced loc)
+    (map fieldAssignPiece (dottedAssigns base fs))
+
+fieldAssignPiece : FieldAssign -> Piece
+fieldAssignPiece (FieldAssign k v) = match exprSpan v
+  Span s sc en ec => match unitStartAt 4 s sc
+    (s2, sc2) => Piece s2 sc2 en ec (_ => Cat (text k) (sepBody " =" v))
+
+-- A brace item is read at the `|>` level, where `x => e` is a map entry and
+-- `x : T` is not read at all, so a set element that prints as one of the looser
+-- forms keeps its parentheses.  A keyword form (`if`, `match`) opens an atom and
+-- needs none.
+setElemPiece : Expr -> Piece
+setElemPiece e = match exprSpan e
+  Span s sc en ec =>
+    let prec = if looserThanPipe e then precPipe else precTop
+    Piece s sc en ec (_ => printExpr prec e)
+
+mapKvPiece : (Expr, Expr) -> Piece
+mapKvPiece (k, v) = match kvSpan (k, v)
+  Span s sc en ec => Piece s sc en ec (_ => mapKvDoc k v)
+
+mapKvDoc : Expr -> Expr -> Doc
+mapKvDoc k v =
+  let kD = noClaimDoc (_ => printExpr precPipe k)
+  Cat kD (Cat (text " => ") (printExpr precTop v))
+
+-- An interpolated expression breaks only where its own syntax does: a `match`
+-- keeps its arms on their lines, and everything else stays on the literal's.  The
+-- outermost one flattens those nested in it.
+interpPartDoc : InterpPart -> Doc
+interpPartDoc (InterpStr s) = text (stringEscaped s)
+interpPartDoc (InterpExpr e) =
+  let saved = !inHoleRef
+  inHoleRef := True
+  let printed = printExpr precTop e
+  let d = if saved then printed else flatDoc printed
+  inHoleRef := saved
+  Cat (text "\\{") (Cat d (text "}"))
+
+-- Escapes backslash, quote, \n, \t and \r; a printable character is itself.
+stringEscaped : String -> String
+stringEscaped s = stringConcat (escSChars hiddenInSource (stringToChars s))
+
+-- ── Separator + body ──────────────────────────────
+
+-- The RHS after a separator (` =`, ` =>`, ` :=`): the one cascade described
+-- at the top of this file.
+sepBody : String -> Expr -> Doc
+sepBody sep body = sepBodyAt False sep body
+
+-- `sameLine` keeps a body that fits on one line on the separator's line, with
+-- the `where` clause that follows it below. A body that holds a block cannot
+-- be one line, and goes below the separator like any other.
+sepBodyAt : Bool -> String -> Expr -> Doc
+sepBodyAt sameLine sep body =
+  bracketed False (_ => sepBodyDoc sameLine sep body)
+
+sepBodyDoc : Bool -> String -> Expr -> Doc
+sepBodyDoc sameLine sep body
+  | isGuardsBody body = printExprBody body
+  | isBareBlock body = Cat (text sep) (printExprBody body)
+  | isKeywordBlock body && not (commentAbove body) =
+    -- `= match scrut` / `= do` stays on the head's line when that line
+    -- fits; otherwise the whole block moves below the separator, so a wide
+    -- head breaks at `=` before anything inside the scrutinee does.
+    let b = printExprBody body
+    if sameLine then
+      Cat (text (sep ++ " ")) b
+    else
+      Alt (Cat (text (sep ++ " ")) b) (Cat (text sep) (Nest 2 (Cat Hardline b)))
+  | otherwise =
+    let s = (exprSpan body).startLine
+    let leading = if s > 0 then popBefore s else []
+    if isNonEmptyL leading then
+      Cat
+        (text sep)
+        (Nest
+          2
+          (Cat
+            Hardline
+            (Cat
+              (leadingCommentsDoc leading s)
+              (soloDoc body (_ => printExprBody body)))))
+    else if isDelimitedBody body || appHugsLast body then
+      Hang sep (soloDoc body (_ => printExprBody body))
+    else if sameLine then
+      let solo = soloDoc body (_ => printExprBody body)
+      let flat = flatDoc solo
+      if docHasHardline flat then
+        Cat (text sep) (group (nest (Cat Line solo)))
+      else
+        Cat (text (sep ++ " ")) flat
+    else
+      Cat
+        (text sep)
+        (group (nest (Cat Line (soloDoc body (_ => printExprBody body)))))
+
+-- Is a comment pending above the first line of `e`?
+commentAbove : Expr -> Bool
+commentAbove e =
+  let s = (exprSpan e).startLine
+  not !noClaimRef && s > 0 && pendingWithin 0 (s - 1)
+
+-- An expression in body/statement position (the same doc `printExpr` builds;
+-- kept as its own name for the call sites that read as "the body").
+printExprBody : Expr -> Doc
+printExprBody e = printExpr precTop e
+
+-- ── Blocks ────────────────────────────────────────
+
+stmtPiece : DoStmt -> Piece
+stmtPiece st = match stmtSpan st
+  Span s sc en ec => match unitStartAt 1 s sc
+    (s2, sc2) => Piece s2 sc2 en ec (_ => printDoStmt st)
+
+printBlock : List DoStmt -> Doc
+printBlock stmts = printBlockPieces (map stmtPiece stmts)
+
+printBlockPieces : List Piece -> Doc
+printBlockPieces pieces = indentBlock (joinHard (pieceDocsHard pieces))
+
+-- A `let … in` chain whose innermost body is a block, as the pieces of one
+-- block with each binding a `let` statement: the parser opens a block after
+-- `=` or `=>`, never after `in`, so `let … in` followed by a block on the next
+-- lines does not read back.  Desugar makes this shape from a `where` over a
+-- block body.
+letBlockPieces : Expr -> Option (List Piece)
+letBlockPieces (ELoc _ e) = letBlockPieces e
+letBlockPieces (EBlock stmts) = Some (map stmtPiece stmts)
+letBlockPieces (ELet site isf pat rhs body) =
+  map (stmtPiece (DoLet False isf pat rhs site) :: _) (letBlockPieces body)
+letBlockPieces (ELetGroup binds body) = do
+  heads <- letRecPieces binds
+  rest <- letBlockPieces body
+  pure (heads ++ rest)
+-- Any other node ends the chain on a body that is not a block.
+-- lint-disable-next-line rule-walker-wildcard
+letBlockPieces _ = None
+
+-- One `let` statement per binding (`groupLetKeyword`); a binding of several
+-- clauses has no one-statement spelling, so the group stays `let rec … in`.
+letRecPieces : List LetBind -> Option (List Piece)
+letRecPieces [] = Some []
+letRecPieces ((LetBind name [FunClause pats rhs] _ _) :: rest) =
+  map (letRecPiece name pats rhs :: _) (letRecPieces rest)
+letRecPieces _ = None
+
+letRecPiece : String -> List Pat -> Expr -> Piece
+letRecPiece name pats rhs = match exprSpan rhs
+  Span s sc en ec => Piece s sc en ec (_ =>
+    Cat
+      (groupLetKeyword pats rhs)
+      (Cat
+        (text name)
+        (Cat
+          (concatD (map (p => Cat (text " ") (printPatAtom p)) pats))
+          (sepBody " =" rhs))))
+
+-- The keyword that spells a group's binding as a `let` of its own: `let rec`
+-- takes functions only, so a value binding is a plain `let`.
+groupLetKeyword : List Pat -> Expr -> Doc
+groupLetKeyword pats rhs = match (pats, unwrapLams rhs)
+  ([], ([], _)) => text "let "
+  _ => text "let rec "
+
+printDoStmt : DoStmt -> Doc
+printDoStmt (DoBind pat e) =
+  Cat (printPatNoBareOr pat) (Cat (text " <- ") (printExprBody e))
+printDoStmt (DoExpr e) = printExprBody e
+printDoStmt (DoLet isMut False pat e _) =
+  Cat
+    (text "let ")
+    (Cat (if isMut then text "mut " else Nil) (letBindingDoc pat e))
+printDoStmt (DoLet isMut True pat e _) = printDoLetRec isMut pat e
+printDoStmt (DoAssign x e) = Cat (text x) (sepBody " =" e)
+
+-- The `let`-binder pattern position is special: `letKind` (parser.mdk) reads
+-- a leading bare identifier as the start of a plain/function-shaped binder
+-- before it ever tries full pattern syntax, so a pattern shape that itself
+-- starts with a bare identifier — an as-pattern (`p@(...)`) or a cons
+-- pattern (`x :: xs`) — must be parenthesized here to force the parser back
+-- onto the general-pattern path. Every other pattern shape already
+-- self-delimits (`(a, b)`, `[a, b]`, a parenthesized `PCon`, `Rec { … }`) or
+-- is the plain identifier the fast path is written for (`PVar`) (#2908).
+printLetBinderPat : Pat -> Doc
+printLetBinderPat pat =
+  if letBinderNeedsParens pat then
+    Cat (text "(") (Cat (printPat pat) (text ")"))
+  else
+    printPat pat
+
+-- A recursive block `let`: either a curried function form (`let f a b = …`,
+-- always self-recursive with no keyword needed) or an explicit `let rec name
+-- = …` wrapping an already-written lambda. Losing this distinction and
+-- always printing the plain `let pat = rhs` form drops the recursion the
+-- source asked for (#2932).
+printDoLetRec : Bool -> Pat -> Expr -> Doc
+printDoLetRec isMut (PVar f _ _) rhs = match unwrapLams rhs
+  ([], body) =>
+    Cat
+      (text "let rec ")
+      (Cat
+        (if isMut then text "mut " else Nil)
+        (Cat (text f) (sepBody " =" body)))
+  (args, body) =>
+    Cat
+      (text "let ")
+      (Cat
+        (if isMut then text "mut " else Nil)
+        (Cat
+          (Cat
+            (text f)
+            (concatD (map (p => Cat (text " ") (printPatAtom p)) args)))
+          (sepBody " =" body)))
+printDoLetRec isMut pat rhs =
+  Cat
+    (text "let rec ")
+    (Cat
+      (if isMut then text "mut " else Nil)
+      (Cat (printLetBinderPat pat) (sepBody " =" rhs)))
+
+-- ── let … in ──────────────────────────────────────
+
+-- `let [f args] = rhs in body`: one line when it fits, else the body drops one
+-- step below the line-final `in`.
+printELet : Bool -> Pat -> Expr -> Expr -> Doc
+printELet True (PVar f _ _) rhs e2 = match unwrapLams rhs
+  -- `let rec` of a value is an error, which a plain `let` would hide.
+  ([], _) => letInDoc (text "let rec \{f}") rhs e2
+  (args, body) =>
+    let headD =
+      Cat
+        (text "let ")
+        (Cat
+          (text f)
+          (concatD (map (p => Cat (text " ") (printPatAtom p)) args)))
+    letInDoc headD body e2
+printELet _ pat e1 e2 = match letAnnotRhs pat e1
+  Some (ty, inner) =>
+    letInDoc
+      (Cat (text "let ") (Cat (printLetBinderPat pat) (annotSuffixDoc ty)))
+      inner
+      e2
+  None => letInDoc (Cat (text "let ") (printLetBinderPat pat)) e1 e2
+
+letBindingDoc : Pat -> Expr -> Doc
+letBindingDoc pat e = match letAnnotRhs pat e
+  Some (ty, inner) =>
+    Cat (printLetBinderPat pat) (Cat (annotSuffixDoc ty) (sepBody " =" inner))
+  None => Cat (printLetBinderPat pat) (sepBody " =" e)
+
+annotSuffixDoc : Ty -> Doc
+annotSuffixDoc ty = Cat (text " : ") (printType ty)
+
+letInDoc : Doc -> Expr -> Expr -> Doc
+letInDoc headD rhs e2 =
+  let rhsD = closedBefore rhs (noClaimDoc (_ => printExprBody rhs))
+  let bodyD = soloDoc e2 (_ => printExprBody e2)
+  group
+    (Cat
+      headD
+      (Cat (text " = ") (Cat rhsD (Cat (text " in") (nest (Cat Line bodyD))))))
+
+-- An expression that more text follows on its last line (the `in` of a `let`,
+-- the `then` of a condition, the `..` of a range), bracketed when it breaks
+-- over lines and that last line sits inside a block it opens: the text would
+-- otherwise join the block.  A block form always breaks (`endsInLayoutBlock`);
+-- an `if` or a lambda does when it is too wide for its line
+-- (`endsIndentedWhenBroken`).
+closedBefore : Expr -> Doc -> Doc
+closedBefore e d
+  | docHasHardline d && endsInLayoutBlock e = Cat (text "(") (Cat d (text ")"))
+  | endsIndentedWhenBroken e = bracketedWhenBroken d
+  | otherwise = d
+
+-- Expression-position `let rec f args = rhs in body` (one binding).  A group
+-- with several bindings cannot be spelled in expression position; it prints as
+-- nested `let … in` forms.
+letRecInDoc : List LetBind -> Expr -> Doc
+letRecInDoc binds body = go binds
+  where
+    go [] = printExprBody body
+    go ((LetBind name clauses _ _) :: rest) =
+      let inner = go rest
+      match clauses
+        [FunClause pats rhs] =>
+          let headD =
+            Cat
+              (groupLetKeyword pats rhs)
+              (Cat
+                (text name)
+                (concatD (map (p => Cat (text " ") (printPatAtom p)) pats)))
+          let rhsD =
+            closedBefore
+              rhs
+              (withBound (exprSpan body).startLine (_ => printExprBody rhs))
+          group
+            (Cat
+              headD
+              (Cat
+                (text " = ")
+                (Cat rhsD (Cat (text " in") (nest (Cat Line inner))))))
+        _ => inner
+
+-- ── if / then / else ──────────────────────────────
+
+-- `if c then t else e`: one line when it fits; else `then`/`else` on their
+-- own lines with the branches one step below; an `if` in else position
+-- ladders as `else if`.  Block branches (`then do`, `else match`) always break.
+printIf : Expr -> Expr -> Expr -> Doc
+printIf c t els = group (ifLadder c t els)
+
+ifLadder : Expr -> Expr -> Expr -> Doc
+ifLadder c t els =
+  let condD = noClaimDoc (_ => condExprDoc c)
+  let mkBranch =
+    _ => ifBranchOf "then" t (if isUnitLit els then
+      printExprBody
+    else
+      beforeElseDoc)
+  let thenD = withBound (exprSpan els).startLine mkBranch
+  let elseD = ifElsePart els
+  Cat (text "if ") (Cat condD (Cat (text " ") (Cat thenD elseD)))
+
+-- `if let p = e then t else f`.  Its branches are expressions, never blocks, so
+-- the broken form is read only between brackets, where a line break is free.
+ifLetDoc : (Pat, Expr, Expr, Expr) -> Doc
+ifLetDoc (p, sc, t, els) =
+  let scD = noClaimDoc (_ => condExprDoc sc)
+  -- Between brackets no line break ends the branch either.
+  let mkBranch =
+    _ => ifBranchOf "then" t (if danglesElse t then parenDoc else printExprBody)
+  let thenD = withBound (exprSpan els).startLine mkBranch
+  Cat
+    (text "if let ")
+    (Cat
+      (printPatListElem p)
+      (Cat
+        (text " = ")
+        (Cat
+          scD
+          (Cat (text " ") (Cat thenD (Cat Line (ifBranch "else" els)))))))
+
+ifElsePart : Expr -> Doc
+ifElsePart els
+  | isUnitLit els = Nil
+  | otherwise = match stripLocE els
+    EIf c2 t2 e2 => Cat Line (Cat (text "else ") (ifLadder c2 t2 e2))
+    _ => Cat Line (ifBranch "else" els)
+
+-- `kw` + its branch: a `do`/`match` keeps its keyword adjacent; a bare block
+-- indents under the keyword; anything else hangs one step below when broken.
+ifBranch : String -> Expr -> Doc
+ifBranch kw b = ifBranchOf kw b printExprBody
+
+ifBranchOf : String -> Expr -> (Expr -> Doc) -> Doc
+ifBranchOf kw b print = bracketed False (_ => ifBranchDoc kw b print)
+
+ifBranchDoc : String -> Expr -> (Expr -> Doc) -> Doc
+ifBranchDoc kw b print
+  | isBareBlock b = Cat (text kw) (printExprBody b)
+  | isKeywordBlock b && not (commentAbove b) =
+    Cat (text kw) (Cat (text " ") (printExprBody b))
+  | otherwise = Cat (text kw) (nest (Cat Line (soloDoc b (_ => print b))))
+
+-- A `then` branch with an `else` after it.  On one line that `else` belongs to the
+-- nearest `if`, so a branch that ends in an `if` without one is parenthesized;
+-- broken, the branch's own indentation ends it.
+beforeElseDoc : Expr -> Doc
+beforeElseDoc b =
+  let d = printExprBody b
+  if danglesElse b then
+    Cat (FlatAlt Nil (text "(")) (Cat d (FlatAlt Nil (text ")")))
+  else
+    d
+
+-- ── match ─────────────────────────────────────────
+
+printMatch : Expr -> List Arm -> Doc
+printMatch sc arms =
+  let (Span s _ en _) = exprSpan sc
+  let mk = _ => matchScrutineeDoc sc
+  let scD =
+    if isDelimitedBody sc then
+      withinBrackets en mk
+    else
+      noClaimDoc (_ => withBound s mk)
+  Cat (text "match ") (Cat scD (printMatchArms arms))
+
+-- A scrutinee wraps only INSIDE brackets: the lexer reads a deeper line after a
+-- bare `match …` header as the arms block.  An atom (already bracketed) prints
+-- normally; anything else prints flat when that fits the line, else
+-- parenthesized so it may break inside.  An application that hugs a literal
+-- which breaks one element per line breaks inside that literal's own brackets
+-- instead, and needs no parentheses.  The broken literal ends with a comma,
+-- which the next run reads as a forced break, so both runs must reach the one
+-- layout: flat on the separator's line, flat one step below it, or hugged on
+-- the separator's line (`AltBelow`).
+-- A bracketed literal keeps the comments between its brackets (`printMatch`).  Any
+-- other scrutinee is printed with no comment in reach: one inside it moves to the
+-- first arm, where the next run finds it, and one of an arm is not its own.
+matchScrutineeDoc : Expr -> Doc
+matchScrutineeDoc sc =
+  let d = printExpr precTop sc
+  let wrapped = Cat (text "(") (Cat d (text ")"))
+  if exprPrec sc >= precAtom then
+    d
+  else if docHasHardline d then
+    -- a forced break (a magic-comma literal, a preserved blank line) must
+    -- not be flattened into text; a hugged last argument keeps its opener
+    -- on the `match` line and breaks inside its own brackets.  A hugged
+    -- application whose hug form overflows explodes one argument per line,
+    -- which needs the parentheses.
+    if appHugsLast sc then
+      Alt d wrapped
+    else if isDelimitedBody sc then
+      d
+    else
+      wrapped
+  else
+    let flat = renderFlat d
+    if hugsPerLineLiteral sc then
+      AltBelow
+        (stringLength "match " + stringLength flat)
+        (text flat)
+        (Alt d wrapped)
+    else
+      Alt (text flat) wrapped
+
+-- An arm's start is its pattern's position, which a bare constructor pattern
+-- (`None =>`) does not carry — the parser records every arm's start position
+-- (the parser's arm-start table), and the latest recorded start at or before the arm's first
+-- located token is the arm's own.
+armPiece : Arm -> Piece
+armPiece arm = match armSpan arm
+  Span s sc en ec => match unitStartAt 0 s sc
+    (s2, sc2) => Piece s2 sc2 en ec (_ => matchArmDoc arm)
+
+printMatchArms : List Arm -> Doc
+printMatchArms arms = indentBlock (joinHard (pieceDocsHard (map armPiece arms)))
+
+matchArmDoc : Arm -> Doc
+matchArmDoc (Arm pat guards body) =
+  let guardsD = noClaimDoc (_ => matchGuardsDoc guards)
+  Cat (printPatArm pat) (Cat guardsD (armBodyDoc body))
+
+-- An arm body that carries a `where` (an `ELetGroup`).  The body is its own unit:
+-- a comment on the body's line belongs to the body, not to the bindings after
+-- it, whose lines the group's span covers.
+--
+-- `where` follows the body on its last line, bindings indented under it.  The
+-- body's trailing comment moves to that `where` line, since any text after the
+-- body's own line would sit inside the comment.  No `let … in` form reads back
+-- as the group: `let rec` takes functions only, and nested `let`s scope each
+-- binding over only the ones after it.
+armBodyDoc : Expr -> Doc
+armBodyDoc body = match stripLocE body
+  ELetGroup binds inner => whereArmDoc binds inner
+  _ => sepBody " =>" body
+
+-- The body is printed once, without claiming its comments.  A body that breaks
+-- over lines (a magic-comma list) keeps its own layout, and `where` follows its
+-- last line; any other body is forced flat onto the arm line.  A broken body
+-- whose last line sits inside a block it opens (`endsInLayoutBlock`) is
+-- parenthesized: `where` on that line would join the inner block's last arm or
+-- statement instead of the arm.
+whereArmDoc : List LetBind -> Expr -> Doc
+whereArmDoc binds inner =
+  let bodyD = noClaimDoc (_ => printExprBody inner)
+  match exprSpan inner
+    Span _ _ en ec =>
+      let trailDoc =
+        concatD (map (c => LineComment (pcText c)) (popTrailingAt en ec))
+      let headD =
+        if not (docHasHardline bodyD) then
+          text (" => " ++ renderFlat bodyD)
+        else if endsInLayoutBlock inner then
+          Cat (text " => (") (Cat bodyD (text ")"))
+        else
+          Cat (text " => ") bodyD
+      Cat
+        headD
+        (Cat (text " where") (Cat trailDoc (Nest 2 (letGroupClauses binds))))
+
+matchGuardsDoc : List Guard -> Doc
+matchGuardsDoc [] = Nil
+matchGuardsDoc guards =
+  Cat (text " if ") (sepBy (text ", ") (map guardDoc guards))
+
+-- The parser reads a guard's expression at the pipe level, so an assignment, a
+-- lambda or an annotation keeps its parentheses.
+guardDoc : Guard -> Doc
+guardDoc (GBool g) = printExpr precPipe g
+guardDoc (GBind gp g) =
+  Cat (printPatNoBareOr gp) (Cat (text " <- ") (printExpr precPipe g))
+
+-- A condition (`if c then`) is followed by more text on its last line,
+-- so a form that carries its own trailing text (`match` arms, `if … then`,
+-- `let … in`, a `: ty` annotation) keeps its parentheses: it would otherwise
+-- swallow what follows.
+condExprDoc : Expr -> Doc
+condExprDoc c = match stripLocE c
+  EMatch _ _ => parenDoc c
+  EIf _ _ _ => parenDoc c
+  ELet _ _ _ _ _ => parenDoc c
+  ELetGroup _ _ => parenDoc c
+  EAnnot _ _ => parenDoc c
+  EDo _ _ => parenDoc c
+  ELam _ _ => parenDoc c
+  _ => closedBefore c (printExpr precTop c)
+
+-- Function/where guard arms: indented block of `| guards = body`.
+guardArmPiece : GuardArm -> Piece
+guardArmPiece arm = match guardArmSpan arm
+  Span s sc en ec => Piece s sc en ec (_ => guardArmDoc arm)
+
+printGuardArms : List GuardArm -> Doc
+printGuardArms arms =
+  indentBlock (joinHard (pieceDocsHard (map guardArmPiece arms)))
+
+guardArmDoc : GuardArm -> Doc
+guardArmDoc (GuardArm guards body) =
+  let hd =
+    noClaimDoc (_ => Cat (text "| ") (sepBy (text ", ") (map guardDoc guards)))
+  Cat hd (sepBody " =" body)
+
+-- ── Binary operators ──────────────────────────────
+
+-- Every binary operator is spaced.  A chain of operators at one precedence
+-- level is one group: `a op b op c` flat, else one operand per line with the
+-- operator LEADING.  Tighter-binding sub-chains are their own groups.
+printBinOp : Expr -> Doc
+printBinOp e =
+  let op = topOp e
+  let prec = binopPrec op
+  if op == ":=" then match stripLocE e
+    EBinOp _ l r _ => Cat (printExpr (precAssign + 1) l) (sepBody " :=" r)
+    _ => Nil
+  else
+    -- A same-level operand is parenthesized on the side the operator does not
+    -- associate to; the collected spine never holds one on the other side.
+
+    let ra = isRightAssoc op
+    let headPrec = if ra then prec + 1 else prec
+    let rightPrec = prec + 1
+    match collectChain prec [] e
+      (head, rights) =>
+        let headPiece = match exprSpan head
+          Span s sc en ec => Piece s sc en ec (_ => printOperand headPrec head)
+        let ps = headPiece :: map (r => rightPiece rightPrec r) rights
+        let outs = pieceDocs noSep ps
+        group (nest (joinLine outs))
+
+rightPiece : Int -> (String, Expr) -> Piece
+rightPiece rightPrec (o, r) = match exprSpan r
+  Span s sc en ec => Piece s sc en ec (_ =>
+    Cat (text o) (Cat (text " ") (printOperand rightPrec r)))
+
+-- An operand of a chain: its own precedence-correct doc; an application or a
+-- lambda breaks inside itself.
+printOperand : Int -> Expr -> Doc
+printOperand prec e = printExpr prec e
+
+-- ── Application ───────────────────────────────────
+
+-- `head arg … arg`: one line when it fits; else, when the last argument is
+-- self-indenting (a lambda, a block, a literal) and the others fit whole ahead of
+-- it, hug it — `head a (x =>` and break inside; else one argument per line, one
+-- step in.
+printAppSpine : Expr -> Doc
+printAppSpine e = match collectApp [] e
+  (head, []) => printExpr precApp head
+  (head, args) =>
+    -- A prefix-operator head keeps its parens: `!fr 41` reads as `!(fr 41)`.
+    let headD = printExpr precPostfix head
+    let ps = argPiecesIndexed head args
+    if appHugsLast e && not (anyCommented ps) then
+      let initOuts = pieceDocs noSep (argPiecesIndexed head (initList args))
+      let initDocs = map pieceOutDoc initOuts
+      match last args
+        Some lastArg => match lastArgDocs head (argBefore head args) lastArg
+          (openD, closedD) =>
+            let explode =
+              group
+                (Nest
+                  2
+                  (Cat headD (argLines head args (initDocs ++ [closedD]))))
+            let hug =
+              Cat
+                headD
+                (Cat
+                  (concatD (map (d => Cat (text " ") (Whole d)) initDocs))
+                  (Cat (text " ") openD))
+            group (Alt hug explode)
+        None => headD
+    else
+      let outs = pieceDocs noSep ps
+      group (Nest 2 (Cat headD (argLines head args (map pieceOutDoc outs))))
+
+-- The arguments, each on a line of its own when the application breaks.  A line
+-- outside brackets cannot start with a tight `-1`, which stays on the line of what it
+-- follows.
+argLines : Expr -> List Expr -> List Doc -> Doc
+argLines head args docs = concatD (zipWith argLine args docs)
+  where
+    freeLines = !bracketedRef
+    tight arg =
+      not freeLines
+        && isTightNegLitArg arg
+        && not (headIsNumericHead (stripLocE head))
+    argLine arg d = Cat (if tight arg then text " " else Line) d
+
+-- The last argument of a hugging application, as (open, closed): the open
+-- form renders broken (`(x =>` with the body below, `[` with the elements
+-- below); the closed form is the ordinary one-line-when-it-fits doc.  Both
+-- share one body doc, so comments inside it are placed exactly once.
+-- `before` is what the spine prints just ahead of this argument: the argument
+-- before it, or the head when it is the sole argument (`appArgDoc`).
+lastArgDocs : Expr -> Expr -> Expr -> (Doc, Doc)
+lastArgDocs head before arg = match stripLocE arg
+  ELam pats body =>
+    let patsD = lamParamsDoc pats
+    let bodyPart = sepBody " =>" body
+    let openD = Cat (text "(") (Cat patsD (Cat (openBody bodyPart) (text ")")))
+    let closedD = Cat (text "(") (Cat patsD (Cat bodyPart (text ")")))
+    (openD, closedD)
+
+  _ =>
+    let d = appArgDoc head before arg
+    (openDoc d, d)
+
+-- A separator+body doc with its width group removed, so the body always
+-- drops below the separator.
+openBody : Doc -> Doc
+openBody (Cat s (Group g)) = Cat s g
+openBody (Hang sep d) = hangInline sep d
+openBody d = d
+
+-- A doc with its outermost width group removed (through one layer of parens).
+openDoc : Doc -> Doc
+openDoc (Group d) = d
+openDoc (Cat (Text "(") (Cat (Group d) (Text ")"))) =
+  Cat (text "(") (Cat d (text ")"))
+openDoc (Cat (Text "(") (Cat d (Text ")"))) = Cat (text "(") (Cat d (text ")"))
+openDoc d = d
+
+argPieceAt : Expr -> Expr -> Expr -> Piece
+argPieceAt head before arg = match exprSpan arg
+  Span s sc en ec => Piece s sc en ec (_ => appArgDoc head before arg)
+
+-- Piece a whole argument list, each argument with what the spine prints just
+-- ahead of it: the head for the first, the argument before it for the rest.
+argPiecesIndexed : Expr -> List Expr -> List Piece
+argPiecesIndexed head args = go head args
+  where
+    go _ [] = []
+    go before (a :: rest) = argPieceAt head before a :: go a rest
+
+-- An application argument: atom-parenthesized by precedence, EXCEPT a tight
+-- negative literal (`f -1`) under a non-numeric head and a Ref deref (`f !r`),
+-- which the parser reads as arguments in their own right and which must print
+-- bare to round-trip to the same node.  A record update that follows a bare
+-- constructor, the head or the argument `before` it, is force-parenthesized
+-- regardless of its own precedence: `Con { … }` reparses as a brace attached
+-- to `Con` itself (`upperBrace`, parser.mdk), not as a record-shaped argument
+-- after `Con` (#2909).
+appArgDoc : Expr -> Expr -> Expr -> Doc
+appArgDoc head before x =
+  if ctorArgNeedsParens before x then
+    Cat (text "(") (Cat (printExpr precTop x) (text ")"))
+  else if isTightNegLitArg x && not (headIsNumericHead (stripLocE head)) then
+    printExprRaw None (stripLocE x)
+  else if isTightDerefArg x then
+    printExprRaw None (stripLocE x)
+  else
+    printExpr precPostfix x
+
+-- ── Declarations ──────────────────────────────────
+
+-- The RHS of `<header> = <body>`.
+export
+printDefRhs : Expr -> Doc
+printDefRhs body = match stripLocE body
+  EGuards arms => printGuardArms arms
+  ELetGroup binds inner => printWhere binds inner
+  _ => sepBody " =" body
+
+-- `body` + an indented `where` block (decl-body position only). The body's
+-- comments stop at the `where` line: a comment after it belongs to the block,
+-- and one between the body and `where` stays between them.
+printWhere : List LetBind -> Expr -> Doc
+printWhere binds inner =
+  let whereLine = whereKeywordLine binds inner
+  let bodyD = withBound whereLine (_ =>
+    if isGuardsBody inner then
+      printGuardArms (guardArmsOf inner)
+    else
+      sepBodyAt True " =" inner)
+  let above = if whereLine > 0 then popBefore whereLine else []
+  let aboveD = concatD (map (c => Cat Hardline (text (pcText c))) above)
+  Cat
+    bodyD
+    (Nest
+      2
+      (Cat
+        aboveD
+        (Cat Hardline (Cat (text "where") (Nest 2 (letGroupClauses binds))))))
+
+-- The line of the `where` keyword that opens [binds], or 0 when the parser
+-- recorded none after the body (a tree that was not parsed from this source).
+whereKeywordLine : List LetBind -> Expr -> Int
+whereKeywordLine ((LetBind _ (clause :: _) _ _) :: _) inner = match (
+  clauseSpan clause,
+  exprSpan inner,
+)
+  (Span s sc _ _, Span _ _ bodyEnd _) => match unitStartAt 3 s sc
+    (first, firstCol) => match unitStartAt 5 first firstCol
+      (line, col) =>
+        if first == 0 || line == first && col == firstCol || line < bodyEnd then
+          0
+        else
+          line
+whereKeywordLine _ _ = 0
+
+-- The clauses of a `where` block, one per line (comments and blank lines
+-- between them preserved).
+letGroupClauses : List LetBind -> Doc
+letGroupClauses bindings =
+  Cat Hardline (joinHard (pieceDocsHard (clausePieces bindings)))
+
+clausePieces : List LetBind -> List Piece
+clausePieces [] = []
+clausePieces ((LetBind name clauses _ _) :: rest) =
+  map (c => clausePiece name c) clauses ++ clausePieces rest
+
+clausePiece : String -> FunClause -> Piece
+clausePiece name (FunClause pats rhs) = match clauseSpan (FunClause pats rhs)
+  Span s sc en ec => match unitStartAt 3 s sc
+    (s2, sc2) =>
+      Piece s2 sc2 en ec (_ => Cat (defHeader name pats) (printDefRhs rhs))
+
+-- `name args` of a function definition / method clause
+export
+defHeader : String -> List Pat -> Doc
+defHeader n pats =
+  Cat (text n) (concatD (map (p => Cat (text " ") (printPatAtom p)) pats))

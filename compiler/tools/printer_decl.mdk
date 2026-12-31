@@ -1,0 +1,528 @@
+-- compiler/tools/printer_decl.mdk — a declaration as source.
+
+import frontend.ast.{
+  ctorBindersSurface, DeriveRef, deriveRefName, dDataUnresolved, KindAnn,
+  tyParamSources, Loc(..), Ty, FunClause(..), LetBind(..), UseMember(..),
+  useMemberLoc, UsePath(..), PropParam(..), MethodDefault(..), IfaceMethod(..),
+  Super(..), Require(..), ImplMethod(..), DataVis(..), Field(..),
+  ConPayload(..), Variant(..), Decl(..), ExternDecl(..), ExternBind, Attr(..)
+}
+import support.util.{zipL, joinWith, isEmptyL, isNonEmptyL}
+import tools.printer_comments.{declBoundRef, withinBrackets}
+import tools.printer_doc.{
+  Doc(..), text, group, trailingCommaDoc, nest, sepBy, concatD, indentBlock
+}
+import tools.printer_expr.{printDefRhs, defHeader}
+import tools.printer_literals.{escStringLit}
+import tools.printer_pieces.{
+  Piece(..), pieceDocsHard, joinHard, anyCommented, delimitedPieces, filledDocs
+}
+import tools.printer_spans.{
+  Span(..), noSpan, mergeSpan, spansOf, locSpan, exprSpan, clauseSpan, patSpan,
+  unitStartAt, unitEndAfter
+}
+import tools.printer_types.{printType, sigTypeDoc, printTypeAtom, ppTy}
+
+printUsePath : UsePath -> Bool -> Doc
+printUsePath (UseName names) _ = text (joinWith "." names)
+printUsePath (UseGroup names members) forced =
+  let pieces = map (m => pieceAt (useMemberLoc m) (_ => useMemberDoc m)) members
+  -- The list's closing brace is on the declaration's last line.
+  let close = fst !declBoundRef - 1
+  let body =
+    if forced || anyCommented pieces then
+      withinBrackets close (_ => delimitedPieces "{" "}" forced pieces)
+    else
+      filledDocs "{" "}" (map useMemberDoc members)
+  Cat (text (joinWith "." names)) (Cat (text ".") body)
+printUsePath (UseWild names) _ = Cat (text (joinWith "." names)) (text ".*")
+printUsePath (UseAlias names alias) _ =
+  Cat (text (joinWith "." names)) (Cat (text " as ") (text alias))
+
+pieceAt : Loc -> (Unit -> Doc) -> Piece
+pieceAt (Loc _ s sc en ec) doc = Piece s sc en ec doc
+
+useMemberDoc : UseMember -> Doc
+useMemberDoc (UseMember n allCtors _ alias) =
+  let base = if allCtors then Cat (text n) (text "(..)") else text n
+  match alias
+    Some a => Cat base (text " as \{a}")
+    None => base
+
+-- ── data ──────────────────────────────────────────
+
+-- A single `data` variant (without the leading `| `).  A named-field payload
+-- is `Name { f : T, g : U }` on one line, else brace-on-name-line with one
+-- field per line and a trailing comma:
+--   Name {
+--     f : T,
+--     g : U,
+--   }
+printVariant : List (String, KindAnn) -> Variant -> Doc
+printVariant binders (Variant name (ConPos tys)) =
+  Cat
+    (text name)
+    (Cat
+      (bindersDoc binders)
+      (concatD (map (t => Cat (text " ") (printTypeAtom t)) tys)))
+printVariant binders (Variant name (ConNamed fields nameOmitted)) =
+  recordVariantDoc name binders fields nameOmitted []
+
+-- A constructor's existential binders, ` (p : Authority L)` each.
+bindersDoc : List (String, KindAnn) -> Doc
+bindersDoc [] = Nil
+bindersDoc binders = Cat (text " ") (text (ctorBindersSurface binders))
+
+-- The binder list is positional with the variants; a short list reads as
+-- "no binders" rather than truncating.
+padBindersP : List Variant ->
+  List (List (String, KindAnn)) ->
+  List (List (String, KindAnn))
+padBindersP [] _ = []
+padBindersP (_ :: vs) (b :: bs) = b :: padBindersP vs bs
+padBindersP (_ :: vs) [] = [] :: padBindersP vs []
+
+-- `Name { … }` with an optional deriving clause that stays on the closing
+-- brace's line whether the record fits one line or breaks.
+recordVariantDoc : String ->
+  List (String, KindAnn) ->
+  List Field ->
+  Bool ->
+  List DeriveRef ->
+  Doc
+recordVariantDoc name binders fields nameOmitted derives =
+  let namePart =
+    if nameOmitted then
+      text "{"
+    else
+      Cat (text name) (Cat (bindersDoc binders) (text " {"))
+  let sep = Cat (text ",") Line
+  group
+    (Cat
+      namePart
+      (Cat
+        (nest
+          (Cat Line (Cat (sepBy sep (map fieldTyDoc fields)) trailingCommaDoc)))
+        (Cat Line (Cat (text "}") (derivesInline derives)))))
+
+fieldTyDoc : Field -> Doc
+fieldTyDoc (Field fn ft) = Cat (text fn) (Cat (text " : ") (printType ft))
+
+-- A record type with one constructor, one field to a line:
+--   data X = X {
+--     f0 : T0,
+--     f1 : T1,
+--   }
+-- Field i is on line i + 1, as in a source written so, by which `medaka fmt` puts
+-- each field's trailing comment back.  The deriving clause is on the `}` line, or
+-- with `derivesOwnLine` (a comment stands between the brace and `deriving`) on a
+-- line of its own.  Any other declaration is printed by `printDecl`.
+export
+printNamedFieldData : DataVis ->
+  String ->
+  List String ->
+  List (Option KindAnn) ->
+  List Variant ->
+  List (List (String, KindAnn)) ->
+  List DeriveRef ->
+  Bool ->
+  Doc
+printNamedFieldData vis n params kinds [Variant cname (ConNamed fields nameOmitted)] [binders] derives derivesOwnLine =
+  let eqPart =
+    if nameOmitted then
+      text " = {"
+    else
+      Cat (text " = ") (Cat (text cname) (Cat (bindersDoc binders) (text " {")))
+  let head =
+    Cat (text "data ") (Cat (text n) (Cat (tyParamsDoc params kinds) eqPart))
+  let body =
+    Cat
+      (Nest
+        2
+        (concatD
+          (map (f => Cat Hardline (Cat (fieldTyDoc f) (text ","))) fields)))
+      (Cat Hardline (text "}"))
+  let derivesD =
+    if derivesOwnLine && isNonEmptyL derives then
+      indentBlock (printDerives derives)
+    else
+      derivesInline derives
+  Cat (visPrefix vis) (Cat head (Cat body derivesD))
+printNamedFieldData vis n params kinds variants binders derives _ =
+  printDecl (dDataUnresolved vis n params kinds variants binders derives)
+
+tyParamsDoc : List String -> List (Option KindAnn) -> Doc
+tyParamsDoc params kinds =
+  concatD (map (w => Cat (text " ") (text w)) (tyParamSources params kinds))
+
+printDerives : List DeriveRef -> Doc
+printDerives [] = Nil
+printDerives derives =
+  Cat
+    (text "deriving (")
+    (Cat (text (joinWith ", " (map deriveRefName derives))) (text ")"))
+
+visPrefix : DataVis -> Doc
+visPrefix VisPublic = text "public export "
+visPrefix VisAbstract = text "export "
+visPrefix VisPrivate = Nil
+
+-- A `data` body.  Flat: `= V1 | V2 | …`.  Broken: a line-final `=`, then one
+-- `| Vn` per variant (the first too), and `deriving` on its own line:
+--   data Foo =
+--     | Bar
+--     | Baz
+--     deriving (Eq)
+-- A single constructor takes no bar, so it sits on its own line after `=`:
+--   data Foo =
+--     Bar
+-- A single record variant breaks inside its braces, and the deriving clause
+-- stays on the closing brace's line:
+--   data Cfg = Cfg {
+--     name : String,
+--   } deriving (Eq)
+dataBodyDoc : List Variant ->
+  List (List (String, KindAnn)) ->
+  List DeriveRef ->
+  Doc
+dataBodyDoc vs0 arg10 derives = go vs0 arg10
+  where
+    go [] _ = derivesInline derives
+    go [Variant name (ConNamed fields nameOmitted)] [[]] =
+      Cat (text " = ") (recordVariantDoc name [] fields nameOmitted derives)
+    go [v] [b] =
+      group
+        (Cat
+          (text " =")
+          (nest
+            (Cat (Cat Line (printVariant b v)) (derivesLineOrInline derives))))
+    go (v :: vs) (b :: bs) =
+      group
+        (Cat
+          (text " =")
+          (nest
+            (Cat
+              (Cat
+                (FlatAlt (Cat Line (text "| ")) (text " "))
+                (printVariant b v))
+              (Cat
+                (concatD
+                  (map
+                    (vb =>
+                      Cat
+                        (FlatAlt (Cat Line (text "| ")) (text " | "))
+                        (printVariant (snd vb) (fst vb)))
+                    (zipL vs bs)))
+                (derivesLineOrInline derives)))))
+    go vs [] = go vs (padBindersP vs [])
+
+derivesInline : List DeriveRef -> Doc
+derivesInline [] = Nil
+derivesInline derives = Cat (text " ") (printDerives derives)
+
+-- inside a group: inline when flat, own line when broken
+derivesLineOrInline : List DeriveRef -> Doc
+derivesLineOrInline [] = Nil
+derivesLineOrInline derives = Cat Line (printDerives derives)
+
+-- Render a `data` declaration with interior comments interleaved.
+-- `vcomments` is parallel to `variants`: entry i = (leading, trailing) lexemes
+-- for variant i.  Any non-empty entry forces one-variant-per-line.
+export
+printDataDeclCommented : DataVis ->
+  String ->
+  List String ->
+  List (Option KindAnn) ->
+  List Variant ->
+  List (List (String, KindAnn)) ->
+  List DeriveRef ->
+  List (List String, List String) ->
+  Doc
+printDataDeclCommented vis n params kinds variants binders derives vcomments =
+  let head = Cat (text "data ") (Cat (text n) (tyParamsDoc params kinds))
+  let variantDocs =
+    dataVariantDocsCommented variants (padBindersP variants binders) vcomments
+  let deriveDoc =
+    if isEmptyL derives then Nil else indentBlock (printDerives derives)
+  Cat (visPrefix vis) (Cat head (Cat variantDocs deriveDoc))
+
+commentLinesDoc : List String -> Doc
+commentLinesDoc cs = concatD (map (c => Cat Hardline (text c)) cs)
+
+trailingCommentsDoc : List String -> Doc
+trailingCommentsDoc cs = concatD (map (c => Cat (text "  ") (text c)) cs)
+
+variantCommentedDoc : List (String, KindAnn) ->
+  Variant ->
+  (List String, List String) ->
+  Doc
+variantCommentedDoc binders v (leading, trailing) =
+  Cat
+    (commentLinesDoc leading)
+    (Cat
+      Hardline
+      (Cat
+        (text "| ")
+        (Cat (printVariant binders v) (trailingCommentsDoc trailing))))
+
+dataVariantDocsCommented : List Variant ->
+  List (List (String, KindAnn)) ->
+  List (List String, List String) ->
+  Doc
+dataVariantDocsCommented [] _ _ = Nil
+dataVariantDocsCommented _ _ [] = Nil
+dataVariantDocsCommented (v :: vs) binders (vc :: vcs) =
+  let (b, bs) = match binders
+    b0 :: rest => (b0, rest)
+    [] => ([], padBindersP vs [])
+  Cat
+    (text " =")
+    (nest
+      (Cat
+        (variantCommentedDoc b v vc)
+        (concatD (map2VariantComment vs bs vcs))))
+
+map2VariantComment : List Variant ->
+  List (List (String, KindAnn)) ->
+  List (List String, List String) ->
+  List Doc
+map2VariantComment (v :: vs) (b :: bs) (vc :: vcs) =
+  variantCommentedDoc b v vc :: map2VariantComment vs bs vcs
+map2VariantComment _ _ _ = []
+
+-- `export` above a VALUE-level declaration (a type signature or an extern
+-- declaration) sits on its own line, never collapsed onto the signature
+-- (STYLE.md §10) — unlike `export data`/`export impl`, which stay collapsed.
+valueExportPrefix : Bool -> Doc
+valueExportPrefix pub = if pub then Cat (text "export") Hardline else Nil
+
+-- Trailing-comma pin for an import member list: a recorded trailing comma on
+-- one of the declaration's own lines (set by `medaka fmt` per declaration).
+importForcedRef : Ref Bool
+importForcedRef = Ref False
+
+export
+setImportForced : Bool -> Unit
+setImportForced b = importForcedRef := b
+
+-- One `bind <host> "<symbol>"` clause, on its own line under the signature.
+externBindDoc : ExternBind -> Doc
+externBindDoc b =
+  Nest 2 (Cat Hardline (text "bind \{b.ebHost} \{escStringLit b.ebSymbol}"))
+
+export
+printDecl : Decl -> Doc
+printDecl (DTypeSig pub n t _) =
+  Cat (valueExportPrefix pub) (Cat (text n) (Cat (text " : ") (sigTypeDoc t)))
+printDecl (DExtern (ExternDecl { edPub = pub, edName = n, edTy = t, edBinds = bs, ... })) =
+  Cat
+    (valueExportPrefix pub)
+    (Cat
+      (text "extern ")
+      (Cat
+        (text n)
+        (Cat
+          (text " : ")
+          (Cat (sigTypeDoc t) (concatD (map externBindDoc bs))))))
+printDecl (DFunDef pub n pats body _ _) =
+  Cat
+    (if pub then text "export " else Nil)
+    (Cat (defHeader n pats) (printDefRhs body))
+printDecl (DLetGroup pub bindings) =
+  Cat (if pub then text "export " else Nil) (letGroupDecl bindings)
+printDecl (DData { dataVis = vis, dataName = n, dataParams = params, dataParamKinds = kinds, dataExtern = True }) =
+  Cat
+    (visPrefix vis)
+    (Cat (text "extern data ") (Cat (text n) (tyParamsDoc params kinds)))
+printDecl (DData { dataVis = vis, dataName = n, dataParams = params, dataParamKinds = kinds, dataCtors = variants, dataCtorBinders = binders, dataDerives = derives }) =
+  let head = Cat (text "data ") (Cat (text n) (tyParamsDoc params kinds))
+  Cat
+    (visPrefix vis)
+    (Cat head (dataBodyDoc variants (padBindersP variants binders) derives))
+printDecl (DTypeAlias { tyAliasPub = pub, tyAliasName = n, tyAliasParams = params, tyAliasParamKinds = kinds, tyAliasRhs = rhs }) =
+  Cat
+    (if pub then text "export " else Nil)
+    (Cat
+      (text "type ")
+      (Cat
+        (text n)
+        (Cat (tyParamsDoc params kinds) (Cat (text " = ") (printType rhs)))))
+printDecl (DNewtype { newtypePub = pub, newtypeName = n, newtypeParams = params, newtypeParamKinds = kinds, newtypeCtor = con, newtypeCtorBinders = binders, newtypeFieldTy = fty, newtypeDerives = derives }) =
+  let head = Cat (text "newtype ") (Cat (text n) (tyParamsDoc params kinds))
+  let body =
+    Cat
+      (text " = ")
+      (Cat
+        (text con)
+        (Cat (bindersDoc binders) (Cat (text " ") (printTypeAtom fty))))
+  Cat
+    (if pub then text "export " else Nil)
+    (Cat head (Cat body (group (nest (derivesLineOrInline derives)))))
+printDecl (DInterface { pub, def, name, typarams, typaramKinds, supers, methods }) =
+  Cat
+    (if pub then text "export " else Nil)
+    (Cat
+      (if def then text "default " else Nil)
+      (Cat
+        (text "interface ")
+        (Cat
+          (text name)
+          (Cat
+            (tyParamsDoc typarams typaramKinds)
+            (Cat (superDoc supers) (if isEmptyL methods then
+              Nil
+            else
+              Cat
+                (text " where")
+                (methodsBlock (map ifaceMethodPiece methods))))))))
+printDecl (DImpl { pub, iface, tys, reqs, methods }) =
+  Cat
+    (if pub then text "export " else Nil)
+    (Cat
+      (text "impl ")
+      (Cat
+        (implHead iface tys)
+        (Cat (reqsDoc reqs) (if isEmptyL methods then
+          Nil
+        else
+          Cat (text " where") (methodsBlock (map implMethodPiece methods))))))
+printDecl (DUse pub path _) =
+  Cat
+    (if pub then text "export " else Nil)
+    (Cat (text "import ") (printUsePath path !importForcedRef))
+printDecl (DEffect pub name domain axes _ _) =
+  Cat
+    (effDeclHead pub)
+    (Cat (text name) (Cat (effDomainDoc domain) (effAxesDoc axes)))
+printDecl (DProp pub propName propParams _ propBody) =
+  Cat
+    (if pub then text "export " else Nil)
+    (Cat
+      (text "prop ")
+      (Cat
+        (text (escStringLit propName))
+        (Cat (concatD (map propParamDoc propParams)) (printDefRhs propBody))))
+printDecl (DTest pub testName _ testBody) =
+  Cat
+    (if pub then text "export " else Nil)
+    (Cat
+      (text "test ")
+      (Cat (text (escStringLit testName)) (printDefRhs testBody)))
+printDecl (DAttrib attrs inner) =
+  Cat (concatD (map attrDoc attrs)) (printDecl inner)
+
+methodsBlock : List Piece -> Doc
+methodsBlock ps = indentBlock (joinHard (pieceDocsHard ps))
+
+-- prop param: ` (name : ppTy ty)`.
+propParamDoc : PropParam -> Doc
+propParamDoc (PropParam x _ _ ty) = text " (\{x} : \{ppTy ty})"
+
+attrDoc : Attr -> Doc
+attrDoc (AttrDeprecated None) = Cat (text "@deprecated") Hardline
+attrDoc (AttrDeprecated (Some msg)) =
+  Cat (text ("@deprecated " ++ escStringLit msg)) Hardline
+attrDoc AttrInline = Cat (text "@inline") Hardline
+attrDoc AttrMustUse = Cat (text "@must_use") Hardline
+attrDoc AttrNoInline = Cat (text "@noinline") Hardline
+
+-- `let rec` for the first clause, `with` for the rest (across all bindings).
+letGroupDecl : List LetBind -> Doc
+letGroupDecl bindings =
+  let docs = letGroupDeclGo True bindings
+  concatD docs
+
+letGroupDeclGo : Bool -> List LetBind -> List Doc
+letGroupDeclGo _ [] = []
+letGroupDeclGo first ((LetBind name clauses _ _) :: rest) =
+  let r = letGroupBindClauses first name clauses
+  match r
+    (docs, nextFirst) => docs ++ letGroupDeclGo nextFirst rest
+
+letGroupBindClauses : Bool -> String -> List FunClause -> (List Doc, Bool)
+letGroupBindClauses first _ [] = ([], first)
+letGroupBindClauses first name (c :: cs) =
+  let d = letGroupDeclClause first name c
+  let r = letGroupBindClauses False name cs
+  match r
+    (rest, lastFirst) => (d :: rest, lastFirst)
+
+letGroupDeclClause : Bool -> String -> FunClause -> Doc
+letGroupDeclClause first name (FunClause pats body) =
+  Cat
+    (if first then text "let rec " else Cat Hardline (text "with "))
+    (Cat (defHeader name pats) (printDefRhs body))
+
+superDoc : List Super -> Doc
+superDoc [] = Nil
+superDoc supers =
+  Cat (text " requires ") (sepBy (text ", ") (map oneSuper supers))
+
+oneSuper : Super -> Doc
+oneSuper (Super { superHead = n, superParams = ps }) =
+  Cat (text n) (concatD (map (p => Cat (text " ") (text p)) ps))
+
+ifaceMethodPiece : IfaceMethod -> Piece
+ifaceMethodPiece (IfaceMethod n ty None l) = match l
+  Some loc => match locSpan loc
+    Span s sc _ _ => match unitEndAfter 6 s sc
+      (en, ec) =>
+        Piece s sc en ec (_ => ifaceMethodDoc (IfaceMethod n ty None l))
+  None => Piece 0 0 0 0 (_ => ifaceMethodDoc (IfaceMethod n ty None l))
+ifaceMethodPiece (IfaceMethod n ty (Some (MethodDefault clauses)) l) =
+  let nameSpan = optionOr noSpan (map locSpan l)
+  match mergeSpan nameSpan (spansOf clauseSpan clauses)
+    Span s sc en ec => Piece s sc en ec (_ =>
+      ifaceMethodDoc (IfaceMethod n ty (Some (MethodDefault clauses)) l))
+
+ifaceMethodDoc : IfaceMethod -> Doc
+ifaceMethodDoc (IfaceMethod n ty None _) =
+  Cat (text n) (Cat (text " : ") (sigTypeDoc ty))
+ifaceMethodDoc (IfaceMethod n _ (Some (MethodDefault clauses)) _) =
+  sepBy
+    Hardline
+    (map
+      (c => match c
+        FunClause pats body => Cat (defHeader n pats) (printDefRhs body))
+      clauses)
+
+implHead : String -> List Ty -> Doc
+implHead iface tys =
+  Cat (text iface) (concatD (map (t => Cat (text " ") (printTypeAtom t)) tys))
+
+reqsDoc : List Require -> Doc
+reqsDoc [] = Nil
+reqsDoc reqs = Cat (text " requires ") (sepBy (text ", ") (map oneReq reqs))
+
+oneReq : Require -> Doc
+oneReq (Require { requireHead = iface, requireArgs = args }) =
+  Cat (text iface) (concatD (map (t => Cat (text " ") (printTypeAtom t)) args))
+
+implMethodPiece : ImplMethod -> Piece
+implMethodPiece (ImplMethod n pats body) =
+  match mergeSpan (spansOf patSpan pats) (exprSpan body)
+    Span s sc en ec => match unitStartAt 2 s sc
+      (s2, sc2) =>
+        Piece s2 sc2 en ec (_ => implMethodDoc (ImplMethod n pats body))
+
+implMethodDoc : ImplMethod -> Doc
+implMethodDoc (ImplMethod n pats body) =
+  Cat (defHeader n pats) (printDefRhs body)
+
+effDomainDoc : Option String -> Doc
+effDomainDoc None = Nil
+effDomainDoc (Some d) = Cat (text " ") (text d)
+
+effDeclHead : Bool -> Doc
+effDeclHead True = text "export effect "
+effDeclHead False = text "effect "
+
+-- `(Host : Prefix, Method : Set)` after a Product domain word.
+effAxesDoc : List (String, String) -> Doc
+effAxesDoc [] = Nil
+effAxesDoc axes =
+  Cat
+    (text " (")
+    (Cat
+      (text (joinWith ", " (map (a => "\{fst a} : \{snd a}") axes)))
+      (text ")"))

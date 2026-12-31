@@ -39,7 +39,7 @@ import frontend.ast.{
   declNameLoc
 }
 import tools.printer_doc.{render}
-import tools.printer.{
+import tools.printer_decl.{
   printDecl, printDataDeclCommented, printNamedFieldData, setImportForced
 }
 import tools.printer_comments.{
