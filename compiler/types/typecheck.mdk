@@ -360,9 +360,7 @@ import types.tc_solve_entail.{
 import types.tc_solve.{
   goalsMark, publicationFacts, returnPosMethodNames, routesOfMonosTopV
 }
-import types.tc_solve_check.{
-  checkCallObligationsU,
-}
+import types.tc_solve_check.{checkCallObligationsU}
 import types.tc_grants.{grantOrder}
 import types.tc_mark.{
   constrainedSigNames,

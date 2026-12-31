@@ -1,0 +1,571 @@
+-- tc_residual: the residual walk at a binder: what a goal comes down to once instances have
+-- answered what they can (DICT section 3 inst for a residual), which of those predicates the
+-- binding's own variables keep, and the report of a `requires` chain with no end.
+--
+-- Spec: DICT section 3, section 4 `gen`.
+--
+-- Closure rule: this module may not import `tc_solve_check` or a module above it.
+
+import support.diag_codes.{DiagCode(..)}
+import types.tc_decl_envs.{ImplUniverse}
+import types.tc_goals.{UObligation(..)}
+import types.tc_walks.{HeadUse(..), ReqStep(..), SuperGoalEntry(..), ReqWalk}
+import types.tc_types.{SiteCtx(..), GraphCtx, ModuleCtx, siteFor}
+import types.tc_mono.{
+  anyConcreteHead, boundTyvarIds, containsI, declaredOblArgId, monoUnboundIds,
+  monoVarCells, monoVectorClosed, sigCellsOf, sigRigidBindings, substMono,
+  unrigidSig
+}
+import types.tc_state.{wLive}
+import types.tc_env.{ieHeadCandidateExists, ieRowTys}
+import types.tc_diag.{typesHere, pushNoImplError, pushTypeErrorOncePerSite}
+import types.tc_solve_entail.{
+  goalHeadCon, ieSelectRowByIface, requiresNonShrinkingFuel, reqWalkEnter,
+  reqWalkStart, findMatchingImplReqsU, implMatchesU
+}
+import types.tc_solve.{
+  goalAnsweredBy, reqToObligation, residualSelectionStable,
+  rigidHeadInstanceContext, solvedOnWalk, superGoalClosure
+}
+import frontend.ast.{Loc(..)}
+import types.repr.{
+  IfaceRef(..), Mono(..), normalize, ppPredArgsShared, ppTyAtom
+}
+import support.ordmap.{omHasKey, OrdMap}
+import support.util.{anyList, filterList, isEmptyL, isNonEmptyL}
+import string.{join}
+import types.tc_goal_preds.{callPredOf, liveCallObls, oblPredOf, PredAt(..)}
+
+-- A predicate a binder's context keeps: [args] is the whole argument vector, and [ids]
+-- are the binder's quantified variables in it, in order.  The first leads it: it is the
+-- receiver id its dictionary slot is opened for.
+public export data ResidualPred = ResidualPred {
+  iface : IfaceRef,
+  ids : List Int,
+  args : List Mono,
+}
+
+-- A solving walk's step, reported at the goal's site when the walk cannot continue:
+-- `T-REQUIRES-CYCLE` for a repeated goal, `T-REQUIRES-DEPTH` for spent fuel.
+export
+reqWalkReported : ModuleCtx -> Option Loc -> ReqStep -> Option ReqWalk
+reqWalkReported _mctx _ (ReqOn walk) = Some walk
+reqWalkReported mctx loc (ReqCycle parentIface parentArgs iface args) =
+  pushTypeErrorOncePerSite
+    mctx
+    TRequiresCycle
+    loc
+    (requiresCycleMsg mctx parentIface parentArgs iface args)
+  None
+reqWalkReported mctx loc (ReqDeep iface args) =
+  pushTypeErrorOncePerSite
+    mctx
+    TRequiresDepth
+    loc
+    (requiresDepthMsg iface (typesHere mctx args))
+  None
+reqWalkReported _mctx _ ReqStopped = None
+
+-- The predicates over [boundIds] that the goals recorded since the two marks leave
+-- unsolved: the context an unsigned binder quantifying those variables abstracts, one
+-- dictionary parameter each.
+export
+predsLeftOver : ModuleCtx -> List Int -> Int -> Int -> List ResidualPred
+predsLeftOver mctx boundIds oblN0 callN0 =
+  let addedObls = wLive mctx mctx.mcCells.implObls oblN0
+  let callObls = liveCallObls mctx callN0
+  let preds =
+    flatMap (oblPredOf mctx.mcGraph) addedObls ++ flatMap callPredOf callObls
+  directInferredPreds boundIds preds
+    ++ residualInferredPreds mctx boundIds preds
+
+-- A prerequisite entered on its parent's walk; a repeated or out-of-fuel one is
+-- reported at its site and is not a goal of the boundary.
+export
+prerequisiteOnWalk : ModuleCtx ->
+  ReqWalk ->
+  UObligation ->
+  List (UObligation, ReqWalk)
+prerequisiteOnWalk mctx walk g =
+  let step = reqWalkEnter walk g.pred.iface (map normalize g.pred.args)
+  match reqWalkReported mctx g.loc step
+    Some next => [(g, next)]
+    None => []
+
+-- R-SUPER-CARRY (DICT-SEMANTICS §6.1.4 point 4).  A dictionary for a goal carries one
+-- for each of its interface's supers at the same arguments, transitively, each built
+-- by the instance that super goal selects, so that instance's `requires` is part of
+-- the goal's residual at every walk that reduces the goal: the end-of-body checker
+-- (`checkNestedReqs`), a generalizing or signed binder (`residualPredsOf`) and an impl
+-- body (`goalResiduals`).  The declaration entails the context of the super
+-- instance its head selects (`checkImplSuperContexts`), so only a strictly more
+-- specific super instance adds a goal.  A super goal is entered beside the goal, on the
+-- walk that reached it, as the route walk enters it (`superRoutesAt`), a cycle or
+-- spent fuel reported at [loc].  A super goal [answered] gives, itself or through its
+-- supers, is not entered: the construction's ladder tries givens before instances.  Any
+-- other super goal is a selection, whatever its arguments are (constructed, arrows or
+-- variables alone), and is entered when an instance matches it.  One no instance
+-- matches is the impl declaration's error (`checkImplSuperContexts`): the
+-- declaration's existence match (`superRowExists`) holds the head variables rigid and
+-- binds a repeated impl variable consistently, as `implMatchesU` does here.
+export
+superGoalsEntered : ModuleCtx ->
+  ImplUniverse ->
+  ReqWalk ->
+  Option Loc ->
+  List (IfaceRef, List Mono) ->
+  IfaceRef ->
+  List Mono ->
+  List SuperGoalEntry
+superGoalsEntered mctx univ walk loc answered iface args =
+  flatMap
+    (sg => superGoalEntered mctx univ walk loc answered (fst sg) (snd sg))
+    (superGoalClosure mctx.mcGraph iface args)
+
+superGoalEntered : ModuleCtx ->
+  ImplUniverse ->
+  ReqWalk ->
+  Option Loc ->
+  List (IfaceRef, List Mono) ->
+  IfaceRef ->
+  List Mono ->
+  List SuperGoalEntry
+superGoalEntered mctx univ walk loc answered sup supArgs
+  | not (implMatchesU univ sup supArgs) = []
+  | goalAnsweredBy mctx.mcGraph answered sup supArgs = []
+  | otherwise = match reqWalkReported mctx loc (reqWalkEnter walk sup supArgs)
+    Some next =>
+      [SuperGoalEntry { sgWalk = next, sgIface = sup, sgArgs = supArgs }]
+    None => []
+
+-- The goals a goal's super instances leave beyond [own], the residuals its own
+-- instance's context left: one [own] answers is not new.
+superCarriedResiduals : GraphCtx ->
+  List (IfaceRef, List Mono) ->
+  List (IfaceRef, List Mono) ->
+  List (IfaceRef, List Mono)
+superCarriedResiduals gctx own carried =
+  own ++ filterList (g => not (goalAnsweredBy gctx own (fst g) (snd g))) carried
+
+-- The substituted requirement obligations of the impl of [iface] whose head
+-- matches [args]: bind the impl's typaram vars from the head match, then apply that
+-- binding to each `Require`'s type args.  No matching impl / no reqs → [].
+-- The impl lookup is the keyed `findMatchingImplReqsU` (bucket by iface|tag,
+-- headless fallback), not a flat scan over every impl.
+-- `findMatchingImplReqsU` answers for every goal an instance matches: its candidates are
+-- a superset of the existence test's (`implMatchesU`), read from the one module-scoped
+-- `IE`, and a non-empty candidate set always yields a row.  So `None` is a goal no
+-- instance matches, which the obligation's own verdict has judged, or one whose selected
+-- row writes the wrong number of types, which the impl's own check has reported.
+export
+reqObligationsFor : HeadUse ->
+  SiteCtx ->
+  ImplUniverse ->
+  IfaceRef ->
+  List Mono ->
+  List (IfaceRef, List Mono)
+reqObligationsFor use sx univ iface args =
+  match findMatchingImplReqsU use sx univ iface args
+    None => []
+    Some (subst, reqs) => map (reqToObligation sx.sxModule subst) reqs
+
+-- The head variables are matched as constants, the representation a declared
+-- signature's variables have in every instance matcher (`sigRigidBindings`): an
+-- instance that accepts the goal only by fixing a head variable does not reduce
+-- it, and the goal itself is the residual.  A goal whose arguments are all type
+-- variables is its own residual, as in a signature's body: no instance reduces it,
+-- a blanket one included.  A reduced goal's super instances contribute their context
+-- too, as in `residualPredsOf`.  The walk is bounded by the shared `requires` measure
+-- and solves each goal once (`solvedOnWalk`), as in `residualPredsOf`.  The reduction
+-- ends at a goal [given] accepts, a super goal included, and leaves out a goal
+-- [reported] accepts, which has its report already.
+export
+goalResiduals : SiteCtx ->
+  ReqWalk ->
+  OrdMap Unit ->
+  (IfaceRef -> List Mono -> Bool) ->
+  (IfaceRef -> List Mono -> Bool) ->
+  IfaceRef ->
+  List Mono ->
+  List (IfaceRef, List Mono)
+goalResiduals sx walk0 headIds given reported iface0 args0 = go walk0 iface0 args0
+  where
+    go walk iface args
+      | given iface args = []
+      | not (anyConcreteHead args) = unreported iface args
+      | otherwise =
+        match (reqWalkReported
+          sx.sxModule
+          sx.sxSite
+          (reqWalkEnter walk iface args))
+          None => []
+          Some next => solvedOnWalk sx.sxModule next iface args (_ =>
+            let univ = sx.sxModule.mcCells.residualUnivRef.value
+            let cells = sigCellsOf headIds (flatMap monoVarCells args)
+            let toRigid = sigRigidBindings headIds cells
+            match (findMatchingImplReqsU
+              ReadsHead
+              sx
+              univ
+              iface
+              (map (substMono sx.sxModule.mcGraph toRigid [] []) args))
+              None => unreported iface args
+              Some (subst, reqs) =>
+                let own =
+                  flatMap
+                    (r => go next (fst r) (map (unrigidSig cells) (snd r)))
+                    (map (reqToObligation sx.sxModule subst) reqs)
+                superCarriedResiduals
+                  sx.sxModule.mcGraph
+                  own
+                  (flatMap
+                    (e =>
+                      flatMap
+                        (g => go e.sgWalk (fst g) (snd g))
+                        (optionOr
+                          []
+                          (rigidHeadInstanceContext
+                            sx
+                            headIds
+                            e.sgIface
+                            e.sgArgs)))
+                    (filterList
+                      (e => not (given e.sgIface e.sgArgs))
+                      (superGoalsEntered
+                        sx.sxModule
+                        univ
+                        walk
+                        sx.sxSite
+                        own
+                        iface
+                        args))))
+    unreported iface args = if reported iface args then [] else [(iface, args)]
+
+-- The reduction itself, factored out of `residualVecObls` so
+-- the DICT-ABSTRACTION channel can read the residual predicate's ARGUMENT MONOS and not
+-- only the ids `VecObl` keeps.  ONE run per group: `registerInferredFor`'s vectors and
+-- its slot ids are both projections of this one call (see `maybeInferConstraint`), so the
+-- §3 entailment — and the `sxSite`-scoped diagnostics it can emit — fire exactly as
+-- often as they did before this slice, not twice.
+-- A residual not entirely over this scheme's own quantified vars is
+-- dropped, exactly as `keepBoundResidual` always dropped it.
+export
+residualBoundPreds : SiteCtx -> Bool -> List Int -> PredAt -> List ResidualPred
+residualBoundPreds sx generalizing boundIds (PredAt iface ds loc)
+  | isSome (boundTyvarIds boundIds ds) = []
+  | not (any (i => elem i boundIds) (flatMap monoUnboundIds ds)) = []
+  | otherwise =
+    -- A signed binder's variables are rigid in its body, so no use chooses them.
+    let chosen = if generalizing then boundIds else []
+    let preds =
+      residualPredsOf
+        { sx | sxSite = loc }
+        chosen
+        (reqWalkStart sx.sxModule.mcGraph)
+        iface
+        ds
+    flatMap (keepBoundResidualPred sx.sxModule boundIds) preds
+
+keepBoundResidualPred : ModuleCtx ->
+  List Int ->
+  (IfaceRef, List Mono) ->
+  List ResidualPred
+keepBoundResidualPred mctx boundIds (iface, args) =
+  match boundTyvarIds boundIds args
+    Some ids => [ResidualPred iface ids args]
+    None => residualMixedPred mctx boundIds iface args
+
+-- ── #1905: the INFERRED twin of `declaredOblMixed` (#1161 SYMPTOM 2) ─────────────
+-- Dropping a residual that is not ALL bare bound tyvars is
+-- #1549's exact defect one shape over: `useIx x = ix x 'z'` leaves the residual
+-- `Ix t Char`, `boundTyvarIds` answered `None` on the `Char`, and the predicate reached
+-- neither useIx's scheme nor its callers' obligation lists — `check` printed
+-- `useIx : a -> Int`, and `main = println (useIx 'q')` was accepted on all four verbs,
+-- printing `222` out of `impl Ix Int Char`.  §4.2 OD2 says a non-ground predicate defers
+-- to the binder that quantifies its variables and is discharged at each USE SITE, and
+-- `VecObl` has carried exactly this mixed shape since #1161 — ids for the bare-tyvar
+-- positions, the whole vector in `voArgs`, instantiated per call by `substVecOblArgs`.
+-- MEASURED that the declared half already does the right thing on the identical body:
+-- with `useIx : Ix a Char => a -> Int` written out, `useIx 5` runs and prints `222`
+-- while `useIx 'q'` is rejected on check/run/build with
+-- `No impl of Ix for Char Char` at the call site.  This makes the INFERRED context
+-- reach the same verdict, which is §4 `(gen)`'s whole claim (OD6(a): declared and
+-- inferred contexts defer identically).
+--
+-- The ids are `declaredOblMixed`'s, read by the same `declaredOblArgId`, for the reason
+-- `xmodVecObl`'s header states about ITS reuse of them: this is one fact about one
+-- predicate recorded on three channels, and a channel admitting a wider argument class
+-- than its siblings is a new divergence rather than a fix.  Since #1937 THREE argument
+-- classes carry — a BARE tyvar bound by this scheme, a GROUND argument, and a STRUCTURED
+-- argument all of whose tyvar leaves are bound by this scheme — and that third class
+-- arrived on all three channels in one change, together with the structural
+-- `substOblArgs` walk that makes it instantiable.
+-- A residual of an inferred context can also mention a variable this scheme does not
+-- quantify: one the binder shares with its enclosing scope (`v`'s type in
+-- `g v = let f = i => v[i]; f 0`, or a literal's variable handed to the enclosing
+-- boundary), or one no type of the binder mentions.  Such a variable is the same
+-- variable at every use, and `substOblArg` keeps it as itself, so the residual is
+-- admitted: no other channel carries the goal.  A variable another
+-- binder declared (`declaredSigVarIds`: an inner local's quantified variable, in the
+-- inner local's own goal) is not shared: that goal is the inner binder's, already in
+-- its scheme, so it is not admitted here.  Neither other channel reaches this class: a
+-- signature and an imported context quantify every variable they name.  At least one
+-- bound tyvar is required: a residual over no quantified variable is not this
+-- binder's to defer, and stays where it was recorded.
+residualMixedPred : ModuleCtx ->
+  List Int ->
+  IfaceRef ->
+  List Mono ->
+  List ResidualPred
+residualMixedPred mctx boundIds iface args =
+  let ids = flatMap (declaredOblArgId boundIds) args
+  let declared = mctx.mcCells.declaredSigVarIds.value
+  let foreign =
+    i => not (containsI i boundIds) && omHasKey (intToString i) declared
+  if isEmptyL ids || anyList foreign (flatMap monoUnboundIds args) then
+    []
+  else
+    [ResidualPred iface ids args]
+
+-- §3 inst, run for its residual rather than for a verdict (§4.2 OD2).  A goal with no
+-- concrete-headed argument is its own residual and is not entered.  Any other goal,
+-- including one that mixes a concrete head with a free variable (`Conv (Wrap t) u`), is
+-- matched against the instances (`findMatchingImplReqsU`), whose matcher binds an
+-- instance-head variable to whatever stands at its position but never binds a free
+-- goal variable: an instance is selected only where it is generic exactly where the
+-- goal is still free, so `impl Conv Int Bool` is never selected for `Conv (Wrap t) u`.
+-- The selected instance's `requires`, under the match, are solved in turn, and so is
+-- the context of each super instance the goal's construction selects, beyond what
+-- those leave (`superGoalsEntered`).
+-- - No instance matches: `unroutedResidual` decides between a reject at the goal's site
+--   and keeping the goal as its own residual.
+-- - The match, or the instance a super goal of its construction selects, is not the one
+--   every use selects (`residualSelectionStable`, §6.1.3): the goal is kept as
+--   written, so each use selects at its own instantiation, its supers included.  [chosen]
+--   are the variables the binder's uses choose: the quantified variables of a
+--   generalizing binder, and none at a signed binder, whose goal is reduced where it
+--   stands.
+-- The walk is bounded by the shared `requires` measure (`reqWalkEnter`, DICT §3 W2): a
+-- cyclic instance is `T-REQUIRES-CYCLE` and a context that keeps growing its goal is
+-- `T-REQUIRES-DEPTH`, both at `sxSite`, so a goal that leaves no residual because
+-- the walk stopped is never a silent `[]`.  Each goal is solved once per walk
+-- (`solvedOnWalk`) and the residuals come back deduplicated, so a goal the `requires`
+-- reach along many paths costs one solve.  [chosen] and `sxSite` are fixed for
+-- the walk `residualBoundPreds` starts, which is why they are not part of that key.
+residualPredsOf : SiteCtx ->
+  List Int ->
+  ReqWalk ->
+  IfaceRef ->
+  List Mono ->
+  List (IfaceRef, List Mono)
+residualPredsOf sx chosen walk0 iface0 args0 = go walk0 iface0 args0
+  where
+    go walk iface args
+      | not (anyConcreteHead args) = [(iface, args)]
+      | otherwise =
+        match (reqWalkReported
+          sx.sxModule
+          sx.sxSite
+          (reqWalkEnter walk iface args))
+          None => []
+          Some next => solvedOnWalk sx.sxModule next iface args (_ =>
+            let univ = sx.sxModule.mcCells.residualUnivRef.value
+            match findMatchingImplReqsU ReadsHead sx univ iface args
+              None => unroutedResidual sx iface args
+              Some (subst, reqs) =>
+                if not
+                  (residualSelectionStable
+                    sx.sxModule
+                    chosen
+                    (map (reqToObligation sx.sxModule subst) reqs)
+                    iface
+                    args) then
+                  [(iface, args)]
+                else
+                  let own =
+                    flatMap
+                      (r => go next (fst r) (snd r))
+                      (map (reqToObligation sx.sxModule subst) reqs)
+                  superCarriedResiduals
+                    sx.sxModule.mcGraph
+                    own
+                    (flatMap
+                      (e =>
+                        flatMap
+                          (r => go e.sgWalk (fst r) (snd r))
+                          (reqObligationsFor
+                            ReadsHead
+                            sx
+                            univ
+                            e.sgIface
+                            e.sgArgs))
+                      (superGoalsEntered
+                        sx.sxModule
+                        univ
+                        walk
+                        sx.sxSite
+                        own
+                        iface
+                        args)))
+
+-- `residualPredsOf`'s `None` arm: no impl of this interface matches the goal
+-- (`reqObligationsFor` states why `None` means that).
+-- The predicate must reach a verdict: DICT-SEMANTICS §4.2 gives exactly two
+-- dispositions, and this arm picks between them rather than dropping the goal
+-- (#1578 `h x y = conv (Wrap x) y`, #1905 `useIx x = ix x 'z'`):
+--   * OD1 — the goal is DECIDABLE here, so discharge it here.  `residualRefutableNow`
+--     is the test, and it is the *structurally refutable* population OD1 enumerates,
+--     not the *ground* one: the RECEIVER's head is a concrete tycon (hence stable —
+--     grounding is monotone, no later substitution can move it) and NO impl of this
+--     interface heads at that tycon or is headless, so `match(IE, π)` is empty now and
+--     stays empty however the goal's remaining free arguments instantiate.  That is
+--     #1578: `Conv (Wrap t) u` against a program whose only impl is `Conv Int Bool`.
+--   * OD2 — otherwise the goal is its OWN residual and defers outward to the binder
+--     that quantifies its variables, discharged at each use site by `(var)`.  That is
+--     #1905: `Ix t Char` CAN still match `impl Ix Int Char` (`t := Int`), so rejecting
+--     it here would be a false reject — MEASURED as a live accept, `useIx 5` prints
+--     `222` and must keep doing so.  The verdict lands where it is decidable, at
+--     `main`'s `useIx 'q'`.
+-- THE OD1 arm reports through `T-NO-IMPL`, the existing code, and mints nothing new.
+-- `DIAGNOSTIC-CODES-DESIGN.md` draws the line at cause, and it already puts this arm on
+-- that side: `T-NO-IMPL` is *"no instance matches"*, which `T-REQUIRES-DEPTH`
+-- ("instances matched all the way down and the chain did not bottom out") is
+-- defined against.  A second code for the same fact reached one channel over would
+-- be a taxonomy split, not a distinction — and `pushNoImplError` also carries the
+-- derivable-iface / tuple-call hints, which apply here verbatim.
+-- THE OD2 arm is why `keepBoundResidualPred` had to widen in the same slice.  Handing
+-- `[(iface, args)]` back here is necessary and NOT sufficient: `Ix t Char` is a MIXED
+-- vector, and the ids-only `boundTyvarIds` filter one call up dropped every such
+-- residual on the floor — the same drop, one shape over.  See `residualMixedPred`.
+unroutedResidual : SiteCtx ->
+  IfaceRef ->
+  List Mono ->
+  List (IfaceRef, List Mono)
+unroutedResidual sx iface args
+  | residualRefutableNow sx.sxModule iface args =
+    pushNoImplError sx.sxModule iface sx.sxSite args
+    []
+  | otherwise = [(iface, args)]
+
+-- OD1's decidability test for this arm, and it is deliberately a CANDIDACY question
+-- ("could any impl of this interface ever head-match this goal?") rather than the
+-- MATCH question `findMatchingImplReqsU` just answered No to.  The difference is the
+-- whole soundness of the reject: `Ix Int t` fails the match (a concrete impl-head
+-- pattern against an unbound goal argument is `matchStep`'s `MFail`) while an
+-- instantiation of `t` would satisfy it, so a reject keyed on the match would be a
+-- false reject on every partially-free vector.  Candidacy keys on the RECEIVER head
+-- alone, which is the one position `matchStep` can never recover by substitution once
+-- it is a concrete tycon.
+-- `goalHeadCon`'s `None` — a bare-tyvar receiver — is NOT refutable and must answer
+-- False: that is #1905's own goal, and rejecting it is the false reject above.
+-- READ OVER `bodyImplEnvRef`, the registry, not `residualUnivRef`.
+-- Deliberate, and NOT a second selector: this is an existence read, the only decision it
+-- makes is reject-vs-defer, and it is the twin of `ieCandidatesForIface` — same two
+-- bucket reads (the goal head's own bucket plus the headless one), same
+-- `ieRowIfaceMatches` comparator, minus the head-vector match candidacy must not apply.
+-- Reading the registry fails toward DEFERRAL, and a deferred goal still gets its
+-- verdict at the use site.
+--
+-- #1939 / #1938 (OPEN WORLD): THE HEAD-candidacy test is necessary but not
+-- Sufficient, and on its own it refutes by what the compilation unit happens to have
+-- LOADED.  The paragraph above argues candidacy is stable under substitution — true,
+-- and it is the only thing the goal's OWN shape can make stable.  What it does NOT
+-- establish is that `IE` is stable, and `IE` is not: the loaded module graph never
+-- contains a module's DEPENDENTS, so `ieHeadCandidateExists` answering False means
+-- *"no impl heads there in this graph"*, never *"no impl heads there"*.  For a goal
+-- that is still open — any argument carrying a type VARIABLE, unification (`TVar`)
+-- or declared-and-skolemized (`TRigid`) — that difference decides acceptance:
+--   * #1939 shape (1): `f : Conv (Wrap a) b => Wrap a -> b -> String` with no `Conv`
+--     impl in the file.  BASE rejected `f`'s DEFINITION (`No impl of Conv for Wrap a
+--     b`) — a declared, never-called, perfectly legal constrained function.
+--   * #1939 shape (2) / #1938: `medaka check <library module>`.  `a.mdk` infers `Conv
+--     (Wrap α) β` for `h`; the satisfying `impl Conv (Wrap Int) Bool` lives in `b.mdk`,
+--     which IMPORTS `a` and so is absent from `a`'s own load graph.  BASE rejected a
+--     module that the whole project compiles fine.
+-- ⇒ REFUTE ONLY A CLOSED GOAL.  A closed vector cannot instantiate further, so its
+-- verdict is the one the use site would reach anyway and OD1 keeps its whole point
+-- (`residualPredsOf` reaches here with ground `requires` vectors after a reduction
+-- step, so this arm is not thereby dead).  An OPEN vector defers outward as OD2 —
+-- `unroutedResidual`'s `otherwise` — and is adjudicated where it grounds, at the use
+-- site, by `checkOneCallObligation`.  #1578 is exactly that: `Conv (Wrap α) β` now
+-- defers out of `h`, and `main`'s `h 5 True` forces `Conv (Wrap Int) Bool`, which is
+-- closed and still rejects.  The reject MOVED; it did not go away.
+-- This is an acceptance widening ([W-QUIETER]) and its narrow half is the point:
+-- the illegal siblings of both shapes still reject, one site further out.  Guarded in
+-- both directions by `test/dict_fixtures/s-open-world-*`, plus the untouched #1578 /
+-- #1905 rows whose REJECT verdicts are deliberately location-free.
+residualRefutableNow : ModuleCtx -> IfaceRef -> List Mono -> Bool
+residualRefutableNow mctx iface args = match goalHeadCon args
+  None => False
+  Some hk =>
+    monoVectorClosed args
+      && not (ieHeadCandidateExists mctx.mcCells.bodyImplEnvRef.value iface hk)
+
+-- `T-REQUIRES-DEPTH` (issue 1562), worded in the user's vocabulary: the thing they wrote
+-- is a `requires` clause.  It renders the goal reached when the fuel ran out, not the
+-- goal originally posed, hence "still needed … after N steps".  Only a chain whose steps
+-- do not shrink the goal reaches it (`reqWalkEnter`), so the remedy it offers is a
+-- smaller `requires` or a direct impl, never less nesting at the call site.
+requiresDepthMsg : IfaceRef -> List Mono -> String
+requiresDepthMsg iface args =
+  "cannot resolve this constraint: following the `requires` clauses of the matching impls still needed `\{iface.irName} \{ppPredArgsShared args}` after \{intToString requiresNonShrinkingFuel} steps that did not make the goal smaller, the limit; make the `requires` of the impls in this chain smaller than their heads, or add a direct `impl \{iface.irName} ...` for one of the types in the chain"
+
+-- `T-REQUIRES-CYCLE`: following `requires` from a goal reached that same goal again, so
+-- no finite chain resolves it.  It names the impl whose `requires` posed the repeat (the
+-- one the selector picks for the parent goal), and the repeated goal.
+requiresCycleMsg : ModuleCtx ->
+  IfaceRef ->
+  List Mono ->
+  IfaceRef ->
+  List Mono ->
+  String
+requiresCycleMsg mctx parentIface parentArgs iface repeated =
+  let args = typesHere mctx repeated
+  "cannot resolve this constraint: the `requires` of \{requiringImplLabel mctx parentIface parentArgs} asks for `\{iface.irName} \{ppPredArgsShared args}`, which this chain of `requires` is already resolving, so it never ends; change that `requires` clause so it does not lead back to a goal it resolves"
+
+-- The impl the selector picks for [iface] at [args], as written in its declaration.
+requiringImplLabel : ModuleCtx -> IfaceRef -> List Mono -> String
+requiringImplLabel mctx iface args =
+  match (ieSelectRowByIface
+    (siteFor mctx)
+    mctx.mcCells.bodyImplEnvRef.value
+    iface
+    args)
+    Some row =>
+      "`impl \{iface.irName} \{join " " (map ppTyAtom (ieRowTys row))}`"
+    None => "the matching `impl \{iface.irName} ...`"
+
+-- the residual predicates a group's recorded deltas leave over [boundIds], for the
+-- DICT-ABSTRACTION channel (`registerInferredFor`). Reads the same two deltas through
+-- the same two projections, so the scheme and evidence channels cannot see different
+-- predicates. The producer below deduplicates and opens one slot per predicate; the
+-- lead is ordering/indexing information, not slot identity.
+export
+residualInferredPreds : ModuleCtx ->
+  List Int ->
+  List PredAt ->
+  List ResidualPred
+residualInferredPreds mctx boundIds preds =
+  flatMap (residualInferredPredOf mctx boundIds) preds
+
+residualInferredPredOf : ModuleCtx -> List Int -> PredAt -> List ResidualPred
+residualInferredPredOf mctx boundIds p =
+  filterList hasLead (residualBoundPreds (siteFor mctx) True boundIds p)
+
+-- the DIRECT arm's twin: a predicate every one of whose arguments is already a bound
+-- tyvar IS its own residual (`residualVecObls` returns [] for it by design), so its own
+-- monos supply the vector and its lead opens the slot. A recursive sibling can
+-- inherit this predicate without an occurrence of its own.
+export
+directInferredPreds : List Int -> List PredAt -> List ResidualPred
+directInferredPreds boundIds preds =
+  flatMap (directInferredPredOf boundIds) preds
+
+directInferredPredOf : List Int -> PredAt -> List ResidualPred
+directInferredPredOf boundIds p = match boundTyvarIds boundIds p.args
+  Some ids => filterList hasLead [ResidualPred p.iface ids p.args]
+  None => []
+
+-- Whether a deferred predicate has a receiver id for this scheme to open a dict slot for.
+hasLead : ResidualPred -> Bool
+hasLead p = isNonEmptyL p.ids

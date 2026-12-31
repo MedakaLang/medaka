@@ -183,14 +183,21 @@ import types.tc_state.{
   seedCheckRunOver, wMark, wWindow
 }
 import frontend.exhaust.{OracleAcc}
+import types.tc_goal_preds.{callOblsWindow}
+import types.tc_num_default.{
+  defaultLiveNumRoots, finalizeNumBoundary, numGoalsByVar, numConstrainedIds,
+  tiedSurvivors
+}
+import types.tc_undetermined.{
+  rejectUndeterminedVectors, rejectWithheldAmbiguity, undeterminedVectorVerdict
+}
+import types.tc_written_context.{
+  checkWrittenContext, gateRefutesSigned, settleWrittenGoals
+}
 import types.tc_solve_check.{
-  callOblsWindow, checkCallObligationsU, checkWrittenContext,
-  defaultLiveNumRoots, gateRefutesSigned, declaredPredicateSlots,
-  withKnownSupers, finalizeNumBoundary, numGoalsByVar, funSlotTableAfterPass,
-  numConstrainedIds, registerConstraintRegs, registerInferredConstraints,
-  rejectUndeterminedVectors, rejectUnsuppliedCalls, rejectWithheldAmbiguity,
-  setModulePredicateSlots, settleWrittenGoals, tiedSurvivors,
-  undeterminedVectorVerdict
+  checkCallObligationsU, declaredPredicateSlots, withKnownSupers,
+  funSlotTableAfterPass, registerConstraintRegs, registerInferredConstraints,
+  rejectUnsuppliedCalls, setModulePredicateSlots
 }
 import types.tc_global.{
   calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,

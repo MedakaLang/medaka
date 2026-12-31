@@ -82,7 +82,7 @@ import types.tc_solve.{
   builtinClassPresent, localSourceName, methodPredicateTemplateHasAbsent,
   noteMethodReturnTrace, pushDictApp, pushGoal
 }
-import types.tc_solve_check.{dispatchMonosOf}
+import types.tc_goal_preds.{dispatchMonosOf}
 import types.tc_shadow.{
   callArgVecsV,
   callSlotMonos,

@@ -107,8 +107,9 @@ import types.tc_unify_authority.{widenOpenedFor}
 import types.tc_unify_rows.{atomsEscape, effectLeakIn, effectLeakMsg}
 import types.tc_decls_types.{atomsOfWritten, rowArgNames, rowArgNamesIn}
 import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
+import types.tc_num_default.{settleLocalBoundary}
 import types.tc_solve_check.{
-  localAbsSlots, registerLocalAbs, settleLocalBoundary, settleScopeQualifiers
+  localAbsSlots, registerLocalAbs, settleScopeQualifiers
 }
 import types.effect_authority.{
   Authority(..),

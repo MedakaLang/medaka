@@ -154,14 +154,11 @@ import types.tc_solve.{
   pushLocalDictApp,
   uOblArgs,
 }
+import types.tc_goal_preds.{liveCallObls}
+import types.tc_num_default.{numConstrainedIds}
+import types.tc_written_context.{checkWrittenContext, gateRefutesSigned}
 import types.tc_solve_check.{
-  localAbsSlots,
-  checkWrittenContext,
-  gateRefutesSigned,
-  declaredPredicateSlots,
-  liveCallObls,
-  numConstrainedIds,
-  withKnownSupers,
+  localAbsSlots, declaredPredicateSlots, withKnownSupers
 }
 import types.tc_shadow.{methodCellOf, standaloneValueBinding}
 import types.tc_effects.{

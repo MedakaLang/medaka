@@ -14,22 +14,15 @@ import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
 import types.effect_rows.{pureRow}
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
+import types.tc_goal_preds.{
+  callPredOf, PredAt(..), dispatchMonosOf, goalPredsOver
+}
+import types.tc_residual.{ResidualPred(..)}
+import types.tc_num_default.{defaultLiveNumRoots, numConstrainedIds}
 import types.tc_solve_check.{
-  callPredOf,
-  PredAt(..),
-  ResidualPred(..),
-  declaredPredicateSlots,
-  dedupSlotVecs,
-  defaultLiveNumRoots,
-  dispatchMonosOf,
-  numConstrainedIds,
-  funSlotTableAfterPass,
-  goalPredsOver,
-  predicateSlotRowWithoutArgs,
-  predicateSlotView,
-  setFunConstraintEntry,
-  setFunPredicateSlots,
-  setModulePredicateSlots,
+  declaredPredicateSlots, dedupSlotVecs, funSlotTableAfterPass,
+  predicateSlotRowWithoutArgs, predicateSlotView, setFunConstraintEntry,
+  setFunPredicateSlots, setModulePredicateSlots
 }
 import types.tc_test_support_test.{
   boolM, fresh, ifaceOf, intM, sigsOf, varM, ifaceRefBare

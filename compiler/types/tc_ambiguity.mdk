@@ -1,0 +1,202 @@
+-- tc_ambiguity: the goals of a closing binding whose instance nothing outside the binding can
+-- choose: each is recorded again as a call's goal, which the undetermined-goal verdict judges.
+--
+-- Spec: DICT section 4.2 (discharge, OD2), section 6.2 (scheduling).
+--
+-- Closure rule: this module may not import `tc_solve_check` or a module above it.
+
+import types.tc_goals.{
+  Provenance(..), OblProjection(..), Predicate(..), UObligation(..)
+}
+import types.tc_types.{ModuleCtx}
+import types.tc_mono.{concreteHeadVarIds, containsI, monoUnboundIds}
+import types.tc_env.{dispatchTyparams}
+import types.tc_vars.{monoUnboundVarLevels}
+import types.tc_recording.{recordOblAt}
+import types.tc_solve.{enclosingVarIds}
+import frontend.ast.{Loc(..), Ty(..)}
+import types.evidence.{ScopeId(..)}
+import types.repr.{IfaceRef(..), Mono(..)}
+import support.util.{filterList, isEmptyL}
+import types.tc_goal_preds.{dispatchMonosOf}
+
+-- RETPOS soundness — ambiguous interface constraint (run≠build hole).
+-- A method obligation recorded inside a binding whose discriminating tyvar is
+-- UNBOUND, UNANCHORED, and appears NOWHERE in the binding's generalized type is
+-- genuinely ambiguous (`make`'s result var in `f x = reveal (make (reveal x))`,
+-- `f : Thing a => a -> Int`: `make`'s var is tied to neither `a` nor the result).
+-- No annotation determines the instance and, with ≥2 impls, eval vs emit default
+-- to DIFFERENT impls — a silent run≠build miscompile (RETPOS-DISPATCH-DESIGN.md).
+-- We REJECT it by handing the genuine ambiguous DISPATCH mono to the existing
+-- undetermined-obligation path (registering it as a call obligation), which
+-- rejects (ambiguousImplMsg) under the SAME exemptions (`undeterminedGoalExempt`)
+-- and the SAME candidate count (`goalCandidates`) an undetermined call site already
+-- gets (so a goal one instance determines is never over-rejected and `Num` stays on
+-- its literal-defaulting path).  Four filters
+-- keep this from firing on legitimately-deferred constraints:
+--   • member-type membership (`monoUnboundIds`) — a var IN the
+--     binding's type is determined by a caller/annotation;
+--   • group LEVEL — a DEEPER var belongs to an inner let/where binding that already
+--     generalized + checked it (its obligation merely leaks into our addedObls
+--     window, e.g. `maximum`'s `where step` comparing at step's own element var);
+--   • enclosing vars — at a local boundary, a var below its `ngOuterBelow` belongs to
+--     an enclosing binder (`v`'s type in `g v = let s = v[0]`), judged where it lives;
+--   • ANCHORED vars — a var that also appears inside a CONCRETE-HEADED dispatch mono
+--     of this binding (`Set _a` from a `Set {…}` literal's FromEntries/Display) is
+--     ground at emit by head-pinning, so it is sound-but-deferred, NOT ambiguous.
+-- The obligation's record-site loc rides along (post-HM there is no construct).
+export
+registerAmbiguousConstraintsOwnedBy : ModuleCtx ->
+  Int ->
+  Option Int ->
+  List UObligation ->
+  List Mono ->
+  Unit
+registerAmbiguousConstraintsOwnedBy mctx owner outerBelow obls monos =
+  -- anchoredIds = every unbound var that appears inside a concrete-headed dispatch
+  -- mono across this group's obligations (head-pinnable).
+  let dispatchMonos = flatMap oblDispatchMonos obls
+  let anchoredIds = flatMap concreteHeadVarIds dispatchMonos
+  -- An enclosing binder's variable is that binder's question: its boundary sees
+  -- the same goal with the variable in its own type.
+  let enclosingIds = enclosingVarIds outerBelow dispatchMonos
+  registerAmbiguousGo
+    mctx
+    obls
+    owner
+    (flatMap monoUnboundIds monos ++ enclosingIds)
+    anchoredIds
+
+-- the dispatch monos this obligation discriminates on (empty for Num, whose
+-- ambiguity is handled by literal defaulting).
+export
+oblDispatchMonos : UObligation -> List Mono
+oblDispatchMonos o = match o.oblProj
+  OpProjected => []
+  OpMethodOcc typarams mty occ _ =>
+    oblDispatchMonosGo o.pred.iface.irName typarams mty occ
+  OpExactReturn request =>
+    oblDispatchMonosGo
+      request.mrrIface.irName
+      request.mrrTyparams
+      request.mrrType
+      request.mrrOccurrence
+  OpNumLit _ => []
+
+oblDispatchMonosGo : String -> List String -> Ty -> Mono -> List Mono
+oblDispatchMonosGo iface typarams mty occ
+  | iface == "Num" = []
+  -- F0: dispatch/ambiguity keys off the RECEIVER (dispatch) typaram only, NOT every
+  -- interface typaram.  A return-only typaram (`v` in `Get c v where get1 : c -> v`)
+  -- is determined by the impl AFTER the receiver picks it, so it must never be
+  -- registered as an independent impl-selection obligation — else the still-unbound
+  -- `v`, which the selected instance determines later, is re-checked as a single-mono
+  -- obligation with no matching impl (`No impl of Get for Int`).  dispatchTyparams
+  -- = [first typaram], the same receiver classification argDispatchOfMethod uses.
+  | otherwise = dispatchMonosOf (dispatchTyparams typarams) mty occ
+
+registerAmbiguousGo : ModuleCtx ->
+  List UObligation ->
+  Int ->
+  List Int ->
+  List Int ->
+  Unit
+registerAmbiguousGo mctx xs0 groupLevel memberIds anchoredIds = go xs0
+  where
+    go [] = ()
+    go (o :: rest) =
+      match o.oblProj
+        OpMethodOcc typarams mty occ _ =>
+          registerOneAmbiguous
+            mctx
+            o.pred.iface
+            typarams
+            mty
+            occ
+            o.loc
+            o.uoScope
+            groupLevel
+            memberIds
+            anchoredIds
+        OpExactReturn request =>
+          registerOneAmbiguous
+            mctx
+            request.mrrIface
+            request.mrrTyparams
+            request.mrrType
+            request.mrrOccurrence
+            request.mrrLoc
+            request.mrrScope
+            groupLevel
+            memberIds
+            anchoredIds
+        OpProjected => ()
+        OpNumLit _ => ()
+      go rest
+
+-- For each of this obligation's DISPATCH monos (the interface-param positions, via
+-- dispatchMonosOf — NOT the whole method type), register it as a call obligation
+-- when it carries an escaped, unanchored this-group var.  Pushing the dispatch mono
+-- (not the method type) is essential: the undetermined-goal verdict's guards
+-- (`headTyconMono`, `allConcreteHeads`) inspect a bare dispatch
+-- mono and do NOT traverse `TFun`, so a concrete-headed dispatch and a forwarded-
+-- dict element var are correctly NOT flagged, while a bare-var dispatch with ≥2
+-- impls and no anchor (`Thing t0` from `make`) IS rejected.
+registerOneAmbiguous : ModuleCtx ->
+  IfaceRef ->
+  List String ->
+  Ty ->
+  Mono ->
+  Option Loc ->
+  ScopeId ->
+  Int ->
+  List Int ->
+  List Int ->
+  Unit
+registerOneAmbiguous mctx iface typarams mty occ loc scope groupLevel memberIds anchoredIds
+  | iface.irName == "Num" = ()
+  -- F0: register call obligations for the RECEIVER (dispatch) typaram only — a
+  -- return-only typaram is impl-determined, not an impl-selection key (see
+  -- oblDispatchMonos).
+  | otherwise =
+    registerDispatchMonos
+      mctx
+      iface
+      (dispatchMonosOf (dispatchTyparams typarams) mty occ)
+      loc
+      scope
+      groupLevel
+      memberIds
+      anchoredIds
+
+registerDispatchMonos : ModuleCtx ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  ScopeId ->
+  Int ->
+  List Int ->
+  List Int ->
+  Unit
+registerDispatchMonos mctx iface xs0 loc scope lvl members anchors = go xs0
+  where
+    go [] = ()
+    go (dm :: rest) =
+      let ambig =
+        filterList
+          (p =>
+            snd p <= lvl
+              && not (containsI (fst p) members)
+              && not (containsI (fst p) anchors))
+          (monoUnboundVarLevels dm)
+      if isEmptyL ambig then
+        ()
+      else
+        recordOblAt
+          mctx
+          Predicate { iface = iface, args = [dm] }
+          0
+          PCallSlot
+          loc
+          scope
+      go rest

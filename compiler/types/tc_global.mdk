@@ -194,24 +194,15 @@ import types.tc_solve.{
   solvedOnWalk,
   uOblArgs,
 }
+import types.tc_goal_preds.{callOblsWindow, callPredOf, PredAt(..), oblPredOf}
+import types.tc_residual.{goalResiduals, reqWalkReported}
+import types.tc_num_default.{finalizeNumBoundary, numConstrainedIds}
+import types.tc_undetermined.{
+  rejectUndeterminedVectors, rejectWithheldAmbiguity, reportUndeterminedNoImpl
+}
+import types.tc_written_context.{checkWrittenContext, gateRefutes}
 import types.tc_solve_check.{
-  callOblsWindow,
-  callPredOf,
-  PredAt(..),
-  checkWrittenContext,
-  finalizeNumBoundary,
-  gateRefutes,
-  goalResiduals,
-  holdDeferredGoals,
-  withKnownSupers,
-  numConstrainedIds,
-  oblPredOf,
-  registerImplRequires,
-  rejectUndeterminedVectors,
-  rejectWithheldAmbiguity,
-  reportUndeterminedNoImpl,
-  reqWalkReported,
-  requirePredicateSlot,
+  holdDeferredGoals, withKnownSupers, registerImplRequires, requirePredicateSlot
 }
 import types.tc_effects.{
   DeclaredBy(..),

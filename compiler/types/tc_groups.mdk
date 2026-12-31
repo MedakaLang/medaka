@@ -144,19 +144,12 @@ import types.tc_solve.{
   noteWalkGoalFollowed,
   walkGoalFollowed,
 }
-import types.tc_solve_check.{
-  goalPredsOver,
-  handOffPartialVars,
-  joinedVars,
-  predsLeftOver,
-  oblPredAt,
-  PredAt(..),
-  ResidualPred(..),
-  residualBoundPreds,
-  uncarriedVars,
-  undeterminedGoalExempt,
-  prerequisiteOnWalk,
+import types.tc_goal_preds.{goalPredsOver, oblPredAt, PredAt(..)}
+import types.tc_residual.{
+  predsLeftOver, ResidualPred(..), residualBoundPreds, prerequisiteOnWalk
 }
+import types.tc_num_default.{handOffPartialVars, joinedVars, uncarriedVars}
+import types.tc_undetermined.{undeterminedGoalExempt}
 import types.tc_carried.{
   alikeComponents, anchoredComponents, joinAlike, openGoals, openTypeIds,
   quantifyCarriedIndices, suppliedByContext, AlikeComponents(..), ScopeTypes(..)

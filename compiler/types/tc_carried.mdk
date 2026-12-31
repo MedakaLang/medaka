@@ -21,7 +21,7 @@ import types.tc_mono.{
   tyvarId, dedupI
 }
 import types.tc_solve.{goalsCarried, uOblArgs}
-import types.tc_solve_check.{connectedIds}
+import types.tc_num_default.{connectedIds}
 import types.tc_solve_entail.{undecidedGoals}
 import types.tc_state.{mctxAt, wLive, wWindow}
 import types.tc_vars.{
