@@ -67,16 +67,13 @@
 
 import compiler_cli_test_support.{
   Agreement(..), binaryRanClean, summarizeSweep, sweepAgreements, sweepSpawn,
-  sweepSpawns, verdictOf
+  sweepSpawns, verdictOf, corpusUnits, gradePasses, unitOf
 }
-import fs.{expectUnitCount, fixtureDirs}
+import fs.{expectUnitCount}
 import json.{Json(..), get, parse}
-import list.{indexed, lookup, somes, sort, zip}
-import path.{basename}
+import list.{indexed, lookup, zip}
 import regex.{Regex, compile, find, findAll, isMatch, compileOrPanic}
-import string.{
-  contains, endsWith, lines, padRight, replaceAll, stripSuffix, unwords
-}
+import string.{contains, lines, padRight, replaceAll, unwords}
 import test.{Expectation, fail, pass}
 import test_process.{
   medakaBin, medakaRoot, testAssertionCount, testJobs, unrosteredUnits
@@ -8522,12 +8519,6 @@ structuralRow entry note = Graded {
 binName : String -> String
 binName entry = replaceAll "/" "_" entry
 
-{- | The grades that mean "graded, and fine". An ALLOWLIST, deliberately: a
-   `Mode` arm added later (which this module's header invites) must be RED
-   until it is named here, not green by omission. -}
-gradePasses : String -> Bool
-gradePasses grade = grade == "-" || grade == "ok" || grade == "n/a"
-
 -- Why `json` does not satisfy one code assertion, or `None` when it does.
 -- The needle is the `"code":"…"` field `medaka check --json` emits, matched
 -- as a substring of the whole envelope: a diagnostic's code is the one part
@@ -8552,7 +8543,7 @@ codeFailures : List CodeAssert ->
   Result String (List String)
 codeFailures [] _ = Ok []
 codeFailures _ (Err e) = Err "could not run `medaka check --json`: \{e}"
-codeFailures cs (Ok (_, json)) = Ok (somes (map (codeProblem json) cs))
+codeFailures cs (Ok (_, json)) = Ok (filterMap (codeProblem json) cs)
 
 entryPath : Row -> <IO> String
 entryPath r = "\{corpus ()}/\{r.entry}"
@@ -8619,7 +8610,7 @@ gradeOne outs r (entrypath, binPath) (Ok a) =
             && runV == r.expRun
             && buildV == r.expBuild
             && gradePasses grade
-            && codeNotes == [],
+            && isEmpty codeNotes,
         note = match codeNotes
           [] => ""
           _ => " codes=\{unwords codeNotes}",
@@ -8649,31 +8640,11 @@ sweep : List (String, Result String (Int, String)) ->
   <Exec, FileRead, IO> Expectation
 sweep outs = sweepAgreements table planOne (gradeOne outs) rowFailure summarize
 
--- A row may name a secondary entry point inside a fixture directory
--- (`<dir>/control.mdk`), which grades that directory a second way; only
--- `<dir>/main.mdk` names the unit itself.
-unitOf : String -> String
-unitOf e = match stripSuffix "/main.mdk" e
-  Some d => d
-  None => e
-
 rowEntry : Row -> String
 rowEntry r = r.entry
 
 roster : List String
-roster = map unitOf (map rowEntry table)
-
-{- | Every top-level unit of the corpus: a fixture is either one `.mdk` file
-   or a whole directory. `fixtureDirs` carries the anti-vacuity floor, so a
-   corpus that reads cleanly but holds nothing is an `Err` rather than a
-   green run over zero units. -}
-corpusUnits : Unit -> <FileRead, IO> Result String (List String)
-corpusUnits () = match fixtureDirs (corpus ())
-  Err e => Err e
-  Ok dirs =>
-    map
-      (names => sort (map basename dirs ++ filter (endsWith ".mdk") names))
-      (listDir (corpus ()))
+roster = map (rowEntry >> unitOf) table
 
 -- An `AllExact` row whose stdout agrees everywhere must still go red when the
 -- built binary exited nonzero or panicked on stderr (#3334).
@@ -8704,7 +8675,7 @@ test "the table still holds every row it is supposed to" =
     Ok _ => pass
 
 test "every fixture in the corpus is wired into the table" =
-  match corpusUnits ()
+  match corpusUnits (corpus ())
     Err e => fail "\{corpus ()}: \{e}"
     Ok units => match unrosteredUnits (n => Some n) roster units
       [] => pass
@@ -9005,7 +8976,7 @@ schemeTable = [
 -- warning only `check` can see is a loud-to-silent transition on `run` and
 -- `build`). `verb` names which spawn a row grades; `assertion` grades that
 -- spawn's STDERR ALONE -- an imported module's warnings, since the entry
--- module's own warnings land on `check`'s stdout instead (`checkRoute`'s
+-- module's own warnings land on `check`'s stdout instead (checkRoute's
 -- multi-module arm), which Section 1 already grades. `AEmpty` rows pin that a clean
 -- program gets nothing on the run and build stderr.
 
@@ -9964,9 +9935,9 @@ verbTable = [
 -- diagnostic's span is a property a change nowhere near the diagnostic can
 -- move: PR 1552 moved two of these fixtures' spans (`29:15` -> `29:25`,
 -- `46:15` -> `46:25`) while every code/value/verdict assertion in the tree
--- stayed green, because `sxSite` falls back to the walk's location and a
--- dedup-on-message push lets a badly-located site win. PIN THE SPAN, NOT THE
--- MESSAGE -- prose is free to change (`DIAGNOSTIC-CODES-DESIGN.md`); `want`
+-- stayed green, because sxSite falls back to the walk's location and a
+-- dedup-on-message push lets a badly-located site win. Pin the span, not the
+-- message -- prose is free to change (`DIAGNOSTIC-CODES-DESIGN.md`); `want`
 -- is matched against the FIRST `<file>:<line>:<col>:` prefix `medaka check`
 -- prints for the entry.
 
@@ -10344,7 +10315,7 @@ diagCodes doc = match get "files" doc
 
 fileDiagCodes : Json -> List String
 fileDiagCodes f = match get "diagnostics" f
-  Some (JArray diags) => somes (map diagCode (toList diags))
+  Some (JArray diags) => filterMap diagCode (toList diags)
   _ => []
 
 diagCode : Json -> Option String

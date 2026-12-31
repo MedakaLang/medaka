@@ -6,7 +6,7 @@
    `driver.diag_json.cjAllToJson` serializer `medaka check --json` uses —
    `{"files":[{"file":...,"diagnostics":[{code,kind,message,range,severity,
    source}]}]}` — byte-identical in shape, just carrying the runtime E-*
-   code. `panic` (the noreturn C-abort `runtimePanic` hands the JSON string
+   code. `panic` (the noreturn C-abort runtimePanic hands the JSON string
    to) writes the envelope to STDERR, never stdout, on this path.
 
    #1542: `cross_module_panic.mdk` / `cross_module_panic_nested.mdk` pin the
@@ -45,13 +45,13 @@
    Runs under `medaka test --native`: it spawns subprocesses and reads
    source files and goldens, none of which the interpreter binds. -}
 
-import compiler_cli_test_support.{chompNewlines, fixtureStems}
+import compiler_cli_test_support.{
+  chompNewlines, fixtureStems, staleMarker, staleNote
+}
 import fs.{expectUnitCount}
 import json as J
-import list.{head, last, reverse, somes, sort}
-import string.{
-  contains, endsWith, lines, replaceAll, split, startsWith, trim, unlines
-}
+import list.{head, last, reverse, sort}
+import string.{endsWith, lines, replaceAll, split, unlines}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectSatisfies, fail, pass
 }
@@ -70,41 +70,6 @@ corpus () = "\{medakaRoot ()}/test/error_quality_fixtures/eval"
 
 declaredFixtureCount : Int
 declaredFixtureCount = 11
-
-{- | The fixed prefix of the source-staleness warning
-   (`checkSourceStaleness`, `compiler/driver/staleness_guard.mdk`), read live from
-   that module rather than hand-copied — so a wording change never rots this
-   file, only changes what a stale-binary failure message says. `""` when
-   that source no longer has this shape, in which case `staleNote` appends
-   nothing (never a guess either way). -}
-staleMarker : Unit -> <FileRead, IO> String
-staleMarker () =
-  match readFile "\{medakaRoot ()}/compiler/driver/staleness_guard.mdk"
-    Err _ => ""
-    Ok src => markerBefore "" (lines src)
-
-markerBefore : String -> List String -> String
-markerBefore _ [] = ""
-markerBefore prev (l :: rest) =
-  if startsWith "++ compilerDir" (trim l) then
-    quotedIn prev
-  else
-    markerBefore l rest
-
-quotedIn : String -> String
-quotedIn s = match split "\"" s
-  _ :: q :: _ => q
-  _ => ""
-
--- A note to append to a mismatch message when the spawn's own stderr says
--- the binary predates the tree — the likeliest explanation for a mismatch
--- that a raw text diff never spells out on its own.
-staleNote : String -> String -> String
-staleNote marker text =
-  if marker /= "" && contains marker text then
-    " [ALSO: this ./medaka reports itself stale — run 'make medaka' and retry]"
-  else
-    ""
 
 -- `None` when `name`'s `medaka run --json` output matches its committed
 -- `.json.out` golden exactly, AND `medaka run` exited nonzero — every
@@ -145,7 +110,7 @@ test "eval_json: `medaka run --json` agrees with the committed goldens, byte for
   match fixtureStems (corpus ())
     Err e => fail "\{corpus ()}: \{e}"
     Ok names =>
-      let failures = somes (map (gradeOne marker) names)
+      let failures = filterMap (gradeOne marker) names
       match failures
         [] => pass
         _ =>
@@ -515,10 +480,16 @@ inScratch tag grade = match scratchDir ()
   Err e => fail "could not make a scratch directory: \{e}"
   Ok scratch =>
     let dir = "\{scratch}/\{tag}"
-    let _ = boundedVerbSeconds 10 "mkdir" ["-p", dir]
-    let graded = grade dir
-    let _ = boundedVerbSeconds 10 "rm" ["-rf", dir]
-    let _ = boundedVerbSeconds 10 "rmdir" [scratch]
+    let graded = match boundedVerbSeconds 10 "mkdir" ["-p", dir]
+      Ok (0, _, _) => grade dir
+      Ok (code, _, err) => fail "mkdir -p \{dir} exited \{code}: \{err}"
+      Err e => fail "mkdir -p \{dir}: \{e}"
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rm" ["-rf", dir])
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rmdir" [scratch])
     graded
 
 locatedRows : List (String, String, String, String)

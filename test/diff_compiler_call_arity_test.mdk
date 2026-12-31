@@ -12,9 +12,7 @@
    Runs under `medaka test --native`: it spawns `medaka build --keep-ir` on
    each fixture and reads the kept IR, neither of which the interpreter binds. -}
 
-import test_process.{
-  medakaBin, medakaRoot, underRoot, boundedVerb, withScratchDir
-}
+import test_process.{medakaBin, underRoot, withScratchDir}
 import compiler_cli_test_support.{boundedInTree, fixtureStems, inFreshDirOf}
 import test.{Expectation, expectAll, expectAtLeast, expectEach, fail, pass}
 import string as S
@@ -95,9 +93,8 @@ defineOf : String -> Option (String, Int)
 defineOf line =
   if not (S.startsWith "define " line) then
     None
-  else match S.indexOf "@" line
-    None => None
-    Some i => defineHead (S.drop (i + 1) line)
+  else
+    flatMap (i => defineHead (S.drop (i + 1) line)) (S.indexOf "@" line)
 
 -- Name and parameter count, when the name is non-empty and "(" follows.
 defineHead : String -> Option (String, Int)
@@ -127,8 +124,7 @@ defsOf ls = collectDefs (map defineOf ls)
 
 -- First recorded arity for name, matching the scanner's setdefault.
 arityOf : String -> List (String, Int) -> Option Int
-arityOf name [] = None
-arityOf name ((n, a) :: r) = if n == name then Some a else arityOf name r
+arityOf name defs = L.lookup name defs
 
 -- The call's name and argument count, when text after "call" matches the
 -- scanner's pattern: at least one space, then a call-prefix run, "@", a name,
@@ -137,10 +133,9 @@ callBody : String -> Option (String, Int)
 callBody s = if not (S.startsWith " " s) then None else callTail (S.trimLeft s)
 
 callTail : String -> Option (String, Int)
-callTail s = match S.indexOf "@" s
-  None => None
-  Some j =>
-    if allIn callAlpha (S.take j s) then callName (S.drop (j + 1) s) else None
+callTail s = do
+  j <- S.indexOf "@" s
+  if allIn callAlpha (S.take j s) then callName (S.drop (j + 1) s) else None
 
 -- Every direct call on a line, as (name, argument count), in order.
 callsFrom : String -> Int -> List (String, Int)
@@ -172,7 +167,7 @@ skewCalls : List (String, Int) ->
   String ->
   List (String, Int) ->
   List String
-skewCalls defs n line [] = []
+skewCalls _defs _n _line [] = []
 skewCalls defs n line ((name, c) :: more) =
   skewHit defs n line name c (arityOf name defs) more
 
@@ -184,7 +179,7 @@ skewHit : List (String, Int) ->
   Option Int ->
   List (String, Int) ->
   List String
-skewHit defs n line name c None more = skewCalls defs n line more
+skewHit defs n line _name _c None more = skewCalls defs n line more
 skewHit defs n line name c (Some d) more =
   if d == c then
     skewCalls defs n line more
@@ -193,7 +188,7 @@ skewHit defs n line name c (Some d) more =
       :: skewCalls defs n line more
 
 skewLines : List (String, Int) -> List String -> Int -> List String
-skewLines defs [] n = []
+skewLines _defs [] _n = []
 skewLines defs (l :: r) n = lineSkews defs n l ++ skewLines defs r (n + 1)
 
 -- Every skew in one emitted IR text, in order.
@@ -217,7 +212,7 @@ buildIR work stem = match boundedInTree 600 (medakaBin ()) [
       map conventionBlind (readFile "\{work}/\{stem}.bin.ll")
 
 -- These rows judge call shapes, not calling conventions: a function only this
--- module calls directly is emitted fastcc (`fastDefines`,
+-- module calls directly is emitted fastcc (fastDefines,
 -- compiler/backend/llvm_text_coverage.mdk), and reads here as tailcc.
 conventionBlind : String -> String
 conventionBlind ir = S.replaceAll "fastcc " "tailcc " ir
@@ -266,7 +261,7 @@ adderCall = "call tailcc i64 @\{dictPrefix}616464657233("
 
 -- The body lines of the first `define internal tailcc i64 @sym(` header, up to its closing "}".
 bodyLines : String -> List String -> Option String
-bodyLines sym [] = None
+bodyLines _sym [] = None
 bodyLines sym (l :: r) =
   if S.startsWith "define internal tailcc i64 @\{sym}(" l
     && S.endsWith ") {" l then
@@ -361,7 +356,7 @@ test "diff_compiler_call_arity (9): the CDict fixture is present in the corpus" 
   match fixtureStems (fixtures ())
     Err e => fail "could not list fixtures: \{e}"
     Ok stems =>
-      if any (s => s == dictStem) stems then
+      if any (== dictStem) stems then
         pass
       else
         fail "the CDict fixture is MISSING from the corpus"

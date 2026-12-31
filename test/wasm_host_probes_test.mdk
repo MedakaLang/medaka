@@ -8,7 +8,7 @@
    check. They also print which host slices no built module imports.
 
    The probe script exits 2 when `./medaka` or the wasm emitter oracle
-   (`sh test/wasm/build_wasm_oracle.sh`, the `wasm_emit_modules_main` oracle of this
+   (`sh test/wasm/build_wasm_oracle.sh`, the wasm_emit_modules_main oracle of this
    gate's row) is missing; that is a failure here, never a pass.
 
    Runs under `medaka test --native`: it spawns node. -}

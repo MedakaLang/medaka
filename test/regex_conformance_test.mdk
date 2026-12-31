@@ -1,8 +1,8 @@
 {- | Conformance table for `stdlib/regex.mdk`, the RE2-family engine.
 
    Every expected value here is decided from the published Go `regexp` and
-   RE2 test tables (`regexp/find_test.go` `findTests`, `regexp/all_test.go`
-   `replaceTests` and `splitTests`) and from the leftmost-first submatch
+   RE2 test tables (`regexp/find_test.go` findTests, `regexp/all_test.go`
+   replaceTests and splitTests) and from the leftmost-first submatch
    rules those tables encode, restricted to the subset
    `docs/design/REGEX-DESIGN.md` section 3 accepts. It is decided from the
    reference semantics and NOT from what this engine returns, which is the

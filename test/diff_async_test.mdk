@@ -99,7 +99,7 @@ import compiler_cli_test_support.{
   wasmBuildArgv,
 }
 import fs.{expectUnitCount}
-import list.{somes, sort}
+import list.{sort}
 import string.{
   contains,
   lines,
@@ -240,8 +240,7 @@ netUser name = match readFile "\{corpus ()}/\{name}.mdk"
     if contains "Net" src || contains "import net" src then Some name else None
 
 test "diff_async: no wasm-roster fixture uses Net" =
-  let bad =
-    somes (map netUser (wasmRoster ++ ioPollTrapRoster ++ [manyFixture]))
+  let bad = filterMap netUser (wasmRoster ++ ioPollTrapRoster ++ [manyFixture])
   match bad
     [] => pass
     _ =>
@@ -309,10 +308,9 @@ buildAndRunWith : Int ->
   String ->
   String ->
   <Exec, IO> Result String (Int, String, String)
-buildAndRunWith secs flags env argv scratch name =
-  match buildFixture flags scratch name
-    Err e => Err e
-    Ok _ => runBuilt secs env argv "\{scratch}/\{name}"
+buildAndRunWith secs flags env argv scratch name = do
+  _ <- buildFixture flags scratch name
+  runBuilt secs env argv "\{scratch}/\{name}"
 
 -- Preload that deletes WebAssembly.Suspending and WebAssembly.promising.
 noJspiPreload : Unit -> <IO> String
@@ -340,19 +338,18 @@ buildWasmFileWith flags entry out =
 -- other than `want` is an error carrying the code and stderr, so a crash is
 -- never a result.
 runWasmFile : String -> Int -> <Exec, IO> Result String (Int, String, String)
-runWasmFile wasmPath want = match boundedVerbSeconds 30 "node" [
-  "--import",
-  noJspiPreload (),
-  "\{medakaRoot ()}/test/wasm/run.js",
-  wasmPath,
-]
-  Err e => Err e
-  Ok (code, out, err) =>
-    if code /= want then
-      Err
-        "node exited \{intToString code}, want \{intToString want}: stdout=\{debug out} stderr=\{debug err}"
-    else
-      Ok (code, out, err)
+runWasmFile wasmPath want = do
+  (code, out, err) <- boundedVerbSeconds 30 "node" [
+    "--import",
+    noJspiPreload (),
+    "\{medakaRoot ()}/test/wasm/run.js",
+    wasmPath,
+  ]
+  if code /= want then
+    Err
+      "node exited \{intToString code}, want \{intToString want}: stdout=\{debug out} stderr=\{debug err}"
+  else
+    Ok (code, out, err)
 
 -- Builds fixture `name` for wasm and runs it, requiring exit `want`.
 buildAndRunWasm : String ->
@@ -367,7 +364,7 @@ buildAndRunWasm scratch name want =
 
 -- A new empty directory per call, which the caller removes.
 freshDir : Unit -> <Exec> Result String String
-freshDir u = match boundedVerbSeconds 10 "mktemp" ["-d"]
+freshDir _u = match boundedVerbSeconds 10 "mktemp" ["-d"]
   Err e => Err "mktemp -d: \{e}"
   Ok (0, out, _) => Ok (trim out)
   Ok (code, _, err) => Err "mktemp -d exited \{intToString code}: \{err}"
@@ -414,8 +411,10 @@ gradeAll : String ->
 gradeAll what grade names = match freshDir ()
   Err e => fail "could not make a scratch directory: \{e}"
   Ok scratch =>
-    let failures = somes (map (grade scratch) names)
-    let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+    let failures = filterMap (grade scratch) names
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rm" ["-rf", scratch])
     match failures
       [] => pass
       _ =>
@@ -603,7 +602,9 @@ test "diff_async: MEDAKA_ASYNC_STALL_MS names the blocking extern, and unset rep
             labelFail "set" (expectStallReport bin),
             labelFail "unset" (expectNoStallReport bin),
           ]
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 -- # The JSPI arm
@@ -633,28 +634,27 @@ nodeHasJspi () = match boundedVerbSeconds 20 "node" [
 runTraced : List String ->
   String ->
   <Exec, IO> Result String (Int, String, String)
-runTraced flags wasmPath = match (boundedVerbSeconds
-  30
-  "node"
-  (flags
-    ++ [
-      "--import",
-      jspiTracer (),
-      "\{medakaRoot ()}/test/wasm/run.js",
-      wasmPath,
-    ]))
-  Err e => Err e
-  Ok (code, out, err) =>
-    if code /= 0 then
-      Err
-        "node exited \{intToString code}, want 0: stdout=\{debug out} stderr=\{debug err}"
-    else match lines (trim err)
-      [line] =>
-        if contains "TRACE suspending-imports=" line then
-          Ok (code, out, err)
-        else
-          Err "stderr is not the tracer line: \{debug err}"
-      _ => Err "stderr is not exactly the tracer line: \{debug err}"
+runTraced flags wasmPath = do
+  (code, out, err) <- boundedVerbSeconds
+    30
+    "node"
+    (flags
+      ++ [
+        "--import",
+        jspiTracer (),
+        "\{medakaRoot ()}/test/wasm/run.js",
+        wasmPath,
+      ])
+  if code /= 0 then
+    Err
+      "node exited \{intToString code}, want 0: stdout=\{debug out} stderr=\{debug err}"
+  else match lines (trim err)
+    [line] =>
+      if contains "TRACE suspending-imports=" line then
+        Ok (code, out, err)
+      else
+        Err "stderr is not the tracer line: \{debug err}"
+    _ => Err "stderr is not exactly the tracer line: \{debug err}"
 
 runJspiTraced : String -> <Exec, IO> Result String (Int, String, String)
 runJspiTraced = runTraced ["--experimental-wasm-jspi"]
@@ -706,14 +706,15 @@ test "diff_async: overlap_sleeps without JSPI prints the same stdout through Ato
           Ok _ => match gradeNoJspi want (runNoJspiTraced () wasmPath)
             Some e => fail e
             None => pass
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 test "diff_async: overlap_sleeps under JSPI prints the same stdout through a Suspending sleep" =
   if not (nodeHasJspi ()) then
-    let _ =
-      println
-        "SKIP diff_async JSPI arm: node --experimental-wasm-jspi exposes no WebAssembly.Suspending"
+    println
+      "SKIP diff_async JSPI arm: node --experimental-wasm-jspi exposes no WebAssembly.Suspending"
     pass
   else match (freshDir (), wantOutput "overlap_sleeps")
     (Err e, _) => fail "could not make a scratch directory: \{e}"
@@ -726,7 +727,9 @@ test "diff_async: overlap_sleeps under JSPI prints the same stdout through a Sus
           Ok _ => match gradeJspi want (runJspiTraced wasmPath)
             Some e => fail e
             None => pass
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 -- # The wasm progress detector
@@ -749,9 +752,9 @@ maxExtraCpuMs = 50.0
 
 -- "0m0.040s" (the POSIX `times` token) as milliseconds.
 timesToken : String -> Option Float
-timesToken tok = match stripSuffix "s" tok
-  None => None
-  Some body => match split "m" body
+timesToken tok = do
+  body <- stripSuffix "s" tok
+  match split "m" body
     [m, s] => match (Float.parse m, Float.parse s)
       (Some mins, Some secs) => Some ((mins * 60.0 + secs) * 1000.0)
       _ => None
@@ -822,9 +825,13 @@ test "diff_async: overlap_sleeps on wasm really sleeps without burning CPU" =
   match freshDir ()
     Err e => fail "could not make a scratch directory: \{e}"
     Ok scratch =>
-      let _ = writeFile "\{scratch}/baseline.mdk" "main = putStrLn \"x\"\n"
-      let verdict = detectOverlap scratch
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      let verdict =
+        match writeFile "\{scratch}/baseline.mdk" "main = putStrLn \"x\"\n"
+          Err e => fail "could not write baseline.mdk: \{e}"
+          Ok _ => detectOverlap scratch
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 -- # The deadlock fixture
@@ -895,7 +902,9 @@ test "diff_async: async_deadlock built native exits 1 with the coded line" =
     Err e => fail "could not make a scratch directory: \{e}"
     Ok scratch =>
       let verdict = gradeDeadlock "native" (buildAndRun scratch deadlockFixture)
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 test "diff_async: async_deadlock built for wasm exits 1 with the coded line" =
@@ -904,7 +913,9 @@ test "diff_async: async_deadlock built for wasm exits 1 with the coded line" =
     Ok scratch =>
       let verdict =
         gradeDeadlock "wasm" (buildAndRunWasm scratch deadlockFixture 1)
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 -- # ioPoll on wasm
@@ -924,7 +935,9 @@ gradeIoPollTrap name = match freshDir ()
   Ok scratch =>
     let verdict =
       gradeCoded ioPollLine name "wasm" (buildAndRunWasm scratch name 1)
-    let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rm" ["-rf", scratch])
     verdict
 
 test "diff_async: wasm_poll_order evaluates ioPoll's arguments left to right on wasm, then exits 1 with the coded line" =

@@ -9,8 +9,8 @@
    the interpreter and native arms stay green.
 
    This is not a column of `test/stdlib_suite_test.mdk`. That roster runs in
-   the `inlang` job, which has no Wasm emitter and no node; this gate is
-   enrolled on a shard with both (`wasm_emit_modules_main` is its oracle). It
+   the inlang job, which has no Wasm emitter and no node; this gate is
+   enrolled on a shard with both (wasm_emit_modules_main is its oracle). It
    runs the Wasm arm only: the native arm's all-pass is that roster's job,
    so every row that is not in a ledger must simply pass here. A module
    cannot import a `*_test` module, so the unit list is its own.

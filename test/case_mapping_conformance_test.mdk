@@ -214,10 +214,7 @@ listedFlags codes =
   flags
 
 fillFlags : List Int -> Array Bool -> Unit
-fillFlags [] _ = ()
-fillFlags (code :: rest) flags =
-  A.setInPlace code True flags
-  fillFlags rest flags
+fillFlags codes flags = each (code => A.setInPlace code True flags) codes
 
 isIdentity : String -> Bool
 isIdentity text =

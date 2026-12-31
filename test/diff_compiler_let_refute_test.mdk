@@ -5,10 +5,10 @@
    typed — `check` accepts it, since you cannot statically reject every
    failing refutable let — so it does not fit the three-verb agreement gate.
    The invariant is purely runtime: `medaka run` traps `[E-LET-REFUTE]`,
-   while `medaka build` plus exec used to segfault (exit 139) because the
-   emitter destructured a mismatching cell with no tag check. A stdout probe
+   while `medaka build` plus exec segfaults (exit 139) if the emitter
+   destructures a mismatching cell with no tag check. A stdout probe
    cannot tell those apart: stdout is empty for a trap and for a segfault
-   alike, which is how the bug hid. The exit code and the stderr line are the
+   alike. The exit code and the stderr line are the
    observables that differ, so both are pinned, and pinned exactly — `1`
    rather than "nonzero", and the whole `<file>:L:C: runtime error
    [E-LET-REFUTE]: let pattern match failed` line `medaka run` prints, at the

@@ -63,19 +63,21 @@ headOr _ (x :: _) = x
 
 -- The runs of identifier characters on a line: awk's split on [^A-Za-z0-9_'].
 idTokens : String -> List String
-idTokens s = scanTok "" s []
+idTokens s = scanTok [] s []
 
-scanTok : String -> String -> List String -> List String
+scanTok : List String -> String -> List String -> List String
 scanTok cur rest acc =
   if rest == "" then
     L.reverse (flushTok cur acc)
   else if isIdChar (take 1 rest) then
-    scanTok (cur ++ take 1 rest) (drop 1 rest) acc
+    scanTok (take 1 rest :: cur) (drop 1 rest) acc
   else
-    scanTok "" (drop 1 rest) (flushTok cur acc)
+    scanTok [] (drop 1 rest) (flushTok cur acc)
 
-flushTok : String -> List String -> List String
-flushTok cur acc = if cur == "" then acc else cur :: acc
+-- `cur` holds the characters of the token in progress, last first.
+flushTok : List String -> List String -> List String
+flushTok cur acc =
+  if isEmpty cur then acc else stringConcat (L.reverse cur) :: acc
 
 isIdent : String -> Bool
 isIdent s = s /= "" && isIdStart (take 1 s) && idTokens s == [s]
@@ -90,8 +92,7 @@ partsOk [_] = False
 partsOk ps = identParts ps
 
 identParts : List String -> Bool
-identParts [] = True
-identParts (p :: ps) = isIdent p && identParts ps
+identParts parts = all isIdent parts
 
 hasLower : String -> Bool
 hasLower s = toUpperAscii s /= s
@@ -131,8 +132,7 @@ sigList l = match sigName l
   None => []
 
 addAll : List String -> S.Set String -> S.Set String
-addAll [] s = s
-addAll (x :: xs) s = addAll xs (S.insert x s)
+addAll xs set = fold (s x => S.insert x s) set xs
 
 fenceLine : Int -> Walk -> String -> Walk
 fenceLine phase st l =
@@ -179,16 +179,20 @@ spansIn (sp :: rest) = if sp == "" then spansOut rest else sp :: spansOut rest
 knownHere : S.Set String -> Walk -> String -> Bool
 knownHere exc st n = S.has n st.vis || S.has n st.allow || S.has n exc
 
-identFinding : String -> S.Set String -> Walk -> String -> Option String
-identFinding modName exc st sp =
+-- What stays fixed while one page is walked: the walk's phase, the module the
+-- page documents and its excused names.
+data Page = Page { phase : Int, modName : String, exc : S.Set String }
+
+identFinding : Page -> Walk -> String -> Option String
+identFinding (Page _ modName exc) st sp =
   if knownHere exc st sp then
     None
   else
     Some
       "FAIL \{modName}.md: `\{sp}` under `\{st.entry}` names nothing visible on the page"
 
-qualFinding : String -> S.Set String -> Walk -> String -> Option String
-qualFinding modName exc st sp =
+qualFinding : Page -> Walk -> String -> Option String
+qualFinding (Page _ modName exc) st sp =
   if S.has sp exc
     || S.has (headOr "" (split "." sp)) st.allow
     || S.has (headOr "" (split "." sp)) st.vis then
@@ -197,50 +201,43 @@ qualFinding modName exc st sp =
     Some
       "FAIL \{modName}.md: `\{sp}` under `\{st.entry}` qualifies with `\{headOr "" (split "." sp)}`, which is neither a stdlib module nor visible on the page"
 
-checkSpan : String -> S.Set String -> Walk -> String -> Option String
-checkSpan modName exc st sp =
+checkSpan : Page -> Walk -> String -> Option String
+checkSpan page st sp =
   if isIdent sp && hasLower sp then
-    identFinding modName exc st sp
+    identFinding page st sp
   else if isDotted sp then
-    qualFinding modName exc st sp
+    qualFinding page st sp
   else
     None
 
-checkProse : String -> S.Set String -> Walk -> String -> Walk
-checkProse modName exc st l =
-  { st | bad = st.bad ++ L.somes (map (checkSpan modName exc st) (spans l)) }
+checkProse : Page -> Walk -> String -> Walk
+checkProse page st l =
+  { st | bad = st.bad ++ L.filterMap (checkSpan page st) (spans l) }
 
-stepPlain : Int -> String -> S.Set String -> Walk -> String -> Walk
-stepPlain phase modName exc st l = match headingSpan l
-  Some (hw, s) => headingLine phase st hw s
+stepPlain : Page -> Walk -> String -> Walk
+stepPlain page st l = match headingSpan l
+  Some (hw, s) => headingLine page.phase st hw s
   None =>
     if startsWith "#" l then
       st
-    else if phase == 4 then
-      checkProse modName exc st l
+    else if page.phase == 4 then
+      checkProse page st l
     else
       st
 
-stepLine : Int -> String -> S.Set String -> Walk -> String -> Walk
-stepLine phase modName exc st l =
+stepLine : Page -> Walk -> String -> Walk
+stepLine page st l =
   if startsWith "```" l then
     toggleFence st l
   else if st.infence then
-    fenceLine phase st l
+    fenceLine page.phase st l
   else
-    stepPlain phase modName exc st l
+    stepPlain page st l
 
-walkLines : Int -> String -> S.Set String -> Walk -> List String -> Walk
-walkLines _ _ _ st [] = st
-walkLines phase modName exc st (l :: ls) =
-  walkLines phase modName exc (stepLine phase modName exc st l) ls
-
-walkFile : Int -> String -> S.Set String -> Walk -> List String -> Walk
-walkFile phase modName exc st ls =
-  walkLines
-    phase
-    modName
-    exc
+walkFile : Page -> Walk -> List String -> Walk
+walkFile page st ls =
+  fold
+    (stepLine page)
     { st | infence = False, lang = "", entry = "(module)" }
     ls
 
@@ -261,7 +258,10 @@ emptyWalk allow = Walk {
 -- seeded with the keywords, module ids and namespace directories.
 preludeWalk : S.Set String -> List String -> List String -> Walk
 preludeWalk seed coreLs rtLs =
-  walkFile 2 "" emptySet (walkFile 1 "" emptySet (emptyWalk seed) coreLs) rtLs
+  walkFile
+    (Page 2 "" emptySet)
+    (walkFile (Page 1 "" emptySet) (emptyWalk seed) coreLs)
+    rtLs
 
 allowOf : Walk -> S.Set String
 allowOf w = w.allow
@@ -270,9 +270,8 @@ finalBad : Walk -> List String
 finalBad w = w.bad
 
 excNames : String -> List (String, String) -> List String
-excNames _ [] = []
-excNames modName ((m, n) :: rest) =
-  if m == modName then n :: excNames modName rest else excNames modName rest
+excNames modName rows =
+  filterMap ((m, n) => if m == modName then Some n else None) rows
 
 excFor : String -> List (String, String) -> S.Set String
 excFor modName rows = S.fromList (excNames modName rows)
@@ -284,21 +283,18 @@ pageFindings : String ->
   List String ->
   List String
 pageFindings modName allow excRows ls =
+  let exc = excFor modName excRows
   finalBad
     (walkFile
-      4
-      modName
-      (excFor modName excRows)
-      (walkFile 3 modName (excFor modName excRows) (emptyWalk allow) ls)
+      (Page 4 modName exc)
+      (walkFile (Page 3 modName exc) (emptyWalk allow) ls)
       ls)
 
 parseExc : List String -> List (String, String)
-parseExc [] = []
-parseExc (l :: ls) =
-  if startsWith "#" l || l == "" then
-    parseExc ls
-  else
-    excRow (split "\t" l) :: parseExc ls
+parseExc ls =
+  map
+    (l => excRow (split "\t" l))
+    (filter (l => not (startsWith "#" l || l == "")) ls)
 
 excRow : List String -> (String, String)
 excRow (m :: n :: _) = (m, n)
@@ -331,10 +327,8 @@ pageEntries : String ->
   List (String, String) ->
   List String ->
   <FileRead> List (String, Expectation)
-pageEntries _ _ _ [] = []
-pageEntries scratch allow excRows (m :: ms) =
-  (m ++ ".md", pageRow scratch allow excRows m)
-    :: pageEntries scratch allow excRows ms
+pageEntries scratch allow excRows ms =
+  map (m => (m ++ ".md", pageRow scratch allow excRows m)) ms
 
 namespaceOf : String -> List String
 namespaceOf id = match split "." id
@@ -342,8 +336,7 @@ namespaceOf id = match split "." id
   _ => []
 
 namespaceDirs : List String -> List String
-namespaceDirs [] = []
-namespaceDirs (i :: is) = namespaceOf i ++ namespaceDirs is
+namespaceDirs imports = flatMap namespaceOf imports
 
 preludeSeed : List String -> S.Set String
 preludeSeed ids = S.fromList (keywords ++ ids ++ namespaceDirs ids)
@@ -383,8 +376,7 @@ fileRow scratch name =
     Ok text => expectGolden (underRoot "docs/stdlib/\{name}") text
 
 fileEntries : String -> List String -> <FileRead, IO> List (String, Expectation)
-fileEntries _ [] = []
-fileEntries scratch (n :: ns) = (n, fileRow scratch n) :: fileEntries scratch ns
+fileEntries scratch ns = map (n => (n, fileRow scratch n)) ns
 
 mdName : String -> String
 mdName id = id ++ ".md"
@@ -394,9 +386,7 @@ namesOf : List String -> List String
 namesOf ids = map mdName ids ++ ["index.md", "inventory.json"]
 
 dropMdk : String -> String
-dropMdk s = match stripSuffix ".mdk" s
-  Some x => x
-  None => s
+dropMdk s = optionOr s (stripSuffix ".mdk" s)
 
 moduleIdOf : String -> String
 moduleIdOf rel = replaceAll "/" "." (dropMdk rel)
@@ -415,9 +405,7 @@ isModule : String -> Bool
 isModule p = endsWith ".mdk" p && not (endsWith "_test.mdk" p) && isShallow p
 
 keepModules : List String -> List String
-keepModules [] = []
-keepModules (p :: ps) =
-  if isModule p then p :: keepModules ps else keepModules ps
+keepModules paths = filter isModule paths
 
 stdlibRels : Unit -> <IO, FileRead> Result String (List String)
 stdlibRels () =

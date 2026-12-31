@@ -13,10 +13,11 @@
    compiler/ sources, neither of which the interpreter binds. -}
 
 import test_process.{medakaBin, medakaRoot, boundedVerb, withScratchDir}
-import test.{Expectation, expectAll, expectAtLeast, expectEqual, fail, pass}
+import test.{Expectation, expectAll, expectAtLeast, expectEqual, fail}
 import string as S
 import regex as R
-import list.{lookup, reverse, take}
+import list.{lookup, reverse, take, unique}
+import compiler_cli_test_support.{expectNoFailures}
 import fs.{fixtureFiles}
 
 -- ── constants ────────────────────────────────────────────────────────────────
@@ -91,9 +92,6 @@ firstNonEmpty : List String -> String
 firstNonEmpty [] = ""
 firstNonEmpty (x :: xs) = if x /= "" then x else firstNonEmpty xs
 
-uniq : Eq a => List a -> List a
-uniq xs = fold (acc x => if elem x acc then acc else acc ++ [x]) [] xs
-
 -- The first capture group of `re` on `line`, or "" when it does not match.
 -- sed's `s/PAT/\1/p` in one call: the `p` is the isMatch test.
 capture : R.Regex -> String -> String
@@ -162,7 +160,7 @@ lastMsg shapes = match reverse shapes
 
 verbsOf : String -> <Exec, IO, FileRead, FileWrite> List String
 verbsOf dir =
-  uniq (filter (/= "") (map (l => capture usageRe l) (S.lines (helpOut dir))))
+  unique (filter (/= "") (map (l => capture usageRe l) (S.lines (helpOut dir))))
 
 -- ── probes, made once per owning call ──────────────────────────────────────
 
@@ -192,7 +190,7 @@ memoShapes : String ->
 memoShapes dir =
   map
     (v => (v, (shapeProbe dir v "bare", shapeProbe dir v "withfile")))
-    (uniq (verbsOf dir ++ exempt ++ sourceVerbsNow ()))
+    (unique (verbsOf dir ++ exempt ++ sourceVerbsNow ()))
 
 -- A verb's two probes: from the table, or probed in `dir` when it is not there
 -- (a verb appeared since the table was made).
@@ -222,7 +220,7 @@ specsIn ls =
     (map (l => capture specRe l) (filter (l => S.contains "requireArgs " l) ls))
 
 coveredSpecs : List (List String) -> List String
-coveredSpecs files = uniq (fold (acc ls => acc ++ specsIn ls) [] files)
+coveredSpecs files = unique (flatMap specsIn files)
 
 -- Step 2: the `<name> = spec "<verb>"` head. A window of the start line and the
 -- four after it, because the formatter may break the spec across lines. The
@@ -234,33 +232,30 @@ specStartRe s =
 -- `head` starts every line `re` matches; testing it first keeps the regex off the
 -- rest of compiler/.
 windowsOf : String -> R.Regex -> List String -> List (List String)
-windowsOf _ _ [] = []
-windowsOf head re (l :: rest) =
-  if S.startsWith head l && R.isMatch re l then
-    take 5 (l :: rest) :: windowsOf head re rest
-  else
-    windowsOf head re rest
+windowsOf head re ls = go ls
+  where
+    go [] = []
+    go (l :: rest) =
+      if S.startsWith head l && R.isMatch re l then
+        take 5 (l :: rest) :: go rest
+      else
+        go rest
 
 windowVerb : List String -> String
 windowVerb w = firstNonEmpty (map (l => capture verbRe l) w)
 
 verbFromWindows : String -> R.Regex -> List (List String) -> String
 verbFromWindows head re files =
-  firstNonEmpty
-    (map windowVerb (fold (acc ls => acc ++ windowsOf head re ls) [] files))
+  firstNonEmpty (map windowVerb (flatMap (windowsOf head re) files))
 
 verbForSpec : List (List String) -> String -> String
 verbForSpec files s = verbFromWindows "\{s} =" (specStartRe s) files
 
 sourceVerbs : List (List String) -> List String
 sourceVerbs files =
-  uniq (filter (/= "") (map (s => verbForSpec files s) (coveredSpecs files)))
+  unique (filter (/= "") (map (s => verbForSpec files s) (coveredSpecs files)))
 
 -- ── scratch workspace and expectations ───────────────────────────────────────
-
-verdictOf : List String -> Expectation
-verdictOf [] = pass
-verdictOf fs = fail (S.join "\n" fs)
 
 -- A block's own fresh scratch directory holding ok.mdk, removed again (and
 -- graded) by withScratchDir.
@@ -282,7 +277,7 @@ withFiles k = match compilerFiles "\{medakaRoot ()}/compiler"
 -- D: every spec handed to requireArgs resolved to a verb name.
 dFails : List String -> List String -> List String
 dFails specs verbs =
-  if length specs == 0 then
+  if isEmpty specs then
     [
       "D no `requireArgs <name>ArgSpec` call found anywhere under compiler/ — the shared parse helper has been removed or renamed. Update this gate's step-1 pattern in the same commit if that was deliberate.",
     ]
@@ -335,10 +330,7 @@ rFailsFor shapes dir v = match shapesOf shapes dir v
 rFails : String -> List String -> <Exec, IO, FileRead, FileWrite> List String
 rFails dir verbs =
   let shapes = memoShapes dir
-  fold
-    (acc v => if elem v exempt then acc else acc ++ rFailsFor shapes dir v)
-    []
-    verbs
+  flatMap (v => if elem v exempt then [] else rFailsFor shapes dir v) verbs
 
 -- R': the declared exemptions are still needed.
 rPrimeOne : List (String, ((String, String, Int, String), (String, String, Int, String))) ->
@@ -347,23 +339,24 @@ rPrimeOne : List (String, ((String, String, Int, String), (String, String, Int, 
   String ->
   <Exec, IO, FileRead, FileWrite> List String
 rPrimeOne shapes dir verbs v = match shapesOf shapes dir v
-  (bare, withf) => rPrimeIn v (elem v verbs) (any isRejects [bare, withf])
-
-rPrimeIn : String -> Bool -> Bool -> List String
-rPrimeIn v False _ = [
-  "R' `\{v}` is exempt from R but is not a verb the binary lists — delete the stale exemption.",
-]
-rPrimeIn v True True = [
-  "R' `medaka \{v}` now REJECTS unknown flags — good news, and this gate's exemption is stale. Remove `\{v}` from EXEMPT so R floors it.",
-]
-rPrimeIn _ True False = []
+  (bare, withf) =>
+    if not (elem v verbs) then
+      [
+        "R' `\{v}` is exempt from R but is not a verb the binary lists — delete the stale exemption.",
+      ]
+    else if any isRejects [bare, withf] then
+      [
+        "R' `medaka \{v}` now REJECTS unknown flags — good news, and this gate's exemption is stale. Remove `\{v}` from EXEMPT so R floors it.",
+      ]
+    else
+      []
 
 rPrimeFails : String ->
   List String ->
   <Exec, IO, FileRead, FileWrite> List String
 rPrimeFails dir verbs =
   let shapes = memoShapes dir
-  fold (acc v => acc ++ rPrimeOne shapes dir verbs v) [] exempt
+  flatMap (rPrimeOne shapes dir verbs) exempt
 
 -- K: every source-covered verb prints a `(known: …)` roster on a bare rejection.
 kOne : List (String, ((String, String, Int, String), (String, String, Int, String))) ->
@@ -388,7 +381,7 @@ kFails _ [] = [
 ]
 kFails dir srcVerbs =
   let shapes = memoShapes dir
-  fold (acc v => acc ++ kOne shapes dir v) [] srcVerbs
+  flatMap (kOne shapes dir) srcVerbs
 
 -- S: every source-covered verb is in the usage block, and none is exempt.
 sOne : List String -> String -> List String
@@ -407,7 +400,7 @@ sExempt v True = [
 ]
 
 sFails : List String -> List String -> List String
-sFails verbs srcVerbs = fold (acc v => acc ++ sOne verbs v) [] srcVerbs
+sFails verbs srcVerbs = flatMap (sOne verbs) srcVerbs
 
 -- N: every verb of the usage block is routed through `requireArgs` or named in
 -- `unrouted`, never both; K and S read the routed verbs only, so one that drops
@@ -437,37 +430,37 @@ nStale verbs srcVerbs v
 
 test "cli reject floor D: every requireArgs spec resolves to a verb" = withWork
   (dir => withFiles (files => expectAll [
-    verdictOf (dFails (coveredSpecs files) (sourceVerbs files)),
+    expectNoFailures (dFails (coveredSpecs files) (sourceVerbs files)),
   ]))
 
 test "cli reject floor R: every non-exempt verb rejects an unknown flag with rc 1" = withWork
   (dir => expectAll [
     expectAtLeast 16 (length (verbsFor dir)),
-    verdictOf (rFails dir (verbsFor dir)),
+    expectNoFailures (rFails dir (verbsFor dir)),
   ])
 
 test "cli reject floor R': declared exemptions are still necessary" = withWork
   (dir => expectAll [
     expectAtLeast 16 (length (verbsFor dir)),
-    verdictOf (rPrimeFails dir (verbsFor dir)),
+    expectNoFailures (rPrimeFails dir (verbsFor dir)),
   ])
 
 test "cli reject floor K: every requireArgs verb prints a (known: …) roster" = withWork
   (dir => withFiles (files => expectAll [
     expectAtLeast 16 (length (verbsFor dir)),
-    verdictOf (kFails dir (sourceVerbs files)),
+    expectNoFailures (kFails dir (sourceVerbs files)),
   ]))
 
 test "cli reject floor S: every covered verb appears in the usage block" = withWork
   (dir => withFiles (files => expectAll [
     expectAtLeast 16 (length (verbsFor dir)),
-    verdictOf (sFails (verbsFor dir) (sourceVerbs files)),
+    expectNoFailures (sFails (verbsFor dir) (sourceVerbs files)),
   ]))
 
 test "cli reject floor N: every verb is routed through requireArgs or named as unrouted" = withWork
   (dir => withFiles (files => expectAll [
     expectAtLeast 16 (length (verbsFor dir)),
-    verdictOf (nFails (verbsFor dir) (sourceVerbs files)),
+    expectNoFailures (nFails (verbsFor dir) (sourceVerbs files)),
   ]))
 
 test "cli reject floor N: a verb that leaves requireArgs, and a stale name, fail" =
@@ -574,7 +567,7 @@ fileSites root (p, ls) =
     map (armSite root p) (filter isArm ls)
 
 uSites : String -> List (String, List String) -> List String
-uSites root files = uniq (fold (acc f => acc ++ fileSites root f) [] files)
+uSites root files = unique (flatMap (fileSites root) files)
 
 -- The entries files with any flag-literal cons arm (no `=>` filter there).
 entryHits : String -> (String, List String) -> List String
@@ -586,7 +579,7 @@ entryHits root (p, ls) =
     []
 
 entriesOf : String -> List (String, List String) -> List String
-entriesOf root files = fold (acc f => acc ++ entryHits root f) [] files
+entriesOf root files = flatMap (entryHits root) files
 
 uArmMsg : String -> String
 uArmMsg s =
@@ -597,24 +590,16 @@ uEntryMsg f =
   "U `\{f}` (compiler/entries/) has an unrouted flag-literal argv arm and is not in exemptEntries — confirm whether it is CLI-reachable and either route it or exempt it with a one-line reason."
 
 uArmFails : List String -> List String
-uArmFails sites =
-  fold (acc s => if elem s exemptArms then acc else acc ++ [uArmMsg s]) [] sites
+uArmFails sites = map uArmMsg (filter (s => not (elem s exemptArms)) sites)
 
 uEntryFails : List String -> List String
-uEntryFails hits =
-  fold
-    (acc f => if elem f exemptEntries then acc else acc ++ [uEntryMsg f])
-    []
-    hits
+uEntryFails hits = map uEntryMsg (filter (f => not (elem f exemptEntries)) hits)
 
 -- U': each declared exemption still matches a real arm, and no entries file
 -- exempted as non-CLI is referenced from medaka_cli.mdk outside a comment.
 uPrimeArms : List String -> List String
 uPrimeArms sites =
-  fold
-    (acc e => if elem e sites then acc else acc ++ [uPrimeArmMsg e])
-    []
-    exemptArms
+  map uPrimeArmMsg (filter (e => not (elem e sites)) exemptArms)
 
 uPrimeArmMsg : String -> String
 uPrimeArmMsg e =
@@ -646,18 +631,17 @@ uPrimeFails root files =
   let sites = uSites root files
   let cli = linesOfFile "\{root}/compiler/driver/medaka_cli.mdk"
   let hits = entriesOf root files
-  uPrimeArms sites
-    ++ fold (acc e => acc ++ uPrimeEntry cli hits e) [] exemptEntries
+  uPrimeArms sites ++ flatMap (uPrimeEntry cli hits) exemptEntries
 
 test "cli reject floor U: every flag-literal argv arm is routed or exempt" = withMdk
   (root files => expectAll [
     expectAtLeast 200 (length files),
-    verdictOf (uArmFails (uSites root files)),
-    verdictOf (uEntryFails (entriesOf root files)),
+    expectNoFailures (uArmFails (uSites root files)),
+    expectNoFailures (uEntryFails (entriesOf root files)),
   ])
 
 test "cli reject floor U': declared U exemptions are still necessary" = withMdk
   (root files => expectAll [
     expectAtLeast 200 (length files),
-    verdictOf (uPrimeFails root files),
+    expectNoFailures (uPrimeFails root files),
   ])

@@ -5,7 +5,7 @@
    Runs under `medaka test --native`: it spawns the medaka binary and clang,
    which the interpreter does not bind. -}
 
-import string.{contains, lines, replaceAll, startsWith, unlines, words}
+import string.{contains, lines, replaceAll, startsWith, unlines}
 import test_process.{
   medakaBin, medakaRoot, underRoot, boundedVerb, boundedVerbSeconds,
   withScratchDir, expectSpawnOkLine
@@ -84,7 +84,7 @@ hitCheck mod eng expected m = match m.groups
 checkHits : String -> String -> List R.Match -> Expectation
 checkHits mod expected [a, b] =
   expectAll [hitCheck mod "vm" expected a, hitCheck mod "native" expected b]
-checkHits mod expected hits =
+checkHits mod _expected hits =
   fail
     "\{mod}: expected exactly 2 '<target>: P/T passed' lines (vm + native), found \{intToString (length hits)}"
 
@@ -187,7 +187,7 @@ forbidText label text needle =
     pass
 
 countLines : String -> String -> Int
-countLines needle text = length (filter (l => contains needle l) (lines text))
+countLines needle text = count (l => contains needle l) (lines text)
 
 fixture : String -> <IO> String
 fixture name = underRoot "test/compiler_test_fixtures/\{name}"

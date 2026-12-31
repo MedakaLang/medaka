@@ -629,19 +629,18 @@ spawnIn root args =
 -- Scratch root = the real stdlib (each file symlinked) plus `nest/`, and the
 -- real compiler/ tree, so its fingerprint never matches and the stale warning fires.
 linkRoot : String -> String -> <Exec, IO, FileRead> Result String Unit
-linkRoot root nr = match runWith "sh" [
-  "-c",
-  "ln -s \"$1/compiler\" \"$2/compiler\" && for f in \"$1\"/stdlib/*.mdk \"$1\"/stdlib/*/; do ln -s \"${f%/}\" \"$2/stdlib/\" || exit 1; done",
-  "sh",
-  root,
-  nr,
-]
-  Err e => Err e
-  Ok (code, out) =>
-    if code /= 0 then
-      Err "symlink failed (exit \{intToString code}): \{out}"
-    else
-      Ok ()
+linkRoot root nr = do
+  (code, out) <- runWith "sh" [
+    "-c",
+    "ln -s \"$1/compiler\" \"$2/compiler\" && for f in \"$1\"/stdlib/*.mdk \"$1\"/stdlib/*/; do ln -s \"${f%/}\" \"$2/stdlib/\" || exit 1; done",
+    "sh",
+    root,
+    nr,
+  ]
+  if code /= 0 then
+    Err "symlink failed (exit \{intToString code}): \{out}"
+  else
+    Ok ()
 
 setupNested : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 setupNested tmp = do

@@ -29,17 +29,9 @@ import test_process.{
 }
 import compiler_cli_test_support.{emitterBin}
 import test.{
-  Expectation,
-  expectAll,
-  expectAtLeast,
-  expectEach,
-  expectEqual,
-  expectNoFindings,
-  expectOkThen,
-  expectSatisfies,
-  expectTextContainsAll,
-  fail,
-  pass,
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
+  expectNoFindings, expectOkThen, expectSatisfies, expectTextContainsAll, fail,
+  pass, expectTrue, expectFalse
 }
 import fs.{fixtureFiles, makeDirAll}
 import env
@@ -126,7 +118,7 @@ buildVerdict : String ->
   Result String (Int, String, String) ->
   Result String (Int, String, String) ->
   String
-buildVerdict label want (Err e) _ =
+buildVerdict label _want (Err e) _ =
   "FAIL \{label} (native build could not run: \{e})"
 buildVerdict label want (Ok (bc, _, berr)) ran =
   if bc /= 0 then
@@ -135,7 +127,7 @@ buildVerdict label want (Ok (bc, _, berr)) ran =
     runVerdict label want ran
 
 runVerdict : String -> String -> Result String (Int, String, String) -> String
-runVerdict label want (Err e) = "FAIL \{label} (binary could not run: \{e})"
+runVerdict label _want (Err e) = "FAIL \{label} (binary could not run: \{e})"
 runVerdict label want (Ok (rc, out, _)) =
   if rc == 126 || rc == 127 then
     "FAIL \{label} (binary launch failure, exit \{intToString rc})"
@@ -349,19 +341,17 @@ abiProbeRow dir root marker buildArgs =
     Err e => fail "ABI probe could not run: \{e}"
     Ok (code, out, err) => expectAll [
       expectEqual 1 code,
-      expectEqual
-        True
-        (contains "does not match native runtime ABI" (out ++ err)),
-      expectEqual False (fileExists obj),
+      expectTrue (contains "does not match native runtime ABI" (out ++ err)),
+      expectFalse (fileExists obj),
     ]
 
 abiProbeSetup : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 abiProbeSetup dir =
   let emitter =
     "#!/bin/sh\nif [ -n \"${MEDAKA_FRONT_GATE_ACK:-}\" ]; then : > \"$MEDAKA_FRONT_GATE_ACK\"; fi\nprintf '%s\\n' \"$TEST_IR_MARKER\"\nprintf 'define i64 @main() { ret i64 0 }\\n'\n"
-  match writeFile "\{dir}/emitter" emitter
-    Err e => Err e
-    Ok _ => match runCommand "chmod" ["+x", "\{dir}/emitter"]
+  do
+    _ <- writeFile "\{dir}/emitter" emitter
+    match runCommand "chmod" ["+x", "\{dir}/emitter"]
       Ok (0, _, _) => Ok ()
       Ok (code, _, err) => Err "chmod exited \{intToString code}: \{err}"
       Err e => Err e
@@ -422,17 +412,19 @@ abiProbe dir = match abiProbeSetup dir
         ("\{medakaRoot ()}/stdlib", "\{dir}/root/stdlib"),
       ]
         Err e => fail "ABI root links: \{e}"
+
         Ok _ =>
           match (writeFile
             "\{dir}/root/runtime/medaka_abi.h"
             "/* test header */\n#define MDK_ABI_VERSION 999999\n")
             Err e => fail "ABI root header: \{e}"
+
             Ok _ =>
               let buildArgs = ["build", gcFixture (), "-o", "\{dir}/out"]
               let preludeArgs = ["build", "--emit-prelude-obj", "\{dir}/out"]
               let current = abiVersionMarker header
               let prior = expectAll [
-                expectEqual True (startsWith "; mdk-abi-version " current),
+                expectTrue (startsWith "; mdk-abi-version " current),
                 expectEach [
                   (
                     "build rejects an unmarked emitter",

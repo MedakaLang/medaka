@@ -72,13 +72,12 @@ opened = counter "regions: opened "
 -- the runtime reads the environment at the first one and prints the counters
 -- as the program ends.
 offered : List String -> <Exec, IO, FileRead> Result String Bool
-offered command = match boundedVerbSeconds 300 "env" (modeEnv ++ command)
-  Err e => Err e
-  Ok (code, _, err) =>
-    if code == 127 then
-      Err "env found no program"
-    else
-      Ok (contains "regions: opened " err)
+offered command = do
+  (code, _, err) <- boundedVerbSeconds 300 "env" (modeEnv ++ command)
+  if code == 127 then
+    Err "env found no program"
+  else
+    Ok (contains "regions: opened " err)
 
 onLinux : Unit -> <Exec> Bool
 onLinux () = match boundedVerbSeconds 60 "uname" ["-s"]
@@ -876,7 +875,7 @@ test "regions: a site's line counts its calls that opened no region" = withScrat
 
 -- ── the profile ──────────────────────────────────────────────────────────
 
--- `medaka` with `argv`, for a verb that ends with code 0.
+-- medaka with `argv`, for a verb that ends with code 0.
 verbOk : String -> List String -> <Exec, IO, FileRead> Expectation
 verbOk what argv = match boundedVerbSeconds 600 (medakaBin ()) argv
   Err e => fail "could not spawn \{what}: \{e}"

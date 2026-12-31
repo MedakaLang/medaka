@@ -5,13 +5,10 @@
    Runs under `medaka test --native`: it spawns `medaka build`, clang, ar and ld,
    and runs the binaries it links. -}
 
-import test_process.{
-  medakaBin, medakaRoot, underRoot, boundedVerb, withScratchDir
-}
+import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import compiler_cli_test_support.{boundedInTree, writeTree}
 import fs.{makeDirAll, fixtureFiles}
 import string.{contains, endsWith, lines, trimRight, words}
-import list.{filter}
 import test.{
   Expectation, expectAll, expectEach, expectEqualText, expectTextContainsAll,
   expectAtLeast, expectFalse, expectEqual, fail, pass
@@ -31,18 +28,19 @@ expectProbe = "42\nFalse\nb\n6.0\n6\nround-trip!\n10\n7\n5.5\n11.390625"
 medakaEnv : List String ->
   List String ->
   <Exec, IO> Result String (Int, String, String)
-medakaEnv envs args =
-  match boundedInTree 600 "env" (envs ++ [medakaBin ()] ++ args)
-    Err e => Err e
-    Ok (code, out, err) =>
-      if code == 127 then
-        Err
-          "`env` could not run \{medakaBin ()} (exit 127): a missing binary would read as a failed build\n\{err}"
-      else
-        Ok (code, out, err)
+medakaEnv envs args = do
+  (code, out, err) <- boundedInTree 600 "env" (envs ++ [medakaBin ()] ++ args)
+  if code == 127 then
+    Err
+      "`env` could not run \{medakaBin ()} (exit 127): a missing binary would read as a failed build\n\{err}"
+  else
+    Ok (code, out, err)
 
 -- A spawn that must exit 0; its stdout and stderr joined on success.
 okOutput : String -> Result String (Int, String, String) -> Result String String
+-- Not `mustRun` of wasm_jsffi_test.mdk, which drops stderr: these rows read
+-- what the built program writes to either stream.
+-- lint-disable-next-line rule-duplicate-body
 okOutput what (Err e) = Err "\{what}: could not spawn: \{e}"
 okOutput what (Ok (code, out, err)) =
   if code /= 0 then
@@ -237,9 +235,9 @@ test "diff_compiler_llvm_ffi cells 1-4: crossable shapes, builtin-name exemption
 test "diff_compiler_llvm_ffi fixture corpus: the ffi_fixtures directory is still enumerated" =
   match fixtureFiles (fixDir ())
     Err e => fail "could not list the fixture directory: \{e}"
-    Ok files => expectAtLeast 1 (length (filter (endsWith ".mdk") files))
+    Ok files => expectAtLeast 1 (count (endsWith ".mdk") files)
 
--- # Cell 5: ONE C SYMBOL, ONE SIGNATURE. Two modules declaring `cDouble` with
+-- # Cell 5: one C symbol, one signature. Two modules declaring `cDouble` with
 -- different signatures must be refused at build time, naming the symbol and both
 -- declarations. Refusal happens before link, so no C object is needed for it.
 
@@ -690,9 +688,7 @@ main = println (bitOr (bitAnd 255 240) 512)
 
 ffiDeclares : String -> String -> Bool
 ffiDeclares ir sym =
-  length
-      (filter (l => contains "declare " l && contains "@\{sym}(" l) (lines ir))
-    > 0
+  any (l => contains "declare " l && contains "@\{sym}(" l) (lines ir)
 
 catalogIrExpect : String -> String -> Expectation
 catalogIrExpect got ir =
@@ -1063,7 +1059,7 @@ bindBuildIr dir name src obj = do
   readFile "\{dir}/\{name}.bin.ll"
 
 bindCountLines : String -> String -> Int
-bindCountLines ir part = length (filter (l => contains part l) (lines ir))
+bindCountLines ir part = count (contains part) (lines ir)
 
 bindSrc : String
 bindSrc =

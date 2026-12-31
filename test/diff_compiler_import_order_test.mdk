@@ -124,7 +124,7 @@ import fs.{fixtureDirs, fixtureFiles, makeDirAll}
 import io.{runVerb}
 import list.{
   chunks, drop, errs, indexed, lookup, mapWithIndex, unique, oks, permutations,
-  range, reverse, somes, sort, zip
+  range, reverse, sort, zip
 }
 import path.{basename}
 import string.{
@@ -445,10 +445,9 @@ signatureOf w =
 -- A build's exit code, then the exit code and stdout of what it built, `-` when it
 -- built nothing.
 builtCell : Int -> Option (Int, String) -> String
-builtCell built exec = match exec
-  Some (code, out) =>
-    "\{intToString built}/\{intToString code}:\{escapeCell out}"
-  None => "\{intToString built}/-:"
+builtCell built (Some (code, out)) =
+  "\{intToString built}/\{intToString code}:\{escapeCell out}"
+builtCell built None = "\{intToString built}/-:"
 
 -- The emitter's verdict is read only when the emitter ran at all.
 gradeEmitted : Work ->
@@ -559,7 +558,7 @@ brokenCase unit why = Case {
 }
 
 specField : String -> String -> String
-specField key spec = match somes (map (stripPrefix "\{key}:") (lines spec))
+specField key spec = match filterMap (stripPrefix "\{key}:") (lines spec)
   v :: _ => trim v
   [] => ""
 
@@ -599,9 +598,9 @@ prepWork : String ->
   <Exec, FileRead, FileWrite, IO> Result String Work
 prepWork caseScratch dir entry src k order =
   let work = "\{caseScratch}/p\{intToString k}"
-  match stageCase dir work
-    Err e => Err e
-    Ok _ => match writeFile "\{work}/\{entry}" (permutedText src order)
+  do
+    _ <- stageCase dir work
+    match writeFile "\{work}/\{entry}" (permutedText src order)
       Err e => Err "could not write the permuted entry: \{e}"
       Ok _ => Ok (freshWork work entry)
 
@@ -681,7 +680,7 @@ ledgerRows : Int -> String -> Result String (List Row)
 ledgerRows pinAt text =
   let candidates = filter (l => not (ledgerComment l)) (lines text)
   match filter (l => isNone (rowOf pinAt l)) candidates
-    [] => Ok (somes (map (rowOf pinAt) candidates))
+    [] => Ok (filterMap (rowOf pinAt) candidates)
     bad :: _ =>
       Err
         "malformed row (a row needs at least 3 `|`-separated fields): \{debug bad}"
@@ -717,9 +716,9 @@ issueDigitsRe = compileOrPanic "^#([0-9]+)$"
    > issueDigits "#12ab"
    None -}
 issueDigits : String -> Option String
-issueDigits tag = match reFind issueDigitsRe tag
-  None => None
-  Some m => match m.groups
+issueDigits tag = do
+  m <- reFind issueDigitsRe tag
+  match m.groups
     (Some g) :: _ => Some g.text
     _ => None
 
@@ -750,7 +749,7 @@ gradeOrder rows c =
 
 -- The `codes=` cell of a signature.
 codesCell : String -> String
-codesCell sig = match somes (map (stripPrefix "codes=") (split ";" sig))
+codesCell sig = match filterMap (stripPrefix "codes=") (split ";" sig)
   v :: _ => v
   [] => ""
 
@@ -815,9 +814,7 @@ emitDisagrees sig = match split ";" sig
   _ => False
 
 fieldAfter : String -> String -> String
-fieldAfter prefix s = match stripPrefix prefix s
-  Some rest => rest
-  None => s
+fieldAfter prefix s = optionOr s (stripPrefix prefix s)
 
 upToColon : String -> String
 upToColon s = match split ":" s
@@ -826,7 +823,7 @@ upToColon s = match split ":" s
 
 gradeEmit : List Row -> Case -> Option String
 gradeEmit rows c =
-  if c.broken /= "" || c.emitSigs == [] then
+  if c.broken /= "" || isEmpty c.emitSigs then
     None
   else
     let observed = emitClass c.emitSigs
@@ -905,7 +902,7 @@ census : List Case -> String
 census cases =
   let orderings = sum (map (c => c.orderingCount) cases)
   let partials = map (c => c.unit) (filter (c => c.partial) cases)
-  let partialNote = if partials == [] then "none" else join ", " partials
+  let partialNote = if isEmpty partials then "none" else join ", " partials
   "\{intToString orderings} ordering(s) over \{intToString (length cases)} case(s); PARTIAL: \{partialNote}"
 
 section : String -> List String -> List String
@@ -931,7 +928,7 @@ readLedger path pinAt = match readFile path
 test "every case declares an entry with at least two import clauses" =
   match corpusUnits ()
     Err e => fail "\{corpus ()}: \{e}"
-    Ok units => match somes (map declarationFailure units)
+    Ok units => match filterMap declarationFailure units
       [] => pass
       failures =>
         fail
@@ -986,7 +983,7 @@ test "neither ledger names a case that is not in the corpus" =
           [] => pass
           failures => fail "stale ledger row(s):\n\{unlines failures}"
 
-{- | A missing `medaka_emitter` makes every `emitVerdictFor` answer
+{- | A missing medaka_emitter makes every `gradeEmitted` answer
    `emit=127:noir`, so every ledgered DISAGREE row observes AGREE and reads as
    DRAINED — pointing a reader at deleting four live rows for four open bugs.
    Named as a precondition instead, before any row is graded. -}
@@ -1029,11 +1026,11 @@ gradeCorpus scratch units orderRows emitRows =
     cases
     (section
         "the answer depends on import-clause order"
-        (somes (map (gradeOrder orderRows) cases))
+        (filterMap (gradeOrder orderRows) cases)
       ++ section
         "a case's declared diagnostic codes are not what it produced"
-        (somes (map gradeCodes cases))
+        (filterMap gradeCodes cases)
       ++ section
         "the emitter's verdict is not what the sidecar ledger pins"
-        (somes (map (gradeEmit emitRows) cases))
+        (filterMap (gradeEmit emitRows) cases)
       ++ section "an arm graded nothing" (witnessFailures cases))

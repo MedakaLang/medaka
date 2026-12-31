@@ -184,17 +184,16 @@ wasmBuild scratch name fixture =
 -- Runs a built module under node; an exit other than `want` is an error
 -- carrying the code and stderr, so a crash is never a result.
 wasmRun : Int -> String -> <Exec, IO> Result String (Int, String, String)
-wasmRun want binPath = match boundedVerbSeconds 60 "node" [
-  "\{medakaRoot ()}/test/wasm/run.js",
-  binPath,
-]
-  Err e => Err e
-  Ok (code, out, err) =>
-    if code /= want then
-      Err
-        "node exited \{intToString code}, want \{intToString want}: stdout=\{debug out} stderr=\{debug err}"
-    else
-      Ok (code, out, err)
+wasmRun want binPath = do
+  (code, out, err) <- boundedVerbSeconds 60 "node" [
+    "\{medakaRoot ()}/test/wasm/run.js",
+    binPath,
+  ]
+  if code /= want then
+    Err
+      "node exited \{intToString code}, want \{intToString want}: stdout=\{debug out} stderr=\{debug err}"
+  else
+    Ok (code, out, err)
 
 -- A clean wasm run writes nothing to stderr, as native does.
 wasmClean : String -> (Int, String, String) -> Expectation
@@ -277,7 +276,7 @@ binEngine bin = (bin, [])
 wasmEngine : String -> <IO> (String, List String)
 wasmEngine bin = ("node", ["\{medakaRoot ()}/test/wasm/run.js", bin])
 
--- The stdout of a clean run of `engine` under `MEDAKA_SEED=seed` (with
+-- The stdout of a clean run of one engine under `MEDAKA_SEED=seed` (with
 -- MEDAKA_SEED removed when `seed` is `None`: `medaka test` gives this process
 -- one), else the reason it was not one.
 drawOf : String ->
@@ -445,7 +444,7 @@ test "os_entropy: excluded from testCapableExterns" =
     Err e => fail "\{path}: \{e}"
     Ok src =>
       let sectionResult =
-        sectionAfter "testCapableExterns _ = [" (l => l == "]") (lines src)
+        sectionAfter "testCapableExterns _ = [" (== "]") (lines src)
       match sectionResult
         Err e => fail "\{path}: \{e}"
         Ok section =>
@@ -460,10 +459,7 @@ test "os_entropy: the C runtime helper has no deterministic SplitMix fallback" =
     Err e => fail "\{path}: \{e}"
     Ok src =>
       let sectionResult =
-        sectionAfter
-          "long long mdk_os_entropy_bytes("
-          (l => l == "}")
-          (lines src)
+        sectionAfter "long long mdk_os_entropy_bytes(" (== "}") (lines src)
       match sectionResult
         Err e => fail "\{path}: \{e}"
         Ok section =>
@@ -481,7 +477,7 @@ test "os_entropy: exactly 13 `os_entropy:` checks are declared" =
   match readFile path
     Err e => fail "\{path}: \{e}"
     Ok src =>
-      let n = length (filter (startsWith "test \"os_entropy:") (lines src))
+      let n = count (startsWith "test \"os_entropy:") (lines src)
       if n == 13 then
         pass
       else

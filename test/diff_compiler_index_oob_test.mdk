@@ -18,7 +18,7 @@
    The `nonexhaustive_*` rows are the ones whose code is not `E-INDEX-OOB`.
    `nonexhaustive_guard_chain` belongs here precisely because `E-INDEX-OOB` is what
    native wrongly printed for it: a guard chain with no `otherwise` ends in a
-   bare fall-through sentinel, which `emitFallthrough` lowered to the same
+   bare fall-through sentinel, which emitFallthrough lowered to the same
    argument-less `@mdk_oob`, so a program that indexes nothing aborted as an
    out-of-bounds index (#676 part A). The code is per row, never the gate's.
 

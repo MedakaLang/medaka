@@ -12,7 +12,7 @@
    in compiler/frontend/ast.mdk has a runner row in test/decl_runner.ledger, and
    no runner row is an unfilled TODO.
 
-   DOES NOT PROVE: that a listed site is justified (the ledger records a human
+   Does not prove: that a listed site is justified (the ledger records a human
    decision); that the clause-shape text census finds every catch-all (it is not
    a type checker); that a DECL_RUNNERS entry names the consumer that really
    executes the constructor. Regenerate after a deliberate change with
@@ -43,7 +43,7 @@ import string.{
 }
 import char.{isSpace, isUpperAscii, isLowerAscii, isAlphaNumAscii}
 import int
-import list.{unique, sort, sortBy, takeWhile, dropWhile}
+import list.{reverse, unique, sort, sortBy, takeWhile, dropWhile}
 
 -- Read every subject file once. Result is (ast, the censused sources joined,
 -- site ledger, decl ledger). The source list matches SRCS in test/catch_all_census.py.
@@ -313,7 +313,7 @@ clauseGroup r =
   if hasGap r then Some (groupPrefix r) else if tailOk r then Some [] else None
 
 hasGap : List Char -> Bool
-hasGap r = startsSpace r && length (dropWhile isSpace r) > 0
+hasGap r = startsSpace r && not (isEmpty (dropWhile isSpace r))
 
 groupPrefix : List Char -> List Char
 groupPrefix r = takeWhile isSpace r ++ firstThen (dropWhile isSpace r)
@@ -352,21 +352,22 @@ splitTop : String -> List String
 splitTop s = topParts 0 [] [] (toList (toChars s))
 
 topParts : Int -> List Char -> List String -> List Char -> List String
-topParts depth cur acc [] = flushTop cur acc
+topParts _depth cur acc [] = reverse (flushTop cur acc)
 topParts depth cur acc (c :: rest) =
   if isSpace c && depth == 0 then
     topParts (depth + bracketDelta c) [] (flushTop cur acc) rest
   else
-    topParts (depth + bracketDelta c) (cur ++ [c]) acc rest
+    topParts (depth + bracketDelta c) (c :: cur) acc rest
 
+-- `cur` holds the characters of the part in progress, last first.
 flushTop : List Char -> List String -> List String
-flushTop cur acc = if length cur == 0 then acc else acc ++ [fromChars cur]
+flushTop cur acc = if isEmpty cur then acc else fromChars (reverse cur) :: acc
 
 -- split_tuple: a parenthesised, top-level comma split with more than one part.
 tupleParts : String -> Option (List String)
 tupleParts s =
   if startsWith "(" s && endsWith ")" s then
-    keepTuple (commaParts (innerChars s))
+    keepTuple (commaParts (stripEnds s))
   else
     None
 
@@ -377,15 +378,15 @@ commaParts : List Char -> List String
 commaParts cs = commaGo 0 [] [] cs
 
 commaGo : Int -> List Char -> List String -> List Char -> List String
-commaGo depth cur acc [] = acc ++ [trim (fromChars cur)]
+commaGo _depth cur acc [] = reverse (trim (fromChars (reverse cur)) :: acc)
 commaGo depth cur acc (c :: rest) =
   if c == ',' && depth == 0 then
-    commaGo depth [] (acc ++ [trim (fromChars cur)]) rest
+    commaGo depth [] (trim (fromChars (reverse cur)) :: acc) rest
   else
-    commaGo (depth + bracketDelta c) (cur ++ [c]) acc rest
+    commaGo (depth + bracketDelta c) (c :: cur) acc rest
 
-innerChars : String -> List Char
-innerChars s = initChars (tailChars (toList (toChars s)))
+stripEnds : String -> List Char
+stripEnds s = initChars (tailChars (toList (toChars s)))
 
 tailChars : List Char -> List Char
 tailChars [] = []
@@ -393,7 +394,7 @@ tailChars (_ :: rest) = rest
 
 initChars : List Char -> List Char
 initChars [] = []
-initChars [x] = []
+initChars [_x] = []
 initChars (x :: rest) = x :: initChars rest
 
 -- head_of: the constructor head, "_" for a wildcard/variable, None otherwise.
@@ -412,7 +413,7 @@ afterFirst sep p = match split sep p
 unwrapParens : String -> String
 unwrapParens p =
   if startsWith "(" p && endsWith ")" p && isNone (tupleParts p) then
-    unwrapParens (trim (fromChars (innerChars p)))
+    unwrapParens (trim (fromChars (stripEnds p)))
   else
     p
 
@@ -422,7 +423,7 @@ classifyHead p = if p == "_" || isVarName p then Some "_" else upperName p
 isVarName : String -> Bool
 isVarName p =
   startsLower (toList (toChars p))
-    && length (dropWhile isNameChar (toList (toChars p))) == 0
+    && isEmpty (dropWhile isNameChar (toList (toChars p)))
 
 -- Positions: (param index, tuple index or -1, head). Tuple params expand per component.
 positionsOf : List String -> List (Int, Int, Option String)
@@ -437,7 +438,7 @@ paramPos : Int ->
   Option (List String) ->
   List (Int, Int, Option String)
 paramPos i p None = [(i, 0 - 1, headOf p)]
-paramPos i p (Some comps) = compPos i 0 comps
+paramPos i _p (Some comps) = compPos i 0 comps
 
 compPos : Int -> Int -> List String -> List (Int, Int, Option String)
 compPos _ _ [] = []
@@ -455,7 +456,7 @@ collect : Option String ->
   List (String, List (List String)) ->
   List (String, List (List String))
 collect _ [] acc = acc
-collect prev (IReset :: rest) acc = collect None rest acc
+collect _prev (IReset :: rest) acc = collect None rest acc
 collect prev ((IClause n ps) :: rest) acc =
   if isPrev prev n then
     collect (Some n) rest (addClause acc ps)
@@ -535,9 +536,11 @@ rowsOf : List String ->
   List String ->
   List (String, List (List String)) ->
   List String
-rowsOf _ _ [] = []
-rowsOf exprs decls ((name, clauses) :: rest) =
-  keepRow (multiRow exprs decls name clauses) (rowsOf exprs decls rest)
+rowsOf exprs decls groups = go groups
+  where
+    go [] = []
+    go ((name, clauses) :: rest) =
+      keepRow (multiRow exprs decls name clauses) (go rest)
 
 multiRow : List String ->
   List String ->
@@ -568,8 +571,7 @@ clauseTriples ci (ps :: rest) =
 tagClause : Int ->
   List (Int, Int, Option String) ->
   List (Int, Int, Int, Option String)
-tagClause _ [] = []
-tagClause ci ((i, j, h) :: rest) = (i, j, ci, h) :: tagClause ci rest
+tagClause ci positions = map ((i, j, h) => (i, j, ci, h)) positions
 
 keysOf : List (Int, Int, Int, Option String) -> List (Int, Int)
 keysOf ts = unique (map keyOfT ts)
@@ -595,11 +597,11 @@ firstSite : String ->
   List (Int, Int, Int, Option String) ->
   List (Int, Int) ->
   Option String
-firstSite _ _ _ _ _ [] = None
-firstSite name lastIdx exprs decls triples (k :: rest) =
-  orElse
-    (keySite name lastIdx exprs decls (headsAt k triples))
-    (firstSite name lastIdx exprs decls triples rest)
+firstSite name lastIdx exprs decls triples keys = go keys
+  where
+    go [] = None
+    go (k :: rest) =
+      orElse (keySite name lastIdx exprs decls (headsAt k triples)) (go rest)
 
 orElse : Option String -> Option String -> Option String
 orElse None alt = alt
@@ -625,7 +627,7 @@ siteFor : String ->
   Option String
 siteFor _ _ _ _ [] _ _ = None
 siteFor name lastIdx hs named (s :: more) exprs decls =
-  if length more == 0 then
+  if isEmpty more then
     sumSite name lastIdx hs named s (sumCtors s exprs decls)
   else
     None
@@ -648,7 +650,7 @@ sitePick : String ->
   List String ->
   Option String
 sitePick name s lastIdx hs namedIn total =
-  if length namedIn == 0 then
+  if isEmpty namedIn then
     None
   else if not (lastWild lastIdx hs) then
     None
@@ -660,9 +662,7 @@ sitePick name s lastIdx hs namedIn total =
 
 -- The final clause must be a catch-all at this position.
 lastWild : Int -> List (Int, Option String) -> Bool
-lastWild _ [] = False
-lastWild lastIdx ((ci, h) :: rest) =
-  if ci == lastIdx && isWildHead h then True else lastWild lastIdx rest
+lastWild lastIdx heads = any ((ci, h) => ci == lastIdx && isWildHead h) heads
 
 isWildHead : Option String -> Bool
 isWildHead None = False
@@ -685,9 +685,10 @@ ownersOf : List String -> List String -> List String -> List String
 ownersOf exprs decls named = unique (ownerList exprs decls named)
 
 ownerList : List String -> List String -> List String -> List String
-ownerList _ _ [] = []
-ownerList exprs decls (c :: rest) =
-  keepOwner (ownerOf exprs decls c) (ownerList exprs decls rest)
+ownerList exprs decls cs = go cs
+  where
+    go [] = []
+    go (c :: rest) = keepOwner (ownerOf exprs decls c) (go rest)
 
 keepOwner : Option String -> List String -> List String
 keepOwner None rest = rest

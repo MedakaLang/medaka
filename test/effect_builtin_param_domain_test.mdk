@@ -6,7 +6,7 @@
    reference compiler lacks these effect-domain forms, so the current native
    compiler is the sole arm. -}
 
-import test_process.{medakaBin, withScratchDir}
+import test_process.{medakaBin}
 import compiler_cli_test_support.{
   boundedInTree,
   expectCheckAccept,
@@ -16,8 +16,9 @@ import compiler_cli_test_support.{
   expectVerbExitStartsWithAndContains,
   runMedaka,
   fixtureIn,
+  expectUnderPolicy,
 }
-import string.{contains, lines, stripSuffix, unlines}
+import string.{contains, lines, stripSuffix}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, fail, labelFail, pass
 }
@@ -75,27 +76,6 @@ expectManifest name fn expected =
       else
         fail
           "\{name}: expected exact manifest \{debug expected}, got \{debug out}"
-
--- `check-policy` of [path]'s entry [name] under a policy file whose
--- `[agent.capabilities]` lines are [grants].
-expectUnderPolicy : List String ->
-  String ->
-  String ->
-  Int ->
-  String ->
-  List String ->
-  <Exec, IO> Expectation
-expectUnderPolicy grants path name code prefix needles = withScratchDir (dir =>
-  let policy = "\{dir}/policy.toml"
-  match writeFile policy (unlines ("[agent.capabilities]" :: grants))
-    Err e => fail "could not write \{policy}: \{e}"
-    Ok _ =>
-      expectVerbExitStartsWithAndContains
-        "check-policy"
-        [path, "--policy", policy, "--fn", name]
-        code
-        prefix
-        needles)
 
 test "Env builtin fills a singleton inside its Set bound" =
   expectCheckAccept (fixture "env_hole_accept.mdk")

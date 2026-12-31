@@ -38,6 +38,7 @@ import string.{
   split, endsWith, join, contains, repeat, lines, unlines, startsWith
 }
 import list.{drop, head, unsnoc, zipWith}
+import compiler_cli_test_support.{positionJson}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/mcp_fixtures"
@@ -154,8 +155,8 @@ callContent _ = fail "tools/call record: expected exactly one record"
 expectLogRecords : List String -> Expectation
 expectLogRecords rs = expectAll [
   expectEqual 4 (length rs),
-  expectEqual 0 (length (filter (r => length (split "\t" r) /= 4) rs)),
-  expectEqual 1 (length (filter isCall rs)),
+  expectEqual 0 (count (r => length (split "\t" r) /= 4) rs),
+  expectEqual 1 (count isCall rs),
   callContent (filter isCall rs),
 ]
 
@@ -194,17 +195,14 @@ memoRequest dir =
   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n\{memoCall dir "2"}\n\{memoCall dir "3"}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"shutdown\",\"params\":{}}\n"
 
 memoSetup : String -> <Exec, IO, FileRead> Result String String
-memoSetup dir =
-  match (writeOk
+memoSetup dir = do
+  _ <- writeOk
     "\{dir}/lib_a.mdk"
-    "export double : Int -> Int\ndouble x = x + x\n")
-    Err e => Err e
-    Ok _ =>
-      match (writeOk
-        "\{dir}/lib_b.mdk"
-        "import lib_a.{double}\n\nexport quad : Int -> Int\nquad x = double (double x)\n")
-        Err e => Err e
-        Ok _ => writeOk "\{dir}/memo.jsonl" (memoRequest dir)
+    "export double : Int -> Int\ndouble x = x + x\n"
+  _ <- writeOk
+    "\{dir}/lib_b.mdk"
+    "import lib_a.{double}\n\nexport quad : Int -> Int\nquad x = double (double x)\n"
+  writeOk "\{dir}/memo.jsonl" (memoRequest dir)
 
 countDisplay : String -> Int
 countDisplay out = length (split "no impl of Display for H" out) - 1
@@ -885,19 +883,16 @@ main = 1
 test "mcp test gate retains warnings alongside errors" =
   withScratchDir mixedGateDiagnostics
 
-symbolPos : Int -> Int -> Json
-symbolPos line col = jObject [("line", JInt line), ("character", JInt col)]
-
 symbolRegion : Int -> Int -> Json
 symbolRegion start end = jObject [
-  ("start", symbolPos start 0),
-  ("end", symbolPos end 0),
+  ("start", positionJson start 0),
+  ("end", positionJson end 0),
   ("reason", JString "invalidDeclaration"),
 ]
 
 symbolRange : (Int, Int) -> (Int, Int) -> Json
 symbolRange (sl, sc) (el, ec) =
-  jObject [("start", symbolPos sl sc), ("end", symbolPos el ec)]
+  jObject [("start", positionJson sl sc), ("end", positionJson el ec)]
 
 symbolDiagnostic : Json -> String -> String -> Json
 symbolDiagnostic range code message = jObject [
@@ -1150,8 +1145,8 @@ budgetSymbolsWire dir =
                   (Some
                     (jArray [
                       jObject [
-                        ("start", symbolPos 0 0),
-                        ("end", symbolPos 1 2),
+                        ("start", positionJson 0 0),
+                        ("end", positionJson 1 2),
                         ("reason", JString "recoveryBudget"),
                       ],
                     ]))
@@ -1334,7 +1329,7 @@ wrapperDefaultCase dir = match boundedVerbSeconds 30 "sh" [
   Err e => fail e
   Ok (code, _, err) =>
     if code == 0 then
-      expectEqual False (contains "no built binary" err)
+      expectFalse (contains "no built binary" err)
     else
       fail "wrapper failed or created a default log: \{err}"
 
@@ -2544,7 +2539,7 @@ fmtInPlaceRun dir =
           expectEqual (Some (JBool False)) (answerIsError written),
         ],
       ),
-      ("the CLI changes it", expectTrue (wanted /= unformattedSource)),
+      ("the CLI changes it", expectNotEqual wanted unformattedSource),
       ("the written file", expectEqual (Ok wanted) (readFile messy)),
       ("the formatted file", expectEqual (Ok "g = 1\n") (readFile tidy)),
       (
@@ -2853,8 +2848,7 @@ wordSearchRun dir =
         expectTextContainsAll
           [
             "1 declaration with `greets`, `visitor` in the name, the signature or the doc comment, 1 here.",
-            "greet (value) in lib",
-            "doc: Greets a visitor by name.",
+            "greet (value) in lib", "doc: Greets a visitor by name."
           ]
           (resultText described),
       ),
@@ -2864,11 +2858,10 @@ wordSearchRun dir =
           expectTextContainsAll
             [
               "2 declarations with `visitor` in the name",
-              "greet (value) in lib",
-              "capacity (value) in lib",
+              "greet (value) in lib", "capacity (value) in lib"
             ]
             (resultText oneWord),
-          expectEqual False (contains "tally" (resultText oneWord)),
+          expectFalse (contains "tally" (resultText oneWord)),
         ],
       ),
       (
@@ -2888,7 +2881,7 @@ wordSearchRun dir =
         expectTextContainsAll
           [
             "No declaration has all of `visitor`, `zzzqq` in the name, the signature or the doc comment. 2 declarations with 1 of them, 2 here.",
-            "greet (value) in lib",
+            "greet (value) in lib"
           ]
           (resultText half),
       ),
@@ -2902,8 +2895,7 @@ wordSearchRun dir =
       ),
       (
         "a word is held whole: `visit` is not in `visitor`, nor `time` in `timed`",
-        expectEqual
-          False
+        expectFalse
           (contains "greet (value)" (resultText whole)
             || contains "timed (value)" (resultText whole)),
       ),
@@ -2963,9 +2955,8 @@ importHintRun dir =
         "an exported value, type and constructor",
         expectTextContainsAll
           [
-            "add `import lib.{shout}`",
-            "add `import lib.{Shape}`",
-            "add `import lib.{Shape(..)}`",
+            "add `import lib.{shout}`", "add `import lib.{Shape}`",
+            "add `import lib.{Shape(..)}`"
           ]
           (resultText checked),
       ),
@@ -2974,7 +2965,7 @@ importHintRun dir =
         expectTextContainsAll
           [
             "`helper` is declared in `lib` at ./lib.mdk:4, and is not exported",
-            "`Seal` is declared in `lib` at ./lib.mdk:9, and is not exported",
+            "`Seal` is declared in `lib` at ./lib.mdk:9, and is not exported"
           ]
           (resultText checked),
       ),
@@ -2986,8 +2977,7 @@ importHintRun dir =
       ),
       (
         "a name nothing declares has no help",
-        expectEqual
-          False
+        expectFalse
           (contains "`nowhere` is declared" (resultText checked)
             || contains "{nowhere}" (resultText checked)),
       ),
@@ -3842,7 +3832,7 @@ changedSaysWithout steps said unsaid = withScratchDir
             unsaid))
 
 test "medaka check --changed judges a project that reaches an edited manifest through another package" = changedSays
-  (packageChain ++ " && " ++ committed ++ " && " ++ kernNamesShared)
+  "\{packageChain} && \{committed} && \{kernNamesShared}"
   [
     "Changed: deps/kern/medaka.toml\n",
     "Taken as a changed manifest, since it writes a path named above or the directory of a changed manifest: deps/lib/medaka.toml.",
@@ -3854,12 +3844,7 @@ test "medaka check --changed judges a project that reaches an edited manifest th
 -- The package between is beside the working directory, so no manifest
 -- searched names the edited one.
 test "medaka check --changed from inside an edited package judges a project above that reaches it through a package beside" = changedSays
-  (packageChain
-    ++ " && "
-    ++ committed
-    ++ " && "
-    ++ kernNamesShared
-    ++ " && cd deps/kern")
+  "\{packageChain} && \{committed} && \{kernNamesShared} && cd deps/kern"
   [
     "Changed: medaka.toml\n",
     "Taken as a changed manifest, since its dependencies lead to a path named above or to the package of a changed manifest: ../../medaka.toml.",
@@ -3870,6 +3855,8 @@ test "medaka check --changed from inside an edited package judges a project abov
 -- The package between is one git ignores, which the search of manifests does
 -- not list.
 test "medaka check --changed follows a dependency through a package git ignores" = changedSays
+  -- A raw string cannot interpolate, and this shell text is unreadable escaped.
+  -- lint-disable-next-line rule-concat-to-interp
   (packageChain
     ++ r#" && printf 'vendor/\n' > .gitignore && mkdir vendor && mv deps/lib vendor/lib && printf '[package]\nname = "lib"\n\n[dependencies]\nkern = "../../deps/kern"\n' > vendor/lib/medaka.toml && printf '[package]\nname = "app"\n\n[dependencies]\nutil = "deps/util"\nlib = "vendor/lib"\n' > medaka.toml && "#
     ++ committed
@@ -3919,7 +3906,7 @@ test "medaka check --changed judges a project where a new directory has the name
         let (made, said) = row
         (
           made,
-          changedSays (shadowRepo ++ " && " ++ committed ++ " && " ++ made) [
+          changedSays "\{shadowRepo} && \{committed} && \{made}" [
             said,
             "Taken as a changed manifest, since",
             "has the name of a dependency, and the commit HEAD does not hold it:",
@@ -3955,7 +3942,7 @@ test "medaka check --changed judges a project where a new directory has the name
 -- The directory in the dependency's package is named once, as the reason for
 -- that package and for the root that reaches it.
 test "medaka check --changed gives a project that reaches a new directory the directory as its reason" = changedSays
-  (shadowRepo ++ " && " ++ committed ++ " && mkdir deps/util/kern")
+  "\{shadowRepo} && \{committed} && mkdir deps/util/kern"
   [
     "Taken as a changed manifest, since deps/util/kern has the name of a dependency, and the commit HEAD does not hold it: deps/util/medaka.toml, medaka.toml.\n",
     "the project, taken as changed,",
@@ -3969,7 +3956,7 @@ test "medaka check --changed finds nothing to check where the commit holds the e
     (map
       (made => (
         made,
-        changedSays (shadowRepo ++ " && " ++ made ++ " && " ++ committed) [
+        changedSays "\{shadowRepo} && \{made} && \{committed}" [
           "Nothing to check:",
           "exit 0",
         ],
@@ -4019,10 +4006,7 @@ nestedRepo =
 -- The commit holds a file where the directory is now: no `.mdk` file and no
 -- manifest differs.
 test "medaka check --changed judges a project where a file with a dependency's name became a directory" = changedSays
-  (shadowRepo
-    ++ " && echo x > util && "
-    ++ committed
-    ++ " && rm util && mkdir util")
+  "\{shadowRepo} && echo x > util && \{committed} && rm util && mkdir util"
   [
     "util is a directory now, and was not one.",
     "Taken as a changed manifest, since util has the name of a dependency, and the commit HEAD does not hold it: medaka.toml.\n",
@@ -4031,6 +4015,8 @@ test "medaka check --changed judges a project where a file with a dependency's n
 
 -- The directory came in a commit after the one the change is counted from.
 test "medaka check --changed --since counts a directory with a dependency's name that a later commit holds" = changedSays
+  -- A raw string cannot interpolate, and this shell text is unreadable escaped.
+  -- lint-disable-next-line rule-concat-to-interp
   (shadowRepo
     ++ " && "
     ++ committed
@@ -4047,6 +4033,8 @@ test "medaka check --changed --since counts a directory with a dependency's name
 -- `tools` has no tag `v1`: the commit asked there is the one that `v1`
 -- records for `tools`, which holds the directory.
 test "medaka check --changed --since asks a repository of its own for the commit recorded there" = changedSays
+  -- A raw string cannot interpolate, and this shell text is unreadable escaped.
+  -- lint-disable-next-line rule-concat-to-interp
   ("mkdir tools && (cd tools && git init -q . && "
     ++ shadowRepo
     ++ " && mkdir util && echo x > util/notes.txt && "

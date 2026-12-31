@@ -146,8 +146,7 @@ stagesIn ((_, Some (s, loc)) :: rest) =
   (s, loc) :: stagesIn (filter (notLabel s) rest)
 
 stageNames : List (String, String) -> List String
-stageNames [] = []
-stageNames ((s, _) :: rest) = s :: stageNames rest
+stageNames stages = map fst stages
 
 firstToken : String -> String
 firstToken t = match split " " t
@@ -176,17 +175,16 @@ assignedValue l = match split "\"" l
   _ => None
 
 gradedOf : String -> Option (List String)
-gradedOf perf = match assignedWords "TIME_STAGES" (lines perf)
-  None => None
-  Some t => map (o => unique (t ++ o)) (assignedWords "OP_STAGES" (lines perf))
+gradedOf perf = do
+  t <- assignedWords "TIME_STAGES" (lines perf)
+  map (o => unique (t ++ o)) (assignedWords "OP_STAGES" (lines perf))
 
 unmeasured : List String -> List String -> List (String, String) -> List String
-unmeasured _ _ [] = []
-unmeasured g ws ((s, loc) :: rest) =
-  if elem s g || elem s ws then
-    unmeasured g ws rest
-  else
-    "\{s} (emitted at \{loc})" :: unmeasured g ws rest
+unmeasured g ws stages =
+  filterMap
+    ((s, loc) =>
+      if elem s g || elem s ws then None else Some "\{s} (emitted at \{loc})")
+    stages
 
 staleRows : List String -> List String -> List String
 staleRows ws names = filter (w => not (elem w names)) ws

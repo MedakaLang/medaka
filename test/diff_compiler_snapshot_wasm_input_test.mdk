@@ -20,8 +20,7 @@ import test.{
 import fs.{makeDirAll}
 import io.{runVerb}
 import string.{
-  endsWith, startsWith, contains, lines, stripPrefix, split, join, drop,
-  replaceFirst
+  endsWith, startsWith, contains, lines, stripPrefix, split, join, replaceFirst
 }
 
 apiWitnessSource : String
@@ -161,9 +160,7 @@ legacyHit : List String -> String -> Bool
 legacyHit ls name = any (l => startsName [" ", ":"] name (dropExport l)) ls
 
 dropExport : String -> String
-dropExport l = match stripPrefix "export " l
-  Some s => s
-  None => l
+dropExport l = optionOr l (stripPrefix "export " l)
 
 legacyHits : List String -> List String -> List String
 legacyHits wasmLines supportLines =
