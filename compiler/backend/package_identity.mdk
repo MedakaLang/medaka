@@ -200,7 +200,6 @@ homeSlot (lo, hi) name = lo + posMod (hashName name) (hi - lo + 1)
 -- adding a name leaves the object code naming the others unchanged: each name
 -- takes the first free id at or after its `homeSlot`, wrapping, in the order of
 -- (home, name). The result depends on [held] and the set of names only.
-export
 assignIds : (Int, Int) -> OrdMap Int -> List String -> Option (OrdMap Int)
 assignIds (lo, hi) held names =
   let used =

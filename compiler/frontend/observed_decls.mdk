@@ -5,8 +5,8 @@
 import frontend.ast.{
   ConPayload(..), Decl(..), Field(..), FunClause(..), IfaceMethod(..),
   ImplMethod(..), LetBind(..), MethodDefault(..), Pat(..), Ty(..),
-  UseMember(..), UsePath(..), Variant(..), bareDecl, declAttrs, noBinderId,
-  noDeclLoc
+  UseMember(..), UsePath(..), Variant(..), bareDecl, declAttrs, isImport,
+  noBinderId, noDeclLoc
 }
 import frontend.ast_codec.{declsSExp}
 import frontend.decl_heads.{declHeads}
@@ -121,12 +121,6 @@ importsRead brought decls =
             Some (DUse False (UseGroup path read) loc)
         _ => Some decl)
       decls
-
-export
-isImport : Decl -> Bool
-isImport decl = match bareDecl decl
-  DUse _ _ _ => True
-  _ => False
 
 -- Whether [path] derives a qualifier among [qualifiers].
 qualifierWritten : OrdMap Unit -> UsePath -> Bool

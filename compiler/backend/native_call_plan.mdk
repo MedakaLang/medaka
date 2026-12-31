@@ -423,7 +423,6 @@ uniqueIndex reason pairs = go empty pairs
       else
         go (M.insert key value index) rest
 
-export
 buildNativeCalls : List NativeCallSpec ->
   List ExternRow ->
   List RuntimeAbiRow ->

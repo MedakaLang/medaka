@@ -557,7 +557,6 @@ freshMainName src
 -- `main : T` becomes `m : Unit -> T` with the `Unit ->` right after
 -- the colon wherever the signature's lines break.  `src` itself when it
 -- defines no top-level `main`.
-export
 renameUserMain : String -> String
 renameUserMain src =
   let starts = lineStartsOf src

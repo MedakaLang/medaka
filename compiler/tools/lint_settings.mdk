@@ -58,7 +58,6 @@ holding path settings =
 
 -- Whether an `outside` entry covers the file [key]: a path covers itself and all below
 -- it, and `dir/*` all below the directories in `dir`, but no file that is in `dir`.
-export
 leavesOut : String -> String -> Bool
 leavesOut key entry = match stripSuffix "/*" entry
   Some dir => match stripPrefix "\{dir}/" key

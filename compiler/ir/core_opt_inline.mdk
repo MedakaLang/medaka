@@ -1647,7 +1647,6 @@ signedReturn None = None
 -- The number of Core IR nodes in an expression, counted up to one past the
 -- budget.  A node of any shape `coreChildren` does not list (an unlowered
 -- match, a record) counts as over the budget, so its function is never inlined.
-export
 coreSize : CExpr -> Int
 coreSize ex = coreSizeGo [ex] 0
 

@@ -762,7 +762,6 @@ envRestrict : List String -> Env -> Env
 envRestrict = omRestrict
 
 -- [env] with each of [names] bound as an unstamped local where it is not bound yet
-export
 envExtendUnstamped : List String -> Env -> Env
 envExtendUnstamped names env =
   fold (acc x => if envHas x acc then acc else envBindUnstamped x acc) env names

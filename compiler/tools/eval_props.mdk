@@ -165,7 +165,6 @@ propResultJson (PropResult engine name status failure detail seed cases) = jObje
     ("cases", JInt cases),
   ]
 
-export
 testResultJson : String -> Int -> ExResult -> Json
 testResultJson name line result =
   jObject

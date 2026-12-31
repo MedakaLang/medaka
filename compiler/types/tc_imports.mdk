@@ -204,7 +204,6 @@ findOverlayDecl mid n ctors cur idx =
       (optionOr [] (omLookup n idx)))
 
 -- The declaration a member names, among the candidates for it.
-export
 overlayChoice : Bool -> OverlayCandidates -> Option Decl
 overlayChoice ctors found =
   if ctors then
@@ -218,7 +217,6 @@ public export data OverlayCandidates = OverlayCandidates {
   ocBareType : Option Decl,
 }
 
-export
 noOverlayCandidates : OverlayCandidates
 noOverlayCandidates = OverlayCandidates {
   ocOwnedType = None,

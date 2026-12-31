@@ -779,7 +779,6 @@ builtinRefusals terms profile file paths analysis =
 -- Why a profile does not provide a built-in, or `None` when it does: the
 -- catalog row gives the profile's column no lowering, or the built-in belongs to
 -- a process and the profile's host does not run the program as one.
-export
 lackedOn : TargetProfile -> String -> Option (GapKind, String)
 lackedOn profile name = match unprovidedOn (profileColumn profile) name
   Some gap => Some gap

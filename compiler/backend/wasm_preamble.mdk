@@ -125,7 +125,6 @@ checkPlannedHelperUses plan =
 
 -- The text of helper block [name] as [plan] selects it.  `helperManifest`
 -- (wasm_demand.mdk) states what this text defines and calls.
-export
 plannedHelperBlock : WatCall ->
   WatCall ->
   WasmDemandPlan ->

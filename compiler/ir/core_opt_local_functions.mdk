@@ -310,7 +310,6 @@ pinSite counts pins own failed scope e = match e
 
 -- [route] with each dictionary parameter [stands] answers for replaced.  `None`
 -- when a projection of one names a dictionary its instance does not list.
-export
 substituteRoute : (String -> Option Route) -> Route -> Option Route
 substituteRoute stands = rewriteRoute standing
   where

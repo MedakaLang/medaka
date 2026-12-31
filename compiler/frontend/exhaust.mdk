@@ -200,7 +200,6 @@ public export data Oracle = Oracle {
 -- `otherwise` is the prelude's `True`.  The raw guard pass has no scope, so a
 -- caller that does check supplies its own answer, because the scope walkers
 -- live in modules this one may not import.
-export
 otherwiseUnbound : Unit -> Bool
 otherwiseUnbound () = False
 

@@ -38,13 +38,16 @@ import string.{
   words,
   indexOf,
 }
-import char.{isAlphaNumAscii, isLowerAscii, isSpace}
+import char.{isLowerAscii, isSpace}
 import int
 import test.{
   Expectation(..), expectAll, expectAtLeast, expectEqual, expectationMessage,
   fail, pass, expectEach, expectEqualText, expectLessThan, expectTextContainsAll
 }
 import test_process.{underRoot}
+import arch_exports_test_support.{
+  SourceFile(..), identChar, identTokens, unusedExports, wordChar
+}
 import arch_pins_test_support.{
   fileRows, pin, risenRows, trailerLines, withTrailerHint
 }
@@ -1016,6 +1019,53 @@ test "arch_boundaries: tools.lint_fix closure matches its golden" =
 test "arch_boundaries: tools.lint_scope closure matches its golden" =
   closurePin "tools.lint_scope"
 
+-- Exports that wait for their first user, each with the text that says so.
+awaitedExports : List String
+awaitedExports = [
+  "support.hooks hookUnset",  -- compiler/support/ARCHITECTURE.md, the hooks seam
+]
+
+-- A value no other file uses is private, so that `rule-dead-code` can tell when
+-- nothing uses it at all.
+test "arch_boundaries: every exported value of a compiler module is named by an importer" =
+  match walkDir (underRoot "compiler")
+    Err e => fail "\{e}"
+    Ok paths =>
+      let files = filterMap (sourceFileAt (underRoot "compiler")) paths
+      expectEqual awaitedExports (unusedExports files)
+
+sourceFileAt : String -> String -> <IO> Option SourceFile
+sourceFileAt root path
+  | endsWith ".mdk" path = match readFile path
+    Ok text =>
+      let text = lines text
+      Some SourceFile {
+        id = modId root path,
+        text = text,
+        imports = importsOf text,
+      }
+    Err _ => None
+  | otherwise = None
+
+test "arch_boundaries: the unused-export check reads imports, comments and siblings" =
+  let file = (id, imports, text) => SourceFile { id, imports, text }
+  expectEqual
+    ["a lonely", "a said", "a mine"]
+    (unusedExports [
+      file (
+        "a",
+        [],
+        [
+          "export", "used : Int", "export lonely : Int", "export",
+          "{- | A doc. -}", "said : Int", "export", "mine : Int", "export",
+          "door : Int", "own = mine"
+        ],
+      ),
+      file ("b", ["a"], ["import a.{used}", "-- said", "x = used"]),
+      file ("c", [], ["lonely = 1"]),
+      file ("a_test", ["a"], ["mine + door"]),
+    ])
+
 -- Defined names (column-0, first word not a declaration keyword): an
 -- identifier `[a-z_][A-Za-z0-9_']*` or a parenthesised operator.
 definedName : String -> Option String
@@ -1047,13 +1097,6 @@ nameAtStart l = match toList (toChars l)
       ')' :: _ if not (isEmpty op) => Some (fromChars op)
       _ => None
   _ => None
-
-identChar : Char -> Bool
-identChar c = wordChar c || c == '\''
-
--- A character of the regex class `\w`.
-wordChar : Char -> Bool
-wordChar c = isAlphaNumAscii c || c == '_'
 
 -- The names the emitter [m] defines, over the module [m] and every `[m]_*`.
 emitterNames : List (String, List String) -> String -> S.Set String
@@ -1428,15 +1471,6 @@ generatedNameRows mods =
 -- included; comments and strings count, since the census is of text.
 importCtors : List String
 importCtors = ["DUse", "UseMember"]
-
-identTokens : String -> List String
-identTokens s = tokGo (toList (toChars s))
-
-tokGo : List Char -> List String
-tokGo cs = match dropWhile (c => not (identChar c)) cs
-  [] => []
-  rest =>
-    fromChars (takeWhile identChar rest) :: tokGo (dropWhile identChar rest)
 
 importReaderRows : List (String, List String) -> List String
 importReaderRows mods =

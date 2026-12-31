@@ -377,7 +377,6 @@ import types.scopes as Scopes
 import map as IdMap
 
 -- ── expression inference ──────────────────────────────────────────────────
-export
 infer : TcEnv -> Expr -> Mono
 infer _env (ELit l) = litType l
 -- PLAN.md #11: a source integer literal is `Num a` for a fresh `a`.  With the

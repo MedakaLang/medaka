@@ -1,7 +1,7 @@
 import frontend.ast.{
   EvEntry(..), EvId(..), EvTable, Decl(..), Expr(..), Lit(..), Pat(..), Loc,
   UsePath(..), UseMember(..), DataVis(..), Variant(..), ConPayload(..),
-  IfaceMethod(..), noDeclLoc, noBinderId, variantName
+  IfaceMethod(..), noDeclLoc, noBinderId, isImport, variantName
 }
 import frontend.desugar.{desugarIn}
 import frontend.import_qualifier.{importedModule, qualifierImport}
@@ -433,7 +433,6 @@ linkedWith instances identity state = { state |
   typeIdentity = Some identity,
 }
 
-export
 loadInput : ReplSession -> BytecodeObject -> <IO> Result String VmProgram
 loadInput state object = do
   bytes <- mapErr display (encodeObject object)
@@ -783,10 +782,6 @@ importing state _ = state
 -- for, so each later input reads it with the session's written aliases.
 qualifying : ReplSession -> List String -> ReplSession
 qualifying state path = opening state (qualifierImport path noDeclLoc)
-
-isImport : Decl -> Bool
-isImport (DUse _ _ _) = True
-isImport _ = False
 
 -- An input sees the latest value of each name, except where it declares its own.
 -- A previously compiled function keeps the module imports under which it was built.

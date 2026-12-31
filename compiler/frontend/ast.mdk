@@ -2041,6 +2041,12 @@ bareDecl : Decl -> Decl
 bareDecl (DAttrib _ d) = bareDecl d
 bareDecl d = d
 
+export
+isImport : Decl -> Bool
+isImport d = match bareDecl d
+  DUse _ _ _ => True
+  _ => False
+
 -- Every attribute over a declaration, outermost first.
 export
 declAttrs : Decl -> List Attr

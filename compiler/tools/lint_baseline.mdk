@@ -363,12 +363,10 @@ readLintExempt known cwd path = match readFile path
       [] => Ok (LintExempt cwd rows)
       r :: _ => Err (exemptMissingFileErr path r.exemptFile)
 
-export
 exemptMissingFileErr : String -> String -> String
 exemptMissingFileErr origin file =
   "\{origin}: row for '\{file}' names a file that does not exist"
 
-export
 parseLintExempt : List String ->
   String ->
   String ->

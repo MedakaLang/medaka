@@ -534,7 +534,6 @@ rawSynth name ex = "\{name} () = \{exampleInput ex}"
 -- The parsed binder of example i is replaced by `synthBinderName i`, a name no
 -- module can declare, so no declaration of a module collides with an example or
 -- is read for it, by resolve or by the interpreter.
-export
 buildSynthResults : String ->
   List Decl ->
   List Example ->

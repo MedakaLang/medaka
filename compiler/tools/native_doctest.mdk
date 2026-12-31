@@ -410,7 +410,6 @@ blameAt probe blames i rendered = match M.get i blames
 -- The example each line of a probe belongs to, by line number from 1: the
 -- lines from an example's binding up to the next binding or the first runner.
 -- [count] is the number of examples.
-export
 bindingLines : String -> Int -> List String -> M.Map Int Int
 bindingLines nonce count lines =
   -- An example of several lines has a binding for its value too.
@@ -448,7 +447,6 @@ firstWord line = match indexOf " " line
 -- The examples a failed build's [report] blames, each with its errors:
 -- [owners] is `bindingLines` of the probe written at [entry].  `None` when the
 -- report has no error, or one that does not stand in an example's binding.
-export
 exampleBlames : M.Map Int Int -> String -> String -> Option (M.Map Int String)
 exampleBlames owners entry report = match errorBlocks (splitNl report)
   [] => None

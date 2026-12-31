@@ -63,7 +63,6 @@ public export data PackageArtifact = PackageArtifact {
 -- The source of the one-line-per-module entry a loader needs to reach [ids]; `core`
 -- is the auto-prelude and is not imported. Aliased, because a bare dotted import
 -- binds no module a loader can name.
-export
 packageEntrySource : List String -> String
 packageEntrySource ids =
   join
@@ -91,7 +90,6 @@ packageDecls facts core modules =
 -- a file in the working directory takes the place of a stdlib module of its
 -- name, and a package built from it would carry a fingerprint that does not
 -- cover it.
-export
 packageStrays : String -> List (String, String) -> List String
 packageStrays root loaded =
   flatMap
@@ -207,7 +205,6 @@ buildPackage = buildPackageWith defaultPassConfig
 
 -- A package lowered with the whole-program passes on would be specialised to the
 -- modules it was lowered with, so a config that asks for them is refused.
-export
 buildPackageWith : PassConfig ->
   String ->
   List Decl ->

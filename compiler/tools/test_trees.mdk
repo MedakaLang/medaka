@@ -1019,7 +1019,6 @@ wholeHelperDrive program = HelperDrive {
 -- The program's own elaboration diagnostics: the baseline a helper pass is
 -- measured against.  A diagnostics-only drive, so it restores the evidence
 -- table the trees evaluated after it were elaborated under.
-export
 helperElabDiags : WrittenProgram -> List (String, TcDiag)
 helperElabDiags program =
   let elab =

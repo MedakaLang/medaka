@@ -1,0 +1,107 @@
+{- | Which exported values of a compiler module no other file can be using.
+
+   The answer is read from text: a value counts as used when a file that imports
+   its module has the name anywhere outside a comment line. So a name reported
+   here is unused, and an unused name goes unreported where an importer happens to
+   have another use for the word. The MCP tool medaka_find answers exactly. -}
+import list.{dropWhile, partition, span}
+import map as M
+import set as S
+import string.{endsWith, fromChars, startsWith, stripPrefix, toChars, trimLeft}
+import char.{isAlphaNumAscii, isLowerAscii}
+
+{- | A source file: its module id, its lines, and the ids it imports. -}
+public export data SourceFile = SourceFile {
+  id : String,
+  text : List String,
+  imports : List String,
+}
+
+{- | The rows `module name`, one for each exported value that needs no export.
+
+   A module's test sibling sees private names.  It needs an export only of a value
+   that the module itself does not use, which would be dead code without one. -}
+export
+unusedExports : List SourceFile -> List String
+unusedExports files =
+  let importers = M.fromListWith (++) (flatMap importerRows files)
+  files
+    |> filter (file => not (endsWith "_test" file.id))
+    |> flatMap (file => needlessIn (M.getOr [] file.id importers) file)
+
+-- [file] under each module it imports, with the words it can be naming them by.
+importerRows : SourceFile -> List (String, List (String, S.Set String))
+importerRows file =
+  let words = S.fromList (flatMap identifiersIn file.text)
+  map (m => (m, [(file.id, words)])) file.imports
+
+needlessIn : List (String, S.Set String) -> SourceFile -> List String
+needlessIn importers file =
+  let inside = usedInside file.text
+  let isSibling = (id, _) => id == "\{file.id}_test"
+  let (siblings, others) = partition isSibling importers
+  let needed =
+    name =>
+      any (S.has name << snd) others
+        || any (S.has name << snd) siblings && not (S.has name inside)
+  exportedValues file.text
+    |> filter (not << needed)
+    |> map (name => "\{file.id} \{name}")
+
+-- The words of a file's declarations, without the name each one declares.
+usedInside : List String -> S.Set String
+usedInside ls = S.fromList (go "" ls)
+  where
+    go _ [] = []
+    go current (line :: rest) = match identifiersIn line
+      [] => go current rest
+      word :: more =>
+        let declared = if startsWith word line then word else current
+        filter (/= declared) (word :: more) ++ go declared rest
+
+-- The values a file exports.  `export` stands before the signature, on its line or
+-- above it, where a doc comment may come between.
+exportedValues : List String -> List String
+exportedValues [] = []
+exportedValues ("export" :: rest) =
+  match dropWhile (l => isNone (signedName l)) rest
+    [] => []
+    signature :: more => toList (signedName signature) ++ exportedValues more
+exportedValues (line :: rest) =
+  toList (andThen (stripPrefix "export " line) signedName)
+    ++ exportedValues rest
+
+signedName : String -> Option String
+signedName line = match identTokens line
+  name :: _ if startsWith "\{name} :" line && startsLower name => Some name
+  _ => None
+
+startsLower : String -> Bool
+startsLower name = match toList (toChars name)
+  c :: _ => isLowerAscii c || c == '_'
+  [] => False
+
+identifiersIn : String -> List String
+identifiersIn line =
+  if startsWith "--" (trimLeft line) then [] else identTokens line
+
+export
+{- | The identifiers of a text, in order. -}
+identTokens : String -> List String
+identTokens s = tokGo (toList (toChars s))
+
+tokGo : List Char -> List String
+tokGo cs = match dropWhile (not << identChar) cs
+  [] => []
+  rest =>
+    let (word, more) = span identChar rest
+    fromChars word :: tokGo more
+
+export
+identChar : Char -> Bool
+identChar c = wordChar c || c == '\''
+
+export
+{- | Whether `c` is of the regular expression class `\w`. -}
+wordChar : Char -> Bool
+wordChar c = isAlphaNumAscii c || c == '_'

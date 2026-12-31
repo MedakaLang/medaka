@@ -123,7 +123,6 @@ import string.{join}
 sep : String
 sep = "\t"
 
-export
 nsVal : String
 nsVal = "val"
 

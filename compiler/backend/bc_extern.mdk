@@ -87,7 +87,6 @@ checkInlineOwners index (name :: rest) = match M.get name index
 -- The VM shares the native value ABI. Its runtime extern column derives from
 -- native catalog rows; the eval column deliberately lacks native facilities.
 -- This is an emission plan, not evidence that the VM dispatcher implements it.
-export
 buildVmExterns : List ExternRow ->
   List OpcodeRow ->
   Result VmExternFault (M.Map String VmLowering)

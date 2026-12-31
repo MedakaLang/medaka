@@ -145,7 +145,6 @@ public export data ScratchProbe = ScratchProbe {
 
 -- The scratch project's manifest: its [project] name, its `[dependencies]`
 -- as (name, path) and its `[foreign-libraries]` as (name, directory).
-export
 scratchManifestText : String ->
   List (String, String) ->
   List (String, String) ->

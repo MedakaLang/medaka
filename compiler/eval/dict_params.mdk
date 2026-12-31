@@ -58,7 +58,6 @@ isInheritedEntry mname word = match omLookup mname !inheritedEntryRef
   Some words => omHasKey word words
   None => False
 
-export
 buildMethodReqCounts : Option DispositionTable ->
   List Decl ->
   List ((String, String), Int)

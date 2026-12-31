@@ -834,7 +834,6 @@ typeOnlyCtorRows known prog =
     (carriedPaths FullView prog)
 
 -- One import's rows of `typeOnlyCtorRows`, as (constructor, type).
-export
 typeOnlyCtors : UsePath -> ModuleExports -> List (String, String)
 typeOnlyCtors (UseGroup _ members) exp =
   flatMap

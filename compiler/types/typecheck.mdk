@@ -2427,8 +2427,7 @@ autoPrintEvidence mctx mid scope iface tau =
 -- entry is last in dependency-first order.
 --
 -- A no-import (1-module) file reaches here too, via the 1-module wrappers
--- `checkOneScheme` / `checkOneDiags` / `checkOneToLinesWithRuntime` /
--- `checkOneErrorsWithRuntime`, each of which calls this function with a SINGLETON
+-- `checkOneScheme` / `checkOneDiags` / `checkOneToLinesWithRuntime`, each of which calls this function with a SINGLETON
 -- module list.  So every clause below must be correct on a 1-module graph, not
 -- merely defensible on one. A single-file check exercises the singleton clause
 -- of `foldModules` and the whole-graph coherence prepend.
@@ -2542,10 +2541,6 @@ checkModulesEntryReportOut inputs resolved =
 -- singleton-list clause (`[(mid, prog)]`) already IS the degenerate one-entry case,
 -- run through the identical preamble every N-module call gets.  The
 -- `ResolvedProgram`'s one module is the program's own module id.
--- `checkModulesEntryFull` has previously only been reached with 2+-module
--- graphs (`checkModulesEntryReport`/`checkModulesEntryHasErrors`, both
--- import-bearing-only per its own header comment) — this is its first
--- 1-module caller.
 export
 checkOneScheme : DriveInputs -> ResolvedProgram -> List (String, Scheme)
 checkOneScheme inputs resolved =

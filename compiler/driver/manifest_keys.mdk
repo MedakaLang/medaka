@@ -129,7 +129,6 @@ packageNameOf ls = match firstValue (== "package") "name" ls
 -- names one.  A project that names one is built and tested with exactly that
 -- release, so a release other than this compiler's own is a fault, and so is a
 -- value that is not a string.
-export
 requiredCompilerOf : List ManifestLine -> Result KeyFault (Option String)
 requiredCompilerOf ls = match firstValue (== "package") "medaka" ls
   Some (_, TString wanted) if wanted == medakaVersion => Ok (Some wanted)

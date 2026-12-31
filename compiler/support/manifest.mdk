@@ -576,7 +576,6 @@ holdsNames section =
 
 -- The value of the first line of [key] under the header [section] among [ls]
 -- (`linesOfKey`).
-export
 firstKey : String -> String -> List ManifestLine -> Option TomlValue
 firstKey section key = firstKeyWhere (== section) key
 

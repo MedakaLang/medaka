@@ -113,7 +113,6 @@ headName (TyTuple []) = "Unit"
 headName _ = ""
 
 -- The kind of block a node is, with its statements; `None` for any other node.
-export
 blockOf : Expr -> Option (BlockKind, List DoStmt)
 blockOf e = match unwrapLoc e
   EBlock stmts => Some (PlainBlock, stmts)
@@ -155,7 +154,6 @@ plainBlockAt stmtFindings ix scopes path _ e = match blockOf e
 -- The verdict for one statement of a block.  `file` is the path of the file the
 -- block is in, so a top-level head reads that file's own rows and not those of
 -- another file that declares the same name.
-export
 discardVerdict : ProjectIndex -> FileScopes -> String -> DoStmt -> Verdict
 discardVerdict ix scopes file (DoLet _ _ PWild rhs _) =
   callVerdict ix scopes file rhs

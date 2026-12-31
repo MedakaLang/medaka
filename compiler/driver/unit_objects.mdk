@@ -48,7 +48,6 @@ unitObjectJobs () = match stringToInt (envOr "MEDAKA_CODEGEN_JOBS" "")
 
 -- Whether [name] is the name a unit store gives a unit's IR: a SHA-256 in hex
 -- and `.ll`.
-export
 isStoredUnit : String -> Bool
 isStoredUnit name =
   endsWith ".ll" name
@@ -61,7 +60,6 @@ isHexDigit c = c >= '0' && c <= '9' || c >= 'a' && c <= 'f'
 -- The directory of the store at [store] that holds the objects [cc] makes
 -- under [flags].  The compiler's own version is in its name, so another
 -- compiler, or other flags, never read these.
-export
 unitObjectDir : String -> String -> List String -> <IO> Result String String
 unitObjectDir store cc flags = do
   version <- ccVersionText cc

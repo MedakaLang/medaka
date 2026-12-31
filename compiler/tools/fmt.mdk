@@ -36,7 +36,7 @@
 
 import frontend.ast.{
   DataVis(..), Variant(..), ConPayload(..), Decl(..), Loc(..), bareDecl,
-  declNameLoc
+  declNameLoc, isImport
 }
 import tools.printer.{
   render,
@@ -302,10 +302,6 @@ isDataDeclF : Decl -> Bool
 isDataDeclF (DData { dataOrigin = _ }) = True
 isDataDeclF (DAttrib _ inner) = isDataDeclF inner
 isDataDeclF _ = False
-
-isImportDecl : Decl -> Bool
-isImportDecl (DUse _ _ _) = True
-isImportDecl _ = False
 
 -- A single-variant record-style data decl (`data X = X { f : T, ... }`).  Its
 -- per-field trailing comments cannot be carried by the per-VARIANT vcommentsFor
@@ -633,7 +629,7 @@ stepExprDecl : FmtState ->
 stepExprDecl (FmtState pieces2 cs1 vlines1 _cursor1 _started1 placed1) srcLines commas decl line endLine =
   let interior = filterList (isInterior line endLine) cs1
   setComments (map (toPComment srcLines) interior) (endLine + 1)
-  setImportForced (isImportDecl decl && anyCommaWithin line endLine commas)
+  setImportForced (isImport decl && anyCommaWithin line endLine commas)
   let declStr0 = render (printDecl decl)
   let leftover = takeLeftoverComments ()
   let placedNow = commentsPlaced ()

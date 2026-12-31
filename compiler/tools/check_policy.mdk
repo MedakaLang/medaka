@@ -123,7 +123,6 @@ askedPolicy (PolicyFile file text) =
 -- An entry is a label or `module.label`.  A grant with a value is a line of
 -- a policy file, which `--policy` reads and nothing here does: one syntax
 -- says what a key, a string and a table mean.
-export
 allowedPolicy : String -> Result String RunPolicy
 allowedPolicy text
   | any (mark => hasText mark text) ["\n", "\"", "[", "{"] = Err valuedText
@@ -213,7 +212,6 @@ isNamed text = go False (chars text)
 -- written to grant, a table as one entry with its axes.  The domain [domainOf]
 -- gives a key shapes the text only (a Set's members are shown together); a
 -- verdict reads each label's own (`decidingEntries`).
-export
 grantLabels : (String -> Option Param) -> RunPolicy -> List String
 grantLabels domainOf policy =
   flatMap

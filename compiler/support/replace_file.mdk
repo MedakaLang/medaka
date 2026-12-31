@@ -30,7 +30,6 @@ unchanged file seen = do
     Err "changed since it was read; nothing was written"
 
 -- Replace [file] with [text], once [ready] agrees just before the rename.
-export
 replaceWith : String ->
   String ->
   (Unit -> <IO> Result String Unit) ->

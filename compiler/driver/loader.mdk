@@ -2113,7 +2113,6 @@ contextRootOf graph roots path found homeRoot =
 -- one project).  Answers the subject's key (`canonicalPathId`).  The relation is
 -- physical, never a module-id comparison: stdlib ids are bare names, so a user root's
 -- `net_test.mdk` is not the sibling of stdlib `net`.
-export
 siblingSubjectId : List (String, String) ->
   List String ->
   String ->
@@ -3554,7 +3553,6 @@ public export data JudgedLoad = JudgedLoad {
 -- `packageGraphOfTyped` beside what the judgement read, on either outcome.  The
 -- package of an entry with no directory is the stdlib root, which holds no
 -- manifest.
-export
 judgeGraphOfTyped : List String -> String -> <IO> GraphJudged
 judgeGraphOfTyped roots typed = match entryDirectory typed
   Some _ =>

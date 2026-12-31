@@ -44,7 +44,6 @@ scalarHead RTU8 = Some "U8"
 scalarHead RTCon = None
 scalarHead RTValue = None
 
-export
 operandHead : EmitState -> FramedNode -> Option String
 operandHead state node = match node.source
   CBinPrim ("+" | "-" | "*" | "/" | "%") _ _ tag _ if tag /= "" => Some tag

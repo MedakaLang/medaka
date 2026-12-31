@@ -121,7 +121,6 @@ public export data Group = Group {
 -- with the arguments after it, and does nothing for any other argument, which
 -- leaves a transcript no member's reader accepts.  A member with no entry is
 -- imported, so that the build loads it, and has no arm.
-export
 dispatcherSource : String -> List GroupMember -> String
 dispatcherSource nonce members =
   joinNl
@@ -286,7 +285,6 @@ memberOffer label target = do
   if fileExists offer.goBuilt then Some offer else None
 
 -- The offer the offer file [text] holds for the real path [target].
-export
 offerIn : String -> String -> String -> Option GroupOffer
 offerIn label target text =
   find

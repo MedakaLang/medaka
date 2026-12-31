@@ -34,7 +34,6 @@ manifestPathOf stdlibDir entry =
 -- verb that loads.  The graph also judges `[target]`, beside every other
 -- fault of the manifest, so a verb does not report this `Err`: it selects no
 -- profile and its load reports the manifest.
-export
 manifestProfileOf : String ->
   String ->
   <IO> Result LoadError (Option TargetProfile)
@@ -83,7 +82,6 @@ selectProjectProfile None stdlibDir entry =
 -- `entry`, or no profile when it cannot be read.  A long-lived process calls
 -- this once per analysis, so a failed selection must not leave the previous
 -- project's profile behind.
-export
 carryProjectProfile : Option String ->
   String ->
   String ->

@@ -276,15 +276,12 @@ Reinstall: `cp .githooks/pre-commit "$(git rev-parse --git-common-dir)/hooks/pre
 `--no-verify` bypasses it. With `medaka` unbuilt, it refuses (exit 1, #437); `MEDAKA=<path>` points it at a binary.
 - **[H-FMT]** `medaka fmt --write <abs path>` then re-`git add` (bare `fmt` is read-only). The
   tree is not fully fmt-clean; to see the current set: `make fmt-clean-census`.
-- **[H-LINT]** All rules gated. Run `medaka lint` on what you touch; read the output, because
-  the exit code is 1 for a usage error, a finding whose rule `--deny=<rules>` names (a rule-name
-  list, not a path; no `all`), or a file whose count is over, or has no row in, its
-  `--baseline=<file>` (#1822). `--only` and `--disable` filter before `--deny` and the baseline,
-  so they can suppress exit 1.
-  Suppress with `-- lint-disable-next-line <rule>`. `--fix` bails on decls with interior
-  comments.
-  Rule lists come from `medaka lint --list-rules`, never a hand copy; internal-scope rules run
-  only under `--internal` or `[lint] internal = true`. New rule: `add-lint-rule` skill.
+- **[H-LINT]** Run `medaka lint <file>` on what you touch: `medaka-lint.toml` gives it the hook's
+  and CI's verdict. `medaka lint --changed [--since <rev>]` prints only what your change added,
+  findings across files included. A `gated` rule may not fire; a `baselined` one may not pass its
+  count. `--only`, `--disable` filter first, so they can hide a failure. Suppress with
+  `-- lint-disable-next-line <rule>`. `--fix` bails on decls with interior comments. Rules:
+  `medaka lint --list-rules`, never a hand copy. New rule: `add-lint-rule` skill.
 - **[H-SNAPSHOT]** Check only: `make snapshot-check`. Bless with
   `sh test/snapshot_bless.sh --bless <file>` and stage `test/snapshots/`.
   **[H-SNAPSHOT-NEW]** For a new source file use `--new` (suite-wide), then re-run the check.

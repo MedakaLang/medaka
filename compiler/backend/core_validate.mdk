@@ -292,7 +292,6 @@ validatePlanImplGroups (CProgram _ _ _ impls _ _) plan =
 -- program that drops every impl of a method no reachable body names, so an
 -- instance's table there has empty fills, which the wasm emitter fills with a
 -- trap (`wasm_emit.slotFunctionW`).
-export
 validateMethodTables : Backend -> EmitPlan -> CProgram -> List String
 validateMethodTables WasmBackend _ _ = []
 validateMethodTables _ plan _ =

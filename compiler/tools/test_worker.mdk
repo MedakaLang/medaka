@@ -234,7 +234,6 @@ attributeEvalAbort requests propDetail testDetail (Some (finished@(EvalWorkerRow
 -- worker's stderr, and without one the first non-empty line (`abortLine`).  In a
 -- checked program the only name the interpreter finds no value for is an extern it
 -- does not implement, which a compiled engine may.
-export
 workerAbortDetail : String -> Int -> String -> String
 workerAbortDetail summary code stderr =
   let quoted = abortLine (splitNl stderr)

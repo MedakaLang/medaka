@@ -49,7 +49,6 @@ programProfile (CheckedEntry entry protocol) outputs =
 -- element the runtime would not read back as one line: the profile may be
 -- wider than the checked row and never narrower.  A label of the program's
 -- own is no host label, whatever it is called.
-export
 manifestProfile : CapabilityManifest -> String
 manifestProfile manifest =
   let host = filter (atom => isBuiltin atom.origin) manifest.atoms

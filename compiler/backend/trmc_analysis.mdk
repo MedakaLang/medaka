@@ -1012,7 +1012,6 @@ dispCallsRoot : (String -> String) -> String -> CExpr -> Bool
 dispCallsRoot cf root e = contains root (allCallHeads cf e)
 
 -- Every variable [e] mentions, canonicalized by [cf], in source order.
-export
 allCallHeads : (String -> String) -> CExpr -> List String
 allCallHeads cf e =
   reverseL

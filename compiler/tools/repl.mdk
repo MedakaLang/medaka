@@ -27,7 +27,7 @@
 --   * Non-parse errors lack source locations (compiler AST is location-stripped).
 --   * No :load / :reload commands.
 
-import frontend.ast.{Decl(..), DataVis(..), Ns(..)}
+import frontend.ast.{Decl(..), DataVis(..), Ns(..), isImport}
 import frontend.parser.{
   parseLocatedResult, parseResult, ParseError, parseErrorLine, parseErrorCol,
   parseErrorMessage
@@ -182,14 +182,12 @@ userSchemes ((n, s) :: rest) known
   | otherwise = (n, s) :: userSchemes rest known
 
 -- No module a session imports has it: a module id is a dotted path of names.
-export
 sessionModuleId : String
 sessionModuleId = "$repl"
 
 -- The walk a session line resolves under: the internal-extern guard on, the
 -- session module exempt from it when [trust] says so, and the modules it imports
 -- judged as [imported] says.
-export
 sessionWalk : EntryTrust -> Imported -> List Decl -> List Decl -> ResolveWalk
 sessionWalk trust imported runtimeDecls preludeDecls = { openWalk runtimeDecls preludeDecls |
   rwAllowInternal = False,
@@ -214,7 +212,6 @@ public export data Imported = Imported {
 }
 
 -- What a session that imports nothing holds.
-export
 nothingImported : EntryTrust -> Imported
 nothingImported trust = Imported {
   imports = [],
@@ -325,10 +322,6 @@ runPipeline src newDecls =
       let written = filter (d => not (isImport d)) (flatMap snd inputs)
       runSession session imported (desugar (imported.imports ++ written))
 
-isImport : Decl -> Bool
-isImport (DUse _ _ _) = True
-isImport _ = False
-
 runSession : Session -> Imported -> List Decl -> <IO> PipelineResult
 runSession session imported combined =
   let preludeDecls = session.sePrelude
@@ -419,7 +412,6 @@ probeSession inputs =
 -- the child cannot be set up.  The message names the line within the session
 -- source, which is the only place a location survives the child's abort.  The
 -- child's `main` is the probe's own, which does nothing.
-export
 initFailure : String -> String -> <IO> Option String
 initFailure medaka src =
   let root = scratchRoot ()

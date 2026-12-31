@@ -32,7 +32,6 @@ import support.timer.{perfEnabled, now, emitPhaseAO, emitTotalA, allocSnap}
 import support.opcount.{setOpCounting, opSnap}
 import support.util.{listLen}
 
-export
 oracleMain : Unit -> <IO> Unit
 oracleMain () = match args ()
   _ :: corePath :: targetPath :: _ => run corePath targetPath
