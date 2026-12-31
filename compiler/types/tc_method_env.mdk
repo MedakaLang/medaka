@@ -630,7 +630,7 @@ reexportedMethodsOf acc ifaces path =
           (map fst bs
             ++ ifaceNamedMethodNames path (optionOr [] (omLookup mid ifaces)))
 
--- ── #1354 unit A: the interface rows a module carries (`meIfaceExports`) ──────
+-- ── the interface rows a module carries (`meIfaceExports`) ──────
 -- `mid → [(interface name as this module provides it, the method names it admits)]`,
 -- folded dependency-first by `methodEnvGo`.  Read only through `nameableIfaceRows`.
 --
@@ -716,7 +716,7 @@ reexportedIfaceMethodsOf acc path = match omLookup (useModId path) acc
   None => []
   Some src => selectIfaceRows path src
 
--- ── S1-NS (RULED 2026-08-08): the rows of [src] a use-path admits ──────────
+-- ── S1-NS: the rows of [src] a use-path admits ──────────
 -- `docs/spec/SHADOW-SEMANTICS.md` S1-NS (a): S1's right operand is the PER-METHOD UNION of
 -- the two namespaces.  A row `(I, ms)` is NARROWED, not merely kept or dropped:
 --
@@ -736,21 +736,14 @@ reexportedIfaceMethodsOf acc path = match omLookup (useModId path) acc
 --     catch it.  A bare import brings IMPLS into scope, which S2 governs; it binds no NAMES,
 --     which is all S1 asks about.
 --
--- per method, not per row, and this is measured rather than stylistic: `import ifc.{tag}`
--- leaves a sibling method UNBOUND (*"Unbound variable: size. (Did you forget to
--- 'import ifc.{size}'?)"*), so admitting the whole row because the list names ONE method
--- makes a DIFFERENT name dispatch-eligible on evidence that says nothing about it.  That
--- over-approximates both namespaces at once, and it is what silently replaced a module's own
--- top-level `size` with a foreign impl body (777 where 42 is correct, exit 0, no diagnostic
--- on any verb — `test/shadow_fixtures/d23_definer_sibling_method_silent/`).
+-- Per method and not per row: `import ifc.{tag}` leaves a sibling method unbound, so the
+-- whole row would make a name dispatch on evidence that says nothing about it, and an impl's
+-- body would replace a module's own `size`
+-- (`test/shadow_fixtures/d23_definer_sibling_method_silent/`).
 --
--- one selector, used on the import arm **AND** THE RE-EXPORT ARM.  S1-NS makes the two
--- symmetric: `export import ifc.{size}` must admit `size` one hop down exactly as
--- `export import ifc.{Sizeable}` admits the row.  An implementation whose arms evaluate
--- different namespaces is enumerated NON-CONFORMANT, and it was live here — a method-name
--- re-export chain that `main` builds and runs at 50 failed `build` with `E-PANIC: arg-tag
--- dispatch on impl type that owns no constructors`.  Keeping this ONE function is what makes
--- that unrepresentable rather than merely fixed (`i20_importer_method_reexport_chain/`).
+-- The import side and the re-export side share this selector, as S1-NS makes them symmetric:
+-- `export import ifc.{size}` admits `size` one hop down exactly as `export import
+-- ifc.{Sizeable}` admits the row (`i20_importer_method_reexport_chain/`).
 export
 selectIfaceRows : UsePath ->
   List (String, List String) ->
@@ -763,24 +756,11 @@ selectIfaceRows path src = match importedBindings path
 -- TYPE arm: the list names the interface → the whole row.  VALUE arm: it does not → only
 -- the methods it names.  An empty narrowing contributes no row at all.
 --
--- known deviation from S1-NS (a)(ii), and it is observable today.  [named] is built from
--- the member ORIGIN spellings (`map fst bs`), so `import ifc.{size as sz}` admits `size` —
--- the name in the DEPENDENCY — while the only name this module can write for that method is
--- `sz`.  S1-NS (a)(ii) says the admitted name must be the CALLABLE one.
---
--- An earlier version of this note claimed the deviation was "unobservable today because
--- member-ALIASED method imports are independently broken".  both halves are false, measured:
--- `import ifc.{size as sz}` then `sz "ab"` prints 7, so aliased method imports work fine;
--- and a program does reach the difference — with a standalone `size` imported from `fmod`,
--- adding `import ifc` prints 99 while adding `import ifc.{size as sz}` prints 7, the two
--- differing only in that second import line.  Under the clause, 99 is correct for BOTH: the
--- alias case gives this module no way to write `size` for the method, so `size` unambiguously
--- denotes `fmod`'s standalone.
---
--- not fixed here, deliberately.  It is NOT a regression — base prints 7 too, so the alias arm
--- is exactly where this unit changes nothing — and any fix is a behaviour change on a fresh
--- axis that no ruling has been written for.  Pinned instead, so it self-drains:
--- `test/shadow_fixtures/i22_importer_member_alias_not_nameable/`.
+-- A known deviation from S1-NS (a)(ii), which admits the name the module can call.  [named]
+-- holds the member's spelling in the dependency (`map fst bs`), so `import ifc.{size as sz}`
+-- admits `size`, while the module can write only `sz`.  With a standalone `size` imported
+-- from `fmod`, `size` then means the method where the clause would have `fmod`'s:
+-- `test/shadow_fixtures/i22_importer_member_alias_not_nameable/` pins that.
 --
 -- A member alias reaches this selector as written on every driver
 -- (`renameAliasedMethodsIn` rewrites only module aliases), so `fst b` and `snd b` differ

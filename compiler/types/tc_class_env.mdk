@@ -283,18 +283,9 @@ ceInsertRow r env = ClassEnv { env |
   ceByKey = regInsertK (ceRowKey r) r env.ceByKey,
 }
 
--- THE ONE `CE` READ ACCESSOR — the ordinal-filtered lookup routed through
--- `declEnvVisibleAt`.  `IE` reads are scoped by the env's `ieScope`, not by the
--- ordinal, so `CE` and the name tables are what keep this predicate live.  Looks up by IDENTITY rather than collecting a
--- candidate set, per the shape argued at `ClassEnv` above.
---
--- This said "no caller today — construction only, per this unit's bar" while it was
--- #1519's. Production callers include `ceSlotKindsAt` (graded impl-head kinds),
--- `ifaceDfsCycleOneSuper` following a superinterface edge by identity, and
--- `ceMethodTyAt` checking impl bodies; `ceRowsVisibleAt`/`ceRowsOwnedBy` are its population peers on the
--- same ordinal predicate.  Anything reaching `ceByKey` directly instead of through
--- here would bypass `declEnvVisibleAt` and silently widen the `CE` axis — which
--- the name axis keeps on the ordinal; instance candidacy is the env's scope.
+-- The interface of identity [key], if the module at ordinal [cur] sees it.  A reader for a
+-- module comes through here or through `ceRowsVisibleAt` and `ceRowsOwnedBy`: one that read
+-- `ceByKey` itself would skip `declEnvVisibleAt` and see the interfaces of later modules.
 export
 ceLookupAt : RegKey -> Int -> ClassEnv -> Option CeRow
 ceLookupAt key cur env = do
@@ -341,12 +332,8 @@ ceSlotKindsAt key cur i env = do
 -- It goes through `ceLookupAt`: a read of `ceByKey` of its own would skip
 -- `declEnvVisibleAt` and see interfaces of later modules.
 --
--- MISS POLICY, and it is the unit's primary hazard: `None` means "no interface of
--- that IDENTITY is visible here", and `implCompletenessMsgsOfMap`'s `None` arm is `[]`
--- — i.e. a miss produces NO diagnostic, a silent accept.  That is a severity
--- INCREASE relative to a wrong-but-loud answer, so the population equality this
--- lookup rests on is what the unit owes evidence for, not the key (which does not
--- move on the Module arm — see `CeRow`'s field paragraph).
+-- `None` means that no interface of that identity is visible, and `implCompletenessMsgsOfMap`
+-- then reports nothing: resolve has rejected an `impl` whose interface is not in scope.
 export
 ceRequiredAt : RegKey -> Int -> ClassEnv -> Option (List String)
 ceRequiredAt key cur env = map ceRowRequired (ceLookupAt key cur env)

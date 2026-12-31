@@ -1,11 +1,8 @@
--- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
--- envelope (`DataEnv`, `DeclEnvs`: accessors, visibility, the reach/import index and the import
--- site it finds (`importLocFor`), the export and definer tables; their construction from
--- declarations is `tc_decls`), the identity keys (including the built-in classes' spellings and
--- references, `builtinClassName`, `builtinIfaceRef`), the imported-binding rows
--- (`importedBindings`), the alias table's two ordinal projections
--- (`aliasUniverseAt`, `aliasOwnAt`), and the term environment (`TcEnv` extension and lookup);
--- which names an import makes visible is `tc_scope`.
+-- What a module sees of the graph's declaration envelope (`DataEnv`, `DeclEnvs`): the rows
+-- at its ordinal, its imports and the site of one, the names a module exports and who
+-- defines them, and the aliases it reads.  Also the identity keys of a type and an interface
+-- (`tyTabKey`, `ifaceTabKey`, `oblIfaceKeys`) and the built-in classes (`builtinIfaceRef`).
+-- The envelope is built in `tc_decls`; which names an import makes visible is `tc_scope`.
 --
 -- Spec: DICT section 8 (identity-keyed tables).
 --
@@ -107,10 +104,8 @@ aliasOwnAt cur entries =
       if ad.adOrd == cur then Some (key, (ad.adParams, ad.adRhs)) else None)
     entries
 
--- #1675: the `deAmbigValues` peer of `graphPubDefiners`.  A driver that never built an
--- envelope (Flat / loader-less) reads the empty map and answers `[]`, so the ambiguity
--- check FAILS OPEN there — the same discipline `memberDefinerRow`'s fallback takes for
--- an absent graph, and the reason a single-file program can never trip this diagnostic.
+-- The values of [mid] that two imports bring in, and the modules that define them.  A
+-- driver with no envelope reads the empty map: a single file has no such name.
 export
 graphAmbigValues : GraphCtx -> String -> List (String, List String)
 graphAmbigValues gctx mid =
@@ -118,12 +113,8 @@ graphAmbigValues gctx mid =
     None => []
     Some rows => rows
 
--- ── RefinementDomain interface (design §2.1): dtop/dsub/djoin/dmeet/drender ──
--- Stage 1: only ⊤ params (PUnit / PPrefix None) ever occur; the STRUCTURE is
--- what Stage 2's Prefix analysis plugs into.  A label's domain is fixed by its
--- declaration; dtopFor picks the ⊤ of the label's domain (all PUnit in Stage 1).
--- ⊤ parameter for a label's domain (design §2.1): consults the registry;
--- labels with no Prefix entry are atomic ⇒ PUnit.
+-- The top of the parameter domain [label] is declared with; a label with no entry in the
+-- registry is atomic, and its parameter `PUnit`.
 export
 dtopFor : GraphCtx -> EffLabel -> Param
 dtopFor gctx label =
@@ -190,31 +181,13 @@ tyTabKey o n = tabKeyOf NsType o n
 -- So both sides name the DECLARING module and the two meet — that agreement,
 -- not the miss policy, is what makes this key work.  One function, `stampOneModule`
 -- (`resolve.mdk`), produces both layers.
--- ── MISS POLICY: a miss ABSTAINS.  Derivation ─────────────────────────────
--- Both readers already abstain on a miss and this unit does not change that:
---   * `implCompletenessMsgsOfMap`'s `None` arm is `[]` with the pre-existing
---     comment "unknown interface (reported elsewhere) → skip".  An `impl` of
---     an interface that is genuinely not in scope is reported by RESOLVE
---     (`R-*`), so a second complaint here would be a worse-worded duplicate.
---   * `checkGradedImplTys`' `_ =>` arm is `()`, and its own doc-comment
---     already names the legitimate miss (a NON-graded interface, which
---     records an all-`KType` row and is filtered by `kindIsIndex`).
--- "Miss ⇒ hard diagnostic" is therefore not available for either, and it is
--- not a residual: with an identity key the ONLY new miss is "this impl's
--- interface resolved to a module that declares no such interface", which
--- cannot happen for an accepted program — resolve rejects the impl first.
 --
+-- A miss reports nothing (`implCompletenessMsgsOfMap`, `checkGradedImplTys`): resolve has
+-- rejected an `impl` whose interface is not in scope, and a second report here would be a
+-- worse worded duplicate.
 export
 ifaceTabKey : TyConOrigin -> String -> TabKey
 ifaceTabKey o n = tabKeyOf NsIface o n
-
--- Build the envelope from the prelude + the loader's dependency-first module list.
--- Must run AFTER the driver's `stampGraphTyOrigins`, for the same reason
--- `meExports` must: identity lives on the decls, so an envelope built
--- from the unstamped tree would carry a different one.  The one call site
--- (`graphPreamble`) sits after the driver's stamp.  The prelude row is passed in
--- separately so the fold can be RESUMED from it -- see `buildDeclEnvs` below and
--- `DeclEnvAcc`.
 
 -- Whether the reader at ordinal [cur] is row [m]'s test sibling, which sees the row
 -- as the row's own module does (`docs/design/TEST-SIBLING-ACCESS-DESIGN.md` §3.1).
@@ -224,45 +197,25 @@ declEnvSiblingSees : Int -> DeclEnvModule -> Bool
 declEnvSiblingSees cur m =
   m.demSiblingOrd == Some cur && declEnvVisibleAt cur m.demOrd
 
--- The graph's decls in ordinal order.  `++` is associative, so this is the same
--- LIST VALUE the two drivers built as `coreDecls ++ flatMap snd modules` — that
--- equality is what makes replacing their inline concats byte-identical.
+-- The graph's declarations in ordinal order.
 export
 declEnvDeclsOf : List DeclEnvModule -> List Decl
 declEnvDeclsOf modules = flatMap (m => m.demDecls) modules
 
--- the ordinal filter for the **NAME/DECLARATION** axis: the alias table, the ctor
--- overlay pool, the field-owner multimap and the data param-kind table (plus
--- `CE`'s two lookups) read it.  Instance candidacy does not: it is the import
--- closure carried by the env's scope (`ieScope`), not an ordinal.
---
--- `docs/spec/DICT-SEMANTICS.md` keeps the two axes apart by name: *"I5 does NOT
--- extend that price to NAMES … I5's subject is `match(IE, C τ̄)`."*  One of the
--- four tables is a NARROWING (the paragraph on `declEnvVisibleTo` below records it
--- MEASURED on this tree), and §5 R2's two enumerated exceptions are both
--- widenings, so an instance-candidacy licence cannot be applied to them.  Route a
--- new ordinal test through the predicate that matches its SUBJECT, never an
--- open-coded `<=`.  Widening any reader of this predicate is a separate unit with
--- its own fixtures; it is not a side effect of anything.
+-- The ordinal filter of the name tables: the alias table, the constructor overlays, the
+-- field owners, the kinds of type parameters and `CE`'s lookups read it.  Which impls answer
+-- a goal is another question: the import closure the env's scope carries (`ieScope`), not an
+-- ordinal.  `docs/spec/DICT-SEMANTICS.md` keeps the two apart, "I5 does NOT extend that price
+-- to NAMES", so a test on ordinals goes through this predicate and never an open-coded `<=`.
 export
 declEnvVisibleAt : Int -> Int -> Bool
 declEnvVisibleAt cur entryOrd = entryOrd <= cur
 
 -- The ordinal of [mid], or `0 - 1` when the envelope holds no row for it.
--- FAIL-CLOSED deliberately: at `-1` `declEnvVisibleAt` rejects every entry, so a
--- reader arriving with an unknown module id LOSES declarations and produces a
--- reject (loud), instead of gaining the whole graph early and producing a silent
--- accept.  `buildDeclEnvs` gives the prelude and every module a row, so the miss
--- is unreachable from a drive.
---
--- "FAIL-CLOSED" IS A claim about the reader, not about this function, and since
--- There are readers of the opposite polarity.  The argument above holds
--- for a reader that CONSUMES declarations to build something — losing them shrinks a
--- universe and the missing entry is reported.  It INVERTS for a reader that consumes
--- declarations to CHECK them: at `cur = -1`, `ceRowsVisibleAt`/`ceRowsOwnedBy` return
--- `[]` and `ceLookupAt` misses everything, so W1 acyclicity, phantom-method rejection
--- and the graded impl-head kind check all have nothing to iterate and become SILENT
--- ACCEPTS.  Same `-1`, opposite severity direction.
+-- At `-1` `declEnvVisibleAt` rejects every entry.  A reader that builds something from
+-- declarations then loses them, and the missing entry is reported.  A reader that checks
+-- declarations has nothing to check and accepts silently (`ceRowsVisibleAt`,
+-- `ceRowsOwnedBy`, `ceLookupAt`).
 --
 -- The checking readers are guarded, at the module's entry rather than one by one:
 -- `checkBodyImpl` pushes `T-INTERNAL-ORDINAL` before any module-keyed read, and
@@ -283,14 +236,6 @@ ordOfIndex : String -> OrdMap Int -> Int
 ordOfIndex mid index = match omLookup mid index
   Some k => k
   None => 0 - 1
-
--- There is deliberately no whole-ROW accessor ("the graph as [mid] may see it"):
--- Each reader builds its own visibility path, so a
--- general one would be dead code kept alive only by an `export`.  Its absence also
--- keeps the reader set of `declEnvVisibleAt` entirely LIVE, which any reasoning
--- about that predicate relies on.
--- Do NOT re-add: the live shape is a predicate applied at the READ
--- (`declEnvVisibleTo` / `declEnvRowVisible` below), not a pre-filtered row list.
 
 -- The second visibility predicate.  `DataEnv` holds the whole graph, and what a reader may
 -- see is decided here, at the read.
@@ -385,8 +330,7 @@ moduleReaches reach from to = match omLookup from reach
 declEnvDirectImports : OrdMap (List String) -> String -> List String
 declEnvDirectImports edges mid = optionOr [] (omLookup mid edges)
 
--- tvs maps a declared type-parameter name to its tyvar
--- named effect-tail variables in a signature (`<IO | e>` → ["e"]); the same
+-- Named effect-tail variables in a signature (`<IO | e>` → ["e"]); the same
 -- source name must share one effvar across the whole signature, linking a HOF's
 -- callback effect to its result effect
 export
@@ -734,22 +678,11 @@ builtinClassOrigin gctx BSemigroup =
 
 -- the identity-carrying interface reference a synthetic occurrence records.
 --
--- Standing condition, for the four call sites this function feeds
--- (`recordIfaceObligation`, `inferNumLitBare`, `numCallObls`, `numDictObls`).  Each of
--- them builds a DECL-LAYER obligation goal out of this ref, via `builtinClassOrigin` ->
--- `builtinClassesRef`, a table `builtinClassesGo` populates by reading
--- `DInterface { ifaceOrigin }`.  That is sound TODAY only because no user declaration can
--- reach that table's population — MEASURED on both arms: a module IN the import graph
--- redeclaring one of the four spellings is rejected `Duplicate interface: Semigroup`
--- (exit 1); a module NOT in the graph is never loaded at all, so it contributes no
--- `DInterface` to the walk; and a user `core.mdk` cannot shadow the prelude.  The
--- cross-layer defect U1c (#1507) cured at `recordImplObligation` RETURNS at all four
--- sites if ANY of these changes: the duplicate-interface guard is relaxed; DICT §7.1 U1
--- makes the prelude a graph node (at which point §8 I4 makes two same-spelled
--- declarations legal, which is precisely what removes the guard); or a fifth
--- `BuiltinClass` is added whose spelling the guard does not cover.  The safety here is a
--- property of the LANGUAGE's current namespace rules, not of this channel.  Background:
--- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §10.7.
+-- `recordIfaceObligation`, `inferNumLitBare`, `numCallObls` and `numDictObls` pose a goal at
+-- this reference, whose origin `builtinClassesGo` reads off a declaration.  That is sound
+-- while no program can declare a second interface of one of these spellings: the duplicate
+-- interface rule rejects it, and a module outside the import graph is not read.  A change to
+-- that rule, or a `BuiltinClass` whose spelling it does not cover, breaks the four.
 export
 builtinIfaceRef : GraphCtx -> BuiltinClass -> IfaceRef
 builtinIfaceRef gctx c =

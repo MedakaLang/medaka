@@ -55,7 +55,7 @@ import types.tc_env.{ifaceTabKey, oblIfaceKeys}
 -- `test/registry_keying_ratchet.sh` reads the text between the two banner lines of this
 -- block and fails when there is none, so they keep their wording.
 --
--- what this is.  Stage K's `IE`: one registry answering "what impls exist".  It
+-- `IE` is one registry answering "what impls exist".  It
 -- is built once, for the whole graph, inside `buildDeclEnvs`, and read through a
 -- scope: a module's env admits the rows of the module, the prelude and the module's
 -- transitive imports (DICT-SEMANTICS §8 I5; `ieScopedFor`, `scopeRows`).  The
@@ -69,7 +69,6 @@ import types.tc_env.{ifaceTabKey, oblIfaceKeys}
 -- "does an impl exist for this goal", i.e. the table behind every `No impl of X
 -- for Y` on the multi-module path — is a view of the module's scoped `IE`
 -- (`ieUniverse`); no separate accumulator holds it.
---
 
 export
 instRefMid : InstRef -> String
@@ -412,16 +411,9 @@ ieUniverse env = ImplUniverse env.ieScope env.ieConcrete env.ieHeadless
 -- no head bucket indexes.  `ieRowsAll` is O(rows): bind it once per check, not per
 -- (impl x super).
 --
--- READ `ieRows`.  never the buckets.  `ieConcrete`/`ieHeadless` already group rows
--- by (interface, head), so "iterate the buckets instead of the O(pairs) scan" is the
--- obvious optimization and it is a BUG: `ieFileRow` indexes every row under
--- `oblIfaceKeys`, which is TWO keys — the identity key AND the bare-spelling
--- compatibility leg — so a bucket walk sees every row TWICE and, in the bare bucket,
--- pairs impls of two DIFFERENT interfaces that merely share a spelling.  That
--- rebuilds #1438's false reject (the one `ieRowIfaceMatches` was added to fix) inside the
--- new substrate, and double-reports every pair besides.  The collapse is asserted
--- live by this block's own doctests — the bare bucket reads 2, deliberately.  Only
--- `ieRows` is keyless, and only a keyless population can be scanned pairwise.
+-- They read `ieRows` and never the buckets of `ieConcrete` and `ieHeadless`: a row is filed
+-- under both keys of `oblIfaceKeys`, so a walk over the buckets sees it twice, and in the
+-- bare bucket pairs impls of two interfaces that only share a spelling.
 export
 ieRowsAll : ImplEnv -> List ImplRow
 ieRowsAll env = scopeRows env.ieScope env.ieRows
@@ -440,33 +432,11 @@ ieRowsOwnedBy cur env = optionOr [] (ScopeMap.get cur env.ieOwned)
 
 -- ═══ IE-BLOCK-END ═════════════════════════════════════════════════
 
--- The retest a scan of one head bucket owes, spelling-keyed through `dispHeadTab` on
--- purpose: it must be the projection the bucketing applies, never a stronger one.  The
--- buckets are filed by `ieFileRowByHead` = `regKeyRender (regKeyOfTab (dispHeadTab …))`,
--- so a retest that compared `HeadKey`s structurally (`hd == goal`, which `deriving Eq`
--- makes an identity comparison) would be stronger than the bucket it is scanning, and
--- would answer False wherever the two sides' origins differ.
---
--- That is the normal case, not a corner.  Neither projection GUARANTEES an
--- identity — both bottom out in `tabKeyOf`, which answers `TkBare` for an
--- origin it cannot attribute — but they are not SYMMETRIC in practice, and that
--- was measured, not argued (#1111): the impl side (`headTyconTy`, off a
--- `Ty.TyCon`) came back `TkIdent … IdentBuiltin` for every primitive head on
--- both driver arms, while the goal side (`headTyconMono`) came back mixed,
--- because `stdlib/runtime.mdk`'s EXTERN signatures never pass through resolve's
--- head-stamping walk.  So the receiver of `debug (stringLength "xy")` projects
--- `HkDecl (TkBare NsType "Int")` against the prelude impl's
--- `HkDecl (TkIdent (Ident NsType IdentBuiltin "Int"))`.  A structural compare
--- says "no impl of this method at this head", and a call is then silently routed to a
--- same-named standalone
--- (S0: `debug (stringLength "xy")` printed the standalone's answer at exit 0,
--- with `check` accepting).
---
--- This is exactly the asymmetry `dispHeadTab`'s own derivation records — the
--- goal side is neither SUPPLIED nor CANONICAL until the follow-on semantics
--- unit — which is why this site belongs IN that ledger and not outside it.
--- Corpus: `test/shadow_fixtures/i11_importer_extern_receiver`.
--- `dispHeadTab`'s ledger has the enrolment rule.
+-- Whether a row of one head bucket has the goal's head.  Both sides go through `dispHeadTab`,
+-- the projection `ieFileRowByHead` files the buckets by: comparing `HeadKey`s structurally
+-- would be stronger than the bucket and answer False where the two origins differ, as
+-- they may (`dispHeadTab` says why).  The call would then go to a standalone of the same
+-- name (`test/shadow_fixtures/i11_importer_extern_receiver`).
 --
 -- Two headless sides are equal: every entry of the headless bucket carries `None`.
 headTabEq : Option HeadKey -> Option TabKey -> Bool
@@ -480,35 +450,20 @@ headTabOf hd = map dispHeadTab hd
 
 -- Does this row's interface match the declaration the querying module admits?
 --
--- `None` falls back to the bare-NAME ANSWER — every row passes — and that is the
--- SETTLED reading, not a hedge.  S2-DECL (c) narrows the query to declarations `M` can
--- name; (d)'s `None` arm ("S1 already says `N` is not a shadow in `M`; the standalone
--- denotes.  Unchanged by this clause") hands the EMPTY-admitted-set case to S1, upstream
--- of this query, so S2-DECL gives this site no instruction for a table miss.  `None`
--- is a module scope that admits no declaration of [name] at all, and the file's own
--- precedent for exactly that miss is to fall back.
--- Answering `False` unconditionally instead would turn a dispatched occurrence into a
--- standalone one on every shape this query does not decide.  Two or more admitted
--- declarations are not a miss: they arrive as `Some []` (`methodAdmissionHere`) and
--- admit no row.
+-- `None` is a module scope that admits no declaration of the name, for which
+-- `docs/spec/SHADOW-SEMANTICS.md` S2-DECL gives this query no instruction: every row passes,
+-- since `False` would turn a dispatched occurrence into a standalone one.  Two or more
+-- admitted declarations arrive as `Some []` (`methodAdmissionHere`) and admit no row.
 --
--- `ieRowIfaceMatches` (`sameTyConHead` over `irName`/`irOrigin`), NOT a bare `irName`
--- compare and NOT a deliberately spelling-only test: this is a
--- LOOKUP where a false HIT is silent wrongness (an impl of an unnameable declaration
--- answering `True` — the #1664 defect) and a false MISS costs only the fall-through to
--- the standalone.  It is the one standing comparator for IfaceRef-vs-IfaceRef identity in
--- this family (`ieIfaceHeadRows`, `ieRowAdmittedBy`).
+-- The comparison is by identity (`ieRowIfaceMatches`) and not by spelling: a false hit lets
+-- the impl of a declaration the module cannot name answer, silently, where a false miss
+-- only falls through to the standalone.
 ieRowAdmittedBy : IfaceRef -> Option (List IfaceRef) -> Bool
 ieRowAdmittedBy _ None = True
 ieRowAdmittedBy ir (Some ifaces) = anyList (ieRowIfaceMatches ir) ifaces
 
--- Two properties of the test:
---   • Both sides project through `dispHeadTab`
---     (`headTabEq`), i.e. the head tycon spelling, as a head-tycon name
---     compare always did.  A structural
---     `HeadKey` compare here would re-open #1111 — see `headTabEq`'s note.
---   • The `requires`-only filter is kept (`ieRequiringByHead`).  Dropping it would
---     stop reducing to `compare` for context-free impls that define the method directly.
+-- Only impls with a `requires` count (`ieRequiringByHead`): counting the others would stop
+-- the reduction to `compare` for a context-free impl that defines the method directly.
 export
 ieDefinesReqMethodAt : ImplEnv -> String -> Option HeadKey -> Bool
 ieDefinesReqMethodAt env method hd =
@@ -582,16 +537,6 @@ mergeByDeclOrder (x :: xs) (y :: ys)
 ieRowSeq : ImplRow -> Int
 ieRowSeq (ImplRow _ inst _ _ _ _ _) = instRefSeq inst
 
--- The three selection legs (checker, router, method-keyed) are coupled and must all
--- be updated together; repointing only two produces a segfault (the impl gains a
--- dict param but the element-route leg still selects from the prefix). See
--- compiler/TYPECHECK-TARGET-ARCHITECTURE.md § "9.6 The subsumption enumeration —
--- derived by SHAPE, not by prefix" for the measured failure and the three legs named.
---
--- DICT §11 / §6 *uniform resolution* forbids a second min⊑ selector, so every entry
--- point funnels through `pickMostSpecificEntry` — the same `entryCovers`, the same
--- closed-goal `T-AMBIGUOUS-INSTANCE` report, the same first-match fallback.
-
 -- `entryHeadMatches` against a row's head vector.  A row with no head type matches
 -- nothing.
 ieRowHeadMatches : List Ty -> List Mono -> Bool
@@ -627,7 +572,7 @@ ieRowIfaceMatches ir iface =
 -- `None` says that this module's scope decides nothing for [name], and every row passes.
 -- Two or more declarations are `Some []`, which admits no row.
 --
--- this narrows what the scan ASKS, never which modules' instances may answer: the
+-- This narrows what the scan asks, never which modules' instances may answer: the
 -- env's scope decides that (`DICT-SEMANTICS.md` §8 I5), and `ieHeadRows … env`
 -- applies it.
 ieRowsForMethod : GraphCtx ->
@@ -759,8 +704,6 @@ ieRowHeadTriple (Some _) = None
 -- would change when the head half becomes an identity, it goes through this function.
 -- See `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` § "9.4 Data shape, key,
 -- and identity" for the full derivation.
---
---   grep -nw dispHeadTab compiler/types/typecheck.mdk
 export
 dispHeadTab : HeadKey -> TabKey
 dispHeadTab hk = TkBare NsType (headKeyTag hk)

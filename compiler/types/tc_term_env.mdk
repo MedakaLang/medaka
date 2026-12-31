@@ -134,9 +134,8 @@ extendTermBindings env bindings =
     env
     bindings
 
--- #837 incr2: like extendVar/extendVars, but FLAG the introduced names local.
--- Route every genuine body-local binder (let/where/lambda/pattern/prop/do
--- binders) through these; the is-local flag then answers the two guard sites.
+-- Every binder of a body (`let`, `where`, lambda, pattern, prop and `do` binders) is
+-- entered through these, so `lookupLocalFlag` answers for it.
 -- A local binder shadows the α-let entry of its name: the abstraction reads
 -- a name by its binding, never by a spelling an outer let happens to share.
 export
@@ -179,8 +178,7 @@ lookupBuiltBy env n = do
   binding <- omLookup n env.teVars
   binding.ebBuiltBy
 
--- #837 incr2: is `n` currently bound as a BODY-LOCAL binding?  Presence in the
--- is-local map means local (only `extendLocalVar[s]` insert, always True).
+-- Whether [n] is bound in a body: the map holds a name only `extendLocalAs` entered.
 export
 lookupLocalFlag : TcEnv -> String -> Bool
 lookupLocalFlag env n = omHasKey n env.teIsLocal

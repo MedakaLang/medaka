@@ -614,16 +614,10 @@ kindsEq (a :: as2) (b :: bs) = kindEq a b && kindsEq as2 bs
 kindsEq [] [] = True
 kindsEq _ _ = False
 
--- ── #822: interface type-parameter kinds (graded interfaces) ──────────────
--- EFFECTS-SEMANTICS §6 "Graded interfaces": an interface may abstract over a
--- ROW-INDEXED constructor (`f : Row -> Type -> Type`), so that its methods can
--- carry the grade in the type index (`gandThen : f e a -> (a -> <e> f e b) ->
--- f e b`, the graded-lite degenerate the spec admits today).  Data types already
--- have per-parameter kinds (dataParamKindsRef, solved by `declKindsIn`);
--- interfaces had NO kind source at all, so an
--- abstract head `f e a` elaborated to an opaque `TApp` in which `e` was a plain
--- TYPE variable — which is why the graded-lite signature was rejected outright
--- (T-EFFECT-ARG-UNCOVERED: `f e b` contributed no return-position occurrence).
+-- An interface may abstract over a row-indexed constructor (`f : Row -> Type -> Type`), so
+-- that its methods carry the grade in the type index: `gandThen : f e a -> (a -> <e> f e b)
+-- -> f e b` (EFFECTS-SEMANTICS section 6, "Graded interfaces").  Without the kind, the `e`
+-- of `f e a` would be a type variable.
 --
 -- Inference: slot i of typaram `p` is KRow
 -- iff SOME application `p … a_i …` in a method signature puts a bare NAME at slot

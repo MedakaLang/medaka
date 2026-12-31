@@ -127,8 +127,7 @@ export
 inferVar : TcEnv -> String -> Mono
 inferVar env x = inferVarId env x 0
 
--- #837: the id-carrying entry point.  id 0 (every non-ERef caller, e.g.
--- inferInfix) is the bare-name fallback — byte-identical to the pre-#837 path.
+-- [id] is the binding id of the occurrence, 0 for one that carries no stamped reference.
 inferVarId : TcEnv -> String -> Int -> Mono
 inferVarId env x id = match maybeStandaloneValueMono env x
   -- S4: bare value-position definer shadow → the standalone scheme.

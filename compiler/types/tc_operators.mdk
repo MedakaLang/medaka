@@ -177,21 +177,12 @@ inferBinop dyn ">>" lt rt = composeOp dyn lt rt False
 inferBinop dyn "<<" lt rt = composeOp dyn lt rt True
 inferBinop _dyn op _ _ = panic ("typecheck: unsupported operator " ++ op)
 
--- `++` (append) carries a `Semigroup` obligation on its (unified)
--- operand type — a verbatim mirror of `eqCompareOp`/`recordIfaceObligation` for `==`,
--- and the reason `"x" ++ Box 1` is a located `No impl of Semigroup for Box`
--- reject at CHECK time rather than an eval-time `E-PANIC`.  Reuses the same
--- `implObls` / `checkCallObligationsU` path: a synthetic Semigroup
--- obligation with a bare iface-param declared type (`TyVar "a"`, typaram ["a"]) so
--- dispatchMonosOf recovers exactly the operand mono.  `Monoid a requires Semigroup
--- a`, so a declared `Monoid a =>` constraint superclass-closes to satisfy it (this
--- is what keeps core.mdk's `foldMap` default, which appends via `Monoid`, typing).
--- A still-polymorphic operand defers to the caller, exactly like Num/Eq/Ord.
+-- `++` carries a `Semigroup` obligation on the type of its operands, as the other operators
+-- carry `Num`, `Eq` and `Ord`: `recordIfaceObligation` records it where the prelude's
+-- interface is present, a concrete operand without the `impl` is rejected after inference,
+-- and a type variable leaves the obligation to the caller.  A declared `Monoid a =>`
+-- satisfies it, because `Monoid` requires `Semigroup`.
 --
--- Gated on the PRELUDE's `Semigroup` being present, via `builtinClassPresent`: the
--- bare-HM no-prelude oracle (tc_probe / typecheck_main.mdk) has no `Semigroup` class, so
--- recording the obligation only when it exists keeps those drivers byte-identical while
--- `medaka check` rejects.
 -- The result is a new value of the operands' value type; what it may reach
 -- is the abstraction's business (`alphaOf`), never inherited from an operand.
 appendOp : DynCtx -> Mono -> Mono -> Mono
@@ -202,23 +193,7 @@ appendOp dyn lt rt =
   recordIfaceObligation dyn.dcModule BSemigroup slot
   slot
 
--- G2: arithmetic `+ - * / %` carry a `Num` obligation on their (unified) operand
--- type — a `No impl of Num for <T>` reject.
--- `++` (append) is NOT Num — it carries a `Semigroup` obligation instead (appendOp
--- above).  We reuse the
--- existing `implObls` / `checkCallObligationsU` path: a synthetic Num
--- obligation with a bare iface-param declared type (`TyVar "a"`, typaram ["a"]) so
--- dispatchMonosOf recovers exactly the operand mono.  When it grounds to a concrete
--- non-Num head (String/Bool) with no `impl Num`, the post-inference check rejects;
--- while still a polymorphic var (a `Num a =>` site) allConcreteHeads defers it to
--- the caller — exactly the oracle's behaviour.
---
--- Gated on the `Num` interface being REGISTERED (prelude loaded): the bare-HM,
--- no-prelude oracle (tc_probe / typecheck_main.mdk) imposes NO class constraint on
--- `+`, so `1 + 2 : Int` and `"a" - "b" : String` both type there.  Recording the
--- obligation only when Num exists keeps the no-prelude drivers byte-identical to
--- that oracle while the full check_main (prelude) path rejects, matching `medaka
--- check`.
+-- Arithmetic, `+ - * / %`, carries a `Num` obligation on the type of its operands.
 numArithOp : DynCtx -> Mono -> Mono -> Mono
 numArithOp dyn lt rt =
   -- Taint any literal operand BEFORE the unify grounds it — so a literal
@@ -230,42 +205,15 @@ numArithOp dyn lt rt =
   recordIfaceObligation dyn.dcModule BNum slot
   slot
 
--- Stage-1 Eq dispatch (EQ-DISPATCH-DESIGN.md §2.1): `==`/`/=` carry an `Eq`
--- obligation on their (unified) operand type — a verbatim mirror of
--- `recordIfaceObligation` for `+`.  We reuse the existing `implObls` /
--- `checkCallObligationsU` path: a synthetic Eq obligation with a bare iface-param
--- declared type (`TyVar "a"`, typaram ["a"]) so dispatchMonosOf recovers exactly
--- the operand mono.  When it grounds to a concrete non-Eq head (a function, an
--- un-derived ADT) with no `impl Eq`, the post-inference check rejects; while still
--- a polymorphic var (an `Eq a =>` site) allConcreteHeads defers it to the caller
--- — exactly the Num behaviour.  `<`/`>`/`<=`/`>=` carry the sibling `Ord`
--- obligation via `ordCompareOp` below.  `/=` shares this seam and lowers to
--- `if eq … then False else True` at the dict layer (binopMethodApp), so it does
--- not double-report.
---
--- Gated on the PRELUDE's `Eq` being present (`builtinClassPresent BEq`, #1539): the
--- bare-HM no-prelude oracle (tc_probe / typecheck_main)
--- has no `Eq` class, so recording the obligation only when Eq exists keeps those
--- drivers byte-identical while full check_main (prelude) rejects.
+-- `==` and `/=` carry an `Eq` obligation.  `/=` lowers to a negated `eq` when dictionaries
+-- are passed (`binopMethodApp`), so it has none of its own.
 eqCompareOp : DynCtx -> Mono -> Mono -> Mono
 eqCompareOp dyn lt rt =
   recordIfaceObligation dyn.dcModule BEq (operandSlot dyn lt rt)
   tconBuiltin "Bool"
 
--- Stage-1 Ord dispatch (EQ-DISPATCH-DESIGN.md §"sibling Ord follow-up"): the four
--- ordering comparisons `<`/`>`/`<=`/`>=` carry an `Ord` obligation on their
--- (unified) operand type — a verbatim mirror of `eqCompareOp` for `==`.  Reuses the
--- same `implObls` / `checkCallObligationsU` path.  `Ord` supersets `Eq`
--- (`interface Ord a requires Eq a`), so a declared `Ord a =>` constraint already
--- superclass-closes to satisfy BOTH the `<`→Ord and a sibling `==`→Eq obligation;
--- an `Eq a =>` declaration does NOT close upward, so a bare `<` under `Eq a =>` is
--- correctly rejected as needing `Ord a`.  When the operand grounds to a concrete
--- non-Ord head (a function, an un-derived ADT) with no `impl Ord`, the
--- post-inference check rejects; while still a polymorphic var it defers to the
--- caller — exactly the Eq/Num behaviour.  NO change to eval/emit: `<` still lowers
--- to `EMethodAt "lt"` at the dict layer, so runtime/emit dispatch is unchanged.
---
--- Gated on the PRELUDE's `Ord` being present (`builtinClassPresent BOrd`, #1539).
+-- `<`, `>`, `<=` and `>=` carry an `Ord` obligation.  `Ord` requires `Eq`, so a declared
+-- `Ord a =>` satisfies a sibling `==` too; `Eq a =>` does not satisfy `<`.
 ordCompareOp : DynCtx -> Mono -> Mono -> Mono
 ordCompareOp dyn lt rt =
   recordIfaceObligation dyn.dcModule BOrd (operandSlot dyn lt rt)

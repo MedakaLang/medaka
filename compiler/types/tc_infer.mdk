@@ -1,9 +1,7 @@
--- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
--- match and arms, blocks, the shadow-application arms, the record arms, and the operator arms with
--- their typing rules (`inferBinop`, `inferUnop`)), signature pre-unification, exhaustiveness and
--- wide-literal checks at their sites, with their module-end steps beside them
--- (`checkDeferredMatches`, `checkFixedWidthLiterals`); the record arms' helpers are
--- `tc_infer_records`.
+-- The inference of an expression's type: variables, application, lambda, `let`, `match`,
+-- blocks, `do` binds, records and operators, each of which infers its parts through `infer`.
+-- What the recursion calls and does not call back is in the modules below it (`tc_application`,
+-- `tc_operators`, `tc_match_checks`, `tc_local_binding` and the others the layer table names).
 --
 -- Spec: DICT section 4 (the elaboration judgment); HM-CORE section 3-section 5 (owed, #2555);
 -- SHADOW section 1 (S2, S4-S7), section 1.1; S2-DECL (d); EFFECTS section 3.
@@ -350,11 +348,8 @@ inferStmtAt env (DoExpr e) =
     t
     e
   env
--- #866: the binder's own Loc is threaded to blockRecLet for the pin note.  A
--- FUNCTION-FORM block let (`let h a p q = …`) parses with rec=True and lands HERE, not
--- in blockLet — so a pin note built from `exprLoc` of the curried lambda (which carries
--- no ELoc wrapper) had no location and the diagnostic silently never fired for the most
--- ordinary spelling of a local helper.  The binder pattern always has a real Loc.
+-- A function-form block let (`let h a p = …`) parses as recursive and lands here.  The
+-- binder's own location is passed on: the curried lambda carries none.
 inferStmtAt env (DoLet _ True (PVar x xloc bid) e _) =
   blockRecLet env x (Some xloc) bid e
 inferStmtAt env (DoLet _ _ pat e _) = blockLet env pat e
@@ -442,13 +437,9 @@ inferRecordCreate env name org fields =
     None => unknownRecordFresh env.teDyn.dcModule name
     Some ri => inferRecordCreateWith env name ri fields
 
--- Record CREATE.  A construction supplies EVERY field, so a single `R { … }` with
--- N fields is itself O(N x N): each supplied field did a `lookupAssoc fn` over the N
--- declared field types.  Same fix as the access/update paths (issue #980): instantiate
--- the result + each supplied field via the O(log N) index, and check missing fields
--- against the declared NAME list.  `checkMissingFields` walks declared order (identical
--- to the old `snd ir` order, which is `map fst fields`), so the missing-field errors are
--- pushed in the same order; the per-supplied-field unify is byte-identical (same subst).
+-- A construction supplies every field, so each is found by the field index: a scan of the
+-- declared fields for each would be quadratic in their number.  `checkMissingFields` walks
+-- the declared order, which is the order its errors are reported in.
 inferRecordCreateWith : TcEnv ->
   String ->
   RecordInfo ->
@@ -1170,7 +1161,7 @@ inferLam env pats body =
 inferLet : TcEnv -> Option Mono -> Bool -> Pat -> Expr -> Expr -> Mono
 inferLet env want isFun pat e1 e2
   | isFun = match pat
-    PVar x xloc bid => inferRecLet env want x (Some xloc) bid e1 e2  -- #866: binder loc for the pin note
+    PVar x xloc bid => inferRecLet env want x (Some xloc) bid e1 e2
     _ => inferLetSimple env want pat e1 e2
   | otherwise = inferLetSimple env want pat e1 e2
 
@@ -1711,7 +1702,7 @@ inferClauseEff outer peel (written, body) =
   -- #2109: a signed clause's body is inferred AGAINST the signature's result
   -- type (result-first), so a fresh construction at a non-covariant slot meets
   -- the declaration while its own slot is still a metavariable.  See
-  -- `inferExpected`.  An unsigned clause is byte-identical to before.
+  -- `inferExpected`.
   let (bodyTy, bodyEff) = captureEffects
     env.teDyn.dcModule.mcCells.curEffect
     (joinCellOf env.teDyn.dcModule.mcGraph)
