@@ -383,8 +383,8 @@ implDeclNames (DAttrib _ d) = implDeclNames d
 implDeclNames (DImpl { methods, ... }) = map implMethodName methods
 -- A default method's name needs its cell even when no impl supplies it, because
 -- every inheriting instance's entry installs under it
--- (`inheritedDefaultEntries`); `evalModulesWith`/`cevalModules` both build
--- `globalCells` from this; constant installation rejects a name without an
+-- (`inheritedDefaultEntries`); `evalModulesWith`/`cevalModules` both allocate
+-- the shared global cells from this; constant installation rejects a name without an
 -- allocated cell, so the two halves cannot be split.
 implDeclNames (DInterface { methods, ... }) = flatMap defaultNamesOf methods
 implDeclNames _ = []
@@ -2167,7 +2167,7 @@ groupsNotNamedIn : List String ->
   List (String, List SitedClause)
 groupsNotNamedIn names gs = filterList (g => not (contains (fst g) names)) gs
 
--- the frame list `globalEnv` is built from: the private prelude frame first when it is
+-- the frame list the prelude's environment is built from: the private prelude frame first when it is
 -- non-empty, and NOTHING extra when it is empty (see the lexical-address note above).
 export
 globalFramesWith : List (String, Ref (Value e)) ->
@@ -2396,7 +2396,7 @@ foreignCells _ decls =
 -- A module exports the methods of its own exported interfaces.
 --
 -- Methods are not in `localCells`: they are coalesced into ONE GLOBAL cell per bare name
--- (evalModulesWith' `globalNames`/`coalesceImpls`), because impl dispatch is global-by-name.
+-- (`coalesceImpls`), because impl dispatch is global-by-name.
 -- So they are absent from every module's `exports` unless added here — the list
 -- resolveMembers / importFrameOf consult to bind an import.  Without them, a local name
 -- that diverges from the origin name (`import shapes.{area as computeArea}`) binds nowhere.
