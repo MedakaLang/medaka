@@ -156,6 +156,9 @@ expectTwoHost =
 
 -- A spawn that must exit 0: its stdout, else the failure.
 mustRun : String -> Result String (Int, String, String) -> Result String String
+-- Not `okOutput` of diff_compiler_llvm_ffi_test.mdk, which joins stderr onto
+-- the result: the stdout here is compared exactly.
+-- lint-disable-next-line rule-duplicate-body
 mustRun what (Err e) = Err "\{what}: could not spawn: \{e}"
 mustRun what (Ok (code, out, err)) =
   if code /= 0 then

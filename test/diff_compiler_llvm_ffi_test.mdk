@@ -41,6 +41,9 @@ medakaEnv envs args =
 
 -- A spawn that must exit 0; its stdout and stderr joined on success.
 okOutput : String -> Result String (Int, String, String) -> Result String String
+-- Not `mustRun` of wasm_jsffi_test.mdk, which drops stderr: these rows read
+-- what the built program writes to either stream.
+-- lint-disable-next-line rule-duplicate-body
 okOutput what (Err e) = Err "\{what}: could not spawn: \{e}"
 okOutput what (Ok (code, out, err)) =
   if code /= 0 then

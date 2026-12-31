@@ -22,6 +22,7 @@ import fs.{fixtureFiles, makeDirAll}
 import path.{stem}
 import string.{lines}
 import list.{filter, take}
+import compiler_cli_test_support.{medakaWithEnv}
 import regex.{Regex, compileOrPanic, isMatch}
 
 deep : Unit -> <IO> Bool
@@ -79,11 +80,6 @@ repairEnv rdir =
   base ()
     ++ ["MEDAKA_RT_OBJ=", "MEDAKA_NO_OBJ_CACHE=", "MEDAKA_CACHE_DIR=\{rdir}"]
 
-spawn : List String ->
-  List String ->
-  <Exec, IO, FileRead> Result String (Int, String, String)
-spawn env args = boundedVerb "env" (env ++ [medakaBin ()] ++ args)
-
 buildArgs : String -> String -> List String
 buildArgs src out = ["build", "--allow-internal", src, "-o", out]
 
@@ -119,14 +115,14 @@ sampleRow w opt src =
   expectAll [
     gradeExit
       "\{name} \{opt} inline build"
-      (spawn (inlineEnv opt) (buildArgs src inl)),
+      (medakaWithEnv (inlineEnv opt) (buildArgs src inl)),
     gradeExit
       "\{name} \{opt} prebuilt build"
-      (spawn (prebuiltEnv opt (rtObjPath w opt)) (buildArgs src pre)),
+      (medakaWithEnv (prebuiltEnv opt (rtObjPath w opt)) (buildArgs src pre)),
     sameBytes inl pre,
     gradeExit
       "\{name} \{opt} cached build"
-      (spawn (cachedEnv opt (cachePath w opt)) (buildArgs src cac)),
+      (medakaWithEnv (cachedEnv opt (cachePath w opt)) (buildArgs src cac)),
     sameBytes inl cac,
   ]
 
@@ -142,7 +138,7 @@ optArm w opt =
   expectAll [
     gradeExit
       "emit-rt-obj \{opt}"
-      (spawn (optEnv opt) ["build", "--emit-rt-obj", rtobj]),
+      (medakaWithEnv (optEnv opt) ["build", "--emit-rt-obj", rtobj]),
     fileExists rtobj,
     expectAtLeast (if deep () then 5 else 1) (length srcs),
     expectEach (map (src => (stem src, sampleRow w opt src)) srcs),
@@ -192,7 +188,7 @@ corruptAndRebuild w rdir victim src =
     noMainCheck victim,
     gradeExit
       "rebuild over corrupt cache entry (cachedWhole, #2233)"
-      (spawn (repairEnv rdir) (buildArgs src "\{w}/repair_out")),
+      (medakaWithEnv (repairEnv rdir) (buildArgs src "\{w}/repair_out")),
     repaired victim,
   ]
 
@@ -218,7 +214,7 @@ repairArm w =
       (mapErr display (makeDirAll rdir)),
     gradeExit
       "self-repair seed build"
-      (spawn (repairEnv rdir) (buildArgs src "\{w}/repair_seed")),
+      (medakaWithEnv (repairEnv rdir) (buildArgs src "\{w}/repair_seed")),
     victimThen w rdir src,
   ]
 

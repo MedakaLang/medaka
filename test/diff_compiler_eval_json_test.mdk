@@ -45,13 +45,13 @@
    Runs under `medaka test --native`: it spawns subprocesses and reads
    source files and goldens, none of which the interpreter binds. -}
 
-import compiler_cli_test_support.{chompNewlines, fixtureStems}
+import compiler_cli_test_support.{
+  chompNewlines, fixtureStems, staleMarker, staleNote
+}
 import fs.{expectUnitCount}
 import json as J
 import list.{head, last, reverse, sort}
-import string.{
-  contains, endsWith, lines, replaceAll, split, startsWith, trim, unlines
-}
+import string.{endsWith, lines, replaceAll, split, unlines}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectSatisfies, fail, pass
 }
@@ -70,41 +70,6 @@ corpus () = "\{medakaRoot ()}/test/error_quality_fixtures/eval"
 
 declaredFixtureCount : Int
 declaredFixtureCount = 11
-
-{- | The fixed prefix of the source-staleness warning
-   (checkSourceStaleness, `compiler/driver/staleness_guard.mdk`), read live from
-   that module rather than hand-copied — so a wording change never rots this
-   file, only changes what a stale-binary failure message says. `""` when
-   that source no longer has this shape, in which case `staleNote` appends
-   nothing (never a guess either way). -}
-staleMarker : Unit -> <FileRead, IO> String
-staleMarker () =
-  match readFile "\{medakaRoot ()}/compiler/driver/staleness_guard.mdk"
-    Err _ => ""
-    Ok src => markerBefore "" (lines src)
-
-markerBefore : String -> List String -> String
-markerBefore _ [] = ""
-markerBefore prev (l :: rest) =
-  if startsWith "++ compilerDir" (trim l) then
-    quotedIn prev
-  else
-    markerBefore l rest
-
-quotedIn : String -> String
-quotedIn s = match split "\"" s
-  _ :: q :: _ => q
-  _ => ""
-
--- A note to append to a mismatch message when the spawn's own stderr says
--- the binary predates the tree — the likeliest explanation for a mismatch
--- that a raw text diff never spells out on its own.
-staleNote : String -> String -> String
-staleNote marker text =
-  if marker /= "" && contains marker text then
-    " [ALSO: this ./medaka reports itself stale — run 'make medaka' and retry]"
-  else
-    ""
 
 -- `None` when `name`'s `medaka run --json` output matches its committed
 -- `.json.out` golden exactly, AND `medaka run` exited nonzero — every

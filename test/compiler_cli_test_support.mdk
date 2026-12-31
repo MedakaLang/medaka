@@ -4,16 +4,16 @@
    contracts, and match diagnostics without tying those mechanics to one test
    corpus. -}
 
-import fs.{expectUnitCount, fixtureFiles, makeDirAll}
+import fs.{expectUnitCount, fixtureDirs, fixtureFiles, makeDirAll}
 import array as A
 import env
 import io.{runVerb}
-import json.{Json(..), get, parse}
+import json.{Json(..), get, jObject, parse}
 import list.{
   chunks, dropWhile, group, head, lookup, unique, reverse, sort, splitAt,
   takeWhile, unsnoc
 }
-import path.{dirname, stem}
+import path.{basename, dirname, stem}
 import string.{
   contains,
   drop,
@@ -41,6 +41,7 @@ import test_process.{
   spawnTimeoutSeconds,
   testJobs,
   underRoot,
+  withScratchDir,
 }
 import test.{
   Expectation(..),
@@ -1395,3 +1396,129 @@ underSelection roster whole unknown selected = match selection ()
   Only raw stems => match unknownStems roster stems
     [] => selected raw stems
     bad => unknown (unknownSelection raw bad)
+
+-- # Verdicts over a list
+
+-- | Passes on no failures; otherwise fails with one failure per line.
+export
+expectNoFailures : List String -> Expectation
+expectNoFailures [] = pass
+expectNoFailures fs = fail (join "\n" fs)
+
+-- # A fixture corpus of files and directories
+
+{- | Every top-level unit of the corpus at `dir`: a fixture is either one `.mdk`
+   file or a whole directory. `fixtureDirs` carries the anti-vacuity floor, so a
+   corpus that reads cleanly but holds nothing is an `Err` rather than a green
+   run over nothing. -}
+export
+corpusUnits : String -> <FileRead, IO> Result String (List String)
+corpusUnits dir = match fixtureDirs dir
+  Err e => Err e
+  Ok dirs =>
+    map
+      (names => sort (map basename dirs ++ filter (endsWith ".mdk") names))
+      (listDir dir)
+
+-- A row may name a secondary entry point inside a fixture directory
+-- (`<dir>/control.mdk`), which grades that directory a second way; only
+-- `<dir>/main.mdk` names the unit itself.
+export
+unitOf : String -> String
+unitOf e = optionOr e (stripSuffix "/main.mdk" e)
+
+{- | The grades that mean "graded, and fine". An allowlist, deliberately: a
+   grading mode added later must be red until it is named here, not green by
+   omission. -}
+export
+gradePasses : String -> Bool
+gradePasses grade = grade == "-" || grade == "ok" || grade == "n/a"
+
+-- # Is the binary stale?
+
+{- | The fixed prefix of the CLI's own staleness warning, read live out of
+   `compiler/driver/staleness_guard.mdk`, or `""` when that source no longer has
+   the shape this looks for.
+
+   Read rather than hand-copied, and anchored on the code (`++ compilerDir`, the
+   splice that makes the sentence variable) rather than on the prose, so
+   rewording the warning does not rot a gate.
+
+   It does not survive every reflow. `markerBefore` wants `++ compilerDir` at
+   the head of its own line and the quoted prefix on the line before, so a
+   `medaka fmt` that joins the two degrades this to the same `""`. That is a
+   lost hint on an already-failing row, never a wrong verdict: `staleNote`
+   appends nothing when the marker is `""`. -}
+export
+staleMarker : Unit -> <FileRead, IO> String
+staleMarker () =
+  match readFile "\{medakaRoot ()}/compiler/driver/staleness_guard.mdk"
+    Err _ => ""
+    Ok src => markerBefore "" (lines src)
+
+markerBefore : String -> List String -> String
+markerBefore _ [] = ""
+markerBefore prev (l :: rest) =
+  if startsWith "++ compilerDir" (trim l) then
+    quotedIn prev
+  else
+    markerBefore l rest
+
+-- The contents of the first double-quoted run in `s`, or `""`.
+quotedIn : String -> String
+quotedIn s = match split "\"" s
+  _ :: q :: _ => q
+  _ => ""
+
+{- | A note to append to a failure message when the spawn's own output says the
+   binary predates the tree — the likeliest explanation for a whole corpus
+   diffing at once, and one a raw text diff never spells out.
+
+   `""` when the marker could not be derived: "cannot tell" is reported as
+   nothing, never as a guess either way. -}
+export
+staleNote : String -> String -> String
+staleNote marker text =
+  if marker /= "" && contains marker text then
+    " [ALSO: this ./medaka reports itself stale — run 'make medaka' and retry]"
+  else
+    ""
+
+-- # Running the binary
+
+-- | `medaka [args]` with the variables [env] set: its exit code, stdout and
+--   stderr.
+export
+medakaWithEnv : List String ->
+  List String ->
+  <Exec, IO> Result String (Int, String, String)
+medakaWithEnv env args = boundedVerb "env" (env ++ [medakaBin ()] ++ args)
+
+-- | `check-policy` of [path]'s entry [name] under a policy file whose
+--   `[agent.capabilities]` lines are [grants].
+export
+expectUnderPolicy : List String ->
+  String ->
+  String ->
+  Int ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+expectUnderPolicy grants path name code prefix needles = withScratchDir (dir =>
+  let policy = "\{dir}/policy.toml"
+  match writeFile policy (unlines ("[agent.capabilities]" :: grants))
+    Err e => fail "could not write \{policy}: \{e}"
+    Ok _ =>
+      expectVerbExitStartsWithAndContains
+        "check-policy"
+        [path, "--policy", policy, "--fn", name]
+        code
+        prefix
+        needles)
+
+-- # LSP values
+
+-- | An LSP `Position`.
+export
+positionJson : Int -> Int -> Json
+positionJson line col = jObject [("line", JInt line), ("character", JInt col)]

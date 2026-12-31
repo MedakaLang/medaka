@@ -159,6 +159,7 @@ import compiler_cli_test_support.{
   elems,
   diagsOf,
   uriOf,
+  positionJson,
 }
 import fs.{makeDirAll}
 import json.{
@@ -2400,13 +2401,10 @@ test "semantic token positions use UTF-16" =
       ),
     ]
 
-coordPos : Int -> Int -> Json
-coordPos line col = jObject [("line", JInt line), ("character", JInt col)]
-
 coordRange : Int -> Int -> Int -> Json
 coordRange line start end = jObject [
-  ("start", coordPos line start),
-  ("end", coordPos line end),
+  ("start", positionJson line start),
+  ("end", positionJson line end),
 ]
 
 coordLocation : String -> Int -> Int -> Int -> Json
@@ -4808,7 +4806,10 @@ test "malformed editor sources do not crash semantic token requests" =
 formatEdit : Int -> Int -> String -> Json
 formatEdit line col text = jArray [
   jObject [
-    ("range", jObject [("start", coordPos 0 0), ("end", coordPos line col)]),
+    (
+      "range",
+      jObject [("start", positionJson 0 0), ("end", positionJson line col)],
+    ),
     ("newText", JString text),
   ],
 ]
@@ -4842,7 +4843,8 @@ test "symbol ranges stay within their source" =
       (
         "terminated",
         expectEqual
-          (Some (jObject [("start", coordPos 0 0), ("end", coordPos 1 0)]))
+          (Some
+            (jObject [("start", positionJson 0 0), ("end", positionJson 1 0)]))
           (firstSymbolRange 2 objs),
       ),
       (
@@ -4953,7 +4955,7 @@ main = ("😀", value + "x")
           "textDocument/references"
           (jObject [
             ("textDocument", jObject [("uri", JString lib)]),
-            ("position", coordPos 0 8),
+            ("position", positionJson 0 8),
             ("context", jObject [("includeDeclaration", JBool True)]),
           ]),
         rpc 3 "textDocument/definition" (posParams main 1 14),
@@ -5032,7 +5034,7 @@ main = f (L 1 2)
           "textDocument/references"
           (jObject [
             ("textDocument", jObject [("uri", JString main)]),
-            ("position", coordPos 2 19),
+            ("position", positionJson 2 19),
             ("context", jObject [("includeDeclaration", JBool True)]),
           ]),
         bye,
@@ -5472,7 +5474,7 @@ twice (Circle r) = Circle (r + r)
             "textDocument/references"
             (jObject [
               ("textDocument", jObject [("uri", JString main)]),
-              ("position", coordPos line col),
+              ("position", positionJson line col),
               ("context", jObject [("includeDeclaration", JBool True)]),
             ])
         let (errors, out) = drive [
@@ -5547,7 +5549,11 @@ test "a lint fix is a quick fix, and one action makes every safe one" = withScra
         [
           (
             Some (JInt 1),
-            Some (jObject [("start", coordPos 0 0), ("end", coordPos 2 0)]),
+            Some
+              (jObject [
+                ("start", positionJson 0 0),
+                ("end", positionJson 2 0),
+              ]),
             Some (JString "main = println (1 /= 2)\n"),
           ),
         ],
@@ -6001,8 +6007,16 @@ f x = x
           "broken ranges",
           expectEqual
             [
-              Some (jObject [("start", coordPos 0 0), ("end", coordPos 1 0)]),
-              Some (jObject [("start", coordPos 2 0), ("end", coordPos 3 0)]),
+              Some
+                (jObject [
+                  ("start", positionJson 0 0),
+                  ("end", positionJson 1 0),
+                ]),
+              Some
+                (jObject [
+                  ("start", positionJson 2 0),
+                  ("end", positionJson 3 0),
+                ]),
             ]
             (map (get "range") broken),
         ),
@@ -6010,7 +6024,13 @@ f x = x
         (
           "valid range",
           expectEqual
-            [Some (jObject [("start", coordPos 0 0), ("end", coordPos 2 0)])]
+            [
+              Some
+                (jObject [
+                  ("start", positionJson 0 0),
+                  ("end", positionJson 2 0),
+                ]),
+            ]
             (map (get "range") valid),
         ),
       ]
@@ -6405,7 +6425,7 @@ export value = match R 2
 """
       let referenceParams = jObject [
         ("textDocument", jObject [("uri", JString lib)]),
-        ("position", coordPos 2 15),
+        ("position", positionJson 2 15),
         ("context", jObject [("includeDeclaration", JBool True)]),
       ]
       let (errors, out) = drive [
@@ -6590,7 +6610,7 @@ crossLinkedSession uri src line col =
       "textDocument/references"
       (jObject [
         ("textDocument", jObject [("uri", JString uri)]),
-        ("position", coordPos line 0),
+        ("position", positionJson line 0),
         ("context", jObject [("includeDeclaration", JBool True)]),
       ]),
     bye,
@@ -6679,7 +6699,7 @@ referencesAcrossEdit : String ->
 referencesAcrossEdit uri =
   let params line col = jObject [
     ("textDocument", jObject [("uri", JString uri)]),
-    ("position", coordPos line col),
+    ("position", positionJson line col),
     ("context", jObject [("includeDeclaration", JBool False)]),
   ]
   let (errors, out) = drive [
@@ -8224,7 +8244,7 @@ renameTo id uri (line, column) new =
     "textDocument/rename"
     (jObject [
       ("textDocument", jObject [("uri", JString uri)]),
-      ("position", coordPos line column),
+      ("position", positionJson line column),
       ("newName", JString new),
     ])
 
@@ -8510,7 +8530,7 @@ test "a `.` that starts no name asks for nothing" =
         "textDocument/completion"
         (jObject [
           ("textDocument", jObject [("uri", JString uri)]),
-          ("position", coordPos line column),
+          ("position", positionJson line column),
           (
             "context",
             jObject [("triggerKind", JInt 2), ("triggerCharacter", JString ".")],
@@ -8901,7 +8921,10 @@ test "formatting a range formats its declarations and nothing else" =
         ("textDocument", jObject [("uri", JString uri)]),
         (
           "range",
-          jObject [("start", coordPos first 0), ("end", coordPos last' 1)],
+          jObject [
+            ("start", positionJson first 0),
+            ("end", positionJson last' 1),
+          ],
         ),
         ("options", jObject []),
       ])

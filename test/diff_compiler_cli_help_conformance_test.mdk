@@ -51,9 +51,10 @@
    -}
 
 import test_process.{medakaBin, withScratchDir, boundedVerb}
-import test.{Expectation, expectAll, expectAtLeast, fail, pass}
+import test.{Expectation, expectAll, expectAtLeast, fail}
 import string as S
-import list.{reverse}
+import list.{reverse, unique}
+import compiler_cli_test_support.{expectNoFailures}
 
 -- ── spawning ─────────────────────────────────────────────────────────────────
 
@@ -92,9 +93,6 @@ firstOf (x :: _) = x
 dropFirst : List a -> List a
 dropFirst [] = []
 dropFirst (_ :: xs) = xs
-
-uniq : Eq a => List a -> List a
-uniq xs = fold (acc x => if elem x acc then acc else acc ++ [x]) [] xs
 
 nonEmpty : List String -> List String
 nonEmpty xs = filter (/= "") xs
@@ -146,7 +144,7 @@ verbOfLine line =
     ""
 
 verbsOf : String -> <Exec, IO, FileRead, FileWrite> List String
-verbsOf dir = uniq (nonEmpty (map verbOfLine (S.lines (outOf dir ["help"]))))
+verbsOf dir = unique (nonEmpty (map verbOfLine (S.lines (outOf dir ["help"]))))
 
 -- `--`-shaped tokens at the start of an indented help line.
 flagOfLine : String -> String
@@ -158,7 +156,7 @@ flagOfLine line =
 
 helpFlags : String -> List String
 helpFlags text =
-  uniq (filter (/= "--help") (nonEmpty (map flagOfLine (S.lines text))))
+  unique (filter (/= "--help") (nonEmpty (map flagOfLine (S.lines text))))
 
 -- `medaka <verb> --flag` pairs in the parts of a line split on "medaka ".
 pairsInParts : List String -> List (String, String)
@@ -287,7 +285,7 @@ knownFlagsOf dir verb =
 
 knownFrom : List String -> (List String, Bool)
 knownFrom msgs = (
-  uniq (fold (acc m => acc ++ knownTokens m) [] msgs),
+  unique (fold (acc m => acc ++ knownTokens m) [] msgs),
   any (m => S.contains "(known: " m) msgs,
 )
 
@@ -480,27 +478,23 @@ withOk dir k = match writeFile "\{dir}/ok.mdk" "main = println 1\n"
   Err e => fail "could not write ok.mdk: \{e}"
   Ok _ => k dir
 
-verdictOf : List String -> Expectation
-verdictOf [] = pass
-verdictOf fs = fail (S.join "\n" fs)
-
 -- ── tests ────────────────────────────────────────────────────────────────────
 
 test "cli help conformance A: every advertised flag parses" = withWork
   (dir => expectAll [
     expectAtLeast 16 (length (verbsOf dir)),
-    verdictOf (fold (acc v => acc ++ checkA dir v) [] (verbsOf dir)),
+    expectNoFailures (fold (acc v => acc ++ checkA dir v) [] (verbsOf dir)),
   ])
 
 test "cli help conformance B: every help cross-reference resolves" = withWork
   (dir => expectAll [
     expectAtLeast 1 (length (bPairs dir)),
-    verdictOf (checkB dir (bPairs dir)),
+    expectNoFailures (checkB dir (bPairs dir)),
   ])
 
 bPairs : String -> <Exec, IO, FileRead, FileWrite> List (String, String)
 bPairs dir =
-  uniq
+  unique
     (fold
       (acc v => acc ++ lastPairsOf (outOf dir [v, "--help"]))
       (lastPairsOf (outOf dir ["help"]))
@@ -509,5 +503,5 @@ bPairs dir =
 test "cli help conformance C: every parsed flag is advertised" = withWork
   (dir => expectAll [
     expectAtLeast 16 (length (verbsOf dir)),
-    verdictOf (fold (acc v => acc ++ checkC dir v) [] (verbsOf dir)),
+    expectNoFailures (fold (acc v => acc ++ checkC dir v) [] (verbsOf dir)),
   ])

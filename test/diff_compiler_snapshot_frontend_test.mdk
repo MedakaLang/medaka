@@ -68,7 +68,7 @@
    and the write tool, none of which the interpreter binds. -}
 
 import compiler_cli_test_support.{
-  between, boundedInTree, summarizeSweep, sweepUnits
+  between, boundedInTree, summarizeSweep, sweepUnits, staleMarker, staleNote
 }
 import fs.{fixtureFiles, isDir}
 import list.{somes, sort}
@@ -382,56 +382,6 @@ badLines : List String -> List String
 badLines ls = filter (l => contains ": FAIL" l || contains ": ERROR" l) ls
 
 -- # Is the binary stale?
-
-{- | The fixed prefix of the CLI's own staleness warning, read live out of
-   `compiler/driver/staleness_guard.mdk`, or `""` when that source no longer has
-   the shape this looks for.
-
-   Read rather than hand-copied, and anchored on the CODE (`++ compilerDir`,
-   the splice that makes the sentence variable) rather than on the prose. That
-   buys exactly one thing: REWORDING the warning does not rot this file, which
-   is the failure mode `test/lib_stale_warning.sh`'s shell twin has — it
-   anchors on `let msg = "…" ++ compilerDir` as ONE line, which the current
-   source spreads over three, so it reads `""` and its classification has been
-   inert.
-
-   It does NOT survive every reflow. `markerBefore` wants `++ compilerDir` at
-   the head of its own line and the quoted prefix on the line before, so a
-   `medaka fmt` that joins the two degrades this to the same `""`. That is a
-   lost hint on an already-failing row, never a wrong verdict: `staleNote`
-   appends nothing when the marker is `""`. -}
-staleMarker : Unit -> <FileRead, IO> String
-staleMarker () =
-  match readFile "\{medakaRoot ()}/compiler/driver/staleness_guard.mdk"
-    Err _ => ""
-    Ok src => markerBefore "" (lines src)
-
-markerBefore : String -> List String -> String
-markerBefore _ [] = ""
-markerBefore prev (l :: rest) =
-  if startsWith "++ compilerDir" (trim l) then
-    quotedIn prev
-  else
-    markerBefore l rest
-
--- | The contents of the first double-quoted run in `s`, or `""`.
-quotedIn : String -> String
-quotedIn s = match split "\"" s
-  _ :: q :: _ => q
-  _ => ""
-
-{- | A note to append to a failure message when the spawn's own output says the
-   binary predates the tree — the single likeliest explanation for a whole
-   family diffing at once, and one the raw section diff never spells out.
-
-   `""` when the marker could not be derived: "cannot tell" is reported as
-   nothing, never as a guess either way. -}
-staleNote : String -> String -> String
-staleNote marker text =
-  if marker /= "" && contains marker text then
-    " [ALSO: this ./medaka reports itself stale — run 'make medaka' and retry]"
-  else
-    ""
 
 -- # Grading a family
 

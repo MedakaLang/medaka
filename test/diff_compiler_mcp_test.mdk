@@ -37,6 +37,7 @@ import string.{
   split, endsWith, join, contains, repeat, lines, unlines, startsWith
 }
 import list.{drop, head, unsnoc, zipWith}
+import compiler_cli_test_support.{positionJson}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/mcp_fixtures"
@@ -884,19 +885,16 @@ main = 1
 test "mcp test gate retains warnings alongside errors" =
   withScratchDir mixedGateDiagnostics
 
-symbolPos : Int -> Int -> Json
-symbolPos line col = jObject [("line", JInt line), ("character", JInt col)]
-
 symbolRegion : Int -> Int -> Json
 symbolRegion start end = jObject [
-  ("start", symbolPos start 0),
-  ("end", symbolPos end 0),
+  ("start", positionJson start 0),
+  ("end", positionJson end 0),
   ("reason", JString "invalidDeclaration"),
 ]
 
 symbolRange : (Int, Int) -> (Int, Int) -> Json
 symbolRange (sl, sc) (el, ec) =
-  jObject [("start", symbolPos sl sc), ("end", symbolPos el ec)]
+  jObject [("start", positionJson sl sc), ("end", positionJson el ec)]
 
 symbolDiagnostic : Json -> String -> String -> Json
 symbolDiagnostic range code message = jObject [
@@ -1149,8 +1147,8 @@ budgetSymbolsWire dir =
                   (Some
                     (jArray [
                       jObject [
-                        ("start", symbolPos 0 0),
-                        ("end", symbolPos 1 2),
+                        ("start", positionJson 0 0),
+                        ("end", positionJson 1 2),
                         ("reason", JString "recoveryBudget"),
                       ],
                     ]))

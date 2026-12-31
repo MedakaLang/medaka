@@ -54,7 +54,7 @@
 import array as A
 import compiler_cli_test_support.{
   chompNewlines, decodeFrames, dig, diagsOf, emitterBin, fixtureIn, publishes,
-  resultTo, runMedaka, uriOf
+  resultTo, runMedaka, uriOf, medakaWithEnv
 }
 import json.{Json(..), get, parse}
 import list.{break, drop, dropWhile, head, last, lookup, takeWhile}
@@ -298,7 +298,7 @@ runMedakaWith : List String ->
   <Exec, IO> Result String (Int, String)
 runMedakaWith [] args = runMedaka args
 runMedakaWith env args =
-  map ((code, out, err) => (code, out ++ err)) (runSplit env args)
+  map ((code, out, err) => (code, out ++ err)) (medakaWithEnv env args)
 
 -- [grade] of the output of `medaka [args]` (shown as [shown]), run with the
 -- variables [env], when it exits 1; another exit code, or a spawn that fails,
@@ -2076,13 +2076,6 @@ test "extent: a test file inside a package nested in the project runs against th
 -- prints it once on stderr, attributed to the manifest that holds the
 -- replaced line.  `run --json` keeps stderr for its envelope and carries none.
 
--- `medaka [args]` with the variables [env] set: its exit code, stdout and
--- stderr.
-runSplit : List String ->
-  List String ->
-  <Exec, IO> Result String (Int, String, String)
-runSplit env args = boundedVerb "env" (env ++ [medakaBin ()] ++ args)
-
 -- [grade] of the stdout and stderr of `medaka [args]` (shown as [shown]) with
 -- [env] set, when it exits 0.
 exitsZero : List String ->
@@ -2090,7 +2083,7 @@ exitsZero : List String ->
   List String ->
   (String -> String -> Expectation) ->
   <Exec, IO> Expectation
-exitsZero env shown args grade = match runSplit env args
+exitsZero env shown args grade = match medakaWithEnv env args
   Err e => fail "could not run `medaka \{shown}`: \{e}"
   Ok (code, out, err) =>
     if code /= 0 then exitFailure 0 shown code (out ++ err) else grade out err

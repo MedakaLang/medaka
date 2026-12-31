@@ -54,10 +54,11 @@ import compiler_cli_test_support.{
   checkRunBuildAll,
   fatalOutcomeSweep,
   rosterAgreement,
+  freshDirFor,
 }
 import io.{runVerb}
 import list.{zipWith}
-import string.{contains, trim}
+import string.{contains}
 import test.{
   Expectation,
   expectAll,
@@ -194,17 +195,11 @@ orderExpectations dir = match filterMap (orderWriteFailure dir) orderRows
       (checkRunBuildAll (map (orderPaths dir) orderRows))
   unwritten => unwritten
 
--- A directory of this test's own.  Not a value wrapping `test_process.scratchDir`:
--- that would be one directory for the whole process, which a sweep removes when
--- it finishes.
-orderDir : Unit -> <Exec> Result String String
-orderDir _ = match runVerb "mktemp" ["-d"]
-  Err e => Err e
-  Ok (0, out, _) => Ok (trim out)
-  Ok (code, _, err) => Err "mktemp -d exited \{intToString code}: \{err}"
-
+-- Each block takes a directory of its own from `freshDirFor`, not
+-- `test_process.scratchDir`: that is one directory for the whole process, which
+-- a sweep removes when it finishes.
 test "run and build+exec print text and writeStdout in program order on every exit" =
-  match orderDir ()
+  match freshDirFor ()
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let result = expectEach (orderExpectations dir)
@@ -453,7 +448,7 @@ streamExpectations dir =
     ++ map (seenExpectation dir) seenRows
 
 test "run and build+exec hand standard output over before another stream, a read, a sleep and a child, and report a failed write" =
-  match orderDir ()
+  match freshDirFor ()
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let result = expectEach (streamExpectations dir)
@@ -501,7 +496,7 @@ done
 """
 
 test "text printed on a stream closed from the start never lands in a file the program opened" =
-  match orderDir ()
+  match freshDirFor ()
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let seen code = "bin=\{code}\nrow 1\nrow 2\n(0, \"out\\n\", \"err\\n\")\n"
@@ -569,7 +564,7 @@ stderrBytesExpectation dir (name, statements, hex) = (
 )
 
 test "run and build+exec write writeStderr' bytes unchanged and after the text printed before them" =
-  match orderDir ()
+  match freshDirFor ()
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let result = expectEach (map (stderrBytesExpectation dir) stderrBytesRows)
