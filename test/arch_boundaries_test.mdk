@@ -1229,7 +1229,7 @@ test "arch_boundaries: public Wasm compositions validate before markers and stat
       outputAfterRenderer
         "entries.playground_main"
         "runEmit"
-        "emitWatMarker warnTriples",
+        "emitWatMarker warned",
     ),
     (
       "modules stats",

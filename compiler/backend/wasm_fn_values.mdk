@@ -10,6 +10,7 @@ import support.ordmap.{
 }
 import support.symbol_encoding.{encodePair}
 import backend.emit_support.{isFallthroughSentinel}
+import backend.trmc_analysis.{bindName}
 import support.util.{startsWith}
 
 data ValueScope = ValueScope {
@@ -51,9 +52,6 @@ fnValueUses selected (CProgram binds _ _ impls _ _) =
     locals = omEmpty,
   }
   fold (walkImpl scope) (fold (walkBind scope) omEmpty binds) impls
-
-bindName : CBind -> String
-bindName (CBind name _ _ _) = name
 
 withPats : ValueScope -> List Pat -> ValueScope
 withPats scope pats = { scope |

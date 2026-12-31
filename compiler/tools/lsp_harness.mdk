@@ -220,6 +220,7 @@ isJunkChar : Char -> Bool
 isJunkChar c =
   c == '0' || c == '\n' || c == '\r' || c == ' ' || c == '(' || c == ')'
 
+-- Consume `remaining` BYTES from codepoint `i`; Some end-index on an exact
 -- boundary, None if a codepoint straddles the boundary or the stream runs out.
 takeBytes : Array Char -> Int -> Int -> Int -> Option Int
 takeBytes arr len i0 remaining0 = go i0 remaining0
