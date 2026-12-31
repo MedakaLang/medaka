@@ -126,7 +126,7 @@ importsOf plan path = match plan.plSources.siHeld path
   _ => map ((decls, _) => directImportIds decls) (parseOf plan path)
 
 -- A module of a plan: its id, its file and the ids of the modules it imports.
-public export data PlannedModule = PlannedModule {
+data PlannedModule = PlannedModule {
   modId : String,
   path : String,
   imports : List String,

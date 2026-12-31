@@ -51,7 +51,6 @@ inOrder (q :: qs) (c :: cs) = inOrder (if q == c then qs else q :: qs) cs
 
 {- | The project's declarations [query] may mean, the closest first, as the
    `SymbolInformation[]` of the protocol.  [uriOf] names a file. -}
-export
 workspaceSymbols : Snapshot ->
   (String -> <IO> String) ->
   String ->

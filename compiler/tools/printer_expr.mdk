@@ -1,5 +1,20 @@
 -- compiler/tools/printer_expr.mdk — an expression as source, with the blocks, arms, guards and
 -- bindings in it.  They nest in each other, so they are one recursion.
+--
+-- The layout policy, wherever an expression can appear:
+--   1. a construct stays on one line when it fits the width;
+--   2. a `binder = body` / `pat => body` / `let x = body` / `r := body` that
+--      does not fit breaks after the separator and hangs the body one indent
+--      step below it, except that a bracketed body (list, tuple, record) or an
+--      application whose last argument is self-indenting (a lambda, a block,
+--      a literal) keeps its opener on the separator line and breaks inside;
+--   3. a body that still does not fit breaks its outermost group: an operator
+--      chain puts one operand per line with the operator leading; an
+--      application puts one argument per line; a collection explodes; an
+--      `if` ladders `then`/`else`; a signature puts one arrow per line;
+--   4. inner groups stay flat while they fit, so the reader sees the largest
+--      structure first.
+-- Indentation is 2 spaces per step, always a multiple of 2; no alignment.
 
 import frontend.ast.{
   stripLocE, Loc, Ty, Pat(..), Guard(..), Arm(..), DoStmt(..), InterpPart(..),
@@ -79,12 +94,12 @@ bracketedWhenBroken : Doc -> Doc
 bracketedWhenBroken d =
   group (Cat (FlatAlt (text "(") Nil) (Cat d (FlatAlt (text ")") Nil)))
 
--- The raw form; `loc` is the outermost ELoc seen on the way down (a literal's
--- own span, for the magic trailing comma).
 doKeyword : Bool -> String
 doKeyword True = "defer"
 doKeyword False = "do"
 
+-- An expression without parentheses of its own.  [loc] is the outermost `ELoc` seen on
+-- the way down: a literal's span, which tells whether its source ends in a comma.
 printExprRaw : Option Loc -> Expr -> Doc
 printExprRaw _ (ELit l) = printLit l
 -- A number is printed as it was written, so its radix and separators survive
@@ -281,10 +296,8 @@ interpPartDoc (InterpExpr e) =
 stringEscaped : String -> String
 stringEscaped s = stringConcat (escSChars hiddenInSource (stringToChars s))
 
--- ── Separator + body ──────────────────────────────
-
--- The RHS after a separator (` =`, ` =>`, ` :=`): the one cascade described
--- at the top of this file.
+-- The RHS after a separator (` =`, ` =>`, ` :=`): one cascade, rule 2 of the
+-- layout policy above.
 sepBody : String -> Expr -> Doc
 sepBody sep body = sepBodyAt False sep body
 
@@ -345,8 +358,6 @@ commentAbove e =
 -- kept as its own name for the call sites that read as "the body").
 printExprBody : Expr -> Doc
 printExprBody e = printExpr precTop e
-
--- ── Blocks ────────────────────────────────────────
 
 stmtPiece : DoStmt -> Piece
 stmtPiece st = match stmtSpan st
@@ -459,8 +470,6 @@ printDoLetRec isMut pat rhs =
       (if isMut then text "mut " else Nil)
       (Cat (printLetBinderPat pat) (sepBody " =" rhs)))
 
--- ── let … in ──────────────────────────────────────
-
 -- `let [f args] = rhs in body`: one line when it fits, else the body drops one
 -- step below the line-final `in`.
 printELet : Bool -> Pat -> Expr -> Expr -> Doc
@@ -542,8 +551,6 @@ letRecInDoc binds body = go binds
                 (Cat rhsD (Cat (text " in") (nest (Cat Line inner))))))
         _ => inner
 
--- ── if / then / else ──────────────────────────────
-
 -- `if c then t else e`: one line when it fits; else `then`/`else` on their
 -- own lines with the branches one step below; an `if` in else position
 -- ladders as `else if`.  Block branches (`then do`, `else match`) always break.
@@ -613,8 +620,6 @@ beforeElseDoc b =
     Cat (FlatAlt Nil (text "(")) (Cat d (FlatAlt Nil (text ")")))
   else
     d
-
--- ── match ─────────────────────────────────────────
 
 printMatch : Expr -> List Arm -> Doc
 printMatch sc arms =
@@ -764,8 +769,6 @@ guardArmDoc (GuardArm guards body) =
     noClaimDoc (_ => Cat (text "| ") (sepBy (text ", ") (map guardDoc guards)))
   Cat hd (sepBody " =" body)
 
--- ── Binary operators ──────────────────────────────
-
 -- Every binary operator is spaced.  A chain of operators at one precedence
 -- level is one group: `a op b op c` flat, else one operand per line with the
 -- operator LEADING.  Tighter-binding sub-chains are their own groups.
@@ -800,8 +803,6 @@ rightPiece rightPrec (o, r) = match exprSpan r
 -- lambda breaks inside itself.
 printOperand : Int -> Expr -> Doc
 printOperand prec e = printExpr prec e
-
--- ── Application ───────────────────────────────────
 
 -- `head arg … arg`: one line when it fits; else, when the last argument is
 -- self-indenting (a lambda, a block, a literal) and the others fit whole ahead of
@@ -914,8 +915,6 @@ appArgDoc head before x =
     printExprRaw None (stripLocE x)
   else
     printExpr precPostfix x
-
--- ── Declarations ──────────────────────────────────
 
 -- The RHS of `<header> = <body>`.
 export

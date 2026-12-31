@@ -44,7 +44,6 @@ checkedFiles = 1000
 
 {- | The name under the cursor when it can be renamed; else why not, or `Err None` where
    no name of the program is. -}
-export
 renamable : Asked -> Result (Option String) String
 renamable asked = do
   (snap, target) <- renameTarget asked
@@ -53,7 +52,6 @@ renamable asked = do
 
 {- | The edits of each file that rename what is under the cursor of [document] to [new],
    or why there are none.  Comments that write the name as code follow it. -}
-export
 renameEdits : PreludeInputs ->
   Session ->
   ProjectDocument ->
@@ -85,7 +83,6 @@ renameEdits toolchain session document asked new = match renameTarget asked
 
 {- | The edits of a file as a `TextDocumentEdit` of the document [uri], which the editor
    makes only while it has the text at [version]; `None` is a file it does not have open. -}
-export
 documentEdit : String -> Option Int -> FileEdit -> Json
 documentEdit uri version edit =
   let index = indexSource edit.feBefore

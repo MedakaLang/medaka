@@ -9,7 +9,6 @@ import frontend.ast.{
 import frontend.ast_walk.{childExprs}
 import list.{sortBy}
 
--- ── Source spans ──────────────────────────────────
 -- Where a node stands, from the `ELoc`/pattern locations inside it; all zero when it
 -- carries none.
 public export data Span = Span {
@@ -130,16 +129,13 @@ posLowerBound : Array (Int, Int) -> Int -> Int -> Int
 posLowerBound arr line col =
   partitionPoint ((l, c) => l < line || l == line && c < col) arr
 
--- A unit's start is its first token, which the AST does not always carry (a
--- bare constructor pattern `None =>`, a `let` keyword, a method name) — the
--- parser records the start position of every arm, statement, method and
--- where-clause (`setUnitStarts`, tagged by kind: 0 arm, 1 statement, 2 impl
--- method, 3 where-clause, 4 record field, 5 the `where` keyword of a
--- declaration, 6 the last token of an interface member's signature), and the latest recorded start of that kind at or before a
--- unit's first located token is the unit's own.
--- Sorted by (kind, line, col) so each unit's lookup is a binary search; a
--- scan per unit made a file with N units cost N^2, in `fmt` and in every
--- `declToString` call lint makes after a parse.
+-- Where the parser saw each layout unit start, sorted by (kind, line, column).  The AST
+-- does not always carry a unit's first token (a bare constructor pattern, a `let`
+-- keyword, a method name): the latest start of its kind at or before the first token it
+-- does carry is the unit's.  The kinds are 0 an arm, 1 a statement, 2 an impl method, 3 a
+-- where-clause, 4 a record field, 5 the `where` keyword of a declaration, and 6 the last
+-- token of an interface member's signature.  Sorted, so that finding one for each unit of
+-- a file is not quadratic.
 unitStartsRef : Ref (Array (Int, Int, Int))
 unitStartsRef = Ref (arrayFromList [])
 

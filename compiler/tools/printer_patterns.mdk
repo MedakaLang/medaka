@@ -6,8 +6,6 @@ import tools.printer_doc.{Doc(..), text, sepBy, concatD}
 import tools.printer_literals.{printLit}
 import tools.printer_types.{printType}
 
--- ── Patterns ──────────────────────────────────────
-
 export
 printPat : Pat -> Doc
 printPat (PVar x _ _) = text (if x == guardMissName then "_" else x)

@@ -1,5 +1,5 @@
 -- Self-hosted comment-preserving formatter — `formatParsed`, the driver over
--- compiler/tools/printer.mdk's comment-free Doc printer.
+-- the document printer of compiler/tools/printer_decl.mdk.
 --
 -- Walks the top-level declarations in source order, interleaving the lexer's
 -- captured comment side-channel (compiler/frontend/lexer.mdk `collectComments`

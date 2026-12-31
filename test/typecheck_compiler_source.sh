@@ -386,7 +386,7 @@ echo "  ok: $(printf '%s\n' "$tyconun_actual" | grep -c .) pre-resolve producer 
 # The remedy is a record UPDATE (`DData { d | dataCtors = … }`), which is what every
 # rebuild site in the tree now uses.
 #
-# ⚠️ `tools/printer.mdk` IS on this list, and it is the one entry that is not
+# ⚠️ `tools/printer_decl.mdk` IS on this list, and it is the one entry that is not
 # pre-resolve. `printNamedFieldData`'s fallback arm builds a throwaway `DData` purely
 # to reach `printDecl`'s arm, and every renderer STRIPS decl identity the way `ELoc`
 # is stripped — so the origin of that node is unobservable by construction, and the
@@ -398,7 +398,7 @@ declun_allowed="compiler/entries/fuzz_gen_main.mdk
 compiler/frontend/ast.mdk
 compiler/frontend/parse_decls.mdk
 compiler/ir/dce_test.mdk
-compiler/tools/printer.mdk"
+compiler/tools/printer_decl.mdk"
 declun_actual=$(ratchet_producer_files 'dDataUnresolved|dTypeAliasUnresolved|dNewtypeUnresolved|dInterfaceUnresolved')
 if [ "$declun_actual" != "$declun_allowed" ]; then
   echo "FAIL: the #1110 decl-layer unresolved-producer set changed."

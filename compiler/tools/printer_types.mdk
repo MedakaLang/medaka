@@ -9,8 +9,6 @@ import support.util.{joinWith, isEmptyL}
 import tools.printer_doc.{Doc(..), text, group, nest, sepBy, concatD}
 import tools.printer_literals.{escStringLit}
 
--- ── Types ─────────────────────────────────────────
-
 -- The bare tuple type constructors round-trip as `(,)`/`(,,)`/… — the parser
 -- lowers those to `TyCon "__tupleN__"`, so the printer must render that
 -- internal name back to the surface spelling.
@@ -111,10 +109,8 @@ printTypeAtom (TyRow es tail loc) = printType (TyRow es tail loc)
 printTypeAtom (TyAuth p loc) = printType (TyAuth p loc)
 -- A binder already carries its own parentheses.
 printTypeAtom (TyNamed n t d) = printType (TyNamed n t d)
--- A `TyEffect` in argument position keeps its parentheses: its wrapped type can
--- be a genuine payload (`Foo (<Stdout> Int)`), and nothing in the AST
--- distinguishes that from the pre-#997 filler spelling — dropping the parens
--- would silently drop a real type.
+-- A row in argument position keeps its parentheses, which hold the type it wraps
+-- (`Foo (<Stdout> Int)`).
 printTypeAtom t = Cat (text "(") (Cat (printType t) (text ")"))
 
 printTypeFunLhs : Ty -> Doc
@@ -132,10 +128,8 @@ printTypeAppLhs : Ty -> Doc
 printTypeAppLhs (TyApp a b) = printType (TyApp a b)
 printTypeAppLhs t = printTypeAtom t
 
--- ── pp_ty (the precedence type printer used by prop params) ─────────
--- Distinct from printType: it parenthesizes by precedence level (0 top,
--- 1 fun-lhs, 2 app-arg).  Exported for `tools/lint.mdk`'s stdlib reference
--- index (this one keeps effect rows).
+-- A type on one line, parenthesised by the level of its place: 0 at the top, 1 left of an
+-- arrow, 2 as an argument.
 export
 ppTy : Ty -> String
 ppTy t = ppTyPrec 0 t
@@ -154,9 +148,7 @@ ppTyPrec p (TyEffect effs tail t) =
   let inside = ppEffInside effs tail
   let s = "<\{inside}> \{ppTyPrec 0 t}"
   if p >= 1 then "(" ++ s ++ ")" else s
--- Intentional cross-file duplicate of doc.mdk's `ppTyP` clause: the two
--- printers are a divergent-by-design pair (doc renders through its own
--- `ppEffInsideDoc`/`ppConstrDoc`), so the shared clause is not consolidated.
+-- `ppTyP` of doc.mdk has this clause too; it renders constraints and effects its own way.
 -- lint-disable-next-line rule-duplicate-body
 ppTyPrec _ (TyRow [] (a :: b :: rest) _) =
   "(\{joinWith " | " (a :: b :: rest)})"

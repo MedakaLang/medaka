@@ -11,9 +11,6 @@ import support.util.{listLen, allList, isNonEmptyL, initList}
 import tools.printer_literals.{isNegLit}
 import tools.printer_precedence.{binopPrec, isRightAssoc}
 
--- the outermost ELoc of an expression, if any (a literal's own span)
--- ── Body shapes ───────────────────────────────────
-
 -- A `match`/`do`: keeps its keyword on the separator line (`= match sc`, `= do`).
 export
 isKeywordBlock : Expr -> Bool
@@ -96,8 +93,6 @@ appHugsLast e = match collectApp [] e
 
 isSimpleArg : Expr -> Bool
 isSimpleArg e = not (isHuggableArg e)
-
--- ── Expressions ───────────────────────────────────
 
 -- A fill "atom": a literal or a name — an element that never breaks, so a
 -- list of them packs to the width instead of going one-per-line.
@@ -320,11 +315,8 @@ isCtorLikeName s =
   let cs = stringToChars s
   arrayLength cs > 0 && isUpper (arrayGetUnsafe 0 cs)
 
--- Only an UNTAGGED record update (`{ base | f = v }`) prints with a leading
--- `{` of its own — a record create or variant update always prints with its
--- own tag identifier first (`Con { … }`), so nesting one under an outer
--- constructor's first-argument slot never risks fusing with that outer
--- head's token.
+-- An update without its constructor's name (`{ base | f = v }`) prints with a brace first,
+-- which would attach to the constructor of an application before it.
 isBraceGlueArg : Expr -> Bool
 isBraceGlueArg e = match stripLocE e
   ERecordUpdate _ _ _ => True

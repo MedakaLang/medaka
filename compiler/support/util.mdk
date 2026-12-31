@@ -270,7 +270,7 @@ escFrom cs i
 
 escOne : Char -> String
 -- Escapes NUL and every other C0 control char rather than passing it through
--- raw. `escSOne` in compiler/tools/printer.mdk writes source text and escapes
+-- raw. `escSOne` in compiler/tools/printer_literals.mdk writes source text and escapes
 -- more: every character a reader of the source cannot see. Neither may write
 -- a raw control: a raw NUL in a `.mdk` file makes it binary to grep.
 escOne c
@@ -283,7 +283,7 @@ escOne c
   | charCode c < 32 = "\\u{\{escOneHex2 (charCode c)}}"
   | otherwise = charToStr c
 
--- Shared with the escapes of compiler/tools/printer.mdk, which imports it.
+-- Shared with the escapes of compiler/tools/printer_literals.mdk, which imports it.
 export
 escOneHex2 : Int -> String
 escOneHex2 b = escOneHexDigit (b / 16) ++ escOneHexDigit (b % 16)

@@ -11,8 +11,6 @@ import tools.printer_comments.{
 import tools.printer_doc.{Doc(..), text, group, trailingCommaDoc, nest, concatD}
 import tools.printer_spans.{Span(..), spansOf, exprSpan, cmpPos, posLowerBound}
 
--- ── Pieces: sequences with comments and blank lines ──────────────────────
-
 -- A layout unit: its source span (start line, start column, end line, end
 -- column) and its doc builder.
 public export data Piece = Piece Int Int Int Int (Unit -> Doc)
@@ -168,8 +166,6 @@ bracketed inside mk =
   bracketedRef := saved
   made
 
--- ── Delimited sequences ───────────────────────────
-
 -- `open item, item, … close`: one line when it fits; else one item per line
 -- with a trailing comma (`forced` = the source carried a trailing comma, which
 -- pins the exploded form).
@@ -224,14 +220,9 @@ bracedAfter openD forced ps =
         (nest (Cat (if forced then Hardline else Line) (joinLine outs)))
         (Cat Line (text "}"))))
 
--- ── Magic trailing comma ──────────────────────────
--- The parser records every trailing comma it consumed as the end position of
--- the bracket that follows it (`recordTrailingComma`); `medaka fmt` installs
--- them here.  A collection literal that ends at one of them explodes one
--- element per line.
-
--- Sorted by (line, col) so each literal's lookup is a binary search; a scan
--- per literal made a file with N literals cost N x commas.
+-- The places of the brackets that follow a trailing comma in the source, sorted.  A
+-- literal that ends at one is printed one element to a line.  `medaka fmt` sets them from
+-- what the parser recorded (`recordTrailingComma`).
 trailingCommasRef : Ref (Array (Int, Int))
 trailingCommasRef = Ref (arrayFromList [])
 

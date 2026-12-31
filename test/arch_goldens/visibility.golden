@@ -10,7 +10,7 @@ visibility.tools.fmt	2
 visibility.tools.lint_index	4
 visibility.tools.lint_rule_dead_code	2
 visibility.tools.lint_walk	2
-visibility.tools.printer	5
+visibility.tools.printer_decl	5
 visibility.tools.prop_plan	3
 visibility.tools.refindex_defs	7
 visibility.tools.refindex_exports	1

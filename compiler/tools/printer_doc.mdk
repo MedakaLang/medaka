@@ -1,8 +1,6 @@
 -- compiler/tools/printer_doc.mdk — documents and their layout: a Wadler/Leijen algebra of
 -- texts, breaks and groups, and the engine that fits one in a width.
 
--- ── Document algebra ──────────────────────────────
-
 public export data Doc =
   | Nil
   | Text String
@@ -91,12 +89,11 @@ export
 indentBlock : Doc -> Doc
 indentBlock d = Nest 2 (Cat Hardline d)
 
--- ── Layout engine ─────────────────────────────────
--- mode = Flat | Broken ; a render item = (indent, mode, doc).
+-- How the breaks of a group are rendered.
+data Mode = Flat | Broken
 
-public export data Mode = Flat | Broken
-
-public export data Item = Item Int Mode Doc
+-- What is left to render: an indent, a mode and a document.
+data Item = Item Int Mode Doc
 
 defaultWidth : Int
 defaultWidth = 80
@@ -169,7 +166,7 @@ fits w ((Item i m (Hang sep d)) :: z) =
   fits w (Item i m (hangInline sep d) :: z)
 -- A line comment ENDS the line.  A flat candidate that would put anything
 -- after it on the same line cannot be flat; one that ends its line at the
--- comment fits (everything before it fit, and `go` renders what follows
+-- comment fits (everything before it fit, and `layOut` renders what follows
 -- broken — see the `LineComment` arm there).
 fits _ ((Item _ Flat (LineComment _)) :: z) = restEndsLine z
 fits _ ((Item _ Broken (LineComment _)) :: _) = True
@@ -224,71 +221,73 @@ itemBroken : Item -> Item
 itemBroken (Item i _ d) = Item i Broken d
 
 -- The render loop: returns the accumulated output pieces (stringConcat'd once).
-export
-go : Int -> List Item -> List String
-go _ [] = []
-go col ((Item _ _ Nil) :: z) = go col z
-go col ((Item i m (Cat a b)) :: z) = go col (Item i m a :: Item i m b :: z)
-go col ((Item i m (Nest j d)) :: z) = go col (Item (i + j) m d :: z)
-go col ((Item _ _ (Text s)) :: z) = s :: go (col + stringLength s) z
-go col ((Item _ Flat Line) :: z) = " " :: go (col + 1) z
-go col ((Item _ Flat Softline) :: z) = go col z
-go _ ((Item i Broken Line) :: z) = newlineStr i :: go i z
-go _ ((Item i Broken Softline) :: z) = newlineStr i :: go i z
-go _ ((Item i _ Hardline) :: z) = newlineStr i :: go i z
-go _ ((Item _ _ BlankLine) :: z) = "\n" :: go 0 z
-go col ((Item i _ (Group d)) :: z) =
+layOut : Int -> List Item -> List String
+layOut _ [] = []
+layOut col ((Item _ _ Nil) :: z) = layOut col z
+layOut col ((Item i m (Cat a b)) :: z) =
+  layOut col (Item i m a :: Item i m b :: z)
+layOut col ((Item i m (Nest j d)) :: z) = layOut col (Item (i + j) m d :: z)
+layOut col ((Item _ _ (Text s)) :: z) = s :: layOut (col + stringLength s) z
+layOut col ((Item _ Flat Line) :: z) = " " :: layOut (col + 1) z
+layOut col ((Item _ Flat Softline) :: z) = layOut col z
+layOut _ ((Item i Broken Line) :: z) = newlineStr i :: layOut i z
+layOut _ ((Item i Broken Softline) :: z) = newlineStr i :: layOut i z
+layOut _ ((Item i _ Hardline) :: z) = newlineStr i :: layOut i z
+layOut _ ((Item _ _ BlankLine) :: z) = "\n" :: layOut 0 z
+layOut col ((Item i _ (Group d)) :: z) =
   let flat = Item i Flat d :: z
   if fits (defaultWidth - col) flat then
-    go col flat
+    layOut col flat
   else
-    go col (Item i Broken d :: z)
+    layOut col (Item i Broken d :: z)
 -- FlatAlt: in Flat mode render the flat alternative `b`; in Broken mode render `a`.
-go col ((Item i Flat (FlatAlt _ b)) :: z) = go col (Item i Flat b :: z)
-go col ((Item i Broken (FlatAlt a _)) :: z) = go col (Item i Broken a :: z)
-go col ((Item i Flat (Alt a _)) :: z) = go col (Item i Flat a :: z)
-go col ((Item i Broken (Alt a b)) :: z) =
+layOut col ((Item i Flat (FlatAlt _ b)) :: z) = layOut col (Item i Flat b :: z)
+layOut col ((Item i Broken (FlatAlt a _)) :: z) =
+  layOut col (Item i Broken a :: z)
+layOut col ((Item i Flat (Alt a _)) :: z) = layOut col (Item i Flat a :: z)
+layOut col ((Item i Broken (Alt a b)) :: z) =
   if fits (defaultWidth - col) (Item i Broken a :: z) then
-    go col (Item i Broken a :: z)
+    layOut col (Item i Broken a :: z)
   else
-    go col (Item i Broken b :: z)
-go col ((Item i m (AltBelow _ a b)) :: z) = go col (Item i m (Alt a b) :: z)
-go col ((Item i _ (Whole d)) :: z) = go col (Item i Flat d :: z)
-go col ((Item i Flat (Hang sep d)) :: z) =
-  go col (Item i Flat (hangInline sep d) :: z)
-go col ((Item i Broken (Hang sep d)) :: z) =
+    layOut col (Item i Broken b :: z)
+layOut col ((Item i m (AltBelow _ a b)) :: z) =
+  layOut col (Item i m (Alt a b) :: z)
+layOut col ((Item i _ (Whole d)) :: z) = layOut col (Item i Flat d :: z)
+layOut col ((Item i Flat (Hang sep d)) :: z) =
+  layOut col (Item i Flat (hangInline sep d) :: z)
+layOut col ((Item i Broken (Hang sep d)) :: z) =
   let inline = hangInline sep d
   if fits (defaultWidth - col) (Item i Flat inline :: z) then
-    go col (Item i Flat inline :: z)
+    layOut col (Item i Flat inline :: z)
   else if fits (defaultWidth - i - 2) (Item (i + 2) Flat d :: z) then
-    go col (Item i Broken (Cat (text sep) (Nest 2 (Cat Line d))) :: z)
+    layOut col (Item i Broken (Cat (text sep) (Nest 2 (Cat Line d))) :: z)
   else
-    go col (Item i Broken inline :: z)
+    layOut col (Item i Broken inline :: z)
 -- A `--` comment runs to the end of the line, so nothing may follow it there:
 -- every pending item switches to Broken mode, and the next Line/Softline (a
 -- separator, a closing bracket's) starts a fresh line.
-go col ((Item _ _ (LineComment s)) :: z) =
-  "  " ++ s :: go (col + 2 + stringLength s) (map itemBroken z)
+layOut col ((Item _ _ (LineComment s)) :: z) =
+  "  " ++ s :: layOut (col + 2 + stringLength s) (map itemBroken z)
 -- Fill, Flat mode: identical to a plain space-separated sequence.
-go col ((Item i Flat (Fill sf ds)) :: z) =
-  go col (Item i Flat (fillFlatDoc sf ds) :: z)
+layOut col ((Item i Flat (Fill sf ds)) :: z) =
+  layOut col (Item i Flat (fillFlatDoc sf ds) :: z)
 -- Fill, Broken mode: greedy packing.  The FIRST item of the whole fill takes no
 -- separator and no fits-check — it is already at the fresh indent.  Every
 -- later item is preceded by a space if it still fits, else by a newline at the
 -- indent.
-go col ((Item _ Broken (Fill _ [])) :: z) = go col z
-go col ((Item i Broken (Fill False (d :: ds))) :: z) =
-  go col (Item i Flat d :: Item i Broken (Fill True ds) :: z)
-go col ((Item i Broken (Fill True (d :: ds))) :: z) =
+layOut col ((Item _ Broken (Fill _ [])) :: z) = layOut col z
+layOut col ((Item i Broken (Fill False (d :: ds))) :: z) =
+  layOut col (Item i Flat d :: Item i Broken (Fill True ds) :: z)
+layOut col ((Item i Broken (Fill True (d :: ds))) :: z) =
   let rest = Item i Flat d :: Item i Broken (Fill True ds) :: z
   if fits (defaultWidth - col - 1) [Item i Flat d] then
-    " " :: go (col + 1) rest
+    " " :: layOut (col + 1) rest
   else
-    newlineStr i :: go i rest
+    newlineStr i :: layOut i rest
 
 export
 render : Doc -> String
-render doc = stringConcat (go 0 [Item 0 Broken doc])
+render doc = stringConcat (layOut 0 [Item 0 Broken doc])
 
 -- Render a Doc UNCONDITIONALLY flat — every Group/Line/Softline takes its flat
 -- form regardless of width.  Used to measure a `match` scrutinee (see

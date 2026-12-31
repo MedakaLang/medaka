@@ -49,8 +49,6 @@ useMemberDoc (UseMember n allCtors _ alias) =
     Some a => Cat base (text " as \{a}")
     None => base
 
--- ── data ──────────────────────────────────────────
-
 -- A single `data` variant (without the leading `| `).  A named-field payload
 -- is `Name { f : T, g : U }` on one line, else brace-on-name-line with one
 -- field per line and a trailing comma:

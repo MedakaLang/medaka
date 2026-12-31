@@ -166,8 +166,8 @@ ppTyP p (TyEffect effs tail t) =
   let s = "<\{ppEffInsideDoc effs tail}> \{ppTyP 0 t}"
   if p >= 1 then "(" ++ s ++ ")" else s
 -- A label-free join takes its parenthesised type-argument spelling
--- (`f (e | e2) b`), matching printer.mdk.
--- Intentional cross-file duplicate of printer.mdk's `ppTyPrec` clause; not
+-- (`f (e | e2) b`), matching printer_types.mdk.
+-- Intentional cross-file duplicate of printer_types.mdk's `ppTyPrec` clause; not
 -- consolidating (same divergent-by-design printer trio as `ppEffAtomDoc` below).
 -- lint-disable-next-line rule-duplicate-body
 ppTyP _ (TyRow [] (a :: b :: rest) _) = "(\{joinWith " | " (a :: b :: rest)})"

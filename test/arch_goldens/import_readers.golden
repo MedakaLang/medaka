@@ -31,8 +31,8 @@ tools.lint_shared UseMember	3
 tools.lint_walk DUse	4
 tools.lint_walk UseMember	5
 tools.lsp_documents DUse	1
-tools.printer DUse	1
-tools.printer UseMember	3
+tools.printer_decl DUse	1
+tools.printer_decl UseMember	3
 tools.prop_helpers DUse	1
 tools.refindex_decl_walk DUse	1
 tools.refindex_decl_walk UseMember	2

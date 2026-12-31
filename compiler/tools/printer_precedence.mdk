@@ -3,8 +3,6 @@
 import frontend.ast.{Expr(..)}
 import tools.printer_literals.{isNegLit}
 
--- ── Expression precedence ─────────────────────────
-
 export
 precTop : Int
 precTop = 0

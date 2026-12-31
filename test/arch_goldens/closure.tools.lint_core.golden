@@ -90,7 +90,9 @@ support.symbol_origin
 support.util
 tools.lint_index
 tools.lint_scope
-tools.printer
+tools.printer_doc
+tools.printer_literals
+tools.printer_types
 types.capability_manifest
 types.chain_key
 types.disposition

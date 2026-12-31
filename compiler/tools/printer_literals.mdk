@@ -7,10 +7,9 @@ import support.char.{hiddenAlone, hiddenInSource}
 import support.util.{u64HalvesHex, i64HalvesLiteral, escOneHex2}
 import tools.printer_doc.{Doc, text}
 
--- ── Literals ──────────────────────────────────────
-
 -- A char literal's body. A character that reads as nothing between two
 -- quotes, or as an ordinary space, is written as its escape.
+export
 escapeCharLit : String -> String
 escapeCharLit c = match shortCharEscape c
   Some escaped => escaped
@@ -34,6 +33,7 @@ shortCharEscape c
 
 -- A byte literal body: the char-literal escapes, then printable ASCII as itself,
 -- everything else as `\xNN` in uppercase hex.
+export
 escapeByteLit : Int -> String
 escapeByteLit n = match charFromCode n
   Some c =>
@@ -54,11 +54,10 @@ codeHex : Int -> String
 codeHex n =
   if n < 256 then escOneHex2 n else codeHex (n / 256) ++ escOneHex2 (n % 256)
 
--- String-literal escaping: quote, backslash, \n \t \r, NUL, and every other
--- character `hiddenInSource` names as `\u{XX}`, never the raw character (a
--- raw NUL once landed in this file's own source and made it invisible to grep).
--- A string made only of characters that are hidden alone has no running text
--- to carry them, so it is written as a char literal of each would be.
+-- The body of a string literal: a quote, a backslash, \n, \t, \r and NUL by their short
+-- escapes, and every other character `hiddenInSource` names as `\u{XX}`.  A string made
+-- only of characters that are hidden alone has no running text to carry them, so it is
+-- written as a char literal of each would be.
 export
 escStringLit : String -> String
 escStringLit s =
@@ -81,9 +80,8 @@ escSChars hidden cs = go 0
       | i >= arrayLength cs = []
       | otherwise = escSOne hidden (arrayGetUnsafe i cs) :: go (i + 1)
 
--- `escOne` in compiler/support/util.mdk escapes for the dumps and messages
--- that module renders and stops at the C0 controls; this one writes source,
--- where every character a reader cannot see is escaped too.
+-- `escOne` in compiler/support/util.mdk writes messages, and leaves hidden characters
+-- above the C0 controls; this one writes source.
 escSOne : (Int -> Bool) -> Char -> String
 escSOne hidden c
   | c == '\\' = "\\\\"

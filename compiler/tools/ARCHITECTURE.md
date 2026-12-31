@@ -24,7 +24,18 @@ set of entries (#4141).
 | `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list; the entry analysis of one elaboration, keyed or not, which `run` also reads | `analyzeProgram`, `analyzeKeyedReport`, `runCheckPolicy` |
 | `target_check.mdk` | Does an entry fit a target profile; a refusal is one located diagnostic | target-capability check |
 | `target_parse.mdk` | The file a `medaka test` run is over (`TestTarget`), and its one parse, desugar and comment scan per process | per-process memo |
-| `printer.mdk` | The comment-free Wadler/Leijen document printer over the AST | AST to source |
+| `printer.mdk` | Source text from the AST, without comments: an expression, a declaration, a program | `exprToString`, `declToString`, `programToString` |
+| `printer_doc.mdk` | The Wadler/Leijen document algebra and its layout engine | `Doc`, `render` |
+| `printer_comments.mdk` | The comments a declaration is printed with, and how far a construct may claim one | `setComments` |
+| `printer_spans.mdk` | The source lines a node covers, and the lines layout units start at | `exprSpan`, `setUnitStarts` |
+| `printer_pieces.mdk` | A run of layout units with the comments and blank lines between them | `pieceDocs`, `delimitedPieces` |
+| `printer_literals.mdk` | A literal as source, with its escapes | `printLit` |
+| `printer_types.mdk` | A type as source, as a document and on one line | `printType`, `ppTy` |
+| `printer_patterns.mdk` | A pattern as source | `printPat` |
+| `printer_precedence.mdk` | How tightly an operator and an expression bind | `exprPrec` |
+| `printer_shapes.mdk` | The shape of an expression, which decides how it is laid out | `isDelimitedBody` |
+| `printer_expr.mdk` | An expression as source, with its blocks, arms, guards and bindings | `printExpr` |
+| `printer_decl.mdk` | A declaration as source | `printDecl` |
 | `fmt.mdk` | The comment-preserving formatter over `printer.mdk` | `formatParsed` |
 | `fmt_faithful.mdk` | Whether formatted text still says what its source says: the same declarations, each comment beside the same code | `sameProgram`, `sameDecl`, `commentsKept` |
 | `literal_spelling.mdk` | How a literal was written, kept across a rewrite: block and raw strings after `fmt` and in the text of a lint fix | `restoreVerbatimLiterals`, `respell` |
@@ -191,7 +202,7 @@ Two further shapes cover the rules that are not a per-node check. A rule that re
 
 ## Laws that bind it
 - **A1** — `tools` may import any lower layer; only `driver` and `entries` import `tools`.
-- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp_documents.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex_prelude.mdk`, `lint_cmd.mdk`, `lint_settings.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
+- **A3** — `printer_comments.mdk`, `printer_decl.mdk`, `printer_pieces.mdk`, `printer_spans.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp_documents.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex_prelude.mdk`, `lint_cmd.mdk`, `lint_settings.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
 - **A5** — `check.mdk` and the lint tier report diagnostics as data.
 - **A7** — `target_parse.mdk` is the compute-once memo for `medaka test`.
 

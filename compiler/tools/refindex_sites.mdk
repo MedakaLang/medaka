@@ -10,7 +10,6 @@ import frontend.parser.{DeclPos, declPosNameLoc, declPosChildLocs}
 import support.char.{isUpper}
 import support.util.{startsWith, splitOnChar, splitLast}
 
--- ── small helpers ────────────────────────────────────────────────────────────
 export
 withUri : String -> Loc -> Loc
 withUri uri (Loc _ a b c d) = Loc uri a b c d

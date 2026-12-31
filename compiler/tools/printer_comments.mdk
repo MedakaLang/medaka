@@ -4,7 +4,6 @@
 import support.util.{listLen}
 import tools.printer_doc.{Doc}
 
--- ── Comments ──────────────────────────────────────
 -- `medaka fmt` sets the interior comments of the declaration being printed
 -- (ascending by line) plus the line bound past which none of them belongs to
 -- this declaration.  Every SEQUENCE the printer lays out — block statements,
