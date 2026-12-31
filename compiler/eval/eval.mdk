@@ -48,6 +48,7 @@ import eval.output.{
   pEnableRunStdoutFlush, pDiscard, pFlushStdout, pByteBlockWriteStdout,
   pByteBlockWriteStderr, pEPutStr, pEPutStrLn, pByteBlockWriteStdoutIO
 }
+import eval.performed_log.{performedLog, markPerformed, asEvaluator}
 import eval.render.{ppValue}
 import eval.splitmix.{u64Golden, u64Finalize, u64Mix, u64Low30}
 import eval.top_groups.{
@@ -131,31 +132,6 @@ refusedCopy _ _ = panic "copyFileRaw: expected String String"
 -- that looks at an entry, or at what the path leads to when it does not end in
 -- a name.
 data Confine = Follow | Entry | Inspect | Presence Bool
-
--- The file `MEDAKA_PERFORMED_LOG` names during `medaka run`, else "".  The
--- runtime logs every effectful extern call of this process, the evaluator's own
--- as well as those it makes for the program, so the evaluator writes the `begin`
--- and `end` that tell a reader which are the program's
--- (`compiler/tools/containment_gate_test.mdk` states the format).
-performedLog : Ref String
-performedLog = Ref ""
-
--- Appends [text] to the performed log, if there is one.  The append is an extern
--- call too, so its own line, which names the log, comes before [text].
-markPerformed : String -> <FileWrite | e> Unit
-markPerformed text = match !performedLog
-  "" => ()
-  path => match appendFile path "\{text}\n"
-    Ok _ => ()
-    Err reason => panic "cannot write MEDAKA_PERFORMED_LOG \{path}: \{reason}"
-
--- [work]'s answer, its extern calls marked as the evaluator's own.
-asEvaluator : (Unit -> <e> a) -> <FileWrite | e> a
-asEvaluator work =
-  markPerformed "end"
-  let result = work ()
-  markPerformed "begin"
-  result
 
 -- The bounds in force, innermost first: whether each bounds writes, its
 -- elements as written, and the files those named when it was entered, as a
