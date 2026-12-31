@@ -1733,3 +1733,45 @@ test "a receive woken by its limit as its task is cancelled does not answer that
     expectEqual [] (filter (at => closedAfterWake at == sawClosed) wakes),
     expectTrue (any (at => closedAfterWake at == sawLimit) wakes),
   ]
+
+-- # An await and a limit
+
+-- A task that has finished, awaited under a limit that was reached before the
+-- `await` began.
+awaitedLate : (Async <Clock> Int -> Async <Clock> (Option Int)) ->
+  Async <Clock> (Option Int)
+awaitedLate limited = scope (owner => defer
+  task <- Scope.spawnTask owner (deferPure 7)
+  _ <- await task
+  limited (await task))
+
+underSetEvent : Async <Clock> a -> Async <Clock> (Option a)
+underSetEvent task = defer
+  reached <- liftIO (_ => newEvent ())
+  _ <- liftIO (_ => setEventInPlace reached)
+  until (waitEvent reached) task
+
+test "an await on a task that has finished answers under a limit reached before it began" =
+  expectEqual
+    (Some 7, Some 7)
+    (
+      run (awaitedLate (timeout (millis (-1000)))),
+      run (awaitedLate underSetEvent),
+    )
+
+-- Reaches `limit` and answers 7 in one step.
+reachAndAnswer : Event -> Int
+reachAndAnswer limit =
+  setEventInPlace limit
+  7
+
+test "an await whose task ends in the step its limit is reached is cut, and the value is there for the next await" =
+  let prog : Async <> (Option Int, Option Int, Int) = scope (owner => defer
+    limit <- liftIO (_ => newEvent ())
+    task <- Scope.spawnTask
+      owner
+      (deferThen (yields 12) (_ => liftIO (_ => reachAndAnswer limit)))
+    cut <- until (waitEvent limit) (await task)
+    again <- await task
+    deferPure (cut, finished task, again))
+  expectEqual (None, Some 7, 7) (run prog)

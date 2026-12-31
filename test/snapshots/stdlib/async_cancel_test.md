@@ -1,5 +1,5 @@
 # META
-source_lines=1735
+source_lines=1777
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for cancellation in `stdlib/async.mdk`: `until`, `timeout`, `bracket`,
@@ -1737,6 +1737,48 @@ test "a receive woken by its limit as its task is cancelled does not answer that
     expectEqual [] (filter (at => closedAfterWake at == sawClosed) wakes),
     expectTrue (any (at => closedAfterWake at == sawLimit) wakes),
   ]
+
+-- # An await and a limit
+
+-- A task that has finished, awaited under a limit that was reached before the
+-- `await` began.
+awaitedLate : (Async <Clock> Int -> Async <Clock> (Option Int)) ->
+  Async <Clock> (Option Int)
+awaitedLate limited = scope (owner => defer
+  task <- Scope.spawnTask owner (deferPure 7)
+  _ <- await task
+  limited (await task))
+
+underSetEvent : Async <Clock> a -> Async <Clock> (Option a)
+underSetEvent task = defer
+  reached <- liftIO (_ => newEvent ())
+  _ <- liftIO (_ => setEventInPlace reached)
+  until (waitEvent reached) task
+
+test "an await on a task that has finished answers under a limit reached before it began" =
+  expectEqual
+    (Some 7, Some 7)
+    (
+      run (awaitedLate (timeout (millis (-1000)))),
+      run (awaitedLate underSetEvent),
+    )
+
+-- Reaches `limit` and answers 7 in one step.
+reachAndAnswer : Event -> Int
+reachAndAnswer limit =
+  setEventInPlace limit
+  7
+
+test "an await whose task ends in the step its limit is reached is cut, and the value is there for the next await" =
+  let prog : Async <> (Option Int, Option Int, Int) = scope (owner => defer
+    limit <- liftIO (_ => newEvent ())
+    task <- Scope.spawnTask
+      owner
+      (deferThen (yields 12) (_ => liftIO (_ => reachAndAnswer limit)))
+    cut <- until (waitEvent limit) (await task)
+    again <- await task
+    deferPure (cut, finished task, again))
+  expectEqual (None, Some 7, 7) (run prog)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "Event" false) (mem "Task" false) (mem "await" false) (mem "attempt" false) (mem "awaitAny" false) (mem "awaitHandOff" false) (mem "bracket" false) (mem "checkpoint" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "finally" false) (mem "finished" false) (mem "liftIO" false) (mem "newEvent" false) (mem "newSemaphore" false) (mem "onCancel" false) (mem "run" false) (mem "setEventInPlace" false) (mem "shield" false) (mem "sleep" false) (mem "timeout" false) (mem "until" false) (mem "waitEvent" false) (mem "wasCancelled" false) (mem "withPermit" false) (mem "yield" false))))
@@ -2016,6 +2058,14 @@ test "a receive woken by its limit as its task is cancelled does not answer that
 (DTypeSig false "sawLimit" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "sawLimit" () (EListLit (EApp (EVar "debug") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int")))))))
 (DTest false "a receive woken by its limit as its task is cancelled does not answer that the channel closed" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "filter") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EVar "sawClosed")))) (EVar "wakes"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "any") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EVar "sawLimit")))) (EVar "wakes"))))))
+(DTypeSig false "awaitedLate" (TyFun (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyCon "Int")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "awaitedLate" ((PVar "limited")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EVar "deferPure") (ELit (LInt 7))))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "task"))) (ELam (PWild) (EApp (EVar "limited") (EApp (EVar "await") (EVar "task"))))))))))
+(DTypeSig false "underSetEvent" (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyVar "a")))))
+(DFunDef false "underSetEvent" ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "reached")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "reached"))))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "reached"))) (EVar "task")))))))
+(DTest false "an await on a task that has finished answers under a limit reached before it began" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 7))))) (ETuple (EApp (EVar "run") (EApp (EVar "awaitedLate") (EApp (EVar "timeout") (EApp (EVar "millis") (EUnOp "-" (ELit (LInt 1000))))))) (EApp (EVar "run") (EApp (EVar "awaitedLate") (EVar "underSetEvent"))))))
+(DTypeSig false "reachAndAnswer" (TyFun (TyCon "Event") (TyCon "Int")))
+(DFunDef false "reachAndAnswer" ((PVar "limit")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EVar "limit"))) (DoExpr (ELit (LInt 7)))))
+(DTest false "an await whose task ends in the step its limit is reached is cut, and the value is there for the next await" (EBlock (DoLet false false (PVar "prog") (EAnnot (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "limit")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "yields") (ELit (LInt 12)))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "reachAndAnswer") (EVar "limit")))))))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "limit"))) (EApp (EVar "await") (EVar "task")))) (ELam ((PVar "cut")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "task"))) (ELam ((PVar "again")) (EApp (EVar "deferPure") (ETuple (EVar "cut") (EApp (EVar "finished") (EVar "task")) (EVar "again"))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyTuple (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EApp (EVar "Some") (ELit (LInt 7))) (ELit (LInt 7)))) (EApp (EVar "run") (EVar "prog"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "Event" false) (mem "Task" false) (mem "await" false) (mem "attempt" false) (mem "awaitAny" false) (mem "awaitHandOff" false) (mem "bracket" false) (mem "checkpoint" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "finally" false) (mem "finished" false) (mem "liftIO" false) (mem "newEvent" false) (mem "newSemaphore" false) (mem "onCancel" false) (mem "run" false) (mem "setEventInPlace" false) (mem "shield" false) (mem "sleep" false) (mem "timeout" false) (mem "until" false) (mem "waitEvent" false) (mem "wasCancelled" false) (mem "withPermit" false) (mem "yield" false))))
@@ -2295,3 +2345,11 @@ test "a receive woken by its limit as its task is cancelled does not answer that
 (DTypeSig false "sawLimit" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "sawLimit" () (EListLit (EApp (EMethodRef "debug") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int")))))))
 (DTest false "a receive woken by its limit as its task is cancelled does not answer that the channel closed" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EVar "sawClosed")))) (EVar "wakes"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "any") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EVar "sawLimit")))) (EVar "wakes"))))))
+(DTypeSig false "awaitedLate" (TyFun (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyCon "Int")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "awaitedLate" ((PVar "limited")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EMethodRef "deferPure") (ELit (LInt 7))))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "task"))) (ELam (PWild) (EApp (EVar "limited") (EApp (EVar "await") (EVar "task"))))))))))
+(DTypeSig false "underSetEvent" (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyVar "a")))))
+(DFunDef false "underSetEvent" ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "reached")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "reached"))))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "reached"))) (EVar "task")))))))
+(DTest false "an await on a task that has finished answers under a limit reached before it began" (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 7))) (EApp (EVar "Some") (ELit (LInt 7))))) (ETuple (EApp (EVar "run") (EApp (EVar "awaitedLate") (EApp (EVar "timeout") (EApp (EVar "millis") (EUnOp "-" (ELit (LInt 1000))))))) (EApp (EVar "run") (EApp (EVar "awaitedLate") (EVar "underSetEvent"))))))
+(DTypeSig false "reachAndAnswer" (TyFun (TyCon "Event") (TyCon "Int")))
+(DFunDef false "reachAndAnswer" ((PVar "limit")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EVar "limit"))) (DoExpr (ELit (LInt 7)))))
+(DTest false "an await whose task ends in the step its limit is reached is cut, and the value is there for the next await" (EBlock (DoLet false false (PVar "prog") (EAnnot (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "limit")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "yields") (ELit (LInt 12)))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "reachAndAnswer") (EVar "limit")))))))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "limit"))) (EApp (EVar "await") (EVar "task")))) (ELam ((PVar "cut")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "task"))) (ELam ((PVar "again")) (EApp (EMethodRef "deferPure") (ETuple (EVar "cut") (EApp (EVar "finished") (EVar "task")) (EVar "again"))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyTuple (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EApp (EVar "Some") (ELit (LInt 7))) (ELit (LInt 7)))) (EApp (EVar "run") (EVar "prog"))))))

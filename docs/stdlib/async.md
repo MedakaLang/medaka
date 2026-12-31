@@ -322,12 +322,15 @@ await t
 
 The value of a spawned task, parking until the task has finished.
 
-Awaiting a task that has already finished continues at once. A task that
-was cancelled has no value: awaiting one is a mistake in the program and
-panics. A task cancelled with the one it awaits does not get that far: it
-ends here, as at any other wait. Code under `shield` or in a finalizer
-is not cancelled, so there `await` panics on a task that was. `Task.join`
-of `async.task` answers `None` for a cancelled task instead.
+Awaiting a task that has already finished continues at once, without a
+turn of the scheduler, so it answers under an `until` or a `timeout`
+whose limit was reached before it began. A task that was cancelled has
+no value: awaiting one is a mistake in the program and panics, also
+under such a limit. A task cancelled with the one it awaits does not
+get that far: it ends here, as at any other wait. Code under `shield`
+or in a finalizer is not cancelled, so there `await` panics on a task
+that was. `Task.join` of `async.task` answers `None` for a cancelled
+task instead.
 
 ### `waitTask`
 

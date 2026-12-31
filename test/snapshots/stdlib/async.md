@@ -1,5 +1,5 @@
 # META
-source_lines=1807
+source_lines=1817
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cooperative concurrency: tasks that take turns on one thread.
@@ -566,15 +566,19 @@ waitAt instant =
 
 {- | The value of a spawned task, parking until the task has finished.
 
-   Awaiting a task that has already finished continues at once. A task that
-   was cancelled has no value: awaiting one is a mistake in the program and
-   panics. A task cancelled with the one it awaits does not get that far: it
-   ends here, as at any other wait. Code under `shield` or in a finalizer
-   is not cancelled, so there `await` panics on a task that was. `Task.join`
-   of `async.task` answers `None` for a cancelled task instead. -}
+   Awaiting a task that has already finished continues at once, without a
+   turn of the scheduler, so it answers under an `until` or a `timeout`
+   whose limit was reached before it began. A task that was cancelled has
+   no value: awaiting one is a mistake in the program and panics, also
+   under such a limit. A task cancelled with the one it awaits does not
+   get that far: it ends here, as at any other wait. Code under `shield`
+   or in a finalizer is not cancelled, so there `await` panics on a task
+   that was. `Task.join` of `async.task` answers `None` for a cancelled
+   task instead. -}
 export
 await : Task a -> Async e a
-await t = checkpoint (Await [waitTask t] (u => awaitResume t))
+await t = Then (ctx next =>
+  if isCancelled ctx then ctx.abort () else steps (awaitResume t) ctx next)
 
 taskDone : Task a -> Event
 taskDone (Task done _) = done
@@ -593,10 +597,16 @@ export
 finished : Task a -> Option a
 finished (Task _ cell) = !cell
 
+-- The task's value when it has one, read in the step that asks, and
+-- otherwise a wait for its end and the same question again.
 awaitResume : Task a -> Async e a
 awaitResume (Task done cell) = match !cell
   Some a => Done a
-  None => if isEventSet done then awaitedCancelled else await (Task done cell)
+  None =>
+    if isEventSet done then
+      awaitedCancelled
+    else
+      Await [WaitEvent done] (u => awaitResume (Task done cell))
 
 -- The awaited task was cancelled, and the task that awaits it was not: one
 -- cancelled with it ended at its wait (`parkIn`).
@@ -1926,7 +1936,7 @@ endWatching sched = match !sched.poller
 (DTypeSig true "waitAt" (TyFun (TyCon "Instant") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))))
 (DFunDef false "waitAt" ((PVar "instant")) (EApp (EApp (EVar "WaitUntil") (EVar "instant")) (EApp (EApp (EVar "Timer") (ELam ((PVar "u")) (EApp (EVar "Instant.now") (ELit LUnit)))) (ELam ((PVar "ms")) (EApp (EVar "sleepMs") (EVar "ms"))))))
 (DTypeSig true "await" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
-(DFunDef false "await" ((PVar "t")) (EApp (EVar "checkpoint") (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitTask") (EVar "t")))) (ELam ((PVar "u")) (EApp (EVar "awaitResume") (EVar "t"))))))
+(DFunDef false "await" ((PVar "t")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EIf (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EApp (EApp (EVar "steps") (EApp (EVar "awaitResume") (EVar "t"))) (EVar "ctx")) (EVar "next"))))))
 (DTypeSig false "taskDone" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyCon "Event")))
 (DFunDef false "taskDone" ((PCon "Task" (PVar "done") PWild)) (EVar "done"))
 (DTypeSig true "waitTask" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyCon "Wait") (TyVar "e"))))
@@ -1934,7 +1944,7 @@ endWatching sched = match !sched.poller
 (DTypeSig true "finished" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
 (DFunDef false "finished" ((PCon "Task" PWild (PVar "cell"))) (EUnOp "!" (EVar "cell")))
 (DTypeSig false "awaitResume" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
-(DFunDef false "awaitResume" ((PCon "Task" (PVar "done") (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "a")) () (EApp (EVar "Done") (EVar "a"))) (arm (PCon "None") () (EIf (EApp (EVar "isEventSet") (EVar "done")) (EVar "awaitedCancelled") (EApp (EVar "await") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell")))))))
+(DFunDef false "awaitResume" ((PCon "Task" (PVar "done") (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "a")) () (EApp (EVar "Done") (EVar "a"))) (arm (PCon "None") () (EIf (EApp (EVar "isEventSet") (EVar "done")) (EVar "awaitedCancelled") (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "WaitEvent") (EVar "done")))) (ELam ((PVar "u")) (EApp (EVar "awaitResume") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell")))))))))
 (DTypeSig false "awaitedCancelled" (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))
 (DFunDef false "awaitedCancelled" () (EApp (EVar "Then") (ELam (PWild PWild) (EApp (EVar "panic") (ELit (LString "async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task"))))))
 (DTypeSig true "wasCancelled" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyCon "Bool")))
@@ -2285,7 +2295,7 @@ endWatching sched = match !sched.poller
 (DTypeSig true "waitAt" (TyFun (TyCon "Instant") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))))
 (DFunDef false "waitAt" ((PVar "instant")) (EApp (EApp (EVar "WaitUntil") (EVar "instant")) (EApp (EApp (EVar "Timer") (ELam ((PVar "u")) (EApp (EVar "Instant.now") (ELit LUnit)))) (ELam ((PVar "ms")) (EApp (EVar "sleepMs") (EVar "ms"))))))
 (DTypeSig true "await" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
-(DFunDef false "await" ((PVar "t")) (EApp (EVar "checkpoint") (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitTask") (EVar "t")))) (ELam ((PVar "u")) (EApp (EVar "awaitResume") (EVar "t"))))))
+(DFunDef false "await" ((PVar "t")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EIf (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EApp (EApp (EVar "steps") (EApp (EVar "awaitResume") (EVar "t"))) (EVar "ctx")) (EVar "next"))))))
 (DTypeSig false "taskDone" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyCon "Event")))
 (DFunDef false "taskDone" ((PCon "Task" (PVar "done") PWild)) (EVar "done"))
 (DTypeSig true "waitTask" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyCon "Wait") (TyVar "e"))))
@@ -2293,7 +2303,7 @@ endWatching sched = match !sched.poller
 (DTypeSig true "finished" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
 (DFunDef false "finished" ((PCon "Task" PWild (PVar "cell"))) (EUnOp "!" (EVar "cell")))
 (DTypeSig false "awaitResume" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
-(DFunDef false "awaitResume" ((PCon "Task" (PVar "done") (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "a")) () (EApp (EVar "Done") (EVar "a"))) (arm (PCon "None") () (EIf (EApp (EVar "isEventSet") (EVar "done")) (EVar "awaitedCancelled") (EApp (EVar "await") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell")))))))
+(DFunDef false "awaitResume" ((PCon "Task" (PVar "done") (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "a")) () (EApp (EVar "Done") (EVar "a"))) (arm (PCon "None") () (EIf (EApp (EVar "isEventSet") (EVar "done")) (EVar "awaitedCancelled") (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "WaitEvent") (EVar "done")))) (ELam ((PVar "u")) (EApp (EVar "awaitResume") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell")))))))))
 (DTypeSig false "awaitedCancelled" (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))
 (DFunDef false "awaitedCancelled" () (EApp (EVar "Then") (ELam (PWild PWild) (EApp (EVar "panic") (ELit (LString "async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task"))))))
 (DTypeSig true "wasCancelled" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyCon "Bool")))
