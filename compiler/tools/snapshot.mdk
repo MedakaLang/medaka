@@ -1,11 +1,20 @@
 import support.path.{hostTextAt, chopExt, baseOf, canonicalOrSelf}
 import types.tc_types.{Driven(..)}
-import types.program_facts.{withSymbolOrigins}
+import types.program_facts.{
+  withSymbolOrigins, emptyFacts, factsOfElab, factsOfElabSources,
+  factsWithEvidence
+}
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
-import backend.emit_plan.{prepareWasmPlan}
-import backend.wasm_emit.{inputCtorFloatFieldsW}
-import types.typecheck.{checkedFfiExternTypeNamesModules}
+import backend.emit_plan.{prepareWasmPlan, buildEmitPlan}
+import backend.wasm_emit.{
+  inputCtorFloatFieldsW, emitProgramRecord as wasmRecord, makeWasmEmitInput
+}
+import types.typecheck.{
+  checkedFfiExternTypeNamesModules, driveInputsFor, checkOneDiags,
+  checkOneToLinesWithRuntime, elaborateModules, elaborateModulesWithReport,
+  hadTypeErrors, hadMatchWarnings
+}
 -- compiler/tools/snapshot.mdk — `medaka snapshot`: renders every stage of the
 -- pipeline for a fixture in one process, and compares or writes its snapshot
 -- (docs/ops/TESTING-DESIGN.md §4.3).
@@ -91,27 +100,13 @@ import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{externDecls, Decl(..), ExternDecl(..)}
 import frontend.lexer.{
-  tokenize,
-  tokenToString,
-  collectComments,
-  Comment,
-  commentLine,
-  commentCol,
-  commentText,
+  tokenize, tokenToString, collectComments, Comment, commentLine, commentCol,
+  commentText
 }
 import frontend.parser.{
-  parseResult,
-  parseErrorLine,
-  parseErrorCol,
-  parseErrorMessage,
-  parseWithPositions,
-  Positions,
-  DeclPos,
-  positionsDecls,
-  positionsVariantLines,
-  positionsLastContentLine,
-  declPosLine,
-  declPosEndLine,
+  parseResult, parseErrorLine, parseErrorCol, parseErrorMessage,
+  parseWithPositions, Positions, DeclPos, positionsDecls, positionsVariantLines,
+  positionsLastContentLine, declPosLine, declPosEndLine
 }
 import support.replace_file.{writeWhole}
 import tools.printer.{programToString}
@@ -125,57 +120,26 @@ import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.core_ir_sexp.{cprogramToSexp}
 import types.annotate.{annotateProgram}
 import types.publish.{tcMsg}
-import types.typecheck.{
-  driveInputsFor,
-  checkOneDiags,
-  checkOneToLinesWithRuntime,
-  elaborateModules,
-  elaborateModulesWithReport,
-  hadTypeErrors,
-  hadMatchWarnings,
-}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
-import types.program_facts.{
-  emptyFacts, factsOfElab, factsOfElabSources, factsWithEvidence
-}
 import eval.eval.{evalOneOutputFacts, noMainMsg}
 import eval.top_groups.{funNamesOf}
-import backend.emit_plan.{buildEmitPlan}
 
 import ir.extern_lower.{externHeadRows}
 import backend.llvm_emit.{emitProgramRecord, makeEmitInput}
 -- A member alias gives the Wasm emitter a distinct local name, so BOTH backends are driven from ONE process
 -- over ONE lowered CProgram.  (This is what retired `tools/snap_wasm.mdk`, a re-export
 -- shim that existed solely because Medaka had no import aliasing.)
-import backend.wasm_emit.{
-  emitProgramRecord as wasmRecord,
-  makeWasmEmitInput,
-}
 import backend.wasm_symbols.{defectCode, defectMessage}
 import backend.llvm_symbols as LlvmSymbols
 import support.util.{
-  joinNl,
-  preludeModuleId,
-  joinWith,
-  splitNl,
-  startsWith,
-  anyList,
-  reverseL,
-  filterList,
+  joinNl, preludeModuleId, joinWith, splitNl, startsWith, anyList, reverseL,
+  filterList
 }
 import driver.profile_select.{carryManifestProfile}
 import driver.loader.{isPreludeFile, loadErrorMessage}
 import regex.{Regex, compileOrPanic, isFullMatch}
-import string.{
-  split,
-  replaceAll,
-  trim,
-  trimRight,
-  take,
-  drop,
-  toUpperAscii,
-}
+import string.{split, replaceAll, trim, trimRight, take, drop, toUpperAscii}
 import int as Int
 import list.{sortOn}
 
