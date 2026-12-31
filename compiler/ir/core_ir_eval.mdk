@@ -58,12 +58,12 @@ import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
 import types.dispatch_keys.{buildCtorToType}
 import eval.eval.{
-  externBindings, isNullary, readOutput, resetOutput, applyDicts,
-  applyMethodDicts, coalesceImpls, installDispatchTables, implMethodNames,
-  moduleExports, importsMapFor, withSubjectFull, importFrameOf, narrowToIface,
-  ModExports(..), methodAtNarrow, requireMethodRoute, applyValues,
-  preludeShadowNames, globalFramesWith, moduleGlobalFrames, coreImportExports,
-  moduleCoreExports, CoreSurface(..), foreignCells, oneModuleFacts, initScope
+  externBindings, readOutput, resetOutput, applyDicts, applyMethodDicts,
+  coalesceImpls, installDispatchTables, implMethodNames, moduleExports,
+  importsMapFor, withSubjectFull, importFrameOf, narrowToIface, ModExports(..),
+  methodAtNarrow, requireMethodRoute, applyValues, preludeShadowNames,
+  globalFramesWith, moduleGlobalFrames, coreImportExports, moduleCoreExports,
+  CoreSurface(..), foreignCells, oneModuleFacts, initScope
 }
 import eval.value.{Value(..), EvalEnv(..), EnvFrame, force}
 import eval.constructors.{
@@ -84,6 +84,7 @@ import eval.operators.{
   evalArithAt, evalUnopAt, consVal, appendVal, evalRange, rangeListMk,
   rangeArrayMk
 }
+import eval.clauses.{isNullary}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export
