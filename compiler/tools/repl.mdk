@@ -54,10 +54,11 @@ import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}
-import eval.eval.{evalModulesRootEnvFacts, testCapableExterns, applyValue}
+import eval.eval.{evalModulesRootEnvFacts, testCapableExterns}
 import eval.value.{Value(..), force}
 import eval.render.{renderValue}
 import eval.env.{lookupBinding}
+import eval.expr.{applyValue}
 import support.ordmap.{OrdMap, omEmpty}
 import support.path.{canonicalOrSelf, joinPath}
 import tools.doctest.{hasUseDecls}

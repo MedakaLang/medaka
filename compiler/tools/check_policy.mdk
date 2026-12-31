@@ -91,11 +91,12 @@ import types.typecheck.{
 import types.program_facts.{factsOfElab}
 import types.runtime_abi.{runtimeAbi}
 import eval.eval.{
-  evalModulesRootEnvFacts, buildStampExterns, externBindings, apply, readOutput,
+  evalModulesRootEnvFacts, buildStampExterns, externBindings, readOutput,
   resetOutput
 }
 import eval.value.{Value(..)}
 import eval.render.{ppValue}
+import eval.expr.{apply}
 import support.util.{
   sortUniqS, joinWith, escStr, lookupAssoc, filterList, listLen, anyList,
   contains, dedup, isNonEmptyL, zipL
