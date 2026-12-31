@@ -1009,7 +1009,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    **Three qualifications on "the arrays match", all measured.** (a) It holds PER FILE THAT
    HAS DIAGNOSTICS. (b) The `files` array itself differs: `check --json` emits
    `{"file":…,"diagnostics":[]}` rows for clean modules and `run --json` drops them
-   (`nonEmptyTriples`), so a consumer keying on `files[0].file` sees a different document.
+   (`hasDiags`), so a consumer keying on `files[0].file` sees a different document.
    (c) On the ACCEPT path there is nothing to match — a clean `run --json` emits no envelope
    at all (`flushRunEnvelope`'s `([], []) => ()`), and of a library's modules `run`
    reports only the warnings about how the program's modules compose (`projectWarnings`);

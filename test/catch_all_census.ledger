@@ -48,7 +48,6 @@ ifaceMethodRowOf	Decl	2/14
 ifaceReadKey	Decl	1/14
 implDeclFact	Decl	2/14
 implDeclLoc	Decl	2/14
-implDeclWithReqs	Decl	2/14
 implHeadGround	Decl	2/14
 implHeadParametric	Decl	2/14
 importDeclNames	Decl	2/14
