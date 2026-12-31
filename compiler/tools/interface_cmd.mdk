@@ -250,7 +250,8 @@ driveCore inputs =
     _ => []
   (errors, trivial)
 
--- `buildInterfaceFile` over prelude texts already read.
+-- The interface file of the prelude [modulePath] names, from its two texts, checked
+-- under [targets] (profile names; none means the default targets).
 buildInterfaceFileFrom : String ->
   String ->
   String ->

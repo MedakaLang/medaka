@@ -108,7 +108,7 @@ rawScratchW prog =
     []
 
 -- wasm param names for a clause group.  A single clause whose params are all plain and
--- whose body has no guard fallthrough takes the fast path (emitClausesRefEnv and the
+-- whose body has no guard fallthrough takes the fast path (`emitClausesW` and the
 -- TRMC loop): a PVar param is named by its source variable, so the body reads the wasm
 -- param directly and no `local.get $__wparg<i>; local.set $x` copy is emitted.  The
 -- source name is kept only when it is not `__`-prefixed (scratch locals), is bound once
@@ -329,7 +329,7 @@ collectGuardLocals (CGBind p e) = patBinders p ++ collectExprLocals e
 
 -- a CDecision/CTSwitch at nesting depth d stashes its value into `$__rf<d>`:
 -- emitDecisionRef at depth d uses local d and emits its tree at d+1, and
--- emitConSwitchRef at depth d uses local d and emits its subtrees at d+1.  A
+-- `emitConSwitchW` at depth d uses local d and emits its subtrees at d+1.  A
 -- destructuring `let` stashes above every local its right side uses, which
 -- `maxIndexAt` answers.
 

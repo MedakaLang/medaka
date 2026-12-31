@@ -608,7 +608,7 @@ cevalMain facts decls prog =
 
 -- Run the Core IR program for its OUTPUT (forcing `main`, whose IO side-effects
 -- append to eval.mdk's outputChunks) and return the captured stdout — the Core-IR
--- analog of eval.mdk's evalOutput, for the typed / run corpora that diff stdout
+-- analog of eval.mdk's `evalOneOutputFacts`, for the typed / run corpora that diff stdout
 -- (=== EVAL === goldens) rather than pp_value of `main`.
 cevalOutput : ProgramFacts -> List Decl -> CProgram -> String
 cevalOutput facts decls prog =
@@ -623,7 +623,7 @@ cRunMainForEffect binds = match lookupBinding "main" binds
   None => VUnit
 
 -- ── the single-program driver seam (#1954) ────────────────────────────────────
--- `eval.ctorFieldOrdersRef` and the method reqCount tables are INTERPRETER state, not
+-- `eval.constructors.ctorFieldOrdersRef` and the method reqCount tables are INTERPRETER state, not
 -- lowering state: only the tree-walking record machinery and `applyMethodDicts`
 -- read them (the backends read `declaredRecordFieldOrders` and carry their own
 -- counts), so lowering has no business installing them.  `cevalModules` already

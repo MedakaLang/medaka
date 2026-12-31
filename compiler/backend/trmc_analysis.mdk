@@ -1053,11 +1053,9 @@ dispImplEntryHeads cf (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ body)) =
 
 -- grow the group.  The worklist is a two-list FIFO queue (front/back, back held
 -- reversed) and the accepted-member list is built by PREPEND (`accRev`, reversed once
--- at the end) with `accSet` as its membership index — #1029.  All three replace the
--- old `rest ++ toAdd` / `acc ++ toAdd` / `contains n acc` trio, which made every
--- worklist step O(members) in BOTH comparisons and allocation.  The emitted member
--- SEQUENCE is unchanged: the queue is FIFO, and `dispAddNew` keeps first-occurrence
--- order exactly as `dedup (filterList …)` did.
+-- at the end) with `accSet` as its membership index — #1029.  Appending to
+-- either list, or searching it, would make every worklist step O(members).  The queue
+-- is FIFO and `dispAddNew` keeps first-occurrence order.
 -- For each member, every tail leaf must be (1) base, (2) a peeled spine cons bottoming
 -- in a saturated group-fn call, or (3) a saturated tail-call to a group fn (NEW group
 -- members are enqueued).  Any other tail leaf shape ⇒ reject (None).  Termination is via the

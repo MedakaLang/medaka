@@ -2607,13 +2607,13 @@ kindsEq _ _ = False
 -- ROW-INDEXED constructor (`f : Row -> Type -> Type`), so that its methods can
 -- carry the grade in the type index (`gandThen : f e a -> (a -> <e> f e b) ->
 -- f e b`, the graded-lite degenerate the spec admits today).  Data types already
--- have per-parameter kinds (dataParamKindsRef, inferred from a variant field's
--- effect tail by inferParamKinds); interfaces had NO kind source at all, so an
+-- have per-parameter kinds (dataParamKindsRef, solved by `declKindsIn`);
+-- interfaces had NO kind source at all, so an
 -- abstract head `f e a` elaborated to an opaque `TApp` in which `e` was a plain
 -- TYPE variable — which is why the graded-lite signature was rejected outright
 -- (T-EFFECT-ARG-UNCOVERED: `f e b` contributed no return-position occurrence).
 --
--- Inference mirrors inferParamKinds one level up: slot i of typaram `p` is KRow
+-- Inference: slot i of typaram `p` is KRow
 -- iff SOME application `p … a_i …` in a method signature puts a bare NAME at slot
 -- i that the SAME signature also uses in an effect-tail position (`<e>`).  The
 -- per-interface union matters: `gpure : a -> f e a` alone would infer slot 0 as
@@ -3343,7 +3343,7 @@ publicDataDecls decls = filterList publicDataDecl decls
 -- is visible although the constructors are not.  A kind says nothing about a
 -- constructor or field, so the abstraction `export` buys stays intact, and an opaque
 -- type such as `Async` keeps its row-kinded slots in an importer (#804, #1028).
--- Only `declEnvKindEntries` consumes this; it mints kinds and nothing else, so no
+-- Its readers mint kinds and per-parameter tables and nothing else, so no
 -- constructor scheme, `RecordInfo` or `fieldOwnersRef` entry follows from it.
 -- Private types are excluded: their names are not in scope for an importer and the
 -- kind table is not import-scoped.

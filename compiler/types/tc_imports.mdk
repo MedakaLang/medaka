@@ -604,12 +604,6 @@ export
 definerRowsOf : List (String, (String, String)) -> List (String, String)
 definerRowsOf rows = map (e => (fst e, fst (snd e))) rows
 
--- ── import aliasing: re-key the dict-arity / dict-iface tables ───────────────────
--- Both tables (funConstraintsRef, funConstraintIfacesRef) are keyed by the name a CALL
--- SITE writes.  An alias makes that name differ from the definition's, so without this
--- an aliased constrained callee gets zero dict routes and under-applies.  Generic over
--- the payload so the arity table (List Int) and the iface table (List String) share it.
---
 -- [qual] is the (definerMid, name)-keyed table, which is what makes this exact: an
 -- entry is copied only when its DEFINER is the very module the alias names.
 -- #1114 (#845): THIS module's imported bindings' SCHEME CONTEXTS, keyed by the local

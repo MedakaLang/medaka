@@ -918,12 +918,6 @@ undrivenReport = TcReport {
 
 -- resolve over runtime + core (prelude) + target
 
--- resolve has no per-error loc in the compiler pipeline → None.
-
--- Only run typecheck when resolve found no errors (same gate as diagnostics.ml).
-
--- each tcErr is (msg, Option Loc): carry the captured span (B.10.2b).
-
 -- ── text entry point (for diff gate) ──────────────────────────────────────
 
 export

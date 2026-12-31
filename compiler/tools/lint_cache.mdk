@@ -83,7 +83,7 @@ import support.sexp_value.{
 -- through the key is clean and writes nothing.
 --
 -- Findings are held in two groups, each finding with the rank of the rule that
--- made it (`lint_walk.ranked`).  `freeFindings` come from rules that read no
+-- made it (`lint_walk.lintProgramRanked`).  `freeFindings` come from rules that read no
 -- index and are valid for as long as the shard's stamp is.  `indexFindings` come
 -- from rules that read the index and are valid only while the index they saw is
 -- the one `indexKey` names or answers `indexAnswers` as it did then.

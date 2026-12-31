@@ -60,8 +60,8 @@ jChildLoc index name kind fallback loc =
   jSymbol name kind r r []
 
 -- Outline children for the variant list of a data decl, consuming child-name
--- `Loc`s (#331, increment 2) from `locs` in outline order.  Mirrors the old
--- `flatMap variantSymChildren`: a nameOmitted record variant (`data X = { … }`)
+-- `Loc`s (#331, increment 2) from `locs` in outline order.
+-- A nameOmitted record variant (`data X = { … }`)
 -- exposes one Field symbol (kind 8) per field; any other variant shows its
 -- single constructor name (kind 22).  The parser's `declChildSpansOf`
 -- produces `locs` in exactly this order — keep the two in lockstep.

@@ -54,7 +54,7 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- a unit of one: a unit exposes its wrappers among its bodies
 -- (`core_ir.linkedBody`), so a unit after it inlines them and calls the
 -- workers, which have rows as its other functions do.  A package is lowered
--- without them (`core_ir_lower.wrapsFunctions`).
+-- without them (`lower_passes.wrapsFunctions`).
 
 -- The prefix of a worker's name; `$` makes it unspellable.
 workerPrefix : String

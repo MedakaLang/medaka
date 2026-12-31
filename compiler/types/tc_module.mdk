@@ -2787,7 +2787,7 @@ checkModuleFull prev seedVars prog =
 -- earlier module, newest first.  It also infers THIS module's parametric impl
 -- bodies, so their
 -- ARG-position ELEMENT dispatch (`eq`/`compare`/… on the impl head tyvar) reaches
--- inferMethodAt and lands in pendingArgStamps, which elabModuleStamp's
+-- inferMethodAt and is recorded as a goal, which elabModuleStamp's
 -- resolveArgStamps then stamps RDict (via the requires dict registered by
 -- registerImplRequires).  The stage-K ClassEnv gives body inference the interface
 -- declarations.
@@ -3167,7 +3167,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc priorIfaces prog =
       |> spelledFor gctx mid (moduleAliases prog)
   -- The interface prefix includes the current module in declaration order.
   -- #749: thread the REAL module id so this module's constrained fns are
-  -- attributed into crossModuleFunConstraintsQualRef under their OWN source module —
+  -- attributed into `crossModuleFunPredicateSlotsQualRef` under their OWN source module —
   -- SOURCE-EXACT, exactly as the emit path (elabModuleStamp mid) does.  Under
   -- any other id qualConstraintFor (which keys by the import's
   -- real source module via currentImportDefinersRef) misses for a user-module
