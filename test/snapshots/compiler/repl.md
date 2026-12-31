@@ -1,5 +1,5 @@
 # META
-source_lines=683
+source_lines=677
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted Medaka REPL (Stage 4, Phase B.9)
@@ -50,7 +50,7 @@ import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
 import driver.stage_diags.{resDiagText}
 import driver.diag_text.{tcDiagText}
 import driver.loader.{
-  EntryTrust(..), LoadedDecls, dropPathTriple, entryTrust, loadErrorMessage,
+  EntryTrust(..), LoadedDecls(..), idAndDecls, entryTrust, loadErrorMessage,
   JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE, packageFaultsOf,
   projectTrust, stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
 }
@@ -58,15 +58,12 @@ import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{factsOfElab}
-import eval.eval.{
-  Value(..),
-  evalModulesRootEnvFacts,
-  testCapableExterns,
-  renderValue,
-  lookupBinding,
-  force,
-  applyValue,
-}
+import eval.eval.{evalModulesRootEnvFacts}
+import eval.value.{Value(..), force}
+import eval.render.{renderValue}
+import eval.env.{lookupBinding}
+import eval.expr.{applyValue}
+import eval.externs.{testCapableExterns}
 import support.ordmap.{OrdMap, omEmpty}
 import support.path.{canonicalOrSelf, joinPath}
 import tools.doctest.{hasUseDecls}
@@ -251,9 +248,9 @@ importedModules roots parsed source =
   match load.jlResult
     Err fault => Err (loadErrorMessage fault)
     Ok (modules, _) => Ok (
-      filter ((mid, path, _) => path /= stdinEntry && mid /= "core") modules,
+      filter (m => m.path /= stdinEntry && m.modId /= "core") modules,
       load.jlSources,
-      flatMap thirdOf (filter ((_, path, _) => path == stdinEntry) modules),
+      flatMap (m => m.decls) (filter (m => m.path == stdinEntry) modules),
     )
 
 -- The roots the imports of a session resolve against: the working directory's
@@ -275,7 +272,7 @@ sessionImports session inputs =
         roots
         session.seParsed
         (joinWith "" (map fst importing))
-      let pairs = map dropPathTriple loaded
+      let pairs = map idAndDecls loaded
       let (trusted, classes) =
         projectTrust stdinEntry roots session.seStdlibDir pairs
       let (_, owned) =
@@ -335,9 +332,6 @@ runPipeline src newDecls =
 isImport : Decl -> Bool
 isImport (DUse _ _ _) = True
 isImport _ = False
-
-thirdOf : (a, b, c) -> c
-thirdOf (_, _, c) = c
 
 runSession : Session -> Imported -> List Decl -> <IO> PipelineResult
 runSession session imported combined =
@@ -700,12 +694,17 @@ printInputError declError exprError =
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrors" false) (mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "resDiagText" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "tcDiagText" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true) (mem "LoadedDecls" false) (mem "dropPathTriple" false) (mem "entryTrust" false) (mem "loadErrorMessage" false) (mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false) (mem "packageFaultsOf" false) (mem "projectTrust" false) (mem "stdinEntry" false) (mem "stdlibOwnership" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true) (mem "LoadedDecls" true) (mem "idAndDecls" false) (mem "entryTrust" false) (mem "loadErrorMessage" false) (mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false) (mem "packageFaultsOf" false) (mem "projectTrust" false) (mem "stdinEntry" false) (mem "stdlibOwnership" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisionsPair" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "evalModulesRootEnvFacts" false) (mem "testCapableExterns" false) (mem "renderValue" false) (mem "lookupBinding" false) (mem "force" false) (mem "applyValue" false))))
+(DUse false (UseGroup ("eval" "eval") ((mem "evalModulesRootEnvFacts" false))))
+(DUse false (UseGroup ("eval" "value") ((mem "Value" true) (mem "force" false))))
+(DUse false (UseGroup ("eval" "render") ((mem "renderValue" false))))
+(DUse false (UseGroup ("eval" "env") ((mem "lookupBinding" false))))
+(DUse false (UseGroup ("eval" "expr") ((mem "applyValue" false))))
+(DUse false (UseGroup ("eval" "externs") ((mem "testCapableExterns" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "hasUseDecls" false))))
@@ -751,11 +750,11 @@ printInputError declError exprError =
 (DTypeSig true "nothingImported" (TyFun (TyCon "EntryTrust") (TyCon "Imported")))
 (DFunDef false "nothingImported" ((PVar "trust")) (ERecordCreate "Imported" ((fa "imports" (EListLit)) (fa "modules" (EListLit)) (fa "trusted" (EListLit)) (fa "classes" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass"))) (fa "owned" (EListLit)))))
 (DTypeSig true "importedModules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EBinOp "&&" (EBinOp "/=" (EVar "path") (EVar "stdinEntry")) (EBinOp "/=" (EVar "mid") (ELit (LString "core")))))) (EVar "modules")) (EFieldAccess (EVar "load") "jlSources") (EApp (EApp (EVar "flatMap") (EVar "thirdOf")) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "path") PWild)) (EBinOp "==" (EVar "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
+(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")) (EBinOp "/=" (EFieldAccess (EVar "m") "modId") (ELit (LString "core")))))) (EVar "modules")) (EFieldAccess (EVar "load") "jlSources") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "decls"))) (EApp (EApp (EVar "filter") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
 (DTypeSig true "importRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "importRoots" ((PVar "stdlibDir")) (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "stdinEntry")) (EListLit (EVar "stdlibDir"))))
 (DTypeSig false "sessionImports" (TyFun (TyCon "Session") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Imported"))))))
-(DFunDef false "sessionImports" ((PVar "session") (PVar "inputs")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "decls"))) (EApp (EVar "hasUseDecls") (EVar "decls")))) (EVar "inputs")) (arm (PList) () (EApp (EVar "Ok") (EApp (EVar "nothingImported") (EFieldAccess (EVar "session") "seTrust")))) (arm (PVar "importing") () (ELet false (PVar "roots") (EApp (EVar "importRoots") (EFieldAccess (EVar "session") "seStdlibDir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EFieldAccess (EVar "session") "seParsed")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "importing"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "loaded") PWild (PVar "entry")) () (ELet false (PVar "pairs") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "loaded")) (ELet false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "stdinEntry")) (EVar "roots")) (EFieldAccess (EVar "session") "seStdlibDir")) (EVar "pairs")) (ELet false (PTuple PWild (PVar "owned")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "stdinEntry")) (EVar "roots")) (EFieldAccess (EVar "session") "seStdlibDir")) (EVar "pairs")) (EApp (EVar "Ok") (ERecordCreate "Imported" ((fa "imports" (EApp (EApp (EVar "filter") (EVar "isImport")) (EVar "entry"))) (fa "modules" (EApp (EVar "desugaredModPairs") (EVar "loaded"))) (fa "trusted" (EVar "trusted")) (fa "classes" (EVar "classes")) (fa "owned" (EVar "owned"))))))))))))))))
+(DFunDef false "sessionImports" ((PVar "session") (PVar "inputs")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "decls"))) (EApp (EVar "hasUseDecls") (EVar "decls")))) (EVar "inputs")) (arm (PList) () (EApp (EVar "Ok") (EApp (EVar "nothingImported") (EFieldAccess (EVar "session") "seTrust")))) (arm (PVar "importing") () (ELet false (PVar "roots") (EApp (EVar "importRoots") (EFieldAccess (EVar "session") "seStdlibDir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EFieldAccess (EVar "session") "seParsed")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "importing"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "loaded") PWild (PVar "entry")) () (ELet false (PVar "pairs") (EApp (EApp (EVar "map") (EVar "idAndDecls")) (EVar "loaded")) (ELet false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "stdinEntry")) (EVar "roots")) (EFieldAccess (EVar "session") "seStdlibDir")) (EVar "pairs")) (ELet false (PTuple PWild (PVar "owned")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "stdinEntry")) (EVar "roots")) (EFieldAccess (EVar "session") "seStdlibDir")) (EVar "pairs")) (EApp (EVar "Ok") (ERecordCreate "Imported" ((fa "imports" (EApp (EApp (EVar "filter") (EVar "isImport")) (EVar "entry"))) (fa "modules" (EApp (EVar "desugaredModPairs") (EVar "loaded"))) (fa "trusted" (EVar "trusted")) (fa "classes" (EVar "classes")) (fa "owned" (EVar "owned"))))))))))))))))
 (DTypeSig false "replEntry" (TyCon "String"))
 (DFunDef false "replEntry" () (ELit (LString "./repl")))
 (DTypeSig true "judgeReplProject" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryTrust")))))
@@ -766,8 +765,6 @@ printInputError declError exprError =
 (DTypeSig false "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isImport" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isImport" (PWild) (EVar "False"))
-(DTypeSig false "thirdOf" (TyFun (TyTuple (TyVar "a") (TyVar "b") (TyVar "c")) (TyVar "c")))
-(DFunDef false "thirdOf" ((PTuple PWild PWild (PVar "c"))) (EVar "c"))
 (DTypeSig false "runSession" (TyFun (TyCon "Session") (TyFun (TyCon "Imported") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "PipelineResult"))))))
 (DFunDef false "runSession" ((PVar "session") (PVar "imported") (PVar "combined")) (EBlock (DoLet false false (PVar "preludeDecls") (EFieldAccess (EVar "session") "sePrelude")) (DoLet false false (PVar "resolved") (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EApp (EApp (EVar "sessionWalk") (EFieldAccess (EVar "session") "seTrust")) (EVar "imported")) (EFieldAccess (EVar "session") "seRuntime")) (EVar "preludeDecls"))) (EBinOp "++" (EFieldAccess (EVar "imported") "modules") (EListLit (ETuple (EVar "sessionModuleId") (EVar "combined")))))) (DoLet false false (PVar "resErrs") (EApp (EApp (EVar "hintResErrors") (EApp (EVar "stdlibExportsReader") (EApp (EVar "importRoots") (EFieldAccess (EVar "session") "seStdlibDir")))) (EApp (EVar "resolvedErrors") (EVar "resolved")))) (DoExpr (EMatch (EVar "resErrs") (arm (PCons PWild PWild) () (ETuple (EApp (EApp (EVar "map") (EVar "resDiagText")) (EVar "resErrs")) (EListLit) (EListLit))) (arm (PList) () (EBlock (DoLet false false (PTuple (PVar "elab") PWild (PVar "allSchemes")) (EApp (EApp (EApp (EVar "elaborateModulesWithSchemes") (EApp (EApp (EVar "withHeldPrelude") (EVar "preludeDecls")) (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EFieldAccess (EVar "imported") "owned")))) (EVar "False")) (EVar "resolved"))) (DoLet false false (PVar "tcErrs") (EApp (EApp (EVar "flatMap") (ELam ((PVar "d")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "d"))))) (EFieldAccess (EVar "elab") "erPerModule"))) (DoExpr (EMatch (EVar "tcErrs") (arm (PCons PWild PWild) () (ETuple (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "tcErrs")) (EListLit) (EListLit))) (arm (PList) () (EBlock (DoLet false false (PTuple (PVar "coreM") (PVar "modulesM")) (EApp (EApp (EVar "mangleCtorCollisionsPair") (EListLit)) (ETuple (EFieldAccess (EVar "elab") "erCore") (EFieldAccess (EVar "elab") "erModules")))) (DoLet false false (PVar "bindings") (EApp (EApp (EApp (EApp (EVar "evalModulesRootEnvFacts") (EApp (EVar "factsOfElab") (EVar "elab"))) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EVar "coreM")) (EVar "modulesM"))) (DoExpr (ETuple (EListLit) (EVar "allSchemes") (EVar "bindings")))))))))))))
 (DTypeSig false "printErr" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -853,12 +850,17 @@ printInputError declError exprError =
 (DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrors" false) (mem "stdlibExportsReader" false))))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "resDiagText" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "tcDiagText" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true) (mem "LoadedDecls" false) (mem "dropPathTriple" false) (mem "entryTrust" false) (mem "loadErrorMessage" false) (mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false) (mem "packageFaultsOf" false) (mem "projectTrust" false) (mem "stdinEntry" false) (mem "stdlibOwnership" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true) (mem "LoadedDecls" true) (mem "idAndDecls" false) (mem "entryTrust" false) (mem "loadErrorMessage" false) (mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false) (mem "packageFaultsOf" false) (mem "projectTrust" false) (mem "stdinEntry" false) (mem "stdlibOwnership" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryManifestProfile" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisionsPair" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfElab" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "evalModulesRootEnvFacts" false) (mem "testCapableExterns" false) (mem "renderValue" false) (mem "lookupBinding" false) (mem "force" false) (mem "applyValue" false))))
+(DUse false (UseGroup ("eval" "eval") ((mem "evalModulesRootEnvFacts" false))))
+(DUse false (UseGroup ("eval" "value") ((mem "Value" true) (mem "force" false))))
+(DUse false (UseGroup ("eval" "render") ((mem "renderValue" false))))
+(DUse false (UseGroup ("eval" "env") ((mem "lookupBinding" false))))
+(DUse false (UseGroup ("eval" "expr") ((mem "applyValue" false))))
+(DUse false (UseGroup ("eval" "externs") ((mem "testCapableExterns" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "hasUseDecls" false))))
@@ -904,11 +906,11 @@ printInputError declError exprError =
 (DTypeSig true "nothingImported" (TyFun (TyCon "EntryTrust") (TyCon "Imported")))
 (DFunDef false "nothingImported" ((PVar "trust")) (ERecordCreate "Imported" ((fa "imports" (EListLit)) (fa "modules" (EListLit)) (fa "trusted" (EListLit)) (fa "classes" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass"))) (fa "owned" (EListLit)))))
 (DTypeSig true "importedModules" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))))
-(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "mid") (PVar "path") PWild)) (EBinOp "&&" (EBinOp "/=" (EVar "path") (EVar "stdinEntry")) (EBinOp "/=" (EVar "mid") (ELit (LString "core")))))) (EVar "modules")) (EFieldAccess (EVar "load") "jlSources") (EApp (EApp (EDictApp "flatMap") (EVar "thirdOf")) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "path") PWild)) (EBinOp "==" (EVar "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
+(DFunDef false "importedModules" ((PVar "roots") (PVar "parsed") (PVar "source")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "text")) (EApp (EVar "parseLocatedResult") (EVar "text")))) (EVar "parsed")) (ELam ((PVar "path")) (EIf (EBinOp "==" (EVar "path") (EVar "stdinEntry")) (EApp (EVar "Some") (EVar "source")) (EVar "None")))) (EVar "stdinEntry")) (EVar "roots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "fault")))) (arm (PCon "Ok" (PTuple (PVar "modules") PWild)) () (EApp (EVar "Ok") (ETuple (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "&&" (EBinOp "/=" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")) (EBinOp "/=" (EFieldAccess (EVar "m") "modId") (ELit (LString "core")))))) (EVar "modules")) (EFieldAccess (EVar "load") "jlSources") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "decls"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "m")) (EBinOp "==" (EFieldAccess (EVar "m") "path") (EVar "stdinEntry")))) (EVar "modules"))))))))))
 (DTypeSig true "importRoots" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "importRoots" ((PVar "stdlibDir")) (EBinOp "++" (EApp (EApp (EVar "targetEntryRoots") (EVar "stdlibDir")) (EVar "stdinEntry")) (EListLit (EVar "stdlibDir"))))
 (DTypeSig false "sessionImports" (TyFun (TyCon "Session") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Imported"))))))
-(DFunDef false "sessionImports" ((PVar "session") (PVar "inputs")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "decls"))) (EApp (EVar "hasUseDecls") (EVar "decls")))) (EVar "inputs")) (arm (PList) () (EApp (EVar "Ok") (EApp (EVar "nothingImported") (EFieldAccess (EVar "session") "seTrust")))) (arm (PVar "importing") () (ELet false (PVar "roots") (EApp (EVar "importRoots") (EFieldAccess (EVar "session") "seStdlibDir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EFieldAccess (EVar "session") "seParsed")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "importing"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "loaded") PWild (PVar "entry")) () (ELet false (PVar "pairs") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "loaded")) (ELet false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "stdinEntry")) (EVar "roots")) (EFieldAccess (EVar "session") "seStdlibDir")) (EVar "pairs")) (ELet false (PTuple PWild (PVar "owned")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "stdinEntry")) (EVar "roots")) (EFieldAccess (EVar "session") "seStdlibDir")) (EVar "pairs")) (EApp (EVar "Ok") (ERecordCreate "Imported" ((fa "imports" (EApp (EApp (EMethodRef "filter") (EVar "isImport")) (EVar "entry"))) (fa "modules" (EApp (EVar "desugaredModPairs") (EVar "loaded"))) (fa "trusted" (EVar "trusted")) (fa "classes" (EVar "classes")) (fa "owned" (EVar "owned"))))))))))))))))
+(DFunDef false "sessionImports" ((PVar "session") (PVar "inputs")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "decls"))) (EApp (EVar "hasUseDecls") (EVar "decls")))) (EVar "inputs")) (arm (PList) () (EApp (EVar "Ok") (EApp (EVar "nothingImported") (EFieldAccess (EVar "session") "seTrust")))) (arm (PVar "importing") () (ELet false (PVar "roots") (EApp (EVar "importRoots") (EFieldAccess (EVar "session") "seStdlibDir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EFieldAccess (EVar "session") "seParsed")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "importing"))))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "loaded") PWild (PVar "entry")) () (ELet false (PVar "pairs") (EApp (EApp (EMethodRef "map") (EVar "idAndDecls")) (EVar "loaded")) (ELet false (PTuple (PVar "trusted") (PVar "classes")) (EApp (EApp (EApp (EApp (EVar "projectTrust") (EVar "stdinEntry")) (EVar "roots")) (EFieldAccess (EVar "session") "seStdlibDir")) (EVar "pairs")) (ELet false (PTuple PWild (PVar "owned")) (EApp (EApp (EApp (EApp (EVar "stdlibOwnership") (EVar "stdinEntry")) (EVar "roots")) (EFieldAccess (EVar "session") "seStdlibDir")) (EVar "pairs")) (EApp (EVar "Ok") (ERecordCreate "Imported" ((fa "imports" (EApp (EApp (EMethodRef "filter") (EVar "isImport")) (EVar "entry"))) (fa "modules" (EApp (EVar "desugaredModPairs") (EVar "loaded"))) (fa "trusted" (EVar "trusted")) (fa "classes" (EVar "classes")) (fa "owned" (EVar "owned"))))))))))))))))
 (DTypeSig false "replEntry" (TyCon "String"))
 (DFunDef false "replEntry" () (ELit (LString "./repl")))
 (DTypeSig true "judgeReplProject" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EntryTrust")))))
@@ -919,8 +921,6 @@ printInputError declError exprError =
 (DTypeSig false "isImport" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isImport" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isImport" (PWild) (EVar "False"))
-(DTypeSig false "thirdOf" (TyFun (TyTuple (TyVar "a") (TyVar "b") (TyVar "c")) (TyVar "c")))
-(DFunDef false "thirdOf" ((PTuple PWild PWild (PVar "c"))) (EVar "c"))
 (DTypeSig false "runSession" (TyFun (TyCon "Session") (TyFun (TyCon "Imported") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "PipelineResult"))))))
 (DFunDef false "runSession" ((PVar "session") (PVar "imported") (PVar "combined")) (EBlock (DoLet false false (PVar "preludeDecls") (EFieldAccess (EVar "session") "sePrelude")) (DoLet false false (PVar "resolved") (EApp (EApp (EVar "resolveGraph") (EApp (EApp (EApp (EApp (EVar "sessionWalk") (EFieldAccess (EVar "session") "seTrust")) (EVar "imported")) (EFieldAccess (EVar "session") "seRuntime")) (EVar "preludeDecls"))) (EBinOp "++" (EFieldAccess (EVar "imported") "modules") (EListLit (ETuple (EVar "sessionModuleId") (EVar "combined")))))) (DoLet false false (PVar "resErrs") (EApp (EApp (EVar "hintResErrors") (EApp (EVar "stdlibExportsReader") (EApp (EVar "importRoots") (EFieldAccess (EVar "session") "seStdlibDir")))) (EApp (EVar "resolvedErrors") (EVar "resolved")))) (DoExpr (EMatch (EVar "resErrs") (arm (PCons PWild PWild) () (ETuple (EApp (EApp (EMethodRef "map") (EVar "resDiagText")) (EVar "resErrs")) (EListLit) (EListLit))) (arm (PList) () (EBlock (DoLet false false (PTuple (PVar "elab") PWild (PVar "allSchemes")) (EApp (EApp (EApp (EVar "elaborateModulesWithSchemes") (EApp (EApp (EVar "withHeldPrelude") (EVar "preludeDecls")) (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EFieldAccess (EVar "imported") "owned")))) (EVar "False")) (EVar "resolved"))) (DoLet false false (PVar "tcErrs") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "d")) (EApp (EVar "fst") (EApp (EVar "snd") (EVar "d"))))) (EFieldAccess (EVar "elab") "erPerModule"))) (DoExpr (EMatch (EVar "tcErrs") (arm (PCons PWild PWild) () (ETuple (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "tcErrs")) (EListLit) (EListLit))) (arm (PList) () (EBlock (DoLet false false (PTuple (PVar "coreM") (PVar "modulesM")) (EApp (EApp (EVar "mangleCtorCollisionsPair") (EListLit)) (ETuple (EFieldAccess (EVar "elab") "erCore") (EFieldAccess (EVar "elab") "erModules")))) (DoLet false false (PVar "bindings") (EApp (EApp (EApp (EApp (EVar "evalModulesRootEnvFacts") (EApp (EVar "factsOfElab") (EVar "elab"))) (EApp (EVar "testCapableExterns") (ELit LUnit))) (EVar "coreM")) (EVar "modulesM"))) (DoExpr (ETuple (EListLit) (EVar "allSchemes") (EVar "bindings")))))))))))))
 (DTypeSig false "printErr" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))

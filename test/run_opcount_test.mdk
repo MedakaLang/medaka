@@ -8,7 +8,7 @@
 -- would blow through, and sit above a floor that a counter reading 0 would miss.
 -- With MEDAKA_PERF unset the run prints no `[perf]` row at all.
 --
--- `--native`: it spawns `medaka`, which the interpreter does not bind.
+-- `--native`: it spawns medaka, which the interpreter does not bind.
 
 import string.{contains, lines, split, startsWith, trim}
 import int
@@ -58,6 +58,9 @@ opsFloor : Int
 opsFloor = 1000000
 
 -- (exit code, stdout, stderr) of `medaka run file`, with `pre` env settings.
+runWith : List String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
 runWith pre file =
   boundedVerbSeconds
     300

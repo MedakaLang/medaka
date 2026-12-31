@@ -35,8 +35,8 @@ import test.{
   expectTextContainsAll, fail, labelFail, pass
 }
 import string.{
-  lines, words, trim, startsWith, endsWith, join, contains, take, drop, indexOf,
-  stripPrefix, splitOnce
+  lines, words, startsWith, endsWith, join, contains, take, stripPrefix,
+  splitOnce
 }
 import json as J
 import list as L
@@ -233,18 +233,17 @@ ledgerBroken row problem =
 -- The grade of a ledgered row: it must still diverge in the way its class
 -- states, on the linked path.
 gradeLedgered : LedgerRow -> Capture -> Capture -> Option LinkReport -> Graded
-gradeLedgered row eval vm report = match report
-  Some r =>
-    if r.reportPath /= "linked" then
-      ledgerBroken row "the VM's report is `\{describeReport r}`"
-    else if not (knownLowering r.reportLowered) then
-      ledgerBroken row (loweringProblem r.reportLowered)
-    else match hangProblem (vmMayHang row.class) eval vm
+gradeLedgered row eval vm (Some report) =
+  if report.reportPath /= "linked" then
+    ledgerBroken row "the VM's report is `\{describeReport report}`"
+  else if not (knownLowering report.reportLowered) then
+    ledgerBroken row (loweringProblem report.reportLowered)
+  else match hangProblem (vmMayHang row.class) eval vm
+    Some problem => ledgerBroken row problem
+    None => match classProblem row eval vm
+      None => RowLedgered (Some report)
       Some problem => ledgerBroken row problem
-      None => match classProblem row eval vm
-        None => RowLedgered report
-        Some problem => ledgerBroken row problem
-  None => ledgerBroken row "the VM wrote no link report"
+gradeLedgered row _ _ None = ledgerBroken row "the VM wrote no link report"
 
 -- A linked report must say how the program was lowered (`lowered=user` or
 -- `lowered=whole:<class>`).

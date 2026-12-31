@@ -95,7 +95,7 @@ driver.main_autoprint asyncForcedName "0asyncmain" unspellable	1
 driver.main_autoprint asyncMainPinName "0runasync" unspellable	1
 driver.main_autoprint autoPrintPinName "0autoprintln" unspellable	1
 driver.main_autoprint runBoundName "$with\{label}Bound" unspellable	1
-eval.eval evalFileTagName "$__evalFile__" unspellable	1
+eval.env evalFileTagName "$__evalFile__" unspellable	1
 frontend.ast guardMissName "$guard$miss" unspellable	1
 frontend.desugar EVar "" unspellable	1
 frontend.desugar EVar "Eq" unspellable	1
@@ -209,6 +209,7 @@ tools.lint_rule_clause_map EVar "map" spellable	1
 tools.lint_rule_internal_passthrough_arm ownerName "" unspellable	2
 tools.lint_rule_internal_test_bool_literal_equal EVar "expectFalse" spellable	2
 tools.lint_rule_internal_test_bool_literal_equal EVar "expectTrue" spellable	2
+tools.lint_rule_internal_test_equal_none EVar "expectNone" spellable	1
 tools.lint_rule_match_to_map EVar "map" spellable	1
 tools.lint_rule_option_eliminators EVar "isNone" spellable	1
 tools.lint_rule_option_eliminators EVar "isSome" spellable	1

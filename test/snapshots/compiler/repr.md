@@ -149,7 +149,7 @@ public export data IfaceRef = IfaceRef {
 --
 -- [voIds] cannot be derived from it.  One producer has only an id (it lifts a `CSlot`,
 -- whose payload is `csId : Int`), and a `Mono` is a `Ref Tyvar` that cannot be minted
--- from an id.  [voIds] is also what counts dictionary slots (`leadInferredPred`), which a
+-- from an id.  [voIds] is also what counts dictionary slots (`tc_solve_check.hasLead`), which a
 -- ground argument has no part in.  When [voArgs] is non-empty, [voIds] holds the ids of
 -- exactly its bare-variable positions, in order.
 public export data VecObl = VecObl {

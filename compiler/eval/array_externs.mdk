@@ -1,0 +1,170 @@
+-- The externs over mutable cells: `Ref`, `Array` and `ByteBlock`.
+
+import eval.abort.{runtimePanic}
+import eval.expr.{apply}
+import eval.marshal.{unInt}
+import eval.value.{Value(..)}
+import support.diag_codes.{DiagCode(..)}
+
+export
+pRef : Value e -> <e> Value e
+pRef v = VRef (Ref v)
+
+export
+pSetRef : Value e -> Value e -> <e> Value e
+pSetRef (VRef cell) v = doSetRef cell v
+pSetRef _ _ = panic "setRef: not a Ref"
+
+export
+doSetRef : Ref (Value e) -> Value e -> <e> Value e
+doSetRef cell v =
+  cell := v
+  VUnit
+
+export
+pArrayLength : Value e -> <e> Value e
+pArrayLength (VArray a) = VInt (arrayLength a)
+pArrayLength _ = panic "arrayLength: not an Array"
+
+export
+pArrayFromList : Value e -> <e> Value e
+pArrayFromList (VList vs) = VArray (arrayFromList vs)
+pArrayFromList _ = panic "arrayFromList: not a List"
+
+export
+pArrayGetUnsafe : Value e -> Value e -> <e> Value e
+pArrayGetUnsafe (VInt i) (VArray a) = arrayGetUnsafe i a
+pArrayGetUnsafe _ _ = panic "arrayGetUnsafe: bad operands"
+
+export
+pArrayMake : Value e -> Value e -> <e> Value e
+pArrayMake (VInt n) v = VArray (arrayMake n v)
+pArrayMake _ _ = panic "arrayMake: bad operands"
+
+-- Allocate before invoking callbacks, so the checked native allocator owns the
+-- length domain even when a callback never returns.
+export
+pArrayMakeWith : Value e -> Value e -> <e> Value e
+pArrayMakeWith (VInt n) f =
+  let array = arrayMake n VUnit
+  let go i =
+    if i < n then
+      arraySetUnsafe i (apply f (VInt i)) array
+      go (i + 1)
+  go 0
+  VArray array
+pArrayMakeWith _ _ = panic "arrayMakeWith: bad operands"
+
+-- A fresh array that shares nothing with the first.
+export
+pArrayCopy : Value e -> <e> Value e
+pArrayCopy (VArray a) = VArray (arrayCopy a)
+pArrayCopy _ = panic "arrayCopy: not an Array"
+
+export
+pArraySetUnsafe : Value e -> Value e -> Value e -> <e> Value e
+pArraySetUnsafe (VInt i) v (VArray a) =
+  arraySetUnsafe i v a
+  VUnit
+pArraySetUnsafe _ _ _ = panic "arraySetUnsafe: bad operands"
+
+export
+pArrayFill : Value e -> Value e -> <e> Value e
+pArrayFill v (VArray a) =
+  arrayFill v a
+  VUnit
+pArrayFill _ _ = panic "arrayFill: not an Array"
+
+-- [len] elements of [src] from one offset into [dst] at another.  The two regions may
+-- overlap in one array.
+export
+pArrayBlit : Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e
+pArrayBlit (VArray src) (VInt srcOff) (VArray dst) (VInt dstOff) (VInt len) =
+  arrayBlit src srcOff dst dstOff len
+  VUnit
+pArrayBlit _ _ _ _ _ = panic "arrayBlit: bad operands"
+
+-- The backing of a `ByteBlock` here is an `Array Int`.  The native store truncates to
+-- the low eight bits, so every write here masks.
+
+lowByte : Int -> Int
+lowByte n = bitAnd n 255
+
+-- [n] where it can be a block's length, else the panic the native allocator raises.
+blockLength : Int -> <e> Int
+blockLength n
+  | n < 0 = runtimePanic EPanic "byteBlockMake: invalid buffer length"
+  | otherwise = n
+
+-- A block of n zero bytes.
+export
+pByteBlockMake : Value e -> <e> Value e
+pByteBlockMake (VInt n) = VByteBlock (arrayMake (blockLength n) 0)
+pByteBlockMake _ = panic "byteBlockMake: bad operands"
+
+export
+pByteBlockLength : Value e -> <e> Value e
+pByteBlockLength (VByteBlock b) = VInt (arrayLength b)
+pByteBlockLength _ = panic "byteBlockLength: not a ByteBlock"
+
+export
+pByteBlockGetUnsafe : Value e -> Value e -> <e> Value e
+pByteBlockGetUnsafe (VInt i) (VByteBlock b) = VInt (arrayGetUnsafe i b)
+pByteBlockGetUnsafe _ _ = panic "byteBlockGetUnsafe: bad operands"
+
+export
+pByteBlockSetUnsafe : Value e -> Value e -> Value e -> <e> Value e
+pByteBlockSetUnsafe (VInt i) (VInt v) (VByteBlock b) =
+  arraySetUnsafe i (lowByte v) b
+  VUnit
+pByteBlockSetUnsafe _ _ _ = panic "byteBlockSetUnsafe: bad operands"
+
+-- The first n bytes as a block that shares nothing with the first.
+export
+pByteBlockCopyUnsafe : Value e -> Value e -> <e> Value e
+pByteBlockCopyUnsafe (VInt n) (VByteBlock b) =
+  VByteBlock (arrayMakeWith (blockLength n) (i => arrayGetUnsafe i b))
+pByteBlockCopyUnsafe _ _ = panic "byteBlockCopyUnsafe: bad operands"
+
+-- As `arrayBlit`, over bytes; the two regions may overlap in one block.
+export
+pByteBlockBlit : Value e ->
+  Value e ->
+  Value e ->
+  Value e ->
+  Value e ->
+  <e> Value e
+pByteBlockBlit (VByteBlock src) (VInt srcOff) (VByteBlock dst) (VInt dstOff) (VInt len) =
+  arrayBlit src srcOff dst dstOff len
+  VUnit
+pByteBlockBlit _ _ _ _ _ = panic "byteBlockBlit: bad operands"
+
+export
+pByteBlockFromIntArray : Value e -> <e> Value e
+pByteBlockFromIntArray (VArray vs) =
+  VByteBlock (arrayFromList (map (v => lowByte (unInt v)) (toList vs)))
+pByteBlockFromIntArray _ = panic "byteBlockFromIntArray: not an Array"
+
+export
+pByteBlockToIntArray : Value e -> <e> Value e
+pByteBlockToIntArray (VByteBlock b) =
+  VArray (arrayFromList (map VInt (toList b)))
+pByteBlockToIntArray _ = panic "byteBlockToIntArray: not a ByteBlock"
+
+export
+pByteBlockFromString : Value e -> <e> Value e
+pByteBlockFromString (VString s) = VByteBlock (stringToUtf8Bytes s)
+pByteBlockFromString _ = panic "byteBlockFromString: not a String"
+
+export
+pSha256Native : Value e -> <e> Value e
+pSha256Native (VByteBlock b) =
+  VByteBlock (byteBlockToIntArray (sha256Native (byteBlockFromIntArray b)))
+pSha256Native _ = panic "sha256Native: not a ByteBlock"
+
+-- The bytes read as UTF-8: well-formed text as it is, and U+FFFD for each ill-formed
+-- subpart.
+export
+pByteBlockToString : Value e -> <e> Value e
+pByteBlockToString (VByteBlock b) = VString (stringFromUtf8Bytes b)
+pByteBlockToString _ = panic "byteBlockToString: not a ByteBlock"

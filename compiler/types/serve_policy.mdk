@@ -35,8 +35,8 @@ import types.module_interface.{
   recordModuleInterface,
 }
 import types.publish.{
-  ModDiags, PubScheme, TcDiag, freezeRows, CompletedMains, emptyCompletedMains,
-  completedMain
+  ModDiags(..), PubScheme, TcDiag, freezeRows, CompletedMains,
+  emptyCompletedMains, completedMain
 }
 import types.repr.{Mono}
 import types.tc_mono.{unquantifiedRowIds}
@@ -309,16 +309,15 @@ serveChecked st mid prog prev next =
         lookupStep st heads prev mid source (dedup (useModuleIds prog))
       match hit
         Some mi =>
-          let ((_, (schemes, errs, warns)), own) =
-            applyModuleInterface prev.mcGraph (fileServed st mi)
+          let (row, own) = applyModuleInterface prev.mcGraph (fileServed st mi)
           ServeHit
             own
             (if isSubject prev mid then privateBindingsOf mi else [])
             DiagsPayload {
               dpMarked = servedTrees st prev prog mi,
-              dpSchemes = schemes,
-              dpErrs = errs,
-              dpWarns = warns,
+              dpSchemes = row.schemes,
+              dpErrs = row.errors,
+              dpWarns = row.warnings,
               dpView =
                 if omHasKey mid st.ssCapture then
                   Some (readInvocationView mi.miInvocationView)
@@ -686,7 +685,7 @@ recordChecked st key before mctx own private done =
         freezeModuleInterface
           key
           (freshModuleSerial ())
-          (mid, (published, payload.dpErrs, payload.dpWarns))
+          { payloadRow (mid, payload) | schemes = published }
           own
           private
           before
@@ -724,8 +723,19 @@ withModDiags : (List ModDiags -> List ModDiags) ->
 withModDiags f done = map withMarked (zipL done (f (map payloadRow done)))
 
 payloadRow : (String, DiagsPayload) -> ModDiags
-payloadRow (mid, p) = (mid, (p.dpSchemes, p.dpErrs, p.dpWarns))
+payloadRow (mid, p) = ModDiags {
+  modId = mid,
+  schemes = p.dpSchemes,
+  errors = p.dpErrs,
+  warnings = p.dpWarns,
+}
 
 withMarked : ((String, DiagsPayload), ModDiags) -> (String, DiagsPayload)
-withMarked ((mid, p), (_, (schemes, errs, warns))) =
-  (mid, { p | dpSchemes = schemes, dpErrs = errs, dpWarns = warns })
+withMarked ((mid, p), row) = (
+  mid,
+  { p |
+    dpSchemes = row.schemes,
+    dpErrs = row.errors,
+    dpWarns = row.warnings,
+  },
+)

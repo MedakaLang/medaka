@@ -7,7 +7,7 @@
 -- a LATER module reads, so its declarations are `export data` (a private one is dropped).
 
 import list.{get, lookup}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import frontend.ast.{
   ConPayload(..), Decl(..), Ns(..), TabKey(..), Ty(..), TyConOrigin(..),
   Variant(..), tabKeyName, tabKeyOf, tyConBuiltin
@@ -246,8 +246,7 @@ test "a head with no recorded variance is invariant, and a builtin head is covar
   expectEqual ["inv", "co", "co", "contra"] rows
 
 test "a private datatype never reaches a later reader's table" =
-  expectEqual
-    None
+  expectNone
     (lookup
       "Hidden"
       (chainRows [moduleOf 1 "data Hidden a = Hidden (a -> Int)"]))
@@ -319,7 +318,7 @@ test "the polarity name index answers as the table list does after every writer"
       expectEqual (Some ["co"]) (viaIndex m 1),
       -- the two mutable primitives are invariant with no table row
       expectEqual (Some ["inv"]) (viaIndex m 4),
-      expectEqual None (viaIndex m 6),
+      expectNone (viaIndex m 6),
     ]
 
 test "each parameter joins its own occurrences, wherever the others occur" =

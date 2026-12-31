@@ -1,16 +1,15 @@
 {- | The compiler's single-stage probe gates, as one runner over a table of
    rows.
 
-   Six shell gates used to do this, one script per probe, each a near-copy of
-   the same loop: spawn `test/bin/<entry>_main` over a corpus of `.mdk`
+   Every row is one loop: spawn `test/bin/<entry>_main` over a corpus of `.mdk`
    files, strip the native runtime's trailing `()`, and diff the result
    against a committed golden sitting beside each fixture. The probe, the
    corpus and the golden's suffix are the data; the loop is not. The rows
    here name them:
 
-   | retired gate | probe | corpus | golden |
+   | replaces the gate | probe | corpus | golden |
    |---|---|---|---|
-   | `diff_compiler_diagnostics` | (in-process: `compiler/driver/diagnostics_test.mdk`) | `resolve`/`exhaust`/`check_match` fixtures | `.analyze.golden` |
+   | `diff_compiler_diagnostics` | (in-process: `compiler/driver/diagnostics_test.mdk`) | `resolve`/`exhaust`/check_match fixtures | `.analyze.golden` |
    | `diff_compiler_exhaust` | (in-process: `compiler/frontend/exhaust_test.mdk`) | `test/exhaust_fixtures` | `.expected` |
    | `diff_compiler_fmt` | `fmt_main` | `test/fmt_fixtures` + `test/parse_fixtures` | `.fmt.golden` |
    | `diff_compiler_lex_files` | `lex_main` | three lexer modules and twelve stdlib modules | `.lextok.golden` |
@@ -69,7 +68,7 @@
      stale no-op, so a mismatch is reviewed and hand-copied rather than
      captured.
    - `diff_compiler_entry_exit_codes` pins #440: five error paths through the
-     emitter probe's `driveModules`, each asserted on the exit code AND on
+     emitter probe's driveModules, each asserted on the exit code AND on
      stdout staying empty AND on stderr carrying a diagnostic, plus a control
      proving those five discriminate. Its inputs are synthesized, three of
      them being a file that must NOT exist, which no corpus can hold.
@@ -171,7 +170,7 @@ rows = [
     goldenSuffix = ".fmt.golden",
     sorted = False,
     stripUnit = True,
-    fixtures = 126,
+    fixtures = 127,
   },
   Row {
     gate = "diff_compiler_lex_files",
@@ -194,7 +193,7 @@ onlyRows : String -> <FileRead, IO> Result String (List (String, String))
 onlyRows dir = match readFile "\{medakaRoot ()}/\{dir}/ONLY.txt"
   Err e => Err "\{dir}/ONLY.txt: \{e}"
   Ok raw =>
-    Ok (somes (map onlyRow (filter (l => not (startsWith "#" l)) (lines raw))))
+    Ok (filterMap onlyRow (filter (l => not (startsWith "#" l)) (lines raw)))
 
 onlyRow : String -> Option (String, String)
 onlyRow l = match split " " (trim l)
@@ -258,7 +257,7 @@ narrowedGrade np want stems table =
       ["\{np.dir}: fixtures \{debug stems} are not the tabled \{debug tabled}"]
   countFloor np.dir want stems
     ++ uncovered
-    ++ somes (map (narrowedFailure np) table)
+    ++ filterMap (narrowedFailure np) table
 
 test "diff_compiler_lint fixtures reproduce their one-rule goldens" =
   report
@@ -353,7 +352,7 @@ effectTypesSuperset snapshotRel host rt core fix =
             None =>
               let got = lines (chompNewlines (stripUnitAutoPrint out))
               let missing = missingLines want got
-              if missing == [] then
+              if isEmpty missing then
                 None
               else
                 let body = unlines (map (l => "  missing: \{l}") missing)
@@ -791,15 +790,16 @@ typecheckRunFailures : (String -> String -> String -> Result String (Int, String
   List (String, String, String, List String) ->
   List (Result String (Int, String, String)) ->
   List (Option String)
-typecheckRunFailures _ _ [] _ = []
-typecheckRunFailures grade want ((prefix, driver, bin, _) :: runs) (r :: rs) =
-  map (m => "\{prefix}: \{m}") (grade driver bin want r)
-    :: typecheckRunFailures grade want runs rs
-typecheckRunFailures grade want ((prefix, driver, bin, _) :: runs) [] =
-  map
-      (m => "\{prefix}: \{m}")
-      (grade driver bin want (Err "the batch returned no result"))
-    :: typecheckRunFailures grade want runs []
+typecheckRunFailures grade want allRuns answers = go allRuns answers
+  where
+    go [] _ = []
+    go ((prefix, driver, bin, _) :: runs) (r :: rs) =
+      map (m => "\{prefix}: \{m}") (grade driver bin want r) :: go runs rs
+    go ((prefix, driver, bin, _) :: runs) [] =
+      map
+          (m => "\{prefix}: \{m}")
+          (grade driver bin want (Err "the batch returned no result"))
+        :: go runs []
 
 -- The failures of `plans`, in input order, consuming `results` as the rows
 -- of `typecheckPlanRows` were spawned. A fixture's runs are graded in spawn
@@ -1028,10 +1028,9 @@ bucketFailures name want got =
       "\{name}: FILE SET mismatch: oracle=\{debug wantFiles} self=\{debug gotFiles}",
     ]
   else
-    somes
-      (map
-        (f => fileDiagFailure name f (bucketOf f want) (bucketOf f got))
-        wantFiles)
+    filterMap
+      (f => fileDiagFailure name f (bucketOf f want) (bucketOf f got))
+      wantFiles
 
 bucketOf : String -> List (String, List ProjectDiag) -> List ProjectDiag
 bucketOf f buckets = match lookup f buckets
@@ -1051,7 +1050,7 @@ fileDiagFailure name f want got =
   if wantKeys /= gotKeys then
     Some
       "\{name}/\{f}: (severity, message) mismatch: oracle=\{debug wantKeys} self=\{debug gotKeys}"
-  else match somes (map (startFailure name f want) got)
+  else match filterMap (startFailure name f want) got
     [] => None
     m :: _ => Some m
 
@@ -1064,16 +1063,14 @@ startFailure : String ->
   List ProjectDiag ->
   ProjectDiag ->
   Option String
-startFailure name f want d = match d.start
-  None => None
-  Some at =>
-    let starts =
-      somes (map (w => if w.key == d.key then w.start else None) want)
-    if elem at starts then
-      None
-    else
-      Some
-        "\{name}/\{f}: START mismatch for \{debug d.key}: self=\{debug at} oracle_starts=\{debug starts}"
+startFailure name f want d = do
+  at <- d.start
+  let starts = filterMap (w => if w.key == d.key then w.start else None) want
+  if elem at starts then
+    None
+  else
+    Some
+      "\{name}/\{f}: START mismatch for \{debug d.key}: self=\{debug at} oracle_starts=\{debug starts}"
 
 {- | Everything wrong with one `analyze_project_fixtures/<name>/` project:
    the probe's per-file diagnostic buckets against the committed
@@ -1130,7 +1127,7 @@ testReportSeconds = 120
 
    The three `array`/`vector`/`map` entries are #1712: all three had ZERO
    doctests or props running under any gate, which is how
-   `Array.concat`/`concatLookup`'s documented O(outer*total) quadratic and
+   `Array.concat`/concatLookup's documented O(outer*total) quadratic and
    its empty-inner-array boundary hazard went unobserved. -}
 testReportCorpus : List String
 testReportCorpus = [
@@ -1213,7 +1210,7 @@ testGoldenCompare name rel got =
 
 {- | One fixture asserted on its EXIT CODE alone: `medaka test` must exit
    nonzero exactly when a doctest, prop or `test` declaration failed (P0-6 —
-   a printed "N passed, M failed" report used to always exit 0). -}
+   a printed "N passed, M failed" report with failures must not exit 0). -}
 testExitFailure : String ->
   String ->
   List String ->
@@ -1282,9 +1279,9 @@ testContentResult label wantZero wanted unwanted (Ok (code, out, err)) =
   let present = filter (n => contains n text) unwanted
   if code == 0 /= wantZero then
     Some "\{label}: exited \{intToString code}, expected \{wantedExit wantZero}"
-  else if missing /= [] then
+  else if not (isEmpty missing) then
     Some "\{label}: report is missing \{debug missing}"
-  else if present /= [] then
+  else if not (isEmpty present) then
     Some "\{label}: report contains \{debug present}"
   else
     None
@@ -1350,13 +1347,13 @@ hashNegativeHashReport = join "\n" [
 ]
 
 {- | #1292 (S0): `eval.runtimeTypeTag` tagged a `VCon` by its BARE
-   constructor name through the program-global `ctorToTypeRef`, so two
+   constructor name through the program-global ctorToTypeRef, so two
    modules declaring a same-named constructor collapsed to one entry and
    every value of the loser's type dispatched to the winner's impl, silently,
    at exit 0.
 
-   This grades the THIRD driver, `evalModulesRootEnvFacts` — the one the
-   `test` phase, the prop runner and the repl use, where `evalModulesWith`
+   This grades the THIRD driver, evalModulesRootEnvFacts — the one the
+   `test` phase, the prop runner and the repl use, where evalModulesWith
    serves doctests only; a fix wired into the other two module drivers alone
    passes every other check in this tree. It also pins the `Pass`/`Fail`
    exemption: `tools/test_runner.mdk` matches a test body's result as a bare
@@ -1531,7 +1528,7 @@ testBatteryFailures () =
   countFloor "test-battery cases" 12 battery
     ++ countFloor "two-module collision entries" 4 twoModuleCollisionEntries
     ++ somes battery
-    ++ somes (map twoModuleCollisionFailure twoModuleCollisionEntries)
+    ++ filterMap twoModuleCollisionFailure twoModuleCollisionEntries
 
 {- | `test_main` launches evaluator properties in a child process. These are
    deliberately nongolden controls: a stale launcher can make a whole corpus
@@ -1593,7 +1590,7 @@ captureCorpusFailures () = match readFile (underRoot "test/capture_goldens.sh")
   Ok raw =>
     let ls = lines raw
     let rootPaths =
-      marker => somes (map (stripPrefix "$ROOT/") (shStatementWords ls marker))
+      marker => filterMap (stripPrefix "$ROOT/") (shStatementWords ls marker)
     corpusAgreement
         "lextok arm vs lexCorpus"
         lexCorpus
@@ -1692,7 +1689,7 @@ test "reference-index dumps match binders, not strings" =
   report
     "references-correctness"
     (countFloor "references_fixtures" 13 referencesFixtures
-      ++ somes (map referencesFixtureFailure referencesFixtures))
+      ++ filterMap referencesFixtureFailure referencesFixtures)
 
 test "the parameterized effect surface typechecks through the real front-end" =
   report "effect-param" (effectParamFailures ())
@@ -1721,7 +1718,7 @@ test "`medaka test`'s corpus reproduces its committed reports" =
   report
     "test-report"
     (countFloor "test-report corpus" 25 testReportCorpus
-      ++ somes (map testGoldenFailure testReportCorpus))
+      ++ filterMap testGoldenFailure testReportCorpus)
 
 test "`medaka test`'s exit code and its pinned reports still discriminate" =
   report "test-battery" (testBatteryFailures ())

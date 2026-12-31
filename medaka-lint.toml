@@ -1,0 +1,19 @@
+# What `medaka lint` holds the .mdk files under this directory to. Paths are relative
+# to this file. The commit hook (.githooks/pre-commit) and CI
+# (test/diff_compiler_lint_baseline.sh) run `medaka lint` and read the same file, so
+# `medaka lint <file>` gives their verdict on that file.
+
+# The internal-scope rules (`medaka lint --list-rules --scope=internal`) are on.
+internal = true
+
+# Per-file finding counts of the `baselined` rules, which may only fall. A `gated`
+# rule may not fire at all. Regenerate: sh test/diff_compiler_lint_baseline.sh --write
+baseline = "test/lint_baseline.toml"
+
+# Findings in source whose bytes another gate pins.
+exempt = "test/lint_path_exempt.toml"
+
+# Left alone: the directories of test/ hold fixtures, which break rules on purpose. A
+# file there is linted by the universal rules when it is named, and nothing about it
+# stops a commit. The test files that are in test/ itself are held.
+outside = ["test/*"]

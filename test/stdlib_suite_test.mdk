@@ -78,7 +78,7 @@ import test_process.{
 
    `VmAndNative` is not a third reason to prefer one engine but a pair of
    spawns: the module runs on the bytecode VM (`--engines vm`) and again
-   under the native backend, and the two counts must be EQUAL TO EACH OTHER
+   under the native backend, and the two counts must be equal to each other
    before either is graded against the floor at all. The arm-vs-arm rule is
    equality rather than "both at least the floor" because the arms running
    different numbers of assertions is itself the regression to catch; a rule
@@ -138,7 +138,7 @@ engineLabel VmAndNative = "vm+native"
    do for a file under test (#4414), or drives the process's own signals or
    terminal. A module that also has tests without such a need keeps those in
    a file of their own: `fs_system_test` holds the few rows about `fs` that
-   need `sh` or `mkfifo`, and `fs_test` runs on both arms.
+   need `sh` or mkfifo, and `fs_test` runs on both arms.
 
    `async` is `Vm` for a reason that is a bug rather than a policy: its
    native doctest build fails whole-file, so the native arm runs none of its

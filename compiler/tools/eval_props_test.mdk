@@ -8,12 +8,12 @@ import list.{take}
 import string.{unlines, lines}
 import support.path.{dirOf}
 import test.{
-  Expectation, expectAll, expectEqual, expectErrContains, expectTextContainsAll,
-  fail, labelFail, pass
+  Expectation, expectAll, expectEqual, expectNone, expectErrContains,
+  expectTextContainsAll, fail, labelFail, pass
 }
 import test_process.{boundedVerbSeconds, medakaBin}
 import tools.native_fixture_test_support_test.{writeFixtureFiles}
-import tools.doctest.{ExResult(..)}
+import tools.doctest.{ExResult(..), TestRow(..)}
 import tools.eval_props.{
   EvalWorkerRequest(..), EvalWorkerRows(..), decodeEvalPropRows,
   decodeEvalPropPrefix, takeEvalPropBootstrap, testResultJson
@@ -698,11 +698,8 @@ test "the prefix decoder keeps the rows that finished and nothing else" = expect
       (Some [])
       (finishedNames
         (decodeEvalPropPrefix "nonce" twoRequests (prefixWire "prepared"))),
-    expectEqual
-      None
-      (finishedNames (decodeEvalPropPrefix "nonce" twoRequests "")),
-    expectEqual
-      None
+    expectNone (finishedNames (decodeEvalPropPrefix "nonce" twoRequests "")),
+    expectNone
       (finishedNames
         (decodeEvalPropPrefix
           "nonce"
@@ -762,23 +759,23 @@ multiLineMessage = "first line\nsecond line\n  indented \"quoted\""
 sentinelText : String
 sentinelText = "\{noncedPrefix "@@__mdk_eval_props__@@" "nonce"}END"
 
-mixedResults : List (String, Int, ExResult)
+mixedResults : List TestRow
 mixedResults = [
-  ("a", 3, Pass "4" "4"),
-  ("b", 4, Fail multiLineMessage "1" "2"),
-  ("c", 5, Errored sentinelText),
+  TestRow "a" 3 (Pass "4" "4"),
+  TestRow "b" 4 (Fail multiLineMessage "1" "2"),
+  TestRow "c" 5 (Errored sentinelText),
 ]
 
 mixedWire : String
 mixedWire =
   "\{prefixWire "prepared"}\{lawRowWire}\{prefixWire "row-end"}\{testRowWire 1 "a" 3 (Pass "4" "4")}\{testRowWire 2 "b" 4 (Fail multiLineMessage "1" "2")}\{testRowWire 3 "c" 5 (Errored sentinelText)}"
 
-renderResult : (String, Int, ExResult) -> String
-renderResult (name, line, Pass e a) =
+renderResult : TestRow -> String
+renderResult (TestRow name line (Pass e a)) =
   "\{name}:\{intToString line}:pass:\{debug e}:\{debug a}"
-renderResult (name, line, Fail m e a) =
+renderResult (TestRow name line (Fail m e a)) =
   "\{name}:\{intToString line}:fail:\{debug m}:\{debug e}:\{debug a}"
-renderResult (name, line, Errored m) =
+renderResult (TestRow name line (Errored m)) =
   "\{name}:\{intToString line}:error:\{debug m}"
 
 -- The property names and the rendered `test` rows of a decoded transcript.

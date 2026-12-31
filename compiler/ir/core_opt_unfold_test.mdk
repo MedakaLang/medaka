@@ -1,6 +1,7 @@
 import support.ordmap.{omEmpty, omInsert}
 import test.{
-  Expectation, expectAll, expectEqual, expectFalse, expectTrue, labelFail
+  Expectation, expectAll, expectEqual, expectNone, expectFalse, expectTrue,
+  labelFail
 }
 import frontend.ast.{Decl, Lit(..), Addr(..), noDeclLoc}
 import frontend.parser.{parse, parseLocated}
@@ -756,20 +757,18 @@ test "a guarded forward requires the tested Int literal and preserves every argu
         lit 9,
         lit 2,
       ]),
-    expectEqual
-      None
+    expectNone
       (apply (guard "amount" "Int") (CIf (var "payload") fast (var "slow")) [
         lit 9,
         lit 2,
       ]),
-    expectEqual None (run [lit 9, lit 1]),
-    expectEqual None (run [lit 9, readValue]),
-    expectEqual None (run [lit 9]),
-    expectEqual None (run [lit 9, lit 2, lit 8]),
-    expectEqual None (apply (guard "other" "Int") fast [lit 9, lit 2]),
-    expectEqual None (apply (guard "amount" "U64") fast [lit 9, lit 2]),
-    expectEqual
-      None
+    expectNone (run [lit 9, lit 1]),
+    expectNone (run [lit 9, readValue]),
+    expectNone (run [lit 9]),
+    expectNone (run [lit 9, lit 2, lit 8]),
+    expectNone (apply (guard "other" "Int") fast [lit 9, lit 2]),
+    expectNone (apply (guard "amount" "U64") fast [lit 9, lit 2]),
+    expectNone
       (apply (guard "amount" "Int") (call [var "amount", var "payload"]) [
         lit 9,
         lit 2,
@@ -791,14 +790,14 @@ test "a fixed literal follows the original operands only at a saturated call" =
     expectEqual
       (Some (cexprSexp defaultSexpMode (call "worker" (args ++ [mask]))))
       (apply "worker" body args),
-    expectEqual None (apply "worker" body [read "first"]),
-    expectEqual None (apply "worker" body (args ++ [mask])),
-    expectEqual None (apply "worker" [var "b", var "a", mask] args),
-    expectEqual None (apply "worker" [var "a", var "a", mask] args),
-    expectEqual None (apply "worker" [var "a", mask] args),
-    expectEqual None (apply "worker" [var "a", var "b", read "extra"] args),
-    expectEqual None (apply "worker" [var "a", var "b", mask, mask] args),
-    expectEqual None (apply "a" body args),
+    expectNone (apply "worker" body [read "first"]),
+    expectNone (apply "worker" body (args ++ [mask])),
+    expectNone (apply "worker" [var "b", var "a", mask] args),
+    expectNone (apply "worker" [var "a", var "a", mask] args),
+    expectNone (apply "worker" [var "a", mask] args),
+    expectNone (apply "worker" [var "a", var "b", read "extra"] args),
+    expectNone (apply "worker" [var "a", var "b", mask, mask] args),
+    expectNone (apply "a" body args),
   ]
 
 test "a forwarding chain keeps the scalar argument of its final worker" =

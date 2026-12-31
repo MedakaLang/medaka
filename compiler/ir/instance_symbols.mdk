@@ -3,7 +3,9 @@
 
 import frontend.ast.{Decl(..), ifaceIdentity}
 import types.route_key.{implRouteKeyWord}
-import ir.core_ir.{CImplEntry(..), CImplBody(..), ImplSym(..), CProgram(..)}
+import ir.core_ir.{
+  CImplEntry(..), CImplBody(..), ImplPin(..), ImplSym(..), CProgram(..)
+}
 import types.dispatch_keys.{headTyconHead}
 import support.ordmap.{
   OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromNames
@@ -69,23 +71,20 @@ ifaceImplHeadEntries _ = []
 -- joint prelude+module list duplicates each prelude impl, and a multi-clause impl
 -- contributes several entries sharing one key).
 --
--- [pins] are (method, key, symTag) rows fixed by an earlier lowering whose object is
--- being linked against: the standalone prelude object (`llvm_emit_modules_main`'s
+-- [pins] are the names fixed by an earlier lowering whose object is being linked
+-- against: the standalone prelude object (`llvm_emit_modules_main`'s
 -- program half).  An entry named by a pin takes the pinned tag instead of the
 -- whole-program answer, because a program impl that joins a prelude (method, head)
 -- must not rename a symbol `prelude.o` already exports.
 export
-stampImplSymbols : List (String, String, String) -> CProgram -> CProgram
+stampImplSymbols : List ImplPin -> CProgram -> CProgram
 stampImplSymbols pins program = stampImplSymbolsWith False pins program
 
 -- `stampImplSymbols`, or with [byKey] every entry named by its canonical key:
 -- a unit cannot count the keys the other units hold at a head, so it takes the
 -- name that needs no count.
 export
-stampImplSymbolsWith : Bool ->
-  List (String, String, String) ->
-  CProgram ->
-  CProgram
+stampImplSymbolsWith : Bool -> List ImplPin -> CProgram -> CProgram
 stampImplSymbolsWith byKey pins (CProgram groups ctorArs ctorTypes impls mctx facts) =
   let rows = map implEntryRow impls
   let collide =
@@ -107,9 +106,12 @@ implEntryRow : CImplEntry -> (String, String, String)
 implEntryRow (CImplEntry m _ _ (CImplTagged tag key _ _ _ _ _)) = (m, tag, key)
 implEntryRow (CImplEntry m _ _ (CImplDefault _ tag key _ _ _ _)) = (m, tag, key)
 
-pinTable : List (String, String, String) -> OrdMap String -> OrdMap String
+pinTable : List ImplPin -> OrdMap String -> OrdMap String
 pinTable rows table =
-  fold (acc (m, key, tag) => omInsert (implHeadKey m key) tag acc) table rows
+  fold
+    (acc pin => omInsert (implHeadKey pin.method pin.key) pin.symTag acc)
+    table
+    rows
 
 stampEntry : OrdMap Unit -> OrdMap String -> CImplEntry -> CImplEntry
 stampEntry collide pinned (CImplEntry m s d (CImplTagged tag key iface _ pos pats body)) =

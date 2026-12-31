@@ -3,7 +3,7 @@
 
 import json.{Json(..)}
 import driver.diag_json.{cjAllToJsonWith}
-import driver.diagnostic_value.{Diag(..)}
+import driver.diagnostic_value.{FileDiags(..), Diag(..)}
 import frontend.ast.{Decl(..)}
 import support.timer.{takePerfSink, peekPerfSink}
 import backend.llvm_symbols as LlvmSymbols
@@ -70,7 +70,7 @@ staleNoticeFields _ =
 -- is nothing to say (no diagnostics AND no notices), which keeps a clean run on
 -- a fresh binary byte-identical to before this convention landed.
 export
-flushRunEnvelope : List (String, String, List Diag) -> <Stderr | e> Unit
-flushRunEnvelope triples = match (triples, runEnvelopeFields ())
+flushRunEnvelope : List FileDiags -> <Stderr | e> Unit
+flushRunEnvelope files = match (files, runEnvelopeFields ())
   ([], []) => ()
   (ts, extra) => ePutStrLn (cjAllToJsonWith extra ts)

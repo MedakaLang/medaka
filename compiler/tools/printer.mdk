@@ -129,6 +129,9 @@ public export data Doc =
   -- text below while `a` can be whole there, and keeps it on its own line, as
   -- `b`, when moving would not help.
   | AltBelow Int Doc Doc
+  -- Whole d: `d` on one line, broken group around it or not.  A `d` with a forced
+  -- newline never fits, so an `Alt` that needs it whole takes its other form.
+  | Whole Doc
   -- Hang sep body: `sep body` on one line when that fits; else `sep` then the
   -- body one indent step below when the body then fits on ONE line; else
   -- `sep body` inline with the body breaking its own interior (so a list or
@@ -208,6 +211,7 @@ flatDoc Softline = Nil
 flatDoc (FlatAlt _ b) = flatDoc b
 flatDoc (Alt a _) = flatDoc a
 flatDoc (AltBelow _ a _) = flatDoc a
+flatDoc (Whole d) = flatDoc d
 flatDoc (Hang sep d) = flatDoc (hangInline sep d)
 flatDoc (Fill sf ds) = flatDoc (fillFlatDoc sf ds)
 flatDoc Nil = Nil
@@ -247,6 +251,7 @@ fits w ((Item i m (AltBelow n a b)) :: z) =
     fits w (Item i m a :: z)
   else
     fits w (Item i m b :: z)
+fits w ((Item i _ (Whole d)) :: z) = fits w (Item i Flat d :: z)
 fits w ((Item i m (Hang sep d)) :: z) =
   fits w (Item i m (hangInline sep d) :: z)
 -- A line comment ENDS the line.  A flat candidate that would put anything
@@ -278,6 +283,7 @@ restEndsLine ((Item i m (Group d)) :: z) = restEndsLine (Item i m d :: z)
 restEndsLine ((Item i m (FlatAlt _ b)) :: z) = restEndsLine (Item i m b :: z)
 restEndsLine ((Item i m (Alt a _)) :: z) = restEndsLine (Item i m a :: z)
 restEndsLine ((Item i m (AltBelow _ a _)) :: z) = restEndsLine (Item i m a :: z)
+restEndsLine ((Item i _ (Whole d)) :: z) = restEndsLine (Item i Flat d :: z)
 restEndsLine ((Item i m (Hang sep d)) :: z) =
   restEndsLine (Item i m (hangInline sep d) :: z)
 restEndsLine ((Item _ _ (LineComment _)) :: _) = False
@@ -333,6 +339,7 @@ go col ((Item i Broken (Alt a b)) :: z) =
   else
     go col (Item i Broken b :: z)
 go col ((Item i m (AltBelow _ a b)) :: z) = go col (Item i m (Alt a b) :: z)
+go col ((Item i _ (Whole d)) :: z) = go col (Item i Flat d :: z)
 go col ((Item i Flat (Hang sep d)) :: z) =
   go col (Item i Flat (hangInline sep d) :: z)
 go col ((Item i Broken (Hang sep d)) :: z) =
@@ -386,6 +393,7 @@ goFlat ((Group d) :: z) = goFlat (d :: z)
 goFlat ((FlatAlt _ b) :: z) = goFlat (b :: z)
 goFlat ((Alt a _) :: z) = goFlat (a :: z)
 goFlat ((AltBelow _ a _) :: z) = goFlat (a :: z)
+goFlat ((Whole d) :: z) = goFlat (d :: z)
 goFlat ((Hang sep d) :: z) = goFlat (hangInline sep d :: z)
 goFlat ((LineComment s) :: z) = "  " ++ s :: goFlat z
 goFlat ((Fill sf ds) :: z) = goFlat (fillFlatDoc sf ds :: z)
@@ -583,19 +591,25 @@ anyWithin lo hi xs0 = go xs0
     go (c :: rest) = pcLine c >= lo && pcLine c <= hi || go rest
 
 -- ── Source spans ──────────────────────────────────
--- (firstLine, firstCol, lastLine, lastCol) of a node, from the `ELoc`/pattern
--- locations inside it; all zero when it carries none.
+-- Where a node stands, from the `ELoc`/pattern locations inside it; all zero when it
+-- carries none.
+data Span = Span {
+  startLine : Int,
+  startCol : Int,
+  endLine : Int,
+  endCol : Int,
+}
 
-noSpan : (Int, Int, Int, Int)
-noSpan = (0, 0, 0, 0)
+noSpan : Span
+noSpan = Span 0 0 0 0
 
-mergeSpan : (Int, Int, Int, Int) -> (Int, Int, Int, Int) -> (Int, Int, Int, Int)
-mergeSpan (a1, c1, b1, d1) (a2, c2, b2, d2)
-  | a1 == 0 = (a2, c2, b2, d2)
-  | a2 == 0 = (a1, c1, b1, d1)
+mergeSpan : Span -> Span -> Span
+mergeSpan (a@(Span a1 c1 b1 d1)) (b@(Span a2 c2 b2 d2))
+  | a1 == 0 = b
+  | a2 == 0 = a
   | otherwise = match earliest (a1, c1) (a2, c2)
     (sl, sc) => match latest (b1, d1) (b2, d2)
-      (el, ec) => (sl, sc, el, ec)
+      (el, ec) => Span sl sc el ec
 
 earliest : (Int, Int) -> (Int, Int) -> (Int, Int)
 earliest (l1, c1) (l2, c2) =
@@ -605,20 +619,17 @@ latest : (Int, Int) -> (Int, Int) -> (Int, Int)
 latest (l1, c1) (l2, c2) =
   if l1 > l2 || l1 == l2 && c1 >= c2 then (l1, c1) else (l2, c2)
 
-spanStart : (Int, Int, Int, Int) -> Int
-spanStart (s, _, _, _) = s
-
-spansOf : (a -> (Int, Int, Int, Int)) -> List a -> (Int, Int, Int, Int)
+spansOf : (a -> Span) -> List a -> Span
 spansOf _ [] = noSpan
 spansOf f [x] = f x
 spansOf f (x :: xs) = mergeSpan (f x) (spansOf f xs)
 
-locSpan : Loc -> (Int, Int, Int, Int)
-locSpan (Loc _ sl sc el ec) = (sl, sc, el, ec)
+locSpan : Loc -> Span
+locSpan (Loc _ sl sc el ec) = Span sl sc el ec
 
 -- A node whose children include patterns merges their spans too; any other
 -- node spans its sub-expressions.
-exprSpan : Expr -> (Int, Int, Int, Int)
+exprSpan : Expr -> Span
 exprSpan (ELoc l _) = locSpan l
 exprSpan (ELam pats body) = mergeSpan (spansOf patSpan pats) (exprSpan body)
 exprSpan (ELet _ _ p rhs body) =
@@ -631,17 +642,17 @@ exprSpan (EDo _ stmts) = spansOf stmtSpan stmts
 exprSpan (EGuards arms) = spansOf guardArmSpan arms
 exprSpan e = spansOf exprSpan (childExprs e)
 
-kvSpan : (Expr, Expr) -> (Int, Int, Int, Int)
+kvSpan : (Expr, Expr) -> Span
 kvSpan (k, v) = mergeSpan (exprSpan k) (exprSpan v)
 
-letBindSpan : LetBind -> (Int, Int, Int, Int)
+letBindSpan : LetBind -> Span
 letBindSpan (LetBind _ clauses _ _) = spansOf clauseSpan clauses
 
-clauseSpan : FunClause -> (Int, Int, Int, Int)
+clauseSpan : FunClause -> Span
 clauseSpan (FunClause pats body) =
   mergeSpan (spansOf patSpan pats) (exprSpan body)
 
-patSpan : Pat -> (Int, Int, Int, Int)
+patSpan : Pat -> Span
 patSpan (PVar _ l _) = locSpan l
 patSpan (PAs _ l _ p) = mergeSpan (locSpan l) (patSpan p)
 patSpan (PCon _ _ ps) = spansOf patSpan ps
@@ -656,24 +667,24 @@ patSpan (PAnn p t) = match firstTyLoc t
   None => patSpan p
 patSpan _ = noSpan
 
-recPatFieldSpan : RecPatField -> (Int, Int, Int, Int)
+recPatFieldSpan : RecPatField -> Span
 recPatFieldSpan (RecPatField _ l _ q) = match q
   Some p => mergeSpan (locSpan l) (patSpan p)
   None => locSpan l
 
-guardSpan : Guard -> (Int, Int, Int, Int)
+guardSpan : Guard -> Span
 guardSpan (GBool e) = exprSpan e
 guardSpan (GBind p e) = mergeSpan (patSpan p) (exprSpan e)
 
-armSpan : Arm -> (Int, Int, Int, Int)
+armSpan : Arm -> Span
 armSpan (Arm p gs body) =
   mergeSpan (patSpan p) (mergeSpan (spansOf guardSpan gs) (exprSpan body))
 
-guardArmSpan : GuardArm -> (Int, Int, Int, Int)
+guardArmSpan : GuardArm -> Span
 guardArmSpan (GuardArm gs body) =
   mergeSpan (spansOf guardSpan gs) (exprSpan body)
 
-stmtSpan : DoStmt -> (Int, Int, Int, Int)
+stmtSpan : DoStmt -> Span
 stmtSpan (DoExpr e) = exprSpan e
 stmtSpan (DoBind p e) = mergeSpan (patSpan p) (exprSpan e)
 stmtSpan (DoLet _ _ p e _) = mergeSpan (patSpan p) (exprSpan e)
@@ -694,7 +705,7 @@ pieceOutDoc (PieceOut _ d) = d
 
 exprPiece : Expr -> Piece
 exprPiece e = match exprSpan e
-  (s, sc, en, ec) => Piece s sc en ec (_ => printExpr precTop e)
+  Span s sc en ec => Piece s sc en ec (_ => printExpr precTop e)
 
 -- Render the pieces in order.  `sepAfter isLast` is glued right after each
 -- piece's doc, BEFORE its trailing comment (a comma must precede `-- note`).
@@ -783,7 +794,7 @@ noSep _ = Nil
 -- handling as a one-piece sequence.
 soloDoc : Expr -> (Unit -> Doc) -> Doc
 soloDoc e mk = match exprSpan e
-  (s, sc, en, ec) => joinLine (pieceDocs noSep [Piece s sc en ec mk])
+  Span s sc en ec => joinLine (pieceDocs noSep [Piece s sc en ec mk])
 
 commaSep : Bool -> Doc
 commaSep isLast = if isLast then trailingCommaDoc else text ","
@@ -810,11 +821,11 @@ joinLine ((PieceOut _ d) :: rest) =
 anyCommented : List Piece -> Bool
 anyCommented [] = False
 anyCommented ps =
-  let lo = spanStart (spansOf pieceSpan ps)
+  let lo = (spansOf pieceSpan ps).startLine
   lo > 0 && pendingWithin lo (!commentBoundRef - 1)
 
-pieceSpan : Piece -> (Int, Int, Int, Int)
-pieceSpan (Piece s sc en ec _) = (s, sc, en, ec)
+pieceSpan : Piece -> Span
+pieceSpan (Piece s sc en ec _) = Span s sc en ec
 
 -- Are the lines being printed directly between brackets, where their indentation
 -- means nothing?  A block or a separator's body between them has lines of its own.
@@ -1677,7 +1688,7 @@ dottedAssigns base fs = flatMap dotted fs
 
 fieldAssignPiece : FieldAssign -> Piece
 fieldAssignPiece (FieldAssign k v) = match exprSpan v
-  (s, sc, en, ec) => match unitStartAt 4 s sc
+  Span s sc en ec => match unitStartAt 4 s sc
     (s2, sc2) => Piece s2 sc2 en ec (_ => Cat (text k) (sepBody " =" v))
 
 -- A brace item is read at the `|>` level, where `x => e` is a map entry and
@@ -1686,7 +1697,7 @@ fieldAssignPiece (FieldAssign k v) = match exprSpan v
 -- needs none.
 setElemPiece : Expr -> Piece
 setElemPiece e = match exprSpan e
-  (s, sc, en, ec) =>
+  Span s sc en ec =>
     let prec = if looserThanPipe e then precPipe else precTop
     Piece s sc en ec (_ => printExpr prec e)
 
@@ -1697,7 +1708,7 @@ looserThanPipe e = match stripLocE e
 
 mapKvPiece : (Expr, Expr) -> Piece
 mapKvPiece (k, v) = match kvSpan (k, v)
-  (s, sc, en, ec) => Piece s sc en ec (_ => mapKvDoc k v)
+  Span s sc en ec => Piece s sc en ec (_ => mapKvDoc k v)
 
 mapKvDoc : Expr -> Expr -> Doc
 mapKvDoc k v =
@@ -1749,7 +1760,7 @@ sepBodyDoc sameLine sep body
     else
       Alt (Cat (text (sep ++ " ")) b) (Cat (text sep) (Nest 2 (Cat Hardline b)))
   | otherwise =
-    let s = spanStart (exprSpan body)
+    let s = (exprSpan body).startLine
     let leading = if s > 0 then popBefore s else []
     if isNonEmptyL leading then
       Cat
@@ -1778,7 +1789,7 @@ sepBodyDoc sameLine sep body
 -- Is a comment pending above the first line of `e`?
 commentAbove : Expr -> Bool
 commentAbove e =
-  let s = spanStart (exprSpan e)
+  let s = (exprSpan e).startLine
   not !noClaimRef && s > 0 && pendingWithin 0 (s - 1)
 
 -- An expression in body/statement position (the same doc `printExpr` builds;
@@ -1790,7 +1801,7 @@ printExprBody e = printExpr precTop e
 
 stmtPiece : DoStmt -> Piece
 stmtPiece st = match stmtSpan st
-  (s, sc, en, ec) => match unitStartAt 1 s sc
+  Span s sc en ec => match unitStartAt 1 s sc
     (s2, sc2) => Piece s2 sc2 en ec (_ => printDoStmt st)
 
 printBlock : List DoStmt -> Doc
@@ -1827,7 +1838,7 @@ letRecPieces _ = None
 
 letRecPiece : String -> List Pat -> Expr -> Piece
 letRecPiece name pats rhs = match exprSpan rhs
-  (s, sc, en, ec) => Piece s sc en ec (_ =>
+  Span s sc en ec => Piece s sc en ec (_ =>
     Cat
       (groupLetKeyword pats rhs)
       (Cat
@@ -2017,7 +2028,7 @@ letRecInDoc binds body = go binds
           let rhsD =
             closedBefore
               rhs
-              (withBound (spanStart (exprSpan body)) (_ => printExprBody rhs))
+              (withBound (exprSpan body).startLine (_ => printExprBody rhs))
           group
             (Cat
               headD
@@ -2042,7 +2053,7 @@ ifLadder c t els =
       printExprBody
     else
       beforeElseDoc)
-  let thenD = withBound (spanStart (exprSpan els)) mkBranch
+  let thenD = withBound (exprSpan els).startLine mkBranch
   let elseD = ifElsePart els
   Cat (text "if ") (Cat condD (Cat (text " ") (Cat thenD elseD)))
 
@@ -2054,7 +2065,7 @@ ifLetDoc (p, sc, t, els) =
   -- Between brackets no line break ends the branch either.
   let mkBranch =
     _ => ifBranchOf "then" t (if danglesElse t then parenDoc else printExprBody)
-  let thenD = withBound (spanStart (exprSpan els)) mkBranch
+  let thenD = withBound (exprSpan els).startLine mkBranch
   Cat
     (text "if let ")
     (Cat
@@ -2114,7 +2125,7 @@ danglesElse e = match stripLocE e
 
 printMatch : Expr -> List Arm -> Doc
 printMatch sc arms =
-  let (s, _, en, _) = exprSpan sc
+  let (Span s _ en _) = exprSpan sc
   let mk = _ => matchScrutineeDoc sc
   let scD =
     if isDelimitedBody sc then
@@ -2201,6 +2212,7 @@ docHasHardline (Nest _ d) = docHasHardline d
 docHasHardline (Group d) = docHasHardline d
 docHasHardline (FlatAlt _ b) = docHasHardline b
 docHasHardline (Alt a _) = docHasHardline a
+docHasHardline (Whole d) = docHasHardline d
 docHasHardline (AltBelow _ a _) = docHasHardline a
 docHasHardline (Hang _ d) = docHasHardline d
 docHasHardline (Fill _ ds) = any docHasHardline ds
@@ -2212,7 +2224,7 @@ docHasHardline (Nil | Text _ | Line | Softline) = False
 -- located token is the arm's own.
 armPiece : Arm -> Piece
 armPiece arm = match armSpan arm
-  (s, sc, en, ec) => match unitStartAt 0 s sc
+  Span s sc en ec => match unitStartAt 0 s sc
     (s2, sc2) => Piece s2 sc2 en ec (_ => matchArmDoc arm)
 
 -- A unit's start is its first token, which the AST does not always carry (a
@@ -2300,7 +2312,7 @@ whereArmDoc : List LetBind -> Expr -> Doc
 whereArmDoc binds inner =
   let bodyD = noClaimDoc (_ => printExprBody inner)
   match exprSpan inner
-    (_, _, en, ec) =>
+    Span _ _ en ec =>
       let trailDoc =
         concatD (map (c => LineComment (pcText c)) (popTrailingAt en ec))
       let headD =
@@ -2365,7 +2377,7 @@ condExprDoc c = match stripLocE c
 -- Function/where guard arms: indented block of `| guards = body`.
 guardArmPiece : GuardArm -> Piece
 guardArmPiece arm = match guardArmSpan arm
-  (s, sc, en, ec) => Piece s sc en ec (_ => guardArmDoc arm)
+  Span s sc en ec => Piece s sc en ec (_ => guardArmDoc arm)
 
 printGuardArms : List GuardArm -> Doc
 printGuardArms arms =
@@ -2399,7 +2411,7 @@ printBinOp e =
     match collectChain prec [] e
       (head, rights) =>
         let headPiece = match exprSpan head
-          (s, sc, en, ec) => Piece s sc en ec (_ => printOperand headPrec head)
+          Span s sc en ec => Piece s sc en ec (_ => printOperand headPrec head)
         let ps = headPiece :: map (r => rightPiece rightPrec r) rights
         let outs = pieceDocs noSep ps
         group (nest (joinLine outs))
@@ -2411,7 +2423,7 @@ topOp e = match stripLocE e
 
 rightPiece : Int -> (String, Expr) -> Piece
 rightPiece rightPrec (o, r) = match exprSpan r
-  (s, sc, en, ec) => Piece s sc en ec (_ =>
+  Span s sc en ec => Piece s sc en ec (_ =>
     Cat (text o) (Cat (text " ") (printOperand rightPrec r)))
 
 -- An operand of a chain: its own precedence-correct doc; an application or a
@@ -2448,8 +2460,9 @@ rightSpine prec opBefore e = match stripLocE e
 -- ── Application ───────────────────────────────────
 
 -- `head arg … arg`: one line when it fits; else, when the last argument is
--- self-indenting (a lambda, a block, a literal), hug it — `head a (x =>` and
--- break inside; else one argument per line, one step in.
+-- self-indenting (a lambda, a block, a literal) and the others fit whole ahead of
+-- it, hug it — `head a (x =>` and break inside; else one argument per line, one
+-- step in.
 printAppSpine : Expr -> Doc
 printAppSpine e = match collectApp [] e
   (head, []) => printExpr precApp head
@@ -2472,7 +2485,7 @@ printAppSpine e = match collectApp [] e
               Cat
                 headD
                 (Cat
-                  (concatD (map (d => Cat (text " ") d) initDocs))
+                  (concatD (map (d => Cat (text " ") (Whole d)) initDocs))
                   (Cat (text " ") openD))
             group (Alt hug explode)
         None => headD
@@ -2533,7 +2546,7 @@ openDoc d = d
 
 argPieceAt : Expr -> Expr -> Expr -> Piece
 argPieceAt head before arg = match exprSpan arg
-  (s, sc, en, ec) => Piece s sc en ec (_ => appArgDoc head before arg)
+  Span s sc en ec => Piece s sc en ec (_ => appArgDoc head before arg)
 
 -- Piece a whole argument list, each argument with what the spine prints just
 -- ahead of it: the head for the first, the argument before it for the rest.
@@ -2649,7 +2662,7 @@ whereKeywordLine ((LetBind _ (clause :: _) _ _) :: _) inner = match (
   clauseSpan clause,
   exprSpan inner,
 )
-  ((s, sc, _, _), (_, _, bodyEnd, _)) => match unitStartAt 3 s sc
+  (Span s sc _ _, Span _ _ bodyEnd _) => match unitStartAt 3 s sc
     (first, firstCol) => match unitStartAt 5 first firstCol
       (line, col) =>
         if first == 0 || line == first && col == firstCol || line < bodyEnd then
@@ -2676,7 +2689,7 @@ clausePieces ((LetBind name clauses _ _) :: rest) =
 
 clausePiece : String -> FunClause -> Piece
 clausePiece name (FunClause pats rhs) = match clauseSpan (FunClause pats rhs)
-  (s, sc, en, ec) => match unitStartAt 3 s sc
+  Span s sc en ec => match unitStartAt 3 s sc
     (s2, sc2) =>
       Piece s2 sc2 en ec (_ => Cat (defHeader name pats) (printDefRhs rhs))
 
@@ -3127,14 +3140,14 @@ oneSuper (Super { superHead = n, superParams = ps }) =
 ifaceMethodPiece : IfaceMethod -> Piece
 ifaceMethodPiece (IfaceMethod n ty None l) = match l
   Some loc => match locSpan loc
-    (s, sc, _, _) => match unitEndAfter 6 s sc
+    Span s sc _ _ => match unitEndAfter 6 s sc
       (en, ec) =>
         Piece s sc en ec (_ => ifaceMethodDoc (IfaceMethod n ty None l))
   None => Piece 0 0 0 0 (_ => ifaceMethodDoc (IfaceMethod n ty None l))
 ifaceMethodPiece (IfaceMethod n ty (Some (MethodDefault clauses)) l) =
   let nameSpan = optionOr noSpan (map locSpan l)
   match mergeSpan nameSpan (spansOf clauseSpan clauses)
-    (s, sc, en, ec) => Piece s sc en ec (_ =>
+    Span s sc en ec => Piece s sc en ec (_ =>
       ifaceMethodDoc (IfaceMethod n ty (Some (MethodDefault clauses)) l))
 
 ifaceMethodDoc : IfaceMethod -> Doc
@@ -3163,7 +3176,7 @@ oneReq (Require { requireHead = iface, requireArgs = args }) =
 implMethodPiece : ImplMethod -> Piece
 implMethodPiece (ImplMethod n pats body) =
   match mergeSpan (spansOf patSpan pats) (exprSpan body)
-    (s, sc, en, ec) => match unitStartAt 2 s sc
+    Span s sc en ec => match unitStartAt 2 s sc
       (s2, sc2) =>
         Piece s2 sc2 en ec (_ => implMethodDoc (ImplMethod n pats body))
 

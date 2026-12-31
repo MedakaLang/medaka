@@ -10,6 +10,7 @@ import test.{
   expectAll,
   expectEach,
   expectEqual,
+  expectNone,
   expectFalse,
   expectNotEqual,
   expectTrue,
@@ -246,7 +247,7 @@ test "name index preserves kind-table identity and first match" =
     expectEqual (Some 2) (tabNameLookup index b),
     expectEqual (Some 4) (tabNameLookup index iface),
     expectEqual (Some 5) (tabNameLookup index bare),
-    expectEqual None (tabNameLookup index missing),
+    expectNone (tabNameLookup index missing),
     expectEqual
       (map (k => lookupTab k rows) [a, b, iface, bare, missing])
       (map (tabNameLookup index) [a, b, iface, bare, missing]),
@@ -305,7 +306,7 @@ test "a module's scope holds its reach and the prelude, an unknown module's the 
   expectAll [
     expectEqual [0, 1] (held "amod"),
     expectEqual [0, 1, 2] (held "zmod"),
-    expectEqual None (map (_ => ()) (omLookup "other" scopes)),
+    expectNone (map (_ => ()) (omLookup "other" scopes)),
   ]
 
 -- DICT-SEMANTICS §8 I5: a module reads the rows of its own reach.  Ordinal 0 is the
@@ -1390,7 +1391,7 @@ test "an alias is found under its own module, and a row put in front hides the o
   expectAll [
     expectEqual (Some ["int"]) (paramsOf table ma),
     expectEqual (Some ["bool"]) (paramsOf table mb),
-    expectEqual None (paramsOf table (OriginModule "mc")),
+    expectNone (paramsOf table (OriginModule "mc")),
     expectEqual
       (Some ["string"])
       (paramsOf (aliasTableWith (row mb "string") table) mb),

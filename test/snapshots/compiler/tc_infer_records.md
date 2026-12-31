@@ -1,5 +1,5 @@
 # META
-source_lines=1448
+source_lines=1456
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -19,6 +19,7 @@ stages=DESUGAR,MARK
 import types.tc_scheme.{freshSubst, freshRecordRows, freshInferenceAuthvar}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  MethodInstantiationSubst(..),
   CtorFieldConflict(..),
   DynCtx,
   GraphCtx,
@@ -380,35 +381,37 @@ ctorsOfHead mctx hk = do
   keys <- oGetCtors mctx.mcCells.matchOracle.value tk
   Some (map identityName keys)
 
--- Each constructor that declares `fname`, with the field's index in that
--- constructor's declaration-order field list — the index both emitters read —
--- and the constructor's record.
+-- A constructor that declares a field: [index] is the field's place in the
+-- constructor's declaration-order field list, the index both emitters read, and
+-- [record] the constructor's record.
+data CtorFieldSlot = CtorFieldSlot {
+  ctor : String,
+  index : Int,
+  record : RecordInfo,
+}
+
+-- Each constructor that declares `fname`.
 ctorFieldSlots : ModuleCtx ->
   HeadKey ->
   String ->
   List String ->
-  List (String, Int, RecordInfo)
+  List CtorFieldSlot
 ctorFieldSlots mctx hk fname ctors =
   filterMap (ctorFieldSlot mctx hk fname) ctors
 
-ctorFieldSlot : ModuleCtx ->
-  HeadKey ->
-  String ->
-  String ->
-  Option (String, Int, RecordInfo)
+ctorFieldSlot : ModuleCtx -> HeadKey -> String -> String -> Option CtorFieldSlot
 ctorFieldSlot mctx hk fname k = do
   ri <- ctorRecordOfType mctx hk k
-  map (i => (k, i, ri)) (elemIndex fname (recordFieldNames ri))
+  map (i => CtorFieldSlot k i ri) (elemIndex fname (recordFieldNames ri))
 
-firstSlotDisagreement : List (String, Int, RecordInfo) ->
-  Option CtorFieldConflict
+firstSlotDisagreement : List CtorFieldSlot -> Option CtorFieldConflict
 firstSlotDisagreement [] = None
-firstSlotDisagreement ((a, i, _) :: rest) =
+firstSlotDisagreement ((CtorFieldSlot a i _) :: rest) =
   map ((b, j) => CtorSlotsDiffer a i b j) (slotOtherThan i rest)
 
-slotOtherThan : Int -> List (String, Int, RecordInfo) -> Option (String, Int)
+slotOtherThan : Int -> List CtorFieldSlot -> Option (String, Int)
 slotOtherThan i slots =
-  findMap ((b, j, _) => if j /= i then Some (b, j) else None) slots
+  findMap ((CtorFieldSlot b j _) => if j /= i then Some (b, j) else None) slots
 
 -- The first constructor whose declared type for `fname` is not the first
 -- constructor's.  Each constructor's record is registered over its OWN
@@ -417,10 +420,10 @@ slotOtherThan i slots =
 -- B { x : a }` agrees.
 firstTypeDisagreement : GraphCtx ->
   String ->
-  List (String, Int, RecordInfo) ->
+  List CtorFieldSlot ->
   Option CtorFieldConflict
 firstTypeDisagreement _gctx _ [] = None
-firstTypeDisagreement gctx fname ((a, _, ra) :: rest) = do
+firstTypeDisagreement gctx fname ((CtorFieldSlot a _ ra) :: rest) = do
   ta <- omLookup fname (recordFieldMap ra)
   typeOtherThan gctx fname a ra ta rest
 
@@ -429,21 +432,25 @@ typeOtherThan : GraphCtx ->
   String ->
   RecordInfo ->
   Mono ->
-  List (String, Int, RecordInfo) ->
+  List CtorFieldSlot ->
   Option CtorFieldConflict
 typeOtherThan gctx fname a ra ta xs0 = go xs0
   where
     go [] = None
-    go ((b, _, rb) :: rest) = match omLookup fname (recordFieldMap rb)
-      Some tb =>
-        let (tsub, esub, asub) =
-          paramRenaming (recordResultMono rb) (recordResultMono ra) ([], [], [])
-        let tbOverA = substMono gctx tsub esub asub tb
-        if fieldTypeSame ta tbOverA then
-          go rest
-        else
-          Some (CtorTypesDiffer a ta b tbOverA)
-      None => go rest
+    go ((CtorFieldSlot b _ rb) :: rest) =
+      match omLookup fname (recordFieldMap rb)
+        Some tb =>
+          let (MethodInstantiationSubst tsub esub asub) =
+            paramRenaming
+              (recordResultMono rb)
+              (recordResultMono ra)
+              (MethodInstantiationSubst [] [] [])
+          let tbOverA = substMono gctx tsub esub asub tb
+          if fieldTypeSame ta tbOverA then
+            go rest
+          else
+            Some (CtorTypesDiffer a ta b tbOverA)
+        None => go rest
 
 -- Pairs each parameter of `from`'s head application with the argument at the
 -- same position of `to`'s — a type, row or authority parameter, each into its
@@ -451,8 +458,8 @@ typeOtherThan gctx fname a ra ta xs0 = go xs0
 -- parameters over `to`'s.
 paramRenaming : Mono ->
   Mono ->
-  (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority)) ->
-  (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority))
+  MethodInstantiationSubst ->
+  MethodInstantiationSubst
 paramRenaming from to acc = match normalize from
   TApp f1 a1 => match normalize to
     TApp f2 a2 => paramRenaming f1 f2 (renameParam (normalize a1) a2 acc)
@@ -461,13 +468,14 @@ paramRenaming from to acc = match normalize from
 
 renameParam : Mono ->
   Mono ->
-  (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority)) ->
-  (List (Int, Mono), List (Int, Ref Effvar), List (Int, Authority))
-renameParam (TVar c) to (ts, es, qs) = ((tyvarId c, to) :: ts, es, qs)
-renameParam (TEff (EffRow [] (Some e1))) (TEff (EffRow [] (Some e2))) (ts, es, qs) =
-  (ts, (effvarId e1, e2) :: es, qs)
-renameParam (TAuth (AVar q1)) (TAuth q2) (ts, es, qs) =
-  (ts, es, (authvarId q1, q2) :: qs)
+  MethodInstantiationSubst ->
+  MethodInstantiationSubst
+renameParam (TVar c) to acc =
+  { acc | misTypeSubst = (tyvarId c, to) :: acc.misTypeSubst }
+renameParam (TEff (EffRow [] (Some e1))) (TEff (EffRow [] (Some e2))) acc =
+  { acc | misEffectSubst = (effvarId e1, e2) :: acc.misEffectSubst }
+renameParam (TAuth (AVar q1)) (TAuth q2) acc =
+  { acc | misAuthSubst = (authvarId q1, q2) :: acc.misAuthSubst }
 renameParam _ _ acc = acc
 
 -- One declared type, read the way a field's value is used: the same shape,
@@ -1454,7 +1462,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "freshSubst" false) (mem "freshRecordRows" false) (mem "freshInferenceAuthvar" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "MethodInstantiationSubst" true) (mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "noMethodsHelp" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false) (mem "variantUpdateBaseHelp" false) (mem "variantUpdateBaseMsg" false) (mem "variantUpdateOtherCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupBuiltBy" false) (mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
@@ -1505,26 +1513,27 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "ctorFieldConflict" ((PVar "mctx") (PVar "hk") (PVar "fname") (PVar "rname")) (EMatch (EApp (EApp (EApp (EApp (EVar "ctorSiblingWithholdingName") (EVar "mctx")) (EApp (EVar "Some") (EVar "hk"))) (EVar "fname")) (EVar "rname")) (arm (PCon "Some" (PVar "sib")) () (EApp (EVar "Some") (EApp (EVar "CtorWithholds") (EVar "sib")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "ctorsOfHead") (EVar "mctx")) (EVar "hk")) (arm (PCon "Some" (PAs "ctors" (PCons PWild (PCons PWild PWild)))) () (EBlock (DoLet false false (PVar "held") (EApp (EApp (EApp (EApp (EVar "ctorFieldSlots") (EVar "mctx")) (EVar "hk")) (EVar "fname")) (EVar "ctors"))) (DoExpr (EApp (EApp (EVar "orElseOpt") (EApp (EVar "firstSlotDisagreement") (EVar "held"))) (EApp (EApp (EApp (EVar "firstTypeDisagreement") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "fname")) (EVar "held")))))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "ctorsOfHead" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeadKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ctorsOfHead" ((PVar "mctx") (PVar "hk")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ctorOracleKeyOf") (EApp (EVar "Some") (EVar "hk")))) (ELam ((PVar "tk")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "oGetCtors") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "tk"))) (ELam ((PVar "keys")) (EApp (EVar "Some") (EApp (EApp (EVar "map") (EVar "identityName")) (EVar "keys"))))))))
-(DTypeSig false "ctorFieldSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeadKey") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))))))))
+(DData Private "CtorFieldSlot" () ((variant "CtorFieldSlot" (ConNamed (field "ctor" (TyCon "String")) (field "index" (TyCon "Int")) (field "record" (TyCon "RecordInfo"))))) ())
+(DTypeSig false "ctorFieldSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeadKey") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CtorFieldSlot")))))))
 (DFunDef false "ctorFieldSlots" ((PVar "mctx") (PVar "hk") (PVar "fname") (PVar "ctors")) (EApp (EApp (EVar "filterMap") (EApp (EApp (EApp (EVar "ctorFieldSlot") (EVar "mctx")) (EVar "hk")) (EVar "fname"))) (EVar "ctors")))
-(DTypeSig false "ctorFieldSlot" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeadKey") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))))))))
-(DFunDef false "ctorFieldSlot" ((PVar "mctx") (PVar "hk") (PVar "fname") (PVar "k")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ctorRecordOfType") (EVar "mctx")) (EVar "hk")) (EVar "k"))) (ELam ((PVar "ri")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EVar "k") (EVar "i") (EVar "ri")))) (EApp (EApp (EVar "elemIndex") (EVar "fname")) (EApp (EVar "recordFieldNames") (EVar "ri")))))))
-(DTypeSig false "firstSlotDisagreement" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict"))))
+(DTypeSig false "ctorFieldSlot" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeadKey") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CtorFieldSlot")))))))
+(DFunDef false "ctorFieldSlot" ((PVar "mctx") (PVar "hk") (PVar "fname") (PVar "k")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ctorRecordOfType") (EVar "mctx")) (EVar "hk")) (EVar "k"))) (ELam ((PVar "ri")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "CtorFieldSlot") (EVar "k")) (EVar "i")) (EVar "ri")))) (EApp (EApp (EVar "elemIndex") (EVar "fname")) (EApp (EVar "recordFieldNames") (EVar "ri")))))))
+(DTypeSig false "firstSlotDisagreement" (TyFun (TyApp (TyCon "List") (TyCon "CtorFieldSlot")) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict"))))
 (DFunDef false "firstSlotDisagreement" ((PList)) (EVar "None"))
-(DFunDef false "firstSlotDisagreement" ((PCons (PTuple (PVar "a") (PVar "i") PWild) (PVar "rest"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "b") (PVar "j"))) (EApp (EApp (EApp (EApp (EVar "CtorSlotsDiffer") (EVar "a")) (EVar "i")) (EVar "b")) (EVar "j")))) (EApp (EApp (EVar "slotOtherThan") (EVar "i")) (EVar "rest"))))
-(DTypeSig false "slotOtherThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))))))
-(DFunDef false "slotOtherThan" ((PVar "i") (PVar "slots")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "b") (PVar "j") PWild)) (EIf (EBinOp "/=" (EVar "j") (EVar "i")) (EApp (EVar "Some") (ETuple (EVar "b") (EVar "j"))) (EVar "None")))) (EVar "slots")))
-(DTypeSig false "firstTypeDisagreement" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict"))))))
+(DFunDef false "firstSlotDisagreement" ((PCons (PCon "CtorFieldSlot" (PVar "a") (PVar "i") PWild) (PVar "rest"))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "b") (PVar "j"))) (EApp (EApp (EApp (EApp (EVar "CtorSlotsDiffer") (EVar "a")) (EVar "i")) (EVar "b")) (EVar "j")))) (EApp (EApp (EVar "slotOtherThan") (EVar "i")) (EVar "rest"))))
+(DTypeSig false "slotOtherThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CtorFieldSlot")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))))))
+(DFunDef false "slotOtherThan" ((PVar "i") (PVar "slots")) (EApp (EApp (EVar "findMap") (ELam ((PCon "CtorFieldSlot" (PVar "b") (PVar "j") PWild)) (EIf (EBinOp "/=" (EVar "j") (EVar "i")) (EApp (EVar "Some") (ETuple (EVar "b") (EVar "j"))) (EVar "None")))) (EVar "slots")))
+(DTypeSig false "firstTypeDisagreement" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CtorFieldSlot")) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict"))))))
 (DFunDef false "firstTypeDisagreement" ((PVar "_gctx") PWild (PList)) (EVar "None"))
-(DFunDef false "firstTypeDisagreement" ((PVar "gctx") (PVar "fname") (PCons (PTuple (PVar "a") PWild (PVar "ra")) (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "fname")) (EApp (EVar "recordFieldMap") (EVar "ra")))) (ELam ((PVar "ta")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeOtherThan") (EVar "gctx")) (EVar "fname")) (EVar "a")) (EVar "ra")) (EVar "ta")) (EVar "rest")))))
-(DTypeSig false "typeOtherThan" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict")))))))))
-(DFunDef false "typeOtherThan" ((PVar "gctx") (PVar "fname") (PVar "a") (PVar "ra") (PVar "ta") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "b") PWild (PVar "rb")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "fname")) (EApp (EVar "recordFieldMap") (EVar "rb"))) (arm (PCon "Some" (PVar "tb")) () (EBlock (DoLet false false (PTuple (PVar "tsub") (PVar "esub") (PVar "asub")) (EApp (EApp (EApp (EVar "paramRenaming") (EApp (EVar "recordResultMono") (EVar "rb"))) (EApp (EVar "recordResultMono") (EVar "ra"))) (ETuple (EListLit) (EListLit) (EListLit)))) (DoLet false false (PVar "tbOverA") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "tsub")) (EVar "esub")) (EVar "asub")) (EVar "tb"))) (DoExpr (EIf (EApp (EApp (EVar "fieldTypeSame") (EVar "ta")) (EVar "tbOverA")) (EApp (EVar "go") (EVar "rest")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "CtorTypesDiffer") (EVar "a")) (EVar "ta")) (EVar "b")) (EVar "tbOverA"))))))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "paramRenaming" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))))
+(DFunDef false "firstTypeDisagreement" ((PVar "gctx") (PVar "fname") (PCons (PCon "CtorFieldSlot" (PVar "a") PWild (PVar "ra")) (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "fname")) (EApp (EVar "recordFieldMap") (EVar "ra")))) (ELam ((PVar "ta")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeOtherThan") (EVar "gctx")) (EVar "fname")) (EVar "a")) (EVar "ra")) (EVar "ta")) (EVar "rest")))))
+(DTypeSig false "typeOtherThan" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "CtorFieldSlot")) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict")))))))))
+(DFunDef false "typeOtherThan" ((PVar "gctx") (PVar "fname") (PVar "a") (PVar "ra") (PVar "ta") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PCon "CtorFieldSlot" (PVar "b") PWild (PVar "rb")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "fname")) (EApp (EVar "recordFieldMap") (EVar "rb"))) (arm (PCon "Some" (PVar "tb")) () (EBlock (DoLet false false (PCon "MethodInstantiationSubst" (PVar "tsub") (PVar "esub") (PVar "asub")) (EApp (EApp (EApp (EVar "paramRenaming") (EApp (EVar "recordResultMono") (EVar "rb"))) (EApp (EVar "recordResultMono") (EVar "ra"))) (EApp (EApp (EApp (EVar "MethodInstantiationSubst") (EListLit)) (EListLit)) (EListLit)))) (DoLet false false (PVar "tbOverA") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "tsub")) (EVar "esub")) (EVar "asub")) (EVar "tb"))) (DoExpr (EIf (EApp (EApp (EVar "fieldTypeSame") (EVar "ta")) (EVar "tbOverA")) (EApp (EVar "go") (EVar "rest")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "CtorTypesDiffer") (EVar "a")) (EVar "ta")) (EVar "b")) (EVar "tbOverA"))))))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "paramRenaming" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "MethodInstantiationSubst") (TyCon "MethodInstantiationSubst")))))
 (DFunDef false "paramRenaming" ((PVar "from") (PVar "to") (PVar "acc")) (EMatch (EApp (EVar "normalize") (EVar "from")) (arm (PCon "TApp" (PVar "f1") (PVar "a1")) () (EMatch (EApp (EVar "normalize") (EVar "to")) (arm (PCon "TApp" (PVar "f2") (PVar "a2")) () (EApp (EApp (EApp (EVar "paramRenaming") (EVar "f1")) (EVar "f2")) (EApp (EApp (EApp (EVar "renameParam") (EApp (EVar "normalize") (EVar "a1"))) (EVar "a2")) (EVar "acc")))) (arm PWild () (EVar "acc")))) (arm PWild () (EVar "acc"))))
-(DTypeSig false "renameParam" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))))
-(DFunDef false "renameParam" ((PCon "TVar" (PVar "c")) (PVar "to") (PTuple (PVar "ts") (PVar "es") (PVar "qs"))) (ETuple (EBinOp "::" (ETuple (EApp (EVar "tyvarId") (EVar "c")) (EVar "to")) (EVar "ts")) (EVar "es") (EVar "qs")))
-(DFunDef false "renameParam" ((PCon "TEff" (PCon "EffRow" (PList) (PCon "Some" (PVar "e1")))) (PCon "TEff" (PCon "EffRow" (PList) (PCon "Some" (PVar "e2")))) (PTuple (PVar "ts") (PVar "es") (PVar "qs"))) (ETuple (EVar "ts") (EBinOp "::" (ETuple (EApp (EVar "effvarId") (EVar "e1")) (EVar "e2")) (EVar "es")) (EVar "qs")))
-(DFunDef false "renameParam" ((PCon "TAuth" (PCon "AVar" (PVar "q1"))) (PCon "TAuth" (PVar "q2")) (PTuple (PVar "ts") (PVar "es") (PVar "qs"))) (ETuple (EVar "ts") (EVar "es") (EBinOp "::" (ETuple (EApp (EVar "authvarId") (EVar "q1")) (EVar "q2")) (EVar "qs"))))
+(DTypeSig false "renameParam" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "MethodInstantiationSubst") (TyCon "MethodInstantiationSubst")))))
+(DFunDef false "renameParam" ((PCon "TVar" (PVar "c")) (PVar "to") (PVar "acc")) (ERecordUpdate (EVar "acc") ((fa "misTypeSubst" (EBinOp "::" (ETuple (EApp (EVar "tyvarId") (EVar "c")) (EVar "to")) (EFieldAccess (EVar "acc") "misTypeSubst"))))))
+(DFunDef false "renameParam" ((PCon "TEff" (PCon "EffRow" (PList) (PCon "Some" (PVar "e1")))) (PCon "TEff" (PCon "EffRow" (PList) (PCon "Some" (PVar "e2")))) (PVar "acc")) (ERecordUpdate (EVar "acc") ((fa "misEffectSubst" (EBinOp "::" (ETuple (EApp (EVar "effvarId") (EVar "e1")) (EVar "e2")) (EFieldAccess (EVar "acc") "misEffectSubst"))))))
+(DFunDef false "renameParam" ((PCon "TAuth" (PCon "AVar" (PVar "q1"))) (PCon "TAuth" (PVar "q2")) (PVar "acc")) (ERecordUpdate (EVar "acc") ((fa "misAuthSubst" (EBinOp "::" (ETuple (EApp (EVar "authvarId") (EVar "q1")) (EVar "q2")) (EFieldAccess (EVar "acc") "misAuthSubst"))))))
 (DFunDef false "renameParam" (PWild PWild (PVar "acc")) (EVar "acc"))
 (DTypeSig false "fieldTypeSame" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "fieldTypeSame" ((PVar "x") (PVar "y")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "x")) (EApp (EVar "normalize") (EVar "y"))) (arm (PTuple (PCon "TFun" (PVar "a1") (PVar "r1") (PVar "b1")) (PCon "TFun" (PVar "a2") (PVar "r2") (PVar "b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "fieldTypeSame") (EVar "a1")) (EVar "a2")) (EApp (EApp (EVar "rowSame") (EVar "r1")) (EVar "r2"))) (EApp (EApp (EVar "fieldTypeSame") (EVar "b1")) (EVar "b2")))) (arm (PTuple (PCon "TApp" (PVar "a1") (PVar "b1")) (PCon "TApp" (PVar "a2") (PVar "b2"))) () (EBinOp "&&" (EApp (EApp (EVar "fieldTypeSame") (EVar "a1")) (EVar "a2")) (EApp (EApp (EVar "fieldTypeSame") (EVar "b1")) (EVar "b2")))) (arm (PTuple (PCon "TEff" (PVar "r1")) (PCon "TEff" (PVar "r2"))) () (EApp (EApp (EVar "rowSame") (EVar "r1")) (EVar "r2"))) (arm (PTuple (PCon "TQual" (PVar "t1") (PVar "q1")) (PCon "TQual" (PVar "t2") (PVar "q2"))) () (EBinOp "&&" (EApp (EApp (EVar "fieldTypeSame") (EVar "t1")) (EVar "t2")) (EApp (EApp (EVar "authSame") (EVar "q1")) (EVar "q2")))) (arm (PTuple (PCon "TAuth" (PVar "q1")) (PCon "TAuth" (PVar "q2"))) () (EApp (EApp (EVar "authSame") (EVar "q1")) (EVar "q2"))) (arm (PTuple (PCon "TFun" PWild PWild PWild) PWild) () (EVar "False")) (arm (PTuple (PCon "TApp" PWild PWild) PWild) () (EVar "False")) (arm (PTuple (PCon "TEff" PWild) PWild) () (EVar "False")) (arm (PTuple (PCon "TAuth" PWild) PWild) () (EVar "False")) (arm (PTuple (PCon "TQual" (PVar "t1") (PVar "q1")) (PVar "b")) () (EBinOp "&&" (EApp (EVar "authIsTop") (EVar "q1")) (EApp (EApp (EVar "fieldTypeSame") (EVar "t1")) (EVar "b")))) (arm (PTuple (PVar "a") (PCon "TQual" (PVar "t2") (PVar "q2"))) () (EBinOp "&&" (EApp (EVar "authIsTop") (EVar "q2")) (EApp (EApp (EVar "fieldTypeSame") (EVar "a")) (EVar "t2")))) (arm (PTuple (PVar "a") (PVar "b")) () (EApp (EApp (EVar "monoSameGiven") (EVar "a")) (EVar "b")))))
@@ -1670,7 +1679,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_scheme") ((mem "freshSubst" false) (mem "freshRecordRows" false) (mem "freshInferenceAuthvar" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true) (mem "TcEnv" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "MethodInstantiationSubst" true) (mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "noMethodsHelp" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false) (mem "variantUpdateBaseHelp" false) (mem "variantUpdateBaseMsg" false) (mem "variantUpdateOtherCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupBuiltBy" false) (mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
@@ -1721,26 +1730,27 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "ctorFieldConflict" ((PVar "mctx") (PVar "hk") (PVar "fname") (PVar "rname")) (EMatch (EApp (EApp (EApp (EApp (EVar "ctorSiblingWithholdingName") (EVar "mctx")) (EApp (EVar "Some") (EVar "hk"))) (EVar "fname")) (EVar "rname")) (arm (PCon "Some" (PVar "sib")) () (EApp (EVar "Some") (EApp (EVar "CtorWithholds") (EVar "sib")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "ctorsOfHead") (EVar "mctx")) (EVar "hk")) (arm (PCon "Some" (PAs "ctors" (PCons PWild (PCons PWild PWild)))) () (EBlock (DoLet false false (PVar "held") (EApp (EApp (EApp (EApp (EVar "ctorFieldSlots") (EVar "mctx")) (EVar "hk")) (EVar "fname")) (EVar "ctors"))) (DoExpr (EApp (EApp (EVar "orElseOpt") (EApp (EVar "firstSlotDisagreement") (EVar "held"))) (EApp (EApp (EApp (EVar "firstTypeDisagreement") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "fname")) (EVar "held")))))) (arm PWild () (EVar "None"))))))
 (DTypeSig false "ctorsOfHead" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeadKey") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "ctorsOfHead" ((PVar "mctx") (PVar "hk")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ctorOracleKeyOf") (EApp (EVar "Some") (EVar "hk")))) (ELam ((PVar "tk")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "oGetCtors") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "matchOracle") "value")) (EVar "tk"))) (ELam ((PVar "keys")) (EApp (EVar "Some") (EApp (EApp (EMethodRef "map") (EVar "identityName")) (EVar "keys"))))))))
-(DTypeSig false "ctorFieldSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeadKey") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))))))))
+(DData Private "CtorFieldSlot" () ((variant "CtorFieldSlot" (ConNamed (field "ctor" (TyCon "String")) (field "index" (TyCon "Int")) (field "record" (TyCon "RecordInfo"))))) ())
+(DTypeSig false "ctorFieldSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeadKey") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "CtorFieldSlot")))))))
 (DFunDef false "ctorFieldSlots" ((PVar "mctx") (PVar "hk") (PVar "fname") (PVar "ctors")) (EApp (EApp (EMethodRef "filterMap") (EApp (EApp (EApp (EVar "ctorFieldSlot") (EVar "mctx")) (EVar "hk")) (EVar "fname"))) (EVar "ctors")))
-(DTypeSig false "ctorFieldSlot" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeadKey") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))))))))
-(DFunDef false "ctorFieldSlot" ((PVar "mctx") (PVar "hk") (PVar "fname") (PVar "k")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ctorRecordOfType") (EVar "mctx")) (EVar "hk")) (EVar "k"))) (ELam ((PVar "ri")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EVar "k") (EVar "i") (EVar "ri")))) (EApp (EApp (EVar "elemIndex") (EVar "fname")) (EApp (EVar "recordFieldNames") (EVar "ri")))))))
-(DTypeSig false "firstSlotDisagreement" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict"))))
+(DTypeSig false "ctorFieldSlot" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "HeadKey") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CtorFieldSlot")))))))
+(DFunDef false "ctorFieldSlot" ((PVar "mctx") (PVar "hk") (PVar "fname") (PVar "k")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "ctorRecordOfType") (EVar "mctx")) (EVar "hk")) (EVar "k"))) (ELam ((PVar "ri")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "CtorFieldSlot") (EVar "k")) (EVar "i")) (EVar "ri")))) (EApp (EApp (EVar "elemIndex") (EVar "fname")) (EApp (EVar "recordFieldNames") (EVar "ri")))))))
+(DTypeSig false "firstSlotDisagreement" (TyFun (TyApp (TyCon "List") (TyCon "CtorFieldSlot")) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict"))))
 (DFunDef false "firstSlotDisagreement" ((PList)) (EVar "None"))
-(DFunDef false "firstSlotDisagreement" ((PCons (PTuple (PVar "a") (PVar "i") PWild) (PVar "rest"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "b") (PVar "j"))) (EApp (EApp (EApp (EApp (EVar "CtorSlotsDiffer") (EVar "a")) (EVar "i")) (EVar "b")) (EVar "j")))) (EApp (EApp (EVar "slotOtherThan") (EVar "i")) (EVar "rest"))))
-(DTypeSig false "slotOtherThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))))))
-(DFunDef false "slotOtherThan" ((PVar "i") (PVar "slots")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "b") (PVar "j") PWild)) (EIf (EBinOp "/=" (EVar "j") (EVar "i")) (EApp (EVar "Some") (ETuple (EVar "b") (EVar "j"))) (EVar "None")))) (EVar "slots")))
-(DTypeSig false "firstTypeDisagreement" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict"))))))
+(DFunDef false "firstSlotDisagreement" ((PCons (PCon "CtorFieldSlot" (PVar "a") (PVar "i") PWild) (PVar "rest"))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "b") (PVar "j"))) (EApp (EApp (EApp (EApp (EVar "CtorSlotsDiffer") (EVar "a")) (EVar "i")) (EVar "b")) (EVar "j")))) (EApp (EApp (EVar "slotOtherThan") (EVar "i")) (EVar "rest"))))
+(DTypeSig false "slotOtherThan" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CtorFieldSlot")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))))))
+(DFunDef false "slotOtherThan" ((PVar "i") (PVar "slots")) (EApp (EApp (EVar "findMap") (ELam ((PCon "CtorFieldSlot" (PVar "b") (PVar "j") PWild)) (EIf (EBinOp "/=" (EVar "j") (EVar "i")) (EApp (EVar "Some") (ETuple (EVar "b") (EVar "j"))) (EVar "None")))) (EVar "slots")))
+(DTypeSig false "firstTypeDisagreement" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CtorFieldSlot")) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict"))))))
 (DFunDef false "firstTypeDisagreement" ((PVar "_gctx") PWild (PList)) (EVar "None"))
-(DFunDef false "firstTypeDisagreement" ((PVar "gctx") (PVar "fname") (PCons (PTuple (PVar "a") PWild (PVar "ra")) (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "fname")) (EApp (EVar "recordFieldMap") (EVar "ra")))) (ELam ((PVar "ta")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeOtherThan") (EVar "gctx")) (EVar "fname")) (EVar "a")) (EVar "ra")) (EVar "ta")) (EVar "rest")))))
-(DTypeSig false "typeOtherThan" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "RecordInfo"))) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict")))))))))
-(DFunDef false "typeOtherThan" ((PVar "gctx") (PVar "fname") (PVar "a") (PVar "ra") (PVar "ta") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "b") PWild (PVar "rb")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "fname")) (EApp (EVar "recordFieldMap") (EVar "rb"))) (arm (PCon "Some" (PVar "tb")) () (EBlock (DoLet false false (PTuple (PVar "tsub") (PVar "esub") (PVar "asub")) (EApp (EApp (EApp (EVar "paramRenaming") (EApp (EVar "recordResultMono") (EVar "rb"))) (EApp (EVar "recordResultMono") (EVar "ra"))) (ETuple (EListLit) (EListLit) (EListLit)))) (DoLet false false (PVar "tbOverA") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "tsub")) (EVar "esub")) (EVar "asub")) (EVar "tb"))) (DoExpr (EIf (EApp (EApp (EVar "fieldTypeSame") (EVar "ta")) (EVar "tbOverA")) (EApp (EVar "go") (EVar "rest")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "CtorTypesDiffer") (EVar "a")) (EVar "ta")) (EVar "b")) (EVar "tbOverA"))))))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "paramRenaming" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))))
+(DFunDef false "firstTypeDisagreement" ((PVar "gctx") (PVar "fname") (PCons (PCon "CtorFieldSlot" (PVar "a") PWild (PVar "ra")) (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "fname")) (EApp (EVar "recordFieldMap") (EVar "ra")))) (ELam ((PVar "ta")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "typeOtherThan") (EVar "gctx")) (EVar "fname")) (EVar "a")) (EVar "ra")) (EVar "ta")) (EVar "rest")))))
+(DTypeSig false "typeOtherThan" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "CtorFieldSlot")) (TyApp (TyCon "Option") (TyCon "CtorFieldConflict")))))))))
+(DFunDef false "typeOtherThan" ((PVar "gctx") (PVar "fname") (PVar "a") (PVar "ra") (PVar "ta") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PCon "CtorFieldSlot" (PVar "b") PWild (PVar "rb")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "fname")) (EApp (EVar "recordFieldMap") (EVar "rb"))) (arm (PCon "Some" (PVar "tb")) () (EBlock (DoLet false false (PCon "MethodInstantiationSubst" (PVar "tsub") (PVar "esub") (PVar "asub")) (EApp (EApp (EApp (EVar "paramRenaming") (EApp (EVar "recordResultMono") (EVar "rb"))) (EApp (EVar "recordResultMono") (EVar "ra"))) (EApp (EApp (EApp (EVar "MethodInstantiationSubst") (EListLit)) (EListLit)) (EListLit)))) (DoLet false false (PVar "tbOverA") (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "tsub")) (EVar "esub")) (EVar "asub")) (EVar "tb"))) (DoExpr (EIf (EApp (EApp (EVar "fieldTypeSame") (EVar "ta")) (EVar "tbOverA")) (EApp (EVar "go") (EVar "rest")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "CtorTypesDiffer") (EVar "a")) (EVar "ta")) (EVar "b")) (EVar "tbOverA"))))))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "paramRenaming" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "MethodInstantiationSubst") (TyCon "MethodInstantiationSubst")))))
 (DFunDef false "paramRenaming" ((PVar "from") (PVar "to") (PVar "acc")) (EMatch (EApp (EVar "normalize") (EVar "from")) (arm (PCon "TApp" (PVar "f1") (PVar "a1")) () (EMatch (EApp (EVar "normalize") (EVar "to")) (arm (PCon "TApp" (PVar "f2") (PVar "a2")) () (EApp (EApp (EApp (EVar "paramRenaming") (EVar "f1")) (EVar "f2")) (EApp (EApp (EApp (EVar "renameParam") (EApp (EVar "normalize") (EVar "a1"))) (EVar "a2")) (EVar "acc")))) (arm PWild () (EVar "acc")))) (arm PWild () (EVar "acc"))))
-(DTypeSig false "renameParam" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))))
-(DFunDef false "renameParam" ((PCon "TVar" (PVar "c")) (PVar "to") (PTuple (PVar "ts") (PVar "es") (PVar "qs"))) (ETuple (EBinOp "::" (ETuple (EApp (EVar "tyvarId") (EVar "c")) (EVar "to")) (EVar "ts")) (EVar "es") (EVar "qs")))
-(DFunDef false "renameParam" ((PCon "TEff" (PCon "EffRow" (PList) (PCon "Some" (PVar "e1")))) (PCon "TEff" (PCon "EffRow" (PList) (PCon "Some" (PVar "e2")))) (PTuple (PVar "ts") (PVar "es") (PVar "qs"))) (ETuple (EVar "ts") (EBinOp "::" (ETuple (EApp (EVar "effvarId") (EVar "e1")) (EVar "e2")) (EVar "es")) (EVar "qs")))
-(DFunDef false "renameParam" ((PCon "TAuth" (PCon "AVar" (PVar "q1"))) (PCon "TAuth" (PVar "q2")) (PTuple (PVar "ts") (PVar "es") (PVar "qs"))) (ETuple (EVar "ts") (EVar "es") (EBinOp "::" (ETuple (EApp (EVar "authvarId") (EVar "q1")) (EVar "q2")) (EVar "qs"))))
+(DTypeSig false "renameParam" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyCon "MethodInstantiationSubst") (TyCon "MethodInstantiationSubst")))))
+(DFunDef false "renameParam" ((PCon "TVar" (PVar "c")) (PVar "to") (PVar "acc")) (ERecordUpdate (EVar "acc") ((fa "misTypeSubst" (EBinOp "::" (ETuple (EApp (EVar "tyvarId") (EVar "c")) (EVar "to")) (EFieldAccess (EVar "acc") "misTypeSubst"))))))
+(DFunDef false "renameParam" ((PCon "TEff" (PCon "EffRow" (PList) (PCon "Some" (PVar "e1")))) (PCon "TEff" (PCon "EffRow" (PList) (PCon "Some" (PVar "e2")))) (PVar "acc")) (ERecordUpdate (EVar "acc") ((fa "misEffectSubst" (EBinOp "::" (ETuple (EApp (EVar "effvarId") (EVar "e1")) (EVar "e2")) (EFieldAccess (EVar "acc") "misEffectSubst"))))))
+(DFunDef false "renameParam" ((PCon "TAuth" (PCon "AVar" (PVar "q1"))) (PCon "TAuth" (PVar "q2")) (PVar "acc")) (ERecordUpdate (EVar "acc") ((fa "misAuthSubst" (EBinOp "::" (ETuple (EApp (EVar "authvarId") (EVar "q1")) (EVar "q2")) (EFieldAccess (EVar "acc") "misAuthSubst"))))))
 (DFunDef false "renameParam" (PWild PWild (PVar "acc")) (EVar "acc"))
 (DTypeSig false "fieldTypeSame" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "fieldTypeSame" ((PVar "x") (PVar "y")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "x")) (EApp (EVar "normalize") (EVar "y"))) (arm (PTuple (PCon "TFun" (PVar "a1") (PVar "r1") (PVar "b1")) (PCon "TFun" (PVar "a2") (PVar "r2") (PVar "b2"))) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "fieldTypeSame") (EVar "a1")) (EVar "a2")) (EApp (EApp (EVar "rowSame") (EVar "r1")) (EVar "r2"))) (EApp (EApp (EVar "fieldTypeSame") (EVar "b1")) (EVar "b2")))) (arm (PTuple (PCon "TApp" (PVar "a1") (PVar "b1")) (PCon "TApp" (PVar "a2") (PVar "b2"))) () (EBinOp "&&" (EApp (EApp (EVar "fieldTypeSame") (EVar "a1")) (EVar "a2")) (EApp (EApp (EVar "fieldTypeSame") (EVar "b1")) (EVar "b2")))) (arm (PTuple (PCon "TEff" (PVar "r1")) (PCon "TEff" (PVar "r2"))) () (EApp (EApp (EVar "rowSame") (EVar "r1")) (EVar "r2"))) (arm (PTuple (PCon "TQual" (PVar "t1") (PVar "q1")) (PCon "TQual" (PVar "t2") (PVar "q2"))) () (EBinOp "&&" (EApp (EApp (EVar "fieldTypeSame") (EVar "t1")) (EVar "t2")) (EApp (EApp (EVar "authSame") (EVar "q1")) (EVar "q2")))) (arm (PTuple (PCon "TAuth" (PVar "q1")) (PCon "TAuth" (PVar "q2"))) () (EApp (EApp (EVar "authSame") (EVar "q1")) (EVar "q2"))) (arm (PTuple (PCon "TFun" PWild PWild PWild) PWild) () (EVar "False")) (arm (PTuple (PCon "TApp" PWild PWild) PWild) () (EVar "False")) (arm (PTuple (PCon "TEff" PWild) PWild) () (EVar "False")) (arm (PTuple (PCon "TAuth" PWild) PWild) () (EVar "False")) (arm (PTuple (PCon "TQual" (PVar "t1") (PVar "q1")) (PVar "b")) () (EBinOp "&&" (EApp (EVar "authIsTop") (EVar "q1")) (EApp (EApp (EVar "fieldTypeSame") (EVar "t1")) (EVar "b")))) (arm (PTuple (PVar "a") (PCon "TQual" (PVar "t2") (PVar "q2"))) () (EBinOp "&&" (EApp (EVar "authIsTop") (EVar "q2")) (EApp (EApp (EVar "fieldTypeSame") (EVar "a")) (EVar "t2")))) (arm (PTuple (PVar "a") (PVar "b")) () (EApp (EApp (EVar "monoSameGiven") (EVar "a")) (EVar "b")))))

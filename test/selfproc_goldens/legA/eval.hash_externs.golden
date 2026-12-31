@@ -1,0 +1,14 @@
+bytesBEGo : Array Int -> Int -> U64 -> U64
+bytesBEToU64 : Array Int -> U64
+bytesLEToU64 : Array Int -> Int -> Int -> U64
+canonHashFloat : Float -> Float
+canonNaN : Float
+pHashBool : Value e -> <e> Value e
+pHashChar : Value e -> <e> Value e
+pHashFloat : Value e -> <e> Value e
+pHashInt : Value e -> <e> Value e
+pHashString : Value e -> <e> Value e
+pHashStringHex : Value e -> <e> Value e
+stringHashState : Array Int -> U64
+stringHashStep : U64 -> U64 -> U64
+stringHashWords : Array Int -> Int -> U64 -> U64

@@ -1,5 +1,5 @@
 # META
-source_lines=435
+source_lines=437
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_baseline.mdk — the per-(file, rule) finding-count baseline
@@ -238,6 +238,8 @@ export
 diagCodeOf : Diag -> String
 diagCodeOf (Diag _ code _ _ _ _ _) = diagIdText code
 
+-- `applyFindingDeny` for serialized diagnostics.
+export
 promoteDiags : List String -> List Diag -> List Diag
 promoteDiags [] diags = diags
 promoteDiags names diags = map (d => promoteDiag names d) diags
@@ -495,7 +497,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "findingRuleOf" ((PVar "f")) (EFieldAccess (EVar "f") "rule"))
 (DTypeSig true "diagCodeOf" (TyFun (TyCon "Diag") (TyCon "String")))
 (DFunDef false "diagCodeOf" ((PCon "Diag" PWild (PVar "code") PWild PWild PWild PWild PWild)) (EApp (EVar "diagIdText") (EVar "code")))
-(DTypeSig false "promoteDiags" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Diag")))))
+(DTypeSig true "promoteDiags" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Diag")))))
 (DFunDef false "promoteDiags" ((PList) (PVar "diags")) (EVar "diags"))
 (DFunDef false "promoteDiags" ((PVar "names") (PVar "diags")) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EApp (EVar "promoteDiag") (EVar "names")) (EVar "d")))) (EVar "diags")))
 (DTypeSig false "promoteDiag" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Diag") (TyCon "Diag"))))
@@ -596,7 +598,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "findingRuleOf" ((PVar "f")) (EFieldAccess (EVar "f") "rule"))
 (DTypeSig true "diagCodeOf" (TyFun (TyCon "Diag") (TyCon "String")))
 (DFunDef false "diagCodeOf" ((PCon "Diag" PWild (PVar "code") PWild PWild PWild PWild PWild)) (EApp (EVar "diagIdText") (EVar "code")))
-(DTypeSig false "promoteDiags" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Diag")))))
+(DTypeSig true "promoteDiags" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Diag")))))
 (DFunDef false "promoteDiags" ((PList) (PVar "diags")) (EVar "diags"))
 (DFunDef false "promoteDiags" ((PVar "names") (PVar "diags")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EApp (EVar "promoteDiag") (EVar "names")) (EVar "d")))) (EVar "diags")))
 (DTypeSig false "promoteDiag" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Diag") (TyCon "Diag"))))

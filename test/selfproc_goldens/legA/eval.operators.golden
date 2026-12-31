@@ -1,0 +1,20 @@
+appendVal : Value e -> Value e -> Value e
+checkedInt : String -> Int -> Int -> Option Int -> Value e
+consVal : Value e -> Value e -> Value e
+evalArith : String -> Value e -> Value e -> Value e
+evalArithAt : String -> String -> Value e -> Value e -> Value e
+evalArithI64 : String -> (Int, Int) -> (Int, Int) -> Value e
+evalArithU64 : String -> (Int, Int) -> (Int, Int) -> Value e
+evalComparison : String -> String -> Ordering -> Value e
+evalRange : Value e -> Value e -> Bool -> (List Int -> Value e) -> Value e
+evalUnop : String -> Value e -> Value e
+evalUnopAt : Loc -> String -> Value e -> Value e
+intOverflow : String -> Value e
+intSeq : Int -> Int -> List Int
+intSeqIncl : Int -> Int -> List Int
+negFloatIEEE : Float -> Float
+overflowOperand : Int -> String
+overflowOperands : String -> Int -> Int -> String
+rangeArrayMk : List Int -> Value e
+rangeListMk : List Int -> Value e
+signExtend32 : Int -> Int

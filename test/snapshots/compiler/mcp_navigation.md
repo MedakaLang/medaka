@@ -1,5 +1,5 @@
 # META
-source_lines=1215
+source_lines=1216
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_navigation.mdk — the MCP server's navigation tools: their input
@@ -379,9 +379,10 @@ atOf tool args = match (intField "col" args, nameOnLine args)
 nameOnLine : Json -> Option String
 nameOnLine args = match textField "symbol" args
   Some symbol => Some symbol
-  None => andThen (textField "name" args) (written => andThen (last
-    (split " " (trim written))) (w =>
-    last (split "." w)))
+  None => andThen
+    (textField "name" args)
+    (written =>
+      andThen (last (split " " (trim written))) (w => last (split "." w)))
 
 -- The place among [tokens], those of the line, that a name with a column means: the
 -- name's nearest to the column.  A name the line does not have stays a name, for the

@@ -1,6 +1,6 @@
 -- Sibling tests for the pure dispatch projections in `dispatch_keys.mdk`.
 
-import test.{expectEqual, expectAll}
+import test.{expectEqual, expectNone, expectAll}
 import frontend.ast.{Ty(..), tyConBuiltin}
 import frontend.parser.{parse}
 import types.dispatch_keys.{
@@ -8,22 +8,23 @@ import types.dispatch_keys.{
   tyvarsInArgs,
   buildCtorToType,
   buildIfaceDispatch,
+  MethodPositions(..),
 }
 
 con : String -> Ty
 con n = tyConBuiltin n None
 
 test "an impl head is the head of its first type argument" = expectAll [
-  expectEqual None (headTyconHead []),
+  expectNone (headTyconHead []),
   expectEqual (Some "Box") (headTyconHead [con "Box"]),
   expectEqual (Some "Box") (headTyconHead [TyApp (con "Box") (TyVar "a")]),
-  expectEqual None (headTyconHead [TyVar "a"]),
+  expectNone (headTyconHead [TyVar "a"]),
 ]
 
 test "an effect row or a constraint is peeled to find the head" = expectAll [
   expectEqual (Some "Int") (headTyconHead [TyEffect [] [] (con "Int")]),
   expectEqual (Some "Int") (headTyconHead [TyConstrained [] (con "Int")]),
-  expectEqual None (headTyconHead [TyConstrained [] (TyVar "a")]),
+  expectNone (headTyconHead [TyConstrained [] (TyVar "a")]),
 ]
 
 test "a tuple head carries its arity and an arrow head is the function tag" = expectAll
@@ -64,9 +65,9 @@ interface Pair a where
 """
   expectEqual
     [
-      (("", "Pair", "both"), [0, 1]),
-      (("", "Pair", "tag"), [1]),
-      (("", "Pair", "plain"), []),
+      MethodPositions "" "Pair" "both" [0, 1],
+      MethodPositions "" "Pair" "tag" [1],
+      MethodPositions "" "Pair" "plain" [],
     ]
     (buildIfaceDispatch decls)
 
@@ -75,4 +76,4 @@ test "only the first interface parameter is the receiver" =
 interface Conv c e where
   conv : c -> e -> String
 """
-  expectEqual [(("", "Conv", "conv"), [0])] (buildIfaceDispatch decls)
+  expectEqual [MethodPositions "" "Conv" "conv" [0]] (buildIfaceDispatch decls)

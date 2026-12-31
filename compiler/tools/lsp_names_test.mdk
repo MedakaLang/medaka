@@ -14,7 +14,7 @@ import string.{join, split, splitOnce, stripPrefix}
 import string as S
 import frontend.ast.{Loc(..)}
 import support.path.{canonicalOrSelf}
-import test.{Expectation, expectEach, expectEqual, fail}
+import test.{Expectation, expectEach, expectEqual, expectNone, fail}
 import tools.agent_symbols.{Site(..), newSession}
 import tools.lsp_names.{
   Asked, ProjectDocument(..), RecordType(..), askedAt, definitionSites,
@@ -285,7 +285,7 @@ test "a name is described by its own declaration and the documentation above it"
           "the second",
           expectEqual (Some "Two.") (map snd (saying 2 4 "a = g 1\n")),
         ),
-        ("a local of the name", expectEqual None (saying 2 6 "a f = f\n")),
+        ("a local of the name", expectNone (saying 2 6 "a f = f\n")),
       ])
 
 test "a module's members and a record's fields are those of the module the name says" =

@@ -1,0 +1,207 @@
+-- The entries a program's impls and inherited defaults install under each method
+-- name, and the positions a method may dispatch at.
+
+import eval.dict_params.{leadingImplDictPats}
+import eval.dispatch.{oneOrMulti}
+import eval.expr.{eval}
+import eval.value.{Value(..), EvalEnv}
+import frontend.ast.{
+  unplaced, implMethodName, noBinderId, Ty, Pat(..), FunClause(..), Expr,
+  IfaceMethod(..), MethodDefault(..), ImplMethod(..), Decl(..), TyConOrigin,
+  ifaceIdentity, ifaceIdMatches, defaultReceiverDict, paramCandidates
+}
+import list.{drop, take}
+import support.util.{dedup, noneHeadTag}
+import types.dispatch_keys.{MethodPositions(..), headTyconHead, tyvarsInArgs}
+import types.disposition.{DispositionTable, inheritorsOf}
+import types.expr_loc.{noTrapLoc}
+import types.route_key.{implRouteKeyWord, ifaceWordOf}
+
+-- The argument positions a method may be dispatched at.  Dispatch on an argument's tag
+-- is admissible only where the interface's parameter occurs in the method's type
+-- (docs/spec/DICT-SEMANTICS.md §5), so the answer belongs to one interface, and two
+-- interfaces of one spelling may differ in it.
+--
+-- The row is found by the interface's identity.  A row or a query without an identity
+-- is matched by spelling, which is what a driver that stamps no origins relies on.  The
+-- spelling search also runs when a query has an identity that no row matches, and would
+-- then answer for another interface of that name.  So every row of an interface that
+-- has an identity must carry it.
+--
+-- With no row of either kind the answer is `[0]`.
+lookupPositions : String -> String -> String -> List MethodPositions -> List Int
+lookupPositions ifaceId iface mname tbl = match positionsById ifaceId mname tbl
+  Some p => p
+  None => positionsByName iface mname tbl
+
+positionsById : String -> String -> List MethodPositions -> Option (List Int)
+positionsById ifaceId mname xs0 = go xs0
+  where
+    go [] = None
+    go (row :: rest)
+      | ifaceIdMatches ifaceId row.ifaceId && mname == row.method =
+        Some row.positions
+      | otherwise = go rest
+
+positionsByName : String -> String -> List MethodPositions -> List Int
+positionsByName iface mname table = go table
+  where
+    go [] = [0]
+    go (row :: rest)
+      | iface == row.iface && mname == row.method = row.positions
+      | otherwise = go rest
+
+-- A no-param impl/default body is a VThunk, evaluated at each occurrence as a
+-- function of its dictionary.
+implMethodValue : EvalEnv (Value e) -> List Pat -> Expr -> Value e
+implMethodValue env [] body = VThunk (_ => eval env body)
+implMethodValue env pats body = VClosure env pats body noTrapLoc
+
+-- An entry for each impl method and default of a declaration: the method's name, a
+-- specificity score and the tagged value.  [dispositions] is the elaboration's table,
+-- `None` for an untyped program.  `lowerDeclImpl` (ir/core_ir_lower.mdk) reads the same
+-- declarations for Core IR, and the two must agree.
+export
+declImplEntries : Option DispositionTable ->
+  EvalEnv (Value e) ->
+  List MethodPositions ->
+  Decl ->
+  List (String, (Int, Value e))
+declImplEntries dispositions env disp decl0 = go decl0
+  where
+    go (DAttrib _ d) = go d
+    go (DImpl { iface = ifaceName, implOrigin = o, tys = typeArgs, methods, ... }) =
+      map
+        (implMethodEntry env disp o ifaceName typeArgs)
+        (flatMap orMethod methods)
+    -- An interface installs one entry for each default per instance the disposition
+    -- table says inherits it, all sharing one value closed over the INTERFACE module's
+    -- env (the body's names resolve there), each tagged with the instance's head and
+    -- key, so it is dispatched exactly like the instance's own methods and nothing
+    -- chooses a default.
+    -- The interface word comes straight off `ifaceOrigin` (resolve stamps it in
+    -- `elaborateModules`' preamble, the seam `run` and the separate emitter
+    -- BUILD process share), the spelling the table's producer keys the slot by.
+    go (DInterface { name = ifaceName, ifaceOrigin = o, methods, ... }) =
+      match dispositions
+        Some dt =>
+          flatMap (inheritedDefaultEntries env disp dt o ifaceName) methods
+        None => []
+    -- An interface under untyped eval has no elaboration, so no instance identity to
+    -- specialize for; an impl inheriting another module's default has no body for it
+    -- here (the same limit the untyped Core-IR probes have).
+    go _ = []
+
+-- An impl method clause whose parameters hold or-patterns, once per candidate
+-- (`orClauses`).
+orMethod : ImplMethod -> List ImplMethod
+orMethod (ImplMethod mname pats body) =
+  map (ps => ImplMethod mname ps body) (paramCandidates pats)
+
+implMethodEntry : EvalEnv (Value e) ->
+  List MethodPositions ->
+  TyConOrigin ->
+  String ->
+  List Ty ->
+  ImplMethod ->
+  (String, (Int, Value e))
+implMethodEntry env disp o ifaceName typeArgs (ImplMethod mname pats body) =
+  let tag = optionOr noneHeadTag (headTyconHead typeArgs)
+  let key = implRouteKeyWord o ifaceName typeArgs None
+  let positions =
+    lookupPositions (ifaceIdentity o ifaceName) ifaceName mname disp
+  let inner = implMethodValue env pats body
+  (mname, (tyvarsInArgs typeArgs, VTypedImpl tag key positions 0 inner))
+
+-- Each inheriting instance's entry for a default: the interface's one shared value,
+-- filed under the instance's tag and word.  It takes its method-level dictionaries
+-- and then its receiver -- the dictionary that selected the entry
+-- (`applyMethodDicts`) -- so a sibling or superclass call inside the body reads the
+-- caller's dictionary, never one rebuilt for the instance.
+inheritedDefaultEntries : EvalEnv (Value e) ->
+  List MethodPositions ->
+  DispositionTable ->
+  TyConOrigin ->
+  String ->
+  IfaceMethod ->
+  List (String, (Int, Value e))
+inheritedDefaultEntries env disp dt o ifaceName (IfaceMethod mname _ (Some (MethodDefault clauses)) _) =
+  let positions =
+    lookupPositions (ifaceIdentity o ifaceName) ifaceName mname disp
+  flatMap
+    (c => match c
+      FunClause pats body =>
+        let shared = sharedDefaultValue env pats body mname
+        map
+          (shape => (
+            mname,
+            (
+              tyvarsInArgs shape.isTys,
+              VTypedImpl
+                (optionOr noneHeadTag (headTyconHead shape.isTys))
+                shape.isWord
+                positions
+                0
+                shared,
+            ),
+          ))
+          (inheritorsOf (ifaceWordOf o ifaceName) mname dt))
+    clauses
+inheritedDefaultEntries _ _ _ _ _ _ = []
+
+-- The interface's one value for a default, shared by every inheritor: its
+-- method-level dictionaries, then its receiver (`defaultReceiverDict`), then its own
+-- value patterns.
+sharedDefaultValue : EvalEnv (Value e) -> List Pat -> Expr -> String -> Value e
+sharedDefaultValue env pats body mname =
+  let nMethod = leadingImplDictPats pats
+  let receiver = PVar (defaultReceiverDict mname) unplaced noBinderId
+  implMethodValue
+    env
+    (take nMethod pats ++ [receiver] ++ drop nMethod pats)
+    body
+
+-- One dispatcher for each method name, its candidates in order of specificity (fewest
+-- type variables first).
+export
+coalesceImpls : List (String, (Int, Value e)) -> List (String, Value e)
+coalesceImpls scored =
+  map (n => (n, coalesceOne n scored)) (dedup (map fst scored))
+
+coalesceOne : String -> List (String, (Int, Value e)) -> Value e
+coalesceOne name scored =
+  oneOrMulti (map snd (sortByScore (selectByName name scored)))
+
+selectByName : String -> List (String, (Int, Value e)) -> List (Int, Value e)
+selectByName name scored = map snd (filter (e => fst e == name) scored)
+
+sortByScore : List (Int, Value e) -> List (Int, Value e)
+sortByScore xs = sortGo xs []
+
+sortGo : List (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)
+sortGo xs acc = fold (sorted x => insertScore x sorted) acc xs
+
+insertScore : (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)
+insertScore x [] = [x]
+insertScore x (y :: ys)
+  | fst y <= fst x = y :: insertScore x ys
+  | otherwise = x :: y :: ys
+
+export
+implMethodNames : List Decl -> List String
+implMethodNames prog = dedup (flatMap implDeclNames prog)
+
+implDeclNames : Decl -> List String
+implDeclNames (DAttrib _ d) = implDeclNames d
+implDeclNames (DImpl { methods, ... }) = map implMethodName methods
+-- A default method's name needs its cell even when no impl supplies it, because
+-- every inheriting instance's entry installs under it
+-- (`inheritedDefaultEntries`); `evalModulesWith`/`cevalModules` both allocate
+-- the shared global cells from this; constant installation rejects a name without an
+-- allocated cell, so the two halves cannot be split.
+implDeclNames (DInterface { methods, ... }) = flatMap defaultNamesOf methods
+implDeclNames _ = []
+
+defaultNamesOf : IfaceMethod -> List String
+defaultNamesOf (IfaceMethod n _ (Some _) _) = [n]
+defaultNamesOf (IfaceMethod _ _ None _) = []

@@ -33,6 +33,7 @@ import test.{
   Expectation,
   expectAll,
   expectEqual,
+  expectNone,
   expectNotEqual,
   expectFalse,
   expectTrue,
@@ -1154,13 +1155,15 @@ dictGroups binds =
 
 test "a cons family that passes dictionaries is one dispatch group" =
   let args = [ref "n", ref "xs"]
-  let oddsAt a = mkApp (CDict "odds" [
-    instanceRoute "K" [] [],
-    instanceRoute "N" [] [],
-  ]) [
-    int a,
-    CList [],
-  ]
+  let oddsAt a = mkApp
+    (CDict "odds" [
+      instanceRoute "K" [] [],
+      instanceRoute "N" [] [],
+    ])
+    [
+      int a,
+      CList [],
+    ]
   expectEach [
     (
       "grouped",
@@ -1919,11 +1922,8 @@ test "method result plan index preserves qualified interface identity on both ba
           expectEqual
             (Some right)
             (lookupMethodResult plan.methodResults "right::Shared" "pick"),
-          expectEqual
-            None
-            (lookupMethodResult plan.methodResults "Shared" "pick"),
-          expectEqual
-            None
+          expectNone (lookupMethodResult plan.methodResults "Shared" "pick"),
+          expectNone
             (lookupMethodResult plan.methodResults "left::Shared" "missing"),
         ])
       [LlvmBackend, WasmBackend])

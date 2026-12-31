@@ -106,11 +106,14 @@ test "VM declared file bounds reject symlink escapes and keep modes separate" = 
                   Ok _ => "unexpected success"
                   Err reason => reason
                 """
-              runVmModules (underRoot "stdlib/runtime.mdk") (underRoot
-                "stdlib/core.mdk") (dir ++ "/entry.mdk") [
-                dir,
-                underRoot "stdlib",
-              ]
+              runVmModules
+                (underRoot "stdlib/runtime.mdk")
+                (underRoot "stdlib/core.mdk")
+                (dir ++ "/entry.mdk")
+                [
+                  dir,
+                  underRoot "stdlib",
+                ]
             expectAll [
               expectEach [
                 ("direct read", fileAuthorityDenied readResult),

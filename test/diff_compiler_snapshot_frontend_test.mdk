@@ -1,8 +1,7 @@
 {- | The whole snapshot suite — every stage, every corpus — as one runner over
    a table of families.
 
-   Seven shell gates used to do this, 972 lines between them, each a near-copy
-   of the same `run_family` loop: spawn `medaka snapshot --check` over a
+   Every family is one loop: spawn `medaka snapshot --check` over a
    corpus at a stage set, scrape the counts back out of its summary line, and
    add them up. The (subdir, stages, corpus) triples are the data; the loop is
    not. The rows here name them:
@@ -20,7 +19,7 @@
    | `diff_fixtures` | tokens,desugar,mark | `test/diff_fixtures` | the token stream, `FLOAT 1.0` and all |
    | `diff_fixtures_types` | types_user | `test/diff_fixtures` | each fixture's OWN schemes, inferred prelude-aware |
    | `typecheck_fixtures` | types | `test/typecheck_fixtures` | inference on the corpus written for it |
-   | `typecheck_panic_fixtures` | types | `test/typecheck_panic_fixtures` | inference on the inputs that used to kill it |
+   | `typecheck_panic_fixtures` | types | `test/typecheck_panic_fixtures` | inference on inputs that are easy to panic on |
    | `stdlib` | desugar,mark | `stdlib` | the shipped library still desugars and marks as committed |
    | `prelude` | types | `stdlib/core.mdk` | the whole-prelude inference invariant, ~117 schemes in one dump |
    | `compiler` | desugar,mark | the compiler's own sources | the compiler's own source, snapshotted |
@@ -69,7 +68,7 @@
    and the write tool, none of which the interpreter binds. -}
 
 import compiler_cli_test_support.{
-  between, boundedInTree, summarizeSweep, sweepUnits
+  between, boundedInTree, summarizeSweep, sweepUnits, staleMarker, staleNote
 }
 import fs.{fixtureFiles, isDir}
 import list.{somes, sort}
@@ -313,16 +312,15 @@ filesOf f = match f.corpus
    a directory that reads cleanly but holds nothing is an `Err` rather than a
    green run over zero files; only the top level is corpus. -}
 flatMdk : String -> <FileRead> Result String (List String)
-flatMdk dir = match fixtureFiles dir
-  Err e => Err e
-  Ok paths =>
-    let own = p => endsWith ".mdk" p && dirname p == dir
-    match sort (filter own paths)
-      [] => Err "no top-level .mdk files under \{dir}"
-      fs => Ok fs
+flatMdk dir = do
+  paths <- fixtureFiles dir
+  let own = p => endsWith ".mdk" p && dirname p == dir
+  match sort (filter own paths)
+    [] => Err "no top-level .mdk files under \{dir}"
+    fs => Ok fs
 
 {- | The compiler's own sources, eight directories deep-first, `*_test.mdk`
-   subtracted — the same set `test/snapshot_bless.sh`'s `compiler_sources`
+   subtracted — the same set `test/snapshot_bless.sh`'s compiler_sources
    lists, and the same exclusion its `--bless` arm refuses on. -}
 compilerFiles : List String ->
   List String ->
@@ -331,7 +329,7 @@ compilerFiles [] [] = Err "no compiler sources found"
 compilerFiles [] acc = Ok (sort acc)
 compilerFiles (d :: rest) acc = match flatMdk "\{medakaRoot ()}/compiler/\{d}"
   Err e => Err e
-  Ok fs => compilerFiles rest (acc ++ filter (p => not (isTestSibling p)) fs)
+  Ok fs => compilerFiles rest (filter (p => not (isTestSibling p)) fs ++ acc)
 
 isTestSibling : String -> Bool
 isTestSibling p = endsWith "_test.mdk" p
@@ -383,56 +381,6 @@ badLines : List String -> List String
 badLines ls = filter (l => contains ": FAIL" l || contains ": ERROR" l) ls
 
 -- # Is the binary stale?
-
-{- | The fixed prefix of the CLI's own staleness warning, read live out of
-   `compiler/driver/staleness_guard.mdk`, or `""` when that source no longer has
-   the shape this looks for.
-
-   Read rather than hand-copied, and anchored on the CODE (`++ compilerDir`,
-   the splice that makes the sentence variable) rather than on the prose. That
-   buys exactly one thing: REWORDING the warning does not rot this file, which
-   is the failure mode `test/lib_stale_warning.sh`'s shell twin has — it
-   anchors on `let msg = "…" ++ compilerDir` as ONE line, which the current
-   source spreads over three, so it reads `""` and its classification has been
-   inert.
-
-   It does NOT survive every reflow. `markerBefore` wants `++ compilerDir` at
-   the head of its own line and the quoted prefix on the line before, so a
-   `medaka fmt` that joins the two degrades this to the same `""`. That is a
-   lost hint on an already-failing row, never a wrong verdict: `staleNote`
-   appends nothing when the marker is `""`. -}
-staleMarker : Unit -> <FileRead, IO> String
-staleMarker () =
-  match readFile "\{medakaRoot ()}/compiler/driver/staleness_guard.mdk"
-    Err _ => ""
-    Ok src => markerBefore "" (lines src)
-
-markerBefore : String -> List String -> String
-markerBefore _ [] = ""
-markerBefore prev (l :: rest) =
-  if startsWith "++ compilerDir" (trim l) then
-    quotedIn prev
-  else
-    markerBefore l rest
-
--- | The contents of the first double-quoted run in `s`, or `""`.
-quotedIn : String -> String
-quotedIn s = match split "\"" s
-  _ :: q :: _ => q
-  _ => ""
-
-{- | A note to append to a failure message when the spawn's own output says the
-   binary predates the tree — the single likeliest explanation for a whole
-   family diffing at once, and one the raw section diff never spells out.
-
-   `""` when the marker could not be derived: "cannot tell" is reported as
-   nothing, never as a guess either way. -}
-staleNote : String -> String -> String
-staleNote marker text =
-  if marker /= "" && contains marker text then
-    " [ALSO: this ./medaka reports itself stale — run 'make medaka' and retry]"
-  else
-    ""
 
 -- # Grading a family
 

@@ -287,7 +287,7 @@ inlang-ir-core-opt-unfold-test:
 	./medaka test compiler/ir/core_opt_unfold_test.mdk compiler/ir/core_opt_held_test.mdk compiler/ir/core_opt_simplify_test.mdk compiler/ir/core_opt_inline_test.mdk compiler/ir/core_opt_lift_test.mdk compiler/ir/core_opt_local_functions_test.mdk compiler/ir/core_opt_name_lambdas_test.mdk compiler/ir/core_opt_num_sites_test.mdk compiler/ir/core_opt_static_test.mdk compiler/ir/core_opt_devirt_test.mdk compiler/ir/core_opt_static_args_test.mdk compiler/ir/core_opt_wrapper_test.mdk compiler/ir/core_region_sites_test.mdk compiler/ir/occurrence_work_test.mdk compiler/ir/core_specialize_test.mdk
 
 inlang-eval-eval-test:
-	./medaka test compiler/eval/eval_test.mdk
+	./medaka test compiler/eval/dict_params_test.mdk compiler/eval/env_test.mdk compiler/eval/eval_test.mdk compiler/eval/expr_test.mdk compiler/eval/externs_test.mdk compiler/eval/file_place_test.mdk compiler/eval/patterns_test.mdk compiler/eval/records_test.mdk compiler/eval/render_test.mdk
 
 ## The shared free-variable walker in trmc_analysis.mdk drives TRMC safety and
 ## LLVM closure capture. Its sibling is outside the test roster
@@ -466,7 +466,7 @@ inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk compiler/tools/repl_session_test.mdk
 
 inlang-tools-native-probe-printer-test:
-	./medaka test compiler/tools/native_probe_printer_test.mdk compiler/tools/printer_test.mdk compiler/tools/fmt_faithful_test.mdk
+	./medaka test compiler/tools/native_probe_printer_test.mdk compiler/tools/printer_test.mdk compiler/tools/fmt_faithful_test.mdk compiler/tools/literal_spelling_test.mdk compiler/tools/lint_settings_test.mdk
 
 inlang-tools-native-probe-tco-test:
 	./medaka test compiler/tools/native_probe_tco_test.mdk
@@ -868,9 +868,9 @@ comment-census: medaka
 	@rules="$$(./medaka lint --list-rules --names | grep '^rule-comment-' | paste -sd, -)"; \
 	[ -n "$$rules" ] || { echo "comment-census: ./medaka lists no rule-comment-* rule" >&2; exit 1; }; \
 	out="$$(mktemp)"; \
-	./medaka lint --internal --only="$$rules" $(COMMENT_CENSUS_ROOTS) >"$$out" || { cat "$$out"; rm -f "$$out"; exit 1; }; \
+	./medaka lint --internal --exempt=/dev/null --baseline=/dev/null --only="$$rules" $(COMMENT_CENSUS_ROOTS) >"$$out" 2>/dev/null || [ $$? = 1 ] || { cat "$$out"; rm -f "$$out"; exit 1; }; \
 	awk -v rules="$$rules" ' \
-	  /^warning: / { split($$2, loc, ":"); r = $$3; gsub(/\[|\]/, "", r); n[r]++; \
+	  /^(warning|error): / { split($$2, loc, ":"); r = $$3; gsub(/\[|\]/, "", r); n[r]++; \
 	    if (!((r, loc[1]) in seen)) { seen[r, loc[1]] = 1; files[r]++ } } \
 	  END { printf "%-24s %7s %6s\n", "rule", "lines", "files"; \
 	    k = split(rules, rs, ","); \

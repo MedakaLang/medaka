@@ -1,5 +1,5 @@
 # META
-source_lines=560
+source_lines=557
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -130,15 +130,12 @@ readText = defer
 -- Each element consumes at least minimum bytes. Reject impossible counts before
 -- constructing a list, and never allocate storage from an unchecked input count.
 readList : Int -> BP.ByteParser a -> BP.ByteParser (List a)
-readList minimum parser = BP.ByteParserE (input at end => BP.onOk (BP.runFrom
-  readWord
-  input
-  at
-  end) (count next =>
-  if count > (end - next) / minimum then
-    BP.BErr "element count exceeds remaining bytes" at
-  else
-    readItems parser input end count next []))
+readList minimum parser = BP.ByteParserE
+  (input at end => BP.onOk (BP.runFrom readWord input at end) (count next =>
+    if count > (end - next) / minimum then
+      BP.BErr "element count exceeds remaining bytes" at
+    else
+      readItems parser input end count next []))
 
 readItems : BP.ByteParser a ->
   B.Bytes ->

@@ -1,0 +1,6 @@
+clauseClosure : EvalEnv (Value e) -> Loc -> SitedClause -> Value e
+funClauseToClause : Loc -> FunClause -> SitedClause
+groupSite : List SitedClause -> Loc
+isNullary : List Pat -> Bool
+orClause : SitedClause -> List SitedClause
+orClauses : List SitedClause -> List SitedClause

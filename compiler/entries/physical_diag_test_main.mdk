@@ -1,4 +1,5 @@
 import driver.check_json.{CheckJson(..)}
+import driver.diagnostic_value.{FileDiags(..)}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects, refuseSymbolDefects}
 import driver.front_gate.{diagJsonPathOfEnv, writeDiagJson, writeGateAck}
 import backend.wasm_symbols as Wasm
@@ -15,7 +16,10 @@ main =
     _ => SymbolOrigin "main" file 2 3
   writeGateAck ()
   let _ = match diagJsonPathOfEnv ()
-    Some path => writeDiagJson path (CjParts file [(file, "", [])])
+    Some path =>
+      writeDiagJson
+        path
+        (CjParts file [FileDiags { path = file, source = "", diags = [] }])
     None => ()
   match getEnv "PHYSICAL_BACKEND"
     Some "wasm" => wasmDefect file at

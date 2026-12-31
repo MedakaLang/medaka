@@ -13,6 +13,7 @@ import test.{
   expectAll,
   expectFalse,
   expectEqual,
+  expectNone,
   expectNotEqual,
   expectSatisfies,
   expectTrue,
@@ -210,8 +211,7 @@ test "a head matches position by position and its bindings follow position order
         []))
 
 test "a head and a goal of different lengths do not match" =
-  expectEqual
-    None
+  expectNone
     (map
       (bs => map fst bs)
       (positionBindings (headsOf "x : a") [intM, intM] []))
@@ -307,8 +307,8 @@ test "a type parameter the head did not bind reads as a rigid variable of that n
   ]
 
 test "a goal is bucketed by the head of its first position" = expectAll [
-  expectEqual None (goalHeadCon []),
-  expectEqual None (goalHeadCon [varM 1]),
+  expectNone (goalHeadCon []),
+  expectNone (goalHeadCon [varM 1]),
   expectEqual (goalHeadCon [boxOf intM]) (goalHeadCon [boxOf (varM 2), intM]),
   expectSatisfies "a head" isSome (goalHeadCon [intM]),
 ]
@@ -442,10 +442,16 @@ test "goals that differ only in a row the walk minted share their routes, and no
   let before2 = open ()
   let walk = reqWalkSeed mctx.mcGraph (ifaceOf "Sz") [boxOf intM]
   let builds = Ref 0
-  let walked row = routeWalkMemoized (siteFor mctx) "" (ScopeId 0) (arrowAt
-    row) (rowOf 0 "Sz" "x : Box a") walk (_ =>
-    builds := builds.value + 1
-    [RScalar "Int"])
+  let walked row = routeWalkMemoized
+    (siteFor mctx)
+    ""
+    (ScopeId 0)
+    (arrowAt row)
+    (rowOf 0 "Sz" "x : Box a")
+    walk
+    (_ =>
+      builds := builds.value + 1
+      [RScalar "Int"])
   let built rows =
     let start = builds.value
     let routes = map walked rows

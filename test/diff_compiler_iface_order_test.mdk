@@ -165,7 +165,7 @@ import test.{
 import fs.{fixtureFiles, fixtureDirs, isDir, isFile, makeDirAll}
 import regex.{Regex, isMatch, compileOrPanic}
 import string as S
-import list.{head, sort, take, drop, reverse, removeAt}
+import list.{unique, head, last, sort, take, drop, reverse, removeAt}
 
 corpus : Unit -> <IO> String
 corpus () = underRoot "test/iface_order_fixtures"
@@ -185,27 +185,20 @@ issueRe = compileOrPanic "^#[0-9]"
 -- ── small helpers ─────────────────────────────────────────────────────────
 
 nthOf : Int -> List a -> a
-nthOf i xs = match head (drop i xs)
-  Some x => x
-  None => panic "nthOf: index out of range"
+nthOf i xs = optionOrPanic "nthOf: index out of range" (head (drop i xs))
 
 lastOf : List a -> a
-lastOf xs = match head (reverse xs)
-  Some x => x
-  None => panic "lastOf: empty list"
+lastOf xs = optionOrPanic "lastOf: empty list" (last xs)
 
 firstOr : a -> List a -> a
-firstOr d xs = match head xs
-  Some x => x
-  None => d
+firstOr d xs = optionOr d (head xs)
 
 upto : Int -> List Int
 upto n = if n <= 0 then [] else upto (n - 1) ++ [n - 1]
 
 -- Sorted, duplicates removed: the script's `sort -u`.
 sortUnique : List String -> List String
-sortUnique xs =
-  fold (acc x => if any (== x) acc then acc else acc ++ [x]) [] (sort xs)
+sortUnique xs = unique (sort xs)
 
 -- The text of `key` on the first line that starts with it, trimmed; "" if none.
 fieldOf : String -> String -> String
@@ -253,8 +246,7 @@ rowCase (LedgerRow c _ _) = c
 
 -- The first row naming this case, as the script's `head -1` picks it.
 rowFor : String -> List LedgerRow -> Option LedgerRow
-rowFor _ [] = None
-rowFor name (r :: rest) = if rowCase r == name then Some r else rowFor name rest
+rowFor name rows = find (r => rowCase r == name) rows
 
 -- ── the permuter ──────────────────────────────────────────────────────────
 -- Operates on TOP-LEVEL CHUNKS, as the script's embedded perl does: a chunk starts
@@ -311,7 +303,7 @@ flatLists xss = fold (++) [] xss
 -- All permutations of xs, in the script's perl order.
 permsOf : List Int -> List (List Int)
 permsOf xs =
-  if length xs == 0 then
+  if isEmpty xs then
     [[]]
   else
     flatLists
@@ -415,21 +407,23 @@ runOrders : String ->
   List (List Int) ->
   Int ->
   <Exec, IO, FileRead, FileWrite> Result String (List OrdSig)
-runOrders _ _ _ _ [] _ = Ok []
-runOrders cdir base entry chunks (o :: rest) k = do
-  let work = "\{base}/p\{intToString k}"
-  _ <- mapErr display (makeDirAll work)
-  files <- fixtureFiles cdir
-  _ <- copyAll work files
-  _ <- writeFile "\{work}/\{entry}" (renderChunks (permute chunks o))
-  (sig, built) <- sigFor work entry
-  more <- runOrders cdir base entry chunks rest (k + 1)
-  Ok (OrdSig (S.join "," (map intToString o)) sig built :: more)
+runOrders cdir base entry chunks orders first = go orders first
+  where
+    go [] _ = Ok []
+    go (o :: rest) k = do
+      let work = "\{base}/p\{intToString k}"
+      _ <- mapErr display (makeDirAll work)
+      files <- fixtureFiles cdir
+      _ <- copyAll work files
+      _ <- writeFile "\{work}/\{entry}" (renderChunks (permute chunks o))
+      (sig, built) <- sigFor work entry
+      more <- go rest (k + 1)
+      Ok (OrdSig (S.join "," (map intToString o)) sig built :: more)
 
 -- The verdict for a case with at least one ordering. Returns the built count too.
 judge : List LedgerRow -> String -> String -> List OrdSig -> (Int, Expectation)
 judge rows name what xs =
-  if length xs == 0 then
+  if isEmpty xs then
     (0, fail "\{name}: produced ZERO orderings — the permuter ran nothing")
   else
     judgeOrdered
@@ -437,7 +431,7 @@ judge rows name what xs =
       name
       what
       xs
-      (length (filter builtOf xs))
+      (count builtOf xs)
       (sortUnique (map sigOf xs))
 
 judgeOrdered : List LedgerRow ->
@@ -485,79 +479,73 @@ ledgeredNamed name issue pinned distinct =
     fail
       "\{name}: KNOWN-BAD \{issue}: the divergence MOVED. pinned and observed signatures differ.\n       pinned:   \{indentJoin pinned}\n       observed: \{indentJoin distinct}\n     Re-derive the right answer before re-pinning. STILL DIVERGENT IS NOT FIXED."
 
--- Runs every ordering of one case under `base`, the test's own scratch tree.
-caseOrders : List LedgerRow ->
-  String ->
-  String ->
-  String ->
+-- One case directory `cdir`, called `name`, to be run under `base`, the test's
+-- own scratch tree, and graded against the ledger's `rows`.
+data CaseAt = CaseAt {
+  rows : List LedgerRow,
+  base : String,
+  name : String,
+  cdir : String,
+}
+
+-- Runs every ordering of one case.
+caseOrders : CaseAt ->
   String ->
   String ->
   List (List String) ->
   List (List Int) ->
   <Exec, IO, FileRead, FileWrite> (Int, Expectation)
-caseOrders rows base name cdir entry what chunks ords =
-  match runOrders cdir "\{base}/\{name}" entry chunks ords 1
-    Err e => (0, fail "\{name}: PERMUTER could not write an ordering: \{e}")
-    Ok xs => judge rows name what xs
+caseOrders at entry what chunks ords =
+  match runOrders at.cdir "\{at.base}/\{at.name}" entry chunks ords 1
+    Err e => (0, fail "\{at.name}: PERMUTER could not write an ordering: \{e}")
+    Ok xs => judge at.rows at.name what xs
 
-caseChunks : List LedgerRow ->
-  String ->
-  String ->
-  String ->
+caseChunks : CaseAt ->
   String ->
   String ->
   List (List String) ->
   <Exec, IO, FileRead, FileWrite> (Int, Expectation)
-caseChunks rows base name cdir entry what chunks =
-  if length (filter isIfaceChunk chunks) < 2 then
+caseChunks at entry what chunks =
+  if count isIfaceChunk chunks < 2 then
     (
       0,
       fail
-        "\{name}: PERMUTER: need >=2 top-level interface declarations, found \{intToString (length (filter isIfaceChunk chunks))}",
+        "\{at.name}: PERMUTER: need >=2 top-level interface declarations, found \{intToString (count isIfaceChunk chunks)}",
     )
   else
-    caseOrders
-      rows
-      base
-      name
-      cdir
-      entry
-      what
-      chunks
-      (orderSet (length (filter isIfaceChunk chunks)))
+    caseOrders at entry what chunks (orderSet (count isIfaceChunk chunks))
 
-caseEntry : List LedgerRow ->
-  String ->
-  String ->
-  String ->
+caseEntry : CaseAt ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> (Int, Expectation)
-caseEntry rows base name cdir entry what = match readFile "\{cdir}/\{entry}"
+caseEntry at entry what = match readFile "\{at.cdir}/\{entry}"
   Err _ => (
     0,
-    fail "\{name}: case.txt names entry \"\{entry}\", which is not a file here",
+    fail
+      "\{at.name}: case.txt names entry \"\{entry}\", which is not a file here",
   )
-  Ok text =>
-    caseChunks rows base name cdir entry what (groupChunks (S.lines text))
+  Ok text => caseChunks at entry what (groupChunks (S.lines text))
 
-caseSpec : List LedgerRow ->
-  String ->
-  String ->
-  String ->
-  <Exec, IO, FileRead, FileWrite> (Int, Expectation)
-caseSpec rows base name cdir = match readFile (cdir ++ "/case.txt")
-  Err _ =>
-    (0, fail "\{name}: no case.txt (a case directory must declare its entry)")
-  Ok spec =>
-    caseEntry rows base name cdir (fieldOf "entry:" spec) (fieldOf "what:" spec)
+caseSpec : CaseAt -> <Exec, IO, FileRead, FileWrite> (Int, Expectation)
+caseSpec at = match readFile (at.cdir ++ "/case.txt")
+  Err _ => (
+    0,
+    fail "\{at.name}: no case.txt (a case directory must declare its entry)",
+  )
+  Ok spec => caseEntry at (fieldOf "entry:" spec) (fieldOf "what:" spec)
 
 -- (built count, verdict) for one case directory name under the corpus.
 caseRun : List LedgerRow ->
   String ->
   String ->
   <Exec, IO, FileRead, FileWrite> (Int, Expectation)
-caseRun rows base name = caseSpec rows base name "\{corpus ()}/\{name}"
+caseRun rows base name = caseSpec CaseAt {
+  rows = rows,
+  base = base,
+  name = name,
+  cdir = "\{corpus ()}/\{name}",
+}
 
 -- Case directories, derived from the fixture file listing: the first path segment
 -- under the corpus root, for every file that sits at least one directory down.
@@ -615,7 +603,7 @@ specCheck dir = match isFile "\{dir}/case.txt"
 
 zeroCheck : List String -> Expectation
 zeroCheck names =
-  if length names == 0 then
+  if isEmpty names then
     fail
       "graded ZERO cases — the corpus derivation found nothing. This is not a pass."
   else
@@ -640,7 +628,7 @@ rowLines rows = S.join "\n" (map rowLine rows)
 -- of an always-true check, so it is named on every run.
 ledgerBanner : List LedgerRow -> Expectation
 ledgerBanner rows =
-  if length rows == 0 then
+  if isEmpty rows then
     pass
   else
     expectSatisfies

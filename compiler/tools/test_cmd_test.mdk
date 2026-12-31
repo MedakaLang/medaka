@@ -14,9 +14,9 @@ import string.{
 }
 import list.{reverse, take}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectLessThan,
-  expectLineContainsAll, expectNotEqual, expectSatisfies, expectTextContainsAll,
-  expectTrue, fail, labelFail
+  Expectation, expectAll, expectEach, expectEqual, expectNone, expectFalse,
+  expectLessThan, expectLineContainsAll, expectNotEqual, expectSatisfies,
+  expectTextContainsAll, expectTrue, fail, labelFail
 }
 import json.{Json(..)}
 import test_process.{makeSymlink, medakaBin, underRoot, withScratchDir}
@@ -576,10 +576,13 @@ test "runTest refuses a core.mdk that is not the one beside runtime.mdk" = withS
         Err e => fail e
         Ok _ =>
           expectFalse
-            (runTest evalRun EveryRow (underRoot
-              "stdlib/runtime.mdk") "\{dir}/core.mdk" target [
-              dir,
-            ])
+            (runTest
+              evalRun
+              EveryRow
+              (underRoot "stdlib/runtime.mdk")
+              "\{dir}/core.mdk"
+              target
+              [dir])
       _ => fail "could not stage the scratch files")
 
 -- Spellings of the one directory are the same directory, and a symlink to it
@@ -779,24 +782,24 @@ test "a failing test prints one seed line after the summary, and that seed repla
     [("draw_test.mdk", drawTestSrc), ("draw.mdk", drawMainSrc)]
     (dir =>
       let target = "\{dir}/draw_test.mdk"
-      withSpawn (seededTest None [
-        target,
-      ]) ((code, out, _) => match seedLines (lines out)
-        [line] => match seedOfLine line
-          Some n => expectAll [
-            expectNotEqual 0 code,
-            expectEqual (seedLineFor n) line,
-            expectEqual line (lastNonEmpty out),
-            expectTrue (contains "0/1 passed" out),
-            withSpawn (seededTest (Some n) [
-              target,
-            ]) ((_, replay, _) => expectAll [
-              expectEqual out replay,
-              expectEqual (gotValues out) [runDraw n "\{dir}/draw.mdk"],
-            ]),
-          ]
-          None => fail "unreadable seed line: \{line}"
-        found => fail "want exactly one seed line, got \{debug found}"))
+      withSpawn
+        (seededTest None [target])
+        ((code, out, _) => match seedLines (lines out)
+          [line] => match seedOfLine line
+            Some n => expectAll [
+              expectNotEqual 0 code,
+              expectEqual (seedLineFor n) line,
+              expectEqual line (lastNonEmpty out),
+              expectTrue (contains "0/1 passed" out),
+              withSpawn
+                (seededTest (Some n) [target])
+                ((_, replay, _) => expectAll [
+                  expectEqual out replay,
+                  expectEqual (gotValues out) [runDraw n "\{dir}/draw.mdk"],
+                ]),
+            ]
+            None => fail "unreadable seed line: \{line}"
+          found => fail "want exactly one seed line, got \{debug found}"))
 
 test "MEDAKA_SEED=7 gives the same draw on the eval engine, the native engine and run" =
   withFixtures
@@ -805,18 +808,18 @@ test "MEDAKA_SEED=7 gives the same draw on the eval engine, the native engine an
       let target = "\{dir}/draw_test.mdk"
       let expected = [runDraw 7 "\{dir}/draw.mdk"]
       expectAll [
-        withSpawn (seededTest (Some 7) [
-          "--engines", "eval", target
-        ]) ((_, out, _) => expectAll [
-          expectEqual expected (gotValues out),
-          expectEqual [seedLineFor 7] (seedLines (lines out)),
-        ]),
-        withSpawn (seededTest (Some 7) [
-          "--engines", "native", target
-        ]) ((_, out, _) => expectAll [
-          expectEqual expected (gotValues out),
-          expectEqual [seedLineFor 7] (seedLines (lines out)),
-        ]),
+        withSpawn
+          (seededTest (Some 7) ["--engines", "eval", target])
+          ((_, out, _) => expectAll [
+            expectEqual expected (gotValues out),
+            expectEqual [seedLineFor 7] (seedLines (lines out)),
+          ]),
+        withSpawn
+          (seededTest (Some 7) ["--engines", "native", target])
+          ((_, out, _) => expectAll [
+            expectEqual expected (gotValues out),
+            expectEqual [seedLineFor 7] (seedLines (lines out)),
+          ]),
       ])
 
 test "a green run prints no seed line, seeded or not" =
@@ -851,57 +854,63 @@ test "a refusal before any test runs prints no seed line" =
     (dir =>
       let target = "\{dir}/ill.mdk"
       expectAll [
-        withSpawn (seededTest (Some 7) [
-          "--engines", "eval", target
-        ]) ((code, out, err) => expectAll [
-          expectNotEqual 0 code,
-          expectEqual [] (seedLines (lines out)),
-          expectTrue (contains "type error in" err),
-        ]),
-        withSpawn (seededTest (Some 7) [
-          target,
-        ]) ((code, out, err) => expectAll [
-          expectNotEqual 0 code,
-          expectEqual [] (seedLines (lines out)),
-          expectTrue (contains "type error in" err),
-        ]),
+        withSpawn
+          (seededTest (Some 7) ["--engines", "eval", target])
+          ((code, out, err) => expectAll [
+            expectNotEqual 0 code,
+            expectEqual [] (seedLines (lines out)),
+            expectTrue (contains "type error in" err),
+          ]),
+        withSpawn
+          (seededTest (Some 7) [target])
+          ((code, out, err) => expectAll [
+            expectNotEqual 0 code,
+            expectEqual [] (seedLines (lines out)),
+            expectTrue (contains "type error in" err),
+          ]),
       ])
 
 test "a malformed MEDAKA_SEED is a usage error" =
   withFixtures
     [("ok_test.mdk", passTestSrc)]
-    (dir => withSpawn (runVerb "env" [
-      "MEDAKA_SEED=abc",
-      medakaBin (),
-      "test",
-      "\{dir}/ok_test.mdk",
-    ]) ((code, out, err) => expectAll [
-      expectEqual 1 code,
-      expectTrue (contains "must be a decimal integer" err),
-      expectEqual [] (seedLines (lines out)),
-    ]))
+    (dir => withSpawn
+      (runVerb "env" [
+        "MEDAKA_SEED=abc",
+        medakaBin (),
+        "test",
+        "\{dir}/ok_test.mdk",
+      ])
+      ((code, out, err) => expectAll [
+        expectEqual 1 code,
+        expectTrue (contains "must be a decimal integer" err),
+        expectEqual [] (seedLines (lines out)),
+      ]))
 
 test "--json carries the seed only when the run failed, and leaves stderr empty" =
   withFixtures
     [("draw_test.mdk", drawTestSrc), ("ok_test.mdk", passTestSrc)]
     (dir => expectAll [
-      withSpawn (seededTest (Some 7) [
-        "--json",
-        "\{dir}/draw_test.mdk",
-      ]) ((code, out, err) => expectAll [
-        expectEqual 1 code,
-        expectEqual [] (seedLines (lines out)),
-        expectEqual (Some (JInt 7)) (jsonMember "seed" out),
-        expectEqual "" err,
-      ]),
-      withSpawn (seededTest (Some 7) [
-        "--json",
-        "\{dir}/ok_test.mdk",
-      ]) ((code, out, err) => expectAll [
-        expectEqual 0 code,
-        expectEqual None (jsonMember "seed" out),
-        expectEqual "" err,
-      ]),
+      withSpawn
+        (seededTest (Some 7) [
+          "--json",
+          "\{dir}/draw_test.mdk",
+        ])
+        ((code, out, err) => expectAll [
+          expectEqual 1 code,
+          expectEqual [] (seedLines (lines out)),
+          expectEqual (Some (JInt 7)) (jsonMember "seed" out),
+          expectEqual "" err,
+        ]),
+      withSpawn
+        (seededTest (Some 7) [
+          "--json",
+          "\{dir}/ok_test.mdk",
+        ])
+        ((code, out, err) => expectAll [
+          expectEqual 0 code,
+          expectNone (jsonMember "seed" out),
+          expectEqual "" err,
+        ]),
     ])
 
 -- A doctest, a prop and two `test` decls, one of which fails.
@@ -927,40 +936,42 @@ test "a report of several sections ends with one total equal to the --json summa
     [("three_test.mdk", threeSectionSrc)]
     (dir =>
       let target = "\{dir}/three_test.mdk"
-      withSpawn (seededTest (Some 7) [
-        "--engines", "eval", target
-      ]) ((textCode, text, _) => withSpawn (seededTest (Some 7) [
-        "--json",
-        "--engines",
-        "eval",
-        target,
-      ]) ((jsonCode, json, _) => expectAll [
-        expectEqual 1 textCode,
-        expectEqual 1 jsonCode,
-        expectEqual (Some (JInt 3)) (summaryField "passed" json),
-        expectEqual (Some (JInt 1)) (summaryField "failed" json),
-        expectEqual
-          ["\{target}: total 3/4 passed (1 failed)"]
-          (filter (contains ": total ") (lines text)),
-        expectEqual
-          "\{target}: total 3/4 passed (1 failed)"
-          (lastBeforeSeed text),
-      ])))
+      withSpawn
+        (seededTest (Some 7) ["--engines", "eval", target])
+        ((textCode, text, _) => withSpawn
+          (seededTest (Some 7) [
+            "--json",
+            "--engines",
+            "eval",
+            target,
+          ])
+          ((jsonCode, json, _) => expectAll [
+            expectEqual 1 textCode,
+            expectEqual 1 jsonCode,
+            expectEqual (Some (JInt 3)) (summaryField "passed" json),
+            expectEqual (Some (JInt 1)) (summaryField "failed" json),
+            expectEqual
+              ["\{target}: total 3/4 passed (1 failed)"]
+              (filter (contains ": total ") (lines text)),
+            expectEqual
+              "\{target}: total 3/4 passed (1 failed)"
+              (lastBeforeSeed text),
+          ])))
 
 test "a report of one section under one engine has no total line" =
   withFixtures
     [("one_test.mdk", passTestSrc)]
     (dir =>
       let target = "\{dir}/one_test.mdk"
-      withSpawn (seededTest None [
-        "--engines", "eval", target
-      ]) ((code, once, _) => withSpawn (seededTest None [
-        "--engines", "eval,eval", target
-      ]) ((_, twice, _) => expectAll [
-        expectEqual 0 code,
-        expectEqual [] (filter (contains ": total ") (lines once)),
-        expectEqual once twice,
-      ])))
+      withSpawn
+        (seededTest None ["--engines", "eval", target])
+        ((code, once, _) => withSpawn
+          (seededTest None ["--engines", "eval,eval", target])
+          ((_, twice, _) => expectAll [
+            expectEqual 0 code,
+            expectEqual [] (filter (contains ": total ") (lines once)),
+            expectEqual once twice,
+          ])))
 
 -- The member [key] of the `summary` object in the JSON document [out].
 summaryField : String -> String -> Option Json
@@ -977,13 +988,15 @@ lastBeforeSeed out =
 test "a --json type-error refusal carries no seed" =
   withFixtures
     [("ill.mdk", illTypedSrc)]
-    (dir => withSpawn (seededTest (Some 7) [
-      "--json",
-      "\{dir}/ill.mdk",
-    ]) ((code, out, _) => expectAll [
-      expectEqual 1 code,
-      expectEqual None (jsonMember "seed" out),
-    ]))
+    (dir => withSpawn
+      (seededTest (Some 7) [
+        "--json",
+        "\{dir}/ill.mdk",
+      ])
+      ((code, out, _) => expectAll [
+        expectEqual 1 code,
+        expectNone (jsonMember "seed" out),
+      ]))
 
 -- The seed lines on stdout and on stderr of a seeded eval-engine run in which an
 -- interpreter child aborts.
@@ -994,11 +1007,13 @@ withAbortSeeds : List (String, String) ->
   <Exec, IO, FileRead, FileWrite> Expectation
 withAbortSeeds files target check = withFixtures
   files
-  (dir => withSpawn (seededTest (Some 7) [
-    "--engines",
-    "eval",
-    target dir,
-  ]) ((_, out, err) => check (seedLines (lines out), seedLines (lines err))))
+  (dir => withSpawn
+    (seededTest (Some 7) [
+      "--engines",
+      "eval",
+      target dir,
+    ])
+    ((_, out, err) => check (seedLines (lines out), seedLines (lines err))))
 
 test "an eval-engine panic in a single file prints the run's seed once, on stdout" =
   withAbortSeeds
@@ -1021,17 +1036,19 @@ test "an eval-engine panic in a directory prints the run's seed once, on stdout"
 test "a panicking medaka run prints no seed line, seeded" =
   withFixtures
     [("panic.mdk", panicMainSrc)]
-    (dir => withSpawn (runVerb "env" [
-      "MEDAKA_SEED=7",
-      medakaBin (),
-      "run",
-      "\{dir}/panic.mdk",
-    ]) ((code, out, err) =>
-      let combined = "\{out}\n\{err}"
-      expectAll [
-        expectNotEqual 0 code,
-        expectEqual 0 (length (seedLines (lines combined))),
-      ]))
+    (dir => withSpawn
+      (runVerb "env" [
+        "MEDAKA_SEED=7",
+        medakaBin (),
+        "run",
+        "\{dir}/panic.mdk",
+      ])
+      ((code, out, err) =>
+        let combined = "\{out}\n\{err}"
+        expectAll [
+          expectNotEqual 0 code,
+          expectEqual 0 (length (seedLines (lines combined))),
+        ]))
 
 -- Its test aborts in the runtime the evaluator is compiled with, not through
 -- `runtimePanic`.
@@ -1094,35 +1111,35 @@ abortSeedRowsEnv env src code =
       expectAll [
         labelFail
           "single file"
-          (withSpawn (seededTestEnv env (Some 7) [
-            "--engines", "eval", target
-          ]) ((exit, out, err) => expectAll [
-            expectEqual 1 exit,
-            expectTextContainsAll printed out,
-            expectEqual [seedLineFor 7] (seedLines (lines out)),
-            expectFalse (contains "runtime error" err),
-          ])),
+          (withSpawn
+            (seededTestEnv env (Some 7) ["--engines", "eval", target])
+            ((exit, out, err) => expectAll [
+              expectEqual 1 exit,
+              expectTextContainsAll printed out,
+              expectEqual [seedLineFor 7] (seedLines (lines out)),
+              expectFalse (contains "runtime error" err),
+            ])),
         labelFail
           "--json"
-          (withSpawn (seededTestEnv env (Some 7) [
-            "--json", "--engines", "eval", target
-          ]) ((exit, out, err) => expectAll [
-            expectEqual 1 exit,
-            expectFalse (contains "runtime error" err),
-            expectTextContainsAll ("\"status\":\"error\"" :: quoted) out,
-            expectEqual (Some (JInt 7)) (jsonMember "seed" out),
-          ])),
+          (withSpawn
+            (seededTestEnv env (Some 7) ["--json", "--engines", "eval", target])
+            ((exit, out, err) => expectAll [
+              expectEqual 1 exit,
+              expectFalse (contains "runtime error" err),
+              expectTextContainsAll ("\"status\":\"error\"" :: quoted) out,
+              expectEqual (Some (JInt 7)) (jsonMember "seed" out),
+            ])),
         labelFail
           "directory"
-          (withSpawn (seededTestEnv env (Some 7) [
-            "--engines", "eval", dir
-          ]) ((exit, out, err) => expectAll [
-            expectEqual 1 exit,
-            expectTextContainsAll printed out,
-            expectEqual [seedLineFor 7] (seedLines (lines out)),
-            expectEqual [] (seedLines (lines err)),
-            expectFalse (contains "test runner died" err),
-          ])),
+          (withSpawn
+            (seededTestEnv env (Some 7) ["--engines", "eval", dir])
+            ((exit, out, err) => expectAll [
+              expectEqual 1 exit,
+              expectTextContainsAll printed out,
+              expectEqual [seedLineFor 7] (seedLines (lines out)),
+              expectEqual [] (seedLines (lines err)),
+              expectFalse (contains "test runner died" err),
+            ])),
       ])
 
 -- `-- > fine 1` passes on both sides of the example that panics; the last one
@@ -1168,45 +1185,49 @@ test "an example that aborts the interpreter is an error of its own, alone in it
         (map
           (name => (
             name,
-            withSpawn (seededTest (Some 7) [
-              "--engines",
-              "eval",
-              "\{dir}/\{name}",
-            ]) ((exit, out, _) => expectAll [
-              expectEqual 1 exit,
-              expectTextContainsAll
-                [
-                  ": fine 1\n",
-                  ": boom 5\n",
-                  "runtime error [E-PANIC]: 5;",
-                  ": fine 2\n",
-                  ": maybeThere False\n",
-                  "the interpreter does not provide the extern `fileExists`",
-                  "3/5 passed (0 failed, 2 errors)",
-                ]
-                out,
-            ]),
+            withSpawn
+              (seededTest (Some 7) [
+                "--engines",
+                "eval",
+                "\{dir}/\{name}",
+              ])
+              ((exit, out, _) => expectAll [
+                expectEqual 1 exit,
+                expectTextContainsAll
+                  [
+                    ": fine 1\n",
+                    ": boom 5\n",
+                    "runtime error [E-PANIC]: 5;",
+                    ": fine 2\n",
+                    ": maybeThere False\n",
+                    "the interpreter does not provide the extern `fileExists`",
+                    "3/5 passed (0 failed, 2 errors)",
+                  ]
+                  out,
+              ]),
           ))
           ["alone.mdk", "graph.mdk"]))
 
 test "a doctest that panics in the compiled program is an error of its own" =
   withFixtures
     [("alone.mdk", containedDoctestSrc)]
-    (dir => withSpawn (seededTest (Some 7) [
-      "--engines",
-      "native",
-      "\{dir}/alone.mdk",
-    ]) ((exit, out, _) => expectAll [
-      expectEqual 1 exit,
-      expectTextContainsAll
-        [
-          ": boom 5\n",
-          "runtime error [E-PANIC]: 5",
-          "  ok   \{dir}/alone.mdk:5: fine 2\n",
-          "4/5 passed (0 failed, 1 errors)",
-        ]
-        out,
-    ]))
+    (dir => withSpawn
+      (seededTest (Some 7) [
+        "--engines",
+        "native",
+        "\{dir}/alone.mdk",
+      ])
+      ((exit, out, _) => expectAll [
+        expectEqual 1 exit,
+        expectTextContainsAll
+          [
+            ": boom 5\n",
+            "runtime error [E-PANIC]: 5",
+            "  ok   \{dir}/alone.mdk:5: fine 2\n",
+            "4/5 passed (0 failed, 1 errors)",
+          ]
+          out,
+      ]))
 
 test "a line that looks like an example and is not run is named, and fails the run" =
   withFixtures
@@ -1223,39 +1244,43 @@ test "a line that looks like an example and is not run is named, and fails the r
     (dir => expectAll [
       labelFail
         "alone"
-        (withSpawn (seededTest (Some 7) [
-          "\{dir}/near.mdk",
-        ]) ((exit, out, _) => expectAll [
-          expectEqual 1 exit,
-          expectTextContainsAll
-            [
-              "  NOT RUN \{dir}/near.mdk:1: > 1 + 1\n",
-              "\{dir}/near.mdk: 1 not run, which fails the run\n",
-            ]
-            out,
-        ])),
+        (withSpawn
+          (seededTest (Some 7) ["\{dir}/near.mdk"])
+          ((exit, out, _) => expectAll [
+            expectEqual 1 exit,
+            expectTextContainsAll
+              [
+                "  NOT RUN \{dir}/near.mdk:1: > 1 + 1\n",
+                "\{dir}/near.mdk: 1 not run, which fails the run\n",
+              ]
+              out,
+          ])),
       labelFail
         "beside an example that passes"
-        (withSpawn (seededTest (Some 7) [
-          "\{dir}/beside.mdk",
-        ]) ((exit, out, _) => expectAll [
-          expectEqual 1 exit,
-          expectTextContainsAll
-            [
-              "  NOT RUN \{dir}/beside.mdk:4: > 2 + 2\n",
-              "\{dir}/beside.mdk: 1/1 passed\n\{dir}/beside.mdk: 1 not run, which fails the run\n",
-            ]
-            out,
-        ])),
+        (withSpawn
+          (seededTest (Some 7) ["\{dir}/beside.mdk"])
+          ((exit, out, _) => expectAll [
+            expectEqual 1 exit,
+            expectTextContainsAll
+              [
+                "  NOT RUN \{dir}/beside.mdk:4: > 2 + 2\n",
+                "\{dir}/beside.mdk: 1/1 passed\n\{dir}/beside.mdk: 1 not run, which fails the run\n",
+              ]
+              out,
+          ])),
       labelFail
         "as --json says it"
-        (withSpawn (seededTest (Some 7) [
-          "--json",
-          "\{dir}/near.mdk",
-        ]) ((exit, out, _) => expectAll [
-          expectEqual 1 exit,
-          expectTextContainsAll ["\"notRun\":[{\"line\":1", "\"ok\":false"] out,
-        ])),
+        (withSpawn
+          (seededTest (Some 7) [
+            "--json",
+            "\{dir}/near.mdk",
+          ])
+          ((exit, out, _) => expectAll [
+            expectEqual 1 exit,
+            expectTextContainsAll
+              ["\"notRun\":[{\"line\":1", "\"ok\":false"]
+              out,
+          ])),
       labelFail
         "in a walk of the directory, where the file's run is read as finished"
         (withSpawn (seededTest (Some 7) [dir]) ((exit, out, err) => expectAll [
@@ -1270,44 +1295,50 @@ test "a line that looks like an example and is not run is named, and fails the r
         ])),
       labelFail
         "the last line of the report says so, after the sections that passed"
-        (withSpawn (seededTest (Some 7) [
-          "--engines",
-          "eval,native",
-          "\{dir}/later.mdk",
-        ]) ((exit, out, _) => expectAll [
-          expectEqual 1 exit,
-          expectSatisfies
-            "ends with the not-run line"
-            (endsWith "\{dir}/later.mdk: 1 not run, which fails the run\n")
-            out,
-        ])),
+        (withSpawn
+          (seededTest (Some 7) [
+            "--engines",
+            "eval,native",
+            "\{dir}/later.mdk",
+          ])
+          ((exit, out, _) => expectAll [
+            expectEqual 1 exit,
+            expectSatisfies
+              "ends with the not-run line"
+              (endsWith "\{dir}/later.mdk: 1 not run, which fails the run\n")
+              out,
+          ])),
       labelFail
         "under a filter that selects the line, beside a file whose example the filter selects"
-        (withSpawn (seededTest (Some 7) [
-          "--filter",
-          "2 + 2",
-          dir,
-        ]) ((exit, out, _) => expectAll [
-          expectEqual 1 exit,
-          expectTextContainsAll
-            [
-              "\{dir}/match.mdk: 1/1 passed\n",
-              "  NOT RUN \{dir}/beside.mdk:4: > 2 + 2\n",
-              "\{dir}/beside.mdk: 1 not run, which fails the run\n",
-            ]
-            out,
-        ])),
+        (withSpawn
+          (seededTest (Some 7) [
+            "--filter",
+            "2 + 2",
+            dir,
+          ])
+          ((exit, out, _) => expectAll [
+            expectEqual 1 exit,
+            expectTextContainsAll
+              [
+                "\{dir}/match.mdk: 1/1 passed\n",
+                "  NOT RUN \{dir}/beside.mdk:4: > 2 + 2\n",
+                "\{dir}/beside.mdk: 1 not run, which fails the run\n",
+              ]
+              out,
+          ])),
       labelFail
         "a filter that selects neither the line nor a test is a miss"
-        (withSpawn (seededTest (Some 7) [
-          "--filter",
-          "nothing has this",
-          "\{dir}/near.mdk",
-        ]) ((exit, out, err) => expectAll [
-          expectEqual 1 exit,
-          expectFalse (contains "NOT RUN" out),
-          expectTextContainsAll ["--filter matched no doctests"] err,
-        ])),
+        (withSpawn
+          (seededTest (Some 7) [
+            "--filter",
+            "nothing has this",
+            "\{dir}/near.mdk",
+          ])
+          ((exit, out, err) => expectAll [
+            expectEqual 1 exit,
+            expectFalse (contains "NOT RUN" out),
+            expectTextContainsAll ["--filter matched no doctests"] err,
+          ])),
       labelFail
         "a line with no result under it is prose"
         (withSpawn (seededTest (Some 7) ["\{dir}/fine.mdk"]) ((exit, _, _) =>
@@ -1325,37 +1356,37 @@ test "a panic in the evaluator's compiled code under a test is an errored row na
       expectAll [
         labelFail
           "single file"
-          (withSpawn (seededTest (Some 7) [
-            "--engines", "eval", target
-          ]) ((exit, out, err) => expectAll [
-            expectEqual 1 exit,
-            expectTextContainsAll
-              [
-                "FAIL \{target}:3: bad [eval]",
-                "interpreter test worker aborted (exit 1) — ",
-                "runtime error [E-PANIC]",
-                "the abort happened while this test was running",
-                "0/1 passed (0 failed, 1 errors, 0 known-red)",
-              ]
-              out,
-            expectEqual [seedLineFor 7] (seedLines (lines out)),
-            expectEqual [] (seedLines (lines err)),
-          ])),
+          (withSpawn
+            (seededTest (Some 7) ["--engines", "eval", target])
+            ((exit, out, err) => expectAll [
+              expectEqual 1 exit,
+              expectTextContainsAll
+                [
+                  "FAIL \{target}:3: bad [eval]",
+                  "interpreter test worker aborted (exit 1) — ",
+                  "runtime error [E-PANIC]",
+                  "the abort happened while this test was running",
+                  "0/1 passed (0 failed, 1 errors, 0 known-red)",
+                ]
+                out,
+              expectEqual [seedLineFor 7] (seedLines (lines out)),
+              expectEqual [] (seedLines (lines err)),
+            ])),
         labelFail
           "--json"
-          (withSpawn (seededTest (Some 7) [
-            "--json", "--engines", "eval", target
-          ]) ((exit, out, _) => expectAll [
-            expectEqual 1 exit,
-            expectEqual (Some (JInt 7)) (jsonMember "seed" out),
-            expectTextContainsAll
-              [
-                "\"name\":\"bad\"",
-                "\"status\":\"error\"",
-                "interpreter test worker aborted (exit 1)",
-              ]
-              out,
-          ])),
+          (withSpawn
+            (seededTest (Some 7) ["--json", "--engines", "eval", target])
+            ((exit, out, _) => expectAll [
+              expectEqual 1 exit,
+              expectEqual (Some (JInt 7)) (jsonMember "seed" out),
+              expectTextContainsAll
+                [
+                  "\"name\":\"bad\"",
+                  "\"status\":\"error\"",
+                  "interpreter test worker aborted (exit 1)",
+                ]
+                out,
+            ])),
       ])
 
 test "a C stack overflow in an eval doctest prints the run's seed in every mode" =
@@ -1395,43 +1426,45 @@ test "an allocation failure is reported as out of memory with exit 1, built and 
     (dir => expectAll [
       labelFail
         "run"
-        (withSpawn (runVerb
-          "env"
-          (["MEDAKA_SEED=7"]
-            ++ heapCap
-            ++ [
-              medakaBin (),
-              "run",
-              "\{dir}/oom.mdk",
-            ])) ((code, out, err) => expectAll [
-          expectEqual 1 code,
-          labelFail
-            "exit \{intToString code}, stdout \{debug out}, stderr \{debug err}"
-            (expectTextContainsAll
-              [
-                "runtime error [E-OUT-OF-MEMORY]: out of memory (could not allocate ",
-              ]
-              err),
-          expectEqual [] (seedLines (lines "\{out}\n\{err}")),
-        ])),
+        (withSpawn
+          (runVerb
+            "env"
+            (["MEDAKA_SEED=7"]
+              ++ heapCap
+              ++ [
+                medakaBin (),
+                "run",
+                "\{dir}/oom.mdk",
+              ]))
+          ((code, out, err) => expectAll [
+            expectEqual 1 code,
+            labelFail
+              "exit \{intToString code}, stdout \{debug out}, stderr \{debug err}"
+              (expectTextContainsAll
+                [
+                  "runtime error [E-OUT-OF-MEMORY]: out of memory (could not allocate ",
+                ]
+                err),
+            expectEqual [] (seedLines (lines "\{out}\n\{err}")),
+          ])),
       labelFail "build" (match runVerb (medakaBin ()) [
         "build",
         "\{dir}/oom.mdk",
         "-o",
         "\{dir}/oom.bin",
       ]
-        Ok (0, _, _) => withSpawn (runVerb
-          "env"
-          (heapCap ++ ["\{dir}/oom.bin"])) ((code, out, err) => expectAll [
-          expectEqual 1 code,
-          labelFail
-            "exit \{intToString code}, stdout \{debug out}, stderr \{debug err}"
-            (expectTextContainsAll
-              [
-                "runtime error [E-OUT-OF-MEMORY]: out of memory (could not allocate ",
-              ]
-              err),
-        ])
+        Ok (0, _, _) => withSpawn
+          (runVerb "env" (heapCap ++ ["\{dir}/oom.bin"]))
+          ((code, out, err) => expectAll [
+            expectEqual 1 code,
+            labelFail
+              "exit \{intToString code}, stdout \{debug out}, stderr \{debug err}"
+              (expectTextContainsAll
+                [
+                  "runtime error [E-OUT-OF-MEMORY]: out of memory (could not allocate ",
+                ]
+                err),
+          ])
         Ok (_, _, err) => fail "medaka build failed: \{err}"
         Err e => fail e),
     ])
@@ -1454,13 +1487,13 @@ test "seeded run reports errors without a test seed and the VM completes deep re
           expectNotEqual 0 code,
           expectEqual [] (seedLines (lines "\{out}\n\{err}")),
         ]),
-        withSpawn (run
-          ["--engine=eval"]
-          "cstack.mdk") ((code, out, err) => expectAll [
-          expectNotEqual 0 code,
-          expectTextContainsAll ["E-STACK-OVERFLOW"] err,
-          expectEqual [] (seedLines (lines "\{out}\n\{err}")),
-        ]),
+        withSpawn
+          (run ["--engine=eval"] "cstack.mdk")
+          ((code, out, err) => expectAll [
+            expectNotEqual 0 code,
+            expectTextContainsAll ["E-STACK-OVERFLOW"] err,
+            expectEqual [] (seedLines (lines "\{out}\n\{err}")),
+          ]),
         expectEqual (Ok (0, "2400000\n", "")) (run [] "cstack.mdk"),
       ])
 
@@ -1474,17 +1507,19 @@ test "p" = expectEqual 1 (1 +)
 test "a --json parse-error refusal prints no seed" =
   withFixtures
     [("parse_test.mdk", parseTestSrc)]
-    (dir => withSpawn (seededTest (Some 7) [
-      "--json",
-      "--engines",
-      "eval",
-      "\{dir}/parse_test.mdk",
-    ]) ((code, out, err) => expectAll [
-      expectNotEqual 0 code,
-      expectEqual [] (seedLines (lines "\{out}\n\{err}")),
-      expectEqual None (jsonMember "seed" err),
-      expectEqual None (jsonMember "seed" out),
-    ]))
+    (dir => withSpawn
+      (seededTest (Some 7) [
+        "--json",
+        "--engines",
+        "eval",
+        "\{dir}/parse_test.mdk",
+      ])
+      ((code, out, err) => expectAll [
+        expectNotEqual 0 code,
+        expectEqual [] (seedLines (lines "\{out}\n\{err}")),
+        expectNone (jsonMember "seed" err),
+        expectNone (jsonMember "seed" out),
+      ]))
 
 siblingFixtureRun : String ->
   String ->
@@ -1934,17 +1969,19 @@ isStringWith _ _ = False
 test "an aborted example of a --json run on a stale binary leaves the report whole, its seed in it and the notice on stderr" =
   withStaleRoot
     [("panic_test.mdk", panicDoctestSrc)]
-    (dir => withSpawn (underStaleRoot "\{dir}/root" "" [
-      "test",
-      "--json",
-      "--engines",
-      "eval",
-      "\{dir}/panic_test.mdk",
-    ]) ((code, out, err) => expectAll [
-      expectNotEqual 0 code,
-      expectTextContainsAll [staleNeedle] err,
-      expectEqual (Some (JInt 7)) (jsonMember "seed" out),
-    ]))
+    (dir => withSpawn
+      (underStaleRoot "\{dir}/root" "" [
+        "test",
+        "--json",
+        "--engines",
+        "eval",
+        "\{dir}/panic_test.mdk",
+      ])
+      ((code, out, err) => expectAll [
+        expectNotEqual 0 code,
+        expectTextContainsAll [staleNeedle] err,
+        expectEqual (Some (JInt 7)) (jsonMember "seed" out),
+      ]))
 
 -- Some True when `err` holds the abort line and the stale notice after it.
 staleAfterAbort : String -> Option Bool
@@ -1961,120 +1998,136 @@ staleAfterAbort err = match (
 test "a --json test run that runs out of memory before arming still prints the stale notice after the abort line" =
   withStaleRoot
     [("ok_test.mdk", passTestSrc)]
-    (dir => withSpawn (underStaleRootEnv
-      ["GC_MAXIMUM_HEAP_SIZE=20000000", "GC_INITIAL_HEAP_SIZE=8388608"]
-      "\{dir}/root"
-      ""
-      [
+    (dir => withSpawn
+      (underStaleRootEnv
+        ["GC_MAXIMUM_HEAP_SIZE=20000000", "GC_INITIAL_HEAP_SIZE=8388608"]
+        "\{dir}/root"
+        ""
+        [
+          "test",
+          "--json",
+          "--engines",
+          "eval",
+          "\{dir}/ok_test.mdk",
+        ])
+      ((code, _, err) => expectAll [
+        expectNotEqual 0 code,
+        expectTextContainsAll ["E-OUT-OF-MEMORY", staleNeedle] err,
+        expectEqual (Some True) (staleAfterAbort err),
+      ]))
+
+test "a passing --json test run on a stale binary reports on stdout and warns as prose" =
+  withStaleRoot
+    [("ok_test.mdk", passTestSrc)]
+    (dir => withSpawn
+      (underStaleRoot "\{dir}/root" "" [
         "test",
         "--json",
         "--engines",
         "eval",
         "\{dir}/ok_test.mdk",
-      ]) ((code, _, err) => expectAll [
-      expectNotEqual 0 code,
-      expectTextContainsAll ["E-OUT-OF-MEMORY", staleNeedle] err,
-      expectEqual (Some True) (staleAfterAbort err),
-    ]))
-
-test "a passing --json test run on a stale binary reports on stdout and warns as prose" =
-  withStaleRoot
-    [("ok_test.mdk", passTestSrc)]
-    (dir => withSpawn (underStaleRoot "\{dir}/root" "" [
-      "test",
-      "--json",
-      "--engines",
-      "eval",
-      "\{dir}/ok_test.mdk",
-    ]) ((code, out, err) => expectAll [
-      expectEqual 0 code,
-      expectTrue (isSome (jsonMember "summary" out)),
-      expectTrue (contains staleNeedle err),
-      expectEqual None (jsonMember "staleBinary" err),
-    ]))
+      ])
+      ((code, out, err) => expectAll [
+        expectEqual 0 code,
+        expectTrue (isSome (jsonMember "summary" out)),
+        expectTrue (contains staleNeedle err),
+        expectNone (jsonMember "staleBinary" err),
+      ]))
 
 test "MEDAKA_STRICT stops a --json test run on a stale binary with the warning, no envelope" =
   withStaleRoot
     [("panic_test.mdk", panicTestSrc)]
-    (dir => withSpawn (underStaleRoot "\{dir}/root" "1" [
-      "test",
-      "--json",
-      "--engines",
-      "eval",
-      "\{dir}/panic_test.mdk",
-    ]) ((code, out, err) => expectAll [
-      expectNotEqual 0 code,
-      expectEqual "" (trim out),
-      expectTrue (contains staleNeedle err),
-      expectEqual None (jsonMember "files" err),
-    ]))
+    (dir => withSpawn
+      (underStaleRoot "\{dir}/root" "1" [
+        "test",
+        "--json",
+        "--engines",
+        "eval",
+        "\{dir}/panic_test.mdk",
+      ])
+      ((code, out, err) => expectAll [
+        expectNotEqual 0 code,
+        expectEqual "" (trim out),
+        expectTrue (contains staleNeedle err),
+        expectNone (jsonMember "files" err),
+      ]))
 
 test "run --json on a stale binary still carries the notice in its envelope" =
   withStaleRoot
     [("panic.mdk", panicMainSrc)]
-    (dir => withSpawn (underStaleRoot "\{dir}/root" "" [
-      "run",
-      "--json",
-      "\{dir}/panic.mdk",
-    ]) ((code, _, err) => expectAll [
-      expectNotEqual 0 code,
-      expectEqual
-        (Some True)
-        (map (isStringWith staleNeedle) (jsonMember "staleBinary" err)),
-    ]))
+    (dir => withSpawn
+      (underStaleRoot "\{dir}/root" "" [
+        "run",
+        "--json",
+        "\{dir}/panic.mdk",
+      ])
+      ((code, _, err) => expectAll [
+        expectNotEqual 0 code,
+        expectEqual
+          (Some True)
+          (map (isStringWith staleNeedle) (jsonMember "staleBinary" err)),
+      ]))
 
 test "a --json type-error refusal on a stale binary prints the notice as prose" =
   withStaleRoot
     [("ill.mdk", illTypedSrc)]
-    (dir => withSpawn (underStaleRoot "\{dir}/root" "" [
-      "test",
-      "--json",
-      "\{dir}/ill.mdk",
-    ]) ((code, out, err) => expectAll [
-      expectEqual 1 code,
-      expectEqual None (jsonMember "seed" out),
-      expectTrue (contains staleNeedle err),
-    ]))
+    (dir => withSpawn
+      (underStaleRoot "\{dir}/root" "" [
+        "test",
+        "--json",
+        "\{dir}/ill.mdk",
+      ])
+      ((code, out, err) => expectAll [
+        expectEqual 1 code,
+        expectNone (jsonMember "seed" out),
+        expectTrue (contains staleNeedle err),
+      ]))
 
 -- A parse error under `--json` is a report on stdout whose `typeError` is the
 -- located refusal the human arm prints: no seed line, the human arm's exit status.
 parseRefusalRow : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-parseRefusalRow dir root = withSpawn (underStaleRoot root "" [
-  "test",
-  "\{dir}/bad.mdk",
-]) ((humanCode, _, _) => withSpawn (underStaleRoot root "" [
-  "test",
-  "--json",
-  "\{dir}/bad.mdk",
-]) ((code, out, err) => expectAll [
-  expectEqual humanCode code,
-  expectEqual None (jsonMember "seed" out),
-  expectEqual [] (seedLines (lines err)),
-  expectEqual
-    (Some True)
-    (map
-      (isStringWith
-        "error: \{dir}/bad.mdk:1:5: expected a complete parenthesized expression")
-      (jsonMember "typeError" out)),
-]))
+parseRefusalRow dir root = withSpawn
+  (underStaleRoot root "" [
+    "test",
+    "\{dir}/bad.mdk",
+  ])
+  ((humanCode, _, _) => withSpawn
+    (underStaleRoot root "" [
+      "test",
+      "--json",
+      "\{dir}/bad.mdk",
+    ])
+    ((code, out, err) => expectAll [
+      expectEqual humanCode code,
+      expectNone (jsonMember "seed" out),
+      expectEqual [] (seedLines (lines err)),
+      expectEqual
+        (Some True)
+        (map
+          (isStringWith
+            "error: \{dir}/bad.mdk:1:5: expected a complete parenthesized expression")
+          (jsonMember "typeError" out)),
+    ]))
 
 -- What `medaka test --json` of a file that is not there says is a report too.
 test "a target that cannot be read is a report under --json, with nothing on stderr" = withScratchDir
-  (dir => withSpawn (underStaleRoot (underRoot ".") "" [
-    "test",
-    "--json",
-    "\{dir}/none.mdk",
-  ]) ((code, out, err) => expectAll [
-    expectEqual 1 code,
-    expectEqual "" err,
-    expectEqual
-      (Some True)
-      (map
-        (isStringWith "none.mdk: No such file or directory")
-        (jsonMember "typeError" out)),
-  ]))
+  (dir => withSpawn
+    (underStaleRoot (underRoot ".") "" [
+      "test",
+      "--json",
+      "\{dir}/none.mdk",
+    ])
+    ((code, out, err) => expectAll [
+      expectEqual 1 code,
+      expectEqual "" err,
+      expectEqual
+        (Some True)
+        (map
+          (isStringWith "none.mdk: No such file or directory")
+          (jsonMember "typeError" out)),
+    ]))
 
 -- `run --json` answers on stderr, and what `check --json` says of a program that
 -- does not parse, load or check is what it says there.
@@ -2092,21 +2145,24 @@ test "run --json of a program that cannot run is check --json's envelope on stde
         (map
           (name => (
             name,
-            withSpawn (underStaleRoot (underRoot ".") "" [
-              "check",
-              "--json",
-              "\{dir}/\{name}.mdk",
-            ]) ((_, checked, _) => withSpawn (underStaleRoot (underRoot
-              ".") "" [
-              "run",
-              "--json",
-              "\{dir}/\{name}.mdk",
-            ]) ((code, out, err) => expectAll [
-              expectEqual 1 code,
-              expectEqual "" out,
-              expectNotEqual None (jsonMember "files" checked),
-              expectEqual checked err,
-            ])),
+            withSpawn
+              (underStaleRoot (underRoot ".") "" [
+                "check",
+                "--json",
+                "\{dir}/\{name}.mdk",
+              ])
+              ((_, checked, _) => withSpawn
+                (underStaleRoot (underRoot ".") "" [
+                  "run",
+                  "--json",
+                  "\{dir}/\{name}.mdk",
+                ])
+                ((code, out, err) => expectAll [
+                  expectEqual 1 code,
+                  expectEqual "" out,
+                  expectNotEqual None (jsonMember "files" checked),
+                  expectEqual checked err,
+                ])),
           ))
           ["parse", "load", "imports", "ill", "missing"]))
 
@@ -2118,15 +2174,17 @@ test "a parse error under --json is a report that holds the located refusal, on 
 test "a parse error under --json is a report that holds the located refusal, with the notice on stderr, on a stale root" =
   withStaleRoot
     [("bad.mdk", badParseSrc)]
-    (dir => withSpawn (underStaleRoot "\{dir}/root" "" [
-      "test",
-      "--json",
-      "\{dir}/bad.mdk",
-    ]) ((_, _, err) => expectAll [
-      expectTrue (startsWith "warning: " err),
-      expectTrue (contains staleNeedle err),
-      parseRefusalRow dir "\{dir}/root",
-    ]))
+    (dir => withSpawn
+      (underStaleRoot "\{dir}/root" "" [
+        "test",
+        "--json",
+        "\{dir}/bad.mdk",
+      ])
+      ((_, _, err) => expectAll [
+        expectTrue (startsWith "warning: " err),
+        expectTrue (contains staleNeedle err),
+        parseRefusalRow dir "\{dir}/root",
+      ]))
 
 -- A test file that is a link into a nested package imports as the package its
 -- real file lies in: `app/lnk_test.mdk` points at `app/sub/h_test.mdk`, and
@@ -2210,15 +2268,17 @@ test "trim" = expectEqual "ok" (answer " ok ")
       ),
     ])
     Err e => fail e
-    Ok () => withSpawn (runVerb (medakaBin ()) [
-      "test",
-      "--engines",
-      "vm",
-      "\{dir}/sample_test.mdk",
-    ]) ((code, out, err) => expectAll [
-      labelFail err (expectEqual 0 code),
-      expectTrue (contains "1/1 passed" out),
-    ]))
+    Ok () => withSpawn
+      (runVerb (medakaBin ()) [
+        "test",
+        "--engines",
+        "vm",
+        "\{dir}/sample_test.mdk",
+      ])
+      ((code, out, err) => expectAll [
+        labelFail err (expectEqual 0 code),
+        expectTrue (contains "1/1 passed" out),
+      ]))
 
 -- Stage [files] under [dirs], run `medaka test` on [target], and expect exit 1
 -- with each of [needles] on stderr and every check [extra] derives from the
@@ -2233,15 +2293,15 @@ faultRowWith : (String -> String -> List Expectation) ->
 faultRowWith extra dirs files target needles dir =
   match stageProject dir dirs files
     Err e => fail e
-    Ok () => withSpawn (seededTest None [
-      "\{dir}/\{target}",
-    ]) ((code, out, err) =>
-      expectAll
-        ([
-            expectEqual 1 code,
-            expectTextContainsAll needles err,
-          ]
-          ++ extra out err))
+    Ok () => withSpawn
+      (seededTest None ["\{dir}/\{target}"])
+      ((code, out, err) =>
+        expectAll
+          ([
+              expectEqual 1 code,
+              expectTextContainsAll needles err,
+            ]
+            ++ extra out err))
 
 -- Every text in [absent] is missing from [text].
 lacking : List String -> String -> List Expectation
@@ -2563,13 +2623,15 @@ test "a panic in a property's body names the property's line" =
       let target = "\{dir}/prop_body_panic.mdk"
       expectAll
         (map
-          (engine => withSpawn (seededTest (Some 7) [
-            "--engines", engine, target
-          ]) ((_, out, _) => expectAll [
-            expectTrue
-              (contains "\{target}:5 (in the property there, reprinted at" out),
-            expectTrue (contains "Testing \"holds\" [\{engine}] ... OK" out),
-          ]))
+          (engine => withSpawn
+            (seededTest (Some 7) ["--engines", engine, target])
+            ((_, out, _) => expectAll [
+              expectTrue
+                (contains
+                  "\{target}:5 (in the property there, reprinted at"
+                  out),
+              expectTrue (contains "Testing \"holds\" [\{engine}] ... OK" out),
+            ]))
           ["native", "vm"]))
 
 secondOf3 : (a, b, c) -> b
@@ -2644,14 +2706,15 @@ test "the first VM refusal of a subprocess names every policy line the file need
             (contains
               "the policy writes under `[agent.capabilities]`: `Clock = true`, `Env = [\"HOME\"]`, `Exec = true`"
               (secondOf3 ran))),
-        withSpawn (seededTest (Some 7) [
-          "--engines",
-          "vm",
-          "--policy",
-          "\{dir}/p.toml",
-          target,
-        ]) ((code, _, _) =>
-          expectEqual 0 code),
+        withSpawn
+          (seededTest (Some 7) [
+            "--engines",
+            "vm",
+            "--policy",
+            "\{dir}/p.toml",
+            target,
+          ])
+          ((code, _, _) => expectEqual 0 code),
       ])
 
 -- Two tests over one helper that reaches two of a subprocess's built-ins.
@@ -2784,19 +2847,21 @@ test "the cases a property draws are the runner's, so no policy has to grant the
       ("pure_test.mdk", purePropsSrc),
       ("read_only.toml", readOnlyPolicySrc),
     ]
-    (dir => withSpawn (seededTest (Some 7) [
-      "--engines",
-      "vm",
-      "--policy",
-      "\{dir}/read_only.toml",
-      "\{dir}/pure_test.mdk",
-    ]) ((code, out, err) => expectAll [
-      expectEqual "" err,
-      expectTrue (not (contains "Rand" out)),
-      expectTrue (contains "adding zero changes nothing\" [vm] ... OK" out),
-      expectTrue (contains "total 3/3 passed" out),
-      expectEqual 0 code,
-    ]))
+    (dir => withSpawn
+      (seededTest (Some 7) [
+        "--engines",
+        "vm",
+        "--policy",
+        "\{dir}/read_only.toml",
+        "\{dir}/pure_test.mdk",
+      ])
+      ((code, out, err) => expectAll [
+        expectEqual "" err,
+        expectTrue (not (contains "Rand" out)),
+        expectTrue (contains "adding zero changes nothing\" [vm] ... OK" out),
+        expectTrue (contains "total 3/3 passed" out),
+        expectEqual 0 code,
+      ]))
 
 -- A label the file declares under the name of one the runner performs.
 ownRandSrc : String
@@ -2858,17 +2923,19 @@ test "the runner's own output admits no label of the file's own spelled Stdout" 
       ("stdout_test.mdk", ownStdoutSrc),
       ("read_only.toml", readOnlyPolicySrc),
     ]
-    (dir => withSpawn (seededTest (Some 7) [
-      "--engines",
-      "vm",
-      "--policy",
-      "\{dir}/read_only.toml",
-      "\{dir}/stdout_test.mdk",
-    ]) ((code, out, _) => expectAll [
-      expectEqual 1 code,
-      expectTrue
-        (contains "a test performs <stdout_test.Stdout> via `act`, which" out),
-    ]))
+    (dir => withSpawn
+      (seededTest (Some 7) [
+        "--engines",
+        "vm",
+        "--policy",
+        "\{dir}/read_only.toml",
+        "\{dir}/stdout_test.mdk",
+      ])
+      ((code, out, _) => expectAll [
+        expectEqual 1 code,
+        expectTrue
+          (contains "a test performs <stdout_test.Stdout> via `act`, which" out),
+      ]))
 
 -- A doctest that writes [text] over [file] beside it, ahead of a test that reads a file
 -- the policy does not grant.
@@ -2891,22 +2958,24 @@ withRewritingRun : List (String, String) ->
   (String -> String) ->
   ((Int, String, String) -> <Exec, IO> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-withRewritingRun files source check = withFixtures ((
-    "p.toml",
-    "[agent.capabilities]\nFileWrite = \"*\"\n",
-  )
-  :: files) (dir => match writeFile "\{dir}/rewriting.mdk" (source dir)
-  Err e => fail e
-  Ok _ =>
-    withSpawn
-      (seededTest (Some 7) [
-        "--engines",
-        "vm",
-        "--policy",
-        "\{dir}/p.toml",
-        "\{dir}/rewriting.mdk",
-      ])
-      check)
+withRewritingRun files source check = withFixtures
+  ((
+      "p.toml",
+      "[agent.capabilities]\nFileWrite = \"*\"\n",
+    )
+    :: files)
+  (dir => match writeFile "\{dir}/rewriting.mdk" (source dir)
+    Err e => fail e
+    Ok _ =>
+      withSpawn
+        (seededTest (Some 7) [
+          "--engines",
+          "vm",
+          "--policy",
+          "\{dir}/p.toml",
+          "\{dir}/rewriting.mdk",
+        ])
+        check)
 
 test "a test that rewrites the policy file changes nothing for the tests after it" =
   withRewritingRun
@@ -2976,17 +3045,19 @@ test "widens" =
 """
       match writeFile "\{dir}/a_test.mdk" widening
         Err e => fail e
-        Ok _ => withSpawn (seededTest (Some 7) [
-          "--engines",
-          "vm",
-          "--policy",
-          "\{dir}/p.toml",
-          dir,
-        ]) ((code, out, _) => expectAll [
-          expectEqual 1 code,
-          expectTrue (contains "a_test.mdk: 1/1 passed" out),
-          expectTrue (contains "a test performs <Clock>" out),
-        ]))
+        Ok _ => withSpawn
+          (seededTest (Some 7) [
+            "--engines",
+            "vm",
+            "--policy",
+            "\{dir}/p.toml",
+            dir,
+          ])
+          ((code, out, _) => expectAll [
+            expectEqual 1 code,
+            expectTrue (contains "a_test.mdk: 1/1 passed" out),
+            expectTrue (contains "a test performs <Clock>" out),
+          ]))
 
 -- A test that reads the clock.
 clockSrc : String
@@ -3001,17 +3072,19 @@ test "a policy too long to hand to a spawned run is refused before any test runs
   let long = stringJoin "" (map (_ => comment) [1..=2500])
   withFixtures
     [("p.toml", "[agent.capabilities]\n\{long}"), ("a_test.mdk", clockSrc)]
-    (dir => withSpawn (seededTest (Some 7) [
-      "--engines",
-      "vm",
-      "--policy",
-      "\{dir}/p.toml",
-      "\{dir}/a_test.mdk",
-    ]) ((code, out, err) => expectAll [
-      expectEqual 1 code,
-      expectEqual "" out,
-      expectTrue (contains "is longer than 100000 bytes" err),
-    ]))
+    (dir => withSpawn
+      (seededTest (Some 7) [
+        "--engines",
+        "vm",
+        "--policy",
+        "\{dir}/p.toml",
+        "\{dir}/a_test.mdk",
+      ])
+      ((code, out, err) => expectAll [
+        expectEqual 1 code,
+        expectEqual "" out,
+        expectTrue (contains "is longer than 100000 bytes" err),
+      ]))
 
 test "a second policy is refused, not ignored" =
   withPolicyRun
@@ -3038,21 +3111,23 @@ test "a refusal every property of a file shares is printed under the first only"
       ("props_test.mdk", spawningPropsSrc),
       ("read_only.toml", readOnlyPolicySrc),
     ]
-    (dir => withSpawn (seededTest (Some 7) [
-      "--engines",
-      "vm",
-      "--policy",
-      "\{dir}/read_only.toml",
-      "\{dir}/props_test.mdk",
-    ]) ((code, out, _) => expectAll [
-      expectEqual 1 code,
-      expectEqual 1 (countOccurrences "a test performs <Exec>" out),
-      expectEqual 1 (countOccurrences "help: grant it" out),
-      expectTrue
-        (contains
-          "Testing \"true stays quiet\" [vm] ... FAILED (the same error as \"true is quiet\", above)"
-          out),
-    ]))
+    (dir => withSpawn
+      (seededTest (Some 7) [
+        "--engines",
+        "vm",
+        "--policy",
+        "\{dir}/read_only.toml",
+        "\{dir}/props_test.mdk",
+      ])
+      ((code, out, _) => expectAll [
+        expectEqual 1 code,
+        expectEqual 1 (countOccurrences "a test performs <Exec>" out),
+        expectEqual 1 (countOccurrences "help: grant it" out),
+        expectTrue
+          (contains
+            "Testing \"true stays quiet\" [vm] ... FAILED (the same error as \"true is quiet\", above)"
+            out),
+      ]))
 
 test "a policy is refused for an engine nothing holds to it" = expectAll [
   withPolicyRun
@@ -3098,26 +3173,28 @@ test "a directory run hands the policy to each file's own run" =
       ("spawning_test.mdk", spawningTestSrc),
       ("exec.toml", execPolicySrc),
     ]
-    (dir => withSpawn (seededTest (Some 7) [
-      "--engines",
-      "vm",
-      "--policy",
-      "\{dir}/exec.toml",
-      dir,
-    ]) ((code, out, _) => expectAll [
-      expectTrue (contains "1/1 passed" out),
-      expectTrue (not (contains "refuses it" out)),
-      expectEqual 0 code,
-    ]))
+    (dir => withSpawn
+      (seededTest (Some 7) [
+        "--engines",
+        "vm",
+        "--policy",
+        "\{dir}/exec.toml",
+        dir,
+      ])
+      ((code, out, _) => expectAll [
+        expectTrue (contains "1/1 passed" out),
+        expectTrue (not (contains "refuses it" out)),
+        expectEqual 0 code,
+      ]))
 
 -- `medaka test` over [args] without and then with --quiet, both under seed 7.
 withQuietPair : List String ->
   ((Int, String, String) -> (Int, String, String) -> <Exec, IO> Expectation) ->
   <Exec, IO> Expectation
-withQuietPair args check = withSpawn (seededTest
-  (Some 7)
-  args) (loud => withSpawn (seededTest (Some 7) (args ++ ["--quiet"])) (quiet =>
-  check loud quiet))
+withQuietPair args check = withSpawn
+  (seededTest (Some 7) args)
+  (loud => withSpawn (seededTest (Some 7) (args ++ ["--quiet"])) (quiet =>
+    check loud quiet))
 
 -- The quiet run is the loud one minus its passing lines: same exit code, same
 -- stderr, strictly fewer lines of stdout.
@@ -3155,39 +3232,41 @@ test "--quiet prints a failing run's report as the loud one minus the passes, ex
     [("quiet_mixed.mdk", quietMixedSrc)]
     (dir =>
       let target = "\{dir}/quiet_mixed.mdk"
-      withSpawn (seededTest (Some 7) [
-        "--engines", "eval", "--quiet", target
-      ]) ((_, out, _) =>
-        expectEqual
-          [
-            "",
-            "\{target}: 2/2 passed",
-            "",
-            "\{target}: properties 1/1 passed",
-            "  FAIL \{target}:16: third fails [eval]",
-            "       expected 1 but got 2",
-            "",
-            "\{target}: 2/3 passed (1 failed, 0 errors, 0 known-red)",
-            "",
-            "\{target}: total 5/6 passed (1 failed)",
-            seedLineFor 7,
-            "",
-          ]
-          (lines out)))
+      withSpawn
+        (seededTest (Some 7) ["--engines", "eval", "--quiet", target])
+        ((_, out, _) =>
+          expectEqual
+            [
+              "",
+              "\{target}: 2/2 passed",
+              "",
+              "\{target}: properties 1/1 passed",
+              "  FAIL \{target}:16: third fails [eval]",
+              "       expected 1 but got 2",
+              "",
+              "\{target}: 2/3 passed (1 failed, 0 errors, 0 known-red)",
+              "",
+              "\{target}: total 5/6 passed (1 failed)",
+              seedLineFor 7,
+              "",
+            ]
+            (lines out)))
 
 test "a run whose filter leaves no property prints no property count" =
   withFixtures
     [("quiet_mixed.mdk", quietMixedSrc)]
-    (dir => withSpawn (seededTest (Some 7) [
-      "--engines",
-      "eval",
-      "--filter",
-      "third",
-      "\{dir}/quiet_mixed.mdk",
-    ]) ((_, out, _) => expectAll [
-      expectTrue (contains "third fails [eval]" out),
-      expectFalse (contains ": properties " out),
-    ]))
+    (dir => withSpawn
+      (seededTest (Some 7) [
+        "--engines",
+        "eval",
+        "--filter",
+        "third",
+        "\{dir}/quiet_mixed.mdk",
+      ])
+      ((_, out, _) => expectAll [
+        expectTrue (contains "third fails [eval]" out),
+        expectFalse (contains ": properties " out),
+      ]))
 
 test "--quiet keeps the panicking test named: failing rows on a compiled engine, the runtime's own error under the interpreter" =
   withFixtures
@@ -3234,16 +3313,17 @@ test "a test after the one that panicked still runs, and the panic names the tes
       let target = "\{dir}/quiet_panic.mdk"
       expectAll
         (map
-          (engine => withSpawn (seededTest (Some 7) [
-            "--engines", engine, target
-          ]) ((_, out, _) => expectAll [
-            expectTrue
-              (contains "ok   \{target}:7: never reached [\{engine}]" out),
-            expectTrue (contains "FAIL \{target}:5: blows up [\{engine}]" out),
-            expectTrue
-              (contains "\{target}:5 (in the test there, reprinted at" out),
-            expectTrue (contains "2/3 passed" out),
-          ]))
+          (engine => withSpawn
+            (seededTest (Some 7) ["--engines", engine, target])
+            ((_, out, _) => expectAll [
+              expectTrue
+                (contains "ok   \{target}:7: never reached [\{engine}]" out),
+              expectTrue
+                (contains "FAIL \{target}:5: blows up [\{engine}]" out),
+              expectTrue
+                (contains "\{target}:5 (in the test there, reprinted at" out),
+              expectTrue (contains "2/3 passed" out),
+            ]))
           ["native", "vm"]))
 
 test "--quiet reaches every file of a directory run" =
@@ -3261,15 +3341,17 @@ test "--quiet reaches every file of a directory run" =
 test "--quiet with --json is a usage error that says the two do not combine" =
   withFixtures
     [("ok_test.mdk", passTestSrc)]
-    (dir => withSpawn (seededTest None [
-      "--json",
-      "--quiet",
-      "\{dir}/ok_test.mdk",
-    ]) ((code, out, err) => expectAll [
-      expectEqual 1 code,
-      expectEqual "" out,
-      expectTrue (contains "--quiet and --json do not combine" err),
-    ]))
+    (dir => withSpawn
+      (seededTest None [
+        "--json",
+        "--quiet",
+        "\{dir}/ok_test.mdk",
+      ])
+      ((code, out, err) => expectAll [
+        expectEqual 1 code,
+        expectEqual "" out,
+        expectTrue (contains "--quiet and --json do not combine" err),
+      ]))
 
 -- The fault of a package keeps every file of it from running, so it is said
 -- once with their count, and no runner is said to have died.  The project
@@ -3534,22 +3616,24 @@ test "a test that writes over the built test object gets nothing of it run" =
       Err _ => fail "could not make the scratch root \{dir}/tmp"
       Ok _ => match writeFile "\{dir}/swap_test.mdk" (swappingSrc "\{dir}/tmp")
         Err e => fail e
-        Ok _ => withSpawn (seededTestEnv
-          ["TMPDIR=\{dir}/tmp"]
-          (Some 7)
-          [
-            "--engines",
-            "vm",
-            "--policy",
-            "\{dir}/p.toml",
-            "\{dir}/swap_test.mdk",
-          ]) ((code, out, _) => expectAll [
-          expectEqual 1 code,
-          expectTextContainsAll
+        Ok _ => withSpawn
+          (seededTestEnv
+            ["TMPDIR=\{dir}/tmp"]
+            (Some 7)
             [
-              "abort after the write",
-              "is not the one this run built; nothing of it was run",
-              "0/2 passed",
-            ]
-            out,
-        ]))
+              "--engines",
+              "vm",
+              "--policy",
+              "\{dir}/p.toml",
+              "\{dir}/swap_test.mdk",
+            ])
+          ((code, out, _) => expectAll [
+            expectEqual 1 code,
+            expectTextContainsAll
+              [
+                "abort after the write",
+                "is not the one this run built; nothing of it was run",
+                "0/2 passed",
+              ]
+              out,
+          ]))

@@ -12,7 +12,7 @@ import frontend.resolve.{
 import frontend.resolve_error_text.{resErrorCode}
 import types.typecheck.{
   defaultDriveInputs, checkOneDiags, checkOneSchemeFullK,
-  checkModulesDiagsChain, ModDiags, TcDiag(..), tcCode, tcMsg
+  checkModulesDiagsChain, ModDiags(..), TcDiag(..), tcCode, tcMsg
 }
 import types.repr.{Scheme(..), ppScheme}
 import types.effect_rows.{effrowLabels, rowFlat}
@@ -959,7 +959,7 @@ diagCodeTexts diags =
   filter (/= "T-TOPLEVEL-EFFECT") (map (d => codeText (tcCode d)) diags)
 
 moduleDiagCodes : ModDiags -> List String
-moduleDiagCodes (_, (_, errors, _)) = diagCodeTexts errors
+moduleDiagCodes (ModDiags { errors, ... }) = diagCodeTexts errors
 
 moduleErrorDiags : String -> String -> List TcDiag
 moduleErrorDiags provider entry =
@@ -975,7 +975,7 @@ moduleErrorDiags provider entry =
   flatMap moduleErrorsIn results
 
 moduleErrorsIn : ModDiags -> List TcDiag
-moduleErrorsIn (_, (_, errors, _)) = errors
+moduleErrorsIn (ModDiags { errors, ... }) = errors
 
 diagSpan : TcDiag -> (Int, Int, Int, Int)
 diagSpan (TcDiag _ _ (Some (Loc _ startLine startCol endLine endCol)) _ _ _ _) =
@@ -1084,20 +1084,20 @@ test "a method nothing binds in a resolve-rejected module is an unbound-name dia
   -- `import m.{I}` binds the interface, not its method `pick` (L2): resolve
   -- rejects the bare `pick`, and the drive answers it as it answers a value
   -- nothing binds (`T-UNBOUND`).
-  let resolved = resolveGraph (openWalk
-    []
-    (desugar (parseLocated effectPrelude))) [
-    ("method", desugar (parseLocated aliasPickMethod)),
-    (
-      "entry",
-      desugar
-        (parseLocated
-          """import method.{AliasPick}
+  let resolved = resolveGraph
+    (openWalk [] (desugar (parseLocated effectPrelude)))
+    [
+      ("method", desugar (parseLocated aliasPickMethod)),
+      (
+        "entry",
+        desugar
+          (parseLocated
+            """import method.{AliasPick}
 main : Int
 main = pick 1 "x"
 """),
-    ),
-  ]
+      ),
+    ]
   let diags =
     flatMap
       moduleErrorsIn

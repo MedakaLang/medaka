@@ -12,9 +12,11 @@ import driver.diagnostics.{
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.diag_text.{readFileSafe}
 import driver.diag_json.{cjAllToJson, cjFoldIntoFile}
-import driver.diag_report.{readDiagSrc, relDiagPath, relDiagTriple}
+import driver.diag_report.{readDiagSrc, relDiagPath, relFileDiags}
 import driver.main_shape.{mainShapeWarnings}
-import driver.diagnostic_value.{anyErrorIn, Diag(..), DiagId(..), diagIsError}
+import driver.diagnostic_value.{
+  anyErrorIn, FileDiags(..), Diag(..), DiagId(..), diagIsError
+}
 import support.diag_codes.{DiagCode(..)}
 import driver.errors_beside.{errorsBeside}
 import types.serve_policy.{ServedLibraries(..), noServedLibraries}
@@ -27,8 +29,8 @@ import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..), TraceSink}
 import types.target_profile.{selectedProfile}
 import driver.loader.{
-  LoadError(..), LoadedDecls, ModuleParser, OverrideNote(..), textEntry,
-  loadProgramFilesUsing, dropPathTriple, projectTrust, stdlibOwnership,
+  LoadError(..), LoadedDecls(..), ModuleParser, OverrideNote(..), textEntry,
+  loadProgramFilesUsing, idAndDecls, projectTrust, stdlibOwnership,
   targetSearchRoots, availableModulesText, entryDirectory, importWritten,
   missingModuleHelp, findProjectRootOrSelf, siblingPairsOf
 }
@@ -42,11 +44,16 @@ import backend.llvm_symbols as LlvmSymbols
 
 -- The envelope of a file that does not parse, with the errors' typed edits.
 cjParseErrJson : TextJudge -> String -> String -> ParseError -> <IO> String
-cjParseErrJson judge target src e =
-  cjAllToJson [(target, src, errorsBeside (judge target) target src e)]
+cjParseErrJson judge target src e = cjAllToJson [
+  FileDiags {
+    path = target,
+    source = src,
+    diags = errorsBeside (judge target) target src e,
+  },
+]
 
 -- A `check --json` envelope, before it is serialized.  Nearly every shape is
--- the ordinary (file, source, diagnostics) triples `cjAllToJson` renders, and
+-- the ordinary per-file diagnostics `cjAllToJson` renders, and
 -- `CjParts` also carries the ENTRY's path key — the value a caller needs to
 -- fold diagnostics of its own into the right file's bucket, since the
 -- multi-module arm relativizes paths.  The located parse-error envelope is
@@ -54,12 +61,12 @@ cjParseErrJson judge target src e =
 -- `hasErr = True`, which is why no caller has to fold into it.
 public export data CheckJson =
   | CjRendered String
-  | CjParts String (List (String, String, List Diag))
+  | CjParts String (List FileDiags)
 
 export
 ppCheckJson : CheckJson -> String
 ppCheckJson (CjRendered json) = json
-ppCheckJson (CjParts _ triples) = cjAllToJson triples
+ppCheckJson (CjParts _ files) = cjAllToJson files
 
 -- The single-module envelope over a module's whole diagnostic list: the
 -- main-shape warning joins it only on a clean program.  `decls` are the
@@ -69,7 +76,12 @@ cjSingleParts : String -> String -> List Decl -> List Diag -> (CheckJson, Bool)
 cjSingleParts target src decls diags =
   let hasErr = anyList diagIsError diags
   let mainWarns = if hasErr then [] else mainShapeWarnings [] [] [] decls
-  (CjParts target [(target, src, diags ++ mainWarns)], hasErr)
+  (
+    CjParts target [
+      FileDiags { path = target, source = src, diags = diags ++ mainWarns },
+    ],
+    hasErr,
+  )
 
 -- The parser receives each module's path and exact source. Only a successful
 -- load hands the graph and its stdlib ownership to the interface reader.
@@ -122,21 +134,22 @@ checkJsonFileParts files allowInternal prelude target =
         prelude
         target
         modsWithPath
-        (served headed => DriveUnblockedServed (chainKeyOf
-          target
-          roots) NoSteps ServedFront {
-          sfServed = served,
-          sfHeaded = headed,
-          sfFull = _ => frontProgramOf modsWithPath [],
-        })
+        (served headed => DriveUnblockedServed
+          (chainKeyOf target roots)
+          NoSteps
+          ServedFront {
+            sfServed = served,
+            sfHeaded = headed,
+            sfFull = _ => frontProgramOf modsWithPath [],
+          })
       let (cj, hasErr) = match modsWithPath
-        [(_, _, decls)] =>
+        [LoadedDecls { decls, ... }] =>
           cjSingleParts target src decls (flatMap snd front.foDiags)
         _ =>
           cjGraphParts
             target
             stdlibDir
-            (map dropPathTriple modsWithPath)
+            (map idAndDecls modsWithPath)
             front.foDiags
       (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
 
@@ -174,10 +187,8 @@ loadJudgement stdlibDir text target le =
 
 -- The diagnostics [buckets] hold of the module [entry].
 export
-entryBucket : (String, String, List Decl) ->
-  List (String, List Diag) ->
-  List Diag
-entryBucket (_, path, _) buckets = optionOr [] (lookupAssoc path buckets)
+entryBucket : LoadedDecls -> List (String, List Diag) -> List Diag
+entryBucket entry buckets = optionOr [] (lookupAssoc entry.path buckets)
 
 -- The front end of `check --json` over the loaded program [modsWithPath], under the
 -- policy [policyOf] makes of the modules served from files and whether they are held
@@ -192,7 +203,7 @@ checkedFront : CheckFiles ->
 checkedFront files allowInternal prelude target modsWithPath policyOf =
   let stdlibDir = prelude.pnStdlibDir
   let roots = targetSearchRoots stdlibDir target
-  let mods = map dropPathTriple modsWithPath
+  let mods = map idAndDecls modsWithPath
   -- One trust set guards every module count, as in the human report.
   let (trusted, classes) = projectTrust target roots stdlibDir mods
   -- Who may stamp an FFI declaration: by the stdlib's root alone, where `trusted`
@@ -249,31 +260,30 @@ checkJsonText prelude src =
             stdlibDir)
       (cjLoadFailure judge textEntry src stdlibDir le, True)
     Ok (modsWithPath, _) => match modsWithPath
-      [(_, _, decls)] =>
+      [LoadedDecls { decls, ... }] =>
         cjSingleParts textEntry src decls (flatMap snd analysis.paDiags)
       _ =>
         cjGraphParts
           textEntry
           stdlibDir
-          (map dropPathTriple modsWithPath)
+          (map idAndDecls modsWithPath)
           analysis.paDiags
 
 -- [cj] with the notes of the replaced requirements added, each to the entry of
 -- its manifest.  A rendered envelope is a load failure, which has no notes.
 export
 cjWithOverrideNotes : List OverrideNote -> CheckJson -> CheckJson
-cjWithOverrideNotes notes (CjParts key triples) =
-  CjParts key (fold (acc n => addNoteTriple n acc) triples notes)
+cjWithOverrideNotes notes (CjParts key files) =
+  CjParts key (fold (acc n => addNote n acc) files notes)
 cjWithOverrideNotes _ cj = cj
 
-addNoteTriple : OverrideNote ->
-  List (String, String, List Diag) ->
-  List (String, String, List Diag)
-addNoteTriple n triples =
-  if anyList ((f, _, _) => f == n.onFile) triples then
-    cjFoldIntoFile n.onFile [overrideDiag n] triples
+addNote : OverrideNote -> List FileDiags -> List FileDiags
+addNote n files =
+  if anyList (file => file.path == n.onFile) files then
+    cjFoldIntoFile n.onFile [overrideDiag n] files
   else
-    triples ++ [(n.onFile, "", [overrideDiag n])]
+    files
+      ++ [FileDiags { path = n.onFile, source = "", diags = [overrideDiag n] }]
 
 -- The notes on stderr, each as the line it is.
 -- An entry the loader could not load: its own parse error if it has one, else
@@ -317,11 +327,11 @@ cjGraphParts target stdlibDir mods results =
   let mainWarns = match (hasErr, map snd (last mods))
     (False, Some edecls) => mainShapeWarnings [] [] [] edecls
     _ => []
-  let triples = map readDiagSrc results
+  let files = map readDiagSrc results
   let root = dirOf stdlibDir
-  let relTriples = map (relDiagTriple root) triples
+  let relFiles = map (relFileDiags root) files
   let entryKey = relDiagPath root target
-  (CjParts entryKey (cjFoldIntoFile entryKey mainWarns relTriples), hasErr)
+  (CjParts entryKey (cjFoldIntoFile entryKey mainWarns relFiles), hasErr)
 
 -- The envelope of a failed load, for an entry that parses.  A parse error of an
 -- imported module is under that module's file and rendered against its source.
@@ -337,7 +347,16 @@ checkJsonLoadErr judge target _ _ (LoadParseFailed mpath msrc pe) =
   (CjRendered (cjParseErrJson own mpath msrc pe), True)
 checkJsonLoadErr _ target src stdlibDir le =
   let (file, fsrc, d) = loadErrorDiag (Some stdlibDir) src target le
-  (CjParts target [(file, fsrc, [withModulesHelp stdlibDir le d])], True)
+  (
+    CjParts target [
+      FileDiags {
+        path = file,
+        source = fsrc,
+        diags = [withModulesHelp stdlibDir le d],
+      },
+    ],
+    True,
+  )
 
 -- [d], the diagnostic of the load fault [le], as a `--json` envelope carries it:
 -- an unknown module's has the available modules as its `help`.

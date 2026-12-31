@@ -56,12 +56,12 @@ ceRowTyparams : CeRow -> List String
 ceRowsOwnedBy : Int -> ClassEnv -> List CeRow
 ceRowsVisibleAt : Int -> ClassEnv -> List CeRow
 ceSlotKindsAt : RegKey -> Int -> Int -> ClassEnv -> Option (List Kind)
-classEnvDeclFact : Decl -> List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc)
-classEnvDeclFacts : List Decl -> List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc)
+classEnvDeclFact : Decl -> List IfaceFacts
+classEnvDeclFacts : List Decl -> List IfaceFacts
 classEnvFinish : ClassEnv -> ClassEnv
-classEnvModuleRows : GraphCtx -> List (TabKey, List Kind) -> Map String (List (TabKey, List Kind)) -> DeclEnvModule -> ClassEnv -> List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) -> List CeRow
+classEnvModuleRows : GraphCtx -> List (TabKey, List Kind) -> Map String (List (TabKey, List Kind)) -> DeclEnvModule -> ClassEnv -> List IfaceFacts -> List CeRow
 classEnvRowsFix : (List CeRow -> List CeRow) -> Int -> List CeRow -> List CeRow
-classEnvRowsOf : GraphCtx -> (ClassEnv -> KindReads) -> Int -> ClassEnv -> List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) -> List CeRow
+classEnvRowsOf : GraphCtx -> (ClassEnv -> KindReads) -> Int -> ClassEnv -> List IfaceFacts -> List CeRow
 constraintHeadsIn : Ty -> List String
 constraintKindUses : KindReads -> List (String, Kind) -> Constraint -> List (String, Kind)
 constraintSlotDispatchVar : List String -> Constraint -> List String
@@ -186,11 +186,11 @@ ifaceRowUnder : ExportView -> Map String (List (String, List String)) -> List De
 ifaceSlotKinds : Int -> Int -> List (List Ty, List String) -> List Kind
 ifaceTabKey : TyConOrigin -> String -> TabKey
 implAccFinish : ImplAcc -> ImplEnv
-implDeclFact : Decl -> List (IfaceRef, List Ty, List Require, List String, ImplSource)
-implDeclFacts : List Decl -> List (IfaceRef, List Ty, List Require, List String, ImplSource)
+implDeclFact : Decl -> List ImplFacts
+implDeclFacts : List Decl -> List ImplFacts
 implMethodNameTc : ImplMethod -> String
 implRowHasReqs : List Require -> Bool
-implRowsOf : String -> Int -> Int -> List (IfaceRef, List Ty, List Require, List String, ImplSource) -> List ImplRow
+implRowsOf : String -> Int -> Int -> List ImplFacts -> List ImplRow
 implScopesOf : Map String Int -> Map String (Map String Unit) -> Map String ImplScope
 importLocFor : Map String (Map String Unit) -> List Decl -> String -> Option Loc
 importLocOf : String -> Decl -> Option Loc
@@ -299,7 +299,7 @@ reexportedIfaceMethodsOf : Map String (List (String, List String)) -> UsePath ->
 reexportedMethodIdentsOf : MethodEnv -> UsePath -> List (String, Ident)
 reexportedMethodNames : List (String, List String) -> Map String (List (String, List String)) -> List Decl -> List String
 reexportedMethodsOf : List (String, List String) -> Map String (List (String, List String)) -> UsePath -> List String
-refersAhead : List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) -> Bool
+refersAhead : List IfaceFacts -> Bool
 removeAllS : List String -> List String -> List String
 requiredHeads : ImplRow -> List (IfaceRef, List Ty)
 requiredMethodNames : List IfaceMethod -> List String

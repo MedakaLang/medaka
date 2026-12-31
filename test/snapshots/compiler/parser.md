@@ -1,5 +1,5 @@
 # META
-source_lines=570
+source_lines=569
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/parser.mdk - from source text to declarations: the entry points
@@ -44,7 +44,7 @@ export import frontend.parse_positions.{
   positionsLastContentLine, positionsChainLines, declPosLine, declPosEndLine,
   declPosNameLoc, declPosChildLocs
 }
-import frontend.parse_positions.{positionsFromSpans}
+import frontend.parse_positions.{DeclTokens(..), positionsFromSpans}
 import frontend.lex_token.{isEofTok}
 import frontend.parse_decls.{parseDecl}
 
@@ -104,24 +104,23 @@ parseProgram = defer
 -- `Positions` (`parse_positions`) is built beside the parse from the token spans of
 -- its declarations, and the declarations themselves are the ones `parse` gives.
 
--- One declaration with the indexes of its first token and of the token after it.
-declWithSpan : Parser (Decl, Int, Int)
+declWithSpan : Parser DeclTokens
 declWithSpan = defer
   s <- getPos
   d <- parseDecl
   e <- getPos
-  deferPure (d, s, e)
+  deferPure (DeclTokens d s e)
 
 -- Program parse that records each decl's token span, mirroring parseProgram's
 -- skipNoise + many declThenNoise but threading spans.
-spanDeclThenNoise : Int -> Parser (Decl, Int, Int)
+spanDeclThenNoise : Int -> Parser DeclTokens
 spanDeclThenNoise first = defer
   inDeclColumn first
   ds <- declWithSpan
   skipNoise
   deferPure ds
 
-programWithSpans : Parser (List (Decl, Int, Int))
+programWithSpans : Parser (List DeclTokens)
 programWithSpans = defer
   skipNoise
   first <- getPos
@@ -183,11 +182,11 @@ parseSourceSyntaxPairs src tokList offPairList =
       Some (publishSource ctx spans)
     _ => None
 
-publishSource : ParseContext -> List (Decl, Int, Int) -> ParsedSource
+publishSource : ParseContext -> List DeclTokens -> ParsedSource
 publishSource ctx spans =
   let (commas, units) = contextCues ctx
   makeParsedSource
-    (map ((d, _s, _e) => d) spans)
+    (map (s => s.decl) spans)
     (positionsFromSpans
       (contextLineStarts ctx)
       (contextTokens ctx)
@@ -586,7 +585,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "LexedSource" true) (mem "lexSource" false) (mem "tokenize" false) (mem "tokenizeWithOffsetPairs" false))))
 (DUse true (UseGroup ("frontend" "parse_positions") ((mem "DeclPos" true) (mem "Positions" true) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "positionsLastContentLine" false) (mem "positionsChainLines" false) (mem "declPosLine" false) (mem "declPosEndLine" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false))))
-(DUse false (UseGroup ("frontend" "parse_positions") ((mem "positionsFromSpans" false))))
+(DUse false (UseGroup ("frontend" "parse_positions") ((mem "DeclTokens" true) (mem "positionsFromSpans" false))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "isEofTok" false))))
 (DUse false (UseGroup ("frontend" "parse_decls") ((mem "parseDecl" false))))
 (DTypeSig false "skipNoise" (TyApp (TyCon "Parser") (TyCon "Unit")))
@@ -606,11 +605,11 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "declThenNoise" ((PVar "first")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "inDeclColumn") (EVar "first"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseDecl")) (ELam ((PVar "d")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNoise")) (ELam (PWild) (EApp (EVar "deferPure") (EVar "d")))))))))
 (DTypeSig false "parseProgram" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "parseProgram" () (EApp (EApp (EVar "$core.deferThen") (EVar "skipNoise")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "first")) (EApp (EVar "many") (EApp (EVar "declThenNoise") (EVar "first"))))))))
-(DTypeSig false "declWithSpan" (TyApp (TyCon "Parser") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "declWithSpan" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseDecl")) (ELam ((PVar "d")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "e")) (EApp (EVar "deferPure") (ETuple (EVar "d") (EVar "s") (EVar "e"))))))))))
-(DTypeSig false "spanDeclThenNoise" (TyFun (TyCon "Int") (TyApp (TyCon "Parser") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int")))))
+(DTypeSig false "declWithSpan" (TyApp (TyCon "Parser") (TyCon "DeclTokens")))
+(DFunDef false "declWithSpan" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseDecl")) (ELam ((PVar "d")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "e")) (EApp (EVar "deferPure") (EApp (EApp (EApp (EVar "DeclTokens") (EVar "d")) (EVar "s")) (EVar "e"))))))))))
+(DTypeSig false "spanDeclThenNoise" (TyFun (TyCon "Int") (TyApp (TyCon "Parser") (TyCon "DeclTokens"))))
 (DFunDef false "spanDeclThenNoise" ((PVar "first")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "inDeclColumn") (EVar "first"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "declWithSpan")) (ELam ((PVar "ds")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNoise")) (ELam (PWild) (EApp (EVar "deferPure") (EVar "ds")))))))))
-(DTypeSig false "programWithSpans" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int")))))
+(DTypeSig false "programWithSpans" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "DeclTokens"))))
 (DFunDef false "programWithSpans" () (EApp (EApp (EVar "$core.deferThen") (EVar "skipNoise")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "first")) (EApp (EVar "many") (EApp (EVar "spanDeclThenNoise") (EVar "first"))))))))
 (DTypeSig true "parseWithPositions" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions"))))
 (DFunDef false "parseWithPositions" ((PVar "src")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "parse error"))) (EApp (EVar "parseWithPositionsOpt") (EVar "src"))))
@@ -622,8 +621,8 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "parseWithPositionsOptPairs" ((PVar "src") (PVar "tokList") (PVar "offPairList")) (EApp (EApp (EVar "map") (ELam ((PVar "parsed")) (ETuple (EApp (EVar "parsedDecls") (EVar "parsed")) (EApp (EVar "parsedPositions") (EVar "parsed"))))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "tokList")) (EVar "offPairList"))))
 (DTypeSig true "parseSourceSyntaxPairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "Option") (TyCon "ParsedSource"))))))
 (DFunDef false "parseSourceSyntaxPairs" ((PVar "src") (PVar "tokList") (PVar "offPairList")) (EBlock (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EApp (EVar "newParseContextWith") (EVar "LocatedSyntax")) (EVar "src")) (EApp (EVar "arrayFromList") (EVar "tokList"))) (EApp (EVar "arrayFromList") (EVar "offPairList")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "programWithSpans")) (ELit (LInt 0))) (arm (PCon "POk" (PVar "spans") (PVar "pos")) ((GBool (EApp (EVar "isEofTok") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))))) (EApp (EVar "Some") (EApp (EApp (EVar "publishSource") (EVar "ctx")) (EVar "spans")))) (arm PWild () (EVar "None"))))))
-(DTypeSig false "publishSource" (TyFun (TyCon "ParseContext") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int"))) (TyCon "ParsedSource"))))
-(DFunDef false "publishSource" ((PVar "ctx") (PVar "spans")) (EBlock (DoLet false false (PTuple (PVar "commas") (PVar "units")) (EApp (EVar "contextCues") (EVar "ctx"))) (DoExpr (EApp (EApp (EApp (EVar "makeParsedSource") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "d") (PVar "_s") (PVar "_e"))) (EVar "d"))) (EVar "spans"))) (EApp (EApp (EApp (EApp (EVar "positionsFromSpans") (EApp (EVar "contextLineStarts") (EVar "ctx"))) (EApp (EVar "contextTokens") (EVar "ctx"))) (EApp (EVar "contextOffsets") (EVar "ctx"))) (EVar "spans"))) (EApp (EApp (EVar "makeParseMetadata") (EVar "commas")) (EVar "units"))))))
+(DTypeSig false "publishSource" (TyFun (TyCon "ParseContext") (TyFun (TyApp (TyCon "List") (TyCon "DeclTokens")) (TyCon "ParsedSource"))))
+(DFunDef false "publishSource" ((PVar "ctx") (PVar "spans")) (EBlock (DoLet false false (PTuple (PVar "commas") (PVar "units")) (EApp (EVar "contextCues") (EVar "ctx"))) (DoExpr (EApp (EApp (EApp (EVar "makeParsedSource") (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "decl"))) (EVar "spans"))) (EApp (EApp (EApp (EApp (EVar "positionsFromSpans") (EApp (EVar "contextLineStarts") (EVar "ctx"))) (EApp (EVar "contextTokens") (EVar "ctx"))) (EApp (EVar "contextOffsets") (EVar "ctx"))) (EVar "spans"))) (EApp (EApp (EVar "makeParseMetadata") (EVar "commas")) (EVar "units"))))))
 (DTypeSig true "parseSource" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource"))))
 (DFunDef false "parseSource" ((PVar "src")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EApp (EApp (EApp (EVar "parseSourcePairs") (EVar "src")) (EVar "toks")) (EVar "pairs")))))
 (DTypeSig true "parseSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource"))))))
@@ -703,7 +702,7 @@ parseResultOver mode src lineStarts toks offs spans =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "LexedSource" true) (mem "lexSource" false) (mem "tokenize" false) (mem "tokenizeWithOffsetPairs" false))))
 (DUse true (UseGroup ("frontend" "parse_positions") ((mem "DeclPos" true) (mem "Positions" true) (mem "positionsDecls" false) (mem "positionsVariantLines" false) (mem "positionsLastContentLine" false) (mem "positionsChainLines" false) (mem "declPosLine" false) (mem "declPosEndLine" false) (mem "declPosNameLoc" false) (mem "declPosChildLocs" false))))
-(DUse false (UseGroup ("frontend" "parse_positions") ((mem "positionsFromSpans" false))))
+(DUse false (UseGroup ("frontend" "parse_positions") ((mem "DeclTokens" true) (mem "positionsFromSpans" false))))
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "isEofTok" false))))
 (DUse false (UseGroup ("frontend" "parse_decls") ((mem "parseDecl" false))))
 (DTypeSig false "skipNoise" (TyApp (TyCon "Parser") (TyCon "Unit")))
@@ -723,11 +722,11 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "declThenNoise" ((PVar "first")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "inDeclColumn") (EVar "first"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseDecl")) (ELam ((PVar "d")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNoise")) (ELam (PWild) (EApp (EMethodRef "deferPure") (EVar "d")))))))))
 (DTypeSig false "parseProgram" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "parseProgram" () (EApp (EApp (EVar "$core.deferThen") (EVar "skipNoise")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "first")) (EApp (EVar "many") (EApp (EVar "declThenNoise") (EVar "first"))))))))
-(DTypeSig false "declWithSpan" (TyApp (TyCon "Parser") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "declWithSpan" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseDecl")) (ELam ((PVar "d")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "e")) (EApp (EMethodRef "deferPure") (ETuple (EVar "d") (EVar "s") (EVar "e"))))))))))
-(DTypeSig false "spanDeclThenNoise" (TyFun (TyCon "Int") (TyApp (TyCon "Parser") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int")))))
+(DTypeSig false "declWithSpan" (TyApp (TyCon "Parser") (TyCon "DeclTokens")))
+(DFunDef false "declWithSpan" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "s")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseDecl")) (ELam ((PVar "d")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "e")) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EVar "DeclTokens") (EVar "d")) (EVar "s")) (EVar "e"))))))))))
+(DTypeSig false "spanDeclThenNoise" (TyFun (TyCon "Int") (TyApp (TyCon "Parser") (TyCon "DeclTokens"))))
 (DFunDef false "spanDeclThenNoise" ((PVar "first")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "inDeclColumn") (EVar "first"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "declWithSpan")) (ELam ((PVar "ds")) (EApp (EApp (EVar "$core.deferThen") (EVar "skipNoise")) (ELam (PWild) (EApp (EMethodRef "deferPure") (EVar "ds")))))))))
-(DTypeSig false "programWithSpans" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int")))))
+(DTypeSig false "programWithSpans" (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "DeclTokens"))))
 (DFunDef false "programWithSpans" () (EApp (EApp (EVar "$core.deferThen") (EVar "skipNoise")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "first")) (EApp (EVar "many") (EApp (EVar "spanDeclThenNoise") (EVar "first"))))))))
 (DTypeSig true "parseWithPositions" (TyFun (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Positions"))))
 (DFunDef false "parseWithPositions" ((PVar "src")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "parse error"))) (EApp (EVar "parseWithPositionsOpt") (EVar "src"))))
@@ -739,8 +738,8 @@ parseResultOver mode src lineStarts toks offs spans =
 (DFunDef false "parseWithPositionsOptPairs" ((PVar "src") (PVar "tokList") (PVar "offPairList")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "parsed")) (ETuple (EApp (EVar "parsedDecls") (EVar "parsed")) (EApp (EVar "parsedPositions") (EVar "parsed"))))) (EApp (EApp (EApp (EVar "parseSourceSyntaxPairs") (EVar "src")) (EVar "tokList")) (EVar "offPairList"))))
 (DTypeSig true "parseSourceSyntaxPairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "Option") (TyCon "ParsedSource"))))))
 (DFunDef false "parseSourceSyntaxPairs" ((PVar "src") (PVar "tokList") (PVar "offPairList")) (EBlock (DoLet false false (PVar "ctx") (EApp (EApp (EApp (EApp (EVar "newParseContextWith") (EVar "LocatedSyntax")) (EVar "src")) (EApp (EVar "arrayFromList") (EVar "tokList"))) (EApp (EVar "arrayFromList") (EVar "offPairList")))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "programWithSpans")) (ELit (LInt 0))) (arm (PCon "POk" (PVar "spans") (PVar "pos")) ((GBool (EApp (EVar "isEofTok") (EApp (EApp (EVar "peekTok") (EApp (EVar "contextTokens") (EVar "ctx"))) (EVar "pos"))))) (EApp (EVar "Some") (EApp (EApp (EVar "publishSource") (EVar "ctx")) (EVar "spans")))) (arm PWild () (EVar "None"))))))
-(DTypeSig false "publishSource" (TyFun (TyCon "ParseContext") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "Int") (TyCon "Int"))) (TyCon "ParsedSource"))))
-(DFunDef false "publishSource" ((PVar "ctx") (PVar "spans")) (EBlock (DoLet false false (PTuple (PVar "commas") (PVar "units")) (EApp (EVar "contextCues") (EVar "ctx"))) (DoExpr (EApp (EApp (EApp (EVar "makeParsedSource") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "d") (PVar "_s") (PVar "_e"))) (EVar "d"))) (EVar "spans"))) (EApp (EApp (EApp (EApp (EVar "positionsFromSpans") (EApp (EVar "contextLineStarts") (EVar "ctx"))) (EApp (EVar "contextTokens") (EVar "ctx"))) (EApp (EVar "contextOffsets") (EVar "ctx"))) (EVar "spans"))) (EApp (EApp (EVar "makeParseMetadata") (EVar "commas")) (EVar "units"))))))
+(DTypeSig false "publishSource" (TyFun (TyCon "ParseContext") (TyFun (TyApp (TyCon "List") (TyCon "DeclTokens")) (TyCon "ParsedSource"))))
+(DFunDef false "publishSource" ((PVar "ctx") (PVar "spans")) (EBlock (DoLet false false (PTuple (PVar "commas") (PVar "units")) (EApp (EVar "contextCues") (EVar "ctx"))) (DoExpr (EApp (EApp (EApp (EVar "makeParsedSource") (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "decl"))) (EVar "spans"))) (EApp (EApp (EApp (EApp (EVar "positionsFromSpans") (EApp (EVar "contextLineStarts") (EVar "ctx"))) (EApp (EVar "contextTokens") (EVar "ctx"))) (EApp (EVar "contextOffsets") (EVar "ctx"))) (EVar "spans"))) (EApp (EApp (EVar "makeParseMetadata") (EVar "commas")) (EVar "units"))))))
 (DTypeSig true "parseSource" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource"))))
 (DFunDef false "parseSource" ((PVar "src")) (EMatch (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src")) (arm (PTuple (PVar "toks") (PVar "pairs")) () (EApp (EApp (EApp (EVar "parseSourcePairs") (EVar "src")) (EVar "toks")) (EVar "pairs")))))
 (DTypeSig true "parseSourcePairs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyApp (TyCon "Result") (TyCon "ParseDiagnostic")) (TyCon "ParsedSource"))))))

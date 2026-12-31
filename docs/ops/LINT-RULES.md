@@ -52,6 +52,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-test-bool-literal-equal`](#rule-test-bool-literal-equal) | internal | style | gated | fixable | file |
 | [`rule-test-bool-helper`](#rule-test-bool-helper) | internal | style | gated | not-fixable | file |
 | [`rule-test-equal-in-true`](#rule-test-equal-in-true) | internal | style | gated | fixable-unsafe | file |
+| [`rule-test-equal-none`](#rule-test-equal-none) | internal | style | baselined | fixable | file |
 | [`rule-prelude-shadow`](#rule-prelude-shadow) | universal | suspicious | gated | not-fixable | file |
 | [`rule-accumulator-append`](#rule-accumulator-append) | universal | perf | gated | not-fixable | file |
 | [`rule-reslice-in-loop`](#rule-reslice-in-loop) | universal | perf | gated | not-fixable | file |
@@ -745,6 +746,19 @@ Before:
   expectTrue (a == b)
 After:
   expectEqual a b
+```
+
+## rule-test-equal-none
+
+`expectEqual None e`. Prefer `expectNone e`
+
+`expectEqual None e` is what `expectNone e` is for. Both pass on `None` alone and report the same operands, and `expectNone` asks for no `Eq` instance. Only the message for a `Some` that prints long differs: `expectEqual` shortens its first line and prints both operands below it. `expectEqual e None` is not reported, since the rewrite would swap which operand a failure calls expected. `--fix` imports `expectNone` where it has to, and leaves a call alone where `expectEqual` is not `test`'s own or `expectNone` is another name of the file.
+
+```
+Before:
+  expectEqual None (find even [1, 3])
+After:
+  expectNone (find even [1, 3])
 ```
 
 ## rule-prelude-shadow

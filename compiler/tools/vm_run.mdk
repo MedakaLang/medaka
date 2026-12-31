@@ -238,14 +238,20 @@ bodiless d = d
 droppedBody : Expr
 droppedBody = ELit (LInt 0)
 
+-- A program whose `main` is a scalar: its object, the function to call, and the index of
+-- the result's representation in `valueKinds`.
+public export data ScalarProgram = ScalarProgram {
+  object : BytecodeObject,
+  entry : Int,
+  kind : Int,
+}
+
 export
-runScalarObject : (BytecodeObject, Int, Int) -> <IO> Result String String
+runScalarObject : ScalarProgram -> <IO> Result String String
 runScalarObject = runScalarWithArgs []
 
-runScalarWithArgs : List String ->
-  (BytecodeObject, Int, Int) ->
-  <IO> Result String String
-runScalarWithArgs arguments (object, entry, kind) = do
+runScalarWithArgs : List String -> ScalarProgram -> <IO> Result String String
+runScalarWithArgs arguments (ScalarProgram object entry kind) = do
   bytes <- runtimeObjectBytes object
   program <- vmLoadObject (B.lendByteBlockUnsafe bytes) arguments
   vmRunScalar program entry kind

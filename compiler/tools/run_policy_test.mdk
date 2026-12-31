@@ -334,21 +334,25 @@ test "a policy's bounds are the elements of the file labels and Exec it narrows"
 -- The remarks on [grants] for a run of [entry] in `/home/u/proj` under the
 -- policy file [file].
 remarksOn : String -> Option String -> List (String, Grant) -> List String
-remarksOn file entry grants = policyRemarks (absoluteIn
-  "/home/u/proj") entry RunPolicy {
-  file = file,
-  grants = grants,
-  declared = [],
-}
+remarksOn file entry grants = policyRemarks
+  (absoluteIn "/home/u/proj")
+  entry
+  RunPolicy {
+    file = file,
+    grants = grants,
+    declared = [],
+  }
 
 -- What `loadedRemarks` says of [paths] under a `FileWrite` grant of [written].
 loadedUnder : List String -> List String -> List String
-loadedUnder written paths = loadedRemarks (absoluteIn
-  "/home/u/proj") paths RunPolicy {
-  file = "pol.toml",
-  grants = [("FileWrite", Elements written)],
-  declared = [],
-}
+loadedUnder written paths = loadedRemarks
+  (absoluteIn "/home/u/proj")
+  paths
+  RunPolicy {
+    file = "pol.toml",
+    grants = [("FileWrite", Elements written)],
+    declared = [],
+  }
 
 test "a write grant that admits an imported module or a manifest is remarked" = expectAll
   [
@@ -384,12 +388,14 @@ installPlaces = [
 -- What `machineRemarks` says of those places under a `FileWrite` grant of
 -- [written].
 machineUnder : List String -> List String
-machineUnder written = machineRemarks (absoluteIn
-  "/home/u/proj") installPlaces RunPolicy {
-  file = "pol.toml",
-  grants = [("FileWrite", Elements written)],
-  declared = [],
-}
+machineUnder written = machineRemarks
+  (absoluteIn "/home/u/proj")
+  installPlaces
+  RunPolicy {
+    file = "pol.toml",
+    grants = [("FileWrite", Elements written)],
+    declared = [],
+  }
 
 machineRemarkOf : String -> String -> String
 machineRemarkOf what path =

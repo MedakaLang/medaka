@@ -1,5 +1,5 @@
 # META
-source_lines=1035
+source_lines=1036
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -382,9 +382,10 @@ test "runStreaming hands on a megabyte from each stream" =
 test "runStreaming hands a piece on when it is written, not when the run ends" =
   let t0 = monotonicSec ()
   let first = Ref None
-  let outcome = runStreaming "/bin/sh" (sh
-    "echo first; sleep 1; echo second") (_ _ =>
-    if isNone !first then first := Some (monotonicSec () - t0))
+  let outcome = runStreaming
+    "/bin/sh"
+    (sh "echo first; sleep 1; echo second")
+    (_ _ => if isNone !first then first := Some (monotonicSec () - t0))
   let took = monotonicSec () - t0
   expectAll [
     expectEqual (Ok (Ended (Exited 0))) outcome,

@@ -153,9 +153,9 @@ splitOutcome : String ->
   <Exec, IO, FileRead, FileWrite> Result String SplitResult
 splitOutcome name =
   let dir = "\{fixtureRoot ()}/\{name}"
-  match libraryModules dir
-    Err reason => Err reason
-    Ok libs => match (
+  do
+    libs <- libraryModules dir
+    match (
       splitOutput "prelude-free" "\{dir}/entry.mdk" libs [],
       readFile "\{dir}/entry.eval.golden",
     )
@@ -274,9 +274,8 @@ corpusSummary outcomes ledger =
   "\{passing} passing / \{crossing} crossing / \{length ledger} ledgered of \{length outcomes}"
 
 verdictOf : String -> List String -> Expectation
-verdictOf summary problems = match problems
-  [] => pass
-  _ => fail "\{summary}\n\{join "\n" problems}"
+verdictOf _summary [] = pass
+verdictOf summary problems = fail "\{summary}\n\{join "\n" problems}"
 
 -- One corpus's verdict: every fixture split, then checked against the ledger.
 -- `report` prints what the corpus wants shown per fixture.
@@ -589,13 +588,13 @@ packageRefusalOutcome built name =
       (packageOutput built.interfacePath built.nativePath "\{dir}/entry.mdk" [])
 
 refusalNamed : String -> Result String PackageResult -> Result String Unit
-refusalNamed needle outcome = match outcome
-  Err reason =>
-    if contains needle reason then
-      Ok ()
-    else
-      Err "refused, but not for \{debug needle}: \{reason}"
-  Ok run => Err "ran (exit \{run.programStatus}), expected a refusal"
+refusalNamed needle (Err reason) =
+  if contains needle reason then
+    Ok ()
+  else
+    Err "refused, but not for \{debug needle}: \{reason}"
+refusalNamed _needle (Ok run) =
+  Err "ran (exit \{run.programStatus}), expected a refusal"
 
 -- The package run of a typed program, or why it does not equal its golden.
 typedOutcome : BuiltPackage ->
@@ -958,7 +957,7 @@ digestMismatch dir built =
 
 -- The text of an interface file, `(medaka-package-interface <digest> <body>)`,
 -- with [old] replaced by [new] in the body and the digest recomputed over the
--- new body as `encodeInterface` does. Err when [old] is not in the body once.
+-- new body as encodeInterface does. Err when [old] is not in the body once.
 rewrittenInterface : String -> String -> String -> Result String String
 rewrittenInterface text old new =
   let header = "(medaka-package-interface "

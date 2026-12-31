@@ -6,7 +6,7 @@
    that names a host outside its bound, so the grants and bounds no program can
    reach the runtime with are in `test/vm/net_bound_test.c`.
 
-   Runs under `medaka test --native`: it spawns `medaka` and what it builds. -}
+   Runs under `medaka test --native`: it spawns medaka and what it builds. -}
 
 import string.{unlines}
 import test.{expectEqual, fail}

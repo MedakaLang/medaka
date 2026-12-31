@@ -184,11 +184,12 @@ allNet : List String -> EffectTable
 allNet names = omFromPairs (map (name => (name, netAtoms)) names) omEmpty
 
 chainTo : List (String, List String) -> String -> List String
-chainTo calls start = viaChain (omFromNames ["send"] omEmpty) (omFromPairs
-  calls
-  omEmpty) (allNet ("send" :: map fst calls)) start [
-  named "Net",
-]
+chainTo calls start = viaChain
+  (omFromNames ["send"] omEmpty)
+  (omFromPairs calls omEmpty)
+  (allNet ("send" :: map fst calls))
+  start
+  [named "Net"]
 
 test "the via-chain leaves a cycle for the function that performs" = expectAll [
   expectEqual

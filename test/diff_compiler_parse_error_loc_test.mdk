@@ -5,7 +5,7 @@
    declaration head. `medaka check --json <fixture>` must reject it, and the
    start of its first diagnostic must equal the 1-based `L:C` committed in
    `<name>.expected`. That location must also not be `1:0`, the decl-head
-   collapse that backtracking used to produce.
+   collapse that backtracking produces when it drops the inner location.
 
    The `--capture` mode of the shell gate has no native equivalent here: the
    goldens are re-derived by hand from a reviewed `check --json` run.
@@ -38,32 +38,32 @@ lineKey = ",\"line\":"
 
 -- The 1-based (line, character) of the first diagnostic start in `out`.
 firstLC : String -> Option (Int, Int)
-firstLC out = match S.indexOf startKey out
-  None => None
-  Some i => lineAfter (S.drop (i + S.length startKey) out)
+firstLC out =
+  flatMap
+    (i => lineAfter (S.drop (i + S.length startKey) out))
+    (S.indexOf startKey out)
 
 lineAfter : String -> Option (Int, Int)
-lineAfter rest = match S.indexOf lineKey rest
-  None => None
-  Some j => charLine (S.take j rest) (S.drop (j + S.length lineKey) rest)
+lineAfter rest = do
+  j <- S.indexOf lineKey rest
+  charLine (S.take j rest) (S.drop (j + S.length lineKey) rest)
 
 charLine : String -> String -> Option (Int, Int)
-charLine chStr rest = match S.indexOf "}" rest
-  None => None
-  Some k => match (Int.parse chStr, Int.parse (S.take k rest))
+charLine chStr rest = do
+  k <- S.indexOf "}" rest
+  match (Int.parse chStr, Int.parse (S.take k rest))
     (Some c, Some l) => Some (l, c)
     _ => None
 
 -- One fixture: rejected, located, and not at the decl head.
 fixtureRow : String -> <Exec, IO, FileRead> Expectation
-fixtureRow name =
-  match (boundedVerb (medakaBin ()) [
-    "check",
-    "--json",
-    "\{corpus ()}/\{name}.mdk",
-  ])
-    Err e => fail "could not spawn medaka check on \{name}: \{e}"
-    Ok (code, out, err) => gradeRejected name code (out ++ err)
+fixtureRow name = match boundedVerb (medakaBin ()) [
+  "check",
+  "--json",
+  "\{corpus ()}/\{name}.mdk",
+]
+  Err e => fail "could not spawn medaka check on \{name}: \{e}"
+  Ok (code, out, err) => gradeRejected name code (out ++ err)
 
 gradeRejected : String -> Int -> String -> <IO, FileRead> Expectation
 gradeRejected name code text =

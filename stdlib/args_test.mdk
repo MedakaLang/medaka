@@ -9,7 +9,7 @@ import args.{
   unknownFlagMessage, usageOf, value, withNoOperands, withOperands, withTrailing
 }
 import string.{join}
-import test.{expectAll, expectEqual, fail, expectFalse}
+import test.{expectAll, expectEqual, expectNone, fail, expectFalse}
 
 census : ArgSpec
 census = script "census" [
@@ -144,7 +144,7 @@ test "flagInt and flagFloat give the checked value as a number" =
     Ok a => expectAll [
       expectEqual (Some (-3)) (flagInt "--jobs" a),
       expectEqual (Some 2.5) (flagFloat "--factor" a),
-      expectEqual None (flagInt "--missing" a),
+      expectNone (flagInt "--missing" a),
     ]
     Err e => fail e
 

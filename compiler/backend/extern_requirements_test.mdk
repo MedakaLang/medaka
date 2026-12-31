@@ -28,7 +28,8 @@ import ir.extern_types.{ExternDeclFact(..), ExternUse(..), ExternUseKind(..)}
 import support.ordmap.{omEmpty, omInsert, omLookup}
 import support.util.{joinNl}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll
+  Expectation, expectAll, expectEach, expectEqual, expectNone,
+  expectTextContainsAll
 }
 
 lowered : String -> CProgram
@@ -421,11 +422,11 @@ test "source and decoded declaration rows reject duplicates before map insertion
   match getEnv duplicateProbeVar
     Some "decoded" =>
       let (CProgram _ _ _ _ _ facts) = parseCProgram duplicateDecodedProgram
-      expectEqual None (omLookup "symbol" facts.factExterns)
+      expectNone (omLookup "symbol" facts.factExterns)
     Some "source" => match runtimeRequirements.rows
       row :: _ =>
         let index = externFactIndex [row.declaration, row.declaration]
-        expectEqual None (omLookup row.declaration.symbol index)
+        expectNone (omLookup row.declaration.symbol index)
       [] => fail "missing runtime test row"
     Some _ => fail "invalid duplicate selector"
     None =>

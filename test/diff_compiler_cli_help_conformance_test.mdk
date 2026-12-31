@@ -51,9 +51,10 @@
    -}
 
 import test_process.{medakaBin, withScratchDir, boundedVerb}
-import test.{Expectation, expectAll, expectAtLeast, fail, pass}
+import test.{Expectation, expectAll, expectAtLeast, fail}
 import string as S
-import list.{reverse}
+import list.{reverse, unique}
+import compiler_cli_test_support.{expectNoFailures}
 
 -- ── spawning ─────────────────────────────────────────────────────────────────
 
@@ -92,9 +93,6 @@ firstOf (x :: _) = x
 dropFirst : List a -> List a
 dropFirst [] = []
 dropFirst (_ :: xs) = xs
-
-uniq : Eq a => List a -> List a
-uniq xs = fold (acc x => if elem x acc then acc else acc ++ [x]) [] xs
 
 nonEmpty : List String -> List String
 nonEmpty xs = filter (/= "") xs
@@ -146,7 +144,7 @@ verbOfLine line =
     ""
 
 verbsOf : String -> <Exec, IO, FileRead, FileWrite> List String
-verbsOf dir = uniq (nonEmpty (map verbOfLine (S.lines (outOf dir ["help"]))))
+verbsOf dir = unique (nonEmpty (map verbOfLine (S.lines (outOf dir ["help"]))))
 
 -- `--`-shaped tokens at the start of an indented help line.
 flagOfLine : String -> String
@@ -158,7 +156,7 @@ flagOfLine line =
 
 helpFlags : String -> List String
 helpFlags text =
-  uniq (filter (/= "--help") (nonEmpty (map flagOfLine (S.lines text))))
+  unique (filter (/= "--help") (nonEmpty (map flagOfLine (S.lines text))))
 
 -- `medaka <verb> --flag` pairs in the parts of a line split on "medaka ".
 pairsInParts : List String -> List (String, String)
@@ -287,7 +285,7 @@ knownFlagsOf dir verb =
 
 knownFrom : List String -> (List String, Bool)
 knownFrom msgs = (
-  uniq (fold (acc m => acc ++ knownTokens m) [] msgs),
+  unique (flatMap knownTokens msgs),
   any (m => S.contains "(known: " m) msgs,
 )
 
@@ -331,10 +329,12 @@ verdictAfter : String ->
   String ->
   List String ->
   <Exec, IO, FileRead, FileWrite> (String, String)
-verdictAfter _ _ _ lastFirst [] = ("NOT-PARSED", noProbeWords lastFirst)
-verdictAfter dir verb flag _ (s :: rest) =
-  let msg = msgOf (probe dir (argvFor verb s ++ [flag, "Z", "ok.mdk"]))
-  judge flag msg (verdictAfter dir verb flag (firstLine msg) rest)
+verdictAfter dir verb flag first shapes = go first shapes
+  where
+    go lastFirst [] = ("NOT-PARSED", noProbeWords lastFirst)
+    go _ (s :: rest) =
+      let msg = msgOf (probe dir (argvFor verb s ++ [flag, "Z", "ok.mdk"]))
+      judge flag msg (go (firstLine msg) rest)
 
 noProbeWords : String -> String
 noProbeWords "" = "no subcommand was probed, so there is no rejection to quote"
@@ -342,12 +342,12 @@ noProbeWords ev = ev
 
 judge : String -> String -> (String, String) -> (String, String)
 judge flag msg next =
-  judgeAs (rejectsUnknown msg flag) (S.contains flag msg) msg next
-
-judgeAs : Bool -> Bool -> String -> (String, String) -> (String, String)
-judgeAs True _ _ next = next
-judgeAs False True msg _ = ("VALUE-REJECTED", firstLine msg)
-judgeAs False False msg _ = ("PARSED", firstLine msg)
+  if rejectsUnknown msg flag then
+    next
+  else if S.contains flag msg then
+    ("VALUE-REJECTED", firstLine msg)
+  else
+    ("PARSED", firstLine msg)
 
 -- ── the three properties ─────────────────────────────────────────────────────
 
@@ -363,7 +363,7 @@ checkAVerb False dir verb = match helpTextOf dir verb
   Err why => [
     "A \{verb} --help yields no text (\{why}), so none of its advertised flags were checked",
   ]
-  Ok text => fold (acc f => acc ++ aFail dir verb f) [] (helpFlags text)
+  Ok text => flatMap (aFail dir verb) (helpFlags text)
 
 -- The verb's `--help` on stdout. A nonzero exit or an empty stdout is an Err, so
 -- a verb with no help text fails property A instead of passing it vacuously.
@@ -395,12 +395,12 @@ aFailOf verb f (v, ev) =
     []
 
 lastPairsOf : String -> <Exec, IO, FileRead, FileWrite> List (String, String)
-lastPairsOf text = fold (acc l => acc ++ lastPairOf l) [] (S.lines text)
+lastPairsOf text = flatMap lastPairOf (S.lines text)
 
 checkB : String ->
   List (String, String) ->
   <Exec, IO, FileRead, FileWrite> List String
-checkB dir pairs = fold (acc p => acc ++ bFail dir p) [] pairs
+checkB dir pairs = flatMap (bFail dir) pairs
 
 bFail : String ->
   (String, String) ->
@@ -419,21 +419,16 @@ bSkipOr False dir cv cf =
 
 bClassify : String -> String -> String -> List String
 bClassify cf cv msg =
-  bVerdict
-    (rejectsUnknown msg cf)
-    (S.contains "takes exactly one input file" msg)
-    cv
-    cf
-    msg
-
-bVerdict : Bool -> Bool -> String -> String -> String -> List String
-bVerdict True _ cv cf msg = [
-  "B a help text cites `medaka \{cv} \{cf}`, but \{cv} rejects it: \{firstLine msg}",
-]
-bVerdict False True cv cf msg = [
-  "B a help text cites `medaka \{cv} \{cf}`, but \{cv} takes it as a POSITIONAL: \{firstLine msg}",
-]
-bVerdict False False _ _ _ = []
+  if rejectsUnknown msg cf then
+    [
+      "B a help text cites `medaka \{cv} \{cf}`, but \{cv} rejects it: \{firstLine msg}",
+    ]
+  else if S.contains "takes exactly one input file" msg then
+    [
+      "B a help text cites `medaka \{cv} \{cf}`, but \{cv} takes it as a POSITIONAL: \{firstLine msg}",
+    ]
+  else
+    []
 
 checkC : String -> String -> <Exec, IO, FileRead, FileWrite> List String
 checkC dir verb = checkCVerb (verb == "help" || verb == "version") dir verb
@@ -448,8 +443,7 @@ checkCVerb False dir verb =
 
 checkCRoster : String -> (List String, Bool) -> String -> List String
 checkCRoster verb ([], had) _ = checkCEmpty verb had
-checkCRoster verb (known, _) helptext =
-  fold (acc f => acc ++ checkCFlag verb helptext f) [] known
+checkCRoster verb (known, _) helptext = flatMap (checkCFlag verb helptext) known
 
 checkCEmpty : String -> Bool -> List String
 checkCEmpty _ True = []
@@ -480,34 +474,28 @@ withOk dir k = match writeFile "\{dir}/ok.mdk" "main = println 1\n"
   Err e => fail "could not write ok.mdk: \{e}"
   Ok _ => k dir
 
-verdictOf : List String -> Expectation
-verdictOf [] = pass
-verdictOf fs = fail (S.join "\n" fs)
-
 -- ── tests ────────────────────────────────────────────────────────────────────
 
 test "cli help conformance A: every advertised flag parses" = withWork
   (dir => expectAll [
     expectAtLeast 16 (length (verbsOf dir)),
-    verdictOf (fold (acc v => acc ++ checkA dir v) [] (verbsOf dir)),
+    expectNoFailures (fold (acc v => acc ++ checkA dir v) [] (verbsOf dir)),
   ])
 
 test "cli help conformance B: every help cross-reference resolves" = withWork
   (dir => expectAll [
     expectAtLeast 1 (length (bPairs dir)),
-    verdictOf (checkB dir (bPairs dir)),
+    expectNoFailures (checkB dir (bPairs dir)),
   ])
 
 bPairs : String -> <Exec, IO, FileRead, FileWrite> List (String, String)
 bPairs dir =
-  uniq
-    (fold
-      (acc v => acc ++ lastPairsOf (outOf dir [v, "--help"]))
-      (lastPairsOf (outOf dir ["help"]))
-      (verbsOf dir))
+  unique
+    (lastPairsOf (outOf dir ["help"])
+      ++ flatMap (v => lastPairsOf (outOf dir [v, "--help"])) (verbsOf dir))
 
 test "cli help conformance C: every parsed flag is advertised" = withWork
   (dir => expectAll [
     expectAtLeast 16 (length (verbsOf dir)),
-    verdictOf (fold (acc v => acc ++ checkC dir v) [] (verbsOf dir)),
+    expectNoFailures (fold (acc v => acc ++ checkC dir v) [] (verbsOf dir)),
   ])

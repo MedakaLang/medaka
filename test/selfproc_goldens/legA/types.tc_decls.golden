@@ -79,7 +79,7 @@ groupDefinerPairs : Map String (List (String, String)) -> List (String, (String,
 hasEffectParam : Decl -> Bool
 headAnnotTy : ModuleCtx -> Ty -> Mono
 ifaceMethodSchemeRows : ModuleCtx -> List Decl -> List MethodSchemeRow
-implHeadScope : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
+implHeadScope : ModuleCtx -> List Ty -> ImplHeadVars
 importerDefiners : GraphCtx -> String -> String -> List (String, (String, String))
 inferParamRowAtoms : GraphCtx -> List (TabKey, List Polarity) -> List String -> List (Option KindAnn) -> List Variant -> List (Option (List Atom))
 installMethodPredicateSlots : ModuleCtx -> String -> List MethodPredicateSlot -> Unit

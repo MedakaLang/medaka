@@ -1,0 +1,3 @@
+force : Value e -> <e> Value e
+i64Value : (Int, Int) -> Value e
+u64Value : (Int, Int) -> Value e

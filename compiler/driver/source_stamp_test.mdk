@@ -6,7 +6,7 @@
 -- wrote, and `0.0` is before them.
 -- Runs native: `medaka test compiler/driver/source_stamp_test.mdk`.
 
-import test.{expectEqual, expectAll}
+import test.{expectEqual, expectNone, expectAll}
 import test_process.{withScratchDir}
 import fs.{makeDirAll}
 import path.{dirname}
@@ -121,7 +121,7 @@ test "a hash that fails is not recorded" = withScratchDir (dir =>
   let first = sourceFingerprintAt (later ()) dir failing
   let second = sourceFingerprintAt (later ()) dir (counting calls "f2")
   expectAll [
-    expectEqual None first,
+    expectNone first,
     expectEqual (Some "f2") second,
     expectEqual 2 !calls,
   ])

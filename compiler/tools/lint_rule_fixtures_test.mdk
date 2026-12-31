@@ -163,6 +163,7 @@ fixtureNames = [
   "test-bool-helper",
   "test-bool-literal-equal",
   "test-equal-in-true",
+  "test-equal-none",
   "threaded-invariant",
   "tuple-result",
   "unused-import",
@@ -535,6 +536,24 @@ test "rule-test-bool-literal-equal fixture" =
 test "rule-shell-interpolation fixture" = fixtureHolds "shell-interpolation"
 
 test "rule-test-equal-in-true fixture" = fixtureHolds "test-equal-in-true"
+
+test "rule-test-equal-none fixture" = fixtureHolds "test-equal-none"
+
+test "rule-test-equal-none is silent in a file that declares its own `None`" =
+  match indexForRules ["rule-test-equal-none"]
+    Err e => fail e
+    Ok idx =>
+      let src =
+        """
+import test.{expectEqual}
+
+data Level = None | Low deriving (Eq, Debug)
+
+test "level" = expectEqual None (levelOf 0)
+"""
+      expectEqual
+        (Ok [])
+        (lintLinesAt idx "fixture.mdk" "rule-test-equal-none" src)
 
 test "rule-threaded-invariant fixture" = fixtureHolds "threaded-invariant"
 

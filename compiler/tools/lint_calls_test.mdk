@@ -2,7 +2,7 @@
 -- (`[P-TEST-SIBLING]`, AGENTS.md).  Each row parses a small program, takes the
 -- first `let _ =` of its first block and checks the verdict and the block kind.
 
-import test.{expectEqual}
+import test.{expectEqual, expectNone}
 import frontend.ast.{
   Decl(..), DoStmt(..), Expr(..), Loc, Pat(..), Ty, noDeclLoc
 }
@@ -286,7 +286,7 @@ test "a let underscore of a Unit call is a Unit discard" =
   expectEqual (Some ClassUnit) (discardClassOf (s => s))
 
 test "a let underscore with a zero-width span is no discard" =
-  expectEqual None (discardClassOf (withLoc noDeclLoc))
+  expectNone (discardClassOf (withLoc noDeclLoc))
 
 test "result and option and unit classify" =
   expectEqual

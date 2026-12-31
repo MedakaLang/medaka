@@ -7,7 +7,9 @@
 -- the drive that typechecked the program and folds a refusal into each shape a
 -- caller reports in.
 
-import driver.diagnostics.{CheckDrive(..), Diag, diagIsError, pushDiags}
+import driver.diagnostics.{
+  FileDiags(..), CheckDrive(..), Diag, diagIsError, pushDiags
+}
 import driver.diag_text.{readFileSafe}
 import driver.diag_report.{relDiagPath}
 import driver.check_json.{CheckJson(..)}
@@ -129,18 +131,18 @@ checkTargetJson judge prelude target cj drive = do
           dr.cdPaths
       match (judge prelude target paths dr, cj)
         ([], _) => None
-        (ds, CjParts entry triples) =>
+        (ds, CjParts entry files) =>
           Some
             (CjParts
               entry
-              (foldTargetDiags entry (readFileSafe entry) ds triples))
+              (foldTargetDiags entry (readFileSafe entry) ds files))
         _ => None
 
 -- A module's file as the report spells it: verbatim when the report has a row
 -- for it, else relative to the root a multi-module report strips.
 reportKey : String -> CheckJson -> String -> String
-reportKey stdlibDir (CjParts _ triples) path =
-  if any ((p, _, _) => p == path) triples then
+reportKey stdlibDir (CjParts _ files) path =
+  if any (file => file.path == path) files then
     path
   else
     relDiagPath (dirOf stdlibDir) path

@@ -14,29 +14,24 @@
 # hook, and a hook is not installed at all in a fresh clone. This gate makes the
 # whole-tree assertion where neither can be routed around -- on every PR:
 #
-#   1. THE MAX-RATCHET CI TWIN: ONE `medaka lint --baseline` invocation checks the
-#      baselined rules AND every gated per-file rule, including the same-file
-#      arm of a rule that also has a cross-file tier (it shares the rule's name,
-#      so naming the rule selects both). Gated rules have no row in
-#      test/lint_baseline.toml, so the baseline's own invariant ("a file that HAS
-#      findings for a rule but no row is a violation") makes ANY finding under a
-#      gated rule fail here too -- folded into one pass rather than a second
-#      full-tree lint run. It covers the SAME roots the hook can lint: every
-#      top-level directory holding a tracked .mdk outside test/.
+#   1. THE MAX-RATCHET CI TWIN: ONE plain `medaka lint` over the tree. What it
+#      holds a file to is `medaka-lint.toml`, the same file the hook and a person's
+#      `medaka lint <file>` read; assertion 0c pins what that file says. A gated
+#      rule may not fire, a baselined rule's count may not pass its row. It covers
+#      the SAME roots the hook can lint: every top-level directory holding a
+#      tracked .mdk outside test/.
 #   2. THE CROSS-FILE MAX RATCHET: a separate `--deny` pass over CROSS_ROOTS for
 #      the gated rules that have a cross-file tier. It is separate because it has
-#      to be: `--baseline` promotes PER-FILE findings, and a cross-file rule's
+#      to be: the settings promote PER-FILE findings, and a cross-file rule's
 #      findings come from a whole-target-set tier the baseline never sees (#2861).
 #
-#   Both passes take test/lint_path_exempt.toml via `--exempt`, and assertion 0
+#   Both passes read test/lint_path_exempt.toml through the settings, and assertion 0
 #   bounds that table: every row names in `pinned-by` the pds/test/constant_time_*.sh
 #   gate (or the lease replay) that pins its file, and carries a reason.
 #
-# The rule lists come from the binary (`medaka lint --list-rules --names`), never
-# from this file or the hook: a rule cannot exist without registry metadata, so
-# "every rule is enforced by something" holds by construction, and a new rule is
-# enforced the moment it is registered. The hook derives the same lists the same
-# way, so the two cannot drift.
+# No rule is listed here or in the hook: every registered rule runs, and its
+# registry metadata says which ratchet holds it, so a new rule is enforced the
+# moment it is registered.
 #
 # WHAT IT PROVES: no baselined-rule count exceeds its pinned row, no gated
 # per-file rule has ANY finding anywhere under the lint roots, and no cross-file
@@ -62,7 +57,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MEDAKA="$ROOT/medaka"
 BASELINE_REL="test/lint_baseline.toml"
 BASELINE="$ROOT/$BASELINE_REL"
-# The hand-written path exemption table; both assertions below pass it.
+# The hand-written path exemption table that the settings name.
 EXEMPT_REL="test/lint_path_exempt.toml"
 EXEMPT="$ROOT/$EXEMPT_REL"
 # Narrower than the per-file roots on purpose: the other projects carry cross-file
@@ -71,8 +66,7 @@ CROSS_ROOTS="compiler stdlib sqlite"
 
 [ -x "$MEDAKA" ] || { echo "build native first: make medaka (missing $MEDAKA)"; exit 2; }
 
-# The baseline keys on paths relative to the working directory, so every
-# invocation of it -- this gate's and the hook's -- runs at the repo root.
+# `--write-baseline` keys its rows on paths relative to the working directory.
 cd "$ROOT" || exit 2
 
 # The project index shards go under a scratch directory, not into every linted
@@ -83,54 +77,23 @@ MEDAKA_LINT_CACHE_DIR="$LINT_CACHE_SCRATCH"
 export MEDAKA_LINT_CACHE_DIR
 
 rule_names() { "$MEDAKA" lint --list-rules --names "$@" 2>/dev/null; }
-. "$ROOT/test/lint_rule_lists.sh"
+csv() { grep -v '^$' | paste -sd, -; }
+CROSS="$(rule_names --ratchet=gated --tier=cross | csv)"
+RULES="$(rule_names --ratchet=baselined | csv)"
+GATED="$(rule_names --ratchet=gated | csv)"
+[ -n "$GATED" ] || { echo "could not list the gated lint rules from $MEDAKA"; exit 2; }
 
-# The derivation must survive an empty baselined set (the last baselined rule
-# drained) and an empty cross set: no dangling comma in --only.  Checked against
-# scratch registry listings, since the real registry has both kinds today.
-derive_selftest() {
-  (
-    rule_names() {
-      case "$*" in
-        "--ratchet=gated --tier=cross") printf '%s\n' $FAKE_CROSS ;;
-        "--ratchet=baselined") printf '%s\n' $FAKE_BASELINED ;;
-        "--ratchet=gated") printf '%s\n' $FAKE_GATED ;;
-      esac
-    }
-    FAKE_GATED="rule-a rule-dup rule-b"
-    FAKE_CROSS="rule-dup"
-    FAKE_BASELINED=""
-    derive_lint_rules
-    [ "$LINT_ONLY" = "rule-a,rule-b,rule-dup" ] || { echo "empty baselined: --only=$LINT_ONLY"; exit 1; }
-    FAKE_BASELINED="rule-z"
-    derive_lint_rules
-    [ "$LINT_ONLY" = "rule-a,rule-b,rule-dup,rule-z" ] || { echo "baselined: --only=$LINT_ONLY"; exit 1; }
-    FAKE_CROSS=""
-    FAKE_GATED="rule-a"
-    FAKE_BASELINED=""
-    derive_lint_rules
-    [ "$LINT_ONLY" = "rule-a" ] || { echo "no cross, no baselined: --only=$LINT_ONLY"; exit 1; }
-  )
-}
-derive_selftest || { echo "FAIL: lint rule-list derivation (test/lint_rule_lists.sh)"; exit 1; }
-
-derive_lint_rules
-CROSS="$LINT_CROSS"
-RULES="$LINT_BASELINED"
-ONLY="$LINT_ONLY"
-[ -n "$LINT_DENY" ] || { echo "could not list the gated lint rules from $MEDAKA"; exit 2; }
-
-# Every .mdk outside test/, by name and not by directory: `medaka lint <dir>` walks
+# Every .mdk but those in a directory of test/, by name and not by directory: `medaka lint <dir>` walks
 # what is on disk, build output under playground/dist/ included (#4941). An untracked
 # file is linted, an ignored one is not.
-targets="$(git ls-files -co --exclude-standard -- '*.mdk' ':(exclude)test/**' | LC_ALL=C sort -u |
+targets="$(git ls-files -co --exclude-standard -- '*.mdk' ':(exclude,glob)test/*/**' | LC_ALL=C sort -u |
   while IFS= read -r t; do [ ! -f "$t" ] || printf '%s ' "$t"; done)"
 roots="$(printf '%s' "$targets" | tr ' ' '\n' | sed -n 's,/.*,,p' | sort -u | tr '\n' ' ')"
 [ -n "$targets" ] || { echo "no lint targets found under $ROOT"; exit 2; }
 
 if [ "${1:-}" = "--write" ]; then
   # shellcheck disable=SC2086
-  "$MEDAKA" lint --internal --write-baseline="$BASELINE_REL" --only="${RULES:-$LINT_DENY}" $targets || exit 1
+  "$MEDAKA" lint --internal --write-baseline="$BASELINE_REL" --only="${RULES:-$GATED}" $targets || exit 1
   echo "-- regenerated $BASELINE_REL; review 'git diff $BASELINE_REL' before committing"
   exit 0
 fi
@@ -197,13 +160,38 @@ if [ "$exempt_bad" -ne 0 ]; then
   exit 1
 fi
 
+# ── assertion 0c: the settings file says what this gate and the hook rely on ─
+# Every check below reads its strictness from there, so a change of it is a change
+# of this gate.
+SETTINGS_REL="medaka-lint.toml"
+settings_want='internal = true
+baseline = "test/lint_baseline.toml"
+exempt = "test/lint_path_exempt.toml"
+outside = ["test/*"]'
+settings_got="$(grep -v '^[[:space:]]*#' "$SETTINGS_REL" 2>/dev/null | grep -v '^[[:space:]]*$')"
+if [ "$settings_got" != "$settings_want" ]; then
+  echo "FAIL: $SETTINGS_REL does not say what the lint floor needs"
+  echo "  want:"
+  printf '%s\n' "$settings_want" | sed 's/^/    /'
+  echo "  got:"
+  printf '%s\n' "$settings_got" | sed 's/^/    /'
+  exit 1
+fi
+# The nearest settings file wins, so a second one would lift the floor under it.
+settings_other="$(git ls-files -co --exclude-standard -- "$SETTINGS_REL" "**/$SETTINGS_REL" ':(exclude)test/**' | grep -vxF "$SETTINGS_REL")"
+if [ -n "$settings_other" ]; then
+  echo "FAIL: another $SETTINGS_REL replaces the root's for the files under it:"
+  printf '%s\n' "$settings_other" | sed 's/^/  /'
+  exit 1
+fi
+
 # ── assertion 0b: the derived list of byte-pinned paths is current ──────────
 # test/pinned_paths.txt is what a drain's census (test/pinned_paths.sh --census)
 # reads; a stale list is a census that silently misses a pinned file.
 sh "$ROOT/test/pinned_paths.sh" || exit 1
 # Census mode against the real table must be clean and silent for a gated rule,
 # and must refuse (non-zero) when the lint run itself fails.
-census_rule="${LINT_DENY%%,*}"
+census_rule="${GATED%%,*}"
 census_out="$(sh "$ROOT/test/pinned_paths.sh" --census "$census_rule" 2>&1)"
 census_status=$?
 if [ "$census_status" -ne 0 ] || [ -n "$census_out" ]; then
@@ -224,13 +212,13 @@ rm -f "$census_wrap"
 # ── assertion 1: count-baseline ratchet + the max-ratchet CI twin ───────────
 log="$(mktemp)"
 # shellcheck disable=SC2086
-"$MEDAKA" lint --internal --exempt="$EXEMPT" --baseline="$BASELINE_REL" --only="$ONLY" $targets >"$log" 2>&1
+"$MEDAKA" lint $targets >"$log" 2>&1
 status=$?
 
 if [ "$status" -ne 0 ]; then
-  echo "FAIL: lint baseline/max-ratchet violated ($ONLY)"
+  echo "FAIL: lint baseline/max-ratchet violated"
   echo ""
-  grep 'medaka lint: baseline:' "$log" || cat "$log"
+  grep '^error: \|medaka lint: baseline:' "$log" || cat "$log"
   echo ""
   echo "  A baselined rule's per-file count may only FALL; a GATED rule may"
   echo "  never fire at all. Remove the new finding(s), or silence an"
@@ -246,7 +234,7 @@ fi
 # ── assertion 2: the CROSS-FILE max ratchet ─────────────────────────────────
 # A cross-file rule compares a body against OTHER files, so its findings are
 # produced by a tier that runs once over the whole target set rather than per
-# file. That tier is not reached by `--baseline` and its findings are WARNINGS,
+# file. That tier is not reached by the settings and its findings are WARNINGS,
 # which exit 0. `--deny` is the promotion channel that DOES reach it, and it is
 # the channel the hook's cross-file check uses, so the two agree by construction.
 crosstargets=""
@@ -257,7 +245,7 @@ crosslog="$(mktemp)"
 crossstatus=0
 if [ -n "$CROSS" ] && [ -n "$crosstargets" ]; then
   # shellcheck disable=SC2086
-  "$MEDAKA" lint --internal --exempt="$EXEMPT" --only="$CROSS" --deny="$CROSS" $crosstargets >"$crosslog" 2>&1
+  "$MEDAKA" lint --only="$CROSS" --deny="$CROSS" $crosstargets >"$crosslog" 2>&1
   crossstatus=$?
 fi
 
@@ -401,7 +389,8 @@ P out/r.mdk"
 # its stderr: the lint refusal, or the note that the pair was passed over.
 hookrepo="$rdir/repo"
 mkdir -p "$hookrepo/test" "$hookrepo/a" "$hookrepo/b"
-cp "$ROOT/test/lint_rule_lists.sh" "$RATCHET_AWK" "$hookrepo/test/"
+cp "$RATCHET_AWK" "$hookrepo/test/"
+cp "$ROOT/$SETTINGS_REL" "$hookrepo/"
 : >"$hookrepo/test/lint_baseline.toml"
 : >"$hookrepo/test/lint_path_exempt.toml"
 hookgit() {
@@ -465,6 +454,16 @@ hookcase "q (a copy of a committed function blocks)" 1 "Splitting the commit doe
 hookgit commit -q -m "the pair, one file at a time"
 constfn six 6 >"$hookrepo/c.mdk"
 hookcase "r (a pair in files this commit leaves alone passes)" 0 "checked this run"
+hookgit commit -q -m "a constant"
+# The settings file reaches the hook: a gated internal rule, then a baselined rule
+# with no row, and neither once the file is not there to say so.
+printf 'export\nf : Option Int -> Int\nf x = match x\n  Some n => n\n  None => 0\n' >"$hookrepo/c.mdk"
+hookcase "s (a gated internal rule blocks)" 1 "$HOOK_REFUSED"
+printf -- '-- A line that SHOUTS AT LENGTH.\n' >"$hookrepo/c.mdk"
+constfn six 6 >>"$hookrepo/c.mdk"
+hookcase "t (a baselined rule with no row blocks)" 1 "$HOOK_REFUSED"
+rm "$hookrepo/$SETTINGS_REL"
+hookcase "u (a tree without the settings file is refused)" 1 "$SETTINGS_REL is missing"
 
 # The live row: agent-service/supervisor.mdk as the staged file outside the roots, its
 # HEAD blob as the HEAD side. It asserts no block and that every cross-file
@@ -478,11 +477,9 @@ if git cat-file -e "HEAD:$live" 2>/dev/null; then
   mkdir -p "$rdir/head/$(dirname "$live")"
   git show "HEAD:$live" >"$rdir/head/$live"
   # shellcheck disable=SC2086
-  "$MEDAKA" lint --cache --internal --baseline="$BASELINE" --exempt="$EXEMPT" \
-    --only="$ONLY" --deny="$LINT_DENY" $crosstargets "$live" >"$rdir/live.staged" 2>/dev/null
+  "$MEDAKA" lint --cache --deny="$CROSS" $crosstargets "$live" >"$rdir/live.staged" 2>/dev/null
   # shellcheck disable=SC2086
-  "$MEDAKA" lint --cache --internal --baseline="$BASELINE" --exempt="$EXEMPT" \
-    --only="$ONLY" --deny="$LINT_DENY" $crosstargets "$rdir/head/$live" >"$rdir/live.head" 2>/dev/null
+  "$MEDAKA" lint --cache --deny="$CROSS" $crosstargets "$rdir/head/$live" >"$rdir/live.head" 2>/dev/null
   live_out="$(awk -v staged=" $live " -v outroot=" $live " -v headfile="$rdir/live.head" \
     -v prefix="$rdir/head/" -f "$RATCHET_AWK" "$rdir/live.staged")"
   live_blocking="$(printf '%s\n' "$live_out" | grep -c '^B ')"

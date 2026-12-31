@@ -1,5 +1,5 @@
 # META
-source_lines=174
+source_lines=172
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_selection.mdk — which doctests, properties and
@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 -- phases asked for, and each property's seed and case count under the target's
 -- known-red pins.
 
-import frontend.ast.{Decl(..), Expr}
+import frontend.ast.{Decl(..)}
 import tools.target_parse.{TestTarget, targetExamples, targetNotRun, targetRaw}
 import tools.doctest.{Example, Engine, NotRun(..), engineName, exampleInput}
 import tools.prop_runner.{
@@ -18,7 +18,7 @@ import tools.test_pins.{
   validatePinNames
 }
 import tools.test_pins_io.{loadPinContext}
-import tools.test_runner.{collectTests, hasTests}
+import tools.test_runner.{NamedTest(..), collectTests, hasTests}
 import support.util.{filterList, listLen}
 import tools.test_options.{PhaseScope(..), TestOptions}
 
@@ -87,18 +87,16 @@ notRunLines (Some sub) target =
 -- already carry their dictionary argument.  Both lists come from the same
 -- source through the same `--filter`, so index `i` names the same test in each.
 export
-nativeRawTests : String -> List (String, Int, Expr)
+nativeRawTests : String -> List NamedTest
 nativeRawTests tsrc = collectTests (targetRaw tsrc)
 
 -- `medaka test --filter <substring>` (#2295): keep only `test "…"` decls whose
 -- name contains the substring.
 export
-filterTestsByName : Option String ->
-  List (String, Int, Expr) ->
-  List (String, Int, Expr)
+filterTestsByName : Option String -> List NamedTest -> List NamedTest
 filterTestsByName None tests = tests
 filterTestsByName (Some sub) tests =
-  filterList ((name, _, _) => substringMatch sub name) tests
+  filterList (t => substringMatch sub t.name) tests
 
 -- Whether this run evaluates the target's `test "…"` decls.
 export
@@ -178,13 +176,13 @@ pinCasesOr : Int -> TestPin -> Int
 pinCasesOr fallback pin = optionOr fallback pin.pinCases
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "targetExamples" false) (mem "targetNotRun" false) (mem "targetRaw" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "Engine" false) (mem "NotRun" true) (mem "engineName" false) (mem "exampleInput" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false) (mem "PropRequest" true) (mem "filterProps" false) (mem "filterPropsByName" false) (mem "propSeedValue" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" true) (mem "PinKind" true) (mem "TestPin" false) (mem "buildPinIndex" false) (mem "targetPin" false) (mem "validatePinNames" false))))
 (DUse false (UseGroup ("tools" "test_pins_io") ((mem "loadPinContext" false))))
-(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "hasTests" false))))
+(DUse false (UseGroup ("tools" "test_runner") ((mem "NamedTest" true) (mem "collectTests" false) (mem "hasTests" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "listLen" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" false))))
 (DTypeSig true "substringMatch" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -204,11 +202,11 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DTypeSig true "notRunLines" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyApp (TyCon "List") (TyCon "NotRun")))))
 (DFunDef false "notRunLines" ((PCon "None") (PVar "target")) (EApp (EVar "targetNotRun") (EFieldAccess (EVar "target") "source")))
 (DFunDef false "notRunLines" ((PCon "Some" (PVar "sub")) (PVar "target")) (EApp (EApp (EVar "filterList") (ELam ((PCon "NotRun" PWild (PVar "text"))) (EApp (EApp (EVar "substringMatch") (EVar "sub")) (EVar "text")))) (EApp (EVar "targetNotRun") (EFieldAccess (EVar "target") "source"))))
-(DTypeSig true "nativeRawTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))
+(DTypeSig true "nativeRawTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "NamedTest"))))
 (DFunDef false "nativeRawTests" ((PVar "tsrc")) (EApp (EVar "collectTests") (EApp (EVar "targetRaw") (EVar "tsrc"))))
-(DTypeSig true "filterTestsByName" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))
+(DTypeSig true "filterTestsByName" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "NamedTest")))))
 (DFunDef false "filterTestsByName" ((PCon "None") (PVar "tests")) (EVar "tests"))
-(DFunDef false "filterTestsByName" ((PCon "Some" (PVar "sub")) (PVar "tests")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "name") PWild PWild)) (EApp (EApp (EVar "substringMatch") (EVar "sub")) (EVar "name")))) (EVar "tests")))
+(DFunDef false "filterTestsByName" ((PCon "Some" (PVar "sub")) (PVar "tests")) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EApp (EVar "substringMatch") (EVar "sub")) (EFieldAccess (EVar "t") "name")))) (EVar "tests")))
 (DTypeSig true "runsTests" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyCon "Bool"))))
 (DFunDef false "runsTests" ((PVar "options") (PVar "target")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "options") "phases") (EVar "PropsAndTests")) (EApp (EVar "hasTests") (EFieldAccess (EVar "target") "decls"))))
 (DTypeSig true "runsLaterPhases" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyCon "Bool"))))
@@ -233,13 +231,13 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DFunDef false "pinCasesOr" ((PVar "fallback") (PVar "pin")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EFieldAccess (EVar "pin") "pinCases")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "targetExamples" false) (mem "targetNotRun" false) (mem "targetRaw" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "Engine" false) (mem "NotRun" true) (mem "engineName" false) (mem "exampleInput" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "hasProps" false) (mem "PropRequest" true) (mem "filterProps" false) (mem "filterPropsByName" false) (mem "propSeedValue" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" true) (mem "PinKind" true) (mem "TestPin" false) (mem "buildPinIndex" false) (mem "targetPin" false) (mem "validatePinNames" false))))
 (DUse false (UseGroup ("tools" "test_pins_io") ((mem "loadPinContext" false))))
-(DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "hasTests" false))))
+(DUse false (UseGroup ("tools" "test_runner") ((mem "NamedTest" true) (mem "collectTests" false) (mem "hasTests" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "listLen" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" false))))
 (DTypeSig true "substringMatch" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -259,11 +257,11 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DTypeSig true "notRunLines" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyApp (TyCon "List") (TyCon "NotRun")))))
 (DFunDef false "notRunLines" ((PCon "None") (PVar "target")) (EApp (EVar "targetNotRun") (EFieldAccess (EVar "target") "source")))
 (DFunDef false "notRunLines" ((PCon "Some" (PVar "sub")) (PVar "target")) (EApp (EApp (EVar "filterList") (ELam ((PCon "NotRun" PWild (PVar "text"))) (EApp (EApp (EVar "substringMatch") (EMethodRef "sub")) (EVar "text")))) (EApp (EVar "targetNotRun") (EFieldAccess (EVar "target") "source"))))
-(DTypeSig true "nativeRawTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))
+(DTypeSig true "nativeRawTests" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "NamedTest"))))
 (DFunDef false "nativeRawTests" ((PVar "tsrc")) (EApp (EVar "collectTests") (EApp (EVar "targetRaw") (EVar "tsrc"))))
-(DTypeSig true "filterTestsByName" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))))
+(DTypeSig true "filterTestsByName" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "NamedTest")) (TyApp (TyCon "List") (TyCon "NamedTest")))))
 (DFunDef false "filterTestsByName" ((PCon "None") (PVar "tests")) (EVar "tests"))
-(DFunDef false "filterTestsByName" ((PCon "Some" (PVar "sub")) (PVar "tests")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "name") PWild PWild)) (EApp (EApp (EVar "substringMatch") (EMethodRef "sub")) (EVar "name")))) (EVar "tests")))
+(DFunDef false "filterTestsByName" ((PCon "Some" (PVar "sub")) (PVar "tests")) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EApp (EVar "substringMatch") (EMethodRef "sub")) (EFieldAccess (EVar "t") "name")))) (EVar "tests")))
 (DTypeSig true "runsTests" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyCon "Bool"))))
 (DFunDef false "runsTests" ((PVar "options") (PVar "target")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "options") "phases") (EVar "PropsAndTests")) (EApp (EVar "hasTests") (EFieldAccess (EVar "target") "decls"))))
 (DTypeSig true "runsLaterPhases" (TyFun (TyCon "TestOptions") (TyFun (TyCon "TestTarget") (TyCon "Bool"))))

@@ -23,9 +23,7 @@ import driver.diagnostics.{
 }
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.main_shape.{mainShapeWarnings}
-import driver.loader.{
-  dropPathTriple, readDeps, stdlibOwnership, targetSearchRoots
-}
+import driver.loader.{idAndDecls, readDeps, stdlibOwnership, targetSearchRoots}
 import driver.profile_select.{carryManifestProfile}
 import frontend.ast.{Decl, Loc(..), Ns(..)}
 import frontend.name_scope.{declaredNames}
@@ -1071,7 +1069,7 @@ checkEntry toolchain snap parses extra textAt entry =
     _ => andThen (pathInSnapshot snap path) textAt
   let owned mods =
     let (flat, names) =
-      stdlibOwnership entry roots stdlibDir (map dropPathTriple mods)
+      stdlibOwnership entry roots stdlibDir (map idAndDecls mods)
     (
       driveInputsFor !selectedProfile flat names,
       omEmpty,

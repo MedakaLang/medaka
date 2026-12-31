@@ -94,6 +94,7 @@ import ir.core_ir.{
   CClause(..),
   CImplEntry(..),
   CImplBody(..),
+  ImplPin(..),
   ImplSym(..),
   MethodEvidence(..),
   CProgram(..),
@@ -564,13 +565,13 @@ methodResultRows (row :: rest) seen bad =
       "invalid callback position"
     else
       ""
-  methodResultRows rest (omInsert
-    row.iface
-    (omInsert row.method () methods)
-    seen) (if why == "" then
-    bad
-  else
-    "method result: \{why} [\{row.iface}#\{row.method}]" :: bad)
+  methodResultRows
+    rest
+    (omInsert row.iface (omInsert row.method () methods) seen)
+    (if why == "" then
+      bad
+    else
+      "method result: \{why} [\{row.iface}#\{row.method}]" :: bad)
 
 callbackPositionsValid : Int -> Int -> List Int -> Bool
 callbackPositionsValid _ _ [] = True
@@ -725,25 +726,25 @@ implSymbolCollision (CProgram _ _ _ impls _ _) =
     Some message => Some message
     None => checkImplSymbolsInjective rows omEmpty False
 
--- (method, symbol tag, canonical key) of a supplied-method entry
-taggedImplSymRow : CImplEntry -> List (String, String, String)
+-- The name a supplied-method entry is stamped with.
+taggedImplSymRow : CImplEntry -> List ImplPin
 taggedImplSymRow (CImplEntry m _ _ (CImplTagged _ key _ (ImplSym tag _ _) _ _ _)) =
-  [(m, tag, key)]
+  [ImplPin { method = m, key = key, symTag = tag }]
 taggedImplSymRow _ = []
 
-implPreImageKey : (String, String, String) -> String
-implPreImageKey (m, tag, key) = "\{m}\n\{tag}\n\{key}"
+implPreImageKey : ImplPin -> String
+implPreImageKey pin = "\{pin.method}\n\{pin.symTag}\n\{pin.key}"
 
 -- one pass, O(n log n).  The three data lines are UNINDENTED on purpose: they are
 -- CONTENT-derived (the symbol and the two dispatch keys), so a `stdout-line` pin can
 -- match them with `grep -qxF` against a whitespace-stripped claim value without
 -- false-draining on a rewording of the prose around them.
-checkImplSymbolsInjective : List (String, String, String) ->
+checkImplSymbolsInjective : List ImplPin ->
   OrdMap String ->
   Bool ->
   Option String
 checkImplSymbolsInjective [] _ _ = None
-checkImplSymbolsInjective ((m, tag, key) :: rest) seen native =
+checkImplSymbolsInjective ((ImplPin { method = m, key, symTag = tag }) :: rest) seen native =
   let sym =
     if native then
       LN.llvmName (LN.LImplMethod tag m)

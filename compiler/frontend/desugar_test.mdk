@@ -120,10 +120,11 @@ test "deriving (Debug) reaches the prelude's derivedDebugWrap past a user one" =
 test "deriving (Display) reaches the prelude's derivedDisplayWrap past a user one" =
   expectEqual "V (Some 1)" (C.display (V (Some 1)))
 
-test "do reaches the prelude's andThen past a user andThen" = expectEqual (Some
-  2) (do
-  x <- Some 1
-  Some (x + 1))
+test "do reaches the prelude's andThen past a user andThen" = expectEqual
+  (Some 2)
+  (do
+    x <- Some 1
+    Some (x + 1))
 
 test "defer reaches the prelude's deferThen past a user deferThen" =
   let prog : Async <> Int = defer

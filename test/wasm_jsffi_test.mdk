@@ -5,7 +5,7 @@
    Each fixture in `test/wasm_jsffi_fixtures` is built for wasm and run by
    `stub_host.mjs` with the functions `bindings.mjs` exports.  The stub host is
    test-local: it supplies `jsffi` itself, implementing
-   docs/spec/WASM-SEMANTICS.md section 3.1 over `createHost`'s channels.  Every
+   docs/spec/WASM-SEMANTICS.md section 3.1 over createHost's channels.  Every
    expected triple below is that section's answer: a `String` round trip
    (empty and non-ASCII included), `Int` at both ends of its range, a binding
    called directly, as a value and in tail position, the two `i64` results an
@@ -156,6 +156,9 @@ expectTwoHost =
 
 -- A spawn that must exit 0: its stdout, else the failure.
 mustRun : String -> Result String (Int, String, String) -> Result String String
+-- Not `okOutput` of diff_compiler_llvm_ffi_test.mdk, which joins stderr onto
+-- the result: the stdout here is compared exactly.
+-- lint-disable-next-line rule-duplicate-body
 mustRun what (Err e) = Err "\{what}: could not spawn: \{e}"
 mustRun what (Ok (code, out, err)) =
   if code /= 0 then
@@ -223,22 +226,20 @@ nativeTwoHost scratch obj entry out = do
 -- The wasmgc/node build of the same program, run by run.js with the bindings
 -- module.
 wasmTwoHost : String -> String -> String -> <Exec, IO> Result String String
-wasmTwoHost scratch entry out =
-  match (mustRun
+wasmTwoHost scratch entry out = do
+  _ <- mustRun
     "build wasm \{entry}"
     (boundedVerbSeconds
       120
       "env"
-      (wasmBuildArgv "\{twoHostDir ()}/\{entry}.mdk" "\{scratch}/\{out}.wasm")))
-    Err e => Err e
-    Ok _ =>
-      mustRun
-        "run wasm \{entry}"
-        (boundedVerbSeconds 60 "node" [
-          "\{medakaRoot ()}/test/wasm/run.js",
-          "\{scratch}/\{out}.wasm",
-          "\{twoHostDir ()}/bindings.mjs",
-        ])
+      (wasmBuildArgv "\{twoHostDir ()}/\{entry}.mdk" "\{scratch}/\{out}.wasm"))
+  mustRun
+    "run wasm \{entry}"
+    (boundedVerbSeconds 60 "node" [
+      "\{medakaRoot ()}/test/wasm/run.js",
+      "\{scratch}/\{out}.wasm",
+      "\{twoHostDir ()}/bindings.mjs",
+    ])
 
 -- `entry` prints `want` built native and built for wasmgc/node.
 printsOnBothHosts : String ->

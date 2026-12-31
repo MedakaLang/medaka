@@ -643,15 +643,15 @@ ceRowOfIface : ClassEnv -> IfaceRef -> Option CeRow
 ceRowOfIface ce iface =
   ceLookupGraph (regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName)) ce
 
--- LOCKSTEP WITH `implDeclsWithReqs` / `implDeclWithReqs`: same `DAttrib` unwrap,
--- same single-`DImpl` arm, same order.  The two are kept separate rather than one
--- being defined via the other because `implDeclsWithReqs` runs per module on the
--- hot Module path and `check` is GC-bound — deriving it from this 4-tuple form
--- would allocate a method-name list per impl on every compile.  The agreement is
--- not left to the comment: a divergence between these two walks is not a silent second
--- table, it is the obligation universe being wrong, which the differential gates grade
--- directly.
---
+-- What one impl declaration gives its row (`implRowsOf`).
+data ImplFacts = ImplFacts {
+  iface : IfaceRef,
+  tys : List Ty,
+  reqs : List Require,
+  methods : List String,
+  source : ImplSource,
+}
+
 -- The method-name list is also the post-selection route-word collision witness:
 -- rowRouteKey whether any method this exact row implements is
 -- shared by another row at the same head.  It deliberately does not add inherited
@@ -660,33 +660,27 @@ ceRowOfIface ce iface =
 -- The head is taken as the decl holds it, already in alias normal form
 -- (`stampGraphDecls`); normalising here as well would give the engines, which
 -- read the same `DImpl`, a different head from the one selection chose.
-implDeclFacts : List Decl ->
-  List (IfaceRef, List Ty, List Require, List String, ImplSource)
+implDeclFacts : List Decl -> List ImplFacts
 implDeclFacts prog = flatMap implDeclFact prog
 
-implDeclFact : Decl ->
-  List (IfaceRef, List Ty, List Require, List String, ImplSource)
+implDeclFact : Decl -> List ImplFacts
 implDeclFact (DAttrib _ d) = implDeclFact d
 implDeclFact (DImpl { iface, tys, reqs, methods, implOrigin, implSource, ... }) = [
-  (
-    IfaceRef { irName = iface, irOrigin = implOrigin },
-    tys,
-    reqs,
-    map implMethodNameTc methods,
-    implSource,
-  ),
+  ImplFacts {
+    iface = IfaceRef { irName = iface, irOrigin = implOrigin },
+    tys = tys,
+    reqs = reqs,
+    methods = map implMethodNameTc methods,
+    source = implSource,
+  },
 ]
 implDeclFact _ = []
 
-implRowsOf : String ->
-  Int ->
-  Int ->
-  List (IfaceRef, List Ty, List Require, List String, ImplSource) ->
-  List ImplRow
+implRowsOf : String -> Int -> Int -> List ImplFacts -> List ImplRow
 implRowsOf mid ord seq0 xs0 = go seq0 xs0
   where
     go _ [] = []
-    go seq ((iface, tys, reqs, ms, source) :: rest) =
+    go seq ((ImplFacts iface tys reqs ms source) :: rest) =
       ImplRow ord (InstRef mid ord seq) iface tys reqs ms source
         :: go (seq + 1) rest
 
@@ -1250,7 +1244,7 @@ classEnvModuleRows : GraphCtx ->
   OrdMap (List (TabKey, List Kind)) ->
   DeclEnvModule ->
   ClassEnv ->
-  List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) ->
+  List IfaceFacts ->
   List CeRow
 classEnvModuleRows gctx known knownIndex m env facts =
   let heads =
@@ -1290,16 +1284,15 @@ ownKindEntries gctx known m =
 
 -- Whether an interface of [facts] names, in its `requires` or in a method's
 -- constraint, one declared at or after it.
-refersAhead : List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) ->
-  Bool
+refersAhead : List IfaceFacts -> Bool
 refersAhead facts = go 0 facts
   where
     -- Of two declarations of a name the last place stands: it is the one a reader of
     -- the name is before.
     places =
-      niFromPairs (mapWithIndex (i (n, _, _, _, _, _, _) => (n, i)) facts)
+      niFromPairs (mapWithIndex (i (f : IfaceFacts) => (f.name, i)) facts)
     go _ [] = False
-    go i ((_, _, _, methods, supers, _, _) :: rest) =
+    go i ((IfaceFacts { methods, supers, ... }) :: rest) =
       let ahead h = option False (>= i) (niLookup h places)
       anyList (s => ahead s.superHead) supers
         || anyList
@@ -1339,16 +1332,25 @@ ceParamKindsAt cur ce o n =
     (row => map kindOfParams (ceRowParamKinds row))
     (ceLookupAt (regKeyOfTab (ifaceTabKey o n)) cur ce)
 
--- One interface decl's raw facts: name, typarams, methods, supers, identity.
-classEnvDeclFacts : List Decl ->
-  List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc)
+-- What one interface declaration gives its row (`classEnvRowsOf`).
+data IfaceFacts = IfaceFacts {
+  name : String,
+  typarams : List String,
+  kinds : List (Option KindAnn),
+  methods : List IfaceMethod,
+  supers : List Super,
+  origin : TyConOrigin,
+  nameLoc : Option Loc,
+}
+
+classEnvDeclFacts : List Decl -> List IfaceFacts
 classEnvDeclFacts prog = flatMap classEnvDeclFact prog
 
-classEnvDeclFact : Decl ->
-  List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc)
+classEnvDeclFact : Decl -> List IfaceFacts
 classEnvDeclFact (DAttrib _ d) = classEnvDeclFact d
-classEnvDeclFact (DInterface { name, typarams, typaramKinds, supers, methods, ifaceOrigin, ifaceNameLoc, ... }) =
-  [(name, typarams, typaramKinds, methods, supers, ifaceOrigin, ifaceNameLoc)]
+classEnvDeclFact (DInterface { name, typarams, typaramKinds, supers, methods, ifaceOrigin, ifaceNameLoc, ... }) = [
+  IfaceFacts name typarams typaramKinds methods supers ifaceOrigin ifaceNameLoc,
+]
 classEnvDeclFact _ = []
 
 -- Each row read against [ce] with the rows before it added.
@@ -1356,12 +1358,12 @@ classEnvRowsOf : GraphCtx ->
   (ClassEnv -> KindReads) ->
   Int ->
   ClassEnv ->
-  List (String, List String, List (Option KindAnn), List IfaceMethod, List Super, TyConOrigin, Option Loc) ->
+  List IfaceFacts ->
   List CeRow
 classEnvRowsOf gctx readsIn ord ce0 xs0 = go ce0 xs0
   where
     go _ [] = []
-    go ce ((name, typarams, kinds, methods, supers, o, loc) :: rest) =
+    go ce ((IfaceFacts name typarams kinds methods supers o loc) :: rest) =
       let reads = readsIn ce
       let scope = declGradedScope gctx typarams kinds
       let row =
@@ -1570,11 +1572,8 @@ ownIfaceKeys decls = match directUnder ExportedView nsInterfaces decls
   public_ =>
     let shown = omFromNames public_ omEmpty
     classEnvDeclFacts decls
-      |> filterList ((n, _, _, _, _, _, _) => omHasKey n shown)
-      |> map ((n, _, _, _, _, origin, _) => (
-        n,
-        regKeyOfTab (ifaceTabKey origin n),
-      ))
+      |> filterList (f => omHasKey f.name shown)
+      |> map (f => (f.name, regKeyOfTab (ifaceTabKey f.origin f.name)))
 
 carriedIfaceKeys : OrdMap (List (String, RegKey)) ->
   UsePath ->

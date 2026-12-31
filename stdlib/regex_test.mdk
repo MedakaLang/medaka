@@ -33,7 +33,7 @@ import regex.{
 }
 import list.{get, reverse}
 import string.{fromUtf8, join, repeat, sliceClamped}
-import test.{expectEqual}
+import test.{expectEqual, expectNone}
 import u8 as U8
 
 -- The message of a pattern that does not compile; `Ok ()` for one that does.
@@ -104,7 +104,7 @@ test "a leading ^ matches at the start" =
   expectEqual (Some "abc") (foundText "^abc" "abcabc")
 
 test "a leading ^ does not match later in the subject" =
-  expectEqual None (foundText "^abc" "xabc")
+  expectNone (foundText "^abc" "xabc")
 
 test "^ in one alternative leaves the other alternative unanchored" =
   expectEqual (Some "b") (foundText "^a|b" "xb")

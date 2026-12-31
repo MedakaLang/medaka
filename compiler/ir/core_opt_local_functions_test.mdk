@@ -14,7 +14,9 @@ import ir.core_opt_local_functions.{
 }
 import ir.core_opt_unfold_test.{bodyOf, expectKept, passCaseWith}
 import string.{contains}
-import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
+import test.{
+  Expectation, expectAll, expectEqual, expectNone, expectFalse, expectTrue
+}
 -- Sibling test module for `compiler/ir/core_opt_local_functions.mdk`
 -- ([P-TEST-SIBLING]).  A source program is lowered over this prelude and its
 -- binding `f` read before and after the pass, with the interpreter's answer on
@@ -251,5 +253,5 @@ test "a projection of a known instance names the super it lists" =
   expectAll [
     expectEqual (closedKey parent) (keyOf (RProj (RDict "$d") [0])),
     expectEqual (closedKey child) (keyOf (RDictFwd "$d")),
-    expectEqual None (keyOf (RProj (RDict "$d") [1])),
+    expectNone (keyOf (RProj (RDict "$d") [1])),
   ]

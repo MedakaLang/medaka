@@ -1,11 +1,11 @@
 {- | Gate for the P0-2(a)+(b) "no silent death" regression over
    `test/stack_overflow_fixtures`.
 
-   Deep non-tail recursion and non-productive self-referential values used to
-   die with a bare SIGBUS/SIGSEGV and zero output on both engines: `medaka
+   Deep non-tail recursion and non-productive self-referential values die
+   with a bare SIGBUS/SIGSEGV and zero output unless each engine guards them: `medaka
    run`'s tree-walking interpreter recurses on the host C stack with no
    tail-call optimisation, and a compiled binary either exhausts its 256 MB
-   worker stack or faults on a wild self-reference. Every such death is now a
+   worker stack or faults on a wild self-reference. Each such death is a
    clean, coded, nonzero-exit diagnostic. The discriminating signal is the
    `runtime error [E-…]` line, not the exit code: a raw signal death is
    nonzero too. Test blocks and doctests emit it on stderr; a supervised

@@ -5,6 +5,7 @@
 import backend.extern_catalog.{RuntimeExternDomain}
 import backend.llvm_emit_unit_facts.{UnitFacts, noUnitFacts}
 import frontend.ast.{Loc}
+import ir.core_ir.{ImplPin(..)}
 import support.ordmap.{OrdMap, omInsert, omLookup, omFromPairs, omEmpty}
 import support.util.{reverseL}
 import types.capability_manifest.{ManifestRequirement}
@@ -49,7 +50,7 @@ makeEmitInput : ManifestRequirement ->
   List (String, List String) ->
   Int ->
   List String ->
-  List (String, String, String) ->
+  List ImplPin ->
   String ->
   EmitInput
 makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImpls srcName = EmitInputData {
@@ -87,13 +88,15 @@ withNoInlineFns : List String -> EmitInput -> EmitInput
 withNoInlineFns names input =
   { input | noInlineFns = omFromPairs (map (n => (n, ())) names) omEmpty }
 
-preludeImplIndexOf : List (String, String, String) ->
+preludeImplIndexOf : List ImplPin ->
   OrdMap (OrdMap String) ->
   OrdMap (OrdMap String)
 preludeImplIndexOf [] acc = acc
-preludeImplIndexOf ((method, key, symTag) :: rest) acc =
-  let byKey = optionOr omEmpty (omLookup method acc)
-  preludeImplIndexOf rest (omInsert method (omInsert key symTag byKey) acc)
+preludeImplIndexOf (pin :: rest) acc =
+  let byKey = optionOr omEmpty (omLookup pin.method acc)
+  preludeImplIndexOf
+    rest
+    (omInsert pin.method (omInsert pin.key pin.symTag byKey) acc)
 
 public export data UnitInput = UnitInput {
   unitEntry : Bool,

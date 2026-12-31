@@ -8,7 +8,9 @@ import async.deadline.{Deadline}
 import async.scope.{Scope, scope}
 import time.duration.{millis, seconds}
 import time.instant.{Instant}
-import test.{expectAll, expectEqual, expectFalse, expectGreaterThan, expectTrue}
+import test.{
+  expectAll, expectEqual, expectNone, expectFalse, expectGreaterThan, expectTrue
+}
 
 -- A deadline `ms` milliseconds from now, negative for one already passed.
 fromNow : Int -> <Clock> Deadline
@@ -57,7 +59,7 @@ test "remaining is zero once a deadline has passed" =
   expectEqual (Some (millis 0)) (Deadline.remaining (fromNow (-1000)))
 
 test "remaining is None for never" =
-  expectEqual None (Deadline.remaining Deadline.never)
+  expectNone (Deadline.remaining Deadline.never)
 
 test "remaining is positive and no more than the time set for a future deadline" =
   match Deadline.remaining (fromNow 60000)

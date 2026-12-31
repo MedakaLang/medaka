@@ -74,7 +74,7 @@ import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import support.symbol_encoding.{encodePair}
 import tools.check_policy.{TargetInputs(..), declaredText, effectRoute}
 import types.tc_types.{DriveOutputs(..)}
-import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
+import driver.diagnostic_value.{FileDiags(..), Diag(..), Severity(..), mkDiag}
 import driver.diag_text.{
   ppDiagCliLines, ppDiagCliOfFile, readFileSafe, srcLinesArr
 }
@@ -204,25 +204,25 @@ unlocated : Diag -> Bool
 unlocated (Diag _ _ _ None _ _ _) = True
 unlocated _ = False
 
--- The refusals folded into a JSON report's per-file triples: each into its
--- file's triple, or into a new one for a file the report has none for.
+-- The refusals folded into a JSON report's per-file diagnostics: each into its
+-- file's, or into a new entry for a file the report has none for.
 export
 foldTargetDiags : String ->
   String ->
   List Diag ->
-  List (String, String, List Diag) ->
-  <IO> List (String, String, List Diag)
-foldTargetDiags entry entrySrc xs0 triples0 = go xs0 triples0
+  List FileDiags ->
+  <IO> List FileDiags
+foldTargetDiags entry entrySrc xs0 files0 = go xs0 files0
   where
-    go [] triples = triples
-    go (d :: ds) triples =
+    go [] files = files
+    go (d :: ds) files =
       let file = targetDiagFile entry d
       let folded =
-        if anyList ((p, _, _) => p == file) triples then
-          cjFoldIntoFile file [d] triples
+        if anyList (other => other.path == file) files then
+          cjFoldIntoFile file [d] files
         else
           let src = if file == entry then entrySrc else readFileSafe file
-          triples ++ [(file, src, [d])]
+          files ++ [FileDiags { path = file, source = src, diags = [d] }]
       go ds folded
 
 -- The entry's refusal, or `None` when `main` performs nothing the profile

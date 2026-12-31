@@ -190,7 +190,7 @@ test "what a checked module is made by holds every file the loader reads for the
       each (path => hmSet path () held) closure
       let read =
         flatMap
-          (mods => filterMap ((_, path, _) => stripPrefix "\{root}/" path) mods)
+          (mods => filterMap (m => stripPrefix "\{root}/" m.path) mods)
           loaded
       expectEach [
         ("the loader read the check's modules", expectTrue (length read > 100)),

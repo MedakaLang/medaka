@@ -1,5 +1,5 @@
 # META
-source_lines=604
+source_lines=606
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka repl`. Each input is resolved, checked and compiled as one module of
@@ -34,7 +34,7 @@ import tools.repl_session.{
   linkedWith, checkedAs, prepareModule, acceptModule, holdsModule, inputMethods,
   LibraryModule(..), withLibraries
 }
-import types.publish.{PubScheme(..), TcReport(..), ppPubScheme}
+import types.publish.{ModDiags(..), PubScheme(..), TcReport(..), ppPubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{selectedProfile}
 import types.tc_types.{DriveInputs}
@@ -72,13 +72,13 @@ loadLibraries : String ->
   <IO> Result String (List LibraryModule, List Decl)
 loadLibraries stdlibDir roots parsed source = do
   (modules, sources, entry) <- importedModules roots parsed source
-  let library (mid, path, decls) =
+  let library m =
     LibraryModule
-      mid
-      path
-      (optionOr "" (omLookup path sources))
-      decls
-      (startsWith "\{stdlibDir}/" path)
+      m.modId
+      m.path
+      (optionOr "" (omLookup m.path sources))
+      m.decls
+      (startsWith "\{stdlibDir}/" m.path)
   Ok (map library modules, entry)
 
 -- The host over the prelude [prelude] of the stdlib at [stdlibDir], whose
@@ -132,7 +132,9 @@ expressionOf source = match parseLocatedResult (expressionPrefix ++ source)
 reportLines : TcReport -> List String
 reportLines report =
   unique
-    (flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
+    (flatMap
+        ((ModDiags { errors, ... }) => map tcDiagText errors)
+        report.trDiagnostics
       ++ map (e => tcDiagText (snd e)) report.trResidual)
 
 resolveLines : Result (List ResError) a -> Result (List String) a
@@ -626,7 +628,7 @@ prompt host state pending =
 (DUse false (UseGroup ("tools" "vm_run") ((mem "VmCompileInput" false) (mem "SessionObject" true) (mem "compileSessionObject" false) (mem "vmLinkVerdict" false))))
 (DUse false (UseGroup ("tools" "repl_compile") ((mem "TypedInput" true) (mem "checkInput" false))))
 (DUse false (UseGroup ("tools" "repl_session") ((mem "ReplSession" false) (mem "ReplInput" false) (mem "openSession" false) (mem "prepareInput" false) (mem "prepareExpression" false) (mem "prepareQuery" false) (mem "acceptDeclarations" false) (mem "acceptExpression" false) (mem "runExpression" false) (mem "resultOnly" false) (mem "sessionRows" false) (mem "expressionScheme" false) (mem "sessionBindings" false) (mem "sessionTypeIdentity" false) (mem "linkedWith" false) (mem "checkedAs" false) (mem "prepareModule" false) (mem "acceptModule" false) (mem "holdsModule" false) (mem "inputMethods" false) (mem "LibraryModule" true) (mem "withLibraries" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "PubScheme" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" false))))
@@ -637,7 +639,7 @@ prompt host state pending =
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false) (mem "isAlphaNumAscii" false))))
 (DData Public "ReplHost" () ((variant "ReplHost" (ConNamed (field "walk" (TyCon "ResolveWalk")) (field "settings" (TyCon "DriveInputs")) (field "compile" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "Option") (TyCon "PackageIdentity")) (TyFun (TyCon "VmCompileInput") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SessionObject")))))) (field "libraries" (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyApp (TyCon "List") (TyCon "Decl"))))))) (field "exportsFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))) ())
 (DTypeSig false "loadLibraries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "loadLibraries" ((PVar "stdlibDir") (PVar "roots") (PVar "parsed") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EVar "parsed")) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "sources") (PVar "entry")) () (ELet false (PVar "library") (ELam ((PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EApp (EApp (EApp (EApp (EApp (EVar "LibraryModule") (EVar "mid")) (EVar "path")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (EVar "decls")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/")))) (EVar "path")))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "map") (EVar "library")) (EVar "modules")) (EVar "entry")))))))))
+(DFunDef false "loadLibraries" ((PVar "stdlibDir") (PVar "roots") (PVar "parsed") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EVar "parsed")) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "sources") (PVar "entry")) () (ELet false (PVar "library") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EApp (EVar "LibraryModule") (EFieldAccess (EVar "m") "modId")) (EFieldAccess (EVar "m") "path")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "path")) (EVar "sources")))) (EFieldAccess (EVar "m") "decls")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/")))) (EFieldAccess (EVar "m") "path")))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EVar "map") (EVar "library")) (EVar "modules")) (EVar "entry")))))))))
 (DTypeSig true "openHost" (TyFun (TyCon "String") (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "EntryTrust") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ReplHost")))))))
 (DFunDef false "openHost" ((PVar "stdlibDir") (PVar "prelude") (PVar "trust")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLinkVerdict") (EVar "stdlibDir")) (ELam (PWild) (EApp (EApp (EVar "packageSourceDigests") (EVar "prelude")) (EListLit))))) (ELam ((PVar "link")) (ELet false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc") (ELet false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc") (ELet false (PVar "keyed") (EApp (EApp (EApp (EVar "keyedWalk") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EApp (EVar "Ok") (ERecordCreate "ReplHost" ((fa "walk" (ERecordUpdate (EVar "keyed") ((fa "rwAllowInternal" (EFieldAccess (EVar "trust") "etTrusted")) (fa "rwClasses" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass")))))) (fa "settings" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EVar "False")) (EListLit)) (EListLit))) (fa "compile" (EApp (EApp (EVar "compileSessionObject") (EVar "stdlibDir")) (EVar "link"))) (fa "libraries" (EApp (EApp (EApp (EVar "loadLibraries") (EVar "stdlibDir")) (EApp (EVar "importRoots") (EVar "stdlibDir"))) (EApp (EVar "Ref") (EVar "omEmpty")))) (fa "exportsFor" (EApp (EVar "stdlibExportsReader") (EApp (EVar "importRoots") (EVar "stdlibDir")))))))))))))
 (DTypeSig true "newSession" (TyFun (TyCon "ReplHost") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ReplSession")))))
@@ -649,7 +651,7 @@ prompt host state pending =
 (DTypeSig false "expressionOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "Option") (TyCon "ParseError"))) (TyTuple (TyCon "Loc") (TyCon "Expr")))))
 (DFunDef false "expressionOf" ((PVar "source")) (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "expressionPrefix") (EVar "source"))) (arm (PCon "Ok" (PList (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild))) () (EApp (EVar "Ok") (ETuple (EVar "site") (EVar "body")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Some") (EVar "e"))))))
 (DTypeSig false "reportLines" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "unique") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
+(DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "unique") (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PRec "ModDiags" ((rf "errors" None)) true)) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
 (DTypeSig false "resolveLines" (TyFun (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
 (DFunDef false "resolveLines" ((PVar "result")) (EApp (EApp (EVar "mapErr") (EApp (EVar "map") (EVar "resDiagText"))) (EVar "result")))
 (DTypeSig false "resolveHinted" (TyFun (TyCon "ReplHost") (TyFun (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyVar "a")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))))
@@ -769,7 +771,7 @@ prompt host state pending =
 (DUse false (UseGroup ("tools" "vm_run") ((mem "VmCompileInput" false) (mem "SessionObject" true) (mem "compileSessionObject" false) (mem "vmLinkVerdict" false))))
 (DUse false (UseGroup ("tools" "repl_compile") ((mem "TypedInput" true) (mem "checkInput" false))))
 (DUse false (UseGroup ("tools" "repl_session") ((mem "ReplSession" false) (mem "ReplInput" false) (mem "openSession" false) (mem "prepareInput" false) (mem "prepareExpression" false) (mem "prepareQuery" false) (mem "acceptDeclarations" false) (mem "acceptExpression" false) (mem "runExpression" false) (mem "resultOnly" false) (mem "sessionRows" false) (mem "expressionScheme" false) (mem "sessionBindings" false) (mem "sessionTypeIdentity" false) (mem "linkedWith" false) (mem "checkedAs" false) (mem "prepareModule" false) (mem "acceptModule" false) (mem "holdsModule" false) (mem "inputMethods" false) (mem "LibraryModule" true) (mem "withLibraries" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "PubScheme" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
+(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "PubScheme" true) (mem "TcReport" true) (mem "ppPubScheme" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" false))))
@@ -780,7 +782,7 @@ prompt host state pending =
 (DUse false (UseGroup ("char") ((mem "isLowerAscii" false) (mem "isAlphaNumAscii" false))))
 (DData Public "ReplHost" () ((variant "ReplHost" (ConNamed (field "walk" (TyCon "ResolveWalk")) (field "settings" (TyCon "DriveInputs")) (field "compile" (TyFun (TyCon "LinkedRows") (TyFun (TyApp (TyCon "Option") (TyCon "PackageIdentity")) (TyFun (TyCon "VmCompileInput") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SessionObject")))))) (field "libraries" (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyApp (TyCon "List") (TyCon "Decl"))))))) (field "exportsFor" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))) ())
 (DTypeSig false "loadLibraries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "LibraryModule")) (TyApp (TyCon "List") (TyCon "Decl"))))))))))
-(DFunDef false "loadLibraries" ((PVar "stdlibDir") (PVar "roots") (PVar "parsed") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EVar "parsed")) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "sources") (PVar "entry")) () (ELet false (PVar "library") (ELam ((PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EApp (EApp (EApp (EApp (EApp (EVar "LibraryModule") (EVar "mid")) (EVar "path")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")))) (EVar "decls")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/")))) (EVar "path")))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EMethodRef "map") (EVar "library")) (EVar "modules")) (EVar "entry")))))))))
+(DFunDef false "loadLibraries" ((PVar "stdlibDir") (PVar "roots") (PVar "parsed") (PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedModules") (EVar "roots")) (EVar "parsed")) (EVar "source"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "modules") (PVar "sources") (PVar "entry")) () (ELet false (PVar "library") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EApp (EVar "LibraryModule") (EFieldAccess (EVar "m") "modId")) (EFieldAccess (EVar "m") "path")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "m") "path")) (EVar "sources")))) (EFieldAccess (EVar "m") "decls")) (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "stdlibDir"))) (ELit (LString "/")))) (EFieldAccess (EVar "m") "path")))) (EApp (EVar "Ok") (ETuple (EApp (EApp (EMethodRef "map") (EVar "library")) (EVar "modules")) (EVar "entry")))))))))
 (DTypeSig true "openHost" (TyFun (TyCon "String") (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "EntryTrust") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ReplHost")))))))
 (DFunDef false "openHost" ((PVar "stdlibDir") (PVar "prelude") (PVar "trust")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "vmLinkVerdict") (EVar "stdlibDir")) (ELam (PWild) (EApp (EApp (EVar "packageSourceDigests") (EVar "prelude")) (EListLit))))) (ELam ((PVar "link")) (ELet false (PVar "rsrc") (EFieldAccess (EVar "prelude") "pnRuntimeSrc") (ELet false (PVar "csrc") (EFieldAccess (EVar "prelude") "pnCoreSrc") (ELet false (PVar "keyed") (EApp (EApp (EApp (EVar "keyedWalk") (EApp (EVar "desugaredPrelude") (EVar "rsrc"))) (EApp (EVar "desugaredPrelude") (EVar "csrc"))) (EApp (EApp (EVar "preludeGeneration") (EVar "rsrc")) (EVar "csrc"))) (EApp (EVar "Ok") (ERecordCreate "ReplHost" ((fa "walk" (ERecordUpdate (EVar "keyed") ((fa "rwAllowInternal" (EFieldAccess (EVar "trust") "etTrusted")) (fa "rwClasses" (EApp (EVar "ownClasses") (EFieldAccess (EVar "trust") "etClass")))))) (fa "settings" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "preludeDriveInputs") (EUnOp "!" (EVar "selectedProfile"))) (EVar "rsrc")) (EVar "csrc")) (EVar "False")) (EListLit)) (EListLit))) (fa "compile" (EApp (EApp (EVar "compileSessionObject") (EVar "stdlibDir")) (EVar "link"))) (fa "libraries" (EApp (EApp (EApp (EVar "loadLibraries") (EVar "stdlibDir")) (EApp (EVar "importRoots") (EVar "stdlibDir"))) (EApp (EVar "Ref") (EVar "omEmpty")))) (fa "exportsFor" (EApp (EVar "stdlibExportsReader") (EApp (EVar "importRoots") (EVar "stdlibDir")))))))))))))
 (DTypeSig true "newSession" (TyFun (TyCon "ReplHost") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "ReplSession")))))
@@ -792,7 +794,7 @@ prompt host state pending =
 (DTypeSig false "expressionOf" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "Option") (TyCon "ParseError"))) (TyTuple (TyCon "Loc") (TyCon "Expr")))))
 (DFunDef false "expressionOf" ((PVar "source")) (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "expressionPrefix") (EVar "source"))) (arm (PCon "Ok" (PList (PCon "DFunDef" PWild (PLit (LString "main")) (PList) (PVar "body") (PVar "site") PWild))) () (EApp (EVar "Ok") (ETuple (EVar "site") (EVar "body")))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (EVar "None"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "Some") (EVar "e"))))))
 (DTypeSig false "reportLines" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "unique") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
+(DFunDef false "reportLines" ((PVar "report")) (EApp (EVar "unique") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PRec "ModDiags" ((rf "errors" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "tcDiagText") (EApp (EVar "snd") (EVar "e"))))) (EFieldAccess (EVar "report") "trResidual")))))
 (DTypeSig false "resolveLines" (TyFun (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyVar "a")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))
 (DFunDef false "resolveLines" ((PVar "result")) (EApp (EApp (EVar "mapErr") (EApp (EMethodRef "map") (EVar "resDiagText"))) (EVar "result")))
 (DTypeSig false "resolveHinted" (TyFun (TyCon "ReplHost") (TyFun (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyVar "a")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "String"))) (TyVar "a"))))))

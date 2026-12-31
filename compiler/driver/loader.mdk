@@ -1509,36 +1509,47 @@ loadedSourceDigest path src = match omLookup path (!loadedSourcesRef).sources
 loadedHomeOf : String -> Option (String, String)
 loadedHomeOf key = omLookup key (!loadedSourcesRef).homes
 
--- A module as the loader hands it over: its id, its path and its declarations.
-export type LoadedDecls = (String, String, List Decl)
+-- A module as the loader hands it over: the id it is imported by, its file and
+-- its declarations.
+public export data LoadedDecls = LoadedDecls {
+  modId : String,
+  path : String,
+  decls : List Decl,
+}
+
+-- The declarations by module id, as the passes that render no path take them.
+export
+idAndDecls : LoadedDecls -> (String, List Decl)
+idAndDecls m = (m.modId, m.decls)
+
+-- The path by module id, by which a diagnostic of a module names its own file.
+export
+idAndPath : LoadedDecls -> (String, String)
+idAndPath m = (m.modId, m.path)
 
 -- The load returned `acc`: keep only the records of its modules, so what an
 -- earlier load left behind is released while a later read of this graph still
 -- finds every module.  A failed load settles nothing, because its caller keeps
 -- rendering the last good graph.  Returns the sources kept.
-settleLoad : List (String, String, List Decl) -> List String
+settleLoad : List LoadedDecls -> List String
 settleLoad acc =
   let kept = loadedPairs acc
   loadedSourcesRef := LoadRecords {
     sources = omFromPairs kept omEmpty,
     homes = omFromPairs (loadedHomes acc) omEmpty,
-    names =
-      omFromPairs (map ((key, _, _) => (key, moduleNameOf key)) acc) omEmpty,
+    names = omFromPairs (map (m => (m.modId, moduleNameOf m.modId)) acc) omEmpty,
   }
   map ((_, row) => row.source) kept
 
-loadedPairs : List (String, String, List Decl) -> List (String, LoadedText)
+loadedPairs : List LoadedDecls -> List (String, LoadedText)
 loadedPairs mods =
   let sources = (!loadedSourcesRef).sources
-  filterMap
-    ((_, path, _) => map (row => (path, row)) (omLookup path sources))
-    mods
+  filterMap (m => map (row => (m.path, row)) (omLookup m.path sources)) mods
 
-loadedHomes : List (String, String, List Decl) ->
-  List (String, (String, String))
+loadedHomes : List LoadedDecls -> List (String, (String, String))
 loadedHomes mods =
   flatMap
-    ((key, _, _) => toList (map (home => (key, home)) (loadedHomeOf key)))
+    (m => toList (map (home => (m.modId, home)) (loadedHomeOf m.modId)))
     mods
 
 -- ── module ids: the mint and the import rewrite ─────────────────────────────
@@ -2130,27 +2141,32 @@ siblingSubjectId deps roots path =
 -- read here, apart from the drivers that check a graph, so that a tool which only
 -- reads a graph's names (`tools/refindex.mdk`) imports no checker.
 export
-siblingPairsOf : List String ->
-  List (String, String, List Decl) ->
+siblingPairsOf : List String -> List LoadedDecls -> <IO> List SiblingPair
+siblingPairsOf roots mods = siblingPairsAmong roots (map idAndPath mods)
+
+-- `siblingPairsOf` for the modules [files] names, each with its path.
+export
+siblingPairsAmong : List String ->
+  List (String, String) ->
   <IO> List SiblingPair
-siblingPairsOf roots mods =
-  flatMap ((mid, path, _) => siblingPairFor roots mods mid path) mods
+siblingPairsAmong roots files =
+  flatMap ((mid, path) => siblingPairFor roots files mid path) files
 
 -- Module [mid]'s pair when the file at [path] is a test sibling whose subject is
--- among [mods].  Only a `_test.mdk` file reads its project's dependency roots.
+-- among [files].  Only a `_test.mdk` file reads its project's dependency roots.
 export
 siblingPairFor : List String ->
-  List (String, String, List Decl) ->
+  List (String, String) ->
   String ->
   String ->
   <IO> List SiblingPair
-siblingPairFor roots mods mid path =
+siblingPairFor roots files mid path =
   if endsWith "_test.mdk" (canonicalOrSelf path) then
     let home = entryDirOfRoots roots path
     let deps = readDeps (findProjectRootOrSelf home)
     match siblingSubjectId deps roots path
       Some subject =>
-        if anyList ((m, _, _) => m == subject) mods then
+        if anyList ((other, _) => other == subject) files then
           [SiblingPair { spSibling = mid, spSubject = subject }]
         else
           []
@@ -2587,22 +2603,20 @@ export
 foreignFiles : String ->
   List String ->
   String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> OrdMap Unit
 foreignFiles entry roots stdlibRoot mods =
   let imported = reverseL (drop 1 (reverseL mods))
   let deps = match entryProjectRoot roots entry
     Some projectRoot => readDeps projectRoot
     None => []
-  let judged = stdlibJudged deps roots stdlibRoot (map dropPathTriple imported)
+  let judged = stdlibJudged deps roots stdlibRoot (map idAndDecls imported)
   let outside =
     omFromNames
       (map (j => j.mjMod) (filter (j => j.mjTrusted || j.mjForeign) judged))
       omEmpty
   omFromNames
-    (map
-      ((_, path, _) => path)
-      (filter ((mid, _, _) => omHasKey mid outside) imported))
+    (map (m => m.path) (filter (m => omHasKey m.modId outside) imported))
     omEmpty
 
 -- The ownership of a graph whose entry is a scratch copy standing for [real]: the
@@ -2765,21 +2779,7 @@ loadProgramE : String ->
   List String ->
   <IO> Result LoadError (List (String, List Decl))
 loadProgramE entry roots =
-  map
-    (mods => map dropPathTriple mods)
-    (loadProgramFilesE (_ => None) entry roots)
-
--- Drop the file-path component of a located-loader triple back to the
--- (modId, decls) pair shape `loadProgram` returns.
-export
-dropPathTriple : (String, String, List Decl) -> (String, List Decl)
-dropPathTriple (mid, _, decls) = (mid, decls)
-
--- The modId -> path map every located driver threads into its diagnostic
--- renderers, so an imported module's diagnostics report ITS own path (#41).
-export
-modIdToPath : (String, String, List Decl) -> (String, String)
-modIdToPath (mid, path, _) = (mid, path)
+  map (mods => map idAndDecls mods) (loadProgramFilesE (_ => None) entry roots)
 
 -- ── path-carrying read-callback topo-sort (B.10.5) ──
 --
@@ -2821,10 +2821,7 @@ isTestFile real path = endsWith testFileSuffix (realPathIn real path)
 
 -- The modules a walk has loaded: their keys (`moduleKey`), and each with its file and
 -- declarations, newest first, so a module stands before those it imports.
-data Walked = Walked {
-  wkSeen : OrdMap Unit,
-  wkLoaded : List (String, String, List Decl),
-}
+data Walked = Walked { wkSeen : OrdMap Unit, wkLoaded : List LoadedDecls }
 
 -- What every step of one walk reads: how a module's text is parsed, what stands for a file
 -- on disk, how ids are minted, the package graph, and the load's roots.
@@ -3337,7 +3334,9 @@ visitModChecked walk stack walked importer (EdgeTo { written, id, file, contextR
     map
       (under => Walked {
         wkSeen = omInsert key () under.wkSeen,
-        wkLoaded = (key, file, prog2) :: under.wkLoaded,
+        wkLoaded =
+          LoadedDecls { modId = key, path = file, decls = prog2 }
+            :: under.wkLoaded,
       })
       (visitModsF walk (id :: stack) walked file edges)
 
@@ -3438,7 +3437,7 @@ walkFromEntry : ModuleParser ->
   (String -> <FileRead> Option String) ->
   String ->
   List String ->
-  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+  <IO> Result LoadError (List LoadedDecls, List OverrideNote)
 walkFromEntry parseFn read typed roots =
   (walkJudged parseFn read typed roots).jwWalked
 
@@ -3476,7 +3475,7 @@ walkGraph : ModuleParser ->
   List String ->
   String ->
   PackageGraph ->
-  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+  <IO> Result LoadError (List LoadedDecls, List OverrideNote)
 walkGraph parseFn read roots entry graph =
   let deps = match entryDirectory entry
     Some dir => readDeps (findProjectRootOrSelf dir)
@@ -3543,14 +3542,14 @@ public export data GraphJudged = GraphJudged {
 -- A walk from the entry beside the judgement of the package graph it ran over.
 data JudgedWalk = JudgedWalk {
   jwJudged : GraphJudged,
-  jwWalked : Result LoadError (List (String, String, List Decl), List OverrideNote),
+  jwWalked : Result LoadError (List LoadedDecls, List OverrideNote),
 }
 
 -- What one load made: its result, the text of every file it read by the path it
 -- named the file at, and the judgement of its package graph, whatever the walk
 -- then did.
 public export data JudgedLoad = JudgedLoad {
-  jlResult : Result LoadError (List (String, String, List Decl), List OverrideNote),
+  jlResult : Result LoadError (List LoadedDecls, List OverrideNote),
   jlSources : OrdMap String,
   jlJudged : GraphJudged,
 }
@@ -3590,16 +3589,16 @@ judgeGraphFrom home findRoot roots typed =
 
 -- A walk's result as the loaders return it: the modules, with the source records
 -- narrowed to them, and the requirements the root manifest replaced.
-finishLoad : Result LoadError (List (String, String, List Decl), List OverrideNote) ->
-  Result LoadError (List (String, String, List Decl), List OverrideNote)
+finishLoad : Result LoadError (List LoadedDecls, List OverrideNote) ->
+  Result LoadError (List LoadedDecls, List OverrideNote)
 finishLoad (Ok (acc, notes)) =
   let _ = settleLoad acc
   Ok (acc, notes)
 finishLoad (Err e) = Err e
 
 -- A load's result without its notes: what every loader that prints none returns.
-withoutNotes : Result LoadError (List (String, String, List Decl), List OverrideNote) ->
-  Result LoadError (List (String, String, List Decl))
+withoutNotes : Result LoadError (List LoadedDecls, List OverrideNote) ->
+  Result LoadError (List LoadedDecls)
 withoutNotes = map fst
 
 -- Load a root file + transitive deps, dependency-first, with an unsaved-buffer
@@ -3611,7 +3610,7 @@ export
 loadProgramFilesE : (String -> <FileRead> Option String) ->
   String ->
   List String ->
-  <IO> Result LoadError (List (String, String, List Decl))
+  <IO> Result LoadError (List LoadedDecls)
 loadProgramFilesE read entry roots =
   stageBump "load.plain"
   walkFromEntry (_ src => parseResult src) read entry roots
@@ -3626,7 +3625,7 @@ export
 loadProgramFilesLocatedE : (String -> <FileRead> Option String) ->
   String ->
   List String ->
-  <IO> Result LoadError (List (String, String, List Decl))
+  <IO> Result LoadError (List LoadedDecls)
 loadProgramFilesLocatedE read entry roots =
   withoutNotes (loadProgramFilesLocatedNotesE read entry roots)
 
@@ -3636,7 +3635,7 @@ export
 loadProgramFilesLocatedNotesE : (String -> <FileRead> Option String) ->
   String ->
   List String ->
-  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+  <IO> Result LoadError (List LoadedDecls, List OverrideNote)
 loadProgramFilesLocatedNotesE read entry roots =
   loadProgramFilesUsing (_ src => parseLocatedResult src) read entry roots
 
@@ -3645,7 +3644,7 @@ loadProgramFilesUsing : ModuleParser ->
   (String -> <FileRead> Option String) ->
   String ->
   List String ->
-  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+  <IO> Result LoadError (List LoadedDecls, List OverrideNote)
 loadProgramFilesUsing parseModule read entry roots =
   stageBump "load.located"
   finishLoad (walkFromEntry parseModule read entry roots)
@@ -3693,8 +3692,8 @@ retainParsed cacheRef srcs =
 -- `finishLoad` for a walk that parsed through the memo: the memo narrows to the
 -- sources the returned modules were parsed from.
 finishCachedLoad : Ref (OrdMap (List Decl)) ->
-  Result LoadError (List (String, String, List Decl), List OverrideNote) ->
-  Result LoadError (List (String, String, List Decl), List OverrideNote)
+  Result LoadError (List LoadedDecls, List OverrideNote) ->
+  Result LoadError (List LoadedDecls, List OverrideNote)
 finishCachedLoad parseCacheRef (Ok (acc, notes)) =
   retainParsed parseCacheRef (settleLoad acc)
   Ok (acc, notes)
@@ -3705,7 +3704,7 @@ loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
   (String -> <FileRead> Option String) ->
   String ->
   List String ->
-  <IO> Result LoadError (List (String, String, List Decl))
+  <IO> Result LoadError (List LoadedDecls)
 loadProgramFilesLocatedCachedE parseCacheRef read entry roots =
   withoutNotes
     (loadProgramFilesLocatedCachedNotesE
@@ -3723,7 +3722,7 @@ loadProgramFilesLocatedCachedNotesE : ModuleParser ->
   (String -> <FileRead> Option String) ->
   String ->
   List String ->
-  <IO> Result LoadError (List (String, String, List Decl), List OverrideNote)
+  <IO> Result LoadError (List LoadedDecls, List OverrideNote)
 loadProgramFilesLocatedCachedNotesE parser parseCacheRef read entry roots =
   stageBump "load.cached"
   finishCachedLoad

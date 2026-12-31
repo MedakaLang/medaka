@@ -483,13 +483,17 @@ instanceProgram =
 
 export
 instanceFixture : PackagePlan
-instanceFixture = PackagePlan [] (flatMap
-  (m => map (k => PackageMethod m ("I@" ++ k) 1) ["A", "U", "W"])
-  ["m", "n"]) [] [
-  PackageInstance "lib" "I@A" "I" 1 0 2,
-  PackageInstance "app" "I@U" "I" 1 0 2,
-  PackageInstance "lib" "I@W" "I" 1 1 2,
-]
+instanceFixture = PackagePlan
+  []
+  (flatMap
+    (m => map (k => PackageMethod m ("I@" ++ k) 1) ["A", "U", "W"])
+    ["m", "n"])
+  []
+  [
+    PackageInstance "lib" "I@A" "I" 1 0 2,
+    PackageInstance "app" "I@U" "I" 1 0 2,
+    PackageInstance "lib" "I@W" "I" 1 1 2,
+  ]
 
 test "instance rows carry owner, interface and the table's counts" =
   let cp = instanceProgram

@@ -1,5 +1,5 @@
 # META
-source_lines=99
+source_lines=101
 stages=DESUGAR,MARK
 # SOURCE
 -- Large-input tests for `concurrentAtMost`, `withPermit` and the unwinding of
@@ -50,9 +50,9 @@ test "20,000 tasks that each take one of 8 permits answer their values in input 
 
 -- Counts itself inside while it yields once, and answers `k`.
 holding : Ref Int -> Ref Int -> Int -> Async e Int
-holding inside peak k = deferThen (liftIO (u =>
-  enterOne inside peak)) (_ => deferThen yield (_ => liftIO (u =>
-  leaveOne inside k)))
+holding inside peak k = deferThen
+  (liftIO (u => enterOne inside peak))
+  (_ => deferThen yield (_ => liftIO (u => leaveOne inside k)))
 
 test "20,000 tasks that each yield inside one of 8 permits answer their values in input order, with at most 8 inside at once" =
   let inside = Ref 0
@@ -90,9 +90,11 @@ nested open depth task =
 -- Notes how many brackets are held, cancels the region the task is in, and
 -- waits, so all of them are released in the one turn the task is cancelled in.
 cancelsItself : Ref Int -> Ref Int -> Event -> Async e Unit
-cancelsItself open peak stop = deferThen (liftIO (_ =>
-  peak := !open
-  setEventInPlace stop)) (_ => awaitAny [waitEvent (newEvent ())])
+cancelsItself open peak stop = deferThen
+  (liftIO (_ =>
+    peak := !open
+    setEventInPlace stop))
+  (_ => awaitAny [waitEvent (newEvent ())])
 
 test "a task cancelled inside 20,000 nested brackets releases every one of them" =
   let open = Ref 0

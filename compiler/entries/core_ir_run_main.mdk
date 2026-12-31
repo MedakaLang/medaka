@@ -18,7 +18,7 @@
 import types.annotate.{annotateProgram}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_eval.{cevalOutputOf}
-import eval.eval.{dropShadowed, funNamesOf}
+import eval.top_groups.{dropShadowed, funNamesOf}
 import frontend.ast.{Decl}
 import entries.entry_support.{drivePrelude, lowerWithoutFacts}
 

@@ -78,7 +78,7 @@ import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import support.symbol_encoding.{encodePair}
 import tools.check_policy.{TargetInputs(..), declaredText, effectRoute}
 import types.tc_types.{DriveOutputs(..)}
-import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
+import driver.diagnostic_value.{FileDiags(..), Diag(..), Severity(..), mkDiag}
 import driver.diag_text.{
   ppDiagCliLines, ppDiagCliOfFile, readFileSafe, srcLinesArr
 }
@@ -208,25 +208,25 @@ unlocated : Diag -> Bool
 unlocated (Diag _ _ _ None _ _ _) = True
 unlocated _ = False
 
--- The refusals folded into a JSON report's per-file triples: each into its
--- file's triple, or into a new one for a file the report has none for.
+-- The refusals folded into a JSON report's per-file diagnostics: each into its
+-- file's, or into a new entry for a file the report has none for.
 export
 foldTargetDiags : String ->
   String ->
   List Diag ->
-  List (String, String, List Diag) ->
-  <IO> List (String, String, List Diag)
-foldTargetDiags entry entrySrc xs0 triples0 = go xs0 triples0
+  List FileDiags ->
+  <IO> List FileDiags
+foldTargetDiags entry entrySrc xs0 files0 = go xs0 files0
   where
-    go [] triples = triples
-    go (d :: ds) triples =
+    go [] files = files
+    go (d :: ds) files =
       let file = targetDiagFile entry d
       let folded =
-        if anyList ((p, _, _) => p == file) triples then
-          cjFoldIntoFile file [d] triples
+        if anyList (other => other.path == file) files then
+          cjFoldIntoFile file [d] files
         else
           let src = if file == entry then entrySrc else readFileSafe file
-          triples ++ [(file, src, [d])]
+          files ++ [FileDiags { path = file, source = src, diags = [d] }]
       go ds folded
 
 -- The entry's refusal, or `None` when `main` performs nothing the profile
@@ -1263,7 +1263,7 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "declaredText" false) (mem "effectRoute" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "FileDiags" true) (mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjFoldIntoFile" false))))
 (DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "contains" false) (mem "anyList" false) (mem "initList" false))))
@@ -1295,8 +1295,8 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DTypeSig false "unlocated" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "unlocated" ((PCon "Diag" PWild PWild PWild (PCon "None") PWild PWild PWild)) (EVar "True"))
 (DFunDef false "unlocated" (PWild) (EVar "False"))
-(DTypeSig true "foldTargetDiags" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
-(DFunDef false "foldTargetDiags" ((PVar "entry") (PVar "entrySrc") (PVar "xs0") (PVar "triples0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "triples")) (EVar "triples")) (clause ((PCons (PVar "d") (PVar "ds")) (PVar "triples")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "targetDiagFile") (EVar "entry")) (EVar "d"))) (DoLet false false (PVar "folded") (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "p") PWild PWild)) (EBinOp "==" (EVar "p") (EVar "file")))) (EVar "triples")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EVar "file")) (EListLit (EVar "d"))) (EVar "triples")) (EBlock (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "file") (EVar "entry")) (EVar "entrySrc") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (EBinOp "++" (EVar "triples") (EListLit (ETuple (EVar "file") (EVar "src") (EListLit (EVar "d"))))))))) (DoExpr (EApp (EApp (EVar "go") (EVar "ds")) (EVar "folded"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "triples0"))))
+(DTypeSig true "foldTargetDiags" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "FileDiags"))))))))
+(DFunDef false "foldTargetDiags" ((PVar "entry") (PVar "entrySrc") (PVar "xs0") (PVar "files0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "files")) (EVar "files")) (clause ((PCons (PVar "d") (PVar "ds")) (PVar "files")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "targetDiagFile") (EVar "entry")) (EVar "d"))) (DoLet false false (PVar "folded") (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "other")) (EBinOp "==" (EFieldAccess (EVar "other") "path") (EVar "file")))) (EVar "files")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EVar "file")) (EListLit (EVar "d"))) (EVar "files")) (EBlock (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "file") (EVar "entry")) (EVar "entrySrc") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (EBinOp "++" (EVar "files") (EListLit (ERecordCreate "FileDiags" ((fa "path" (EVar "file")) (fa "source" (EVar "src")) (fa "diags" (EListLit (EVar "d"))))))))))) (DoExpr (EApp (EApp (EVar "go") (EVar "ds")) (EVar "folded"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "files0"))))
 (DTypeSig false "capabilityRefusal" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "TargetInputs") (TyFun (TyCon "Scheme") (TyApp (TyCon "Option") (TyCon "Diag"))))))
 (DFunDef false "capabilityRefusal" ((PVar "profile") (PVar "analysis") (PVar "_sch")) (EBlock (DoLet false false (PVar "request") (ERecordCreate "ManifestRequest" ((fa "entry" (EApp (EVar "mainEntryKey") (EFieldAccess (EVar "analysis") "tiModules"))) (fa "protocol" (EVar "ExecutedMain"))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EFieldAccess (EVar "analysis") "tiOutputs") "doManifestRequests")) (EFieldAccess (EFieldAccess (EVar "analysis") "tiOutputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EApp (EApp (EVar "manifestCapabilityRefusal") (EVar "profile")) (EVar "analysis")) (EVar "manifest"))) (arm PWild () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetCapabilityCode")) (ELit (LString "missing checked ExecutedMain manifest"))) (EApp (EVar "entryLoc") (EFieldAccess (EVar "analysis") "tiEntryDecls")))))))))
 (DTypeSig false "manifestCapabilityRefusal" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "TargetInputs") (TyFun (TyCon "CapabilityManifest") (TyApp (TyCon "Option") (TyCon "Diag"))))))
@@ -1526,7 +1526,7 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "declaredText" false) (mem "effectRoute" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "FileDiags" true) (mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjFoldIntoFile" false))))
 (DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "contains" false) (mem "anyList" false) (mem "initList" false))))
@@ -1558,8 +1558,8 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DTypeSig false "unlocated" (TyFun (TyCon "Diag") (TyCon "Bool")))
 (DFunDef false "unlocated" ((PCon "Diag" PWild PWild PWild (PCon "None") PWild PWild PWild)) (EVar "True"))
 (DFunDef false "unlocated" (PWild) (EVar "False"))
-(DTypeSig true "foldTargetDiags" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))))
-(DFunDef false "foldTargetDiags" ((PVar "entry") (PVar "entrySrc") (PVar "xs0") (PVar "triples0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "triples")) (EVar "triples")) (clause ((PCons (PVar "d") (PVar "ds")) (PVar "triples")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "targetDiagFile") (EVar "entry")) (EVar "d"))) (DoLet false false (PVar "folded") (EIf (EApp (EApp (EVar "anyList") (ELam ((PTuple (PVar "p") PWild PWild)) (EBinOp "==" (EVar "p") (EVar "file")))) (EVar "triples")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EVar "file")) (EListLit (EVar "d"))) (EVar "triples")) (EBlock (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "file") (EVar "entry")) (EVar "entrySrc") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (EBinOp "++" (EVar "triples") (EListLit (ETuple (EVar "file") (EVar "src") (EListLit (EVar "d"))))))))) (DoExpr (EApp (EApp (EVar "go") (EVar "ds")) (EVar "folded"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "triples0"))))
+(DTypeSig true "foldTargetDiags" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "FileDiags"))))))))
+(DFunDef false "foldTargetDiags" ((PVar "entry") (PVar "entrySrc") (PVar "xs0") (PVar "files0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "files")) (EVar "files")) (clause ((PCons (PVar "d") (PVar "ds")) (PVar "files")) (EBlock (DoLet false false (PVar "file") (EApp (EApp (EVar "targetDiagFile") (EVar "entry")) (EVar "d"))) (DoLet false false (PVar "folded") (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "other")) (EBinOp "==" (EFieldAccess (EVar "other") "path") (EVar "file")))) (EVar "files")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EVar "file")) (EListLit (EVar "d"))) (EVar "files")) (EBlock (DoLet false false (PVar "src") (EIf (EBinOp "==" (EVar "file") (EVar "entry")) (EVar "entrySrc") (EApp (EVar "readFileSafe") (EVar "file")))) (DoExpr (EBinOp "++" (EVar "files") (EListLit (ERecordCreate "FileDiags" ((fa "path" (EVar "file")) (fa "source" (EVar "src")) (fa "diags" (EListLit (EVar "d"))))))))))) (DoExpr (EApp (EApp (EVar "go") (EVar "ds")) (EVar "folded"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "files0"))))
 (DTypeSig false "capabilityRefusal" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "TargetInputs") (TyFun (TyCon "Scheme") (TyApp (TyCon "Option") (TyCon "Diag"))))))
 (DFunDef false "capabilityRefusal" ((PVar "profile") (PVar "analysis") (PVar "_sch")) (EBlock (DoLet false false (PVar "request") (ERecordCreate "ManifestRequest" ((fa "entry" (EApp (EVar "mainEntryKey") (EFieldAccess (EVar "analysis") "tiModules"))) (fa "protocol" (EVar "ExecutedMain"))))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "lookupManifest") (EVar "request")) (EFieldAccess (EFieldAccess (EVar "analysis") "tiOutputs") "doManifestRequests")) (EFieldAccess (EFieldAccess (EVar "analysis") "tiOutputs") "doManifests")) (arm (PCon "Published" (PVar "manifest")) () (EApp (EApp (EApp (EVar "manifestCapabilityRefusal") (EVar "profile")) (EVar "analysis")) (EVar "manifest"))) (arm PWild () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "targetCapabilityCode")) (ELit (LString "missing checked ExecutedMain manifest"))) (EApp (EVar "entryLoc") (EFieldAccess (EVar "analysis") "tiEntryDecls")))))))))
 (DTypeSig false "manifestCapabilityRefusal" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "TargetInputs") (TyFun (TyCon "CapabilityManifest") (TyApp (TyCon "Option") (TyCon "Diag"))))))

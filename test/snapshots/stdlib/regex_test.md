@@ -37,7 +37,7 @@ import regex.{
 }
 import list.{get, reverse}
 import string.{fromUtf8, join, repeat, sliceClamped}
-import test.{expectEqual}
+import test.{expectEqual, expectNone}
 import u8 as U8
 
 -- The message of a pattern that does not compile; `Ok ()` for one that does.
@@ -108,7 +108,7 @@ test "a leading ^ matches at the start" =
   expectEqual (Some "abc") (foundText "^abc" "abcabc")
 
 test "a leading ^ does not match later in the subject" =
-  expectEqual None (foundText "^abc" "xabc")
+  expectNone (foundText "^abc" "xabc")
 
 test "^ in one alternative leaves the other alternative unanchored" =
   expectEqual (Some "b") (foundText "^a|b" "xb")
@@ -508,7 +508,7 @@ test "a match from a position may run past the first window" =
 (DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "compile" false) (mem "find" false) (mem "findAll" false) (mem "findAllBytes" false) (mem "findBytes" false) (mem "findBytesFrom" false) (mem "findFrom" false) (mem "isMatch" false) (mem "Anchoring" true) (mem "matchOnce" false) (mem "mkMatch" false) (mem "mkMatchWith" false) (mem "compileOrPanic" false) (mem "searchFrom" false) (mem "searchWindow" false) (mem "atOffsets" false) (mem "bytesIn" false) (mem "clampWindow" false) (mem "windowCodes" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "join" false) (mem "repeat" false) (mem "sliceClamped" false))))
-(DUse false (UseGroup ("test") ((mem "expectEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectNone" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "compileMessage" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "compileMessage" ((PVar "pattern")) (EMatch (EApp (EVar "compile") (EVar "pattern")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EFieldAccess (EVar "e") "message")))))
@@ -520,7 +520,7 @@ test "a match from a position may run past the first window" =
 (DTest false "a bracket first in a class is a member" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "]"))) (EApp (EVar "Some") (ELit (LString "a"))) (EVar "None") (EApp (EVar "Some") (ELit (LString "b"))) (EApp (EVar "Some") (ELit (LString "]]"))))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "[]a]"))) (ELit (LString "x]y"))) (EApp (EApp (EVar "foundText") (ELit (LString "[]a]"))) (ELit (LString "xay"))) (EApp (EApp (EVar "foundText") (ELit (LString "[^]a]"))) (ELit (LString "]a"))) (EApp (EApp (EVar "foundText") (ELit (LString "[^]a]"))) (ELit (LString "]ab"))) (EApp (EApp (EVar "foundText") (ELit (LString "[]]+"))) (ELit (LString "x]]"))))))
 (DTest false "a class holding only a bracket still needs its closing bracket" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "character class is missing a closing ]"))) (EApp (EVar "Err") (ELit (LString "character class is missing a closing ]"))))) (EListLit (EApp (EVar "compileMessage") (ELit (LString "[]"))) (EApp (EVar "compileMessage") (ELit (LString "[^]"))))))
 (DTest false "a leading ^ matches at the start" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "abc")))) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "abcabc")))))
-(DTest false "a leading ^ does not match later in the subject" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "xabc")))))
+(DTest false "a leading ^ does not match later in the subject" (EApp (EVar "expectNone") (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "xabc")))))
 (DTest false "^ in one alternative leaves the other alternative unanchored" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "b")))) (EApp (EApp (EVar "foundText") (ELit (LString "^a|b"))) (ELit (LString "xb")))))
 (DTest false "^ inside a group in one alternative leaves the other unanchored" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "b")))) (EApp (EApp (EVar "foundText") (ELit (LString "(^a|b)"))) (ELit (LString "xb")))))
 (DTest false "a grouped ^ before an alternation leaves the other branch unanchored" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "b")))) (EApp (EApp (EVar "foundText") (ELit (LString "(^a)|b"))) (ELit (LString "xb")))))
@@ -580,7 +580,7 @@ test "a match from a position may run past the first window" =
 (DUse false (UseGroup ("regex") ((mem "Match" false) (mem "Regex" false) (mem "codesOf" false) (mem "compile" false) (mem "find" false) (mem "findAll" false) (mem "findAllBytes" false) (mem "findBytes" false) (mem "findBytesFrom" false) (mem "findFrom" false) (mem "isMatch" false) (mem "Anchoring" true) (mem "matchOnce" false) (mem "mkMatch" false) (mem "mkMatchWith" false) (mem "compileOrPanic" false) (mem "searchFrom" false) (mem "searchWindow" false) (mem "atOffsets" false) (mem "bytesIn" false) (mem "clampWindow" false) (mem "windowCodes" false))))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "fromUtf8" false) (mem "join" false) (mem "repeat" false) (mem "sliceClamped" false))))
-(DUse false (UseGroup ("test") ((mem "expectEqual" false))))
+(DUse false (UseGroup ("test") ((mem "expectEqual" false) (mem "expectNone" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DTypeSig false "compileMessage" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "compileMessage" ((PVar "pattern")) (EMatch (EApp (EVar "compile") (EVar "pattern")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EFieldAccess (EVar "e") "message")))))
@@ -592,7 +592,7 @@ test "a match from a position may run past the first window" =
 (DTest false "a bracket first in a class is a member" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Some") (ELit (LString "]"))) (EApp (EVar "Some") (ELit (LString "a"))) (EVar "None") (EApp (EVar "Some") (ELit (LString "b"))) (EApp (EVar "Some") (ELit (LString "]]"))))) (EListLit (EApp (EApp (EVar "foundText") (ELit (LString "[]a]"))) (ELit (LString "x]y"))) (EApp (EApp (EVar "foundText") (ELit (LString "[]a]"))) (ELit (LString "xay"))) (EApp (EApp (EVar "foundText") (ELit (LString "[^]a]"))) (ELit (LString "]a"))) (EApp (EApp (EVar "foundText") (ELit (LString "[^]a]"))) (ELit (LString "]ab"))) (EApp (EApp (EVar "foundText") (ELit (LString "[]]+"))) (ELit (LString "x]]"))))))
 (DTest false "a class holding only a bracket still needs its closing bracket" (EApp (EApp (EVar "expectEqual") (EListLit (EApp (EVar "Err") (ELit (LString "character class is missing a closing ]"))) (EApp (EVar "Err") (ELit (LString "character class is missing a closing ]"))))) (EListLit (EApp (EVar "compileMessage") (ELit (LString "[]"))) (EApp (EVar "compileMessage") (ELit (LString "[^]"))))))
 (DTest false "a leading ^ matches at the start" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "abc")))) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "abcabc")))))
-(DTest false "a leading ^ does not match later in the subject" (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "xabc")))))
+(DTest false "a leading ^ does not match later in the subject" (EApp (EVar "expectNone") (EApp (EApp (EVar "foundText") (ELit (LString "^abc"))) (ELit (LString "xabc")))))
 (DTest false "^ in one alternative leaves the other alternative unanchored" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "b")))) (EApp (EApp (EVar "foundText") (ELit (LString "^a|b"))) (ELit (LString "xb")))))
 (DTest false "^ inside a group in one alternative leaves the other unanchored" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "b")))) (EApp (EApp (EVar "foundText") (ELit (LString "(^a|b)"))) (ELit (LString "xb")))))
 (DTest false "a grouped ^ before an alternation leaves the other branch unanchored" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LString "b")))) (EApp (EApp (EVar "foundText") (ELit (LString "(^a)|b"))) (ELit (LString "xb")))))

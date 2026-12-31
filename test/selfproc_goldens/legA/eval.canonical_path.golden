@@ -1,0 +1,15 @@
+begins : Option String -> String -> Bool
+cPathText : String -> String
+canonFrom : Bool -> List String -> Int -> <FileRead | e> Option String
+canonPath : Bool -> String -> <FileRead | e> Option String
+confineForms : String -> Bool -> List String -> List ElementForm -> String -> <FileRead | e> Option String
+confinePath : String -> Bool -> List String -> String -> <FileRead | e> Option String
+descriptorLink : String -> Int -> <FileRead | e> Option String
+entryPresent : String -> String -> <FileRead | e> Bool
+extendAbsent : String -> List String -> <FileRead | e> Option String
+formAdmits : Bool -> String -> ElementForm -> Bool
+inexactText : String -> Bool
+joinComponents : Bool -> List String -> String
+namesEntry : String -> Bool
+resolveElement : Bool -> String -> <FileRead | e> ElementForm
+resolvePath : String -> <FileRead | e> Option String

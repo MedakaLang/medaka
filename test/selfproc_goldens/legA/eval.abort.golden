@@ -1,0 +1,15 @@
+currentEvalFile : Ref String
+currentEvalLoc : Ref Loc
+fmtSentinel : String
+markTrapSite : Expr -> Unit
+pExit : Value e -> <Stderr | e> Value e
+pIndexErrorAt : Value e -> <e> Value e
+pIndexErrorAtSite : Value e -> Value e -> <e> Value e
+pPanic : Value e -> <e> a
+pPanicAt : Value e -> Value e -> <e> a
+pSliceError : Value e -> Value e -> <e> Value e
+pastText : Int -> String
+pendingRunDiags : Ref (List FileDiags)
+runJsonMode : Ref Bool
+runtimePanic : DiagCode -> String -> a
+updateEvalLoc : Loc -> Unit

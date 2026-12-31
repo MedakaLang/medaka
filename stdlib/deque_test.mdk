@@ -330,7 +330,7 @@ drainChecked pop next first n d0 =
     (d0, None, first, 0)
     (S.range 0 n))
     (d, bad, _, popped) => expectAll [
-      expectEqual None bad,
+      expectNone bad,
       expectEqual n popped,
       expectEqual 0 (size d),
       expectNone (map fst (pop d)),
@@ -371,7 +371,7 @@ test "find, any, all and elem stop early over 100000 elements" =
         expectEqual (Some 1) (find (== 1) d),
         expectEqual (Some (big / 2 + 1)) (find (== big / 2 + 1) d),
         expectEqual (Some big) (find (== big) d),
-        expectEqual None (find (> big) d),
+        expectNone (find (> big) d),
         expectTrue (any (== big) d),
         expectTrue (all (> 0) d),
         expectFalse (all (< big) d),

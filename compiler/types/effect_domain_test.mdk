@@ -1,4 +1,4 @@
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test.{expectAll, expectEqual, expectNone, expectFalse, expectTrue}
 import support.util.{allList, listLen}
 import list.{drop as listDrop}
 import types.effect_domain.{
@@ -102,17 +102,10 @@ test "a refused path that its bound's text begins has a reason, and any other no
       (pathRefusal
         (PProgram (Some "/a/../b/../sh"))
         (PProgram (Some "/a/../*"))),
-    expectEqual
-      None
-      (pathRefusal (PPath (Some "d/../x")) (PPath (Some "d/../x*"))),
-    expectEqual
-      None
-      (pathRefusal (PPath (Some "d/../b")) (PPath (Some "d/../a*"))),
-    expectEqual
-      None
-      (pathRefusal (PPath (Some "d/../b")) (PPath (Some "d/../a"))),
-    expectEqual
-      None
+    expectNone (pathRefusal (PPath (Some "d/../x")) (PPath (Some "d/../x*"))),
+    expectNone (pathRefusal (PPath (Some "d/../b")) (PPath (Some "d/../a*"))),
+    expectNone (pathRefusal (PPath (Some "d/../b")) (PPath (Some "d/../a"))),
+    expectNone
       (pathRefusal (PPath (Some "d/../*")) (PPath (Some "d/../sub/*"))),
     expectEqual
       (Some ClimbsOut)
@@ -120,8 +113,7 @@ test "a refused path that its bound's text begins has a reason, and any other no
     expectEqual
       (Some ClimbsOut)
       (pathRefusal (PPath (Some "x")) (PPath (Some "d/../*"))),
-    expectEqual
-      None
+    expectNone
       (pathRefusal (PPath (Some "d/../s2/x")) (PPath (Some "d/../s1/*"))),
     expectEqual
       (Some (FinalDots "."))
@@ -143,9 +135,7 @@ test "a refused path that its bound's text begins has a reason, and any other no
     expectEqual
       (Some (FinalDots ".."))
       (pathRefusal (PPrefix (Some "/../..")) (PPath (Some "/../..*"))),
-    expectEqual
-      None
-      (pathRefusal (PPath (Some "x/y/.")) (PPath (Some "x/y/.h*"))),
+    expectNone (pathRefusal (PPath (Some "x/y/.")) (PPath (Some "x/y/.h*"))),
     expectEqual
       (Some ClimbsOut)
       (pathRefusal (PPath (Some "d/../..")) (PPath (Some "d/../*"))),
@@ -169,11 +159,9 @@ test "a refused path that its bound's text begins has a reason, and any other no
     expectEqual
       (Some (FinalDots ".."))
       (pathRefusal (PPath (Some "..")) (PPath (Some "..*"))),
-    expectEqual None (pathRefusal (PPath (Some "x/.")) (PPath (Some "y/*"))),
-    expectEqual None (pathRefusal (PPath (Some "x/.")) (PPath (Some "x/*"))),
-    expectEqual
-      None
-      (pathRefusal (PPrefix (Some "d/../x")) (PPrefix (Some "e*"))),
+    expectNone (pathRefusal (PPath (Some "x/.")) (PPath (Some "y/*"))),
+    expectNone (pathRefusal (PPath (Some "x/.")) (PPath (Some "x/*"))),
+    expectNone (pathRefusal (PPrefix (Some "d/../x")) (PPrefix (Some "e*"))),
   ]
 
 test "a path above the working directory is under no bound within it" = expectAll
@@ -627,7 +615,7 @@ test "a set of any size stays exact; only a written bound is capped" =
   expectAll [
     expectEqual (setCardCap + 1) (length (dantichain many)),
     expectTrue (isSome (writtenSetProblem many)),
-    expectEqual None (writtenSetProblem (listDrop 1 many)),
+    expectNone (writtenSetProblem (listDrop 1 many)),
     expectTrue
       (isSome
         (writtenSetProblem
@@ -657,13 +645,15 @@ test "a Product set's form is independent of order, and covers by its union" =
         (map drender (dantichain joined)),
       -- GET and POST to a.com/x lie within the two bound tuples together
       expectTrue
-        (dsubAny (PProduct [
-          ("Host", pat "a.com/x/*"),
-          ("Method", PSet (Some ["GET", "POST"])),
-        ]) [
-          host "a.com/*" "GET",
-          host "a.com/x/*" "POST",
-        ]),
+        (dsubAny
+          (PProduct [
+            ("Host", pat "a.com/x/*"),
+            ("Method", PSet (Some ["GET", "POST"])),
+          ])
+          [
+            host "a.com/*" "GET",
+            host "a.com/x/*" "POST",
+          ]),
       expectFalse
         (dsubAny (host "a.com/y/*" "POST") [
           host "a.com/*" "GET",
@@ -843,12 +833,9 @@ test "an exact text that stops on a lone `.` extends as its directory where what
 -- extended, so the refusal claims no cause.
 test "a directory's pattern beside a bound of its dot names has no reason of its own" = expectAll
   [
-    expectEqual
-      None
-      (pathRefusal (PPath (Some "cfg/*")) (PPath (Some "cfg/.*"))),
-    expectEqual None (pathRefusal (PPath (Some "./*")) (PPath (Some ".*"))),
-    expectEqual
-      None
+    expectNone (pathRefusal (PPath (Some "cfg/*")) (PPath (Some "cfg/.*"))),
+    expectNone (pathRefusal (PPath (Some "./*")) (PPath (Some ".*"))),
+    expectNone
       (pathRefusal (PProgram (Some "bin/*")) (PProgram (Some "bin/.*"))),
   ]
 
@@ -893,13 +880,11 @@ test "a text appended to a bound's directory with no separator has a reason" = e
     expectEqual
       (Some NoSeparator)
       (pathRefusal (PProgram (Some "./bin*")) (PProgram (Some "bin/*"))),
-    expectEqual
-      None
-      (pathRefusal (PProgram (Some "bin*")) (PProgram (Some "bin/*"))),
-    expectEqual None (pathRefusal (PPath (Some "a/x*")) (PPath (Some "a/x"))),
-    expectEqual None (pathRefusal (PPath None) (PPath (Some "../*"))),
-    expectEqual None (pathRefusal (PPath (Some "a/b*")) (PPath (Some "a/*"))),
-    expectEqual None (pathRefusal (PPath (Some "ab*")) (PPath (Some "a/*"))),
-    expectEqual None (pathRefusal (PPath (Some "a*")) (PPath (Some "a/b/*"))),
-    expectEqual None (pathRefusal (PPrefix (Some "a*")) (PPrefix (Some "a/*"))),
+    expectNone (pathRefusal (PProgram (Some "bin*")) (PProgram (Some "bin/*"))),
+    expectNone (pathRefusal (PPath (Some "a/x*")) (PPath (Some "a/x"))),
+    expectNone (pathRefusal (PPath None) (PPath (Some "../*"))),
+    expectNone (pathRefusal (PPath (Some "a/b*")) (PPath (Some "a/*"))),
+    expectNone (pathRefusal (PPath (Some "ab*")) (PPath (Some "a/*"))),
+    expectNone (pathRefusal (PPath (Some "a*")) (PPath (Some "a/b/*"))),
+    expectNone (pathRefusal (PPrefix (Some "a*")) (PPrefix (Some "a/*"))),
   ]

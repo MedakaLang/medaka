@@ -1,0 +1,72 @@
+-- Sibling tests for the counts of leading dictionaries (dict_params.mdk).
+
+import test.{expectAll, expectEqual, expectNone}
+import frontend.ast.{
+  ImplSource(..),
+  noBinderId,
+  unplaced,
+  Lit(..),
+  Pat(..),
+  Expr(..),
+  Ty(..),
+  TyConOrigin(..),
+  ImplMethod(..),
+  Decl(..),
+}
+import types.route_key.{implRouteKeyWord}
+import eval.dict_params.{buildMethodReqCounts}
+import list.{lookup}
+
+boxTy : Ty
+boxTy =
+  TyApp
+    TyCon {
+      tyConName = "Box",
+      tyConLoc = None,
+      tyConOrigin = OriginModule "fixture",
+    }
+    (TyVar "a")
+
+methodWithDicts : String -> Int -> ImplMethod
+methodWithDicts name count =
+  ImplMethod
+    name
+    (dictPats count ++ [PVar "n" unplaced noBinderId])
+    (ELit LUnit)
+
+dictPats : Int -> List Pat
+dictPats count
+  | count <= 0 = []
+  | otherwise =
+    PVar ("$dict_fromInt_" ++ intToString (count - 1)) unplaced noBinderId
+      :: dictPats (count - 1)
+
+implDecl : String -> TyConOrigin -> Int -> Decl
+implDecl iface origin count = DImpl {
+  pub = False,
+  iface = iface,
+  tys = [boxTy],
+  reqs = [],
+  methods = [methodWithDicts "fromInt" count],
+  implOrigin = origin,
+  implSource = WrittenImpl None,
+}
+
+test "method requires counts are keyed by the canonical route word only" =
+  let numOrigin = OriginModule "core"
+  let forgeOrigin = OriginModule "fixture"
+  let counts = buildMethodReqCounts None [
+    implDecl "Num" numOrigin 1,
+    implDecl "Forge" forgeOrigin 2,
+  ]
+  let numKey = implRouteKeyWord numOrigin "Num" [boxTy] None
+  let forgeKey = implRouteKeyWord forgeOrigin "Forge" [boxTy] None
+  expectAll
+    [
+      -- A dictionary word names one instance row, so the type's bare word
+      -- answers nothing: two interfaces' rows at one head stay apart.
+      expectNone (lookup ("fromInt", "fixture.Box") counts),
+      expectEqual (Some 1) (lookup ("fromInt", numKey) counts),
+      expectEqual (Some 2) (lookup ("fromInt", forgeKey) counts),
+      expectNone (lookup ("missing", numKey) counts),
+    ]

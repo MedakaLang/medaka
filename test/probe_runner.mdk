@@ -2,11 +2,8 @@
 
    A probe gate spawns one `compiler/entries/*_main.mdk` binary over a corpus
    of `.mdk` files and diffs its stdout against a committed golden sitting
-   beside each fixture. Six shell scripts used to do that, each a near-copy of
-   the same five lines: check the binary is there, define `strip_unit`, loop,
-   compare, count. The loop is not the data — the (probe, corpus, golden
-   suffix) triples are. `Row` below is that data's shape, and
-   `gradeProbeRows` is the loop, written once.
+   beside each fixture. The (probe, corpus, golden suffix) triples are the data:
+   `Row` below is their shape, and `gradeProbeRows` is the one loop over them.
 
    The table itself lives in the GATE MODULE rather than here, so a row's
    `test/bin/<name>` spelling sits in the file `test/build_oracles.sh --for`
@@ -15,10 +12,10 @@
    A table held here would be invisible to that derivation and the gate would
    run against binaries nobody built.
 
-   Two of the six retired scripts are not corpus-and-golden shaped at all and
-   are not bent into rows: `scaffoldFailures` grades a scaffolded project TREE
-   against a committed golden tree, and `errorPathFailures` grades five
-   synthesized error paths on their exit code, their empty stdout and their
+   Two gates are not corpus-and-golden shaped at all and are not bent into
+   rows: `scaffoldFailures` grades a scaffolded project tree against a
+   committed golden tree, and `errorPathFailures` grades five synthesized
+   error paths on their exit code, their empty stdout and their
    stderr. They keep their own assertion functions here, beside the sweep,
    because both are still "spawn a probe and grade what came back" and share
    its process grading.
@@ -91,15 +88,10 @@ public export data Row = Row {
    directory's own level: a corpus with fixture subdirectories belongs to a
    different shape, not to a row here. -}
 entriesOf : Row -> <FileRead, IO> Result String (List String)
-entriesOf r = corpusEntries (map (p => "\{medakaRoot ()}/\{p}") r.corpus) []
+entriesOf r = corpusEntries (map (p => "\{medakaRoot ()}/\{p}") r.corpus)
 
-corpusEntries : List String ->
-  List String ->
-  <FileRead> Result String (List String)
-corpusEntries [] acc = Ok acc
-corpusEntries (src :: rest) acc = match sourceEntries src
-  Err e => Err e
-  Ok ps => corpusEntries rest (acc ++ ps)
+corpusEntries : List String -> <FileRead> Result String (List String)
+corpusEntries sources = map flat (traverse sourceEntries sources)
 
 sourceEntries : String -> <FileRead> Result String (List String)
 sourceEntries src
@@ -208,7 +200,7 @@ data Outcome = Outcome { gate : String, graded : Int, failures : List String }
 argsFor : Row -> String -> <IO> List String
 argsFor r path = map (p => "\{medakaRoot ()}/\{p}") r.prelude ++ [path]
 
--- One fixture's spawn, graded against its golden. `spawned` is what the batch
+-- One fixture's spawn, graded against its golden. The spawn is what the batch
 -- returned for it; an unstartable spawn is a failure of its own row.
 fixtureFailure : Row ->
   String ->
@@ -295,7 +287,7 @@ gradeProbeRows rows =
 treeFiles : String -> <FileRead> Result String (List String)
 treeFiles root = match fixtureFiles root
   Err e => Err "\{root}: \{e}"
-  Ok paths => Ok (sort (somes (map (stripPrefix root) paths)))
+  Ok paths => Ok (sort (filterMap (stripPrefix root) paths))
 
 {- | Runs `probe <name>` with its working directory set to `dir`.
 
@@ -370,7 +362,7 @@ treeFailures files got want = match treeFiles want
           (f => "\{f}: scaffolded tree has a file the golden does not")
           (only gotFiles wantFiles)
       let shared = filter (f => elem f gotFiles) wantFiles
-      counted ++ missing ++ extra ++ somes (map (fileFailure got want) shared)
+      counted ++ missing ++ extra ++ filterMap (fileFailure got want) shared
 
 only : List String -> List String -> List String
 only these those = filter (f => not (elem f those)) these
@@ -431,15 +423,15 @@ expectEmits probe args needle = match boundedVerb probe args
 goodSrc : String
 goodSrc = "main = println \"hi\"\n"
 
-{- | A bare underived-ADT `main`: reaches `emitFullGate`
-   (`compiler/entries/entry_support.mdk`) via `autoPrintWanted`, which must
+{- | A bare underived-ADT `main`: the emitter's gate wraps it to be printed
+   (`compiler/driver/main_autoprint.mdk`), which must
    report the missing `Display` as a typecheck diagnostic rather than exit 0
    with empty IR. -}
 undispSrc : String
 undispSrc = "data Foo = Foo\n\nmain = Foo\n"
 
 {- | Everything wrong with the five error paths reachable through the
-   emitter probe's `driveModules`, plus the control that proves those five
+   emitter probe's module driver, plus the control that proves those five
    discriminate (#440).
 
    `probe` is repo-relative. The paths are synthesized rather than committed

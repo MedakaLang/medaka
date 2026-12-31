@@ -1,5 +1,5 @@
 # META
-source_lines=592
+source_lines=589
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
@@ -88,9 +88,9 @@ yieldTimes n =
 -- pool takes the scheduler several steps each, so a task must outlast them for
 -- the workers to be inside together.
 tracked : Ref Int -> Ref Int -> Ref (List Event) -> Int -> Async e Int
-tracked inside peak events k = deferThen (liftIO (u =>
-  enter inside peak events k)) (_ =>
-  finishLater inside events k)
+tracked inside peak events k = deferThen
+  (liftIO (u => enter inside peak events k))
+  (_ => finishLater inside events k)
 
 finishLater : Ref Int -> Ref (List Event) -> Int -> Async e Int
 finishLater inside events k =
@@ -357,12 +357,13 @@ arriving : Semaphore ->
   Int ->
   Int ->
   Async e Unit
-arriving sem arrived entered delay hold k = deferThen (yieldTimes
-  delay) (_ => deferThen (liftIO (u => arrived := k :: !arrived)) (_ =>
-  withPermit
-    sem
-    (deferThen (liftIO (u => entered := k :: !entered)) (_ =>
-      yieldTimes hold))))
+arriving sem arrived entered delay hold k = deferThen
+  (yieldTimes delay)
+  (_ => deferThen (liftIO (u => arrived := k :: !arrived)) (_ =>
+    withPermit
+      sem
+      (deferThen (liftIO (u => entered := k :: !entered)) (_ =>
+        yieldTimes hold))))
 
 -- Runs tasks given as (id, turns before waiting, turns holding the permit)
 -- against one permit and answers the order they arrived and the order they
@@ -421,9 +422,10 @@ test "two semaphores do not share permits" =
       withPermit
         (pickSemaphore (fst sems) (snd sems) j)
         (tracked inside peak events j)
-  let prog : Async <> (List Int) = deferThen (newSemaphore
-    1) (a => deferThen (newSemaphore 1) (b =>
-    concurrent (map (work (a, b)) [0..=5])))
+  let prog : Async <> (List Int) = deferThen
+    (newSemaphore 1)
+    (a =>
+      deferThen (newSemaphore 1) (b => concurrent (map (work (a, b)) [0..=5])))
   let values = run prog
   expectAll [expectEqual [0..=5] values, expectEqual 2 !peak]
 
@@ -457,10 +459,9 @@ runJob : Semaphore ->
   Int ->
   List Int ->
   Async e Int
-runJob sem (Tracker inside peak events) tasks job needs = deferThen (awaitNeeds
-  tasks
-  needs) (_ =>
-  withPermit sem (tracked inside peak events job))
+runJob sem (Tracker inside peak events) tasks job needs = deferThen
+  (awaitNeeds tasks needs)
+  (_ => withPermit sem (tracked inside peak events job))
 
 startJobs : Scope ->
   Semaphore ->
@@ -470,10 +471,9 @@ startJobs : Scope ->
 startJobs owner sem tracker jobs0 = go (M.fromList []) jobs0
   where
     go tasks [] = Done tasks
-    go tasks ((job, needs) :: rest) = deferThen (Scope.spawnTask
-      owner
-      (runJob sem tracker tasks job needs)) (t =>
-      go (M.insert job t tasks) rest)
+    go tasks ((job, needs) :: rest) = deferThen
+      (Scope.spawnTask owner (runJob sem tracker tasks job needs))
+      (t => go (M.insert job t tasks) rest)
 
 -- Starts every job, then answers each job's value in the order of the list.
 runJobs : Scope ->
@@ -481,12 +481,9 @@ runJobs : Scope ->
   List (Int, List Int) ->
   Semaphore ->
   Async e (List Int)
-runJobs owner tracker jobs sem = deferThen (startJobs
-  owner
-  sem
-  tracker
-  jobs) (tasks =>
-  concurrent (map (j => awaitJob tasks (fst j)) jobs))
+runJobs owner tracker jobs sem = deferThen
+  (startJobs owner sem tracker jobs)
+  (tasks => concurrent (map (j => awaitJob tasks (fst j)) jobs))
 
 jobRun : Int -> List (Int, List Int) -> (List Int, Int, List Event)
 jobRun permits jobs =

@@ -1,0 +1,4 @@
+u64Finalize : U64 -> U64
+u64Golden : U64
+u64Low30 : U64 -> Int
+u64Mix : U64 -> U64

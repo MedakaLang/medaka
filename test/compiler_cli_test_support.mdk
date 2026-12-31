@@ -4,16 +4,16 @@
    contracts, and match diagnostics without tying those mechanics to one test
    corpus. -}
 
-import fs.{expectUnitCount, fixtureFiles, makeDirAll}
+import fs.{expectUnitCount, fixtureDirs, fixtureFiles, makeDirAll}
 import array as A
 import env
 import io.{runVerb}
-import json.{Json(..), get, parse}
+import json.{Json(..), get, jObject, parse}
 import list.{
-  chunks, dropWhile, group, head, lookup, unique, reverse, somes, sort, splitAt,
+  chunks, dropWhile, group, head, lookup, unique, reverse, sort, splitAt,
   takeWhile, unsnoc
 }
-import path.{dirname, stem}
+import path.{basename, dirname, stem}
 import string.{
   contains,
   drop,
@@ -41,6 +41,7 @@ import test_process.{
   spawnTimeoutSeconds,
   testJobs,
   underRoot,
+  withScratchDir,
 }
 import test.{
   Expectation(..),
@@ -57,21 +58,17 @@ import test.{
 -- needs no FileRead or FileWrite effect.
 export
 readText : String -> <Exec> Result String String
-readText path = match boundedVerb "cat" [path]
-  Err e => Err e
-  Ok (code, out, _) =>
-    if code /= 0 then Err "cat \{path} exited \{intToString code}" else Ok out
+readText path = do
+  (code, out, _) <- boundedVerb "cat" [path]
+  if code /= 0 then Err "cat \{path} exited \{intToString code}" else Ok out
 
 export
 writeText : String -> String -> <Exec> Result String String
-writeText path text =
-  match boundedVerb "sh" ["-c", "printf '%s' \"$2\" > \"$1\"", "sh", path, text]
-    Err e => Err e
-    Ok (code, _, _) =>
-      if code /= 0 then
-        Err "write \{path} exited \{intToString code}"
-      else
-        Ok path
+writeText path text = do
+  (code, _, _) <- boundedVerb "sh" [
+    "-c", "printf '%s' \"$2\" > \"$1\"", "sh", path, text
+  ]
+  if code /= 0 then Err "write \{path} exited \{intToString code}" else Ok path
 
 -- Writes each (path, text) pair in order and stops at the first failure.
 export
@@ -191,7 +188,7 @@ wasmBuildArgv src out =
    Both variables are passed rather than left to a default lookup: a gate
    shard does not export them, and a spawn that relies on the binary finding
    its own emitter is one refactor away from grading a verb that silently did
-   nothing. `env` carries them because Medaka has no `setEnv`, which is the
+   nothing. `env` carries them because Medaka has no setEnv, which is the
    same device `medaka gate run` uses to hand a gate its environment. A value
    already set in this process wins, since `medakaRoot ()` and `emitterBin ()` read it
    first. -}
@@ -458,7 +455,7 @@ spawnPhase : List (Result String ((String, String), Agreement)) ->
   (Agreement -> (Int, String, String) -> Agreement) ->
   <Exec, IO> List (Result String ((String, String), Agreement))
 spawnPhase states spawnOf what fill =
-  let wanted = somes (map (st => flatMap spawnOf (toOption st)) states)
+  let wanted = filterMap (st => flatMap spawnOf (toOption st)) states
   settle
     spawnOf
     what
@@ -472,21 +469,20 @@ settle : (((String, String), Agreement) -> Option (String, List String)) ->
   List (Result String ((String, String), Agreement)) ->
   List (Result String (Int, String, String)) ->
   List (Result String ((String, String), Agreement))
-settle _ _ _ [] _ = []
-settle spawnOf what fill ((Err e) :: rest) results =
-  Err e :: settle spawnOf what fill rest results
-settle spawnOf what fill ((Ok s) :: rest) results =
-  let ((entry, _), a) = s
-  match (spawnOf s, results)
-    (None, _) => Ok s :: settle spawnOf what fill rest results
-    (Some _, (Ok r) :: more) =>
-      Ok (fst s, fill a r) :: settle spawnOf what fill rest more
-    (Some _, (Err e) :: more) =>
-      Err "\{entry}: could not run \{what}: \{e}"
-        :: settle spawnOf what fill rest more
-    (Some _, []) =>
-      Err "\{entry}: could not run \{what}: the batch returned no result"
-        :: settle spawnOf what fill rest []
+settle spawnOf what fill pending answers = go pending answers
+  where
+    go [] _ = []
+    go ((Err e) :: rest) results = Err e :: go rest results
+    go ((Ok s) :: rest) results =
+      let ((entry, _), a) = s
+      match (spawnOf s, results)
+        (None, _) => Ok s :: go rest results
+        (Some _, (Ok r) :: more) => Ok (fst s, fill a r) :: go rest more
+        (Some _, (Err e) :: more) =>
+          Err "\{entry}: could not run \{what}: \{e}" :: go rest more
+        (Some _, []) =>
+          Err "\{entry}: could not run \{what}: the batch returned no result"
+            :: go rest []
 
 -- | True when the built binary itself proves nothing pinned wrong: it
 -- exited 0 and its stderr carries no runtime panic. Only meaningful after
@@ -517,7 +513,7 @@ sweepUnits units gradeOne rowFailure summarize =
   inFreshDirOf
     (scratch =>
       let graded = map (gradeOne scratch) units
-      let failures = somes (map rowFailure graded)
+      let failures = filterMap rowFailure graded
       summarize (length graded) failures)
     (msg => fail msg)
 
@@ -543,10 +539,10 @@ sweepAgreements : List unit ->
 sweepAgreements units plan grade rowFailure summarize = inFreshScratch
   (scratch =>
     let plans = map (u => (u, plan scratch u)) units
-    match sharedPaths (map snd (somes (map (p => toOption (snd p)) plans)))
+    match sharedPaths (map snd (filterMap (p => toOption (snd p)) plans))
       [] =>
         let graded = flatMap (gradePlanned grade) (chunks (testJobs ()) plans)
-        summarize (length graded) (somes (map rowFailure graded))
+        summarize (length graded) (filterMap rowFailure graded)
       shared =>
         fail "more than one unit builds to each of: \{join ", " shared}")
 
@@ -554,7 +550,7 @@ gradePlanned : (unit -> (String, String) -> Result String Agreement -> <Exec, Fi
   List (unit, Result row (String, String)) ->
   <Exec, FileRead, IO> List row
 gradePlanned grade batch =
-  let spawned = checkRunBuildAll (somes (map (p => toOption (snd p)) batch))
+  let spawned = checkRunBuildAll (filterMap (p => toOption (snd p)) batch)
   gradeEach grade batch spawned
 
 gradeEach : (unit -> (String, String) -> Result String Agreement -> <Exec, FileRead, IO> row) ->
@@ -592,7 +588,7 @@ sweepSpawns units spawnsOf grade rowFailure summarize = inFreshScratch
       flatMap
         (gradeSpawned (spawnsOf scratch) grade)
         (chunks (testJobs ()) units)
-    summarize (length graded) (somes (map rowFailure graded)))
+    summarize (length graded) (filterMap rowFailure graded))
 
 -- | `sweepSpawns` for a corpus whose rows each grade exactly one spawn.
 export
@@ -642,7 +638,9 @@ inFreshScratch body = match runVerb "mktemp" ["-d"]
   Ok (0, out, _) =>
     let scratch = trim out
     let result = body scratch
-    let _ = runVerb "rm" ["-rf", scratch]
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (runVerb "rm" ["-rf", scratch])
     result
   Ok (code, _, err) =>
     fail
@@ -661,7 +659,9 @@ inFreshDirOf body fromMsg = match runVerb "mktemp" ["-d"]
   Ok (0, out, _) =>
     let scratch = trim out
     let result = body scratch
-    let _ = runVerb "rm" ["-rf", scratch]
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (runVerb "rm" ["-rf", scratch])
     result
   Ok (code, _, err) =>
     fromMsg
@@ -729,13 +729,14 @@ gradeLive : (String -> e) ->
   List s ->
   List (List (Result String (Int, String, String))) ->
   <Exec, FileRead, IO> List (Result e t)
-gradeLive _ _ [] [] = []
-gradeLive m grade (s :: ss) (r :: rs) = grade s r :: gradeLive m grade ss rs
-gradeLive m grade (_ :: ss) [] =
-  Err (m "internal: a live row got no batch results") :: gradeLive m grade ss []
-gradeLive m grade [] (_ :: rs) =
-  Err (m "internal: a batch answered a row that was not live")
-    :: gradeLive m grade [] rs
+gradeLive m grade live answers = go live answers
+  where
+    go [] [] = []
+    go (s :: ss) (r :: rs) = grade s r :: go ss rs
+    go (_ :: ss) [] =
+      Err (m "internal: a live row got no batch results") :: go ss []
+    go [] (_ :: rs) =
+      Err (m "internal: a batch answered a row that was not live") :: go [] rs
 
 {- | One stage of a row chain. A row already settled by an earlier stage
    passes through untouched and spawns nothing. Every live row's spawns run as
@@ -750,7 +751,7 @@ stageRun : (List s -> <Exec, IO> List (List (Result String (Int, String, String)
   List (Result e s) ->
   <Exec, FileRead, IO> List (Result e t)
 stageRun spawn mismatch grade states =
-  let live = somes (map liveOf states)
+  let live = filterMap liveOf states
   mergeStage mismatch states (gradeLive mismatch grade live (spawn live))
 
 {- | Pairs each `Ok` state with the next graded result, and keeps each `Err`
@@ -774,7 +775,7 @@ labelGrades [] [] = []
 labelGrades (l :: ls) (e :: es) = (l, e) :: labelGrades ls es
 labelGrades (l :: ls) [] =
   (l, fail "internal: no grade was produced for this row") :: labelGrades ls []
-labelGrades [] (e :: es) =
+labelGrades [] (_e :: es) =
   ("(no row)", fail "internal: a grade was produced for no row")
     :: labelGrades [] es
 
@@ -978,14 +979,13 @@ deathFailure : String ->
   String ->
   String ->
   Option String
-deathFailure engine want wantOut exitCode out err = match deathMarker want
-  None => None
-  Some marker =>
-    if exitCode == 0 || out /= wantOut || not (contains marker err) then
-      Some
-        "\{observed engine exitCode out err}; want nonzero exit, stdout \{debug wantOut}, stderr carrying \{debug marker}"
-    else
-      None
+deathFailure engine want wantOut exitCode out err = do
+  marker <- deathMarker want
+  if exitCode == 0 || out /= wantOut || not (contains marker err) then
+    Some
+      "\{observed engine exitCode out err}; want nonzero exit, stdout \{debug wantOut}, stderr carrying \{debug marker}"
+  else
+    None
 
 diesFailure : EngineDeath -> EngineDeath -> String -> Agreement -> Option String
 diesFailure wantRun wantBuilt out a =
@@ -1036,11 +1036,10 @@ runtimeOutcomeFailure want a =
 -- and pin no outcome of their own.
 export
 fixtureStems : String -> <FileRead, IO> Result String (List String)
-fixtureStems corpus = match fixtureFiles corpus
-  Err e => Err e
-  Ok paths =>
-    let own = filter (p => endsWith ".mdk" p && dirname p == corpus) paths
-    Ok (sort (map stem own))
+fixtureStems corpus = do
+  paths <- fixtureFiles corpus
+  let own = filter (p => endsWith ".mdk" p && dirname p == corpus) paths
+  Ok (sort (map stem own))
 
 unmatchedNames : String -> List String -> List String -> List String
 unmatchedNames what haves wants =
@@ -1190,12 +1189,13 @@ parseLinkReport text = do
   frames <- lookup "libraryFrames" counts
   let reason = indexOf " reason=" report
   Some
-    (LinkReport reported linked instances frames (map
-      (at => drop (at + 8) report)
-      reason) (if isSome reason then
-      None
-    else
-      head (flatMap loweredField fields)))
+    (LinkReport
+      reported
+      linked
+      instances
+      frames
+      (map (at => drop (at + 8) report) reason)
+      (if isSome reason then None else head (flatMap loweredField fields)))
 
 -- The value of `lowered=<value>` as a one-entry list, `[]` for any other word.
 loweredField : String -> List String
@@ -1265,10 +1265,12 @@ matchesAt : Array Int -> Int -> Array Int -> Bool
 matchesAt bs i pat = matchesFrom bs i pat 0
 
 matchesFrom : Array Int -> Int -> Array Int -> Int -> Bool
-matchesFrom bs i pat j
-  | j >= arrayLength pat = True
-  | byteAt bs (i + j) /= byteAt pat j = False
-  | otherwise = matchesFrom bs i pat (j + 1)
+matchesFrom bs i pat start = go start
+  where
+    go j
+      | j >= arrayLength pat = True
+      | byteAt bs (i + j) /= byteAt pat j = False
+      | otherwise = go (j + 1)
 
 -- | The decimal run at `i` and the index just past it, or `None` when `i`
 -- is not a digit.
@@ -1317,9 +1319,7 @@ replyTo idn objs = match filter (o => get "id" o == Some (JInt idn)) objs
    identifier is specified to produce the first. -}
 export
 resultTo : Int -> List Json -> Option Json
-resultTo idn objs = match replyTo idn objs
-  None => None
-  Some o => get "result" o
+resultTo idn objs = flatMap (get "result") (replyTo idn objs)
 
 export
 publishes : List Json -> List Json
@@ -1395,3 +1395,127 @@ underSelection roster whole unknown selected = match selection ()
   Only raw stems => match unknownStems roster stems
     [] => selected raw stems
     bad => unknown (unknownSelection raw bad)
+
+-- # Verdicts over a list
+
+-- | Passes on no failures; otherwise fails with one failure per line.
+export
+expectNoFailures : List String -> Expectation
+expectNoFailures [] = pass
+expectNoFailures fs = fail (join "\n" fs)
+
+-- # A fixture corpus of files and directories
+
+{- | Every top-level unit of the corpus at `dir`: a fixture is either one `.mdk`
+   file or a whole directory. `fixtureDirs` carries the anti-vacuity floor, so a
+   corpus that reads cleanly but holds nothing is an `Err` rather than a green
+   run over nothing. -}
+export
+corpusUnits : String -> <FileRead, IO> Result String (List String)
+corpusUnits dir = do
+  dirs <- fixtureDirs dir
+  names <- listDir dir
+  Ok (sort (map basename dirs ++ filter (endsWith ".mdk") names))
+
+-- A row may name a secondary entry point inside a fixture directory
+-- (`<dir>/control.mdk`), which grades that directory a second way; only
+-- `<dir>/main.mdk` names the unit itself.
+export
+unitOf : String -> String
+unitOf e = optionOr e (stripSuffix "/main.mdk" e)
+
+{- | The grades that mean "graded, and fine". An allowlist, deliberately: a
+   grading mode added later must be red until it is named here, not green by
+   omission. -}
+export
+gradePasses : String -> Bool
+gradePasses grade = grade == "-" || grade == "ok" || grade == "n/a"
+
+-- # Is the binary stale?
+
+{- | The fixed prefix of the CLI's own staleness warning, read live out of
+   `compiler/driver/staleness_guard.mdk`, or `""` when that source no longer has
+   the shape this looks for.
+
+   Read rather than hand-copied, and anchored on the code (`++ compilerDir`, the
+   splice that makes the sentence variable) rather than on the prose, so
+   rewording the warning does not rot a gate.
+
+   It does not survive every reflow. `markerBefore` wants `++ compilerDir` at
+   the head of its own line and the quoted prefix on the line before, so a
+   `medaka fmt` that joins the two degrades this to the same `""`. That is a
+   lost hint on an already-failing row, never a wrong verdict: `staleNote`
+   appends nothing when the marker is `""`. -}
+export
+staleMarker : Unit -> <FileRead, IO> String
+staleMarker () =
+  match readFile "\{medakaRoot ()}/compiler/driver/staleness_guard.mdk"
+    Err _ => ""
+    Ok src => markerBefore "" (lines src)
+
+markerBefore : String -> List String -> String
+markerBefore _ [] = ""
+markerBefore prev (l :: rest) =
+  if startsWith "++ compilerDir" (trim l) then
+    quotedIn prev
+  else
+    markerBefore l rest
+
+-- The contents of the first double-quoted run in `s`, or `""`.
+quotedIn : String -> String
+quotedIn s = match split "\"" s
+  _ :: q :: _ => q
+  _ => ""
+
+{- | A note to append to a failure message when the spawn's own output says the
+   binary predates the tree — the likeliest explanation for a whole corpus
+   diffing at once, and one a raw text diff never spells out.
+
+   `""` when the marker could not be derived: "cannot tell" is reported as
+   nothing, never as a guess either way. -}
+export
+staleNote : String -> String -> String
+staleNote marker text =
+  if marker /= "" && contains marker text then
+    " [ALSO: this ./medaka reports itself stale — run 'make medaka' and retry]"
+  else
+    ""
+
+-- # Running the binary
+
+-- | `medaka [args]` with the variables [env] set: its exit code, stdout and
+--   stderr.
+export
+medakaWithEnv : List String ->
+  List String ->
+  <Exec, IO> Result String (Int, String, String)
+medakaWithEnv env args = boundedVerb "env" (env ++ [medakaBin ()] ++ args)
+
+-- | `check-policy` of [path]'s entry [name] under a policy file whose
+--   `[agent.capabilities]` lines are [grants].
+export
+expectUnderPolicy : List String ->
+  String ->
+  String ->
+  Int ->
+  String ->
+  List String ->
+  <Exec, IO> Expectation
+expectUnderPolicy grants path name code prefix needles = withScratchDir (dir =>
+  let policy = "\{dir}/policy.toml"
+  match writeFile policy (unlines ("[agent.capabilities]" :: grants))
+    Err e => fail "could not write \{policy}: \{e}"
+    Ok _ =>
+      expectVerbExitStartsWithAndContains
+        "check-policy"
+        [path, "--policy", policy, "--fn", name]
+        code
+        prefix
+        needles)
+
+-- # LSP values
+
+-- | An LSP `Position`.
+export
+positionJson : Int -> Int -> Json
+positionJson line col = jObject [("line", JInt line), ("character", JInt col)]

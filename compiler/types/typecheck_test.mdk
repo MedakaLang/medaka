@@ -32,7 +32,8 @@ import frontend.ast.{
 }
 import frontend.desugar.{desugar, desugarPrelude}
 import frontend.parser.{parse, parseLocated}
-import eval.eval.{Value(..), evalOneFacts, force}
+import eval.eval.{evalOneFacts}
+import eval.value.{Value(..), force}
 import ir.core_ir.{
   CBind(..),
   CClause(..),
@@ -123,7 +124,7 @@ import types.typecheck.{
   driveInputsFor,
   elaborateModules,
   elaborateOneFacts,
-  ModDiags,
+  ModDiags(..),
   checkModulesEntryReportOut,
   checkOneReportKGraph,
   elabTreesDrive,
@@ -3451,8 +3452,8 @@ moduleIoJoinErrors = moduleIoJoinErrorsAs tcMsg
 moduleIoJoinErrorsAs : (TcDiag -> String) ->
   ModDiags ->
   List (String, Int, String, String)
-moduleIoJoinErrorsAs text (mid, (_, errors, _)) =
-  map (d => (mid, diagLine d, codeText (tcCode d), text d)) errors
+moduleIoJoinErrorsAs text row =
+  map (d => (row.modId, diagLine d, codeText (tcCode d), text d)) row.errors
 
 -- Each error as (module, line, code, shown), the message then its help.
 ioJoinErrorsShown : List ModDiags -> List (String, Int, String, String)
@@ -3780,13 +3781,15 @@ ioJoinKeyedCheck name =
       (inputsUnder name)
       "io-join-profile-key"
       (Recording [Some "lib-v1", None])
-      (resolveGraph (keyedWalk [] (desugar (parseLocated ioJoinPrelude)) (
-        4032,
-        4033,
-      )) [
-        ("lib", desugar (parseLocated lib)),
-        ("entry", desugar (parseLocated entry)),
-      ]))
+      (resolveGraph
+        (keyedWalk [] (desugar (parseLocated ioJoinPrelude)) (
+          4032,
+          4033,
+        ))
+        [
+          ("lib", desugar (parseLocated lib)),
+          ("entry", desugar (parseLocated entry)),
+        ]))
 
 test "the memoized drive gives each profile its own result in one process" =
   let first = ioJoinKeyedCheck None
@@ -3834,7 +3837,7 @@ preludeOutcome prelude sources =
   let codes =
     flatMap
       (row => match row
-        (_, (_, errors, _)) => map (d => codeText (tcCode d)) errors)
+        ModDiags { errors, ... } => map (d => codeText (tcCode d)) errors)
       (checkModulesDiagsChain
         defaultDriveInputs
         ""
@@ -4645,10 +4648,11 @@ test "a literal applied as a function is rejected at its use" = expectEach [
 -- alias-head prelude; the whole report when no such line exists.
 superGoalScheme : String -> List String -> String
 superGoalScheme name source =
-  let report = checkModulesEntryReport defaultDriveInputs [] (desugar
-    (parseLocated aliasHeadPrelude)) [
-    ("super_goal", desugar (parseLocated (joinNl source))),
-  ]
+  let report = checkModulesEntryReport
+    defaultDriveInputs
+    []
+    (desugar (parseLocated aliasHeadPrelude))
+    [("super_goal", desugar (parseLocated (joinNl source)))]
   match filter (startsWith "\{name} : ") (splitNl report)
     line :: _ => line
     [] => report
@@ -5837,11 +5841,14 @@ methodEvInDecls target (_ :: rest) = methodEvInDecls target rest
 
 test "ordinary return shares declaration identity vector and goal destination" =
   let sink = beginMethodReturnTrace ()
-  let (typed, evidence) = elaborateOneEvidence (traced sink) [] (desugar
-    (parse numericPreludeSource)) (
-    "identity_return",
-    desugar (parseLocated returnIdentitySource),
-  )
+  let (typed, evidence) = elaborateOneEvidence
+    (traced sink)
+    []
+    (desugar (parse numericPreludeSource))
+    (
+      "identity_return",
+      desugar (parseLocated returnIdentitySource),
+    )
   let trace =
     filter
       (entry => entry.mrtMethod == "choose")
@@ -5930,11 +5937,14 @@ test "ordinary return shares declaration identity vector and goal destination" =
 methodCarrierStages : String -> String -> List MethodReturnTraceEntry
 methodCarrierStages method source =
   let sink = beginMethodReturnTrace ()
-  let (_, evidence) = elaborateOneEvidence (traced sink) [] (desugar
-    (parse numericPreludeSource)) (
-    "method_carrier",
-    desugar (parseLocated source),
-  )
+  let (_, evidence) = elaborateOneEvidence
+    (traced sink)
+    []
+    (desugar (parse numericPreludeSource))
+    (
+      "method_carrier",
+      desugar (parseLocated source),
+    )
   filter
     (entry => entry.mrtMethod == method)
     (finishMethodReturnTrace sink evidence)
@@ -6224,11 +6234,14 @@ test "alias-qualified ordinary returns keep owner identity across import orders"
 freshMethodReturnStages : String -> List MethodReturnTraceStage
 freshMethodReturnStages moduleId =
   let sink = beginMethodReturnTrace ()
-  let (_, evidence) = elaborateOneEvidence (traced sink) [] (desugar
-    (parse numericPreludeSource)) (
-    moduleId,
-    desugar (parseLocated returnIdentitySource),
-  )
+  let (_, evidence) = elaborateOneEvidence
+    (traced sink)
+    []
+    (desugar (parse numericPreludeSource))
+    (
+      moduleId,
+      desugar (parseLocated returnIdentitySource),
+    )
   map
     (entry => entry.mrtStage)
     (filter
@@ -6252,13 +6265,15 @@ cachedMethodReturnObserved entrySource =
       False
       "method-return-identity-cache"
       (Recording [Some "stable-method-return-prefix-v1", None])
-      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
-        991,
-        997,
-      )) [
-        ("return_cache_prefix", desugar (parseLocated prefix)),
-        ("return_cache_entry", desugar (parseLocated entrySource)),
-      ])
+      (resolveGraph
+        (keyedWalk [] (desugar (parse numericPreludeSource)) (
+          991,
+          997,
+        ))
+        [
+          ("return_cache_prefix", desugar (parseLocated prefix)),
+          ("return_cache_entry", desugar (parseLocated entrySource)),
+        ])
   let stages =
     map
       (entry => entry.mrtStage)
@@ -6318,8 +6333,8 @@ data ReturnMemoRequestView = ReturnMemoRequestView {
 
 returnMemoModuleView : ModDiags ->
   (String, List (String, String), List (String, String))
-returnMemoModuleView (moduleId, (schemes, errors, warnings)) = (
-  moduleId,
+returnMemoModuleView (ModDiags { modId, schemes, errors, warnings }) = (
+  modId,
   map (entry => (fst entry, ppScheme (snd entry).psScheme)) schemes,
   map (diag => (codeText (tcCode diag), tcMsg diag)) (errors ++ warnings),
 )
@@ -6375,13 +6390,15 @@ returnMemoObservedGraph prefixSource entrySource stepKey =
       noValueMain
       "method-return-request-fence"
       (Recording [Some stepKey, None])
-      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
-        1091,
-        1093,
-      )) [
-        ("return_memo_prefix", desugar (parseLocated prefixSource)),
-        ("return_memo_entry", desugar (parseLocated entrySource)),
-      ])
+      (resolveGraph
+        (keyedWalk [] (desugar (parse numericPreludeSource)) (
+          1091,
+          1093,
+        ))
+        [
+          ("return_memo_prefix", desugar (parseLocated prefixSource)),
+          ("return_memo_entry", desugar (parseLocated entrySource)),
+        ])
   (
     ReturnMemoRequestView {
       rmrvModules = map returnMemoModuleView report.trDiagnostics,
@@ -6589,13 +6606,15 @@ accDriveServed chainKey prefixSource entrySource stepKey =
       False
       chainKey
       (Recording [Some stepKey, None])
-      (resolveGraph (keyedWalk [] (desugar (parse numericPreludeSource)) (
-        4053,
-        4055,
-      )) [
-        ("acc_prefix", desugar (parseLocated prefixSource)),
-        ("acc_entry", desugar (parseLocated entrySource)),
-      ])
+      (resolveGraph
+        (keyedWalk [] (desugar (parse numericPreludeSource)) (
+          4053,
+          4055,
+        ))
+        [
+          ("acc_prefix", desugar (parseLocated prefixSource)),
+          ("acc_entry", desugar (parseLocated entrySource)),
+        ])
   (report, methodReturnMemoCurrentViews gctx, length outputs.doServed)
 
 -- Schemes WITH their context, diagnostics, the memo views, and the checked
@@ -6607,10 +6626,10 @@ accRender (r, views) =
     ++ accRenderChecked r.trChecked
 
 accRenderMod : ModDiags -> List String
-accRenderMod (mid, (ss, errs, warns)) =
-  ["module \{mid}"]
-    ++ rendered ss
-    ++ map (d => "diag \{tcCode d}: \{tcMsg d}") (errs ++ warns)
+accRenderMod (ModDiags { modId, schemes, errors, warnings }) =
+  ["module \{modId}"]
+    ++ rendered schemes
+    ++ map (d => "diag \{tcCode d}: \{tcMsg d}") (errors ++ warnings)
 
 -- Each module's schemes and diagnostics alone: what a served module reports as
 -- the checked one does.  Its evidence cells are not carried, so the checked
@@ -6621,7 +6640,7 @@ accRenderRows (r, _) = flatMap accRenderMod r.trDiagnostics
 accLinks : (TcReport, List MethodReturnMemoView) -> Int
 accLinks (r, _) =
   fold
-    (acc (_, (ss, _, _)) =>
+    (acc (ModDiags { schemes = ss, ... }) =>
       acc + fold (a e => a + linkCount (snd e).psScheme) 0 ss)
     0
     r.trDiagnostics
@@ -6869,16 +6888,16 @@ test "an attributed abstract record is as abstract to an importer as the bare on
 -- observes that record after the drive.
 elaborateModulesGraph : DriveArgs -> (ElabResult, GraphCtx)
 elaborateModulesGraph args =
-  let ((result, _, _), gctx) = elabTreesDrive args
-  (result, gctx)
+  let (driven, gctx) = elabTreesDrive args
+  (driven.made, gctx)
 
 -- `checkOneDiags` beside the graph record its drive ends in, for a test that observes
 -- that record after the drive.
 checkOneDiagsGraph : DriveArgs -> ((List TcDiag, List TcDiag), GraphCtx)
 checkOneDiagsGraph args =
   let (report, gctx) = checkOneReportKGraph args
-  let (_, _, errs, warns) = entrySplit report
-  ((errs, warns), gctx)
+  let (_, entry) = entrySplit report
+  ((entry.errors, entry.warnings), gctx)
 
 -- render the entry report: type errors win (each `TYPE ERROR: …`), else the
 -- entry's `name : scheme` lines followed by its non-exhaustive-match warnings.

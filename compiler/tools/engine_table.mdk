@@ -41,7 +41,7 @@ import types.runtime_abi_types.{CallableShape}
 import map as M
 import frontend.ast.{Decl(..), ExternDecl(..), Ty(..), externDecls}
 import frontend.parser.{parse}
-import eval.eval.{externBindings, ioExternBindings, testCapableExterns}
+import eval.externs.{externBindings, ioExternBindings, testCapableExterns}
 import set as S
 import support.util.{fallthroughName, sentinelExternName}
 import string.{unlines}

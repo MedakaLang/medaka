@@ -1,4 +1,6 @@
-import test.{Expectation, expectAll, expectEqual, expectNotEqual, labelFail}
+import test.{
+  Expectation, expectAll, expectEqual, expectNone, expectNotEqual, labelFail
+}
 import frontend.route.{instanceRoute}
 import frontend.ast.{
   Addr(..), Lit(..), Loc(..), Route(..), noBinderId, noDeclLoc
@@ -143,15 +145,12 @@ test "a call of Num Int's or Num Float's method is its operator, at the call's l
     expectEqual
       (Some (cexprSexp defaultSexpMode (CUnOp "-" (var "a") "Float" site)))
       (operator (instanceRoute "core::Num|Float|" [] []) "negate" [var "a"]),
-    expectEqual
-      None
+    expectNone
       (operator (instanceRoute "core::Num|Float|" [] []) "abs" [var "a"]),
-    expectEqual
-      None
-      (operator (instanceRoute "core::Num|U64|" [] []) "add" args),
-    expectEqual None (operator given "add" args),
-    expectEqual None (operator route "abs" [var "a"]),
-    expectEqual None (operator route "add" [var "a"]),
+    expectNone (operator (instanceRoute "core::Num|U64|" [] []) "add" args),
+    expectNone (operator given "add" args),
+    expectNone (operator route "abs" [var "a"]),
+    expectNone (operator route "add" [var "a"]),
   ]
 
 test "what the pass leaves alone" =
@@ -186,16 +185,14 @@ test "an instance that shares Num Int's header disables the test" =
   ]
 
 test "an ordinary Num key and Num Int's own are no clash" =
-  expectEqual
-    None
-    (numTestClash [intKey, "core::Num|Float|", "core::Num|Ratio|"])
+  expectNone (numTestClash [intKey, "core::Num|Float|", "core::Num|Ratio|"])
 
 -- `u` `m` and `v` `L` hash alike in DJB2: 33 * 117 + 109 = 33 * 118 + 76.
 test "another interface's key with Num Int's header is no clash" =
   let other = "core::NvL|Int|"
   expectAll [
     expectEqual (hashName intKey) (hashName other),
-    expectEqual None (numTestClash [intKey, other]),
+    expectNone (numTestClash [intKey, other]),
   ]
 
 test "the Num instance that shares Num Int's header is the clash" =

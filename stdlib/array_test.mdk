@@ -12,7 +12,7 @@
 
 import array as A
 import list as L
-import test.{expectEqual}
+import test.{expectEqual, expectNone}
 
 test "array length" = expectEqual 3 (arrayLength [|10, 20, 30|])
 
@@ -99,7 +99,7 @@ test "binarySearchOn finds by a key and misses an absent key" =
     )
 
 test "binarySearchOn of an empty array is None" =
-  expectEqual None (A.binarySearchOn (x => x) 1 (A.fromList ([] : List Int)))
+  expectNone (A.binarySearchOn (x => x) 1 (A.fromList ([] : List Int)))
 
 test "binarySearchOn calls the key a handful of times, not once per element" =
   let calls : Ref Int = Ref 0

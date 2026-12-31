@@ -1,10 +1,17 @@
 # META
-source_lines=58
+source_lines=65
 stages=DESUGAR,MARK
 # SOURCE
 import list.{sortBy}
 import tools.source_snapshot.{SourceSnapshot(..), SnapshotId, matchesSnapshot}
 import frontend.syntax_source.{SourceSpan(..)}
+
+-- A text put in place of the codepoints from [from] up to [to] of another.
+public export data Replacement = Replacement {
+  from : Int,
+  to : Int,
+  text : String,
+} deriving (Eq, Ord, Debug)
 
 public export data SourceEdit = SourceEdit SnapshotId SourceSpan String String
 public export data EditError =
@@ -65,6 +72,10 @@ applySourceEdits (snapshot@(SourceSnapshot _ _ _ text _)) edits =
 (DUse false (UseGroup ("list") ((mem "sortBy" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SourceSnapshot" true) (mem "SnapshotId" false) (mem "matchesSnapshot" false))))
 (DUse false (UseGroup ("frontend" "syntax_source") ((mem "SourceSpan" true))))
+(DData Public "Replacement" () ((variant "Replacement" (ConNamed (field "from" (TyCon "Int")) (field "to" (TyCon "Int")) (field "text" (TyCon "String"))))) ())
+(DImpl true "Eq" ((TyCon "Replacement")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Replacement" ((rf "from" (PVar "$der$a0")) (rf "to" (PVar "$der$a1")) (rf "text" (PVar "$der$a2"))) false) (PRec "Replacement" ((rf "from" (PVar "$der$b0")) (rf "to" (PVar "$der$b1")) (rf "text" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DImpl true "Ord" ((TyCon "Replacement")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Replacement" ((rf "from" (PVar "$der$a0")) (rf "to" (PVar "$der$a1")) (rf "text" (PVar "$der$a2"))) false) (PRec "Replacement" ((rf "from" (PVar "$der$b0")) (rf "to" (PVar "$der$b1")) (rf "text" (PVar "$der$b2"))) false)) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a1")) (EVar "$der$b1")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "$der$a2")) (EVar "$der$b2"))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c"))))))))
+(DImpl true "Debug" ((TyCon "Replacement")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Replacement" ((rf "from" (PVar "$der$a0")) (rf "to" (PVar "$der$a1")) (rf "text" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Replacement {")) (ELit (LString " from = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", to = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", text = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DData Public "SourceEdit" () ((variant "SourceEdit" (ConPos (TyCon "SnapshotId") (TyCon "SourceSpan") (TyCon "String") (TyCon "String")))) ())
 (DData Public "EditError" () ((variant "StaleSnapshot" (ConPos)) (variant "InvalidRange" (ConPos)) (variant "OverlappingEdits" (ConPos)) (variant "ExpectedTextMismatch" (ConPos))) ())
 (DTypeSig false "compareEdit" (TyFun (TyCon "SourceEdit") (TyFun (TyCon "SourceEdit") (TyCon "Ordering"))))
@@ -87,6 +98,10 @@ applySourceEdits (snapshot@(SourceSnapshot _ _ _ text _)) edits =
 (DUse false (UseGroup ("list") ((mem "sortBy" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "SourceSnapshot" true) (mem "SnapshotId" false) (mem "matchesSnapshot" false))))
 (DUse false (UseGroup ("frontend" "syntax_source") ((mem "SourceSpan" true))))
+(DData Public "Replacement" () ((variant "Replacement" (ConNamed (field "from" (TyCon "Int")) (field "to" (TyCon "Int")) (field "text" (TyCon "String"))))) ())
+(DImpl true "Eq" ((TyCon "Replacement")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Replacement" ((rf "from" (PVar "$der$a0")) (rf "to" (PVar "$der$a1")) (rf "text" (PVar "$der$a2"))) false) (PRec "Replacement" ((rf "from" (PVar "$der$b0")) (rf "to" (PVar "$der$b1")) (rf "text" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DImpl true "Ord" ((TyCon "Replacement")) () ((im "compare" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Replacement" ((rf "from" (PVar "$der$a0")) (rf "to" (PVar "$der$a1")) (rf "text" (PVar "$der$a2"))) false) (PRec "Replacement" ((rf "from" (PVar "$der$b0")) (rf "to" (PVar "$der$b1")) (rf "text" (PVar "$der$b2"))) false)) () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a0")) (EVar "$der$b0")) (arm (PCon "Eq") () (EMatch (EApp (EApp (EVar "$core.compare") (EVar "$der$a1")) (EVar "$der$b1")) (arm (PCon "Eq") () (EApp (EApp (EVar "$core.compare") (EVar "$der$a2")) (EVar "$der$b2"))) (arm (PVar "$der$c") () (EVar "$der$c")))) (arm (PVar "$der$c") () (EVar "$der$c"))))))))
+(DImpl true "Debug" ((TyCon "Replacement")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Replacement" ((rf "from" (PVar "$der$a0")) (rf "to" (PVar "$der$a1")) (rf "text" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Replacement {")) (ELit (LString " from = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", to = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", text = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DData Public "SourceEdit" () ((variant "SourceEdit" (ConPos (TyCon "SnapshotId") (TyCon "SourceSpan") (TyCon "String") (TyCon "String")))) ())
 (DData Public "EditError" () ((variant "StaleSnapshot" (ConPos)) (variant "InvalidRange" (ConPos)) (variant "OverlappingEdits" (ConPos)) (variant "ExpectedTextMismatch" (ConPos))) ())
 (DTypeSig false "compareEdit" (TyFun (TyCon "SourceEdit") (TyFun (TyCon "SourceEdit") (TyCon "Ordering"))))

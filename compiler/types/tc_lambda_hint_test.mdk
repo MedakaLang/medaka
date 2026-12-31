@@ -66,31 +66,31 @@ bounded =
 reader : List String
 reader = ["rd : (p : String) -> <FileRead p> Int", "rd _ = 1", ""]
 
-test "an effect leak at a use of the parameter says why" = hinted (bounded
-  ++ [
-    "o1 : List C -> <FileRead \"cfg/*\", Stdout> Unit",
-    "o1 ps = each (p =>",
-    "  println \"reading \\{p}\"",
-    "  println (debug (readFile p))) ps",
-  ]) [
-  (9, True),
-]
+test "an effect leak at a use of the parameter says why" = hinted
+  (bounded
+    ++ [
+      "o1 : List C -> <FileRead \"cfg/*\", Stdout> Unit",
+      "o1 ps = each (p =>",
+      "  println \"reading \\{p}\"",
+      "  println (debug (readFile p))) ps",
+    ])
+  [(9, True)]
 
-test "an authority refusal at a use of the parameter says why" = hinted (bounded
-  ++ [
-    "o3 : List C -> List Int",
-    "o3 ps = map (p => if p == \"\" then 0 else rc p) ps",
-  ]) [
-  (7, True),
-]
+test "an authority refusal at a use of the parameter says why" = hinted
+  (bounded
+    ++ [
+      "o3 : List C -> List Int",
+      "o3 ps = map (p => if p == \"\" then 0 else rc p) ps",
+    ])
+  [(7, True)]
 
-test "a parameter of a lambda after a pipe is told the same" = hinted (reader
-  ++ [
-    "h : Unit -> <FileRead \"cfg/*\"> List Int",
-    "h _ = [\"cfg/a\"] |> map (p => rd p)",
-  ]) [
-  (5, True),
-]
+test "a parameter of a lambda after a pipe is told the same" = hinted
+  (reader
+    ++ [
+      "h : Unit -> <FileRead \"cfg/*\"> List Int",
+      "h _ = [\"cfg/a\"] |> map (p => rd p)",
+    ])
+  [(5, True)]
 
 test "the sentence follows the help the refusal already has" = withErrorsOf
   (reader
@@ -162,33 +162,33 @@ test "a leak of a label the row does not hold says nothing of the parameter" =
     ]
     [(4, False), (4, False), (4, False)]
 
-test "a named function's parameter is not a lambda parameter" = hinted (reader
-  ++ [
-    "f : String -> <FileRead \"cfg/*\"> Int",
-    "f p = rd p",
-  ]) [
-  (5, False),
-]
+test "a named function's parameter is not a lambda parameter" = hinted
+  (reader
+    ++ [
+      "f : String -> <FileRead \"cfg/*\"> Int",
+      "f p = rd p",
+    ])
+  [(5, False)]
 
-test "a local function's parameter is not a lambda parameter" = hinted (reader
-  ++ [
-    "f : String -> <FileRead \"cfg/*\"> Int",
-    "f s =",
-    "  let go p = rd p",
-    "  go s",
-  ]) [
-  (6, False),
-]
+test "a local function's parameter is not a lambda parameter" = hinted
+  (reader
+    ++ [
+      "f : String -> <FileRead \"cfg/*\"> Int",
+      "f s =",
+      "  let go p = rd p",
+      "  go s",
+    ])
+  [(6, False)]
 
-test "a name a do block binds is not a lambda parameter" = hinted (reader
-  ++ [
-    "f : String -> <FileRead \"cfg/*\"> Option Int",
-    "f s = do",
-    "  p <- Some s",
-    "  Some (rd p)",
-  ]) [
-  (7, False),
-]
+test "a name a do block binds is not a lambda parameter" = hinted
+  (reader
+    ++ [
+      "f : String -> <FileRead \"cfg/*\"> Option Int",
+      "f s = do",
+      "  p <- Some s",
+      "  Some (rd p)",
+    ])
+  [(7, False)]
 
 test "a name the lambda's body binds again is not the parameter" = hinted
   (reader

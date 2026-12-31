@@ -7,8 +7,9 @@
 -- `showLines`, which is the text the verb prints, and `verify` through
 -- `verdictOf`, which is what the verb prints the text of.
 import test.{
-  Expectation, expectAll, expectEqual, expectTrue, expectErrContains, expectOk,
-  expectErr, expectOkThen, expectAtLeast, expectTextContainsAll, fail, labelFail
+  Expectation, expectAll, expectEqual, expectNone, expectTrue,
+  expectErrContains, expectOk, expectErr, expectOkThen, expectAtLeast,
+  expectTextContainsAll, fail, labelFail
 }
 import test_process.{underRoot, withScratchDir, medakaBin}
 import list.{zipWith, take, drop}
@@ -296,20 +297,22 @@ staleCases dir checkRef jsonRef f =
   let hello = "\{dir}/hello.mdk"
   let line = staleLine f.sfComponent
   [
-    Case "\{f.sfName}: check" (underCheckRoot root [] [
-      "check", hello
-    ]) { checkRef |
-      runErr = line,
-    },
-    Case "\{f.sfName}: check --json" (underCheckRoot root [] [
-      "check", "--json", hello
-    ]) { jsonRef |
-      runErr = line,
-    },
-    Case "\{f.sfName}: check under MEDAKA_STRICT" (underCheckRoot
-      root
-      ["MEDAKA_STRICT=1"]
-      ["check", hello]) Run { runCode = 1, runOut = "", runErr = line },
+    Case
+      "\{f.sfName}: check"
+      (underCheckRoot root [] ["check", hello])
+      { checkRef |
+        runErr = line,
+      },
+    Case
+      "\{f.sfName}: check --json"
+      (underCheckRoot root [] ["check", "--json", hello])
+      { jsonRef |
+        runErr = line,
+      },
+    Case
+      "\{f.sfName}: check under MEDAKA_STRICT"
+      (underCheckRoot root ["MEDAKA_STRICT=1"] ["check", hello])
+      Run { runCode = 1, runOut = "", runErr = line },
   ]
 
 -- The reference runs: `check`, `check --json` and `run --json` of hello over
@@ -883,7 +886,7 @@ test "an unstamped binary's write is refused with one text, a stamped one's is n
       (expectEqual
         (Some True)
         (map (S.startsWith "medaka interface write: ") (unstampedRefusal ""))),
-    labelFail "a stamped binary" (expectEqual None (unstampedRefusal "abc123")),
+    labelFail "a stamped binary" (expectNone (unstampedRefusal "abc123")),
   ]
 
 brokenSrc : String

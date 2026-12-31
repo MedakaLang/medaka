@@ -66,6 +66,7 @@ import ir.core_ir.{
   CField(..),
   CImplBody(..),
   CImplEntry(..),
+  ImplPin(..),
   ImplSym(..),
   MethodEvidence(..),
   CProgram(..),
@@ -550,16 +551,16 @@ test "(y) under a checked target, every finding names a compiler bug, and a with
     ),
     (
       "with no checked target, every line reads as today",
-      expectEqual (refusalLines
-        WasmBackend
-        "main = netTcpConnect \"localhost\" 80") [
-        renderExternRefusalUnder
-          None
-          (externsFromWalk
-            (walkProgram
-              WasmBackend
-              (lowered "main = netTcpConnect \"localhost\" 80"))),
-      ],
+      expectEqual
+        (refusalLines WasmBackend "main = netTcpConnect \"localhost\" 80")
+        [
+          renderExternRefusalUnder
+            None
+            (externsFromWalk
+              (walkProgram
+                WasmBackend
+                (lowered "main = netTcpConnect \"localhost\" 80"))),
+        ],
     ),
   ]
 
@@ -3832,7 +3833,7 @@ test "impl groups survive the LLVM prelude and program halves" =
         []
         half
         []
-        [("m", "I|Box Int|", "first")]
+        [ImplPin "m" "I|Box Int|" "first"]
         "")
       plan
       cp

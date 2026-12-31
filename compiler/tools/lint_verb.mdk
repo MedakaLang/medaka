@@ -9,23 +9,26 @@ import support.path.{canonicalOrSelf, hostTextAt}
 import args.{
   ArgSpec, Args(..), spec, switch, value, flag, flagValue, withStrictDash
 }
-import driver.diagnostic_value.{Diag(..), diagIdIsSyntax, Severity(..)}
+import driver.diagnostic_value.{
+  FileDiags(..), Diag(..), diagIdIsSyntax, Severity(..)
+}
 import driver.diag_text.{ppDiagOrBare, ppDiagCliSrc}
 import driver.diag_json.{cjAllToJson}
 import tools.lint.{
   StdlibIndex, StdlibIndexError(..), indexForRun, allRuleNames, splitLintNames
 }
 import tools.lint_cache.{storeEntries}
+import tools.lint_changed.{ChangedTargets(..), changedTargets, lintChanged}
 import tools.lint_baseline.{
-  LintBaseline, LintExempt, writeBaseline, noExempt, readLintBaseline,
-  readLintExempt, renderLintBaseline
+  LintExempt, writeBaseline, readLintBaseline, readLintExempt,
+  renderLintBaseline
 }
 import tools.lint_cmd.{
   explainRule, lintCacheCtx, renderRuleRowsJson, renderRuleRowsNames,
   renderRuleRowsText, rulesPageMarkdown, selectRuleRows, runLintJsonCmd,
   lintFilesToDiagTriples, baselineFileCodes, runProjectReport,
-  resolveLintTargets, lintFilesGo, LintRun(..), lintRunOf,
-  inactiveInternalRuleUse
+  resolveLintTargets, lintFilesGo, LintRun(..), BaselineSource(..), lintRunOf,
+  inactiveInternalRuleUse, settingsFault
 }
 import support.cli_targets.{lintTargetExists}
 
@@ -55,6 +58,11 @@ import support.cli_targets.{lintTargetExists}
 --   --exempt=<file>      drop the findings of each row's rules in that row's
 --                        file before --deny and --baseline (a hand-written,
 --                        reason-bearing table; see lint_baseline.mdk)
+--   --changed            lint the files that differ from a commit and report only
+--                        the findings the change added (lint_changed.mdk)
+--   --since=<rev>        with --changed: the commit, HEAD when not given
+-- A `medaka-lint.toml` above a target turns --internal, --baseline and --exempt on
+-- for it (lint_settings.mdk); a flag that is given replaces what the file says.
 -- Target resolution:
 --   ≥1 explicit file args   → lint each in order
 --   single directory arg    → lint every .mdk under that dir, recursively (sorted)
@@ -93,6 +101,10 @@ lintArgSpec =
         ["--exempt"]
         "<file>"
         "drop each listed file's findings of its listed rules",
+      switch
+        ["--changed"]
+        "report only the findings that the files changed since a commit added",
+      value ["--since"] "REV" "with --changed: the commit to compare with",
       switch ["--list-rules"] "list every rule with its metadata",
       switch ["--markdown"] "with --list-rules: render docs/ops/LINT-RULES.md",
       value
@@ -140,6 +152,8 @@ lintRunFlags = [
   "--baseline",
   "--write-baseline",
   "--exempt",
+  "--changed",
+  "--since",
 ]
 
 listRulesBannedFlags : List String
@@ -239,6 +253,7 @@ runLintTargets a =
   assertLintRuleNames (disableNames ++ onlyNames ++ denyNames)
   let fixMode = flag "--fix" a
   assertUnsafeFixesNeedFix a
+  assertChangedFlagsCoherent a
   let jsonMode = flag "--json" a
   let baselineArg = flagValue "--baseline" a
   let writeBaselineArg = flagValue "--write-baseline" a
@@ -246,7 +261,10 @@ runLintTargets a =
   let exemptArg = flagValue "--exempt" a
   let fileArgs = a.positionals
   assertLintTargetsExist fileArgs
-  let files = resolveLintTargets fileArgs
+  let changed = lintChangedTargets a
+  let files = match changed
+    Some targets => targets.ctLinted
+    None => resolveLintTargets fileArgs
   -- C3 (docs/ops/CLI-CONFORMANCE.md §3): `lint`'s empty-target cell was the
   -- worst of the three — it printed NOTHING and exited 0, so a directory that
   -- resolved to no .mdk files was byte-indistinguishable from a clean lint of a
@@ -254,7 +272,9 @@ runLintTargets a =
   -- sits BEFORE the `--json` branch deliberately: a machine consumer must learn
   -- that its target set was empty too, and an error on stderr leaves stdout's
   -- one-JSON-document rule intact (C4).
-  assertLintTargetsNonEmpty files
+  -- A change that touches no `.mdk` file is a clean answer, not a mistyped target.
+  if isNone changed then assertLintTargetsNonEmpty files
+  assertSettingsRead files
   assertInternalRulesReachable
     (flag "--internal" a)
     (onlyNames ++ denyNames)
@@ -277,8 +297,11 @@ runLintTargets a =
         putStr
           (cjAllToJson
             (map
-              ((StdlibIndexError { path, source, diagnostic }) =>
-                (path, source, [diagnostic]))
+              ((StdlibIndexError { path, source, diagnostic }) => FileDiags {
+                path = path,
+                source = source,
+                diags = [diagnostic],
+              })
               faults))
       else
         each
@@ -298,6 +321,7 @@ runLintTargets a =
         baselineArg
         writeBaselineArg
         exemptArg
+        changed
         files
 
 -- A package fault found for the linted paths prints as `medaka check` prints it.
@@ -316,14 +340,15 @@ runLintWithIndex : StdlibIndex ->
   Option String ->
   Option String ->
   Option String ->
+  Option ChangedTargets ->
   List String ->
   <IO> Unit
-runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode format baselineArg writeBaselineArg exemptArg files =
+runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode format baselineArg writeBaselineArg exemptArg changed files =
   -- The baseline keys on paths relative to the process's working directory (see
   -- lint_baseline.mdk's header), so the anchor is resolved once, here, and
   -- handed down alongside the parsed rows.
   let cwd = canonicalOrSelf "."
-  let baseCtx = loadLintBaselineCtx cwd baselineArg
+  let baseline = loadLintBaselineCtx cwd baselineArg
   let exempt = loadLintExempt cwd exemptArg
   let multiFile = match files
     _ :: _ :: _ => True
@@ -331,32 +356,42 @@ runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode format bas
   let run = { lintRunOf stdlibIdx disableNames onlyNames denyNames |
     lrInternal = flag "--internal" a,
     lrExempt = exempt,
-    lrBaseline = baseCtx,
+    lrBaseline = baseline,
     lrFix = fixMode,
     lrUnsafe = flag "--unsafe-fixes" a,
     lrMulti = multiFile,
   }
   if isSome writeBaselineArg then
     runLintWriteBaselineCmd
-      { run | lrBaseline = None }
+      { run | lrBaseline = NoBaseline }
       cwd
       (optionOr "" writeBaselineArg)
       files
   else if format == JsonReport then
     runLintJsonCmd run files
-  else
-    let cacheCtx = lintCacheCtx (flag "--cache" a) fixMode
-    let (perFileErr, entries) = lintFilesGo run cacheCtx files
-    -- Project rules only run in the multi-file REPORT path; a single target or
-    -- --fix produces nothing (need ≥2 files), keeping single-file output identical.
-    let crossErr =
-      if multiFile && not fixMode then runProjectReport run entries else False
-    -- Persist AFTER reporting: the cache is an optimisation, so a failure to
-    -- write one must never change what a run says or whether it exits 0.
-    let _ = match cacheCtx
-      Some (cacheDir, stamp) => storeEntries cacheDir stamp entries
-      None => ()
-    if perFileErr || crossErr then stageExit 1
+  else match changed
+    Some targets =>
+      let cacheCtx = lintCacheCtx (flag "--cache" a) False
+      if lintChanged run cacheCtx targets then stageExit 1
+    None => reportTargets run a files
+
+-- The text report of the files a run names, or `--fix` over them.
+reportTargets : LintRun -> Args -> List String -> <IO> Unit
+reportTargets run a files =
+  let fixMode = run.lrFix
+  let multiFile = run.lrMulti
+  let cacheCtx = lintCacheCtx (flag "--cache" a) fixMode
+  let (perFileErr, entries) = lintFilesGo run cacheCtx files
+  -- Project rules only run in the multi-file REPORT path; a single target or
+  -- --fix produces nothing (need ≥2 files), keeping single-file output identical.
+  let crossErr =
+    if multiFile && not fixMode then runProjectReport run entries else False
+  -- Persist AFTER reporting: the cache is an optimisation, so a failure to
+  -- write one must never change what a run says or whether it exits 0.
+  let _ = match cacheCtx
+    Some (cacheDir, stamp) => storeEntries cacheDir stamp entries
+    None => ()
+  if perFileErr || crossErr then stageExit 1
 
 -- ── the lint baseline (#2619) ────────────────────────────────────────────────
 --
@@ -386,6 +421,31 @@ assertBaselineFlagsCoherent baselineArg writeArg fixMode
     dieMsg "medaka lint: --baseline cannot be combined with --fix"
   | otherwise = ()
 
+-- `--changed` names the files itself, and its answer is a text report: it neither
+-- rewrites files nor prints the `--json` envelope, whose readers take a file's
+-- diagnostics for all of them.
+assertChangedFlagsCoherent : Args -> <IO> Unit
+assertChangedFlagsCoherent a =
+  let other = filter (flagGiven a) ["--fix", "--json", "--write-baseline"]
+  if not (flag "--changed" a) then
+    if isSome (flagValue "--since" a) then
+      dieMsg "medaka lint: --since goes with --changed"
+  else if not (isEmpty a.positionals) then
+    dieMsg "medaka lint: --changed takes no file"
+  else if not (isEmpty other) then
+    dieMsg
+      "medaka lint: \{joinWith ", " other} cannot be combined with --changed"
+
+lintChangedTargets : Args -> <IO> Option ChangedTargets
+lintChangedTargets a =
+  if not (flag "--changed" a) then
+    None
+  else match changedTargets (optionOr "HEAD" (flagValue "--since" a))
+    Err why =>
+      dieMsg "medaka lint --changed: \{why}"
+      None
+    Ok targets => Some targets
+
 -- `--unsafe-fixes` widens what `--fix` applies; alone it would be accepted and
 -- do nothing, which reads as a clean run.
 assertUnsafeFixesNeedFix : Args -> <IO> Unit
@@ -396,25 +456,23 @@ assertUnsafeFixesNeedFix a =
 -- An unreadable or malformed baseline is fatal, never an empty one: a baseline
 -- that answers "no rows, so nothing exceeds" reports green for every file in the
 -- tree (lint_baseline.mdk's invariant).
-loadLintBaselineCtx : String ->
-  Option String ->
-  <IO> Option (String, LintBaseline)
-loadLintBaselineCtx _ None = None
+loadLintBaselineCtx : String -> Option String -> <IO> BaselineSource
+loadLintBaselineCtx _ None = SettingsBaseline
 loadLintBaselineCtx cwd (Some path) = match readLintBaseline path
   Err msg =>
     dieMsg "medaka lint: \{msg}"
-    None
-  Ok base => Some (cwd, base)
+    NoBaseline
+  Ok base => GivenBaseline cwd base
 
 -- Same rule for the exemption table: a table that cannot be read or has a row
 -- it cannot justify ends the run, rather than exempting nothing.
-loadLintExempt : String -> Option String -> <IO> LintExempt
-loadLintExempt _ None = noExempt
+loadLintExempt : String -> Option String -> <IO> Option LintExempt
+loadLintExempt _ None = None
 loadLintExempt cwd (Some path) = match readLintExempt allRuleNames cwd path
   Err msg =>
     dieMsg "medaka lint: \{msg}"
-    noExempt
-  Ok table => table
+    None
+  Ok table => Some table
 
 -- `--write-baseline`: regenerate the file from THIS run rather than reporting
 -- against it.  Counts are read off the same per-file diagnostic triples the
@@ -441,9 +499,11 @@ runLintWriteBaselineCmd run cwd out files =
         ePutStrLn
           "medaka lint: wrote \{out} from \{intToString (listLen files)} file(s)"
 
-lintBaselineParseFailures : (String, String, List Diag) -> List String
-lintBaselineParseFailures (path, src, diags) =
-  map (ppDiagCliSrc src path) (filter isLintParseDiagnostic diags)
+lintBaselineParseFailures : FileDiags -> List String
+lintBaselineParseFailures file =
+  map
+    (ppDiagCliSrc file.source file.path)
+    (filter isLintParseDiagnostic file.diags)
 
 isLintParseDiagnostic : Diag -> Bool
 isLintParseDiagnostic (Diag _ code _ _ _ _ _) = diagIdIsSyntax code
@@ -480,6 +540,11 @@ assertLintRuleNames names =
     ePutStrLn
       "medaka lint: unknown rule \{joinWith ", " bad} (known: \{joinWith ", " allRuleNames})"
     stageExit 1
+
+assertSettingsRead : List String -> <IO> Unit
+assertSettingsRead files = match settingsFault files
+  Some why => dieMsg "medaka lint: \{why}"
+  None => ()
 
 assertInternalRulesReachable : Bool -> List String -> List String -> <IO> Unit
 assertInternalRulesReachable internalFlag names files =

@@ -637,18 +637,20 @@ test "manifest_emit: a policy narrower than the manifest refuses the program" = 
     ),
     (
       "one element of two",
-      refusedUnder productsProgram (map
-        (S.replaceAll ", { Host = \"b.com/y\", Method = [\"GET\"] }" "")) [
-        "does not grant", "Host=\"b.com/y\""
-      ],
+      refusedUnder
+        productsProgram
+        (map (S.replaceAll ", { Host = \"b.com/y\", Method = [\"GET\"] }" ""))
+        ["does not grant", "Host=\"b.com/y\""],
     ),
     (
       "the module's label has no key, and the bare one does not cover it",
-      refusedUnder sharedLabelProgram (filter (row =>
-        not (S.startsWith "\"prog." row))) [
-        "performs <prog.FileRead \"cfg/x\">",
-        "with `\"prog.FileRead\" = \"cfg/x\"`\n",
-      ],
+      refusedUnder
+        sharedLabelProgram
+        (filter (row => not (S.startsWith "\"prog." row)))
+        [
+          "performs <prog.FileRead \"cfg/x\">",
+          "with `\"prog.FileRead\" = \"cfg/x\"`\n",
+        ],
     ),
     (
       "the module's key grants another value, whatever the bare one grants",

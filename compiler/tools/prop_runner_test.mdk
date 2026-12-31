@@ -30,15 +30,8 @@ import tools.prop_runner.{
   runPreparedPropRequestsResults,
 }
 import types.program_facts.{emptyFacts}
-import eval.eval.{
-  EvalEnv(..),
-  EnvFrame(..),
-  Value(..),
-  indexedFrame,
-  lookupEnv,
-  lookupRuntimeBinding,
-  runtimeCellsOf,
-}
+import eval.value.{EvalEnv(..), EnvFrame(..), Value(..)}
+import eval.env.{indexedFrame, lookupEnv, lookupRuntimeBinding, runtimeCellsOf}
 import list.{unique}
 import support.ordmap.{omEmpty}
 import support.util.{joinWith}
@@ -200,21 +193,15 @@ test "recursive plans retain Fork before the bound and select Leaf at it" = expe
     ),
     (
       "Fork remains reachable below the bound",
-      expectNotEqual (weightsAt
-        0
-        "data Tree = Leaf | Fork Tree Tree\n"
-        (namedTy "Tree")) [
-        1, 0
-      ],
+      expectNotEqual
+        (weightsAt 0 "data Tree = Leaf | Fork Tree Tree\n" (namedTy "Tree"))
+        [1, 0],
     ),
     (
       "only Leaf is selected at the bound",
-      expectEqual (weightsAt
-        24
-        "data Tree = Leaf | Fork Tree Tree\n"
-        (namedTy "Tree")) [
-        1, 0
-      ],
+      expectEqual
+        (weightsAt 24 "data Tree = Leaf | Fork Tree Tree\n" (namedTy "Tree"))
+        [1, 0],
     ),
   ]
 
@@ -253,12 +240,12 @@ test "finite planning uses instantiated generic arguments and rejects empty recu
     ),
     (
       "mutual recursion chooses the shortest finite bound route",
-      expectEqual (weightsAt
-        24
-        "data A = AB B | AL\ndata B = BA A | BC C\ndata C = Next D\ndata D = End\n"
-        (namedTy "B")) [
-        1, 0
-      ],
+      expectEqual
+        (weightsAt
+          24
+          "data A = AB B | AL\ndata B = BA A | BC C\ndata C = Next D\ndata D = End\n"
+          (namedTy "B"))
+        [1, 0],
     ),
     (
       "nonregular recursion reaches a container's empty witness",
@@ -554,13 +541,15 @@ test "seeded eval draws for terminating carriers keep their order" = expectEach
     ),
     (
       "tuple of Int and Option",
-      expectEqual (drawsFor
-        ""
-        (TyApp (TyApp tupleHead intTy) (builtinApp "Option" intTy))) [
-        "(733,Some(476))",
-        "(294,None)",
-        "(422,Some(461))",
-        "(-847,None)",
-      ],
+      expectEqual
+        (drawsFor
+          ""
+          (TyApp (TyApp tupleHead intTy) (builtinApp "Option" intTy)))
+        [
+          "(733,Some(476))",
+          "(294,None)",
+          "(422,Some(461))",
+          "(-847,None)",
+        ],
     ),
   ]

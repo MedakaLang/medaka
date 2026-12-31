@@ -1,5 +1,5 @@
 # META
-source_lines=805
+source_lines=812
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -86,6 +86,13 @@ public export data ExResult =
   | Fail String String String
   -- message, expected, actual
   | Errored String  -- message
+
+-- The outcome of one `test` or example, with its name and the line it is on.
+public export data TestRow = TestRow {
+  name : String,
+  line : Int,
+  result : ExResult,
+}
 
 -- [result] with what its test wrote to standard output ([out]) and standard
 -- error ([err]) under its message.  A pass carries neither: the report of a
@@ -835,6 +842,7 @@ isUse _ = False
 (DTypeSig false "severalLines" (TyFun (TyCon "Example") (TyCon "Bool")))
 (DFunDef false "severalLines" ((PVar "ex")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EVar "splitNl") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LInt 1))))
 (DData Public "ExResult" () ((variant "Pass" (ConPos (TyCon "String") (TyCon "String"))) (variant "Fail" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "Errored" (ConPos (TyCon "String")))) ())
+(DData Public "TestRow" () ((variant "TestRow" (ConNamed (field "name" (TyCon "String")) (field "line" (TyCon "Int")) (field "result" (TyCon "ExResult"))))) ())
 (DTypeSig true "withPrinted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ExResult") (TyCon "ExResult")))))
 (DFunDef false "withPrinted" (PWild PWild (PCon "Pass" (PVar "expected") (PVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))) (EVar "expected")) (EVar "actual")))
@@ -1055,6 +1063,7 @@ isUse _ = False
 (DTypeSig false "severalLines" (TyFun (TyCon "Example") (TyCon "Bool")))
 (DFunDef false "severalLines" ((PVar "ex")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EVar "splitNl") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LInt 1))))
 (DData Public "ExResult" () ((variant "Pass" (ConPos (TyCon "String") (TyCon "String"))) (variant "Fail" (ConPos (TyCon "String") (TyCon "String") (TyCon "String"))) (variant "Errored" (ConPos (TyCon "String")))) ())
+(DData Public "TestRow" () ((variant "TestRow" (ConNamed (field "name" (TyCon "String")) (field "line" (TyCon "Int")) (field "result" (TyCon "ExResult"))))) ())
 (DTypeSig true "withPrinted" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "ExResult") (TyCon "ExResult")))))
 (DFunDef false "withPrinted" (PWild PWild (PCon "Pass" (PVar "expected") (PVar "actual"))) (EApp (EApp (EVar "Pass") (EVar "expected")) (EVar "actual")))
 (DFunDef false "withPrinted" ((PVar "out") (PVar "err") (PCon "Fail" (PVar "msg") (PVar "expected") (PVar "actual"))) (EApp (EApp (EApp (EVar "Fail") (EApp (EApp (EApp (EVar "printedUnder") (EVar "msg")) (EVar "out")) (EVar "err"))) (EVar "expected")) (EVar "actual")))

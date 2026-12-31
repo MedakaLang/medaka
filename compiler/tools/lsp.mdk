@@ -89,6 +89,7 @@ import tools.lsp_actions.{
 }
 import tools.lsp_imports.{importActions}
 import tools.format_range.{rangeEdits}
+import tools.source_edits.{Replacement(..)}
 import tools.lsp_client.{
   Client(..), actionFor, clientOf, plainClient, watchRegistration, workspaceEdit
 }
@@ -235,14 +236,20 @@ docsWithFiles files = Docs [] emptyLedger [] [] [] 0 EditorCache {
 
 export
 docsPut : String -> String -> Docs -> Docs
-docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs ((
-    uri,
-    src,
-  )
-  :: notUnder uri xs) ledger kept versions ((uri, next)
-  :: notUnder uri generations) (next + 1) { cache |
-  ecSyntax = invalidateSyntax uri cache.ecSyntax,
-}
+docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs
+  ((
+      uri,
+      src,
+    )
+    :: notUnder uri xs)
+  ledger
+  kept
+  versions
+  ((uri, next) :: notUnder uri generations)
+  (next + 1)
+  { cache |
+    ecSyntax = invalidateSyntax uri cache.ecSyntax,
+  }
 
 -- The key an MCP door gives a caller's `file` path as a document's uri.  The
 -- LSP reads a uri by RFC 3986 section 3.1, so a relative path whose text before
@@ -469,8 +476,8 @@ docEnv prelude docId userRaw =
 -- prelude's (see `docEnv`), with the locals and seed of its partial analysis.
 reportEnv : String -> TcReport -> HoverEnv
 reportEnv docId report =
-  let (preludeSchemes, ownSchemes, _, _) = entrySplit report
-  let env = hoverEnvOf ownSchemes preludeSchemes report.trPartial
+  let (preludeSchemes, entry) = entrySplit report
+  let env = hoverEnvOf entry.schemes preludeSchemes report.trPartial
   { env | heTypeScope = scopeOfFile docId env.heTypeScope }
 
 -- `docEnv` answered from what the buffer's last publish kept, when that
@@ -2520,11 +2527,16 @@ closedDocs uri (Docs xs ledger kept versions generations next cache) =
   let open = notUnder uri xs
   let opens = openNames uri open
   let (shown, closed) = closing uri opens ledger
-  let docs = Docs open closed (notUnder uri kept) (notUnder
-    uri
-    versions) (notUnder uri generations) next { cache |
-    ecSyntax = invalidateSyntax uri cache.ecSyntax,
-  }
+  let docs = Docs
+    open
+    closed
+    (notUnder uri kept)
+    (notUnder uri versions)
+    (notUnder uri generations)
+    next
+    { cache |
+      ecSyntax = invalidateSyntax uri cache.ecSyntax,
+    }
   publishShown docs omEmpty shown
   docs
 
@@ -2744,7 +2756,7 @@ handleRangeFormatting idJson params docs =
           idJson
           (jArray
             (map
-              ((from, to, new) => jObject [
+              ((Replacement from to new) => jObject [
                 ("range", jObject [("start", place from), ("end", place to)]),
                 ("newText", JString new),
               ])

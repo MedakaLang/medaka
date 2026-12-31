@@ -36,7 +36,9 @@ import backend.package_plan.{
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 import driver.emit_child.{emitWarnedEnv, siblingStandInsEnv, siblingTargetEnv}
 import path.{dirname}
-import driver.loader.{loadedSourceDigest, loadedSourceOf}
+import driver.loader.{
+  LoadedDecls(..), idAndDecls, loadedSourceDigest, loadedSourceOf
+}
 import support.replace_file.{writeAllAtomically}
 import frontend.ast.{
   BinderId(..), Decl(..), LetBind(..), Loc(..), Pat(..), RecPatField(..),
@@ -396,7 +398,7 @@ unitStoreEnv = "MEDAKA_UNIT_STORE"
 -- program leaves no record.
 export
 unitStoreOfEnv : Option (String, String) ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> Option UnitStore
 unitStoreOfEnv prelude mods =
   let compiler = match getEnv "MEDAKA_UNIT_COMPILER"
@@ -409,7 +411,7 @@ unitStoreOfEnv prelude mods =
         if isSome (getEnv siblingTargetEnv)
           || optionOr "" (getEnv siblingStandInsEnv)
             /= "" then match reverse mods
-          (_, entry, _) :: _ => Some (dirname entry ++ "/")
+          entry :: _ => Some (dirname entry.path ++ "/")
           [] => None
         else
           None
@@ -422,17 +424,16 @@ unitStoreOfEnv prelude mods =
         storeCompiler = "\{compiler} \{externsDigest runtimeText}",
         storeSources =
           fold
-            (acc (mid, path, _) => match loadedSourceOf path
-              Some text if isKept path =>
-                omInsert mid (loadedSourceDigest path text) acc
+            (acc m => match loadedSourceOf m.path
+              Some text if isKept m.path =>
+                omInsert m.modId (loadedSourceDigest m.path text) acc
               _ => acc)
             (omInsert
               "core"
               (sha256Hex (sha256Hex runtimeText ++ sha256Hex coreText))
               omEmpty)
             mods,
-        storePaths =
-          fold (acc (mid, path, _) => omInsert mid path acc) omEmpty mods,
+        storePaths = fold (acc m => omInsert m.modId m.path acc) omEmpty mods,
       }
     _ => None
 
@@ -3130,7 +3131,7 @@ bodiesWanted : PassConfig ->
   Option (String, String) ->
   String ->
   List (String, String) ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> Option (OrdMap Unit)
 bodiesWanted config prelude srcName files mods =
   if getEnv "MEDAKA_EMIT_UNITS" /= Some "1"
@@ -3140,15 +3141,11 @@ bodiesWanted config prelude srcName files mods =
   else do
     store <- unitStoreOfEnv prelude mods
     let entry = match reverse mods
-      (mid, _, _) :: _ => mid
+      m :: _ => m.modId
       [] => ""
     let keyConfig = configOf config
     record <- forecastRecord store keyConfig srcName entry
-    bodiesAgainst
-      store
-      record
-      (omFromPairs files omEmpty)
-      (map ((mid, _, decls) => (mid, decls)) mods)
+    bodiesAgainst store record (omFromPairs files omEmpty) (map idAndDecls mods)
 
 -- A module that declares an interface holds bodies another unit lowers: an
 -- impl that omits a method takes the interface's default, and its unit lowers
@@ -3260,7 +3257,7 @@ gaveUp dir why =
 -- lowers the changed units alone, so every other module but one that declares
 -- an interface (`declaresInterface`).  None under `MEDAKA_UNIT_HEADS=0`.
 export
-partWithout : PartPlan -> List (String, String, List Decl) -> <IO> OrdMap Unit
+partWithout : PartPlan -> List LoadedDecls -> <IO> OrdMap Unit
 partWithout plan mods =
   if getEnv headsEnv == Some "0" then
     omEmpty
@@ -3268,11 +3265,11 @@ partWithout plan mods =
     let lowered = omFromNames plan.ppChanged omEmpty
     omFromNames
       (filterMap
-        ((mid, _, decls) =>
-          if omHasKey mid lowered || any declaresInterface decls then
+        (m =>
+          if omHasKey m.modId lowered || any declaresInterface m.decls then
             None
           else
-            Some mid)
+            Some m.modId)
         mods)
       omEmpty
 
@@ -3307,7 +3304,7 @@ partPlanOf : PassConfig ->
   Option (String, String) ->
   String ->
   List (String, String) ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> Option PartPlan
 partPlanOf config prelude srcName files mods =
   if getEnv "MEDAKA_EMIT_UNITS" /= Some "1"
@@ -3323,10 +3320,10 @@ planIn : UnitStore ->
   KeyConfig ->
   String ->
   List (String, String) ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> Option PartPlan
 planIn store keyConfig srcName files mods =
-  let mids = "core" :: map ((mid, _, _) => mid) mods
+  let mids = "core" :: map (m => m.modId) mods
   let found =
     match recordAt (recordFiles store keyConfig srcName files mids) files
       Some own => Some own
@@ -3359,7 +3356,7 @@ otherModules last now =
 planAgainst : UnitStore ->
   KeyConfig ->
   String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List String ->
   ProgramRecord ->
   String ->
@@ -3377,17 +3374,16 @@ planAgainst store keyConfig srcName mods mids record entryText =
   let kept =
     filter ((u : UnitRecord) => not (any (== u.recMid) changed)) record.prUnits
   let among = omFromNames mids omEmpty
-  let brought = broughtNames (map ((mid, _, decls) => (mid, decls)) mods)
+  let brought = broughtNames (map idAndDecls mods)
   let sameSurface =
     (u : UnitRecord) =>
       not (any (== u.recMid) changed)
         || any
-          ((mid, _, decls) =>
-            mid == u.recMid
-              && surfaceDigest brought among mid decls == u.recSurface)
+          (m =>
+            m.modId == u.recMid
+              && surfaceDigest brought among m.modId m.decls == u.recSurface)
           mods
-  let written =
-    fold (acc (mid, _, decls) => omInsert mid decls acc) omEmpty mods
+  let written = fold (acc m => omInsert m.modId m.decls acc) omEmpty mods
   let relinked =
     filter
       ((u : UnitRecord) =>
@@ -3401,7 +3397,7 @@ planAgainst store keyConfig srcName mods mids record entryText =
     if isEmpty relinked then
       omEmpty
     else
-      importClosures record.prEntry (map ((mid, _, decls) => (mid, decls)) mods)
+      importClosures record.prEntry (map idAndDecls mods)
   let seeingMore =
     if isEmpty relinked then
       []
@@ -3467,11 +3463,7 @@ planAgainst store keyConfig srcName mods mids record entryText =
               else
                 None)
             record.prUnits,
-      ppSees =
-        _ =>
-          importClosures
-            record.prEntry
-            (map ((mid, _, decls) => (mid, decls)) mods),
+      ppSees = _ => importClosures record.prEntry (map idAndDecls mods),
     }
 
 -- The text of an entry whose import closure is that of the units of [plan]
@@ -3664,7 +3656,7 @@ emitPart dir plan config domain facts sources files units =
 -- loaded them; empty with no store.
 export
 loadedDigests : Option (String, String) ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> OrdMap String
 loadedDigests prelude mods = match unitStoreOfEnv prelude mods
   Some store => store.storeSources

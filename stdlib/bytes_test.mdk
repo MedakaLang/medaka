@@ -15,7 +15,7 @@ import bytes.{
 import list.{intersperse, replicate}
 import int.{floorMod}
 import string.{fromUtf8, indexOf, join, lastIndexOf, repeat, split, toChars}
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test.{expectAll, expectEqual, expectNone, expectFalse, expectTrue}
 
 -- # The reference reading
 
@@ -148,13 +148,13 @@ test "strict UTF-8 decoding carries whole scalars across scan boundaries" =
   let truncated = fromArrayAssumeByteDomain [|0xf0, 0x9f, 0x90|]
   expectAll [
     expectEqual (Some text) (decodeUtf8 input),
-    expectEqual None (decodeUtf8 (input ++ truncated)),
+    expectNone (decodeUtf8 (input ++ truncated)),
   ]
 
 test "bounded byte search returns the first offset in a long window" =
   let raw = encodeUtf8 (repeat 50000 "x" ++ "%%")
   expectAll [
-    expectEqual None (elemIndexWithin 0 50000 37 raw),
+    expectNone (elemIndexWithin 0 50000 37 raw),
     expectEqual (Some 50000) (elemIndexWithin 1 50002 37 raw),
   ]
 
@@ -277,8 +277,7 @@ test "a needle that almost matches everywhere is found or refused" = expectAll [
       81
       (encodeUtf8 (repeat 20 "a" ++ "b"))
       (encodeUtf8 (repeat 80 "a" ++ "b"))),
-  expectEqual
-    None
+  expectNone
     (B.indexOfWithin
       0
       80

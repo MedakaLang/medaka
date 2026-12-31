@@ -1,0 +1,19 @@
+afterPrelude : List (String, List String) -> List (String, List String)
+clauseDef : String -> Loc -> FunClause -> (String, SitedClause)
+clausesForName : String -> List (String, SitedClause) -> List SitedClause
+dropShadowed : List String -> List Decl -> List Decl
+funDefs : List Decl -> List (String, SitedClause)
+funNamesOf : List Decl -> List String
+groupInit : EvalEnv (Value e) -> List (String, Ref (Value e)) -> (String, List SitedClause) -> List (String, (Ref (Value e), Unit -> <e> Value e))
+groupInits : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List (String, List SitedClause) -> List (String, (Ref (Value e), Unit -> <e> Value e))
+groupsOf : List Decl -> List (String, List SitedClause)
+initScope : ProgramFacts -> Bool -> String -> List (String, (Ref (Value e), Unit -> <e> Value e)) -> <e> Unit
+installGroups : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List (String, List SitedClause) -> <e> Unit
+letGroupDefs : List LetBind -> List (String, SitedClause)
+mkGroup : List (String, SitedClause) -> String -> (String, List SitedClause)
+oneModuleFacts : ProgramFacts -> List Decl -> String -> ProgramFacts
+runInit : Map String (Ref (Value e), Unit -> <e> Value e) -> String -> <e> Unit
+runInits : List (String, (Ref (Value e), Unit -> <e> Value e)) -> List String -> <e> Unit
+shadowedFun : List String -> Decl -> Bool
+topClausesValue : EvalEnv (Value e) -> String -> List SitedClause -> Value e
+topGroupValue : EvalEnv (Value e) -> String -> List SitedClause -> Value e

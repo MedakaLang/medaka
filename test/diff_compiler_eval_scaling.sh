@@ -434,7 +434,7 @@ listmatch_ir() (
   fi
   work_ir="$(mktemp -d "${TMPDIR:-/tmp}/medaka-listmatch.XXXXXX")" || exit 1
   trap 'rm -rf "$work_ir"' EXIT HUP INT TERM
-  module_ir="$(printf '%s' eval.eval | od -An -v -tx1 | tr -d ' \n')"
+  module_ir="$(printf '%s' eval.patterns | od -An -v -tx1 | tr -d ' \n')"
   symbol_ir="mdk.user.$(printf 'm%s__matchPat' "$module_ir" | od -An -v -tx1 | tr -d ' \n')"
   for n_ir in 4000 8000; do
     {

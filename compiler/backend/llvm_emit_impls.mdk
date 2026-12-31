@@ -10,8 +10,8 @@ import backend.llvm_emit_state.{
 import backend.llvm_symbol_names as LN
 import frontend.ast.{Pat}
 import ir.core_ir.{
-  CExpr, entryTag, CImplEntry(..), CImplBody(..), ImplSym(..), entryBody,
-  entryIdentity, entryKey, entryMethod
+  CExpr, entryTag, CImplEntry(..), CImplBody(..), ImplPin(..), ImplSym(..),
+  entryBody, entryIdentity, entryKey, entryMethod
 }
 import list.{head}
 import support.ordmap.{
@@ -124,7 +124,7 @@ export
 -- program's to define.
 preludeImplSymbols : List ImplHead ->
   List CImplEntry ->
-  List (String, String, String)
+  List ImplPin
 preludeImplSymbols ownImpls entries =
   let own = omFromNames (map (row => row.headKey) ownImpls) omEmpty
   preludeImplSymbolsGo own entries omEmpty
@@ -132,7 +132,7 @@ preludeImplSymbols ownImpls entries =
 preludeImplSymbolsGo : OrdMap Unit ->
   List CImplEntry ->
   OrdMap Unit ->
-  List (String, String, String)
+  List ImplPin
 preludeImplSymbolsGo _ [] _ = []
 preludeImplSymbolsGo own (ent :: rest) seen =
   let method = entryMethod ent
@@ -141,7 +141,7 @@ preludeImplSymbolsGo own (ent :: rest) seen =
   if omHasKey implKey seen || not (preludeOwnsEntry own ent) then
     preludeImplSymbolsGo own rest seen
   else
-    (method, key, implEntrySymTag ent)
+    ImplPin { method = method, key = key, symTag = implEntrySymTag ent }
       :: preludeImplSymbolsGo own rest (omInsert implKey () seen)
 
 -- a supplied method is prelude code wherever it appears; an inherited default only

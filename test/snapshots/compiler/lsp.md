@@ -1,5 +1,5 @@
 # META
-source_lines=3389
+source_lines=3401
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -93,6 +93,7 @@ import tools.lsp_actions.{
 }
 import tools.lsp_imports.{importActions}
 import tools.format_range.{rangeEdits}
+import tools.source_edits.{Replacement(..)}
 import tools.lsp_client.{
   Client(..), actionFor, clientOf, plainClient, watchRegistration, workspaceEdit
 }
@@ -239,14 +240,20 @@ docsWithFiles files = Docs [] emptyLedger [] [] [] 0 EditorCache {
 
 export
 docsPut : String -> String -> Docs -> Docs
-docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs ((
-    uri,
-    src,
-  )
-  :: notUnder uri xs) ledger kept versions ((uri, next)
-  :: notUnder uri generations) (next + 1) { cache |
-  ecSyntax = invalidateSyntax uri cache.ecSyntax,
-}
+docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs
+  ((
+      uri,
+      src,
+    )
+    :: notUnder uri xs)
+  ledger
+  kept
+  versions
+  ((uri, next) :: notUnder uri generations)
+  (next + 1)
+  { cache |
+    ecSyntax = invalidateSyntax uri cache.ecSyntax,
+  }
 
 -- The key an MCP door gives a caller's `file` path as a document's uri.  The
 -- LSP reads a uri by RFC 3986 section 3.1, so a relative path whose text before
@@ -473,8 +480,8 @@ docEnv prelude docId userRaw =
 -- prelude's (see `docEnv`), with the locals and seed of its partial analysis.
 reportEnv : String -> TcReport -> HoverEnv
 reportEnv docId report =
-  let (preludeSchemes, ownSchemes, _, _) = entrySplit report
-  let env = hoverEnvOf ownSchemes preludeSchemes report.trPartial
+  let (preludeSchemes, entry) = entrySplit report
+  let env = hoverEnvOf entry.schemes preludeSchemes report.trPartial
   { env | heTypeScope = scopeOfFile docId env.heTypeScope }
 
 -- `docEnv` answered from what the buffer's last publish kept, when that
@@ -2524,11 +2531,16 @@ closedDocs uri (Docs xs ledger kept versions generations next cache) =
   let open = notUnder uri xs
   let opens = openNames uri open
   let (shown, closed) = closing uri opens ledger
-  let docs = Docs open closed (notUnder uri kept) (notUnder
-    uri
-    versions) (notUnder uri generations) next { cache |
-    ecSyntax = invalidateSyntax uri cache.ecSyntax,
-  }
+  let docs = Docs
+    open
+    closed
+    (notUnder uri kept)
+    (notUnder uri versions)
+    (notUnder uri generations)
+    next
+    { cache |
+      ecSyntax = invalidateSyntax uri cache.ecSyntax,
+    }
   publishShown docs omEmpty shown
   docs
 
@@ -2748,7 +2760,7 @@ handleRangeFormatting idJson params docs =
           idJson
           (jArray
             (map
-              ((from, to, new) => jObject [
+              ((Replacement from to new) => jObject [
                 ("range", jObject [("start", place from), ("end", place to)]),
                 ("newText", JString new),
               ])
@@ -3419,6 +3431,7 @@ unit = ()
 (DUse false (UseGroup ("tools" "lsp_actions") ((mem "KeptLint" false) (mem "codeActionKinds" false) (mem "documentActions" false) (mem "kindAsked" false) (mem "quickFixKind" false))))
 (DUse false (UseGroup ("tools" "lsp_imports") ((mem "importActions" false))))
 (DUse false (UseGroup ("tools" "format_range") ((mem "rangeEdits" false))))
+(DUse false (UseGroup ("tools" "source_edits") ((mem "Replacement" true))))
 (DUse false (UseGroup ("tools" "lsp_client") ((mem "Client" true) (mem "actionFor" false) (mem "clientOf" false) (mem "plainClient" false) (mem "watchRegistration" false) (mem "workspaceEdit" false))))
 (DUse false (UseGroup ("tools" "lsp_folding") ((mem "foldingRanges" false))))
 (DUse false (UseGroup ("tools" "lsp_signature") ((mem "signatureHelp" false))))
@@ -3522,7 +3535,7 @@ unit = ()
 (DTypeSig false "docEnv" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "HoverEnv")))))
 (DFunDef false "docEnv" ((PVar "prelude") (PVar "docId") (PVar "userRaw")) (EBlock (DoLet false false (PVar "walk") (EApp (EApp (EApp (EVar "internalFrontWalk") (EListLit)) (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc"))) (DoLet false false (PVar "resolved") (EApp (EApp (EApp (EVar "resolveFile") (EVar "walk")) (EApp (EVar "fileDriveName") (EVar "docId"))) (EApp (EApp (EApp (EVar "desugarStamped") (EVar "docId")) (ELit (LString ""))) (EVar "userRaw")))) (DoExpr (EApp (EApp (EVar "reportEnv") (EVar "docId")) (EApp (EApp (EApp (EVar "checkOneReportK") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EVar "False")) (EVar "resolved"))))))
 (DTypeSig false "reportEnv" (TyFun (TyCon "String") (TyFun (TyCon "TcReport") (TyCon "HoverEnv"))))
-(DFunDef false "reportEnv" ((PVar "docId") (PVar "report")) (EBlock (DoLet false false (PTuple (PVar "preludeSchemes") (PVar "ownSchemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "report"))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EVar "hoverEnvOf") (EVar "ownSchemes")) (EVar "preludeSchemes")) (EFieldAccess (EVar "report") "trPartial"))) (DoExpr (ERecordUpdate (EVar "env") ((fa "heTypeScope" (EApp (EApp (EVar "scopeOfFile") (EVar "docId")) (EFieldAccess (EVar "env") "heTypeScope"))))))))
+(DFunDef false "reportEnv" ((PVar "docId") (PVar "report")) (EBlock (DoLet false false (PTuple (PVar "preludeSchemes") (PVar "entry")) (EApp (EVar "entrySplit") (EVar "report"))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EVar "hoverEnvOf") (EFieldAccess (EVar "entry") "schemes")) (EVar "preludeSchemes")) (EFieldAccess (EVar "report") "trPartial"))) (DoExpr (ERecordUpdate (EVar "env") ((fa "heTypeScope" (EApp (EApp (EVar "scopeOfFile") (EVar "docId")) (EFieldAccess (EVar "env") "heTypeScope"))))))))
 (DTypeSig false "docEnvFor" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "HoverEnv"))))))))
 (DFunDef false "docEnvFor" ((PVar "prelude") (PVar "uri") (PVar "src") (PVar "decls") (PVar "docs")) (EMatch (EApp (EApp (EVar "docsKept") (EVar "uri")) (EVar "docs")) (arm (PCon "Some" (PCon "KeptOne" (PVar "keptSrc") (PVar "env"))) ((GBool (EBinOp "==" (EVar "keptSrc") (EVar "src")))) (EVar "env")) (arm PWild () (EApp (EApp (EApp (EVar "docEnv") (EVar "prelude")) (EApp (EApp (EVar "documentId") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EApp (EApp (EVar "placementOf") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "uri")))) (EVar "decls")))))
 (DTypeSig false "documentId" (TyFun (TyCon "String") (TyFun (TyCon "Placement") (TyEffect ("IO") None (TyCon "String")))))
@@ -3942,7 +3955,7 @@ unit = ()
 (DTypeSig false "handleFormatting" (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "handleFormatting" ((PVar "idJson") (PVar "params") (PVar "docs")) (EMatch (EApp (EVar "requestUri") (EVar "params")) (arm (PCon "None") () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "JNull")))) (arm (PCon "Some" (PVar "uri")) () (EMatch (EApp (EApp (EVar "docsGet") (EVar "uri")) (EVar "docs")) (arm (PCon "None") () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "JNull")))) (arm (PCon "Some" (PVar "src")) () (EMatch (EApp (EVar "formattingEdits") (EVar "src")) (arm (PList) () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EApp (EVar "jArray") (EListLit))))) (arm (PVar "edits") () (EMatch (EApp (EVar "pinnedFormatRefusal") (EVar "uri")) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "writeMessage") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EUnOp "-" (ELit (LInt 32803)))) (EVar "refusal")))) (arm (PCon "None") () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EApp (EVar "jArray") (EVar "edits")))))))))))))
 (DTypeSig false "handleRangeFormatting" (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "handleRangeFormatting" ((PVar "idJson") (PVar "params") (PVar "docs")) (EBlock (DoLet false false (PVar "edits") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "andThen") (EApp (EVar "requestUri") (EVar "params"))) (ELam ((PVar "uri")) (EApp (EApp (EVar "docsGet") (EVar "uri")) (EVar "docs"))))) (ELam ((PVar "src")) (ELet false (PVar "range") (EApp (EApp (EVar "fieldOr") (ELit (LString "range"))) (EVar "params")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "line"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "start"))) (EVar "range"))))) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "line"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "end"))) (EVar "range"))))) (ELam ((PVar "last'")) (ELet false (PVar "isBefore") (EBinOp "==" (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "character"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "end"))) (EVar "range")))) (EApp (EVar "Some") (ELit (LInt 0)))) (ELet false (PVar "end") (EIf (EBinOp "&&" (EVar "isBefore") (EBinOp ">" (EVar "last'") (EVar "first"))) (EVar "last'") (EBinOp "+" (EVar "last'") (ELit (LInt 1)))) (EApp (EVar "Some") (ETuple (EVar "src") (EApp (EApp (EApp (EVar "rangeEdits") (EVar "src")) (EBinOp "+" (EVar "first") (ELit (LInt 1)))) (EVar "end")))))))))))))) (DoLet false false (PVar "refusal") (EApp (EApp (EVar "andThen") (EApp (EVar "requestUri") (EVar "params"))) (EVar "pinnedFormatRefusal"))) (DoExpr (EMatch (ETuple (EVar "edits") (EVar "refusal")) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "JNull")))) (arm (PTuple (PCon "Some" (PTuple PWild (PCons PWild PWild))) (PCon "Some" (PVar "why"))) () (EApp (EVar "writeMessage") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EUnOp "-" (ELit (LInt 32803)))) (EVar "why")))) (arm (PTuple (PCon "Some" (PTuple (PVar "src") (PVar "found"))) PWild) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoLet false true (PVar "place") (ELam ((PVar "offset")) (EApp (EApp (EApp (EVar "option") (EVar "JNull")) (ELam ((PVar "at")) (EApp (EApp (EVar "uncurry") (EVar "jPosition")) (EVar "at")))) (EApp (EApp (EVar "offsetToUtf16Position") (EVar "index")) (EVar "offset"))))) (DoExpr (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "from") (PVar "to") (PVar "new"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EVar "place") (EVar "from"))) (ETuple (ELit (LString "end")) (EApp (EVar "place") (EVar "to")))))) (ETuple (ELit (LString "newText")) (EApp (EVar "JString") (EVar "new"))))))) (EVar "found"))))))))))))
+(DFunDef false "handleRangeFormatting" ((PVar "idJson") (PVar "params") (PVar "docs")) (EBlock (DoLet false false (PVar "edits") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "andThen") (EApp (EVar "requestUri") (EVar "params"))) (ELam ((PVar "uri")) (EApp (EApp (EVar "docsGet") (EVar "uri")) (EVar "docs"))))) (ELam ((PVar "src")) (ELet false (PVar "range") (EApp (EApp (EVar "fieldOr") (ELit (LString "range"))) (EVar "params")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "line"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "start"))) (EVar "range"))))) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "line"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "end"))) (EVar "range"))))) (ELam ((PVar "last'")) (ELet false (PVar "isBefore") (EBinOp "==" (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "character"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "end"))) (EVar "range")))) (EApp (EVar "Some") (ELit (LInt 0)))) (ELet false (PVar "end") (EIf (EBinOp "&&" (EVar "isBefore") (EBinOp ">" (EVar "last'") (EVar "first"))) (EVar "last'") (EBinOp "+" (EVar "last'") (ELit (LInt 1)))) (EApp (EVar "Some") (ETuple (EVar "src") (EApp (EApp (EApp (EVar "rangeEdits") (EVar "src")) (EBinOp "+" (EVar "first") (ELit (LInt 1)))) (EVar "end")))))))))))))) (DoLet false false (PVar "refusal") (EApp (EApp (EVar "andThen") (EApp (EVar "requestUri") (EVar "params"))) (EVar "pinnedFormatRefusal"))) (DoExpr (EMatch (ETuple (EVar "edits") (EVar "refusal")) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "JNull")))) (arm (PTuple (PCon "Some" (PTuple PWild (PCons PWild PWild))) (PCon "Some" (PVar "why"))) () (EApp (EVar "writeMessage") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EUnOp "-" (ELit (LInt 32803)))) (EVar "why")))) (arm (PTuple (PCon "Some" (PTuple (PVar "src") (PVar "found"))) PWild) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoLet false true (PVar "place") (ELam ((PVar "offset")) (EApp (EApp (EApp (EVar "option") (EVar "JNull")) (ELam ((PVar "at")) (EApp (EApp (EVar "uncurry") (EVar "jPosition")) (EVar "at")))) (EApp (EApp (EVar "offsetToUtf16Position") (EVar "index")) (EVar "offset"))))) (DoExpr (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (ELam ((PCon "Replacement" (PVar "from") (PVar "to") (PVar "new"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EVar "place") (EVar "from"))) (ETuple (ELit (LString "end")) (EApp (EVar "place") (EVar "to")))))) (ETuple (ELit (LString "newText")) (EApp (EVar "JString") (EVar "new"))))))) (EVar "found"))))))))))))
 (DTypeSig false "handleFoldingRange" (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "handleFoldingRange" ((PVar "idJson") (PVar "params") (PVar "docs")) (EBlock (DoLet false false (PVar "texts") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "requestUri") (EVar "params"))) (ELam ((PVar "uri")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "docsGet") (EVar "uri")) (EVar "docs"))) (ELam ((PVar "src")) (EApp (EVar "Some") (EApp (EVar "unique") (EBinOp "::" (EVar "src") (EApp (EVar "toList") (EApp (EApp (EVar "docsRepaired") (EVar "uri")) (EVar "docs"))))))))))) (DoExpr (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EApp (EApp (EApp (EVar "option") (EVar "JNull")) (EVar "foldingRanges")) (EVar "texts")))))))
 (DTypeSig false "handleWorkspaceSymbol" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Unit")))))))
@@ -4067,6 +4080,7 @@ unit = ()
 (DUse false (UseGroup ("tools" "lsp_actions") ((mem "KeptLint" false) (mem "codeActionKinds" false) (mem "documentActions" false) (mem "kindAsked" false) (mem "quickFixKind" false))))
 (DUse false (UseGroup ("tools" "lsp_imports") ((mem "importActions" false))))
 (DUse false (UseGroup ("tools" "format_range") ((mem "rangeEdits" false))))
+(DUse false (UseGroup ("tools" "source_edits") ((mem "Replacement" true))))
 (DUse false (UseGroup ("tools" "lsp_client") ((mem "Client" true) (mem "actionFor" false) (mem "clientOf" false) (mem "plainClient" false) (mem "watchRegistration" false) (mem "workspaceEdit" false))))
 (DUse false (UseGroup ("tools" "lsp_folding") ((mem "foldingRanges" false))))
 (DUse false (UseGroup ("tools" "lsp_signature") ((mem "signatureHelp" false))))
@@ -4170,7 +4184,7 @@ unit = ()
 (DTypeSig false "docEnv" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "HoverEnv")))))
 (DFunDef false "docEnv" ((PVar "prelude") (PVar "docId") (PVar "userRaw")) (EBlock (DoLet false false (PVar "walk") (EApp (EApp (EApp (EVar "internalFrontWalk") (EListLit)) (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc"))) (DoLet false false (PVar "resolved") (EApp (EApp (EApp (EVar "resolveFile") (EVar "walk")) (EApp (EVar "fileDriveName") (EVar "docId"))) (EApp (EApp (EApp (EVar "desugarStamped") (EVar "docId")) (ELit (LString ""))) (EVar "userRaw")))) (DoExpr (EApp (EApp (EVar "reportEnv") (EVar "docId")) (EApp (EApp (EApp (EVar "checkOneReportK") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EVar "False")) (EVar "resolved"))))))
 (DTypeSig false "reportEnv" (TyFun (TyCon "String") (TyFun (TyCon "TcReport") (TyCon "HoverEnv"))))
-(DFunDef false "reportEnv" ((PVar "docId") (PVar "report")) (EBlock (DoLet false false (PTuple (PVar "preludeSchemes") (PVar "ownSchemes") PWild PWild) (EApp (EVar "entrySplit") (EVar "report"))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EVar "hoverEnvOf") (EVar "ownSchemes")) (EVar "preludeSchemes")) (EFieldAccess (EVar "report") "trPartial"))) (DoExpr (ERecordUpdate (EVar "env") ((fa "heTypeScope" (EApp (EApp (EVar "scopeOfFile") (EVar "docId")) (EFieldAccess (EVar "env") "heTypeScope"))))))))
+(DFunDef false "reportEnv" ((PVar "docId") (PVar "report")) (EBlock (DoLet false false (PTuple (PVar "preludeSchemes") (PVar "entry")) (EApp (EVar "entrySplit") (EVar "report"))) (DoLet false false (PVar "env") (EApp (EApp (EApp (EVar "hoverEnvOf") (EFieldAccess (EVar "entry") "schemes")) (EVar "preludeSchemes")) (EFieldAccess (EVar "report") "trPartial"))) (DoExpr (ERecordUpdate (EVar "env") ((fa "heTypeScope" (EApp (EApp (EVar "scopeOfFile") (EVar "docId")) (EFieldAccess (EVar "env") "heTypeScope"))))))))
 (DTypeSig false "docEnvFor" (TyFun (TyCon "PreludeInputs") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "HoverEnv"))))))))
 (DFunDef false "docEnvFor" ((PVar "prelude") (PVar "uri") (PVar "src") (PVar "decls") (PVar "docs")) (EMatch (EApp (EApp (EVar "docsKept") (EVar "uri")) (EVar "docs")) (arm (PCon "Some" (PCon "KeptOne" (PVar "keptSrc") (PVar "env"))) ((GBool (EBinOp "==" (EVar "keptSrc") (EVar "src")))) (EVar "env")) (arm PWild () (EApp (EApp (EApp (EVar "docEnv") (EVar "prelude")) (EApp (EApp (EVar "documentId") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EApp (EApp (EVar "placementOf") (EFieldAccess (EVar "prelude") "pnStdlibDir")) (EVar "uri")))) (EVar "decls")))))
 (DTypeSig false "documentId" (TyFun (TyCon "String") (TyFun (TyCon "Placement") (TyEffect ("IO") None (TyCon "String")))))
@@ -4590,7 +4604,7 @@ unit = ()
 (DTypeSig false "handleFormatting" (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "handleFormatting" ((PVar "idJson") (PVar "params") (PVar "docs")) (EMatch (EApp (EVar "requestUri") (EVar "params")) (arm (PCon "None") () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "JNull")))) (arm (PCon "Some" (PVar "uri")) () (EMatch (EApp (EApp (EVar "docsGet") (EVar "uri")) (EVar "docs")) (arm (PCon "None") () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "JNull")))) (arm (PCon "Some" (PVar "src")) () (EMatch (EApp (EVar "formattingEdits") (EVar "src")) (arm (PList) () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EApp (EVar "jArray") (EListLit))))) (arm (PVar "edits") () (EMatch (EApp (EVar "pinnedFormatRefusal") (EVar "uri")) (arm (PCon "Some" (PVar "refusal")) () (EApp (EVar "writeMessage") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EUnOp "-" (ELit (LInt 32803)))) (EVar "refusal")))) (arm (PCon "None") () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EApp (EVar "jArray") (EVar "edits")))))))))))))
 (DTypeSig false "handleRangeFormatting" (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "handleRangeFormatting" ((PVar "idJson") (PVar "params") (PVar "docs")) (EBlock (DoLet false false (PVar "edits") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "andThen") (EApp (EVar "requestUri") (EVar "params"))) (ELam ((PVar "uri")) (EApp (EApp (EVar "docsGet") (EVar "uri")) (EVar "docs"))))) (ELam ((PVar "src")) (ELet false (PVar "range") (EApp (EApp (EVar "fieldOr") (ELit (LString "range"))) (EVar "params")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "line"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "start"))) (EVar "range"))))) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "line"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "end"))) (EVar "range"))))) (ELam ((PVar "last'")) (ELet false (PVar "isBefore") (EBinOp "==" (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "character"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "end"))) (EVar "range")))) (EApp (EVar "Some") (ELit (LInt 0)))) (ELet false (PVar "end") (EIf (EBinOp "&&" (EVar "isBefore") (EBinOp ">" (EVar "last'") (EVar "first"))) (EVar "last'") (EBinOp "+" (EVar "last'") (ELit (LInt 1)))) (EApp (EVar "Some") (ETuple (EVar "src") (EApp (EApp (EApp (EVar "rangeEdits") (EVar "src")) (EBinOp "+" (EVar "first") (ELit (LInt 1)))) (EVar "end")))))))))))))) (DoLet false false (PVar "refusal") (EApp (EApp (EMethodRef "andThen") (EApp (EVar "requestUri") (EVar "params"))) (EVar "pinnedFormatRefusal"))) (DoExpr (EMatch (ETuple (EVar "edits") (EVar "refusal")) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "JNull")))) (arm (PTuple (PCon "Some" (PTuple PWild (PCons PWild PWild))) (PCon "Some" (PVar "why"))) () (EApp (EVar "writeMessage") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EUnOp "-" (ELit (LInt 32803)))) (EVar "why")))) (arm (PTuple (PCon "Some" (PTuple (PVar "src") (PVar "found"))) PWild) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoLet false true (PVar "place") (ELam ((PVar "offset")) (EApp (EApp (EApp (EVar "option") (EVar "JNull")) (ELam ((PVar "at")) (EApp (EApp (EVar "uncurry") (EVar "jPosition")) (EVar "at")))) (EApp (EApp (EVar "offsetToUtf16Position") (EMethodRef "index")) (EVar "offset"))))) (DoExpr (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "from") (PVar "to") (PVar "new"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EVar "place") (EVar "from"))) (ETuple (ELit (LString "end")) (EApp (EVar "place") (EVar "to")))))) (ETuple (ELit (LString "newText")) (EApp (EVar "JString") (EVar "new"))))))) (EVar "found"))))))))))))
+(DFunDef false "handleRangeFormatting" ((PVar "idJson") (PVar "params") (PVar "docs")) (EBlock (DoLet false false (PVar "edits") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EMethodRef "andThen") (EApp (EVar "requestUri") (EVar "params"))) (ELam ((PVar "uri")) (EApp (EApp (EVar "docsGet") (EVar "uri")) (EVar "docs"))))) (ELam ((PVar "src")) (ELet false (PVar "range") (EApp (EApp (EVar "fieldOr") (ELit (LString "range"))) (EVar "params")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "line"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "start"))) (EVar "range"))))) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "line"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "end"))) (EVar "range"))))) (ELam ((PVar "last'")) (ELet false (PVar "isBefore") (EBinOp "==" (EApp (EVar "asInt") (EApp (EApp (EVar "fieldOr") (ELit (LString "character"))) (EApp (EApp (EVar "fieldOr") (ELit (LString "end"))) (EVar "range")))) (EApp (EVar "Some") (ELit (LInt 0)))) (ELet false (PVar "end") (EIf (EBinOp "&&" (EVar "isBefore") (EBinOp ">" (EVar "last'") (EVar "first"))) (EVar "last'") (EBinOp "+" (EVar "last'") (ELit (LInt 1)))) (EApp (EVar "Some") (ETuple (EVar "src") (EApp (EApp (EApp (EVar "rangeEdits") (EVar "src")) (EBinOp "+" (EVar "first") (ELit (LInt 1)))) (EVar "end")))))))))))))) (DoLet false false (PVar "refusal") (EApp (EApp (EMethodRef "andThen") (EApp (EVar "requestUri") (EVar "params"))) (EVar "pinnedFormatRefusal"))) (DoExpr (EMatch (ETuple (EVar "edits") (EVar "refusal")) (arm (PTuple (PCon "None") PWild) () (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EVar "JNull")))) (arm (PTuple (PCon "Some" (PTuple PWild (PCons PWild PWild))) (PCon "Some" (PVar "why"))) () (EApp (EVar "writeMessage") (EApp (EApp (EApp (EVar "errorMsg") (EVar "idJson")) (EUnOp "-" (ELit (LInt 32803)))) (EVar "why")))) (arm (PTuple (PCon "Some" (PTuple (PVar "src") (PVar "found"))) PWild) () (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoLet false true (PVar "place") (ELam ((PVar "offset")) (EApp (EApp (EApp (EVar "option") (EVar "JNull")) (ELam ((PVar "at")) (EApp (EApp (EVar "uncurry") (EVar "jPosition")) (EVar "at")))) (EApp (EApp (EVar "offsetToUtf16Position") (EMethodRef "index")) (EVar "offset"))))) (DoExpr (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (ELam ((PCon "Replacement" (PVar "from") (PVar "to") (PVar "new"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "range")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "start")) (EApp (EVar "place") (EVar "from"))) (ETuple (ELit (LString "end")) (EApp (EVar "place") (EVar "to")))))) (ETuple (ELit (LString "newText")) (EApp (EVar "JString") (EVar "new"))))))) (EVar "found"))))))))))))
 (DTypeSig false "handleFoldingRange" (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "handleFoldingRange" ((PVar "idJson") (PVar "params") (PVar "docs")) (EBlock (DoLet false false (PVar "texts") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "requestUri") (EVar "params"))) (ELam ((PVar "uri")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "docsGet") (EVar "uri")) (EVar "docs"))) (ELam ((PVar "src")) (EApp (EVar "Some") (EApp (EVar "unique") (EBinOp "::" (EVar "src") (EApp (EMethodRef "toList") (EApp (EApp (EVar "docsRepaired") (EVar "uri")) (EVar "docs"))))))))))) (DoExpr (EApp (EVar "writeMessage") (EApp (EApp (EVar "responseMsg") (EVar "idJson")) (EApp (EApp (EApp (EVar "option") (EVar "JNull")) (EVar "foldingRanges")) (EVar "texts")))))))
 (DTypeSig false "handleWorkspaceSymbol" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyFun (TyCon "Json") (TyFun (TyCon "Docs") (TyEffect ("IO") None (TyCon "Unit")))))))

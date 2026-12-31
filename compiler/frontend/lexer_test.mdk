@@ -2,7 +2,9 @@ import frontend.lexer.{
   Token(..), LexedSource(..), tokenToString, describeToken, tokenize,
   tokenizeWithLines, tokenizeWithOffsets, tokenizeWithOffsetPairs, lexSource
 }
-import test.{Expectation, expectEqual, expectAll, expectEach, expectGreaterThan}
+import test.{
+  Expectation, expectEqual, expectNone, expectAll, expectEach, expectGreaterThan
+}
 import frontend.lex_layout.{layoutRangesUnjoined}
 import frontend.lex_scan.{scanRawChars}
 import list.{zip, filterMap, take, drop}
@@ -593,7 +595,7 @@ y = 1
 z = 2
 """),
   expectEqual (Some (4, 8)) (unterminatedAt "x = r\"\"\""),
-  expectEqual None (unterminatedAt "x = r"),
+  expectNone (unterminatedAt "x = r"),
 ]
 
 quoteAfterBlockAt : String -> Option (Int, Int)
@@ -622,7 +624,7 @@ test "a block may start with a quote, be empty, or end in an escaped quote" = ex
     expectEqual ["a\""] (rawBodies "x = \"\"\"a\\\"\"\"\""),
     expectEqual ["\"a"] (rawBodies "x = r\"\"\"\"a\"\"\""),
     expectEqual ["a", "b"] (rawBodies "x = f \"\"\"a\"\"\" \"b\""),
-    expectEqual None (quoteAfterBlockAt "x = \"\"\"a\\\"\"\"\""),
+    expectNone (quoteAfterBlockAt "x = \"\"\"a\\\"\"\"\""),
   ]
 
 -- Sources whose tokens cover every layout token, a lexer error and non-ASCII text.

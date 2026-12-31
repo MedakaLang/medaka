@@ -518,9 +518,7 @@ test "an interface written as a type is said to be one" = expectAll [
   expectEqual
     "unknown type `Ord`\n  help: `Ord` is an interface, not a type: write a type variable and constrain it, as in `Ord a => …`"
     (resErrorText (InterfaceAsType "Ord" "Ord" None)),
-  expectEqual
-    None
-    (resErrorDidYouMean (InterfaceAsType "Monad" "Thenable" None)),
+  expectNone (resErrorDidYouMean (InterfaceAsType "Monad" "Thenable" None)),
 ]
 
 test "a type of a module the file does not import is answered with its import" =
@@ -2602,13 +2600,15 @@ other : Int -> Int
 other n = n
 """)
       []
-  let c = buildExportsWith core omEmpty "c" (exportedDecls
-    """
+  let c = buildExportsWith
+    core
+    omEmpty
+    "c"
+    (exportedDecls """
 export interface Pick a where
   pick : a -> Int
-""") [
-    "pick",
-  ]
+""")
+    ["pick"]
   let f =
     buildExportsWith
       core
@@ -2622,15 +2622,18 @@ pick n = n
       []
   let known = omInsert "f" f (omInsert "c" c (omInsert "d" d omEmpty))
   let reexport mid src = buildExportsWith core known mid (exportedDecls src) []
-  let own = buildExportsWith core known "own" (exportedDecls
-    """
+  let own = buildExportsWith
+    core
+    known
+    "own"
+    (exportedDecls
+      """
 export import c.*
 
 export interface Pick2 a where
   pick : a -> Int
-""") [
-    "pick",
-  ]
+""")
+    ["pick"]
   fold
     (m (mid, exp) => omInsert mid exp m)
     known

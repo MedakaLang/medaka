@@ -214,6 +214,10 @@ ruleNameTestBoolLiteralEqual : String
 ruleNameTestBoolLiteralEqual = "rule-test-bool-literal-equal"
 
 export
+ruleNameTestEqualNone : String
+ruleNameTestEqualNone = "rule-test-equal-none"
+
+export
 ruleNameTestBoolHelper : String
 ruleNameTestBoolHelper = "rule-test-bool-helper"
 

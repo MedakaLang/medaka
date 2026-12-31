@@ -56,72 +56,40 @@ import types.program_facts.{ProgramFacts(..), emptyFacts}
 import support.util.{dedup, contains, filterList, preludeModuleId}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
-import types.dispatch_keys.{buildCtorToType}
-import eval.eval.{
-  Value(..),
-  EvalEnv(..),
-  EnvFrame,
-  indexedFrame,
-  lookupEnv,
-  extendEnv,
-  pushFrame,
-  findCell,
-  matchPat,
-  force,
-  startsWithAt,
-  evalArithAt,
-  evalUnopAt,
-  consVal,
-  appendVal,
-  makeCtor,
-  boolSeeds,
-  externBindings,
-  ctorToTypeRef,
-  installFrameConsts,
-  cellResult,
-  lookupBinding,
-  isNullary,
-  ppValue,
-  readOutput,
-  resetOutput,
-  evalRange,
-  rangeListMk,
-  rangeArrayMk,
-  evalRecordUpdate,
-  recordCreateValue,
-  evalValueField,
-  evalField,
-  applyDicts,
-  applyMethodDicts,
-  coalesceImpls,
-  collectCtors,
-  installDispatchTables,
-  implMethodNames,
-  moduleExports,
-  importsMapFor,
-  withSubjectFull,
-  runtimeCellsOf,
-  importFrameOf,
-  narrowToIface,
-  ModExports(..),
-  evalVariantUpdate,
-  variantUpdateMiss,
-  installCtorFieldOrders,
-  methodAtNarrow,
-  requireMethodRoute,
-  applyValues,
-  preludeShadowNames,
-  globalFramesWith,
-  moduleGlobalFrames,
-  coreImportExports,
-  moduleCoreExports,
-  CoreSurface(..),
-  ffiExternNamesRef,
-  externDeclNamesOfDecls,
-  foreignCells,
-  oneModuleFacts,
-  initScope,
+import types.dispatch_keys.{MethodPositions, buildCtorToType}
+import eval.value.{Value(..), EvalEnv(..), EnvFrame, force}
+import eval.constructors.{
+  makeCtor, boolSeeds, ctorToTypeRef, collectCtors, installCtorFieldOrders
 }
+import eval.render.{ppValue}
+import eval.env.{
+  indexedFrame, lookupEnv, extendEnv, pushFrame, findCell, startsWithAt,
+  installFrameConsts, cellResult, lookupBinding, runtimeCellsOf,
+  ffiExternNamesRef, externDeclNamesOfDecls
+}
+import eval.patterns.{matchPat}
+import eval.records.{
+  evalRecordUpdate, recordCreateValue, evalValueField, evalField,
+  evalVariantUpdate, variantUpdateMiss
+}
+import eval.operators.{
+  evalArithAt, evalUnopAt, consVal, appendVal, evalRange, rangeListMk,
+  rangeArrayMk
+}
+import eval.clauses.{isNullary}
+import eval.dispatch.{narrowToIface}
+import eval.dict_params.{installDispatchTables}
+import eval.dicts.{methodAtNarrow, requireMethodRoute}
+import eval.expr.{applyDicts, applyMethodDicts, applyValues}
+import eval.impls.{coalesceImpls, implMethodNames}
+import eval.top_groups.{oneModuleFacts, initScope}
+import eval.module_frames.{
+  moduleExports, importsMapFor, withSubjectFull, importFrameOf, ModExports(..),
+  preludeShadowNames, globalFramesWith, moduleGlobalFrames, coreImportExports,
+  moduleCoreExports, CoreSurface(..), foreignCells
+}
+import eval.output.{readOutput, resetOutput}
+import eval.externs.{externBindings}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export
@@ -179,7 +147,7 @@ ceval env (CRangeArray lo hi incl) =
 ceval env (CMethod name (MethodEvidence iface _ route implRoutes methRoutes)) =
   let routed = requireMethodRoute name iface route
   let (narrowed, fwdReqs) =
-    methodAtNarrow env name (narrowToIface iface (lookupEnv env name)) routed
+    methodAtNarrow env (narrowToIface iface (lookupEnv env name)) routed
   applyMethodDicts env name routed narrowed fwdReqs implRoutes methRoutes
 ceval env (CDict name routes) = applyDicts env (lookupEnv env name) routes
 ceval env (CStatic e) = ceval env e
@@ -836,7 +804,7 @@ externAliases named externs =
 -- The `globalCells`/`coreSurface` split is eval.mdk's, for eval.mdk's reason — see
 -- `coreImportExports` there.
 cBuildModInfos : ProgramFacts ->
-  List ((String, String, String), List Int) ->
+  List MethodPositions ->
   OrdMap Int ->
   OrdMap Int ->
   EnvFrame (Value e) ->

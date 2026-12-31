@@ -91,6 +91,7 @@ support.util
 tools.lint_core
 tools.lint_index
 tools.lint_scope
+tools.literal_spelling
 tools.printer
 tools.source_edits
 tools.source_snapshot

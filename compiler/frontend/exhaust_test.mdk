@@ -670,7 +670,7 @@ test "a range plus a literal still leaves a witness" =
   expectEqual (Some "_") (witnessOf [rng, PLit (LInt 65)])
 
 test "a range plus a catch-all is exhaustive" =
-  expectEqual None (witnessOf [rng, PWild])
+  expectNone (witnessOf [rng, PWild])
 
 test "a range in an or-pattern behaves like the separate arms" =
   expectEqual

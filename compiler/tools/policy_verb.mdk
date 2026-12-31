@@ -30,8 +30,8 @@ import frontend.desugar.{desugarIn}
 import tools.target_parse.{parseTargetResult, targetExamples}
 import tools.test_manifest.{testsRefusal, testsSource}
 import driver.loader.{
-  loadProgramFilesLocatedE, heldSourceOverride, readKeptTarget,
-  targetSearchRoots, dropPathTriple, modIdToPath, heldTrust, stdlibOwnership
+  LoadedDecls(..), loadProgramFilesLocatedE, heldSourceOverride, readKeptTarget,
+  targetSearchRoots, idAndDecls, idAndPath, heldTrust, stdlibOwnership
 }
 import driver.front_gate.{loadFailureText}
 import driver.diagnostics.{
@@ -40,14 +40,15 @@ import driver.diagnostics.{
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.diag_text.{readFileSafe, ppDiagBuckets}
 import driver.diag_report.{
-  joinedOrNone, readDiagSrc, renderTripleErrors, residualOrGeneric
+  joinedOrNone, readDiagSrc, renderFileErrors, residualOrGeneric
 }
 import driver.main_shape.{mainEntryError, ppMainEntryError}
 import types.publish.{tcCode}
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..)}
 import driver.main_autoprint.{executedMainInputs, valueMainCandidate}
-import eval.eval.{currentEvalFile, modulePathMap}
+import eval.eval.{modulePathMap}
+import eval.abort.{currentEvalFile}
 import tools.test_options.{Report(..)}
 import tools.run_policy.{absoluteIn, manifestRemarks}
 import tools.check_policy.{
@@ -225,16 +226,12 @@ analyzeTarget : String ->
   String ->
   EntryAsked ->
   <IO> Result String EntryAnalysis
-analyzeTarget verb target entry = andThen (analyzeEntries
-  verb
-  target
-  entry.enProfile
-  [entry.enFn]
-  (src =>
-    src)) (analysis =>
-  match entryRowRefusal entry.enFn target !modulePathMap analysis.eaTarget
-    Some refusal => Err refusal
-    None => Ok analysis)
+analyzeTarget verb target entry = andThen
+  (analyzeEntries verb target entry.enProfile [entry.enFn] (src => src))
+  (analysis =>
+    match entryRowRefusal entry.enFn target !modulePathMap analysis.eaTarget
+      Some refusal => Err refusal
+      None => Ok analysis)
 
 -- `analyzeTarget` for the functions [fns] of the target as [rewritten] gives
 -- its text: the file as it is, or with functions written after it that the
@@ -284,13 +281,13 @@ analyzeLoaded : PreludeInputs ->
   List String ->
   String ->
   List String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   <IO> Result String EntryAnalysis
 analyzeLoaded prelude target roots stdlibDir fns modsWithPath =
   let rsrc = prelude.pnRuntimeSrc
   let csrc = prelude.pnCoreSrc
-  let mods = map dropPathTriple modsWithPath
-  let pathMap = map modIdToPath modsWithPath
+  let mods = map idAndDecls modsWithPath
+  let pathMap = map idAndPath modsWithPath
   -- A sample run that fails names the file of the module it failed in.
   modulePathMap := pathMap
   let (trusted, classes) = heldTrust target roots stdlibDir mods
@@ -331,7 +328,7 @@ analyzeLoaded prelude target roots stdlibDir fns modsWithPath =
     None => Err (ppDiagBuckets front.foDiags)
     Some analysis =>
       let residual = analysis.eaElab.erResidual
-      let errors = flatMap renderTripleErrors (map readDiagSrc front.foDiags)
+      let errors = flatMap renderFileErrors (map readDiagSrc front.foDiags)
       match joinedOrNone errors
         Some errText => Err errText
         None =>
@@ -404,9 +401,9 @@ printTestsManifest target profile =
     Ok decls =>
       let tests = testsSource tsrc decls (targetExamples tsrc)
       let fns = map (e => e.teName) tests.tsEntries
-      let analysed = andThen (analyzeEntries "manifest" target profile fns (_ =>
-        tests.tsSource)) (analysis =>
-        runTestsManifest analysis fns)
+      let analysed = andThen
+        (analyzeEntries "manifest" target profile fns (_ => tests.tsSource))
+        (analysis => runTestsManifest analysis fns)
       match analysed
         Ok toml =>
           putStr toml

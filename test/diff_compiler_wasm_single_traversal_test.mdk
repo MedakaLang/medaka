@@ -229,20 +229,18 @@ execVehicleJudge dir =
   match writeFile (dir ++ "/exec_vehicle_test.mdk") execVehicleChild
     Err e => fail e
     Ok _ => expectAll [
-      expectSpawnFailsAll "env" (strictArgs
-        "/medaka-p513-absent-executable"
-        []) [
-        "exec:", "No such file or directory"
-      ],
+      expectSpawnFailsAll
+        "env"
+        (strictArgs "/medaka-p513-absent-executable" [])
+        ["exec:", "No such file or directory"],
       expectSpawnOkLine
         "env"
         (strictArgs "printf" ["parent-ok\\n"])
         "parent-ok",
-      expectSpawnFailsAll "env" (strictArgs "sh" [
-        "-c", "echo parent-fail >&2; exit 7"
-      ]) [
-        "parent-fail",
-      ],
+      expectSpawnFailsAll
+        "env"
+        (strictArgs "sh" ["-c", "echo parent-fail >&2; exit 7"])
+        ["parent-fail"],
       expectSpawnOk
         "env"
         (strictArgs (medakaBin ()) ["test", dir ++ "/exec_vehicle_test.mdk"]),
@@ -306,9 +304,8 @@ emit dir route source =
 
 watPayload : String -> String -> String
 watPayload route out =
-  if route == "playground" then match stripPrefix "__MEDAKA_WAT__\n" out
-    Some wat => wat
-    None => ""
+  if route == "playground" then
+    optionOr "" (stripPrefix "__MEDAKA_WAT__\n" out)
   else
     out
 
@@ -391,11 +388,10 @@ refusalRow dir route name src kind needle =
   match writeFile path src
     Err e => fail e
     Ok _ => expectAll [
-      expectSpawnFailsAll "env" (strictArgs
-        "\{dir}/\{entryName route}"
-        (entryArgs route path)) [
-        kind, needle
-      ],
+      expectSpawnFailsAll
+        "env"
+        (strictArgs "\{dir}/\{entryName route}" (entryArgs route path))
+        [kind, needle],
       match emit dir route path
         Err e => fail e
         Ok (code, out, err) => expectAll [
@@ -463,7 +459,7 @@ slotFunctionRow wat name localCount needles =
     expectEqual 1 (length chunks),
     expectEqual
       localCount
-      (length (filter (== "  (local i64)") (lines (join "" chunks)))),
+      (count (== "  (local i64)") (lines (join "" chunks))),
     expectTextContainsAll needles (join "" chunks),
   ]
 
@@ -1085,12 +1081,13 @@ test "unknown helper manifests refuse by name" = withScratchDir
         writeFile (dir ++ "/good.mdk") "main = 1",
       )
         (Ok _, Ok _) => expectAll [
-          expectSpawnFailsAll "env" (strictArgs (medakaBin ()) [
-            "run",
-            dir ++ "/probe.mdk",
-          ]) [
-            "unknown-wasm-helper-manifest: notAHelper",
-          ],
+          expectSpawnFailsAll
+            "env"
+            (strictArgs (medakaBin ()) [
+              "run",
+              dir ++ "/probe.mdk",
+            ])
+            ["unknown-wasm-helper-manifest: notAHelper"],
           expectSpawnOkLine
             "env"
             (strictArgs (medakaBin ()) ["run", dir ++ "/good.mdk"])

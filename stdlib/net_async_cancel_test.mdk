@@ -648,17 +648,17 @@ dialsCut owner port cuts = go cuts
 leftOpen : Listener * -> Async <Clock, Net> (Int, Int)
 leftOpen lis = go 0 0
   where
-    go came open = deferThen (timeout
-      (millis 200)
-      (A.accept lis)) (got => match got
-      Some (Ok conn) => deferThen (timeout
-        (millis 300)
-        (A.recv conn 8)) (read => deferThen (A.close conn) (_ => go (came
-        + 1) (if isNone read then
-        open + 1
-      else
-        open)))
-      _ => deferPure (came, open))
+    go came open = deferThen
+      (timeout (millis 200) (A.accept lis))
+      (got => match got
+        Some (Ok conn) => deferThen
+          (timeout (millis 300) (A.recv conn 8))
+          (read => deferThen (A.close conn) (_ => go (came + 1) (if isNone
+            read then
+            open + 1
+          else
+            open)))
+        _ => deferPure (came, open))
 
 -- Dials cut after every number of steps up to 24, then what the listener
 -- holds: the dials that got as far as a socket, and those left open.

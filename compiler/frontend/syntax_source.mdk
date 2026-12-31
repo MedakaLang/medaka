@@ -89,8 +89,8 @@ publishSyntaxPrepared known (limits@(RecoveryLimits maxSource maxTokens maxAttem
     let chars = stringToChars src
     let raw = scanRawChars chars
     let ranges = applyLayoutRanges raw
-    let tokens = map ((t, _, _) => t) ranges
-    let offsets = map ((_, s, e) => (s, e)) ranges
+    let tokens = map (p => p.token) ranges
+    let offsets = map (p => (p.start, p.end)) ranges
     let count = length tokens
     if count > maxTokens then
       Err (TokenLimit count)

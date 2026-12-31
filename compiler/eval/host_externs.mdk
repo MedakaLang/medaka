@@ -1,0 +1,152 @@
+-- What a program asks of the process around it: the clock, its arguments and
+-- environment, the terminal, standard input and entropy.
+
+import eval.marshal.{resultToValue, vStringList, vIntArray, vOptionString}
+import eval.value.{Value(..)}
+
+-- The oracle's clock and allocation count stand still, so its output is the same on
+-- every run.
+export
+pWallTimeSec : Value e -> <e> Value e
+pWallTimeSec _ = VFloat 1700000000.0
+
+export
+pMonotonicSec : Value e -> <e> Value e
+pMonotonicSec _ = VFloat 1000.0
+
+export
+pSleepMs : Value e -> <e> Value e
+pSleepMs (VInt _) = VUnit
+pSleepMs _ = panic "sleepMs: expected Int"
+
+export
+pAllocBytes : Value e -> <e> Value e
+pAllocBytes _ = VFloat 0.0
+
+-- The tree evaluator opens no region: `regionEnter` answers -1, which
+-- `regionLeave` does not read, and `regionLeave` its second argument.
+export
+pRegionEnter : Value e -> <e> Value e
+pRegionEnter _ = VInt (-1)
+
+export
+pRegionLeave : Value e -> Value e -> <e> Value e
+pRegionLeave _ x = x
+
+export
+pWallTimeSecIO : Value e -> <Clock | e> Value e
+pWallTimeSecIO _ = VFloat (wallTimeSec ())
+
+export
+pMonotonicSecIO : Value e -> <Clock | e> Value e
+pMonotonicSecIO _ = VFloat (monotonicSec ())
+
+export
+pSleepMsIO : Value e -> <Clock | e> Value e
+pSleepMsIO (VInt n) =
+  sleepMs n
+  VUnit
+pSleepMsIO _ = panic "sleepMs: expected Int"
+
+export
+pAllocBytesIO : Value e -> <IO | e> Value e
+pAllocBytesIO _ = VFloat (allocBytes ())
+
+-- The program's own arguments, which are not the `medaka` process's.  The run driver
+-- sets them, for it knows where its own flags end; elsewhere there are none.
+export
+progArgsRef : Ref (List String)
+progArgsRef = Ref []
+
+export
+pArgs : Value e -> Value e
+pArgs _ = vStringList !progArgsRef
+
+export
+pGetEnv : Value e -> <Env | e> Value e
+pGetEnv (VString name) = vOptionString (getEnv name)
+pGetEnv _ = panic "getEnv: not a String"
+
+export
+pExecutablePath : Value e -> <Env | e> Value e
+pExecutablePath _ = VString (executablePath ())
+
+export
+pCurrentDir : Value e -> <Env | e> Value e
+pCurrentDir _ = resultToValue (map VString (currentDir ()))
+
+export
+pEnvironment : Value e -> <Env | e> Value e
+pEnvironment _ =
+  VList (map ((n, v) => VTuple [VString n, VString v]) (environment ()))
+
+export
+pBuildTarget : Value e -> Value e
+pBuildTarget _ = VString (buildTarget ())
+
+export
+pProcessId : Value e -> <Env | e> Value e
+pProcessId _ = VInt (processIdRaw ())
+
+export
+pHostName : Value e -> <Env | e> Value e
+pHostName _ = VString (hostNameRaw ())
+
+export
+pCpuCount : Value e -> <Env | e> Value e
+pCpuCount _ = VInt (cpuCountRaw ())
+
+export
+pIsTerminalFd : Value e -> <e> Value e
+pIsTerminalFd (VInt fd) = VBool (isTerminalFd fd)
+pIsTerminalFd _ = panic "isTerminalFd: expected Int"
+
+export
+pTerminalWidthFd : Value e -> <e> Value e
+pTerminalWidthFd (VInt fd) = VInt (terminalWidthFd fd)
+pTerminalWidthFd _ = panic "terminalWidthFd: expected Int"
+
+export
+pTerminalHeightFd : Value e -> <e> Value e
+pTerminalHeightFd (VInt fd) = VInt (terminalHeightFd fd)
+pTerminalHeightFd _ = panic "terminalHeightFd: expected Int"
+
+export
+pBuildFingerprint : Value e -> Value e
+pBuildFingerprint _ = VString (buildFingerprint ())
+
+export
+pBuildCommit : Value e -> Value e
+pBuildCommit _ = VString (buildCommit ())
+
+export
+pBuildDate : Value e -> Value e
+pBuildDate _ = VString (buildDate ())
+
+export
+pReadLine : Value e -> <Stdin | e> Value e
+pReadLine _ = VString (readLine ())
+
+export
+pReadLineOpt : Value e -> <Stdin | e> Value e
+pReadLineOpt _ = vOptionString (readLineOpt ())
+
+export
+pReadAll : Value e -> <Stdin | e> Value e
+pReadAll _ = VString (readAll ())
+
+export
+pReadAllBytes : Value e -> <Stdin | e> Value e
+pReadAllBytes _ = vIntArray (readAllBytes ())
+
+export
+pReadExactly : Value e -> <Stdin | e> Value e
+pReadExactly (VInt n) = vOptionString (readExactly n)
+pReadExactly _ = panic "readExactly: expected Int"
+
+-- Only a running program has this one: `medaka test` and the REPL draw from the seeded
+-- stream (`runRngRef`), so that a seed repeats the run.
+export
+pOsEntropyBytes : Value e -> <Rand | e> Value e
+pOsEntropyBytes (VInt n) = vIntArray (osEntropyBytes n)
+pOsEntropyBytes _ = panic "osEntropyBytes: expected Int"

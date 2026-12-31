@@ -1,3 +1,4 @@
+import types.tc_types.{Driven(..)}
 import types.program_facts.{withSymbolOrigins}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.extern_source.{externSourceHeadRows}
@@ -154,7 +155,7 @@ runEmit : PassConfig ->
   List Decl ->
   Result (List SymbolDefect) String
 runEmit config runtimeDecls preludeDecls userDecls =
-  let (elab, _, outputs) =
+  let Driven { made = elab, outputs, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       False

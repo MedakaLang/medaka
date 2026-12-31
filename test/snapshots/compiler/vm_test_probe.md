@@ -1,5 +1,5 @@
 # META
-source_lines=57
+source_lines=56
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
@@ -25,10 +25,9 @@ probeToken prepared =
 -- Write the object, and say on standard output which one it is.
 export
 saveVmProbe : String -> PreparedVm -> <FileWrite, Stdout> Result String Unit
-saveVmProbe path prepared = andThen (writeFileBytes
-  (path ++ ".bco")
-  (B.toArray prepared.bytes)) (_ =>
-  sayBuilt prepared)
+saveVmProbe path prepared = andThen
+  (writeFileBytes (path ++ ".bco") (B.toArray prepared.bytes))
+  (_ => sayBuilt prepared)
 
 sayBuilt : PreparedVm -> <Stdout> Result String Unit
 sayBuilt prepared =

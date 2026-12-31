@@ -3,12 +3,13 @@
 
 import test.{expectEqual}
 import frontend.ast.{Expr(..), Lit(..)}
+import tools.test_runner.{NamedTest(..)}
 import tools.test_groups.{Candidate(..), evenParts, groupedMembers}
 
 -- A file with one test.
 candidate : String -> String -> Candidate
 candidate home name = Candidate home "\{home}/\{name}" "\{home}/\{name}" "" [
-  ("t", 1, ELit (LBool True)),
+  NamedTest "t" 1 (ELit (LBool True)),
 ]
 
 -- A file with nothing to run.

@@ -14,8 +14,8 @@ import backend.llvm_emit_state.{
 import backend.llvm_symbol_names as LN
 import frontend.ast.{Pat}
 import ir.core_ir.{
-  CExpr, entryTag, CImplEntry(..), CImplBody(..), ImplSym(..), entryBody,
-  entryIdentity, entryKey, entryMethod
+  CExpr, entryTag, CImplEntry(..), CImplBody(..), ImplPin(..), ImplSym(..),
+  entryBody, entryIdentity, entryKey, entryMethod
 }
 import list.{head}
 import support.ordmap.{
@@ -128,7 +128,7 @@ export
 -- program's to define.
 preludeImplSymbols : List ImplHead ->
   List CImplEntry ->
-  List (String, String, String)
+  List ImplPin
 preludeImplSymbols ownImpls entries =
   let own = omFromNames (map (row => row.headKey) ownImpls) omEmpty
   preludeImplSymbolsGo own entries omEmpty
@@ -136,7 +136,7 @@ preludeImplSymbols ownImpls entries =
 preludeImplSymbolsGo : OrdMap Unit ->
   List CImplEntry ->
   OrdMap Unit ->
-  List (String, String, String)
+  List ImplPin
 preludeImplSymbolsGo _ [] _ = []
 preludeImplSymbolsGo own (ent :: rest) seen =
   let method = entryMethod ent
@@ -145,7 +145,7 @@ preludeImplSymbolsGo own (ent :: rest) seen =
   if omHasKey implKey seen || not (preludeOwnsEntry own ent) then
     preludeImplSymbolsGo own rest seen
   else
-    (method, key, implEntrySymTag ent)
+    ImplPin { method = method, key = key, symTag = implEntrySymTag ent }
       :: preludeImplSymbolsGo own rest (omInsert implKey () seen)
 
 -- a supplied method is prelude code wherever it appears; an inherited default only
@@ -388,7 +388,7 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "Emit" false) (mem "MethodImpls" true) (mem "emitHalfProgram" false) (mem "ImplGroup" true))))
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" false) (mem "entryTag" false) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "entryBody" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" false) (mem "entryTag" false) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplPin" true) (mem "ImplSym" true) (mem "entryBody" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
@@ -418,11 +418,11 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DFunDef false "defaultFnPrefix" () (ELit (LString "mdk.default.")))
 (DTypeSig false "implFnName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implFnName" ((PVar "tag") (PVar "method")) (EApp (EVar "LN.llvmName") (EApp (EApp (EVar "LN.LImplMethod") (EVar "tag")) (EVar "method"))))
-(DTypeSig true "preludeImplSymbols" (TyFun (TyApp (TyCon "List") (TyCon "ImplHead")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))
+(DTypeSig true "preludeImplSymbols" (TyFun (TyApp (TyCon "List") (TyCon "ImplHead")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "ImplPin")))))
 (DFunDef false "preludeImplSymbols" ((PVar "ownImpls") (PVar "entries")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "headKey"))) (EVar "ownImpls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "entries")) (EVar "omEmpty")))))
-(DTypeSig false "preludeImplSymbolsGo" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
+(DTypeSig false "preludeImplSymbolsGo" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "ImplPin"))))))
 (DFunDef false "preludeImplSymbolsGo" (PWild (PList) PWild) (EListLit))
-(DFunDef false "preludeImplSymbolsGo" ((PVar "own") (PCons (PVar "ent") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "method") (EApp (EVar "entryMethod") (EVar "ent"))) (DoLet false false (PVar "key") (EApp (EVar "entryKey") (EVar "ent"))) (DoLet false false (PVar "implKey") (EApp (EApp (EVar "preludeImplPairKey") (EVar "method")) (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "implKey")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "preludeOwnsEntry") (EVar "own")) (EVar "ent")))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EVar "seen")) (EBinOp "::" (ETuple (EVar "method") (EVar "key") (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "implKey")) (ELit LUnit)) (EVar "seen"))))))))
+(DFunDef false "preludeImplSymbolsGo" ((PVar "own") (PCons (PVar "ent") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "method") (EApp (EVar "entryMethod") (EVar "ent"))) (DoLet false false (PVar "key") (EApp (EVar "entryKey") (EVar "ent"))) (DoLet false false (PVar "implKey") (EApp (EApp (EVar "preludeImplPairKey") (EVar "method")) (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "implKey")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "preludeOwnsEntry") (EVar "own")) (EVar "ent")))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EVar "seen")) (EBinOp "::" (ERecordCreate "ImplPin" ((fa "method" (EVar "method")) (fa "key" (EVar "key")) (fa "symTag" (EApp (EVar "implEntrySymTag") (EVar "ent"))))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "implKey")) (ELit LUnit)) (EVar "seen"))))))))
 (DTypeSig false "preludeOwnsEntry" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CImplEntry") (TyCon "Bool"))))
 (DFunDef false "preludeOwnsEntry" (PWild (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild PWild))) (EVar "True"))
 (DFunDef false "preludeOwnsEntry" ((PVar "own") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "key") PWild PWild PWild PWild))) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "own")))
@@ -503,7 +503,7 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "Emit" false) (mem "MethodImpls" true) (mem "emitHalfProgram" false) (mem "ImplGroup" true))))
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" false) (mem "entryTag" false) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplSym" true) (mem "entryBody" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" false) (mem "entryTag" false) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "ImplPin" true) (mem "ImplSym" true) (mem "entryBody" false) (mem "entryIdentity" false) (mem "entryKey" false) (mem "entryMethod" false))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omMapValues" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
@@ -533,11 +533,11 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DFunDef false "defaultFnPrefix" () (ELit (LString "mdk.default.")))
 (DTypeSig false "implFnName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implFnName" ((PVar "tag") (PVar "method")) (EApp (EVar "LN.llvmName") (EApp (EApp (EVar "LN.LImplMethod") (EVar "tag")) (EVar "method"))))
-(DTypeSig true "preludeImplSymbols" (TyFun (TyApp (TyCon "List") (TyCon "ImplHead")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))
+(DTypeSig true "preludeImplSymbols" (TyFun (TyApp (TyCon "List") (TyCon "ImplHead")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "ImplPin")))))
 (DFunDef false "preludeImplSymbols" ((PVar "ownImpls") (PVar "entries")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "headKey"))) (EVar "ownImpls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "entries")) (EVar "omEmpty")))))
-(DTypeSig false "preludeImplSymbolsGo" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
+(DTypeSig false "preludeImplSymbolsGo" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "ImplPin"))))))
 (DFunDef false "preludeImplSymbolsGo" (PWild (PList) PWild) (EListLit))
-(DFunDef false "preludeImplSymbolsGo" ((PVar "own") (PCons (PVar "ent") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "method") (EApp (EVar "entryMethod") (EVar "ent"))) (DoLet false false (PVar "key") (EApp (EVar "entryKey") (EVar "ent"))) (DoLet false false (PVar "implKey") (EApp (EApp (EVar "preludeImplPairKey") (EVar "method")) (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "implKey")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "preludeOwnsEntry") (EVar "own")) (EVar "ent")))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EVar "seen")) (EBinOp "::" (ETuple (EVar "method") (EVar "key") (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "implKey")) (ELit LUnit)) (EVar "seen"))))))))
+(DFunDef false "preludeImplSymbolsGo" ((PVar "own") (PCons (PVar "ent") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "method") (EApp (EVar "entryMethod") (EVar "ent"))) (DoLet false false (PVar "key") (EApp (EVar "entryKey") (EVar "ent"))) (DoLet false false (PVar "implKey") (EApp (EApp (EVar "preludeImplPairKey") (EVar "method")) (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "implKey")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "preludeOwnsEntry") (EVar "own")) (EVar "ent")))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EVar "seen")) (EBinOp "::" (ERecordCreate "ImplPin" ((fa "method" (EVar "method")) (fa "key" (EVar "key")) (fa "symTag" (EApp (EVar "implEntrySymTag") (EVar "ent"))))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "implKey")) (ELit LUnit)) (EVar "seen"))))))))
 (DTypeSig false "preludeOwnsEntry" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CImplEntry") (TyCon "Bool"))))
 (DFunDef false "preludeOwnsEntry" (PWild (PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild PWild PWild PWild))) (EVar "True"))
 (DFunDef false "preludeOwnsEntry" ((PVar "own") (PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "key") PWild PWild PWild PWild))) (EApp (EApp (EVar "omHasKey") (EVar "key")) (EVar "own")))

@@ -1,5 +1,5 @@
 # META
-source_lines=143
+source_lines=155
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc}
@@ -52,6 +52,18 @@ public export data Places =
   -- what `eachPlace` gives for another place: where the mistake is reported first
   | SameAs Loc
   deriving (Eq)
+
+-- The diagnostics of one file: the path they are reported by, and the text they are
+-- rendered against.
+public export data FileDiags = FileDiags {
+  path : String,
+  source : String,
+  diags : List Diag,
+}
+
+export
+hasDiags : FileDiags -> Bool
+hasDiags file = not (isEmpty file.diags)
 
 -- [d] as one diagnostic for each place of its mistake, the reported one first.
 export
@@ -160,6 +172,9 @@ anyErrorIn buckets = any ((_, diags) => any diagIsError diags) buckets
 (DImpl true "Eq" ((TyCon "Diag")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Diag" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3") (PVar "$der$a4") (PVar "$der$a5") (PVar "$der$a6")) (PCon "Diag" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2") (PVar "$der$b3") (PVar "$der$b4") (PVar "$der$b5") (PVar "$der$b6"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))))))))
 (DData Public "Places" () ((variant "Alone" (ConPos)) (variant "AlsoAt" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (variant "SameAs" (ConPos (TyCon "Loc")))) ())
 (DImpl true "Eq" ((TyCon "Places")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Alone") (PCon "Alone")) () (EVar "True")) (arm (PTuple (PCon "AlsoAt" (PVar "$der$a0") (PVar "$der$a1")) (PCon "AlsoAt" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "SameAs" (PVar "$der$a0")) (PCon "SameAs" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DData Public "FileDiags" () ((variant "FileDiags" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "diags" (TyApp (TyCon "List") (TyCon "Diag")))))) ())
+(DTypeSig true "hasDiags" (TyFun (TyCon "FileDiags") (TyCon "Bool")))
+(DFunDef false "hasDiags" ((PVar "file")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EFieldAccess (EVar "file") "diags"))))
 (DTypeSig true "eachPlace" (TyFun (TyCon "Diag") (TyApp (TyCon "List") (TyCon "Diag"))))
 (DFunDef false "eachPlace" ((PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix") (PCon "AlsoAt" PWild (PVar "others")))) (EBlock (DoLet false false (PVar "same") (EApp (EApp (EApp (EVar "option") (EVar "Alone")) (EVar "SameAs")) (EVar "loc"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "Alone")) (EApp (EApp (EVar "map") (ELam ((PCon "Diag" (PVar "s") (PVar "c") (PVar "m") (PVar "l") (PVar "h") (PVar "f") PWild)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "s")) (EVar "c")) (EVar "m")) (EVar "l")) (EVar "h")) (EVar "f")) (EVar "same")))) (EVar "others"))))))
 (DFunDef false "eachPlace" ((PVar "d")) (EListLit (EVar "d")))
@@ -208,6 +223,9 @@ anyErrorIn buckets = any ((_, diags) => any diagIsError diags) buckets
 (DImpl true "Eq" ((TyCon "Diag")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Diag" (PVar "$der$a0") (PVar "$der$a1") (PVar "$der$a2") (PVar "$der$a3") (PVar "$der$a4") (PVar "$der$a5") (PVar "$der$a6")) (PCon "Diag" (PVar "$der$b0") (PVar "$der$b1") (PVar "$der$b2") (PVar "$der$b3") (PVar "$der$b4") (PVar "$der$b5") (PVar "$der$b6"))) () (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a3")) (EVar "$der$b3"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a4")) (EVar "$der$b4"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a5")) (EVar "$der$b5"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a6")) (EVar "$der$b6"))))))))
 (DData Public "Places" () ((variant "Alone" (ConPos)) (variant "AlsoAt" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (variant "SameAs" (ConPos (TyCon "Loc")))) ())
 (DImpl true "Eq" ((TyCon "Places")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Alone") (PCon "Alone")) () (EVar "True")) (arm (PTuple (PCon "AlsoAt" (PVar "$der$a0") (PVar "$der$a1")) (PCon "AlsoAt" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "SameAs" (PVar "$der$a0")) (PCon "SameAs" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DData Public "FileDiags" () ((variant "FileDiags" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "diags" (TyApp (TyCon "List") (TyCon "Diag")))))) ())
+(DTypeSig true "hasDiags" (TyFun (TyCon "FileDiags") (TyCon "Bool")))
+(DFunDef false "hasDiags" ((PVar "file")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "file") "diags"))))
 (DTypeSig true "eachPlace" (TyFun (TyCon "Diag") (TyApp (TyCon "List") (TyCon "Diag"))))
 (DFunDef false "eachPlace" ((PCon "Diag" (PVar "sev") (PVar "code") (PVar "msg") (PVar "loc") (PVar "help") (PVar "fix") (PCon "AlsoAt" PWild (PVar "others")))) (EBlock (DoLet false false (PVar "same") (EApp (EApp (EApp (EVar "option") (EVar "Alone")) (EVar "SameAs")) (EVar "loc"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "sev")) (EVar "code")) (EVar "msg")) (EVar "loc")) (EVar "help")) (EVar "fix")) (EVar "Alone")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "Diag" (PVar "s") (PVar "c") (PVar "m") (PVar "l") (PVar "h") (PVar "f") PWild)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "s")) (EVar "c")) (EVar "m")) (EVar "l")) (EVar "h")) (EVar "f")) (EVar "same")))) (EVar "others"))))))
 (DFunDef false "eachPlace" ((PVar "d")) (EListLit (EVar "d")))

@@ -19,15 +19,8 @@ import test_process.{
   withScratchDir, expectSpawnFailsAll
 }
 import test.{
-  Expectation,
-  fail,
-  pass,
-  expectGolden,
-  expectAll,
-  expectAtLeast,
-  expectEach,
-  expectEqual,
-  expectTextContainsAll,
+  Expectation, fail, pass, expectGolden, expectAll, expectAtLeast, expectEach,
+  expectEqual, expectTextContainsAll, expectTrue, expectFalse
 }
 
 corpus : Unit -> <IO> String
@@ -76,7 +69,7 @@ test "check --json: every top-level fixture matches its golden" =
       expectEach (map (s => (s, singleRow s)) stems),
     ]
 
--- Multi-module projects (#159 lock): the imported module's `help`/`fix` must
+-- Multi-module projects (#159 lock): the imported module's help and fix fields must
 -- survive into `--json`. Each project is a directory with a `main.mdk` entry.
 projectRow : String -> <Exec, IO, FileRead> Expectation
 projectRow dir =
@@ -242,10 +235,10 @@ physicalJsonRow dir backend missing =
       expectAll [
         expectEqual 1 code,
         expectEqual "" err,
-        expectEqual True (S.contains "\"code\":\"E-PHYS-SHAPE\"" out),
-        expectEqual True (S.contains "\"kind\":\"error\"" out),
-        expectEqual True (S.contains range out),
-        expectEqual False (fileExists bin),
+        expectTrue (S.contains "\"code\":\"E-PHYS-SHAPE\"" out),
+        expectTrue (S.contains "\"kind\":\"error\"" out),
+        expectTrue (S.contains range out),
+        expectFalse (fileExists bin),
         expectEqual (backend == "wasm") (fileExists probe),
       ]
 
@@ -373,7 +366,7 @@ textPhysicalRow dir backend = match boundedVerb "env" [
   Ok (code, out, err) => expectAll [
     expectEqual 3 code,
     expectEqual "" out,
-    expectEqual True (S.contains "E-PHYS-SHAPE" err),
+    expectTrue (S.contains "E-PHYS-SHAPE" err),
   ]
 
 -- `MEDAKA_PERF=1` on `check --json` writes its [perf] rows to stderr,

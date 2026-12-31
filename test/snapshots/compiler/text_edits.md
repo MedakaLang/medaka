@@ -1,5 +1,5 @@
 # META
-source_lines=154
+source_lines=157
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/text_edits.mdk — edits of one file, bound to the text they were
@@ -15,7 +15,9 @@ import support.content_digest.{sha256Hex}
 import support.source_index.{
   SourceIndex, indexSource, offsetToSourcePosition, sourcePositionToOffset
 }
-import tools.source_edits.{EditError(..), SourceEdit(..), applySourceEdits}
+import tools.source_edits.{
+  EditError(..), Replacement(..), SourceEdit(..), applySourceEdits
+}
 import tools.source_snapshot.{makeSnapshot, snapshotId}
 
 -- One replacement.  [teFrom] and [teTo] count codepoints of the text before the edit,
@@ -41,16 +43,16 @@ public export data FileEdit = FileEdit {
 textDigest : String -> String
 textDigest = sha256Hex
 
--- The edits `(from, to, replacement)` of the file [path] holding [text].
+-- The edits [parts] of the file [path] holding [text].
 export
-editFile : String ->
-  String ->
-  List (Int, Int, String) ->
-  Result EditError FileEdit
+editFile : String -> String -> List Replacement -> Result EditError FileEdit
 editFile path text parts =
   let snapshot = makeSnapshot path None 0 text
   let index = indexSource text
-  let edits = map (textEdit index text) (sortOn ((a, b, _) => (a, b)) parts)
+  let edits =
+    map
+      (textEdit index text)
+      (sortOn ((p : Replacement) => (p.from, p.to)) parts)
   let sources =
     map
       (e =>
@@ -70,8 +72,8 @@ editFile path text parts =
       feEdits = edits,
     }
 
-textEdit : SourceIndex -> String -> (Int, Int, String) -> TextEdit
-textEdit index text (from, to, replacement) =
+textEdit : SourceIndex -> String -> Replacement -> TextEdit
+textEdit index text (Replacement from to replacement) =
   let (sl, sc) = optionOr (0, 0) (offsetToSourcePosition index from)
   let (el, ec) = optionOr (0, 0) (offsetToSourcePosition index to)
   let inside = 0 <= from && from <= to && to <= stringLength text
@@ -118,7 +120,7 @@ shiftOf counts edits =
 
 -- The line replacements that turn [before] into [after], as `editFile` takes them.
 export
-lineEdits : String -> String -> List (Int, Int, String)
+lineEdits : String -> String -> List Replacement
 lineEdits before after =
   editScript (linesWithEnds before) (linesWithEnds after)
     |> groupBy (a b => isKept a == isKept b)
@@ -128,14 +130,15 @@ isKept : Edit a -> Bool
 isKept (Keep _) = True
 isKept _ = False
 
-hunksFrom : Int -> List (List (Edit String)) -> List (Int, Int, String)
+hunksFrom : Int -> List (List (Edit String)) -> List Replacement
 hunksFrom _ [] = []
 hunksFrom at (group :: rest) =
   let end = at + sum (map lengthBefore group)
   if all isKept group then
     hunksFrom end rest
   else
-    (at, end, stringConcat (filterMap insertedLine group)) :: hunksFrom end rest
+    Replacement at end (stringConcat (filterMap insertedLine group))
+      :: hunksFrom end rest
 
 lengthBefore : Edit String -> Int
 lengthBefore (Keep line) = stringLength line
@@ -165,28 +168,28 @@ linesWithEnds text = match split "\n" text
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "split" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "sourcePositionToOffset" false))))
-(DUse false (UseGroup ("tools" "source_edits") ((mem "EditError" true) (mem "SourceEdit" true) (mem "applySourceEdits" false))))
+(DUse false (UseGroup ("tools" "source_edits") ((mem "EditError" true) (mem "Replacement" true) (mem "SourceEdit" true) (mem "applySourceEdits" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "makeSnapshot" false) (mem "snapshotId" false))))
 (DData Public "TextEdit" () ((variant "TextEdit" (ConNamed (field "teFrom" (TyCon "Int")) (field "teTo" (TyCon "Int")) (field "teAt" (TyCon "Loc")) (field "teOld" (TyCon "String")) (field "teNew" (TyCon "String"))))) ())
 (DData Public "FileEdit" () ((variant "FileEdit" (ConNamed (field "fePath" (TyCon "String")) (field "feDigest" (TyCon "String")) (field "feBefore" (TyCon "String")) (field "feAfter" (TyCon "String")) (field "feEdits" (TyApp (TyCon "List") (TyCon "TextEdit")))))) ())
 (DTypeSig false "textDigest" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "textDigest" () (EVar "sha256Hex"))
-(DTypeSig true "editFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyApp (TyCon "Result") (TyCon "EditError")) (TyCon "FileEdit"))))))
-(DFunDef false "editFile" ((PVar "path") (PVar "text") (PVar "parts")) (EBlock (DoLet false false (PVar "snapshot") (EApp (EApp (EApp (EApp (EVar "makeSnapshot") (EVar "path")) (EVar "None")) (ELit (LInt 0))) (EVar "text"))) (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "text"))) (DoLet false false (PVar "edits") (EApp (EApp (EVar "map") (EApp (EApp (EVar "textEdit") (EVar "index")) (EVar "text"))) (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "a") (PVar "b") PWild)) (ETuple (EVar "a") (EVar "b")))) (EVar "parts")))) (DoLet false false (PVar "sources") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snapshot"))) (EApp (EApp (EVar "SourceSpan") (EFieldAccess (EVar "e") "teFrom")) (EFieldAccess (EVar "e") "teTo"))) (EFieldAccess (EVar "e") "teOld")) (EFieldAccess (EVar "e") "teNew")))) (EVar "edits"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "applySourceEdits") (EVar "snapshot")) (EVar "sources"))) (ELam ((PVar "after")) (EApp (EVar "Ok") (ERecordCreate "FileEdit" ((fa "fePath" (EVar "path")) (fa "feDigest" (EApp (EVar "textDigest") (EVar "text"))) (fa "feBefore" (EVar "text")) (fa "feAfter" (EVar "after")) (fa "feEdits" (EVar "edits"))))))))))
-(DTypeSig false "textEdit" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String")) (TyCon "TextEdit")))))
-(DFunDef false "textEdit" ((PVar "index") (PVar "text") (PTuple (PVar "from") (PVar "to") (PVar "replacement"))) (EBlock (DoLet false false (PTuple (PVar "sl") (PVar "sc")) (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EVar "offsetToSourcePosition") (EVar "index")) (EVar "from")))) (DoLet false false (PTuple (PVar "el") (PVar "ec")) (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EVar "offsetToSourcePosition") (EVar "index")) (EVar "to")))) (DoLet false false (PVar "inside") (EBinOp "&&" (EBinOp "&&" (EBinOp "<=" (ELit (LInt 0)) (EVar "from")) (EBinOp "<=" (EVar "from") (EVar "to"))) (EBinOp "<=" (EVar "to") (EApp (EVar "stringLength") (EVar "text"))))) (DoExpr (ERecordCreate "TextEdit" ((fa "teFrom" (EVar "from")) (fa "teTo" (EVar "to")) (fa "teAt" (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))) (fa "teOld" (EIf (EVar "inside") (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "to")) (EVar "text")) (ELit (LString "")))) (fa "teNew" (EVar "replacement")))))))
+(DTypeSig true "editFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Replacement")) (TyApp (TyApp (TyCon "Result") (TyCon "EditError")) (TyCon "FileEdit"))))))
+(DFunDef false "editFile" ((PVar "path") (PVar "text") (PVar "parts")) (EBlock (DoLet false false (PVar "snapshot") (EApp (EApp (EApp (EApp (EVar "makeSnapshot") (EVar "path")) (EVar "None")) (ELit (LInt 0))) (EVar "text"))) (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "text"))) (DoLet false false (PVar "edits") (EApp (EApp (EVar "map") (EApp (EApp (EVar "textEdit") (EVar "index")) (EVar "text"))) (EApp (EApp (EVar "sortOn") (ELam ((PVar "p")) (ELet false PWild (EAnnot (EVar "p") (TyCon "Replacement")) (ETuple (EFieldAccess (EVar "p") "from") (EFieldAccess (EVar "p") "to"))))) (EVar "parts")))) (DoLet false false (PVar "sources") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snapshot"))) (EApp (EApp (EVar "SourceSpan") (EFieldAccess (EVar "e") "teFrom")) (EFieldAccess (EVar "e") "teTo"))) (EFieldAccess (EVar "e") "teOld")) (EFieldAccess (EVar "e") "teNew")))) (EVar "edits"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "applySourceEdits") (EVar "snapshot")) (EVar "sources"))) (ELam ((PVar "after")) (EApp (EVar "Ok") (ERecordCreate "FileEdit" ((fa "fePath" (EVar "path")) (fa "feDigest" (EApp (EVar "textDigest") (EVar "text"))) (fa "feBefore" (EVar "text")) (fa "feAfter" (EVar "after")) (fa "feEdits" (EVar "edits"))))))))))
+(DTypeSig false "textEdit" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyCon "Replacement") (TyCon "TextEdit")))))
+(DFunDef false "textEdit" ((PVar "index") (PVar "text") (PCon "Replacement" (PVar "from") (PVar "to") (PVar "replacement"))) (EBlock (DoLet false false (PTuple (PVar "sl") (PVar "sc")) (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EVar "offsetToSourcePosition") (EVar "index")) (EVar "from")))) (DoLet false false (PTuple (PVar "el") (PVar "ec")) (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EVar "offsetToSourcePosition") (EVar "index")) (EVar "to")))) (DoLet false false (PVar "inside") (EBinOp "&&" (EBinOp "&&" (EBinOp "<=" (ELit (LInt 0)) (EVar "from")) (EBinOp "<=" (EVar "from") (EVar "to"))) (EBinOp "<=" (EVar "to") (EApp (EVar "stringLength") (EVar "text"))))) (DoExpr (ERecordCreate "TextEdit" ((fa "teFrom" (EVar "from")) (fa "teTo" (EVar "to")) (fa "teAt" (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))) (fa "teOld" (EIf (EVar "inside") (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "to")) (EVar "text")) (ELit (LString "")))) (fa "teNew" (EVar "replacement")))))))
 (DTypeSig true "renamedLocs" (TyFun (TyCon "FileEdit") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "Loc")))))
 (DFunDef false "renamedLocs" ((PVar "edit")) (EBlock (DoLet false false (PVar "before") (EApp (EVar "indexSource") (EFieldAccess (EVar "edit") "feBefore"))) (DoLet false false (PVar "after") (EApp (EVar "indexSource") (EFieldAccess (EVar "edit") "feAfter"))) (DoLet false true (PVar "placed") (ELam ((PTuple (PVar "from") (PVar "to"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EVar "after")) (EVar "from"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "l1") (PVar "c1")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EVar "after")) (EVar "to"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "l2") (PVar "c2")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "l1")) (EVar "c1")) (EVar "l2")) (EVar "c2"))))))))))))) (DoLet false true (PVar "spans") (ELam ((PVar "from")) (ELam ((PVar "to")) (EBlock (DoLet false false (PVar "start") (EBinOp "+" (EVar "from") (EApp (EApp (EVar "shiftOf") (ELam ((PVar "e")) (EBinOp "<=" (EFieldAccess (EVar "e") "teTo") (EVar "from")))) (EFieldAccess (EVar "edit") "feEdits")))) (DoLet false false (PVar "end") (EBinOp "+" (EVar "to") (EApp (EApp (EVar "shiftOf") (ELam ((PVar "e")) (EBinOp "<" (EFieldAccess (EVar "e") "teFrom") (EVar "to")))) (EFieldAccess (EVar "edit") "feEdits")))) (DoExpr (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "e")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "e") "teFrom") (EVar "from")) (EBinOp "==" (EFieldAccess (EVar "e") "teTo") (EVar "to"))))) (EFieldAccess (EVar "edit") "feEdits")) (arm (PCon "Some" (PVar "e")) ((GBool (EApp (EApp (EVar "contains") (ELit (LString " = "))) (EFieldAccess (EVar "e") "teNew")))) (EBlock (DoLet false false (PVar "label") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "indexOf") (ELit (LString " = "))) (EFieldAccess (EVar "e") "teNew")))) (DoExpr (EListLit (ETuple (EVar "start") (EVar "end")) (ETuple (EVar "start") (EBinOp "+" (EVar "start") (EVar "label"))) (ETuple (EBinOp "+" (EBinOp "+" (EVar "start") (EVar "label")) (ELit (LInt 3))) (EVar "end")))))) (arm PWild () (EListLit (ETuple (EVar "start") (EVar "end")))))))))) (DoExpr (ELam ((PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "before")) (EVar "sl")) (EVar "sc"))) (ELam ((PVar "from")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "before")) (EVar "el")) (EVar "ec"))) (ELam ((PVar "to")) (EApp (EVar "Some") (EApp (EApp (EVar "filterMap") (EVar "placed")) (EApp (EApp (EVar "spans") (EVar "from")) (EVar "to")))))))))))))
 (DTypeSig false "shiftOf" (TyFun (TyFun (TyCon "TextEdit") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "TextEdit")) (TyCon "Int"))))
 (DFunDef false "shiftOf" ((PVar "counts") (PVar "edits")) (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EBinOp "-" (EApp (EVar "stringLength") (EFieldAccess (EVar "e") "teNew")) (EBinOp "-" (EFieldAccess (EVar "e") "teTo") (EFieldAccess (EVar "e") "teFrom"))))) (EApp (EApp (EVar "filter") (EVar "counts")) (EVar "edits")))))
-(DTypeSig true "lineEdits" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))))))
+(DTypeSig true "lineEdits" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Replacement")))))
 (DFunDef false "lineEdits" ((PVar "before") (PVar "after")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "editScript") (EApp (EVar "linesWithEnds") (EVar "before"))) (EApp (EVar "linesWithEnds") (EVar "after"))) (EApp (EVar "groupBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "isKept") (EVar "a")) (EApp (EVar "isKept") (EVar "b")))))) (EApp (EVar "hunksFrom") (ELit (LInt 0)))))
 (DTypeSig false "isKept" (TyFun (TyApp (TyCon "Edit") (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "isKept" ((PCon "Keep" PWild)) (EVar "True"))
 (DFunDef false "isKept" (PWild) (EVar "False"))
-(DTypeSig false "hunksFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Edit") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))))))
+(DTypeSig false "hunksFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Edit") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "Replacement")))))
 (DFunDef false "hunksFrom" (PWild (PList)) (EListLit))
-(DFunDef false "hunksFrom" ((PVar "at") (PCons (PVar "group") (PVar "rest"))) (EBlock (DoLet false false (PVar "end") (EBinOp "+" (EVar "at") (EApp (EVar "sum") (EApp (EApp (EVar "map") (EVar "lengthBefore")) (EVar "group"))))) (DoExpr (EIf (EApp (EApp (EVar "all") (EVar "isKept")) (EVar "group")) (EApp (EApp (EVar "hunksFrom") (EVar "end")) (EVar "rest")) (EBinOp "::" (ETuple (EVar "at") (EVar "end") (EApp (EVar "stringConcat") (EApp (EApp (EVar "filterMap") (EVar "insertedLine")) (EVar "group")))) (EApp (EApp (EVar "hunksFrom") (EVar "end")) (EVar "rest")))))))
+(DFunDef false "hunksFrom" ((PVar "at") (PCons (PVar "group") (PVar "rest"))) (EBlock (DoLet false false (PVar "end") (EBinOp "+" (EVar "at") (EApp (EVar "sum") (EApp (EApp (EVar "map") (EVar "lengthBefore")) (EVar "group"))))) (DoExpr (EIf (EApp (EApp (EVar "all") (EVar "isKept")) (EVar "group")) (EApp (EApp (EVar "hunksFrom") (EVar "end")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EVar "Replacement") (EVar "at")) (EVar "end")) (EApp (EVar "stringConcat") (EApp (EApp (EVar "filterMap") (EVar "insertedLine")) (EVar "group")))) (EApp (EApp (EVar "hunksFrom") (EVar "end")) (EVar "rest")))))))
 (DTypeSig false "lengthBefore" (TyFun (TyApp (TyCon "Edit") (TyCon "String")) (TyCon "Int")))
 (DFunDef false "lengthBefore" ((PCon "Keep" (PVar "line"))) (EApp (EVar "stringLength") (EVar "line")))
 (DFunDef false "lengthBefore" ((PCon "Delete" (PVar "line"))) (EApp (EVar "stringLength") (EVar "line")))
@@ -205,28 +208,28 @@ linesWithEnds text = match split "\n" text
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "indexOf" false) (mem "split" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "sourcePositionToOffset" false))))
-(DUse false (UseGroup ("tools" "source_edits") ((mem "EditError" true) (mem "SourceEdit" true) (mem "applySourceEdits" false))))
+(DUse false (UseGroup ("tools" "source_edits") ((mem "EditError" true) (mem "Replacement" true) (mem "SourceEdit" true) (mem "applySourceEdits" false))))
 (DUse false (UseGroup ("tools" "source_snapshot") ((mem "makeSnapshot" false) (mem "snapshotId" false))))
 (DData Public "TextEdit" () ((variant "TextEdit" (ConNamed (field "teFrom" (TyCon "Int")) (field "teTo" (TyCon "Int")) (field "teAt" (TyCon "Loc")) (field "teOld" (TyCon "String")) (field "teNew" (TyCon "String"))))) ())
 (DData Public "FileEdit" () ((variant "FileEdit" (ConNamed (field "fePath" (TyCon "String")) (field "feDigest" (TyCon "String")) (field "feBefore" (TyCon "String")) (field "feAfter" (TyCon "String")) (field "feEdits" (TyApp (TyCon "List") (TyCon "TextEdit")))))) ())
 (DTypeSig false "textDigest" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "textDigest" () (EVar "sha256Hex"))
-(DTypeSig true "editFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyApp (TyCon "Result") (TyCon "EditError")) (TyCon "FileEdit"))))))
-(DFunDef false "editFile" ((PVar "path") (PVar "text") (PVar "parts")) (EBlock (DoLet false false (PVar "snapshot") (EApp (EApp (EApp (EApp (EVar "makeSnapshot") (EVar "path")) (EVar "None")) (ELit (LInt 0))) (EVar "text"))) (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "text"))) (DoLet false false (PVar "edits") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "textEdit") (EMethodRef "index")) (EVar "text"))) (EApp (EApp (EVar "sortOn") (ELam ((PTuple (PVar "a") (PVar "b") PWild)) (ETuple (EVar "a") (EVar "b")))) (EVar "parts")))) (DoLet false false (PVar "sources") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snapshot"))) (EApp (EApp (EVar "SourceSpan") (EFieldAccess (EVar "e") "teFrom")) (EFieldAccess (EVar "e") "teTo"))) (EFieldAccess (EVar "e") "teOld")) (EFieldAccess (EVar "e") "teNew")))) (EVar "edits"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "applySourceEdits") (EVar "snapshot")) (EVar "sources"))) (ELam ((PVar "after")) (EApp (EVar "Ok") (ERecordCreate "FileEdit" ((fa "fePath" (EVar "path")) (fa "feDigest" (EApp (EVar "textDigest") (EVar "text"))) (fa "feBefore" (EVar "text")) (fa "feAfter" (EVar "after")) (fa "feEdits" (EVar "edits"))))))))))
-(DTypeSig false "textEdit" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String")) (TyCon "TextEdit")))))
-(DFunDef false "textEdit" ((PVar "index") (PVar "text") (PTuple (PVar "from") (PVar "to") (PVar "replacement"))) (EBlock (DoLet false false (PTuple (PVar "sl") (PVar "sc")) (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EVar "offsetToSourcePosition") (EMethodRef "index")) (EVar "from")))) (DoLet false false (PTuple (PVar "el") (PVar "ec")) (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EVar "offsetToSourcePosition") (EMethodRef "index")) (EVar "to")))) (DoLet false false (PVar "inside") (EBinOp "&&" (EBinOp "&&" (EBinOp "<=" (ELit (LInt 0)) (EVar "from")) (EBinOp "<=" (EVar "from") (EVar "to"))) (EBinOp "<=" (EVar "to") (EApp (EVar "stringLength") (EVar "text"))))) (DoExpr (ERecordCreate "TextEdit" ((fa "teFrom" (EVar "from")) (fa "teTo" (EVar "to")) (fa "teAt" (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))) (fa "teOld" (EIf (EVar "inside") (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "to")) (EVar "text")) (ELit (LString "")))) (fa "teNew" (EVar "replacement")))))))
+(DTypeSig true "editFile" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Replacement")) (TyApp (TyApp (TyCon "Result") (TyCon "EditError")) (TyCon "FileEdit"))))))
+(DFunDef false "editFile" ((PVar "path") (PVar "text") (PVar "parts")) (EBlock (DoLet false false (PVar "snapshot") (EApp (EApp (EApp (EApp (EVar "makeSnapshot") (EVar "path")) (EVar "None")) (ELit (LInt 0))) (EVar "text"))) (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "text"))) (DoLet false false (PVar "edits") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "textEdit") (EMethodRef "index")) (EVar "text"))) (EApp (EApp (EVar "sortOn") (ELam ((PVar "p")) (ELet false PWild (EAnnot (EVar "p") (TyCon "Replacement")) (ETuple (EFieldAccess (EVar "p") "from") (EFieldAccess (EVar "p") "to"))))) (EVar "parts")))) (DoLet false false (PVar "sources") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EApp (EApp (EApp (EVar "SourceEdit") (EApp (EVar "snapshotId") (EVar "snapshot"))) (EApp (EApp (EVar "SourceSpan") (EFieldAccess (EVar "e") "teFrom")) (EFieldAccess (EVar "e") "teTo"))) (EFieldAccess (EVar "e") "teOld")) (EFieldAccess (EVar "e") "teNew")))) (EVar "edits"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "applySourceEdits") (EVar "snapshot")) (EVar "sources"))) (ELam ((PVar "after")) (EApp (EVar "Ok") (ERecordCreate "FileEdit" ((fa "fePath" (EVar "path")) (fa "feDigest" (EApp (EVar "textDigest") (EVar "text"))) (fa "feBefore" (EVar "text")) (fa "feAfter" (EVar "after")) (fa "feEdits" (EVar "edits"))))))))))
+(DTypeSig false "textEdit" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "String") (TyFun (TyCon "Replacement") (TyCon "TextEdit")))))
+(DFunDef false "textEdit" ((PVar "index") (PVar "text") (PCon "Replacement" (PVar "from") (PVar "to") (PVar "replacement"))) (EBlock (DoLet false false (PTuple (PVar "sl") (PVar "sc")) (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EVar "offsetToSourcePosition") (EMethodRef "index")) (EVar "from")))) (DoLet false false (PTuple (PVar "el") (PVar "ec")) (EApp (EApp (EVar "optionOr") (ETuple (ELit (LInt 0)) (ELit (LInt 0)))) (EApp (EApp (EVar "offsetToSourcePosition") (EMethodRef "index")) (EVar "to")))) (DoLet false false (PVar "inside") (EBinOp "&&" (EBinOp "&&" (EBinOp "<=" (ELit (LInt 0)) (EVar "from")) (EBinOp "<=" (EVar "from") (EVar "to"))) (EBinOp "<=" (EVar "to") (EApp (EVar "stringLength") (EVar "text"))))) (DoExpr (ERecordCreate "TextEdit" ((fa "teFrom" (EVar "from")) (fa "teTo" (EVar "to")) (fa "teAt" (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))) (fa "teOld" (EIf (EVar "inside") (EApp (EApp (EApp (EVar "stringSlice") (EVar "from")) (EVar "to")) (EVar "text")) (ELit (LString "")))) (fa "teNew" (EVar "replacement")))))))
 (DTypeSig true "renamedLocs" (TyFun (TyCon "FileEdit") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "Loc")))))
 (DFunDef false "renamedLocs" ((PVar "edit")) (EBlock (DoLet false false (PVar "before") (EApp (EVar "indexSource") (EFieldAccess (EVar "edit") "feBefore"))) (DoLet false false (PVar "after") (EApp (EVar "indexSource") (EFieldAccess (EVar "edit") "feAfter"))) (DoLet false true (PVar "placed") (ELam ((PTuple (PVar "from") (PVar "to"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EVar "after")) (EVar "from"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "l1") (PVar "c1")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EVar "after")) (EVar "to"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "l2") (PVar "c2")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "l1")) (EVar "c1")) (EVar "l2")) (EVar "c2"))))))))))))) (DoLet false true (PVar "spans") (ELam ((PVar "from")) (ELam ((PVar "to")) (EBlock (DoLet false false (PVar "start") (EBinOp "+" (EVar "from") (EApp (EApp (EVar "shiftOf") (ELam ((PVar "e")) (EBinOp "<=" (EFieldAccess (EVar "e") "teTo") (EVar "from")))) (EFieldAccess (EVar "edit") "feEdits")))) (DoLet false false (PVar "end") (EBinOp "+" (EVar "to") (EApp (EApp (EVar "shiftOf") (ELam ((PVar "e")) (EBinOp "<" (EFieldAccess (EVar "e") "teFrom") (EVar "to")))) (EFieldAccess (EVar "edit") "feEdits")))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "e")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "e") "teFrom") (EVar "from")) (EBinOp "==" (EFieldAccess (EVar "e") "teTo") (EVar "to"))))) (EFieldAccess (EVar "edit") "feEdits")) (arm (PCon "Some" (PVar "e")) ((GBool (EApp (EApp (EVar "contains") (ELit (LString " = "))) (EFieldAccess (EVar "e") "teNew")))) (EBlock (DoLet false false (PVar "label") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "indexOf") (ELit (LString " = "))) (EFieldAccess (EVar "e") "teNew")))) (DoExpr (EListLit (ETuple (EVar "start") (EVar "end")) (ETuple (EVar "start") (EBinOp "+" (EVar "start") (EVar "label"))) (ETuple (EBinOp "+" (EBinOp "+" (EVar "start") (EVar "label")) (ELit (LInt 3))) (EVar "end")))))) (arm PWild () (EListLit (ETuple (EVar "start") (EVar "end")))))))))) (DoExpr (ELam ((PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "before")) (EVar "sl")) (EVar "sc"))) (ELam ((PVar "from")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "before")) (EVar "el")) (EVar "ec"))) (ELam ((PVar "to")) (EApp (EVar "Some") (EApp (EApp (EMethodRef "filterMap") (EVar "placed")) (EApp (EApp (EVar "spans") (EVar "from")) (EVar "to")))))))))))))
 (DTypeSig false "shiftOf" (TyFun (TyFun (TyCon "TextEdit") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyCon "TextEdit")) (TyCon "Int"))))
 (DFunDef false "shiftOf" ((PVar "counts") (PVar "edits")) (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EBinOp "-" (EApp (EVar "stringLength") (EFieldAccess (EVar "e") "teNew")) (EBinOp "-" (EFieldAccess (EVar "e") "teTo") (EFieldAccess (EVar "e") "teFrom"))))) (EApp (EApp (EMethodRef "filter") (EVar "counts")) (EVar "edits")))))
-(DTypeSig true "lineEdits" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))))))
+(DTypeSig true "lineEdits" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Replacement")))))
 (DFunDef false "lineEdits" ((PVar "before") (PVar "after")) (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "editScript") (EApp (EVar "linesWithEnds") (EVar "before"))) (EApp (EVar "linesWithEnds") (EVar "after"))) (EApp (EVar "groupBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EVar "isKept") (EVar "a")) (EApp (EVar "isKept") (EVar "b")))))) (EApp (EVar "hunksFrom") (ELit (LInt 0)))))
 (DTypeSig false "isKept" (TyFun (TyApp (TyCon "Edit") (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "isKept" ((PCon "Keep" PWild)) (EVar "True"))
 (DFunDef false "isKept" (PWild) (EVar "False"))
-(DTypeSig false "hunksFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Edit") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))))))
+(DTypeSig false "hunksFrom" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyApp (TyCon "Edit") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "Replacement")))))
 (DFunDef false "hunksFrom" (PWild (PList)) (EListLit))
-(DFunDef false "hunksFrom" ((PVar "at") (PCons (PVar "group") (PVar "rest"))) (EBlock (DoLet false false (PVar "end") (EBinOp "+" (EVar "at") (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (EVar "lengthBefore")) (EVar "group"))))) (DoExpr (EIf (EApp (EApp (EDictApp "all") (EVar "isKept")) (EVar "group")) (EApp (EApp (EVar "hunksFrom") (EVar "end")) (EVar "rest")) (EBinOp "::" (ETuple (EVar "at") (EVar "end") (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "filterMap") (EVar "insertedLine")) (EVar "group")))) (EApp (EApp (EVar "hunksFrom") (EVar "end")) (EVar "rest")))))))
+(DFunDef false "hunksFrom" ((PVar "at") (PCons (PVar "group") (PVar "rest"))) (EBlock (DoLet false false (PVar "end") (EBinOp "+" (EVar "at") (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (EVar "lengthBefore")) (EVar "group"))))) (DoExpr (EIf (EApp (EApp (EDictApp "all") (EVar "isKept")) (EVar "group")) (EApp (EApp (EVar "hunksFrom") (EVar "end")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EVar "Replacement") (EVar "at")) (EVar "end")) (EApp (EVar "stringConcat") (EApp (EApp (EMethodRef "filterMap") (EVar "insertedLine")) (EVar "group")))) (EApp (EApp (EVar "hunksFrom") (EVar "end")) (EVar "rest")))))))
 (DTypeSig false "lengthBefore" (TyFun (TyApp (TyCon "Edit") (TyCon "String")) (TyCon "Int")))
 (DFunDef false "lengthBefore" ((PCon "Keep" (PVar "line"))) (EApp (EVar "stringLength") (EVar "line")))
 (DFunDef false "lengthBefore" ((PCon "Delete" (PVar "line"))) (EApp (EVar "stringLength") (EVar "line")))

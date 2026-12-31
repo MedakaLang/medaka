@@ -13,7 +13,7 @@ import env as Env
 import io_error.{IoError, Kind(..), new}
 import list.{sort}
 import signal.{Signal(..), Watch, next, withCancel, withWatch}
-import test.{expectAll, expectEqual, expectOkThen, fail}
+import test.{expectAll, expectEqual, expectNone, expectOkThen, fail}
 import time.duration.{seconds}
 
 send : String -> <Env, Exec "/bin/kill"> Unit
@@ -113,7 +113,7 @@ test "two tasks asking each get one of two signals that wait together" =
 test "next answers None once the watch is over" =
   match run (withWatch [User1] (watch => deferPure (Ok watch)))
     Err e => fail "the watch did not open: \{e}"
-    Ok watch => expectEqual None (run (next watch))
+    Ok watch => expectNone (run (next watch))
 
 countSignals : Watch -> Int -> Async <Clock, Signal | e> Int
 countSignals watch seen = defer

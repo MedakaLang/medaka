@@ -28,8 +28,8 @@ import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
 import types.program_facts.{factsOfElab, withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEv, mangledName, MangledUnits(..)}
-import types.publish.{TcReport}
-import types.tc_types.{ElabResult}
+import types.publish.{ModDiags(..), TcReport}
+import types.tc_types.{Driven(..), ElabResult}
 import frontend.parser.{parse, parseLocated}
 import frontend.ast.{Decl(..)}
 import frontend.desugar.{desugarIn}
@@ -74,7 +74,7 @@ checkedModules : List (String, String) ->
 checkedModules sources = do
   runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
-  let (elab, report, _) =
+  let Driven { made = elab, report, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       False
@@ -88,7 +88,7 @@ checkedModules sources = do
           sources))
   let errors =
     flatMap
-      ((_, (_, errors, _)) => map tcMsg errors)
+      ((ModDiags { errors, ... }) => map tcMsg errors)
       (report : TcReport).trDiagnostics
   _ <- match errors
     [] => Ok ()
@@ -1918,24 +1918,31 @@ nativeCallbacks opt dir =
       ++ callbackNativeWrappers native
   match writeFile (dir ++ "/native.ll") ir
     Err e => fail e
-    Ok _ => match buildProbeSources dir opt (medakaRoot ()
-      ++ "/test/vm/native_callback_test.c") [
-      "-Wno-override-module",
-      dir ++ "/native.ll",
-    ]
-      Err e => fail e
-      Ok _ => expectAll [
-        expectEqual
-          (Ok (0, "native VM callbacks passed\n", ""))
-          (runSource dir callbackVmSource),
-        match runSourceWith ["MEDAKA_VM_CALLBACK_FAULT=1"] dir callbackVmSource
-          Err e => fail e
-          Ok (code, out, err) => expectAll [
-            expectEqual 1 code,
-            expectEqual "" out,
-            expectTextContainsAll ["E-DIV-ZERO", "division by zero"] err,
-          ],
-      ]
+    Ok _ =>
+      match (buildProbeSources
+        dir
+        opt
+        (medakaRoot () ++ "/test/vm/native_callback_test.c")
+        [
+          "-Wno-override-module",
+          dir ++ "/native.ll",
+        ])
+        Err e => fail e
+        Ok _ => expectAll [
+          expectEqual
+            (Ok (0, "native VM callbacks passed\n", ""))
+            (runSource dir callbackVmSource),
+          match (runSourceWith
+            ["MEDAKA_VM_CALLBACK_FAULT=1"]
+            dir
+            callbackVmSource)
+            Err e => fail e
+            Ok (code, out, err) => expectAll [
+              expectEqual 1 code,
+              expectEqual "" out,
+              expectTextContainsAll ["E-DIV-ZERO", "division by zero"] err,
+            ],
+        ]
 
 test "native higher-order calls enter VM closures at O0" =
   withScratchDir (nativeCallbacks "-O0")
@@ -2025,16 +2032,20 @@ prepareLibraryNative dir = do
 libraryCallbacksAt : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-libraryCallbacksAt dir opt = match buildProbeSources dir opt (medakaRoot ()
-  ++ "/test/vm/native_library_callback_test.c") [
-  "-Wno-override-module",
-  dir ++ "/native.ll",
-]
-  Err e => fail e
-  Ok _ =>
-    expectEqual
-      (Ok (0, "native library VM callbacks passed\n", ""))
-      (runSource dir libraryVmSource)
+libraryCallbacksAt dir opt =
+  match (buildProbeSources
+    dir
+    opt
+    (medakaRoot () ++ "/test/vm/native_library_callback_test.c")
+    [
+      "-Wno-override-module",
+      dir ++ "/native.ll",
+    ])
+    Err e => fail e
+    Ok _ =>
+      expectEqual
+        (Ok (0, "native library VM callbacks passed\n", ""))
+        (runSource dir libraryVmSource)
 
 test "native standard libraries call VM closures at O0 and O2" = withScratchDir
   (dir => match prepareLibraryNative dir
@@ -2263,11 +2274,14 @@ compiledBridgesAt : String ->
   String ->
   <Exec, IO> Expectation
 compiledBridgesAt dir names entry opt =
-  match buildProbeSources dir opt (medakaRoot ()
-    ++ "/test/vm/compiled_bridge_test.c") [
-    "-Wno-override-module",
-    dir ++ "/native.ll",
-  ]
+  match (buildProbeSources
+    dir
+    opt
+    (medakaRoot () ++ "/test/vm/compiled_bridge_test.c")
+    [
+      "-Wno-override-module",
+      dir ++ "/native.ll",
+    ])
     Err e => fail e
     Ok () =>
       expectEqual
@@ -2418,11 +2432,14 @@ nativeStaticCallbacks opt dir =
           (mangledName "sample" "nativeNested")
           1
     _ <- writeFile (dir ++ "/native.ll") ir
-    buildProbeSources dir opt (medakaRoot ()
-      ++ "/test/vm/native_static_callback_test.c") [
-      "-Wno-override-module",
-      dir ++ "/native.ll",
-    ]
+    buildProbeSources
+      dir
+      opt
+      (medakaRoot () ++ "/test/vm/native_static_callback_test.c")
+      [
+        "-Wno-override-module",
+        dir ++ "/native.ll",
+      ]
   match prepared
     Err message => fail message
     Ok _ =>

@@ -98,9 +98,7 @@ loadOne root path =
 
 modId : String -> String -> String
 modId root path =
-  let rel = match stripPrefix "\{root}/" path
-    Some r => r
-    None => path
+  let rel = optionOr path (stripPrefix "\{root}/" path)
   replaceFirst "/" "." (replaceFirst ".mdk" "" rel)
 
 -- A column-0 line that is neither blank, indented, nor a `--` comment.
@@ -118,9 +116,9 @@ importOf l =
     None
   else
     let body = dropExport l
-    match stripPrefix "import" body
-      None => None
-      Some rest => match toList (toChars rest)
+    do
+      rest <- stripPrefix "import" body
+      match toList (toChars rest)
         c :: _ if isSpace c => Some (dottedPath (trimLeft rest))
         _ => None
 
@@ -235,7 +233,7 @@ countRows prefix countFn mods =
 astRefFields : List (String, List String) -> Int
 astRefFields mods = match filter (p => fst p == "frontend.ast") mods
   [] => -1
-  (_, ls) :: _ => length (filter hasRefLine ls)
+  (_, ls) :: _ => count hasRefLine ls
 
 hasRefLine : String -> Bool
 hasRefLine l =
@@ -533,7 +531,7 @@ isCodeLine l = trimLeft l /= "" && not (isCommentLine l)
 oversizeRows : List (String, List String) -> List String
 oversizeRows mods =
   filterMap
-    ((m, ls) => if length (filter isCodeLine ls) > 3000 then Some m else None)
+    ((m, ls) => if count isCodeLine ls > 3000 then Some m else None)
     mods
 
 test "arch_boundaries: modules over 3,000 code lines match oversize.golden" =
@@ -702,21 +700,20 @@ topSigs (l :: rest) = match sigHead l
       :: topSigs (dropWhile startsWithSpace rest)
 
 sigHead : String -> Option (String, String)
-sigHead l = match indexOf " : " l
-  None => None
-  Some i =>
-    let name = fromChars (take i (toList (toChars l)))
-    if name /= "" && all identChar (toList (toChars name)) then
-      Some (name, fromChars (drop (i + 3) (toList (toChars l))))
-    else
-      None
+sigHead l = do
+  i <- indexOf " : " l
+  let name = fromChars (take i (toList (toChars l)))
+  if name /= "" && all identChar (toList (toChars name)) then
+    Some (name, fromChars (drop (i + 3) (toList (toChars l))))
+  else
+    None
 
 -- The segments of a signature split at each `->` outside parentheses.
 splitAtArrows : String -> List String
 splitAtArrows s = arrowGo 0 [] (toList (toChars s))
 
 arrowGo : Int -> List Char -> List Char -> List String
-arrowGo depth cur [] = [fromChars (reverse cur)]
+arrowGo _depth cur [] = [fromChars (reverse cur)]
 arrowGo depth cur ('-' :: '>' :: rest) =
   if depth == 0 then
     fromChars (reverse cur) :: arrowGo depth [] rest
@@ -1047,7 +1044,7 @@ nameAtStart l = match toList (toChars l)
   '(' :: more =>
     let op = takeWhile (x => x /= ')' && not (isSpace x)) more
     match dropWhile (x => x /= ')' && not (isSpace x)) more
-      ')' :: _ if length op > 0 => Some (fromChars op)
+      ')' :: _ if not (isEmpty op) => Some (fromChars op)
       _ => None
   _ => None
 
@@ -1108,9 +1105,9 @@ firstSome ((Some x) :: _) = Some x
 firstSome (None :: rest) = firstSome rest
 
 kindAfter : String -> List String -> String -> Option String
-kindAfter kw prefix l = match dropWords prefix l
-  None => None
-  Some r => match stripPrefix kw r
+kindAfter kw prefix l = do
+  r <- dropWords prefix l
+  match stripPrefix kw r
     Some rest if startsWithSpace rest => match toList (toChars (trimLeft rest))
       c :: more if c >= 'A' && c <= 'Z' =>
         Some "\{kw} \{fromChars (c :: takeWhile identChar more)}"
@@ -1229,7 +1226,7 @@ test "arch_boundaries: public Wasm compositions validate before markers and stat
       outputAfterRenderer
         "entries.playground_main"
         "runEmit"
-        "emitWatMarker warnTriples",
+        "emitWatMarker warned",
     ),
     (
       "modules stats",
@@ -1300,7 +1297,7 @@ test "arch_boundaries: llvm/wasm twins match twins.golden" =
 -- `=>`, or in a clause head left of the first `=`) and is a read, so it is
 -- dropped. A line with no marker, or one whose marker comes first, is a write.
 -- Over-inclusion is tolerated; a missed write is not. A row is `spellable`
--- when the literal has the shape of the lexer's `scanLower` identifier
+-- when the literal has the shape of the lexer's scanLower identifier
 -- (`[a-z_][A-Za-z0-9_']*`), else `unspellable`. The `text` rows count the
 -- prefixes that doctest and probe generators write into source TEXT, which is
 -- lexed again.
@@ -1584,7 +1581,7 @@ derivedField s = match stripPrefix "derived(" s
 
 fieldList : List String -> Bool
 fieldList parts =
-  parts /= [] && filter (p => not (elem p sourceFields)) parts == []
+  not (isEmpty parts) && not (any (p => not (elem p sourceFields)) parts)
 
 badSource : List String -> Option String
 badSource cells =
@@ -1789,9 +1786,7 @@ partitionRows ls (record, header) =
 -- Some (field, class) for a `field = … class.field,` line.
 partitionRow : String -> Option (String, String)
 partitionRow l = match split " = " (trim l)
-  [field, rhs] => match last (words rhs)
-    Some w => classOf field w
-    None => None
+  [field, rhs] => flatMap (classOf field) (last (words rhs))
   _ => None
 
 -- Some (field, class) when [w] is `class.field` (its trailing comma dropped).
@@ -1820,7 +1815,7 @@ test "arch_boundaries: the module-field partition classifies every ModuleCtx fie
       expectAtLeast 91 (length fields),
       -- A new ModuleCells field is `run` by default in moduleCellsFrom's update: bump this
       -- count only after naming the field in the update or deciding it is a run cell.
-      expectEqual 108 (length (filter (startsWith "ModuleCells.") fields)),
+      expectEqual 108 (count (startsWith "ModuleCells.") fields),
       expectEqual
         []
         (symmetricDifference

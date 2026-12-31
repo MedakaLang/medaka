@@ -1,0 +1,12 @@
+builtDict : EvalEnv (Value e) -> RouteMemo (Value e) -> Route -> <e> Value e
+dictOfRoute : EvalEnv (Value e) -> Route -> <e> Value e
+dictWord : Value e -> String
+implDictRoutes : Option Int -> List Route -> List Route
+methodAtNarrow : EvalEnv (Value e) -> Value e -> Route -> <e> (Value e, List (Value e))
+narrowedByDict : Value e -> Value e -> <e> (Value e, List (Value e))
+narrowedWord : EvalEnv (Value e) -> Route -> Value e -> <e> String
+projectDict : Value e -> List Int -> Value e
+receiverOf : EvalEnv (Value e) -> Route -> List Route -> <e> Value e
+requireMethodRoute : String -> String -> Route -> Route
+routeTag : EvalEnv (Value e) -> Route -> <e> String
+scalarRoute : Unit -> a

@@ -59,11 +59,9 @@ test "functions and values are separate groups, in the order given" =
   let f = fn "f" (local "g")
   let g = fn "g" (local "more")
   let last = value "last" (mkApp (local "f") [local "x"])
-  expectNested (CLetGroup
-    [base, more]
-    (CLetGroup [f, g] (CLetGroup [last] body))) [
-    base, more, f, g, last
-  ]
+  expectNested
+    (CLetGroup [base, more] (CLetGroup [f, g] (CLetGroup [last] body)))
+    [base, more, f, g, last]
 
 test "a group of functions, or of values in order, is left as it is" =
   let functions = [fn "f" (local "g"), fn "g" (local "f")]
@@ -79,13 +77,15 @@ test "a lambda that reads itself does so through a cell" = expectNested
 
 test "a value that reads itself does so through a cell; a later one reads it" =
   let later = value "w" (local "v")
-  expectNested (withCell
-    (CLetGroup
-      [value "v" (CTuple [delayed readCell])]
-      (stored (CLetGroup [later] body)))) [
-    value "v" (CTuple [delayed (local "v")]),
-    later,
-  ]
+  expectNested
+    (withCell
+      (CLetGroup
+        [value "v" (CTuple [delayed readCell])]
+        (stored (CLetGroup [later] body))))
+    [
+      value "v" (CTuple [delayed (local "v")]),
+      later,
+    ]
 
 test "a function installed before the value it reads goes through the cell" = expectNested
   (withCell
@@ -95,26 +95,27 @@ test "a function installed before the value it reads goes through the cell" = ex
   [fn "f" (local "v"), value "v" (CTuple [local "f"])]
 
 test "a binder that spells the value's name hides it" = expectAll [
-  expectNested (CLetGroup
-    [value "v" (CLet False (pattern "v") (local "x") (local "v"))]
-    body) [
-    value "v" (CLet False (pattern "v") (local "x") (local "v")),
-  ],
-  expectNested (withCell
+  expectNested
     (CLetGroup
-      [value "v" (CTuple [CLam [pattern "v"] (local "v"), delayed readCell])]
-      (stored body))) [
-    value "v" (CTuple [CLam [pattern "v"] (local "v"), delayed (local "v")]),
-  ],
+      [value "v" (CLet False (pattern "v") (local "x") (local "v"))]
+      body)
+    [value "v" (CLet False (pattern "v") (local "x") (local "v"))],
+  expectNested
+    (withCell
+      (CLetGroup
+        [value "v" (CTuple [CLam [pattern "v"] (local "v"), delayed readCell])]
+        (stored body)))
+    [value "v" (CTuple [CLam [pattern "v"] (local "v"), delayed (local "v")])],
 ]
 
 test "functions that name each other across a value are installed first" =
   let h = value "v" (delayed (local "f"))
-  expectNested (withCell
-    (CLetGroup [fn "f" readCell] (CLetGroup [h] (stored body)))) [
-    h,
-    fn "f" (local "v"),
-  ]
+  expectNested
+    (withCell (CLetGroup [fn "f" readCell] (CLetGroup [h] (stored body))))
+    [
+      h,
+      fn "f" (local "v"),
+    ]
 
 answerOf : String -> String
 answerOf source =

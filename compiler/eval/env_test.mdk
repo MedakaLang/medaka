@@ -1,0 +1,45 @@
+-- Sibling tests for the environment (env.mdk).
+
+import test.{expectAll, expectEqual, expectNone}
+import eval.value.{EvalEnv(..), EnvFrame(..), Value(..)}
+import eval.render.{ppValue}
+import eval.env.{
+  indexedFrame, installFrameConsts, lookupEnv, pushFrame, evalFileTagName,
+  lookupEnvOpt
+}
+import types.program_facts.{emptyFacts}
+import support.opcount.{setOpCounting, opSnap}
+
+test "indexed installation updates the first cell and preserves lexical shadows" =
+  let first = Ref (VInt 0)
+  let duplicate = Ref (VInt 99)
+  let other = Ref (VInt 0)
+  let frame = indexedFrame [("x", first), ("x", duplicate), ("y", other)]
+  let env = EvalEnv emptyFacts [frame]
+  installFrameConsts frame [("x", VInt 1), ("y", VInt 3), ("x", VInt 2)]
+  let shadowed = pushFrame env [("x", Ref (VInt 8))]
+  expectAll [
+    expectEqual "2" (ppValue !first),
+    expectEqual "99" (ppValue !duplicate),
+    expectEqual "3" (ppValue (lookupEnv env "y")),
+    expectEqual "8" (ppValue (lookupEnv shadowed "x")),
+    expectEqual "2" (ppValue (lookupEnv env "x")),
+  ]
+
+test "file attribution lookup skips ordinary indexed frames" =
+  let env = EvalEnv emptyFacts [
+    indexedFrame [("x", Ref (VInt 7))],
+    indexedFrame [("y", Ref (VInt 8))],
+    ScanFrame [(evalFileTagName, Ref (VString "module.mdk"))],
+  ]
+  setOpCounting True
+  let before = opSnap ()
+  let file = map ppValue (lookupEnvOpt env evalFileTagName)
+  let ops = opSnap () - before
+  setOpCounting False
+  expectAll [
+    expectEqual (Some "module.mdk") file,
+    expectEqual 1 ops,
+    expectEqual (Some "7") (map ppValue (lookupEnvOpt env "x")),
+    expectNone (map ppValue (lookupEnvOpt env "missing")),
+  ]

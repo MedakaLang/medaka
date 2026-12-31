@@ -1,6 +1,6 @@
 import test.{
-  Expectation, expectAll, expectEqual, expectFalse, expectTextContainsAll,
-  expectTrue, fail
+  Expectation, expectAll, expectEqual, expectNone, expectFalse,
+  expectTextContainsAll, expectTrue, fail
 }
 import test_process.{medakaBin, boundedVerb, withScratchDir}
 import io.{runVerb}
@@ -162,7 +162,7 @@ test "a binding whose initialiser aborts is reported with its location" = expect
     expectEqual
       (Some "session.mdk:1:7: runtime error [E-PANIC]: late")
       (initFailure (medakaBin ()) "boom = panic \"late\"\n"),
-    expectEqual None (initFailure (medakaBin ()) "a = 1\n"),
+    expectNone (initFailure (medakaBin ()) "a = 1\n"),
   ]
 
 input : String -> (String, List Decl)

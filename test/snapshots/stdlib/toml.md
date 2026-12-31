@@ -1,5 +1,5 @@
 # META
-source_lines=1979
+source_lines=1976
 stages=DESUGAR,MARK
 # SOURCE
 {- | A reader for a subset of TOML.
@@ -1115,13 +1115,10 @@ parseLinesAcc ln (l :: ls) section counts headers acc =
 -- both as a key and as a table.  The reason is about the line of the second
 -- definition and names the line of the first.
 repeatReason : List Header -> List Entry -> Option String
-repeatReason headers entries = orElseWith (orElseWith (repeatedTable
-  headers
-  Map.empty
-  Map.empty
-  Map.empty) (_ =>
-  firstRepeat entries Map.empty)) (_ =>
-  keyAsTable headers (keyLines entries))
+repeatReason headers entries = orElseWith
+  (orElseWith (repeatedTable headers Map.empty Map.empty Map.empty) (_ =>
+    firstRepeat entries Map.empty))
+  (_ => keyAsTable headers (keyLines entries))
 
 -- Each key with the line that defines it.
 keyLines : List Entry -> Map String Int

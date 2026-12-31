@@ -1,4 +1,4 @@
-{- | DICT-SEMANTICS section 3: EMITTED LLVM IR. Replaces diff_compiler_dict_semantics_ir.sh.
+{- | DICT-SEMANTICS section 3: emitted LLVM IR. Replaces diff_compiler_dict_semantics_ir.sh.
 
    For each fixture entry in test/dict_fixtures, runs `medaka build --keep-ir`
    into a scratch dir and grades every table row against the kept `.ll`:
@@ -11,7 +11,7 @@
    PROVES: the emitted artifact's dictionary-parameter arity, dispatch routes
    and impl-symbol selection -- the properties behaviour alone cannot see
    (a dead dict slot, an arity skew, which impl a call site resolved to).
-   DOES NOT PROVE: any runtime value, or behaviour under clang optimisation
+   Does not prove: any runtime value, or behaviour under clang optimisation
    (the IR is produced before clang runs, so the patterns hold at -O0 and -O2).
 
    Floor: the table keeps at least 90 rows. A missing fixture file, a failed
@@ -25,9 +25,9 @@ import compiler_cli_test_support.{
 }
 import fs.{isFile}
 import io.{runVerb}
-import list.{chunks, unique, somes}
+import list.{chunks, unique}
 import regex.{Regex, compile, isMatch}
-import string.{lines, replaceAll, split, trim}
+import string.{lines, replaceAll, split}
 import test.{
   expectSatisfies, Expectation, expectAll, expectAtLeast, expectEach, fail, pass
 }
@@ -628,7 +628,7 @@ expectHitsRejected kind hits =
     (kind, hits)
 
 countHits : Regex -> String -> Int
-countHits re ir = length (filter (l => isMatch re l) (lines ir))
+countHits re ir = count (l => isMatch re l) (lines ir)
 
 -- Grading -----------------------------------------------------------------------
 
@@ -647,7 +647,7 @@ gradeRow : String -> String -> (String, String, String, String) -> Expectation
 gradeRow entry ir (_, label, kind, pat) = gradeOne entry ir label kind pat
 
 -- The rows judge dictionary routing, not calling conventions: a function only
--- this module calls directly is emitted fastcc (`fastDefines`,
+-- this module calls directly is emitted fastcc (fastDefines,
 -- compiler/backend/llvm_text_coverage.mdk), and reads here as tailcc.
 readIr : String -> String -> <FileRead> Expectation
 readIr entry dir = match readFile "\{dir}/ir.ll"
@@ -693,11 +693,11 @@ groupEntries group =
   let bin = medakaBin ()
   let dirs = map freshDirFor group
   let prepared = prepEntries group dirs
-  let live = somes (map liveOf prepared)
+  let live = filterMap liveOf prepared
   let graded =
     gradeBuilts live (spawnEach spawnTimeoutSeconds (buildSpawn bin) live)
   let settled = mergeStage fail prepared (map (g => Ok g) graded)
-  let _ = map (d => runVerb "rm" ["-rf", d]) (somes (map okDir dirs))
+  let _ = map (d => runVerb "rm" ["-rf", d]) (filterMap okDir dirs)
   labelGrades group (map finalOf settled)
 
 entries : List String

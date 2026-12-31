@@ -1,5 +1,5 @@
 import support.diag_codes.{DiagCode(..), codeText}
-import types.tc_types.{StepKeys(..)}
+import types.tc_types.{Driven(..), StepKeys(..)}
 import types.module_interface_test.{ownerAtoms}
 import list.{take, drop}
 -- Unit tests for the published shapes' zonk, freeze, validator and graph report
@@ -7,7 +7,7 @@ import list.{take, drop}
 -- shadowing binding's context (#2054); published schemes holding no Link; and
 -- the partial analysis a drive returns (locals, seed, module).
 import test.{
-  expectEqual, expectNotEqual, expectEach, expectTrue, expectFalse,
+  expectEqual, expectNone, expectNotEqual, expectEach, expectTrue, expectFalse,
   expectGreaterThan, Expectation, fail
 }
 import frontend.ast.{TyConOrigin(..), EvEntry(..), Loc(..), Decl, EvTable}
@@ -27,7 +27,7 @@ import types.effect_authority.{
 import types.publish.{
   PubScheme(..), VarKind(..), LiveCell(..), emptyZonk, zonkScheme, freezePub,
   liveCells, graphCells, ppPubScheme, TcReport(..), CheckedProgram(..),
-  EntryOutcome(..), PartialAnalysis(..), ModDiags, TcDiag(..), Behind(..),
+  EntryOutcome(..), PartialAnalysis(..), ModDiags(..), TcDiag(..), Behind(..),
   noEntryTables, noEntryOutcome, graphReportWithOutcome, BinderTypeTable,
   EntryTables
 }
@@ -106,8 +106,7 @@ graphReport perMod core residual evidence dispositions binders trees tables =
 -- The report of `elaborateModules`' drive, for a test that reads it.
 elaborateModulesReport : DriveInputs -> ResolvedProgram -> TcReport
 elaborateModulesReport inputs resolved =
-  match elaborateModulesWithReport inputs False None resolved
-    (_, report, _) => report
+  (elaborateModulesWithReport inputs False None resolved).report
 
 -- The facts of a graph that declares the label domains [domains] and no instance.
 factsOf : List (String, Param) -> GraphFacts
@@ -163,7 +162,7 @@ requestInputs = { defaultDriveInputs |
 }
 
 test "one checked result publishes two upfront requests and serves A B A locally" =
-  let (_, report, outputs) =
+  let Driven { report, outputs, ... } =
     elaborateModulesWithReport
       requestInputs
       False
@@ -250,35 +249,37 @@ test "entry-over-prelude and exact module identities use checked own rows" =
     ExactEntry EntryKey { moduleId = "core", binding = "pick" } HostInvocation,
   ]
   let inputs = { defaultDriveInputs | diManifestRequests = selectors }
-  let (_, report, outputs) =
+  let Driven { report, outputs, ... } =
     elaborateModulesWithReport
       inputs
       False
       None
-      (resolveGraph (openWalk
-        []
-        (desugar
-          (parseLocated
-            """
+      (resolveGraph
+        (openWalk
+          []
+          (desugar
+            (parseLocated
+              """
 pick : Unit -> <Clock> Unit
 pick _ = ()
 onlyCore : Unit -> <Clock> Unit
 onlyCore _ = ()
-"""))) [
-        (
-          "dep",
-          desugar
-            (parseLocated
-              """
+""")))
+        [
+          (
+            "dep",
+            desugar
+              (parseLocated
+                """
 export pick : Unit -> <Net "dep/*"> Unit
 pick _ = ()
 """),
-        ),
-        ("entry", desugar (parseLocated """
+          ),
+          ("entry", desugar (parseLocated """
 pick _ = ()
 main = ()
 """)),
-      ])
+        ])
   expectEach [
     ("checked", expectTrue (isSome report.trChecked)),
     (
@@ -412,7 +413,7 @@ test "checked scheme indexes preserve the first published row in own and core sc
           EntryKey { moduleId = "core", binding = "same" }
           HostInvocation,
       ]
-      [("entry", (rows, [], []))]
+      [ModDiags "entry" rows [] []]
       rows
       noEntryOutcome
       None
@@ -452,7 +453,7 @@ test "frozen selected manifests survive source cell mutation and P U P publicati
       (factsOf [("Net", PPrefix None)])
       (_ => Some ops)
       [EntryOverPrelude "p" HostInvocation]
-      [("entry", (rows, [], []))]
+      [ModDiags "entry" rows [] []]
       []
       noEntryOutcome
       None
@@ -506,7 +507,7 @@ main = Done ()
     diExecutedMainDriver =
       Some EntryKey { moduleId = "async", binding = "runMain" },
   }
-  let (_, treeReport, tree) =
+  let Driven { report = treeReport, outputs = tree, ... } =
     elaborateModulesWithReport
       inputs
       True
@@ -584,7 +585,7 @@ println x = let _ = display x in ()
         EntryOverPrelude "println" HostInvocation,
     ],
   }
-  let (elab, report, outputs) =
+  let Driven { made = elab, report, outputs } =
     elaborateModulesWithReport
       inputs
       True
@@ -950,7 +951,8 @@ weakChain held =
         ])
   let errorsOf (report, _) =
     flatMap
-      ((mid, (_, errors, _)) => map (d => (mid, codeText (tcCode d))) errors)
+      ((ModDiags { modId = mid, errors, ... }) =>
+        map (d => (mid, codeText (tcCode d))) errors)
       report.trDiagnostics
   let first = drive ()
   let second = drive ()
@@ -1038,7 +1040,8 @@ instErrorsSalted salt key withImpl =
       ])
   flatMap
     (m => match m
-      (mid, (_, errs, _)) => map (d => "\{mid}: \{tcMsg d}") errs)
+      ModDiags { modId = mid, errors = errs, ... } =>
+        map (d => "\{mid}: \{tcMsg d}") errs)
     mods
 
 test "a graph-visible instance dropped from a later prefix module: warm equals cold" =
@@ -1172,7 +1175,7 @@ test "the keyed drive serves the prefix after a body edit and not after an orpha
 -- ── graphReport ────────────────────────────────────────────────────────────
 
 modOf : List (String, PubScheme) -> List TcDiag -> ModDiags
-modOf ss errs = ("m", (ss, errs, []))
+modOf ss errs = ModDiags "m" ss errs []
 
 -- The weak variables of the checked program, or None when it is withheld.
 checkedWeak : List ModDiags -> List (String, TcDiag) -> Option (List LiveCell)
@@ -1201,20 +1204,20 @@ test "graphReport: a clean graph is checked and lists its weak variables" =
     (checkedWeak [modOf [("f", weakScheme)] []] [])
 
 test "graphReport: a module error withholds the checked program" =
-  expectEqual None (checkedWeak [modOf [("f", weakScheme)] [someDiag]] [])
+  expectNone (checkedWeak [modOf [("f", weakScheme)] [someDiag]] [])
 
 test "graphReport: a residual diagnostic withholds the checked program" =
-  expectEqual None (checkedWeak [modOf [] []] [("m", someDiag)])
+  expectNone (checkedWeak [modOf [] []] [("m", someDiag)])
 
 test "graphReport: a left LinkCell withholds the checked program" =
   let linked = pub (plainScheme (TFun (TVar (Ref (Link intM))) pureRow intM))
-  expectEqual None (checkedWeak [modOf [("f", linked)] []] [])
+  expectNone (checkedWeak [modOf [("f", linked)] []] [])
 
 test "graphReport: an open summary withholds the checked program" =
   let unsolved =
     pub
       (plainScheme (TFun intM (EffRow [] (Some (Ref (ESummary 12 0 0)))) intM))
-  expectEqual None (checkedWeak [modOf [("f", unsolved)] []] [])
+  expectNone (checkedWeak [modOf [("f", unsolved)] []] [])
 
 -- ── checkModules freezes its result ────────────────────────────────────────
 
@@ -1328,12 +1331,11 @@ outputsSrc = joinNl [
 
 outputsOf : String -> String -> DriveOutputs
 outputsOf mid src =
-  match (elaborateModulesWithReport
+  (elaborateModulesWithReport
     defaultDriveInputs
     False
     None
-    (resolveGraph (openWalk [] []) [(mid, desugar (parseLocated src))]))
-    (_, _, outputs) => outputs
+    (resolveGraph (openWalk [] []) [(mid, desugar (parseLocated src))])).outputs
 
 viewSchemes : InvocationView -> List Scheme
 viewSchemes (InvocationView ctors _ _) = ctors
@@ -1408,7 +1410,7 @@ entryOutcomePrelude =
 
 publishedEntryOutcome : String -> Option String -> EntryOutcome
 publishedEntryOutcome src executes =
-  let (_, report, _) =
+  let Driven { report, ... } =
     elaborateModulesWithReport
       defaultDriveInputs
       True
@@ -1765,26 +1767,30 @@ ownDrive owned =
       False
       "own-chain"
       (Recording [Some "m-step", None])
-      (resolveGraph (keyedWalk (desugar (parse ownRuntime)) (desugar
-        (parse numericPreludeSource)) (
-        4337,
-        4338,
-      )) [
-        ("m", desugar (parseLocated ownMod)),
-        (
-          "e",
-          desugar (parseLocated """
+      (resolveGraph
+        (keyedWalk
+          (desugar (parse ownRuntime))
+          (desugar (parse numericPreludeSource))
+          (
+            4337,
+            4338,
+          ))
+        [
+          ("m", desugar (parseLocated ownMod)),
+          (
+            "e",
+            desugar (parseLocated """
 import m.{useX}
 entry = useX 1
 """),
-        ),
-      ])
+          ),
+        ])
   flatMap
     (md => map (d => codeText (tcCode d)) (ownErrs md))
     report.trDiagnostics
 
 ownErrs : ModDiags -> List TcDiag
-ownErrs (_, (_, errs, _)) = errs
+ownErrs row = row.errors
 
 test "the chain memo does not serve a hit across a stdlib ownership change" =
   let owned = ownDrive ["m"]
@@ -1833,7 +1839,7 @@ test "exact owner retains private callback fields across both graph selections" 
   let run trees selectors mods =
     let inputs = { defaultDriveInputs | diManifestRequests = selectors }
     if trees then
-      let (_, report, outputs) =
+      let Driven { report, outputs, ... } =
         elaborateModulesWithReport
           inputs
           False
@@ -1892,7 +1898,7 @@ test "same-spelled constructors use their exact module views" =
       ExactEntry EntryKey { moduleId = "b", binding = "make" } HostInvocation,
     ],
   }
-  let (_, report, outputs) =
+  let Driven { report, outputs, ... } =
     elaborateModulesWithReport
       inputs
       False
@@ -1976,7 +1982,7 @@ test "core declaration basis preserves its abstract constructor ownership on col
         HostInvocation,
     ],
   }
-  let (_, treeReport, trees) =
+  let Driven { report = treeReport, outputs = trees, ... } =
     elaborateModulesWithReport
       inputs
       False
@@ -2022,7 +2028,7 @@ test "missing selected owner view withholds checked manifests" =
           EntryKey { moduleId = "dep", binding = "make" }
           HostInvocation,
       ]
-      [("dep", ([("make", pub (plainScheme intM))], [], []))]
+      [ModDiags "dep" [("make", pub (plainScheme intM))] [] []]
       []
       noEntryOutcome
       None

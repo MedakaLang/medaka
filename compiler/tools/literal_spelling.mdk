@@ -1,0 +1,216 @@
+-- How a literal was written, kept across a rewrite of the code around it.  The AST
+-- holds a literal's value only, so text printed from it spells every string in the
+-- canonical double-quoted form.  `restoreVerbatimLiterals` undoes that for a whole
+-- formatted source, where literals correspond by order; `respell` for the text a lint
+-- fix puts in place of a piece of source, where they correspond by value.
+
+import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
+import support.char.{hiddenInSource}
+import support.util.{reverseL}
+import list.{zip}
+import string.{contains}
+
+-- The formatter re-renders every string literal in the canonical
+-- double-quoted spelling (`printLit`, tools/printer.mdk) — the AST's `Lit`
+-- type has no room to remember that a literal was written `"""..."""`.  This
+-- restores the original spelling as a pure TEXT patch applied AFTER
+-- formatting: a literal's span starts at its opening quote (at the `r` for a raw
+-- literal), so a literal whose source starts `"""` or `r"` is spelled
+-- verbatim.  Formatting never adds, removes, or
+-- reorders string literals, so the Nth literal in the original source is the
+-- Nth in the formatted output; the correlation is by ORDER alone.  Interpolated
+-- literals are restored too (see stringLitSpans).
+
+isTripleStringAt : String -> Int -> Bool
+isTripleStringAt src pos = stringSlice pos (pos + 3) src == "\"\"\""
+
+-- A raw literal's span starts at its `r`; no other literal does.
+isRawStringAt : String -> Int -> Bool
+isRawStringAt src pos =
+  let opening = stringSlice pos (pos + 2) src
+  opening == "r\"" || opening == "r#"
+
+-- Each string and char literal in source order as (start, end).  A plain
+-- literal is one `TString` or `TChar` token.  An interpolated literal is the
+-- run from its `TInterpOpen`, whose span starts at the opening quote, to the
+-- `TInterpEnd` that closes it, nested interpolations included, and is followed
+-- by the literals inside its holes (outer before inner, so spans can nest).
+stringLitSpans : List Token -> List (Int, Int) -> List (Int, Int)
+stringLitSpans [] _ = []
+stringLitSpans _ [] = []
+stringLitSpans ((TString _) :: ts) ((s, e) :: ps) =
+  (s, e) :: stringLitSpans ts ps
+stringLitSpans ((TChar _) :: ts) ((s, e) :: ps) = (s, e) :: stringLitSpans ts ps
+stringLitSpans ((TInterpOpen _) :: ts) ((s, _) :: ps) =
+  match interpLitBody ts ps
+    None => []
+    Some (end, inner, ts2, ps2) => (s, end) :: inner ++ stringLitSpans ts2 ps2
+stringLitSpans (_ :: ts) (_ :: ps) = stringLitSpans ts ps
+
+-- The end of the interpolated literal whose opening was just consumed, the
+-- literals inside its holes, and the tokens after it.
+interpLitBody : List Token ->
+  List (Int, Int) ->
+  Option (Int, List (Int, Int), List Token, List (Int, Int))
+interpLitBody [] _ = None
+interpLitBody _ [] = None
+interpLitBody ((TInterpEnd _) :: ts) ((_, e) :: ps) = Some (e, [], ts, ps)
+interpLitBody ((TString _) :: ts) ((s, e) :: ps) =
+  map
+    ((end, inner, ts2, ps2) => (end, (s, e) :: inner, ts2, ps2))
+    (interpLitBody ts ps)
+interpLitBody ((TChar _) :: ts) ((s, e) :: ps) =
+  map
+    ((end, inner, ts2, ps2) => (end, (s, e) :: inner, ts2, ps2))
+    (interpLitBody ts ps)
+interpLitBody ((TInterpOpen _) :: ts) ((s, _) :: ps) = do
+  (nend, nested, ts2, ps2) <- interpLitBody ts ps
+  map
+    ((end, inner, ts3, ps3) => (end, (s, nend) :: nested ++ inner, ts3, ps3))
+    (interpLitBody ts2 ps2)
+interpLitBody (_ :: ts) (_ :: ps) = interpLitBody ts ps
+
+-- Whether each literal is kept as written, paired with its source text (empty
+-- for any other literal, which is never restored).  A triple-quoted or raw
+-- literal is kept, and so is a string or char literal that spells a character
+-- as `\u{...}` and holds no character the printer escapes: the printer writes
+-- a literal from its value, and a no-break space or a combining accent written
+-- raw reads as a different string, or, alone between quotes, as nothing.
+verbatimLitInfo : String -> List (Int, Int) -> List (Bool, String)
+verbatimLitInfo _ [] = []
+verbatimLitInfo src ((s, e) :: ls) =
+  -- Bound: one slice per literal, at ascending offsets of the same source string.
+  -- lint-disable-next-line rule-reslice-in-loop
+  let text = stringSlice s e src
+  let keep =
+    isTripleStringAt src s
+      || isRawStringAt src s
+      || isSome (stringIndexOf "\\u{" text) && not (holdsHidden text)
+  (keep, if keep then text else "") :: verbatimLitInfo src ls
+
+-- A character the printer always escapes, written raw: such a literal is
+-- left to the printer, which escapes it.
+holdsHidden : String -> Bool
+holdsHidden text = any (c => hiddenInSource (charCode c)) (stringToChars text)
+
+-- Zip the original literal order against the formatted output's literal
+-- spans, keeping only the ones that need restoring.  A token-count mismatch
+-- is only safe at the TAIL (the final clause drops whatever is left).
+tripleStringSubs : List (Bool, String) ->
+  List (Int, Int) ->
+  List (Int, Int, String)
+tripleStringSubs ((True, raw) :: is) ((s, e) :: ss) =
+  (s, e, raw) :: tripleStringSubs is ss
+tripleStringSubs ((False, _) :: is) (_ :: ss) = tripleStringSubs is ss
+tripleStringSubs _ _ = []
+
+-- Apply substitutions to `out` in one pass.  `subs` is in ASCENDING offset
+-- order.  A span inside an already-restored outer literal is skipped, so each
+-- chunk is the untouched text between two spans.
+applyTripleSubs : List (Int, Int, String) -> String -> String
+applyTripleSubs subs out = stringConcat (applyTripleGo subs out 0 [])
+
+-- Chunks are collected reversed and flipped once at the end.
+applyTripleGo : List (Int, Int, String) ->
+  String ->
+  Int ->
+  List String ->
+  List String
+applyTripleGo [] out cursor acc =
+  reverseL (stringSlice cursor (stringLength out) out :: acc)
+applyTripleGo ((s, e, raw) :: rest) out cursor acc =
+  if s < cursor then
+    applyTripleGo rest out cursor acc
+  else
+    -- Bound: one chunk per literal span, at ascending offsets of one output string.
+    -- lint-disable-next-line rule-reslice-in-loop
+    applyTripleGo rest out e (raw :: stringSlice cursor s out :: acc)
+
+export
+mayHaveRestorable : String -> Bool
+mayHaveRestorable src =
+  isSome (stringIndexOf "\"\"\"" src)
+    || isSome (stringIndexOf "r\"" src)
+    || isSome (stringIndexOf "r#" src)
+    || isSome (stringIndexOf "\\u{" src)
+
+-- A source with no `"""`, `r"`, `r#` or `\u{` substring has no literal to keep
+-- as written, so there is nothing to restore and both tokenizations are
+-- skipped.
+export
+restoreVerbatimLiterals : String -> String -> String
+restoreVerbatimLiterals src formatted = match mayHaveRestorable src
+  False => formatted
+  True => match tokenizeWithOffsetPairs src
+    (origToks, origSpans) => match tokenizeWithOffsetPairs formatted
+      (fmtToks, fmtSpans) =>
+        let origInfo = verbatimLitInfo src (stringLitSpans origToks origSpans)
+        let fmtStrSpans = stringLitSpans fmtToks fmtSpans
+        applyTripleSubs (tripleStringSubs origInfo fmtStrSpans) formatted
+
+-- ── The literals of a replaced piece of source ────────
+
+-- A literal as its tokens, which hold its value and not its spelling, with its span.
+data Literal = Literal { value : List Token, from : Int, to : Int }
+
+literalsOf : String -> List Literal
+literalsOf text = match tokenizeWithOffsetPairs text
+  (toks, spans) => map (literalAt (zip toks spans)) (stringLitSpans toks spans)
+
+-- A layout token has an empty span, and one can stand where a literal starts or ends.
+literalAt : List (Token, (Int, Int)) -> (Int, Int) -> Literal
+literalAt placed (from, to) = Literal {
+  value =
+    map fst (filter ((_, (s, e)) => from <= s && s < e && e <= to) placed),
+  from = from,
+  to = to,
+}
+
+-- `new`, the text that replaces the source `old`, with each literal of `old` that is
+-- kept as written spelled so where `new` still has it.  `None` when `new` holds such a
+-- literal's text only inside another literal, where its spelling is lost.
+export
+respell : String -> String -> Option String
+respell old new
+  | not (mayHaveRestorable old) = Some new
+  | otherwise =
+    let before = literalsOf old
+    let spelled = verbatimLitInfo old (map (l => (l.from, l.to)) before)
+    let kept = filterMap keptSpelling (zip before spelled)
+    let after = literalsOf new
+    if any ((value, _) => swallowed after value) kept then
+      None
+    else
+      Some
+        (applyTripleSubs
+          (filterMap
+            (lit =>
+              map
+                ((_, raw) => (lit.from, lit.to, raw))
+                (find ((value, _) => value == lit.value) kept))
+            after)
+          new)
+
+keptSpelling : (Literal, (Bool, String)) -> Option (List Token, String)
+keptSpelling (lit, (True, raw)) = Some (lit.value, raw)
+keptSpelling _ = None
+
+-- Whether the literal `value` is none of `after` and its text is inside one of them.
+swallowed : List Literal -> List Token -> Bool
+swallowed after value =
+  not (any (lit => lit.value == value) after)
+    && any
+      (piece =>
+        any (lit => any (contains piece) (literalTexts lit.value)) after)
+      (filter (/= "") (literalTexts value))
+
+literalTexts : List Token -> List String
+literalTexts toks = flatMap literalText toks
+
+literalText : Token -> List String
+literalText (TString s) = [s]
+literalText (TChar s) = [s]
+literalText (TInterpOpen s) = [s]
+literalText (TInterpMid s) = [s]
+literalText (TInterpEnd s) = [s]
+literalText _ = []

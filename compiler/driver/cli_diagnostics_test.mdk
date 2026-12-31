@@ -177,17 +177,15 @@ test "the bodies of an impl whose head misapplies an alias are not a second erro
     ),
     (
       "a goal on the parameter",
-      checks (program
-        "impl C (List (P a)) requires C a where\n  c xs = display xs") [
-        "error: main.mdk:6:14: \{arity}",
-      ],
+      checks
+        (program "impl C (List (P a)) requires C a where\n  c xs = display xs")
+        ["error: main.mdk:6:14: \{arity}"],
     ),
     (
       "an interface the module may not implement for a tuple",
-      checks (program
-        "impl Mappable (P Int) where\n  map f (x, y) = (x, f y)") [
-        "error: main.mdk:6:15: \{arity}",
-      ],
+      checks
+        (program "impl Mappable (P Int) where\n  map f (x, y) = (x, f y)")
+        ["error: main.mdk:6:15: \{arity}"],
     ),
     (
       "a mistake of the body's own",
@@ -360,12 +358,14 @@ test "a reached type of a record's spelling does not lend that record's fields" 
     ),
     (
       "a receiver whose type has a variable for its head",
-      checks (namesakeProgram
-        " a"
-        "a"
-        "lift : m a -> m a\nlift x = x\n\nbump r = (lift r).zed") [
-        "error: reader.mdk:6:9: no field `zed` in `a b`: no record type in scope declares a field of that name",
-      ],
+      checks
+        (namesakeProgram
+          " a"
+          "a"
+          "lift : m a -> m a\nlift x = x\n\nbump r = (lift r).zed")
+        [
+          "error: reader.mdk:6:9: no field `zed` in `a b`: no record type in scope declares a field of that name",
+        ],
     ),
   ]
 
@@ -767,10 +767,12 @@ test "an overlap is not reported once an impl in scope ranks the two" =
     ),
     (
       "an impl below only one of the two",
-      headlines (oneModule
-        "\{intFirst}\{intSecond}impl C (Pair Int Bool) where\n  c _ = 3\n\n") [
-        "warning: main.mdk:9:8: \{overlapping} Pair a Int nor Pair Int b is more specific than the other, so a goal matching both has no impl to pick",
-      ],
+      headlines
+        (oneModule
+          "\{intFirst}\{intSecond}impl C (Pair Int Bool) where\n  c _ = 3\n\n")
+        [
+          "warning: main.mdk:9:8: \{overlapping} Pair a Int nor Pair Int b is more specific than the other, so a goal matching both has no impl to pick",
+        ],
     ),
     (
       "ranked across two modules",
@@ -802,10 +804,10 @@ test "an attribute on a foreign declaration does not hide it from the boundary c
   expectEach [
     (
       "a type that cannot cross",
-      checks (program
-        "@deprecated \"x\"\nextern total : List Int -> <FFI \"c\"> Int") [
-        "error: main.mdk:2:15: \{refusal}",
-      ],
+      checks
+        (program
+          "@deprecated \"x\"\nextern total : List Int -> <FFI \"c\"> Int")
+        ["error: main.mdk:2:15: \{refusal}"],
     ),
     (
       "one that can",
@@ -1439,10 +1441,9 @@ expectSameLines files expected = withScratchDir
     Err e => fail e
     Ok (_, _, diags) => expectEqual (sort expected) (sort diags))
 
-test "an operator and the literal under it are one missing impl" = checks (only
-  "a : String\na = \"a\" + 1\n\nmain = println a\n") [
-  "error: main.mdk:2:4: no impl of Num for String",
-]
+test "an operator and the literal under it are one missing impl" = checks
+  (only "a : String\na = \"a\" + 1\n\nmain = println a\n")
+  ["error: main.mdk:2:4: no impl of Num for String"]
 
 test "the operators of a chain are one missing impl, however its operands are written" = checks
   (only
@@ -1486,22 +1487,21 @@ main = println "x"
     "error: main.mdk:6:2: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
   ]
 
-test "a type that holds the variable twice is one infinite type" = checks (only
-  "h x = if True then x else (x, x)\n\nmain = println \"x\"\n") [
-  "error: main.mdk:1:19: cannot construct an infinite type involving `a`",
-]
+test "a type that holds the variable twice is one infinite type" = checks
+  (only "h x = if True then x else (x, x)\n\nmain = println \"x\"\n")
+  ["error: main.mdk:1:19: cannot construct an infinite type involving `a`"]
 
-test "a range has two bounds and one type to disagree with" = checks (only
-  "k = match \"abc\"\n  1..=9 => 1\n  _ => 3\n\nmain = println k\n") [
-  "error: main.mdk:2:2: type mismatch: Int vs String",
-]
+test "a range has two bounds and one type to disagree with" = checks
+  (only "k = match \"abc\"\n  1..=9 => 1\n  _ => 3\n\nmain = println k\n")
+  ["error: main.mdk:2:2: type mismatch: Int vs String"]
 
 test "an undetermined authority names the module's value that holds it" = expectEach
   [
     (
       "a cell two exported bindings read is the one to sign",
-      checks (only
-        """
+      checks
+        (only
+          """
         cached = Ref None
 
         export load u = match !cached
@@ -1511,9 +1511,10 @@ test "an undetermined authority names the module's value that holds it" = expect
         export put s = cached := Some s
 
         main = println 1
-        """) [
-        "error: main.mdk:3:16: exported binding `load` has an authority in its type that nothing in this module determines; the authority is that of the module's value `cached`, so give `cached` a type signature that names it",
-      ],
+        """)
+        [
+          "error: main.mdk:3:16: exported binding `load` has an authority in its type that nothing in this module determines; the authority is that of the module's value `cached`, so give `cached` a type signature that names it",
+        ],
     ),
     (
       "the cell signed settles both",
@@ -1535,14 +1536,15 @@ test "an undetermined authority names the module's value that holds it" = expect
     ),
     (
       "a binding that holds the authority alone is the one named",
-      checks (only
-        """
+      checks
+        (only """
         export readAll = map (p => readFile p)
 
         main = println 1
-        """) [
-        "error: main.mdk:1:17: exported binding `readAll` has an authority in its type that nothing in this module determines; give `readAll`, or the value it uses, a type signature that names the authority",
-      ],
+        """)
+        [
+          "error: main.mdk:1:17: exported binding `readAll` has an authority in its type that nothing in this module determines; give `readAll`, or the value it uses, a type signature that names the authority",
+        ],
     ),
   ]
 
@@ -1550,8 +1552,9 @@ test "an exported cell written only what nothing determines is undetermined" = e
   [
     (
       "a write of a value no authority reaches",
-      checks (only
-        """
+      checks
+        (only
+          """
         data Dir (p : Authority FileRead) = Dir (List (String @p))
 
         un : Dir p -> List (String @p)
@@ -1564,14 +1567,16 @@ test "an exported cell written only what nothing determines is undetermined" = e
         touch _ = cell := un (Dir [])
 
         main = println 1
-        """) [
-        "error: main.mdk:6:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
-      ],
+        """)
+        [
+          "error: main.mdk:6:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+        ],
     ),
     (
       "the same write in an impl body",
-      checks (only
-        """
+      checks
+        (only
+          """
         data Dir (p : Authority FileRead) = Dir (List (String @p))
 
         un : Dir p -> List (String @p)
@@ -1586,14 +1591,16 @@ test "an exported cell written only what nothing determines is undetermined" = e
           touch _ = cell := un (Dir [])
 
         main = println 1
-        """) [
-        "error: main.mdk:9:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
-      ],
+        """)
+        [
+          "error: main.mdk:9:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+        ],
     ),
     (
       "a write out of a private cell nothing was written to",
-      checks (only
-        """
+      checks
+        (only
+          """
         data Dir (p : Authority FileRead) = Dir (List (String @p))
 
         un : Dir p -> List (String @p)
@@ -1610,9 +1617,10 @@ test "an exported cell written only what nothing determines is undetermined" = e
           cell := !middle
 
         main = println 1
-        """) [
-        "error: main.mdk:6:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
-      ],
+        """)
+        [
+          "error: main.mdk:6:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+        ],
     ),
     (
       "one bounded write beside it determines the cell",
@@ -1641,8 +1649,9 @@ test "an exported cell written only what nothing determines is undetermined" = e
     ),
     (
       "an exported reader of a private cell written only such values",
-      checks (only
-        """
+      checks
+        (only
+          """
         data Dir (p : Authority FileRead) = Dir (List (String @p))
 
         un : Dir p -> List (String @p)
@@ -1657,14 +1666,16 @@ test "an exported cell written only what nothing determines is undetermined" = e
         export queued u = !pending
 
         main = println 1
-        """) [
-        "error: main.mdk:12:19: exported binding `queued` has an authority in its type that nothing in this module determines; the authority is that of the module's value `pending`, so give `pending` a type signature that names it",
-      ],
+        """)
+        [
+          "error: main.mdk:12:19: exported binding `queued` has an authority in its type that nothing in this module determines; the authority is that of the module's value `pending`, so give `pending` a type signature that names it",
+        ],
     ),
     (
       "a private cell that only reads the exported one is not the one to sign",
-      checks (only
-        """
+      checks
+        (only
+          """
         data Dir (p : Authority FileRead) = Dir (List (String @p))
 
         un : Dir p -> List (String @p)
@@ -1685,9 +1696,10 @@ test "an exported cell written only what nothing determines is undetermined" = e
           log := [one]
 
         main = println 1
-        """) [
-        "error: main.mdk:9:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
-      ],
+        """)
+        [
+          "error: main.mdk:9:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+        ],
     ),
     (
       "an axis read from a value of the whole label is the whole axis, which is determined",
@@ -1722,8 +1734,9 @@ test "an exported cell written only what nothing determines is undetermined" = e
     ),
     (
       "a write of a tuple one of whose axes nothing determines",
-      checks (only
-        """
+      checks
+        (only
+          """
         effect Http Product (Host : Prefix, Method : Set)
         effect Name Prefix
 
@@ -1748,9 +1761,10 @@ test "an exported cell written only what nothing determines is undetermined" = e
           each (h => cell := [F (_ => request h "GET")]) !hosts
 
         main = println 1
-        """) [
-        "error: main.mdk:14:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
-      ],
+        """)
+        [
+          "error: main.mdk:14:14: exported binding `cell` has an authority in its type that nothing in this module determines; give `cell`, or the value it uses, a type signature that names the authority",
+        ],
     ),
     (
       "an unsigned function's own result is not a cell: it is the empty authority",
@@ -1798,17 +1812,19 @@ test "a Product's authority beside a pattern in an invariant slot is one refusal
   [
     (
       "the two are named once, each with how it compares",
-      checks (only
-        """
+      checks
+        (only
+          """
         effect Web Product (Host : Prefix, Method : Set)
 
         f : Ref (String @Web "a/*") -> Ref (String @"a/*")
         f r = r
 
         main = println 1
-        """) [
-        "error: main.mdk:4:6: authority index mismatch: \"a/*\" compares text and Host=\"a/*\" compares axis by axis; one pattern admits different strings in each, so the two are different authorities however they are spelt",
-      ],
+        """)
+        [
+          "error: main.mdk:4:6: authority index mismatch: \"a/*\" compares text and Host=\"a/*\" compares axis by axis; one pattern admits different strings in each, so the two are different authorities however they are spelt",
+        ],
     ),
     (
       "one Product's authority on both sides is one authority",
@@ -1860,12 +1876,14 @@ main = println (\{body})
     ),
     (
       "four impls",
-      checks (program (
-        ("Option Bool", "Some True") :: ("Option Char", "Some 'a'") :: two,
-        use "def",
-      )) [
-        "error: main.mdk:17:22: ambiguous instance for `Def (Option a)`: nothing here fixes `a`, so the type does not determine which impl applies; add a type annotation",
-      ],
+      checks
+        (program (
+          ("Option Bool", "Some True") :: ("Option Char", "Some 'a'") :: two,
+          use "def",
+        ))
+        [
+          "error: main.mdk:17:22: ambiguous instance for `Def (Option a)`: nothing here fixes `a`, so the type does not determine which impl applies; add a type annotation",
+        ],
     ),
   ]
 
@@ -2402,10 +2420,10 @@ test "a `test` body has the library's `Expectation`, not a type of the program s
   [
     (
       "the module's own",
-      checks (only
-        "data Expectation = Pass String String | Fail\ntest \"t\" = Pass \"a\" \"b\"\n") [
-        "error: main.mdk:2:11: type mismatch: Expectation vs test.Expectation",
-      ],
+      checks
+        (only
+          "data Expectation = Pass String String | Fail\ntest \"t\" = Pass \"a\" \"b\"\n")
+        ["error: main.mdk:2:11: type mismatch: Expectation vs test.Expectation"],
     ),
     (
       "the library's",
@@ -2442,10 +2460,10 @@ test "a type name two modules declare is printed with its module, and any other 
     ),
     (
       "a missing impl",
-      checks (twoUnits
-        "data Box a = Box a\n\ninterface Get c e where\n  get : c -> e\n\nimpl Get (Box a) a where\n  get (Box x) = x\n\nmain = println (B.second (get (Box (A.mk 7))))") [
-        "error: main.mdk:12:26: no impl of Get for (Box ma.Unit2) mb.Unit2",
-      ],
+      checks
+        (twoUnits
+          "data Box a = Box a\n\ninterface Get c e where\n  get : c -> e\n\nimpl Get (Box a) a where\n  get (Box x) = x\n\nmain = println (B.second (get (Box (A.mk 7))))")
+        ["error: main.mdk:12:26: no impl of Get for (Box ma.Unit2) mb.Unit2"],
     ),
     (
       "one of the two alone",
@@ -2455,10 +2473,10 @@ test "a type name two modules declare is printed with its module, and any other 
     ),
     (
       "a prelude type the module declares again",
-      checks (only
-        "data Option = Nope | Yep Int\n\nbad : Int\nbad = find (x => True) [1]\n\nmain = println bad\n") [
-        "error: main.mdk:4:6: type mismatch: Int vs core.Option a",
-      ],
+      checks
+        (only
+          "data Option = Nope | Yep Int\n\nbad : Int\nbad = find (x => True) [1]\n\nmain = println bad\n")
+        ["error: main.mdk:4:6: type mismatch: Int vs core.Option a"],
     ),
   ]
 
@@ -2534,31 +2552,39 @@ test "a mistake in an authority annotation is one error, which leaves the body a
   [
     (
       "a binder used in two domains",
-      checks (only
-        "effect Http Product (Host : Prefix, Method : Set)\nextern rq : (host : String) -> (method : String) -> <FFI \"c\", Http Host=host Method=method> Unit\n\nf : (x : String) -> <FFI \"c\", Http Host=x Method=x> Unit\nf x = rq x x\n\nmain = println 1\n") [
-        "error: main.mdk:4:9: authority `x` is used at labels from different domains, and one authority has one domain; name a second binder for the other label",
-      ],
+      checks
+        (only
+          "effect Http Product (Host : Prefix, Method : Set)\nextern rq : (host : String) -> (method : String) -> <FFI \"c\", Http Host=host Method=method> Unit\n\nf : (x : String) -> <FFI \"c\", Http Host=x Method=x> Unit\nf x = rq x x\n\nmain = println 1\n")
+        [
+          "error: main.mdk:4:9: authority `x` is used at labels from different domains, and one authority has one domain; name a second binder for the other label",
+        ],
     ),
     (
       "a set beside a name that ranges over patterns",
-      headlines (only
-        "extern req : (u : String) -> <FFI \"c\", Net u> Unit\n\nf : (p : String) -> String @(p | {\"evil.net/x\"}) -> <FFI \"c\", Net p> Unit\nf _ s = req s\n\nmain = println 1\n") [
-        "error: main.mdk:3:27: invalid authority in the qualifier `@(p | {\"evil.net/x\"})`: `p` ranges over patterns; write one such as `\"example.com/*\"`",
-      ],
+      headlines
+        (only
+          "extern req : (u : String) -> <FFI \"c\", Net u> Unit\n\nf : (p : String) -> String @(p | {\"evil.net/x\"}) -> <FFI \"c\", Net p> Unit\nf _ s = req s\n\nmain = println 1\n")
+        [
+          "error: main.mdk:3:27: invalid authority in the qualifier `@(p | {\"evil.net/x\"})`: `p` ranges over patterns; write one such as `\"example.com/*\"`",
+        ],
     ),
     (
       "a constructor that names its authority only in a join",
-      checks (only
-        "public export data H (p : Authority Net) = H (String @(p | \"b.com/*\"))\n\nmain = println 1\n") [
-        "error: main.mdk:1:43: constructor `H` of public type `H` names its authority parameter `p` only inside a join, which carries none of its terms, so another module could invent an authority; export `H` abstractly with `export data`, or give `H` a field that carries `p` alone",
-      ],
+      checks
+        (only
+          "public export data H (p : Authority Net) = H (String @(p | \"b.com/*\"))\n\nmain = println 1\n")
+        [
+          "error: main.mdk:1:43: constructor `H` of public type `H` names its authority parameter `p` only inside a join, which carries none of its terms, so another module could invent an authority; export `H` abstractly with `export data`, or give `H` a field that carries `p` alone",
+        ],
     ),
     (
       "a constructor that carries its authority nowhere",
-      checks (only
-        "public export data H (p : Authority Net) = H String\n\nmain = println 1\n") [
-        "error: main.mdk:1:43: constructor `H` of public type `H` carries its authority parameter `p` in no field, so another module could invent an authority; export `H` abstractly with `export data`, or give `H` a field that carries `p`",
-      ],
+      checks
+        (only
+          "public export data H (p : Authority Net) = H String\n\nmain = println 1\n")
+        [
+          "error: main.mdk:1:43: constructor `H` of public type `H` carries its authority parameter `p` in no field, so another module could invent an authority; export `H` abstractly with `export data`, or give `H` a field that carries `p`",
+        ],
     ),
     (
       "a constructor that carries it alone beside the join",
@@ -2743,18 +2769,21 @@ test "a kind error on a head whose field carries no position is at the declarati
   [
     (
       "a data head",
-      checks (only
-        "data Wrap (m : Effect -> Type -> Type) (e : Effect) a = Wrap (m e a)\nmain = println 1\n") [
-        "error: main.mdk:1:5: type parameter `m` of `Wrap` is declared with kind `Effect -> Type -> Type`, but an arrow kind containing `Effect` is allowed on interface heads only; declare it `Effect` or an Effect-free kind",
-        "error: main.mdk:1:5: type parameter `e` of `Wrap` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
-      ],
+      checks
+        (only
+          "data Wrap (m : Effect -> Type -> Type) (e : Effect) a = Wrap (m e a)\nmain = println 1\n")
+        [
+          "error: main.mdk:1:5: type parameter `m` of `Wrap` is declared with kind `Effect -> Type -> Type`, but an arrow kind containing `Effect` is allowed on interface heads only; declare it `Effect` or an Effect-free kind",
+          "error: main.mdk:1:5: type parameter `e` of `Wrap` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
+        ],
     ),
     (
       "a newtype head",
-      checks (only
-        "newtype N m (e : Effect) a = N (m e a)\nmain = println 1\n") [
-        "error: main.mdk:1:8: type parameter `e` of `N` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
-      ],
+      checks
+        (only "newtype N m (e : Effect) a = N (m e a)\nmain = println 1\n")
+        [
+          "error: main.mdk:1:8: type parameter `e` of `N` is declared `(e : Effect)` but is used as an ordinary type; drop the annotation, or move `e` into an effect position such as `Unit -> <e> a`",
+        ],
     ),
     (
       "an alias head",
@@ -2774,21 +2803,24 @@ test "a refusal against an index no signature of the binding writes says the ind
   [
     (
       "two literals of an unsigned value",
-      checks (only
-        """
+      checks
+        (only
+          """
         data QS (p : Authority FileRead) = QS (String @p)
         main =
           let r = Ref (QS "cfg/a")
           let z = QS "etc/a"
           r := z
-        """) [
-        "error: main.mdk:3:18: `main` reaches \"cfg/a\" where the value's type has the index \"etc/a\"; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from",
-      ],
+        """)
+        [
+          "error: main.mdk:3:18: `main` reaches \"cfg/a\" where the value's type has the index \"etc/a\"; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from",
+        ],
     ),
     (
       "the result of an unsigned function",
-      checks (only
-        """
+      checks
+        (only
+          """
         data H (p : Authority FileRead) = H (String @p)
         newJob x = Ref (H "cfg/a")
         v : Unit -> Unit
@@ -2796,40 +2828,46 @@ test "a refusal against an index no signature of the binding writes says the ind
           let j = newJob 1
           j := H "cfg/z"
         main = v ()
-        """) [
-        "error: main.mdk:6:9: `v` reaches \"cfg/z\" where the value's type has the index \"cfg/a\"; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from",
-      ],
+        """)
+        [
+          "error: main.mdk:6:9: `v` reaches \"cfg/z\" where the value's type has the index \"cfg/a\"; an authority in a type argument is invariant, so write an index that holds both where the type is written, or on a signature for the binding it was inferred from",
+        ],
     ),
     (
       "an index the binding's own signature writes is its declared bound",
-      checks (only
-        """
+      checks
+        (only
+          """
         data H (p : Authority FileRead) = H (String @p)
         cfg : Unit -> H "config/*"
         cfg _ = H "/etc/passwd"
         main = println 1
-        """) [
-        "error: main.mdk:3:10: `cfg` reaches \"/etc/passwd\" where its declared bound admits only \"config/*\"; stay within the bound, or widen it",
-      ],
+        """)
+        [
+          "error: main.mdk:3:10: `cfg` reaches \"/etc/passwd\" where its declared bound admits only \"config/*\"; stay within the bound, or widen it",
+        ],
     ),
     (
       "a qualifier the binding writes is its declared bound",
-      checks (only
-        """
+      checks
+        (only
+          """
         k : String @FileRead "cfg/a"
         k = "cfg/z"
         main = println k
-        """) [
-        "error: main.mdk:2:4: `k` reaches \"cfg/z\" where its declared bound admits only \"cfg/a\"; stay within the bound, or widen it",
-      ],
+        """)
+        [
+          "error: main.mdk:2:4: `k` reaches \"cfg/z\" where its declared bound admits only \"cfg/a\"; stay within the bound, or widen it",
+        ],
     ),
   ]
 
 test "a row refusal names each row as the signature wrote it" = expectEach [
   (
     "the row run is the second the signature names",
-    checks (only
-      """
+    checks
+      (only
+        """
         data Lz (e : Effect) a = Lz (Unit -> <e> a)
 
         interface GR (m : Effect -> Type -> Type) where
@@ -2842,14 +2880,16 @@ test "a row refusal names each row as the signature wrote it" = expectEach [
         k _ y = gr y
 
         main = println 1
-        """) [
-      "error: main.mdk:10:8: `k` runs the caller-chosen row <e2> where only <e> is allowed; declare it on the arrow that runs it, `-> <e2> ...`",
-    ],
+        """)
+      [
+        "error: main.mdk:10:8: `k` runs the caller-chosen row <e2> where only <e> is allowed; declare it on the arrow that runs it, `-> <e2> ...`",
+      ],
   ),
   (
     "names of the signature's own choosing",
-    checks (only
-      """
+    checks
+      (only
+        """
         data Lz (e : Effect) a = Lz (Unit -> <e> a)
 
         run : Lz r a -> <r> a
@@ -2859,9 +2899,10 @@ test "a row refusal names each row as the signature wrote it" = expectEach [
         k _ y = run y
 
         main = println 1
-        """) [
-      "error: main.mdk:7:8: `k` runs the caller-chosen row <s> where only <r> is allowed; declare it on the arrow that runs it, `-> <s> ...`",
-    ],
+        """)
+      [
+        "error: main.mdk:7:8: `k` runs the caller-chosen row <s> where only <r> is allowed; declare it on the arrow that runs it, `-> <s> ...`",
+      ],
   ),
 ]
 
@@ -3144,17 +3185,17 @@ test "a performing local used at two types says why it keeps one" =
     ),
     (
       "a missing impl",
-      helps (bound
-        "  let held = made\n  println (held + 1)\n  println (held ++ \"x\")\n") [
-        help,
-      ],
+      helps
+        (bound
+          "  let held = made\n  println (held + 1)\n  println (held ++ \"x\")\n")
+        [help],
     ),
     (
       "a where member",
-      helps (only
-        "\{makePrelude}both : Unit -> <Stdout> (Int, String)\nboth () = (held + 1, held ++ \"x\")\n  where\n    held = made\n\nmain = println (both ())\n") [
-        help,
-      ],
+      helps
+        (only
+          "\{makePrelude}both : Unit -> <Stdout> (Int, String)\nboth () = (held + 1, held ++ \"x\")\n  where\n    held = made\n\nmain = println (both ())\n")
+        [help],
     ),
     (
       "the function the help names",
@@ -3171,10 +3212,12 @@ test "a performing local used at two types says why it keeps one" =
     ),
     (
       "a local of one type in any case",
-      helps (only
-        "main =\n  let held = getEnv \"A\"\n  println (held == Some \"x\")\n  println (stringLength held)\n") [
-        "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`",
-      ],
+      helps
+        (only
+          "main =\n  let held = getEnv \"A\"\n  println (held == Some \"x\")\n  println (stringLength held)\n")
+        [
+          "one side is an `Option` of the other, a value that may be absent; match on `Some` and `None`, or give a default with `optionOr`",
+        ],
     ),
   ]
 
@@ -3218,17 +3261,19 @@ test "an error in an impl's head or `requires` is reported at the impl, once" =
     ),
     (
       "in the head",
-      headlines (only
-        "data Lz (e : Effect) a = Lz a\ninterface V a where\n  v : a -> Int\nimpl V (Lz Int a) where\n  v x = 1\nmain = println (v (Lz 1 : Lz <> Int))\n") [
-        "error: main.mdk:4:11: \{kind}",
-      ],
+      headlines
+        (only
+          "data Lz (e : Effect) a = Lz a\ninterface V a where\n  v : a -> Int\nimpl V (Lz Int a) where\n  v x = 1\nmain = println (v (Lz 1 : Lz <> Int))\n")
+        ["error: main.mdk:4:11: \{kind}"],
     ),
     (
       "a type for an authority in the head",
-      headlines (only
-        "data Handle (p : Authority FileRead) = Handle Int\nimpl Eq (Handle Int) where\n  eq _ _ = True\nmain = println 1\n") [
-        "error: main.mdk:2:16: `Int` is a type, but this slot is `Authority FileRead`; write an authority here: a binder's name, a literal of the label's domain, or `*`",
-      ],
+      headlines
+        (only
+          "data Handle (p : Authority FileRead) = Handle Int\nimpl Eq (Handle Int) where\n  eq _ _ = True\nmain = println 1\n")
+        [
+          "error: main.mdk:2:16: `Int` is a type, but this slot is `Authority FileRead`; write an authority here: a binder's name, a literal of the label's domain, or `*`",
+        ],
     ),
     (
       "a goal the clause does not explain",
@@ -3260,39 +3305,40 @@ test "a row an alias brings is printed as its use gives it, with the alias" =
   expectEach [
     (
       "two rows of a result",
-      checks (using
-        "type NN (e : Effect) a = <> (<e> a)"
-        "NN <Stdout, Env \"HOME\"> Int"
-        "1") [
-        under "Stdout, Env \"HOME\"" "NN",
-      ],
+      checks
+        (using
+          "type NN (e : Effect) a = <> (<e> a)"
+          "NN <Stdout, Env \"HOME\"> Int"
+          "1")
+        [under "Stdout, Env \"HOME\"" "NN"],
     ),
     (
       "a row on no arrow",
-      checks (using
-        "type MM (e : Effect) a = List (<e> a)"
-        "MM <Stdout> Int"
-        "[1]") [
-        stray "3:11" "Stdout" "MM",
-      ],
+      checks
+        (using "type MM (e : Effect) a = List (<e> a)" "MM <Stdout> Int" "[1]")
+        [stray "3:11" "Stdout" "MM"],
     ),
     (
       "an authority the use gives",
-      checks (using
-        "type RD (p : Authority FileRead) a = List (<FileRead p> a)"
-        "RD \"a/*\" Int"
-        "[1]") [
-        "error: main.mdk:1:44: the row <FileRead p> is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <FileRead p> B`",
-      ],
+      checks
+        (using
+          "type RD (p : Authority FileRead) a = List (<FileRead p> a)"
+          "RD \"a/*\" Int"
+          "[1]")
+        [
+          "error: main.mdk:1:44: the row <FileRead p> is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <FileRead p> B`",
+        ],
     ),
     (
       "an alias of an alias",
-      headlines (using
-        "type In (e : Effect) a = <e> a\ntype Out (r : Effect) a = List (In <Env \"HOME\" | r> a)"
-        "Out <Stdout> Int"
-        "[1]") [
-        "error: main.mdk:2:32: the row <Env \"HOME\" | r>, which the alias `In` brings, is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <Env \"HOME\" | r> B`",
-      ],
+      headlines
+        (using
+          "type In (e : Effect) a = <e> a\ntype Out (r : Effect) a = List (In <Env \"HOME\" | r> a)"
+          "Out <Stdout> Int"
+          "[1]")
+        [
+          "error: main.mdk:2:32: the row <Env \"HOME\" | r>, which the alias `In` brings, is on no arrow here, so nothing would carry it; write it before the result of the arrow that performs it, as in `A -> <Env \"HOME\" | r> B`",
+        ],
     ),
     (
       "a row the alias passes to an arrow",

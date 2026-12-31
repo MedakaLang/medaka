@@ -72,13 +72,12 @@ opened = counter "regions: opened "
 -- the runtime reads the environment at the first one and prints the counters
 -- as the program ends.
 offered : List String -> <Exec, IO, FileRead> Result String Bool
-offered command = match boundedVerbSeconds 300 "env" (modeEnv ++ command)
-  Err e => Err e
-  Ok (code, _, err) =>
-    if code == 127 then
-      Err "env found no program"
-    else
-      Ok (contains "regions: opened " err)
+offered command = do
+  (code, _, err) <- boundedVerbSeconds 300 "env" (modeEnv ++ command)
+  if code == 127 then
+    Err "env found no program"
+  else
+    Ok (contains "regions: opened " err)
 
 onLinux : Unit -> <Exec> Bool
 onLinux () = match boundedVerbSeconds 60 "uname" ["-s"]
@@ -714,18 +713,20 @@ test "regions: a site entered again inside itself is counted once, and the censu
         ]),
       whereOffered
         [bin]
-        (_ => withCounters bin (modeEnv
-          ++ ["MEDAKA_REGIONS_SITES=reentered.step"]) (err =>
-          let count field = siteCount field "reentered.step" err
-          expectAll [
-            labelFail
-              "regions inside regions"
-              (expectAtLeast 2 (count "regions ")),
-            labelFail "cells" (expectAtLeast 384000 (count "arena bytes ")),
-            labelFail
-              "alone"
-              (expectEqual (count "arena bytes ") (count "alone ")),
-          ])),
+        (_ => withCounters
+          bin
+          (modeEnv ++ ["MEDAKA_REGIONS_SITES=reentered.step"])
+          (err =>
+            let count field = siteCount field "reentered.step" err
+            expectAll [
+              labelFail
+                "regions inside regions"
+                (expectAtLeast 2 (count "regions ")),
+              labelFail "cells" (expectAtLeast 384000 (count "arena bytes ")),
+              labelFail
+                "alone"
+                (expectEqual (count "arena bytes ") (count "alone ")),
+            ])),
     ])
 
 -- The census's line for the function `name` of the fixture `program`, after
@@ -779,16 +780,18 @@ test "regions: a call under more than 4,096 open ones is counted, and opens a re
           ]),
       whereOffered
         [bin]
-        (_ => withCounters bin (modeEnv
-          ++ ["MEDAKA_REGIONS_SITES=deep.measure"]) (err =>
-          let count field = siteCount field "deep.measure" err
-          expectAll [
-            labelFail "regions" (expectEqual 60 (count "regions ")),
-            labelFail "cells" (expectAtLeast 384000 (count "arena bytes ")),
-            labelFail
-              "calls that opened none"
-              (expectEqual 0 (count "skipped ")),
-          ])),
+        (_ => withCounters
+          bin
+          (modeEnv ++ ["MEDAKA_REGIONS_SITES=deep.measure"])
+          (err =>
+            let count field = siteCount field "deep.measure" err
+            expectAll [
+              labelFail "regions" (expectEqual 60 (count "regions ")),
+              labelFail "cells" (expectAtLeast 384000 (count "arena bytes ")),
+              labelFail
+                "calls that opened none"
+                (expectEqual 0 (count "skipped ")),
+            ])),
     ])
 
 -- The fixture drops an array of 64 MB and then runs through some hundreds of
@@ -861,22 +864,24 @@ test "regions: a site's line counts its calls that opened no region" = withScrat
                   siteCount "regions " "chain.scratch" err,
                   siteCount "skipped " "chain.scratch" err,
                 ))),
-          withCounters bin (modeEnv
-            ++ ["MEDAKA_REGIONS_SITES=chain.scratch"]) (err =>
-            labelFail
-              "listed alone"
-              (expectEqual
-                (1500, 0)
-                (
-                  siteCount "regions " "chain.scratch" err,
-                  siteCount "skipped " "chain.scratch" err,
-                ))),
+          withCounters
+            bin
+            (modeEnv ++ ["MEDAKA_REGIONS_SITES=chain.scratch"])
+            (err =>
+              labelFail
+                "listed alone"
+                (expectEqual
+                  (1500, 0)
+                  (
+                    siteCount "regions " "chain.scratch" err,
+                    siteCount "skipped " "chain.scratch" err,
+                  ))),
         ]),
     ])
 
 -- ── the profile ──────────────────────────────────────────────────────────
 
--- `medaka` with `argv`, for a verb that ends with code 0.
+-- medaka with `argv`, for a verb that ends with code 0.
 verbOk : String -> List String -> <Exec, IO, FileRead> Expectation
 verbOk what argv = match boundedVerbSeconds 600 (medakaBin ()) argv
   Err e => fail "could not spawn \{what}: \{e}"

@@ -1,5 +1,5 @@
 # META
-source_lines=1385
+source_lines=1377
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted property-test runner.
@@ -12,7 +12,7 @@ stages=DESUGAR,MARK
 --
 -- Generation draws from the shared structural RNG policy, seeded by
 -- `--seed`/`seedPropRng` and isolated from the program under test — it does
--- NOT go through eval.mdk's `randomInt`/`randomBool` externs, which use a
+-- NOT go through the evaluator's `randomInt`/`randomBool` externs, which use a
 -- separate SplitMix64 generator for the program's own `random*` calls.  A
 -- Structural draws and structural shrink candidates use the same policy as the
 -- native property probe. Custom Arbitrary methods remain program code and may
@@ -25,11 +25,12 @@ import frontend.ast.{
   PropParam(..),
   Ty(..),
 }
-import eval.eval.{
-  Value(..), EvalEnv(..), EnvFrame(..), apply, eval, extendEnv, envFrameCells,
-  force, lookupEnv, lookupRuntimeBinding, ppValue, readOutput,
-  recordCreateValue, resetOutput
-}
+import eval.value.{Value(..), EvalEnv(..), EnvFrame(..), force}
+import eval.render.{ppValue}
+import eval.env.{extendEnv, envFrameCells, lookupEnv, lookupRuntimeBinding}
+import eval.records.{recordCreateValue}
+import eval.expr.{apply, eval}
+import eval.output.{readOutput, resetOutput}
 import tools.doctest.{printedUnder}
 import support.util.{joinWith, listLen, lookupAssoc, isEmptyL, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
@@ -83,18 +84,9 @@ substringMatch needle haystack = isSome (stringIndexOf needle haystack)
 -- ── RNG wrappers (call the eval externs through tiny Medaka shims) ───────────
 -- The externs are bound by name in the eval frame, but prop_runner runs OUTSIDE
 -- the evaluated program — so we re-implement the same LCG draws here over a
--- PRIVATE ref (`propRngStateRef`), NOT `eval.mdk`'s `rngStateRef`.
---
--- `rngStateRef` is the SAME ref the evaluated program's own
--- `randomInt`/`randomBool` externs draw from — sharing it here would mean
--- `medaka test --seed <n>` perturbs the interpreter's supposedly-independent
--- random draws for a program under test, which contradicts the settled "the
--- interpreter is a pure deterministic oracle" decision (a --seed run of one
--- prop must not change what a DIFFERENT prop or the program itself draws).
--- Same initial value (123456789) as `rngStateRef`, so an UNSEEDED run is
--- byte-identical to before this split whenever the program under test makes no
--- random draws of its own (the overwhelming majority of props) — this is a
--- behavior-preserving refactor except for the exact perturbation case it closes.
+-- PRIVATE ref (`propRngStateRef`).  The program's own `randomInt`/`randomBool`
+-- externs draw from the streams of eval/random_externs.mdk, so a `--seed` run of
+-- one prop changes neither what another prop draws nor what the program draws.
 propRngStateRef : Ref Int
 propRngStateRef = Ref 123456789
 
@@ -114,7 +106,7 @@ customSeedRef : Ref Int
 customSeedRef = Ref 123456789
 
 -- `--seed <n>`: reseed the prop runner's own RNG before running. Never touches
--- `rngStateRef`. The shared policy reduces the draw state into its safe
+-- the program's streams. The shared policy reduces the draw state into its safe
 -- 31-bit range; replay metadata retains the original integer seed.
 export
 seedPropRng : Int -> Unit
@@ -1391,7 +1383,12 @@ hasProps decls = any isProp decls
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "PropParam" true) (mem "Ty" true))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "apply" false) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false) (mem "ppValue" false) (mem "readOutput" false) (mem "recordCreateValue" false) (mem "resetOutput" false))))
+(DUse false (UseGroup ("eval" "value") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "force" false))))
+(DUse false (UseGroup ("eval" "render") ((mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "env") ((mem "extendEnv" false) (mem "envFrameCells" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false))))
+(DUse false (UseGroup ("eval" "records") ((mem "recordCreateValue" false))))
+(DUse false (UseGroup ("eval" "expr") ((mem "apply" false) (mem "eval" false))))
+(DUse false (UseGroup ("eval" "output") ((mem "readOutput" false) (mem "resetOutput" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "printedUnder" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "isEmptyL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
@@ -1754,7 +1751,12 @@ hasProps decls = any isProp decls
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "PropParam" true) (mem "Ty" true))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "apply" false) (mem "eval" false) (mem "extendEnv" false) (mem "envFrameCells" false) (mem "force" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false) (mem "ppValue" false) (mem "readOutput" false) (mem "recordCreateValue" false) (mem "resetOutput" false))))
+(DUse false (UseGroup ("eval" "value") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" true) (mem "force" false))))
+(DUse false (UseGroup ("eval" "render") ((mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "env") ((mem "extendEnv" false) (mem "envFrameCells" false) (mem "lookupEnv" false) (mem "lookupRuntimeBinding" false))))
+(DUse false (UseGroup ("eval" "records") ((mem "recordCreateValue" false))))
+(DUse false (UseGroup ("eval" "expr") ((mem "apply" false) (mem "eval" false))))
+(DUse false (UseGroup ("eval" "output") ((mem "readOutput" false) (mem "resetOutput" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "printedUnder" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "isEmptyL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))

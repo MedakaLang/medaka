@@ -26,7 +26,7 @@ import time.date.{
   year,
 }
 import int.{floorMod}
-import test.{expectAll, expectAtLeast, expectEqual}
+import test.{expectAll, expectAtLeast, expectEqual, expectNone}
 
 -- # Helpers
 
@@ -85,19 +85,19 @@ test "fromYmd accepts the first and last day of each month of a leap year" =
       [1..=12])
 
 test "fromYmd refuses a month outside 1 to 12" = expectAll [
-  expectEqual None (fromYmd 2024 0 5),
-  expectEqual None (fromYmd 2024 13 5),
-  expectEqual None (fromYmd 2024 (-1) 5),
+  expectNone (fromYmd 2024 0 5),
+  expectNone (fromYmd 2024 13 5),
+  expectNone (fromYmd 2024 (-1) 5),
 ]
 
 test "fromYmd refuses a day the month does not have" = expectAll [
-  expectEqual None (fromYmd 2024 3 0),
-  expectEqual None (fromYmd 2024 3 32),
-  expectEqual None (fromYmd 2023 4 31),
-  expectEqual None (fromYmd 2023 2 29),
-  expectEqual None (fromYmd 2024 2 30),
-  expectEqual None (fromYmd 1900 2 29),
-  expectEqual None (fromYmd 2024 3 (-1)),
+  expectNone (fromYmd 2024 3 0),
+  expectNone (fromYmd 2024 3 32),
+  expectNone (fromYmd 2023 4 31),
+  expectNone (fromYmd 2023 2 29),
+  expectNone (fromYmd 2024 2 30),
+  expectNone (fromYmd 1900 2 29),
+  expectNone (fromYmd 2024 3 (-1)),
 ]
 
 test "fromYmd keeps February 29th in a year divisible by 400" =
@@ -106,10 +106,10 @@ test "fromYmd keeps February 29th in a year divisible by 400" =
 test "fromYmd accepts years from -999999 to 999999 and no others" = expectAll [
   expectEqual (Some (999999, 12, 31)) (map ymd (fromYmd 999999 12 31)),
   expectEqual (Some (-999999, 1, 1)) (map ymd (fromYmd (-999999) 1 1)),
-  expectEqual None (fromYmd 1000000 1 1),
-  expectEqual None (fromYmd (-1000000) 12 31),
-  expectEqual None (fromYmd 4000000000000000000 1 1),
-  expectEqual None (fromYmd (-4000000000000000000) 1 1),
+  expectNone (fromYmd 1000000 1 1),
+  expectNone (fromYmd (-1000000) 12 31),
+  expectNone (fromYmd 4000000000000000000 1 1),
+  expectNone (fromYmd (-4000000000000000000) 1 1),
 ]
 
 prop "fromYmd accepts exactly the days the month table has" (y : Int) (m : Int) (d : Int) =
@@ -389,27 +389,27 @@ test "parseIso reads what formatIso writes" = expectAll [
 ]
 
 test "parseIso refuses a day the month does not have" = expectAll [
-  expectEqual None (parseIso "2023-02-29"),
-  expectEqual None (parseIso "2024-02-30"),
-  expectEqual None (parseIso "2024-04-31"),
-  expectEqual None (parseIso "2024-13-01"),
-  expectEqual None (parseIso "2024-00-10"),
-  expectEqual None (parseIso "2024-01-00"),
+  expectNone (parseIso "2023-02-29"),
+  expectNone (parseIso "2024-02-30"),
+  expectNone (parseIso "2024-04-31"),
+  expectNone (parseIso "2024-13-01"),
+  expectNone (parseIso "2024-00-10"),
+  expectNone (parseIso "2024-01-00"),
 ]
 
 test "parseIso refuses text formatIso never writes" = expectAll [
-  expectEqual None (parseIso "2024-3-5"),
-  expectEqual None (parseIso "24-03-05"),
-  expectEqual None (parseIso "2024-03-05 "),
-  expectEqual None (parseIso " 2024-03-05"),
-  expectEqual None (parseIso "2024-03-05T00:00:00Z"),
-  expectEqual None (parseIso "2024/03/05"),
-  expectEqual None (parseIso "20240305"),
-  expectEqual None (parseIso "+2024-03-05"),
-  expectEqual None (parseIso "-0000-01-01"),
-  expectEqual None (parseIso "10000-01-01"),
-  expectEqual None (parseIso "+1000000-01-01"),
-  expectEqual None (parseIso ""),
+  expectNone (parseIso "2024-3-5"),
+  expectNone (parseIso "24-03-05"),
+  expectNone (parseIso "2024-03-05 "),
+  expectNone (parseIso " 2024-03-05"),
+  expectNone (parseIso "2024-03-05T00:00:00Z"),
+  expectNone (parseIso "2024/03/05"),
+  expectNone (parseIso "20240305"),
+  expectNone (parseIso "+2024-03-05"),
+  expectNone (parseIso "-0000-01-01"),
+  expectNone (parseIso "10000-01-01"),
+  expectNone (parseIso "+1000000-01-01"),
+  expectNone (parseIso ""),
 ]
 
 prop "parseIso inverts formatIso" (n : Int) =

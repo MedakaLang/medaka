@@ -20,13 +20,13 @@ import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
 import driver.profile_select.{carryManifestProfile}
-import eval.eval.{currentEvalFile}
+import eval.abort.{currentEvalFile}
 import tools.doctest.{
   RunResult, Engine, engineName, DoctestBatch, hasUseDecls, exampleExpected,
   printNotRun
 }
 import tools.native_probe.{NativeArmResults, runMergedNativeArms}
-import tools.probe_backend.{probeBackendOf}
+import tools.probe_backend.{ProbeSubject(..), probeBackendOf}
 import tools.prop_runner.{hasProps}
 import tools.test_pins.{TargetPins}
 import tools.test_pins_report.{
@@ -359,9 +359,7 @@ nativeRunsFor merging run trees batch = do
   backend <- probeBackendOf engine
   Some
     (runMergedNativeArms
-      backend
-      run.target.path
-      run.target.source
+      (ProbeSubject backend run.target.path run.target.source)
       (if isNonEmptyL batch.examples then Some batch else None)
       (nativeTestArmsOf run.options run.target run.pins engine)
       (nativePropPhase run.options run.target run.pins engine trees))

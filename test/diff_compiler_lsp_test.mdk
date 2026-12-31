@@ -32,7 +32,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
                 ["byte-pinned", "not rewritten"]
                 (render (optionOr JNull (replyTo 1 objs))),
             ),
-            ("pinned has no result", expectEqual None (resultTo 1 objs)),
+            ("pinned has no result", expectNone (resultTo 1 objs)),
             (
               "clean pinned file earns no edit",
               expectEqual (Some (jArray [])) (resultTo 2 objs),
@@ -47,8 +47,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
 {- | The LSP differential suite — every request set, every golden — as one
    runner over a table of properties.
 
-   Three shell gates used to do this, 1,083 lines between them, each carrying
-   its own copy of the same four mechanisms: frame a JSON-RPC message with a
+   Every row shares four mechanisms: frame a JSON-RPC message with a
    byte-counted `Content-Length`, feed the whole framed stream to one
    `medaka lsp` process, split the framed responses back apart, and compare
    the decoded objects against a committed golden. The mechanisms are the
@@ -69,7 +68,7 @@ test "formatting a byte-pinned file answers an error, not edits" = withScratchDi
    | `b3-formatting` | didOpen an unformatted buffer, formatting | one whole-document `TextEdit` whose `newText` is `medaka fmt`'s answer |
    | `b3-formatting-clean` | didOpen a formatted buffer, formatting | `[]` — an already-formatted document earns no edit |
    | `b4-providers` | `initialize` | hover, completion and inlayHint are advertised |
-   | `b4-hover` | didOpen, hover on `double` | a Markdown `name : type`, rendered by `ppScheme` |
+   | `b4-hover` | didOpen, hover on `double` | a Markdown `name : type`, rendered by ppScheme |
    | `b4-hover-off-identifier` | didOpen, hover on `=` | `null`, not the nearest identifier |
    | `b4-completion-prefix` | didOpen, completion after `doub` | the prefix-filtered candidate set, with kinds and details |
    | `b4-completion-empty-prefix` | didOpen, completion at column 0 | the WHOLE typecheck env, this buffer's own names included |
@@ -160,6 +159,7 @@ import compiler_cli_test_support.{
   elems,
   diagsOf,
   uriOf,
+  positionJson,
 }
 import fs.{makeDirAll}
 import json.{
@@ -182,14 +182,8 @@ import string.{
 }
 import percent.{encodeString}
 import test.{
-  Expectation,
-  fail,
-  pass,
-  expectAll,
-  expectTrue,
-  expectEach,
-  expectEqual,
-  expectTextContainsAll,
+  Expectation, fail, pass, expectAll, expectTrue, expectEach, expectEqual,
+  expectTextContainsAll, expectFalse, expectNone
 }
 import test_process.{makeSymlink, medakaBin, medakaRoot, withScratchDir}
 
@@ -727,13 +721,12 @@ gradePlaces s =
     map
       (i => (strField "label" i, intField "kind" i))
       (itemsOf (resultTo n s.objs))
-  somes
-    (map
-      ((n, written, want) =>
-        unless
-          (sort (offered n) == want)
-          "`\{written}` offered \{debug (sort (offered n))}, expected \{debug want}")
-      placeAsks)
+  filterMap
+    ((n, written, want) =>
+      unless
+        (sort (offered n) == want)
+        "`\{written}` offered \{debug (sort (offered n))}, expected \{debug want}")
+    placeAsks
 
 -- # A constructor's scheme
 
@@ -843,13 +836,12 @@ gradeHighlights s =
         Some p => (intField "line" p, intField "character" p)
         None => (0 - 1, 0 - 1))
       (elems (resultTo n s.objs))
-  somes
-    (map
-      ((n, at, want) =>
-        unless
-          (starts n == want)
-          "highlight at \{debug at} is \{debug (starts n)}, expected \{debug want}")
-      highlightAsks)
+  filterMap
+    ((n, at, want) =>
+      unless
+        (starts n == want)
+        "highlight at \{debug at} is \{debug (starts n)}, expected \{debug want}")
+    highlightAsks
 
 bindingUserSrc : String
 bindingUserSrc =
@@ -1648,7 +1640,7 @@ probes = [
           ++ map (hoverRow uri) ctorHovers
           ++ [bye],
     oracle = NoOracle,
-    grade = s => somes (map ((n, _, _, want) => hoverIs s n want) ctorHovers),
+    grade = s => filterMap ((n, _, _, want) => hoverIs s n want) ctorHovers,
   },
   Probe {
     name = "hover-rejected-program",
@@ -1663,7 +1655,7 @@ probes = [
             rejectedSrcs
           ++ [bye],
     oracle = NoOracle,
-    grade = s => somes (map ((n, _) => hoverIs s n "ok : Int") rejectedSrcs),
+    grade = s => filterMap ((n, _) => hoverIs s n "ok : Int") rejectedSrcs,
   },
   Probe {
     name = "highlight-one-binding",
@@ -1698,8 +1690,7 @@ probes = [
           ++ map (hoverRow uri) ambiguousHovers
           ++ [bye],
     oracle = NoOracle,
-    grade =
-      s => somes (map ((n, _, _, want) => hoverIs s n want) ambiguousHovers),
+    grade = s => filterMap ((n, _, _, want) => hoverIs s n want) ambiguousHovers,
   },
   Probe {
     name = "definition-by-binding",
@@ -1822,29 +1813,28 @@ gradeInitialize s = match replyTo 1 s.objs
 gradeProviders : List (String, Option Json) -> Seen -> List String
 gradeProviders wanted s = match dig ["result", "capabilities"] (initReply s)
   None => ["the initialize reply carries no capabilities"]
-  Some caps => somes (map (advertised caps) wanted)
+  Some caps => filterMap (advertised caps) wanted
 
 initReply : Seen -> Json
-initReply s = match replyTo 1 s.objs
-  Some init => init
-  None => JNull
+initReply s = optionOr JNull (replyTo 1 s.objs)
 
 advertised : Json -> (String, Option Json) -> Option String
 advertised caps (key, want) = match get key caps
   None => Some "the capabilities do not advertise \{key}"
-  Some got => match want
-    None => None
-    Some v => unless (got == v) "\{key} is \{render got}, expected \{render v}"
+  Some got =>
+    flatMap
+      (v => unless (got == v) "\{key} is \{render got}, expected \{render v}")
+      want
 
 gradeClean : Seen -> List String
 gradeClean s = match publishes s.objs
   [] => ["the server published no diagnostics for the opened buffer"]
   pub :: _ => somes [
     unless
-      (diagsOf pub == [])
+      (isEmpty (diagsOf pub))
       "a clean buffer published \{intToString (length (diagsOf pub))} diagnostics",
     unless
-      (oracleDiags s == [])
+      (isEmpty (oracleDiags s))
       "medaka check --json reports diagnostics on the same source, so the fixture is not clean",
   ]
 
@@ -1883,7 +1873,7 @@ gradeDidChange : Seen -> List String
 gradeDidChange s = match publishes s.objs
   [first, second] => somes [
     unless
-      (diagsOf first == [])
+      (isEmpty (diagsOf first))
       "the didOpen of a clean buffer published a diagnostic",
     unless
       (length (diagsOf second) == 1)
@@ -2026,7 +2016,7 @@ gradeDocumentSymbol s =
   let mine = map symbolSkeleton (elems (resultTo 2 s.objs))
   let theirs = map symbolSkeleton (elems (resultTo 2 s.gold))
   somes [
-    unless (mine /= []) "documentSymbol returned no symbols at all",
+    unless (not (isEmpty mine)) "documentSymbol returned no symbols at all",
     unless
       (mine == theirs)
       "the outline differs from the golden\n  got:  \{join " " mine}\n  want: \{join " " theirs}",
@@ -2110,9 +2100,7 @@ hoverKind idn objs = match replyTo idn objs
    comparison — the reply would grow a field the golden never recorded and
    every assertion would still hold. -}
 hoverContents : Int -> List Json -> Option Json
-hoverContents idn objs = match replyTo idn objs
-  None => None
-  Some o => dig ["result", "contents"] o
+hoverContents idn objs = flatMap (dig ["result", "contents"]) (replyTo idn objs)
 
 gradeHover : Seen -> List String
 gradeHover s = somes [
@@ -2213,9 +2201,11 @@ gradeInlay s =
       (sort (map hintKey mine)
         == sort (map hintKey (elems (resultTo 4 s.gold))))
       "the hints differ from the golden\n  got:  \{debug (sort (map hintKey mine))}\n  want: \{debug (sort (map hintKey (elems (resultTo 4 s.gold))))}",
-    unless (onLine 0 /= []) "the unsignatured `double` earned no hint",
-    unless (onLine 1 == []) "the signature line of `triple` earned a hint",
-    unless (onLine 2 == []) "the already-signatured `triple` earned a hint",
+    unless
+      (not (isEmpty (onLine 0)))
+      "the unsignatured `double` earned no hint",
+    unless (isEmpty (onLine 1)) "the signature line of `triple` earned a hint",
+    unless (isEmpty (onLine 2)) "the already-signatured `triple` earned a hint",
     unless
       (map hintChar (onLine 4) == [11])
       "the `export quad` hint sits at column \{debug (map hintChar (onLine 4))}, not 11 — the end of the NAME, not the end of the `export` keyword",
@@ -2223,7 +2213,7 @@ gradeInlay s =
 
 gradeShadowedLocal : Seen -> List String
 gradeShadowedLocal s =
-  somes (map (localIsInt s) [(7, "the use"), (8, "the binder")])
+  filterMap (localIsInt s) [(7, "the use"), (8, "the binder")]
 
 localIsInt : Seen -> (Int, String) -> Option String
 localIsInt s (idn, which) =
@@ -2235,12 +2225,10 @@ localIsInt s (idn, which) =
       "\{which} of the local `count` hovers as \{debug v}, expected the local's own `count : Int`"
 
 gradeNoLocalControl : Seen -> List String
-gradeNoLocalControl s =
-  somes
-    (map (preludeScheme s) [
-      (9, "with no local anywhere"),
-      (10, "with a local in another decl"),
-    ])
+gradeNoLocalControl s = filterMap (preludeScheme s) [
+  (9, "with no local anywhere"),
+  (10, "with a local in another decl"),
+]
 
 preludeScheme : Seen -> (Int, String) -> Option String
 preludeScheme s (idn, which) =
@@ -2286,7 +2274,7 @@ gradeCold s =
     unless
       (hintLabels 4 3 s == [": Int"])
       "the unsignatured `bad` earned \{debug (hintLabels 4 3 s)}, expected [\": Int\"]",
-    unless (hintLabels 4 1 s == []) "the signatured `level6` earned a hint",
+    unless (isEmpty (hintLabels 4 1 s)) "the signatured `level6` earned a hint",
   ]
 
 gradeInlayProject : Seen -> List String
@@ -2410,13 +2398,10 @@ test "semantic token positions use UTF-16" =
       ),
     ]
 
-coordPos : Int -> Int -> Json
-coordPos line col = jObject [("line", JInt line), ("character", JInt col)]
-
 coordRange : Int -> Int -> Int -> Json
 coordRange line start end = jObject [
-  ("start", coordPos line start),
-  ("end", coordPos line end),
+  ("start", positionJson line start),
+  ("end", positionJson line end),
 ]
 
 coordLocation : String -> Int -> Int -> Int -> Json
@@ -3055,9 +3040,9 @@ test "an import fault in another module of the entry's own package is published 
 
 -- A project whose manifest names a directory that does not exist.
 packageFaultProject : String -> <FileWrite, IO> Result String Unit
-packageFaultProject dir = match mapErr display (makeDirAll (dir ++ "/app"))
-  Err e => Err e
-  Ok _ => layOut dir [
+packageFaultProject dir = do
+  _ <- mapErr display (makeDirAll (dir ++ "/app"))
+  layOut dir [
     (
       "app/medaka.toml",
       """
@@ -3612,10 +3597,10 @@ internalBufferRow : Grant ->
   (String -> List Json -> List (String, Expectation)) ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
-internalBufferRow grant msgs rows = projectRows (internalSoloProject
-  grant
-  internalMain) msgs (_ uri objs =>
-  rows uri objs)
+internalBufferRow grant msgs rows = projectRows
+  (internalSoloProject grant internalMain)
+  msgs
+  (_ uri objs => rows uri objs)
 
 test "an internal extern in a buffer of a project without the grant is refused at its use" =
   withScratchDir
@@ -3990,43 +3975,43 @@ test "a buffer that does not parse is judged against its package graph" = withSc
 
 -- The code and first line of each diagnostic of the last publication on [uri].
 codesAndLines : List Json -> String -> List (Option Json, Option Json)
-codesAndLines objs uri = map
-  (d => (
-    get "code" d,
-    andThen (andThen (get "range" d) (get "start")) (get "line"),
-  ))
-  (onUri objs uri)
+codesAndLines objs uri =
+  map
+    (d => (
+      get "code" d,
+      andThen (andThen (get "range" d) (get "start")) (get "line"),
+    ))
+    (onUri objs uri)
 
-test "a buffer that does not parse shows each syntax error, and the errors of the rest" =
-  withScratchDir
-    (dir =>
-      let uri = "file://\{realDir dir}/main.mdk"
-      let body = "f x = x $ 1\n\ng x = nosuch x\n\nh x = x $ 2\n\nk : Int -> String\nk n = n + 1\n"
-      let shown text =
-        let (errors, out) = drive [didOpenMsg uri text, bye]
-        map (objs => (errors, codesAndLines objs uri)) (decodeFrames out)
-      let expected line =
-        let at code n = (Some (JString code), Some (JInt (line + n)))
-        Ok
-          (
-            [],
-            [
-              at "L-HS-DOLLAR" 0,
-              at "L-HS-DOLLAR" 4,
-              at "R-UNBOUND" 2,
-              at "T-TYPE-MISMATCH" 7,
-            ],
-          )
-      expectEach [
-        (
-          "a buffer without imports",
-          expectEqual (expected 0) (shown body),
-        ),
-        (
-          "a buffer with one",
-          expectEqual (expected 2) (shown "import list.{sort}\n\n\{body}"),
-        ),
-      ])
+test "a buffer that does not parse shows each syntax error, and the errors of the rest" = withScratchDir
+  (dir =>
+    let uri = "file://\{realDir dir}/main.mdk"
+    let body =
+      "f x = x $ 1\n\ng x = nosuch x\n\nh x = x $ 2\n\nk : Int -> String\nk n = n + 1\n"
+    let shown text =
+      let (errors, out) = drive [didOpenMsg uri text, bye]
+      map (objs => (errors, codesAndLines objs uri)) (decodeFrames out)
+    let expected line =
+      let at code n = (Some (JString code), Some (JInt (line + n)))
+      Ok (
+        [],
+        [
+          at "L-HS-DOLLAR" 0,
+          at "L-HS-DOLLAR" 4,
+          at "R-UNBOUND" 2,
+          at "T-TYPE-MISMATCH" 7,
+        ],
+      )
+    expectEach [
+      (
+        "a buffer without imports",
+        expectEqual (expected 0) (shown body),
+      ),
+      (
+        "a buffer with one",
+        expectEqual (expected 2) (shown "import list.{sort}\n\n\{body}"),
+      ),
+    ])
 
 -- An importer of `dep`'s module `m`.
 depMMain : String
@@ -4811,14 +4796,17 @@ test "malformed editor sources do not crash semantic token requests" =
       ("process", expectEqual [] errors),
       (
         "responses",
-        expectEqual 3 (length (filter (obj => isSome (get "id" obj)) objs)),
+        expectEqual 3 (count (obj => isSome (get "id" obj)) objs),
       ),
     ]
 
 formatEdit : Int -> Int -> String -> Json
 formatEdit line col text = jArray [
   jObject [
-    ("range", jObject [("start", coordPos 0 0), ("end", coordPos line col)]),
+    (
+      "range",
+      jObject [("start", positionJson 0 0), ("end", positionJson line col)],
+    ),
     ("newText", JString text),
   ],
 ]
@@ -4852,7 +4840,8 @@ test "symbol ranges stay within their source" =
       (
         "terminated",
         expectEqual
-          (Some (jObject [("start", coordPos 0 0), ("end", coordPos 1 0)]))
+          (Some
+            (jObject [("start", positionJson 0 0), ("end", positionJson 1 0)]))
           (firstSymbolRange 2 objs),
       ),
       (
@@ -4963,7 +4952,7 @@ main = ("😀", value + "x")
           "textDocument/references"
           (jObject [
             ("textDocument", jObject [("uri", JString lib)]),
-            ("position", coordPos 0 8),
+            ("position", positionJson 0 8),
             ("context", jObject [("includeDeclaration", JBool True)]),
           ]),
         rpc 3 "textDocument/definition" (posParams main 1 14),
@@ -5042,7 +5031,7 @@ main = f (L 1 2)
           "textDocument/references"
           (jObject [
             ("textDocument", jObject [("uri", JString main)]),
-            ("position", coordPos 2 19),
+            ("position", positionJson 2 19),
             ("context", jObject [("includeDeclaration", JBool True)]),
           ]),
         bye,
@@ -5108,9 +5097,9 @@ decodeAndGrade p out = match decodeFrames out
 readOracle : Oracle -> <FileRead, IO> Result String (List Json, String)
 readOracle NoOracle = Ok ([], "")
 readOracle (Text name) = map (text => ([], text)) (goldenText name)
-readOracle (Frames name) = match goldenText name
-  Err e => Err e
-  Ok text => match parseLines (filter (l => trim l /= "") (lines text))
+readOracle (Frames name) = do
+  text <- goldenText name
+  match parseLines (filter (l => trim l /= "") (lines text))
     Err e => Err "test/lsp_goldens/\{name}: \{e}"
     Ok objs => Ok (objs, text)
 
@@ -5201,7 +5190,7 @@ isName l = l /= "" && not (startsWith "#" l)
 -- | The goldens the rows above read, each once. Three rows share the B.10.3
 -- session dump, so the list is deduplicated before it is compared.
 ownGoldens : List String
-ownGoldens = sort (unique (somes (map oracleName probes)))
+ownGoldens = sort (unique (filterMap oracleName probes))
 
 oracleName : Probe -> Option String
 oracleName p = match p.oracle
@@ -5296,15 +5285,17 @@ test "parse quick fix uses the published snapshot and UTF-16 range" =
         ("process", expectEqual [] errors),
         (
           "capability",
-          expectEqual (Some
-            (jObject [
-              (
-                "codeActionKinds",
-                jArray [JString "quickfix", JString "source.fixAll.medaka"],
-              ),
-            ])) (match replyTo 1 objs
-            Some o => dig ["result", "capabilities", "codeActionProvider"] o
-            None => None),
+          expectEqual
+            (Some
+              (jObject [
+                (
+                  "codeActionKinds",
+                  jArray [JString "quickfix", JString "source.fixAll.medaka"],
+                ),
+              ]))
+            (flatMap
+              (dig ["result", "capabilities", "codeActionProvider"])
+              (replyTo 1 objs)),
         ),
         ("kind", expectEqual (Some (JString "quickfix")) (get "kind" action)),
         (
@@ -5482,7 +5473,7 @@ twice (Circle r) = Circle (r + r)
             "textDocument/references"
             (jObject [
               ("textDocument", jObject [("uri", JString main)]),
-              ("position", coordPos line col),
+              ("position", positionJson line col),
               ("context", jObject [("includeDeclaration", JBool True)]),
             ])
         let (errors, out) = drive [
@@ -5557,7 +5548,11 @@ test "a lint fix is a quick fix, and one action makes every safe one" = withScra
         [
           (
             Some (JInt 1),
-            Some (jObject [("start", coordPos 0 0), ("end", coordPos 2 0)]),
+            Some
+              (jObject [
+                ("start", positionJson 0 0),
+                ("end", positionJson 2 0),
+              ]),
             Some (JString "main = println (1 /= 2)\n"),
           ),
         ],
@@ -5875,7 +5870,7 @@ test "unfixable parse diagnostic has no snapshot identity" =
     Err e => fail e
     Ok objs => match publishes objs
       pub :: _ => match diagsOf pub
-        d :: _ => expectEqual None (get "data" d)
+        d :: _ => expectNone (get "data" d)
         [] => fail "expected diagnostic"
       [] => fail "expected publication"
 
@@ -6011,8 +6006,16 @@ f x = x
           "broken ranges",
           expectEqual
             [
-              Some (jObject [("start", coordPos 0 0), ("end", coordPos 1 0)]),
-              Some (jObject [("start", coordPos 2 0), ("end", coordPos 3 0)]),
+              Some
+                (jObject [
+                  ("start", positionJson 0 0),
+                  ("end", positionJson 1 0),
+                ]),
+              Some
+                (jObject [
+                  ("start", positionJson 2 0),
+                  ("end", positionJson 3 0),
+                ]),
             ]
             (map (get "range") broken),
         ),
@@ -6020,7 +6023,13 @@ f x = x
         (
           "valid range",
           expectEqual
-            [Some (jObject [("start", coordPos 0 0), ("end", coordPos 2 0)])]
+            [
+              Some
+                (jObject [
+                  ("start", positionJson 0 0),
+                  ("end", positionJson 2 0),
+                ]),
+            ]
             (map (get "range") valid),
         ),
       ]
@@ -6415,7 +6424,7 @@ export value = match R 2
 """
       let referenceParams = jObject [
         ("textDocument", jObject [("uri", JString lib)]),
-        ("position", coordPos 2 15),
+        ("position", positionJson 2 15),
         ("context", jObject [("includeDeclaration", JBool True)]),
       ]
       let (errors, out) = drive [
@@ -6600,7 +6609,7 @@ crossLinkedSession uri src line col =
       "textDocument/references"
       (jObject [
         ("textDocument", jObject [("uri", JString uri)]),
-        ("position", coordPos line 0),
+        ("position", positionJson line 0),
         ("context", jObject [("includeDeclaration", JBool True)]),
       ]),
     bye,
@@ -6656,6 +6665,7 @@ test "an open link into another package keeps its URI for diagnostics, hover and
 test "an open link whose import resolves in the package it points into loads clean" = withScratchDir
   (dir => match crossLinkedProject dir
     Err e => fail e
+
     Ok _ =>
       let link = "file://\{dir}/a/src/lz.mdk"
       let (errors, objs) = crossLinkedSession link crossLinkedUse 3 26
@@ -6665,7 +6675,7 @@ test "an open link whose import resolves in the package it points into loads cle
         ("no diagnostic on the link", expectEqual [] (onUri objs link)),
         (
           "no module-load fault anywhere",
-          expectEqual False (elem "R-MODULE-LOAD" codes),
+          expectFalse (elem "R-MODULE-LOAD" codes),
         ),
         (
           "hover",
@@ -6688,7 +6698,7 @@ referencesAcrossEdit : String ->
 referencesAcrossEdit uri =
   let params line col = jObject [
     ("textDocument", jObject [("uri", JString uri)]),
-    ("position", coordPos line col),
+    ("position", positionJson line col),
     ("context", jObject [("includeDeclaration", JBool False)]),
   ]
   let (errors, out) = drive [
@@ -7947,7 +7957,7 @@ cursorIn marked = match splitOnce "¦" marked
     (
       before ++ after,
       length rows - 1,
-      units (optionOr "" (head (reverse rows))),
+      units (optionOr "" (last rows)),
     )
   None => (marked, 0, 0)
 
@@ -8153,7 +8163,7 @@ test "of several changes to a document in one read, what is published last is of
       ("process", expectEqual [] errors),
       (
         "diagnostics",
-        expectEqual (Some []) (head (reverse (codesOn objs uri))),
+        expectEqual (Some []) (last (codesOn objs uri)),
       ),
       ("not all were analysed", expectTrue (length (codesOn objs uri) < 32)),
       (
@@ -8233,7 +8243,7 @@ renameTo id uri (line, column) new =
     "textDocument/rename"
     (jObject [
       ("textDocument", jObject [("uri", JString uri)]),
-      ("position", coordPos line column),
+      ("position", positionJson line column),
       ("newName", JString new),
     ])
 
@@ -8519,7 +8529,7 @@ test "a `.` that starts no name asks for nothing" =
         "textDocument/completion"
         (jObject [
           ("textDocument", jObject [("uri", JString uri)]),
-          ("position", coordPos line column),
+          ("position", positionJson line column),
           (
             "context",
             jObject [("triggerKind", JInt 2), ("triggerCharacter", JString ".")],
@@ -8910,7 +8920,10 @@ test "formatting a range formats its declarations and nothing else" =
         ("textDocument", jObject [("uri", JString uri)]),
         (
           "range",
-          jObject [("start", coordPos first 0), ("end", coordPos last' 1)],
+          jObject [
+            ("start", positionJson first 0),
+            ("end", positionJson last' 1),
+          ],
         ),
         ("options", jObject []),
       ])

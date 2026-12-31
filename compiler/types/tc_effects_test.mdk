@@ -9,7 +9,7 @@
 -- builds the module record, group record and tables it reads; none reaches the inference
 -- recursion.
 
-import test.{Expectation, expectAll, expectEqual, expectTrue}
+import test.{Expectation, expectAll, expectEqual, expectNone, expectTrue}
 import frontend.ast.{EvId(..), Expr(..), Loc(..), Pat(..), Ty, TyConOrigin(..)}
 import frontend.parser.{parse}
 import map.{Map, get}
@@ -306,7 +306,7 @@ test "binders mark each authority cell once by its id" =
   expectAll [
     expectEqual (Some ()) (get 3 table.value),
     expectEqual (Some ()) (get 8 table.value),
-    expectEqual None (get 4 table.value),
+    expectNone (get 4 table.value),
   ]
 
 -- The type of the first signature of [src]; a fixture that stopped parsing as a signature

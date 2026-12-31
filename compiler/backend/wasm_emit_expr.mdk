@@ -14,7 +14,7 @@ import backend.wasm_demand as WD
 import backend.trmc_analysis.{
   SelfRef(..), clauseArityOf, consTailArgs, ctorTailIsCons, ctorTailLeadFields,
   ctorTailName, dispCallee, dispIsBaseLeaf, dispSaturates, flattenApp, freeVars,
-  freeVarsClauses, isCtorTail, isSelfSatApp, selfFree
+  freeVarsClauses, TrmcSubject(..), isCtorTail, isSelfSatApp, selfFree
 }
 import ir.core_walk.{bindName, patBinders}
 import ir.let_group.{isValue}
@@ -106,7 +106,8 @@ import backend.wasm_emit_switch.{
   branchOrdMapW, conSwitchBodies, conSwitchOpen, conSwitchSlots, switchFieldOccs
 }
 import backend.wasm_emit_pattern.{
-  bindParamAliases, bindPatRef, clausePatCodeEnv, envBind, patTestBind
+  PatCode(..), bindParamAliases, bindPatRef, clausePatCodeEnv, envBind,
+  patTestBind
 }
 import backend.wasm_emit_extern_call.{ExternCallW(..), OperandW(..)}
 import backend.wasm_emit_extern_strings.{stringExternW}
@@ -118,7 +119,7 @@ import backend.wasm_emit_externs.{
   isRefSetW, isWasmEtaExtern, jsImportForW, jsffiWrapperW, runtimeNameW
 }
 import backend.wasm_emit_tmc.{
-  emitFtSentinel, ftSentinelInstrs, isWDispWrapper, isWTrmcWrapper,
+  emitFtSentinel, ftSentinelInstrs, isWDispWrapper, isWTrmcWrapper, progFnHooks,
   trmcCellOrdinal, trmcCellStruct, wDispDestL, wDispEdgeTarget, wDispFirstL,
   wDispHeadL, wDispLoopName, wDispSpineParts, wTrmcDestL, wTrmcFirstL,
   wTrmcHeadL, wTrmcLinkParent, wTrmcRecordDctor, wTrmcStoreSlots, wTrmcTempL
@@ -268,7 +269,8 @@ emitClausesW prog base params clauses = go clauses 0
     go [] _ = wasmNonexhTrap (progEmit prog) (progFnCtx prog).site
     go ((CClause pats body) :: rest) i =
       let label = labelName WN.WClause i
-      let (tests, binds, env) = clausePatCodeEnv prog base pats params label
+      let (PatCode tests binds env) =
+        clausePatCodeEnv prog base pats params label
       -- the fall-through names its block in the tree, so what it lowers to does not
       -- depend on when it is lowered
       let labelled = labelFallthrough body label
@@ -543,16 +545,17 @@ emitValueW prog env0 d app0 = go env0 app0
     go env (CLet recF pat e1 e2) =
       let (prefix, env2) = emitLetBindingW prog env d recF pat e1
       prependValueW prefix (go env2 e2)
-    go env (CLetGroup binds body) = refOnlyValueW prog (CLetGroup
-      binds
-      body) (() =>
-      emitLetGroupWith
-        prog
-        env
-        d
-        (env2 b => emitRefExpr prog env2 d b)
-        binds
-        body)
+    go env (CLetGroup binds body) = refOnlyValueW
+      prog
+      (CLetGroup binds body)
+      (() =>
+        emitLetGroupWith
+          prog
+          env
+          d
+          (env2 b => emitRefExpr prog env2 d b)
+          binds
+          body)
     go env (CBlock stmts) = emitBlockRef prog env d stmts
     go env (app@(CApp _ _ _)) = programValueW prog (emitAppRef prog env d app)
     go env (node@(CDecision scrut arms tree)) =
@@ -891,13 +894,12 @@ locatedOperand prog env d site value = match siteLiteralLoc site
   Some loc =>
     emitRefExpr prog env d value
       ++ siteLocInstrs (progEmit prog) (sitePackedW (progEmit prog) loc)
-  None => trapOperands prog d (emitIntRawW prog env d site) (emitRefExpr
+  None => trapOperands
     prog
-    env
     d
-    value) [
-    rtCallW prog "mdk_write_err_loc" 1,
-  ]
+    (emitIntRawW prog env d site)
+    (emitRefExpr prog env d value)
+    [rtCallW prog "mdk_write_err_loc" 1]
 
 -- A comparison whose operands state no scalar type, through the runtime's
 -- shape-dispatched helpers: `$mdk_value_*`, or where the program has no strings the
@@ -1430,7 +1432,9 @@ emitWasmTrmcLeaf : Prog ->
   CExpr ->
   List String
 emitWasmTrmcLeaf prog env self arity pslots ctorSet loopLbl exitLbl e =
-  if isCtorTail (c => isCtor prog c) (c => ctorArity prog c) self arity e then
+  if isCtorTail
+    (TrmcSubject (c => isCtor prog c) (c => ctorArity prog c) self arity)
+    e then
     -- `h :: t` builds the list's cell, a constructor the program calls `Cons` its own;
     -- all the leaves of one function build one type
     emitWasmTrmcCtor
@@ -1605,12 +1609,7 @@ emitWDispCell prog env root head =
 -- where there is no cell
 emitWDispBase : Prog -> Env -> String -> List String -> CExpr -> List String
 emitWDispBase prog env root members e =
-  if dispIsBaseLeaf
-    (canonFn prog)
-    (progFnMemberW prog)
-    (fnParamCountW prog)
-    members
-    e then
+  if dispIsBaseLeaf (progFnHooks prog) members e then
     closeWDispDest prog env root e
   else
     [missOr prog "a group call is left inside the loop that replaces it" "0"]
@@ -1763,7 +1762,7 @@ emitLamDefine outer lamName pats captured capEnv body =
   let synthPs = synthWParams arity
   let capPrologue = flatMap (capLoadAt arity) (indexed captured)
   let missLabel = labelName WN.WClause 0
-  let (paramTests, paramBinds, bodyEnv) =
+  let (PatCode paramTests paramBinds bodyEnv) =
     clausePatCodeEnv prog capEnv pats synthPs missLabel
   let patBoundVars = flatMap patBinders pats
   let bodyLocals =
@@ -2379,7 +2378,7 @@ emitGuardArmW m d occs i fail = match leafArm m.prog m.arms i
       Some _ => WN.WGuardValue
       None => WN.WGuardTail
     let label = labelName family d
-    let (tests, binds, patEnv) = patTestBind m.prog pat m.root label m.env
+    let (PatCode tests binds patEnv) = patTestBind m.prog pat m.root label m.env
     let (guardCode, env) = emitGuardChainRef m.prog patEnv d label guards
     let armCode =
       ["block " ++ label]
@@ -2410,7 +2409,7 @@ emitGuardChainRef prog env0 d label = go env0
     go env ((CGBind p ex) :: rest) =
       let sv = scratchLocal prog WN.WGuard 0
       let rhs = emitRefExpr prog env d ex ++ ["local.set " ++ sv]
-      let (tests, binds, env2) =
+      let (PatCode tests binds env2) =
         patTestBind prog p ["local.get " ++ sv] label env
       let (more, env3) = go env2 rest
       (rhs ++ tests ++ binds ++ more, env3)

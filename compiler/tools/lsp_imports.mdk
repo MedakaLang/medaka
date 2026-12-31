@@ -8,6 +8,7 @@ import support.source_index.{offsetToSourcePosition}
 import tools.import_edit.{Import, importEdit, importText}
 import tools.import_hints.{importsFor, isMissingName}
 import tools.lsp_actions.{quickFixKind, requestSpan, touches}
+import tools.source_edits.{Replacement(..)}
 import tools.lsp_diagnostics.{diagnosticJsonOr, editAction}
 import tools.lsp_names.{ProjectDocument, documentIn}
 import tools.agent_symbols.{Session}
@@ -46,7 +47,7 @@ importActions session document snapshot diags range =
 -- The action that adds [wanted] for the diagnostic [d], told whether it is the only one.
 importAction : SourceSnapshot -> Diag -> Import -> Option (Bool -> Json)
 importAction (snapshot@(SourceSnapshot _ _ _ text index)) d wanted = do
-  (from, to, new) <- importEdit text wanted
+  (Replacement from to new) <- importEdit text wanted
   (line, col) <- offsetToSourcePosition index from
   (endLine, endCol) <- offsetToSourcePosition index to
   let made only =

@@ -13,7 +13,7 @@ import types.capability_manifest.{
 }
 import types.program_facts.{factsOfElabSources}
 import types.publish.{CheckedProgram, PubScheme, TcReport}
-import types.tc_types.{DriveInputs(..), DriveOutputs, ElabResult}
+import types.tc_types.{Driven(..), DriveInputs(..), DriveOutputs, ElabResult}
 import types.typecheck.{
   elaborateModulesChainReport, checkedFfiExternTypeNamesModules
 }
@@ -42,7 +42,7 @@ checkInput settings input =
     diStdlibOwned = omFromNames (inputLibraries input) settings.diStdlibOwned,
     diIncrements = omFromNames (inputIncrements input) omEmpty,
   }
-  let (elab, report, outputs) =
+  let Driven { made = elab, report, outputs } =
     elaborateModulesChainReport configured False "repl" (inputSteps input) graph
   match report.trChecked
     None => Err report

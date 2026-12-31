@@ -1,5 +1,5 @@
 # META
-source_lines=953
+source_lines=921
 stages=DESUGAR,MARK
 # SOURCE
 -- Core IR evaluator — STAGE2-DESIGN §2.1's "trivial Core-IR tree-walker" that
@@ -60,72 +60,40 @@ import types.program_facts.{ProgramFacts(..), emptyFacts}
 import support.util.{dedup, contains, filterList, preludeModuleId}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import types.private_mangle.{mangleCtorCollisions}
-import types.dispatch_keys.{buildCtorToType}
-import eval.eval.{
-  Value(..),
-  EvalEnv(..),
-  EnvFrame,
-  indexedFrame,
-  lookupEnv,
-  extendEnv,
-  pushFrame,
-  findCell,
-  matchPat,
-  force,
-  startsWithAt,
-  evalArithAt,
-  evalUnopAt,
-  consVal,
-  appendVal,
-  makeCtor,
-  boolSeeds,
-  externBindings,
-  ctorToTypeRef,
-  installFrameConsts,
-  cellResult,
-  lookupBinding,
-  isNullary,
-  ppValue,
-  readOutput,
-  resetOutput,
-  evalRange,
-  rangeListMk,
-  rangeArrayMk,
-  evalRecordUpdate,
-  recordCreateValue,
-  evalValueField,
-  evalField,
-  applyDicts,
-  applyMethodDicts,
-  coalesceImpls,
-  collectCtors,
-  installDispatchTables,
-  implMethodNames,
-  moduleExports,
-  importsMapFor,
-  withSubjectFull,
-  runtimeCellsOf,
-  importFrameOf,
-  narrowToIface,
-  ModExports(..),
-  evalVariantUpdate,
-  variantUpdateMiss,
-  installCtorFieldOrders,
-  methodAtNarrow,
-  requireMethodRoute,
-  applyValues,
-  preludeShadowNames,
-  globalFramesWith,
-  moduleGlobalFrames,
-  coreImportExports,
-  moduleCoreExports,
-  CoreSurface(..),
-  ffiExternNamesRef,
-  externDeclNamesOfDecls,
-  foreignCells,
-  oneModuleFacts,
-  initScope,
+import types.dispatch_keys.{MethodPositions, buildCtorToType}
+import eval.value.{Value(..), EvalEnv(..), EnvFrame, force}
+import eval.constructors.{
+  makeCtor, boolSeeds, ctorToTypeRef, collectCtors, installCtorFieldOrders
 }
+import eval.render.{ppValue}
+import eval.env.{
+  indexedFrame, lookupEnv, extendEnv, pushFrame, findCell, startsWithAt,
+  installFrameConsts, cellResult, lookupBinding, runtimeCellsOf,
+  ffiExternNamesRef, externDeclNamesOfDecls
+}
+import eval.patterns.{matchPat}
+import eval.records.{
+  evalRecordUpdate, recordCreateValue, evalValueField, evalField,
+  evalVariantUpdate, variantUpdateMiss
+}
+import eval.operators.{
+  evalArithAt, evalUnopAt, consVal, appendVal, evalRange, rangeListMk,
+  rangeArrayMk
+}
+import eval.clauses.{isNullary}
+import eval.dispatch.{narrowToIface}
+import eval.dict_params.{installDispatchTables}
+import eval.dicts.{methodAtNarrow, requireMethodRoute}
+import eval.expr.{applyDicts, applyMethodDicts, applyValues}
+import eval.impls.{coalesceImpls, implMethodNames}
+import eval.top_groups.{oneModuleFacts, initScope}
+import eval.module_frames.{
+  moduleExports, importsMapFor, withSubjectFull, importFrameOf, ModExports(..),
+  preludeShadowNames, globalFramesWith, moduleGlobalFrames, coreImportExports,
+  moduleCoreExports, CoreSurface(..), foreignCells
+}
+import eval.output.{readOutput, resetOutput}
+import eval.externs.{externBindings}
 
 -- ── the evaluator ─────────────────────────────────────────────────────────
 export
@@ -183,7 +151,7 @@ ceval env (CRangeArray lo hi incl) =
 ceval env (CMethod name (MethodEvidence iface _ route implRoutes methRoutes)) =
   let routed = requireMethodRoute name iface route
   let (narrowed, fwdReqs) =
-    methodAtNarrow env name (narrowToIface iface (lookupEnv env name)) routed
+    methodAtNarrow env (narrowToIface iface (lookupEnv env name)) routed
   applyMethodDicts env name routed narrowed fwdReqs implRoutes methRoutes
 ceval env (CDict name routes) = applyDicts env (lookupEnv env name) routes
 ceval env (CStatic e) = ceval env e
@@ -840,7 +808,7 @@ externAliases named externs =
 -- The `globalCells`/`coreSurface` split is eval.mdk's, for eval.mdk's reason — see
 -- `coreImportExports` there.
 cBuildModInfos : ProgramFacts ->
-  List ((String, String, String), List Int) ->
+  List MethodPositions ->
   OrdMap Int ->
   OrdMap Int ->
   EnvFrame (Value e) ->
@@ -969,8 +937,24 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "contains" false) (mem "filterList" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisions" false))))
-(DUse false (UseGroup ("types" "dispatch_keys") ((mem "buildCtorToType" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" false) (mem "indexedFrame" false) (mem "lookupEnv" false) (mem "extendEnv" false) (mem "pushFrame" false) (mem "findCell" false) (mem "matchPat" false) (mem "force" false) (mem "startsWithAt" false) (mem "evalArithAt" false) (mem "evalUnopAt" false) (mem "consVal" false) (mem "appendVal" false) (mem "makeCtor" false) (mem "boolSeeds" false) (mem "externBindings" false) (mem "ctorToTypeRef" false) (mem "installFrameConsts" false) (mem "cellResult" false) (mem "lookupBinding" false) (mem "isNullary" false) (mem "ppValue" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "evalRange" false) (mem "rangeListMk" false) (mem "rangeArrayMk" false) (mem "evalRecordUpdate" false) (mem "recordCreateValue" false) (mem "evalValueField" false) (mem "evalField" false) (mem "applyDicts" false) (mem "applyMethodDicts" false) (mem "coalesceImpls" false) (mem "collectCtors" false) (mem "installDispatchTables" false) (mem "implMethodNames" false) (mem "moduleExports" false) (mem "importsMapFor" false) (mem "withSubjectFull" false) (mem "runtimeCellsOf" false) (mem "importFrameOf" false) (mem "narrowToIface" false) (mem "ModExports" true) (mem "evalVariantUpdate" false) (mem "variantUpdateMiss" false) (mem "installCtorFieldOrders" false) (mem "methodAtNarrow" false) (mem "requireMethodRoute" false) (mem "applyValues" false) (mem "preludeShadowNames" false) (mem "globalFramesWith" false) (mem "moduleGlobalFrames" false) (mem "coreImportExports" false) (mem "moduleCoreExports" false) (mem "CoreSurface" true) (mem "ffiExternNamesRef" false) (mem "externDeclNamesOfDecls" false) (mem "foreignCells" false) (mem "oneModuleFacts" false) (mem "initScope" false))))
+(DUse false (UseGroup ("types" "dispatch_keys") ((mem "MethodPositions" false) (mem "buildCtorToType" false))))
+(DUse false (UseGroup ("eval" "value") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" false) (mem "force" false))))
+(DUse false (UseGroup ("eval" "constructors") ((mem "makeCtor" false) (mem "boolSeeds" false) (mem "ctorToTypeRef" false) (mem "collectCtors" false) (mem "installCtorFieldOrders" false))))
+(DUse false (UseGroup ("eval" "render") ((mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "env") ((mem "indexedFrame" false) (mem "lookupEnv" false) (mem "extendEnv" false) (mem "pushFrame" false) (mem "findCell" false) (mem "startsWithAt" false) (mem "installFrameConsts" false) (mem "cellResult" false) (mem "lookupBinding" false) (mem "runtimeCellsOf" false) (mem "ffiExternNamesRef" false) (mem "externDeclNamesOfDecls" false))))
+(DUse false (UseGroup ("eval" "patterns") ((mem "matchPat" false))))
+(DUse false (UseGroup ("eval" "records") ((mem "evalRecordUpdate" false) (mem "recordCreateValue" false) (mem "evalValueField" false) (mem "evalField" false) (mem "evalVariantUpdate" false) (mem "variantUpdateMiss" false))))
+(DUse false (UseGroup ("eval" "operators") ((mem "evalArithAt" false) (mem "evalUnopAt" false) (mem "consVal" false) (mem "appendVal" false) (mem "evalRange" false) (mem "rangeListMk" false) (mem "rangeArrayMk" false))))
+(DUse false (UseGroup ("eval" "clauses") ((mem "isNullary" false))))
+(DUse false (UseGroup ("eval" "dispatch") ((mem "narrowToIface" false))))
+(DUse false (UseGroup ("eval" "dict_params") ((mem "installDispatchTables" false))))
+(DUse false (UseGroup ("eval" "dicts") ((mem "methodAtNarrow" false) (mem "requireMethodRoute" false))))
+(DUse false (UseGroup ("eval" "expr") ((mem "applyDicts" false) (mem "applyMethodDicts" false) (mem "applyValues" false))))
+(DUse false (UseGroup ("eval" "impls") ((mem "coalesceImpls" false) (mem "implMethodNames" false))))
+(DUse false (UseGroup ("eval" "top_groups") ((mem "oneModuleFacts" false) (mem "initScope" false))))
+(DUse false (UseGroup ("eval" "module_frames") ((mem "moduleExports" false) (mem "importsMapFor" false) (mem "withSubjectFull" false) (mem "importFrameOf" false) (mem "ModExports" true) (mem "preludeShadowNames" false) (mem "globalFramesWith" false) (mem "moduleGlobalFrames" false) (mem "coreImportExports" false) (mem "moduleCoreExports" false) (mem "CoreSurface" true) (mem "foreignCells" false))))
+(DUse false (UseGroup ("eval" "output") ((mem "readOutput" false) (mem "resetOutput" false))))
+(DUse false (UseGroup ("eval" "externs") ((mem "externBindings" false))))
 (DTypeSig true "ceval" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CExpr") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "ceval" (PWild (PCon "CLit" (PVar "l"))) (EApp (EVar "litValue") (EVar "l")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CVar" (PVar "x") PWild)) (EIf (EApp (EVar "startsWithAt") (EVar "x")) (EVar "VUnit") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "x"))))
@@ -996,7 +980,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DFunDef false "ceval" ((PVar "env") (PCon "CFieldAccess" (PVar "e") (PVar "field") PWild PWild)) (EApp (EApp (EVar "evalField") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e"))) (EVar "field")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CRangeList" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EVar "evalRange") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "lo"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "hi"))) (EVar "incl")) (EVar "rangeListMk")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CRangeArray" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EVar "evalRange") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "lo"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "hi"))) (EVar "incl")) (EVar "rangeArrayMk")))
-(DFunDef false "ceval" ((PVar "env") (PCon "CMethod" (PVar "name") (PCon "MethodEvidence" (PVar "iface") PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes")))) (EBlock (DoLet false false (PVar "routed") (EApp (EApp (EApp (EVar "requireMethodRoute") (EVar "name")) (EVar "iface")) (EVar "route"))) (DoLet false false (PTuple (PVar "narrowed") (PVar "fwdReqs")) (EApp (EApp (EApp (EApp (EVar "methodAtNarrow") (EVar "env")) (EVar "name")) (EApp (EApp (EVar "narrowToIface") (EVar "iface")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "name")))) (EVar "routed"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyMethodDicts") (EVar "env")) (EVar "name")) (EVar "routed")) (EVar "narrowed")) (EVar "fwdReqs")) (EVar "implRoutes")) (EVar "methRoutes")))))
+(DFunDef false "ceval" ((PVar "env") (PCon "CMethod" (PVar "name") (PCon "MethodEvidence" (PVar "iface") PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes")))) (EBlock (DoLet false false (PVar "routed") (EApp (EApp (EApp (EVar "requireMethodRoute") (EVar "name")) (EVar "iface")) (EVar "route"))) (DoLet false false (PTuple (PVar "narrowed") (PVar "fwdReqs")) (EApp (EApp (EApp (EVar "methodAtNarrow") (EVar "env")) (EApp (EApp (EVar "narrowToIface") (EVar "iface")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "name")))) (EVar "routed"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyMethodDicts") (EVar "env")) (EVar "name")) (EVar "routed")) (EVar "narrowed")) (EVar "fwdReqs")) (EVar "implRoutes")) (EVar "methRoutes")))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CDict" (PVar "name") (PVar "routes"))) (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "name"))) (EVar "routes")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e")))
 (DTypeSig false "cevalField" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CField") (TyEffect () (Some "e") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
@@ -1158,7 +1142,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DFunDef false "catalogRef" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "externAliases" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "externAliases" ((PVar "named") (PVar "externs")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "n") (PVar "v"))) (ETuple (EApp (EVar "runtimeExternSymbol") (EVar "n")) (EVar "v")))) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "n") PWild)) (EApp (EVar "named") (EVar "n")))) (EVar "externs"))))
-(DTypeSig false "cBuildModInfos" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "CoreSurface") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyCon "CModInfo") (TyApp (TyCon "Value") (TyVar "e"))))))))))))))))
+(DTypeSig false "cBuildModInfos" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "MethodPositions")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "CoreSurface") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyCon "CModInfo") (TyApp (TyCon "Value") (TyVar "e"))))))))))))))))
 (DFunDef false "cBuildModInfos" ((PVar "facts") (PVar "disp") (PVar "reqCounts") (PVar "arities") (PVar "globalFrame") (PVar "privateCells") (PVar "runtimeFrame") (PVar "coreSurface") (PVar "fulls") (PVar "exportsMap") (PVar "mods")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "fullsSoFar")) (ELam ((PVar "exportsSoFar")) (ELam ((PVar "pending")) (EMatch (EVar "pending") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) () (EBlock (DoLet false false (PVar "cbinds") (EApp (EApp (EVar "lowerGroupsWith") (EVar "facts")) (EVar "decls"))) (DoLet false false (PVar "cimpls") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lowerImplsWithFacts") (EVar "facts")) (EVar "disp")) (EVar "reqCounts")) (EVar "arities")) (EFieldAccess (EVar "facts") "pfDispositions")) (EVar "decls"))) (DoLet false false (PVar "modCtors") (EApp (EVar "collectCtors") (EVar "decls"))) (DoLet false false (PVar "localCells") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "Ref") (EVar "VUnit"))))) (EBinOp "++" (EApp (EApp (EVar "map") (EVar "cBindName")) (EVar "cbinds")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "modCtors")))) (EApp (EApp (EVar "foreignCells") (EVar "mid")) (EVar "decls")))) (DoLet false false (PVar "coreExports") (EApp (EApp (EApp (EVar "moduleCoreExports") (EVar "coreSurface")) (EVar "localCells")) (EVar "decls"))) (DoLet false false (PVar "imports") (EApp (EApp (EApp (EVar "importFrameOf") (EVar "coreExports")) (EApp (EApp (EApp (EApp (EVar "importsMapFor") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "mid")) (EVar "fullsSoFar")) (EVar "exportsSoFar"))) (EVar "decls"))) (DoLet false false (PVar "menv") (EApp (EApp (EVar "EvalEnv") (EVar "facts")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EVar "indexedFrame") (EVar "localCells")) (EApp (EVar "indexedFrame") (EVar "imports"))) (EApp (EApp (EApp (EVar "moduleGlobalFrames") (EVar "privateCells")) (EVar "globalFrame")) (EVar "decls"))) (EListLit (EVar "runtimeFrame"))))) (DoLet false false (PVar "exportsUnder") (ELam ((PVar "v")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleExports") (EVar "v")) (EVar "coreExports")) (EVar "exportsSoFar")) (EVar "globalFrame")) (EVar "localCells")) (EVar "decls")))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CModInfo") (EVar "mid")) (EVar "decls")) (EVar "cbinds")) (EVar "cimpls")) (EVar "localCells")) (EVar "menv")) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EApp (EVar "withSubjectFull") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "mid")) (EApp (EVar "exportsUnder") (EVar "FullView"))) (EVar "fullsSoFar"))) (EBinOp "::" (ETuple (EVar "mid") (EApp (EVar "exportsUnder") (EVar "ExportedView"))) (EVar "exportsSoFar"))) (EVar "rest"))))))))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "fulls")) (EVar "exportsMap")) (EVar "mods")))))
 (DTypeSig false "cModImplValues" (TyFun (TyApp (TyCon "CModInfo") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "cModImplValues" ((PCon "CModInfo" PWild PWild PWild (PVar "cimpls") PWild (PVar "menv"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "cImplEntryValues") (EVar "menv"))) (EVar "cimpls")))
@@ -1187,8 +1171,24 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DUse false (UseGroup ("support" "util") ((mem "dedup" false) (mem "contains" false) (mem "filterList" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisions" false))))
-(DUse false (UseGroup ("types" "dispatch_keys") ((mem "buildCtorToType" false))))
-(DUse false (UseGroup ("eval" "eval") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" false) (mem "indexedFrame" false) (mem "lookupEnv" false) (mem "extendEnv" false) (mem "pushFrame" false) (mem "findCell" false) (mem "matchPat" false) (mem "force" false) (mem "startsWithAt" false) (mem "evalArithAt" false) (mem "evalUnopAt" false) (mem "consVal" false) (mem "appendVal" false) (mem "makeCtor" false) (mem "boolSeeds" false) (mem "externBindings" false) (mem "ctorToTypeRef" false) (mem "installFrameConsts" false) (mem "cellResult" false) (mem "lookupBinding" false) (mem "isNullary" false) (mem "ppValue" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "evalRange" false) (mem "rangeListMk" false) (mem "rangeArrayMk" false) (mem "evalRecordUpdate" false) (mem "recordCreateValue" false) (mem "evalValueField" false) (mem "evalField" false) (mem "applyDicts" false) (mem "applyMethodDicts" false) (mem "coalesceImpls" false) (mem "collectCtors" false) (mem "installDispatchTables" false) (mem "implMethodNames" false) (mem "moduleExports" false) (mem "importsMapFor" false) (mem "withSubjectFull" false) (mem "runtimeCellsOf" false) (mem "importFrameOf" false) (mem "narrowToIface" false) (mem "ModExports" true) (mem "evalVariantUpdate" false) (mem "variantUpdateMiss" false) (mem "installCtorFieldOrders" false) (mem "methodAtNarrow" false) (mem "requireMethodRoute" false) (mem "applyValues" false) (mem "preludeShadowNames" false) (mem "globalFramesWith" false) (mem "moduleGlobalFrames" false) (mem "coreImportExports" false) (mem "moduleCoreExports" false) (mem "CoreSurface" true) (mem "ffiExternNamesRef" false) (mem "externDeclNamesOfDecls" false) (mem "foreignCells" false) (mem "oneModuleFacts" false) (mem "initScope" false))))
+(DUse false (UseGroup ("types" "dispatch_keys") ((mem "MethodPositions" false) (mem "buildCtorToType" false))))
+(DUse false (UseGroup ("eval" "value") ((mem "Value" true) (mem "EvalEnv" true) (mem "EnvFrame" false) (mem "force" false))))
+(DUse false (UseGroup ("eval" "constructors") ((mem "makeCtor" false) (mem "boolSeeds" false) (mem "ctorToTypeRef" false) (mem "collectCtors" false) (mem "installCtorFieldOrders" false))))
+(DUse false (UseGroup ("eval" "render") ((mem "ppValue" false))))
+(DUse false (UseGroup ("eval" "env") ((mem "indexedFrame" false) (mem "lookupEnv" false) (mem "extendEnv" false) (mem "pushFrame" false) (mem "findCell" false) (mem "startsWithAt" false) (mem "installFrameConsts" false) (mem "cellResult" false) (mem "lookupBinding" false) (mem "runtimeCellsOf" false) (mem "ffiExternNamesRef" false) (mem "externDeclNamesOfDecls" false))))
+(DUse false (UseGroup ("eval" "patterns") ((mem "matchPat" false))))
+(DUse false (UseGroup ("eval" "records") ((mem "evalRecordUpdate" false) (mem "recordCreateValue" false) (mem "evalValueField" false) (mem "evalField" false) (mem "evalVariantUpdate" false) (mem "variantUpdateMiss" false))))
+(DUse false (UseGroup ("eval" "operators") ((mem "evalArithAt" false) (mem "evalUnopAt" false) (mem "consVal" false) (mem "appendVal" false) (mem "evalRange" false) (mem "rangeListMk" false) (mem "rangeArrayMk" false))))
+(DUse false (UseGroup ("eval" "clauses") ((mem "isNullary" false))))
+(DUse false (UseGroup ("eval" "dispatch") ((mem "narrowToIface" false))))
+(DUse false (UseGroup ("eval" "dict_params") ((mem "installDispatchTables" false))))
+(DUse false (UseGroup ("eval" "dicts") ((mem "methodAtNarrow" false) (mem "requireMethodRoute" false))))
+(DUse false (UseGroup ("eval" "expr") ((mem "applyDicts" false) (mem "applyMethodDicts" false) (mem "applyValues" false))))
+(DUse false (UseGroup ("eval" "impls") ((mem "coalesceImpls" false) (mem "implMethodNames" false))))
+(DUse false (UseGroup ("eval" "top_groups") ((mem "oneModuleFacts" false) (mem "initScope" false))))
+(DUse false (UseGroup ("eval" "module_frames") ((mem "moduleExports" false) (mem "importsMapFor" false) (mem "withSubjectFull" false) (mem "importFrameOf" false) (mem "ModExports" true) (mem "preludeShadowNames" false) (mem "globalFramesWith" false) (mem "moduleGlobalFrames" false) (mem "coreImportExports" false) (mem "moduleCoreExports" false) (mem "CoreSurface" true) (mem "foreignCells" false))))
+(DUse false (UseGroup ("eval" "output") ((mem "readOutput" false) (mem "resetOutput" false))))
+(DUse false (UseGroup ("eval" "externs") ((mem "externBindings" false))))
 (DTypeSig true "ceval" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CExpr") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "ceval" (PWild (PCon "CLit" (PVar "l"))) (EApp (EVar "litValue") (EVar "l")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CVar" (PVar "x") PWild)) (EIf (EApp (EVar "startsWithAt") (EVar "x")) (EVar "VUnit") (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "x"))))
@@ -1214,7 +1214,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DFunDef false "ceval" ((PVar "env") (PCon "CFieldAccess" (PVar "e") (PVar "field") PWild PWild)) (EApp (EApp (EVar "evalField") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e"))) (EVar "field")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CRangeList" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EVar "evalRange") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "lo"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "hi"))) (EVar "incl")) (EVar "rangeListMk")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CRangeArray" (PVar "lo") (PVar "hi") (PVar "incl"))) (EApp (EApp (EApp (EApp (EVar "evalRange") (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "lo"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "hi"))) (EVar "incl")) (EVar "rangeArrayMk")))
-(DFunDef false "ceval" ((PVar "env") (PCon "CMethod" (PVar "name") (PCon "MethodEvidence" (PVar "iface") PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes")))) (EBlock (DoLet false false (PVar "routed") (EApp (EApp (EApp (EVar "requireMethodRoute") (EVar "name")) (EVar "iface")) (EVar "route"))) (DoLet false false (PTuple (PVar "narrowed") (PVar "fwdReqs")) (EApp (EApp (EApp (EApp (EVar "methodAtNarrow") (EVar "env")) (EVar "name")) (EApp (EApp (EVar "narrowToIface") (EVar "iface")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "name")))) (EVar "routed"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyMethodDicts") (EVar "env")) (EVar "name")) (EVar "routed")) (EVar "narrowed")) (EVar "fwdReqs")) (EVar "implRoutes")) (EVar "methRoutes")))))
+(DFunDef false "ceval" ((PVar "env") (PCon "CMethod" (PVar "name") (PCon "MethodEvidence" (PVar "iface") PWild (PVar "route") (PVar "implRoutes") (PVar "methRoutes")))) (EBlock (DoLet false false (PVar "routed") (EApp (EApp (EApp (EVar "requireMethodRoute") (EVar "name")) (EVar "iface")) (EVar "route"))) (DoLet false false (PTuple (PVar "narrowed") (PVar "fwdReqs")) (EApp (EApp (EApp (EVar "methodAtNarrow") (EVar "env")) (EApp (EApp (EVar "narrowToIface") (EVar "iface")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "name")))) (EVar "routed"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyMethodDicts") (EVar "env")) (EVar "name")) (EVar "routed")) (EVar "narrowed")) (EVar "fwdReqs")) (EVar "implRoutes")) (EVar "methRoutes")))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CDict" (PVar "name") (PVar "routes"))) (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EApp (EApp (EVar "lookupEnv") (EVar "env")) (EVar "name"))) (EVar "routes")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e")))
 (DTypeSig false "cevalField" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "CField") (TyEffect () (Some "e") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
@@ -1376,7 +1376,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DFunDef false "catalogRef" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "externAliases" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "externAliases" ((PVar "named") (PVar "externs")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "n") (PVar "v"))) (ETuple (EApp (EVar "runtimeExternSymbol") (EVar "n")) (EVar "v")))) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "n") PWild)) (EApp (EVar "named") (EVar "n")))) (EVar "externs"))))
-(DTypeSig false "cBuildModInfos" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "CoreSurface") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyCon "CModInfo") (TyApp (TyCon "Value") (TyVar "e"))))))))))))))))
+(DTypeSig false "cBuildModInfos" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "MethodPositions")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "EnvFrame") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "CoreSurface") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "ModExports") (TyApp (TyCon "Value") (TyVar "e"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyApp (TyCon "CModInfo") (TyApp (TyCon "Value") (TyVar "e"))))))))))))))))
 (DFunDef false "cBuildModInfos" ((PVar "facts") (PVar "disp") (PVar "reqCounts") (PVar "arities") (PVar "globalFrame") (PVar "privateCells") (PVar "runtimeFrame") (PVar "coreSurface") (PVar "fulls") (PVar "exportsMap") (PVar "mods")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "fullsSoFar")) (ELam ((PVar "exportsSoFar")) (ELam ((PVar "pending")) (EMatch (EVar "pending") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "decls")) (PVar "rest")) () (EBlock (DoLet false false (PVar "cbinds") (EApp (EApp (EVar "lowerGroupsWith") (EVar "facts")) (EVar "decls"))) (DoLet false false (PVar "cimpls") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "lowerImplsWithFacts") (EVar "facts")) (EVar "disp")) (EVar "reqCounts")) (EVar "arities")) (EFieldAccess (EVar "facts") "pfDispositions")) (EVar "decls"))) (DoLet false false (PVar "modCtors") (EApp (EVar "collectCtors") (EVar "decls"))) (DoLet false false (PVar "localCells") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EVar "Ref") (EVar "VUnit"))))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "cBindName")) (EVar "cbinds")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "modCtors")))) (EApp (EApp (EVar "foreignCells") (EVar "mid")) (EVar "decls")))) (DoLet false false (PVar "coreExports") (EApp (EApp (EApp (EVar "moduleCoreExports") (EVar "coreSurface")) (EVar "localCells")) (EVar "decls"))) (DoLet false false (PVar "imports") (EApp (EApp (EApp (EVar "importFrameOf") (EVar "coreExports")) (EApp (EApp (EApp (EApp (EVar "importsMapFor") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "mid")) (EVar "fullsSoFar")) (EVar "exportsSoFar"))) (EVar "decls"))) (DoLet false false (PVar "menv") (EApp (EApp (EVar "EvalEnv") (EVar "facts")) (EBinOp "++" (EBinOp "++" (EListLit (EApp (EVar "indexedFrame") (EVar "localCells")) (EApp (EVar "indexedFrame") (EVar "imports"))) (EApp (EApp (EApp (EVar "moduleGlobalFrames") (EVar "privateCells")) (EVar "globalFrame")) (EVar "decls"))) (EListLit (EVar "runtimeFrame"))))) (DoLet false false (PVar "exportsUnder") (ELam ((PVar "v")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleExports") (EVar "v")) (EVar "coreExports")) (EVar "exportsSoFar")) (EVar "globalFrame")) (EVar "localCells")) (EVar "decls")))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CModInfo") (EVar "mid")) (EVar "decls")) (EVar "cbinds")) (EVar "cimpls")) (EVar "localCells")) (EVar "menv")) (EApp (EApp (EApp (EVar "go") (EApp (EApp (EApp (EApp (EVar "withSubjectFull") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "mid")) (EApp (EVar "exportsUnder") (EVar "FullView"))) (EVar "fullsSoFar"))) (EBinOp "::" (ETuple (EVar "mid") (EApp (EVar "exportsUnder") (EVar "ExportedView"))) (EVar "exportsSoFar"))) (EVar "rest"))))))))))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "fulls")) (EVar "exportsMap")) (EVar "mods")))))
 (DTypeSig false "cModImplValues" (TyFun (TyApp (TyCon "CModInfo") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "cModImplValues" ((PCon "CModInfo" PWild PWild PWild (PVar "cimpls") PWild (PVar "menv"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "cImplEntryValues") (EVar "menv"))) (EVar "cimpls")))

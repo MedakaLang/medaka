@@ -1,5 +1,5 @@
 # META
-source_lines=358
+source_lines=366
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_backend.mdk — how one `medaka test` probe is built and
@@ -47,6 +47,14 @@ public export data ProbeBackend =
   | WasmProbe
   | VmProbe
   deriving (Eq, Debug)
+
+-- What a probe is built from: the test file at [path], whose text is [source], for
+-- [backend].
+public export data ProbeSubject = ProbeSubject {
+  backend : ProbeBackend,
+  path : String,
+  source : String,
+}
 
 -- The backend a compiled engine builds its probes with; the interpreter builds
 -- none.
@@ -380,6 +388,7 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DData Public "ProbeBackend" () ((variant "NativeProbe" (ConPos)) (variant "WasmProbe" (ConPos)) (variant "VmProbe" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ProbeBackend")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NativeProbe") (PCon "NativeProbe")) () (EVar "True")) (arm (PTuple (PCon "WasmProbe") (PCon "WasmProbe")) () (EVar "True")) (arm (PTuple (PCon "VmProbe") (PCon "VmProbe")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ProbeBackend")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "NativeProbe") () (ELit (LString "NativeProbe"))) (arm (PCon "WasmProbe") () (ELit (LString "WasmProbe"))) (arm (PCon "VmProbe") () (ELit (LString "VmProbe")))))))
+(DData Public "ProbeSubject" () ((variant "ProbeSubject" (ConNamed (field "backend" (TyCon "ProbeBackend")) (field "path" (TyCon "String")) (field "source" (TyCon "String"))))) ())
 (DTypeSig true "probeBackendOf" (TyFun (TyCon "Engine") (TyApp (TyCon "Option") (TyCon "ProbeBackend"))))
 (DFunDef false "probeBackendOf" ((PCon "EngInterp")) (EVar "None"))
 (DFunDef false "probeBackendOf" ((PCon "EngNative")) (EApp (EVar "Some") (EVar "NativeProbe")))
@@ -466,6 +475,7 @@ wasmHostScript root = joinPath root "test/wasm/run.js"
 (DData Public "ProbeBackend" () ((variant "NativeProbe" (ConPos)) (variant "WasmProbe" (ConPos)) (variant "VmProbe" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "ProbeBackend")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NativeProbe") (PCon "NativeProbe")) () (EVar "True")) (arm (PTuple (PCon "WasmProbe") (PCon "WasmProbe")) () (EVar "True")) (arm (PTuple (PCon "VmProbe") (PCon "VmProbe")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ProbeBackend")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "NativeProbe") () (ELit (LString "NativeProbe"))) (arm (PCon "WasmProbe") () (ELit (LString "WasmProbe"))) (arm (PCon "VmProbe") () (ELit (LString "VmProbe")))))))
+(DData Public "ProbeSubject" () ((variant "ProbeSubject" (ConNamed (field "backend" (TyCon "ProbeBackend")) (field "path" (TyCon "String")) (field "source" (TyCon "String"))))) ())
 (DTypeSig true "probeBackendOf" (TyFun (TyCon "Engine") (TyApp (TyCon "Option") (TyCon "ProbeBackend"))))
 (DFunDef false "probeBackendOf" ((PCon "EngInterp")) (EVar "None"))
 (DFunDef false "probeBackendOf" ((PCon "EngNative")) (EApp (EVar "Some") (EVar "NativeProbe")))

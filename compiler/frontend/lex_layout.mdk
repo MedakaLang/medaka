@@ -537,6 +537,14 @@ startsWithBind : List RawTok -> Bool
 startsWithBind ((RTok (TIdent "bind") _ _) :: _) = True
 startsWithBind _ = False
 
+-- A token of the layout's output, from the character at [start] up to the one at [end].
+-- One the layout inserts is empty.
+public export data PlacedToken = PlacedToken {
+  token : Token,
+  start : Int,
+  end : Int,
+}
+
 export
 applyLayoutTokens : List RawTok -> List Token
 applyLayoutTokens raw =
@@ -558,12 +566,12 @@ applyLayoutStarts raw =
       False)
 
 export
-applyLayoutRanges : List RawTok -> List (Token, Int, Int)
-applyLayoutRanges raw = filterWith ((t, _, _) => t) (layoutRangesUnjoined raw)
+applyLayoutRanges : List RawTok -> List PlacedToken
+applyLayoutRanges raw = filterWith (p => p.token) (layoutRangesUnjoined raw)
 
 -- `applyLayoutRanges` with the newlines `joinsLineAbove` drops still in place,
 -- for a reader that drops them as it walks the list.
 export
-layoutRangesUnjoined : List RawTok -> List (Token, Int, Int)
+layoutRangesUnjoined : List RawTok -> List PlacedToken
 layoutRangesUnjoined raw =
-  layoutWith (t s e => (t, s, e)) (externClauseBreaks raw) [0] [] TNewline False
+  layoutWith PlacedToken (externClauseBreaks raw) [0] [] TNewline False

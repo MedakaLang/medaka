@@ -3,7 +3,7 @@
 import int.{gcd, lcm, groupThousands, floorMod}
 import int as Int
 import string.{repeat}
-import test.{expectAll, expectEach, expectEqual, expectTrue}
+import test.{expectAll, expectEach, expectEqual, expectNone, expectTrue}
 
 prop "gcd is commutative" (a : Int) (b : Int) = eq (gcd a b) (gcd b a)
 
@@ -209,10 +209,10 @@ test "Int.toStringRadix writes the digits of a value in the radix" = expectAll [
 ]
 
 test "Int.toStringRadix refuses a radix outside 2 to 36" = expectAll [
-  expectEqual None (Int.toStringRadix 1 5),
-  expectEqual None (Int.toStringRadix 37 5),
-  expectEqual None (Int.toStringRadix 0 5),
-  expectEqual None (Int.toStringRadix (-2) 5),
+  expectNone (Int.toStringRadix 1 5),
+  expectNone (Int.toStringRadix 37 5),
+  expectNone (Int.toStringRadix 0 5),
+  expectNone (Int.toStringRadix (-2) 5),
 ]
 
 test "Int.parseRadix reads either case of a letter digit" = expectAll [
@@ -230,29 +230,29 @@ test "Int.parseRadix allows a negative zero and leading zeros" = expectAll [
 
 test "Int.parseRadix refuses text that is not a plain signed number" = expectAll
   [
-    expectEqual None (Int.parseRadix 10 ""),
-    expectEqual None (Int.parseRadix 10 "-"),
-    expectEqual None (Int.parseRadix 10 "+1"),
-    expectEqual None (Int.parseRadix 16 "0x1f"),
-    expectEqual None (Int.parseRadix 10 "1_000"),
-    expectEqual None (Int.parseRadix 10 " 1"),
-    expectEqual None (Int.parseRadix 10 "1 "),
-    expectEqual None (Int.parseRadix 10 "--1"),
-    expectEqual None (Int.parseRadix 36 "é"),
+    expectNone (Int.parseRadix 10 ""),
+    expectNone (Int.parseRadix 10 "-"),
+    expectNone (Int.parseRadix 10 "+1"),
+    expectNone (Int.parseRadix 16 "0x1f"),
+    expectNone (Int.parseRadix 10 "1_000"),
+    expectNone (Int.parseRadix 10 " 1"),
+    expectNone (Int.parseRadix 10 "1 "),
+    expectNone (Int.parseRadix 10 "--1"),
+    expectNone (Int.parseRadix 36 "é"),
   ]
 
 test "Int.parseRadix refuses a digit outside the radix" = expectAll [
-  expectEqual None (Int.parseRadix 2 "12"),
-  expectEqual None (Int.parseRadix 16 "g"),
-  expectEqual None (Int.parseRadix 10 "1a"),
+  expectNone (Int.parseRadix 2 "12"),
+  expectNone (Int.parseRadix 16 "g"),
+  expectNone (Int.parseRadix 10 "1a"),
   expectEqual (Some 35) (Int.parseRadix 36 "Z"),
 ]
 
 test "Int.parseRadix refuses a radix outside 2 to 36" = expectAll [
-  expectEqual None (Int.parseRadix 1 "0"),
-  expectEqual None (Int.parseRadix 37 "0"),
-  expectEqual None (Int.parseRadix 0 "0"),
-  expectEqual None (Int.parseRadix (-10) "0"),
+  expectNone (Int.parseRadix 1 "0"),
+  expectNone (Int.parseRadix 37 "0"),
+  expectNone (Int.parseRadix 0 "0"),
+  expectNone (Int.parseRadix (-10) "0"),
 ]
 
 -- The text one past the largest `Int` is a one with zeros after it in
@@ -262,22 +262,22 @@ test "the largest and smallest Int round-trip, and one past either is refused" =
   [
     expectEqual (Some intMaxBound) (Int.parseRadix 10 "4611686018427387903"),
     expectEqual (Some intMinBound) (Int.parseRadix 10 "-4611686018427387904"),
-    expectEqual None (Int.parseRadix 10 "4611686018427387904"),
-    expectEqual None (Int.parseRadix 10 "-4611686018427387905"),
+    expectNone (Int.parseRadix 10 "4611686018427387904"),
+    expectNone (Int.parseRadix 10 "-4611686018427387905"),
     expectEqual (Some intMaxBound) (Int.parseRadix 2 (repeat 62 "1")),
     expectEqual (Some intMinBound) (Int.parseRadix 2 ("-1" ++ repeat 62 "0")),
-    expectEqual None (Int.parseRadix 2 ("1" ++ repeat 62 "0")),
-    expectEqual None (Int.parseRadix 2 ("-1" ++ repeat 61 "0" ++ "1")),
+    expectNone (Int.parseRadix 2 ("1" ++ repeat 62 "0")),
+    expectNone (Int.parseRadix 2 ("-1" ++ repeat 61 "0" ++ "1")),
     expectEqual (Some intMaxBound) (Int.parseRadix 16 "3fffffffffffffff"),
     expectEqual (Some intMinBound) (Int.parseRadix 16 "-4000000000000000"),
-    expectEqual None (Int.parseRadix 16 "4000000000000000"),
-    expectEqual None (Int.parseRadix 16 "-4000000000000001"),
+    expectNone (Int.parseRadix 16 "4000000000000000"),
+    expectNone (Int.parseRadix 16 "-4000000000000001"),
     expectEqual (Some intMaxBound) (Int.parseRadix 36 "z1ci99jj7473"),
     expectEqual (Some intMinBound) (Int.parseRadix 36 "-z1ci99jj7474"),
-    expectEqual None (Int.parseRadix 36 "z1ci99jj7474"),
-    expectEqual None (Int.parseRadix 36 "-z1ci99jj7475"),
-    expectEqual None (Int.parseRadix 10 "99999999999999999999"),
-    expectEqual None (Int.parseRadix 36 "zzzzzzzzzzzzzzzzzzzz"),
+    expectNone (Int.parseRadix 36 "z1ci99jj7474"),
+    expectNone (Int.parseRadix 36 "-z1ci99jj7475"),
+    expectNone (Int.parseRadix 10 "99999999999999999999"),
+    expectNone (Int.parseRadix 36 "zzzzzzzzzzzzzzzzzzzz"),
   ]
 
 test "Int.toStringRadix writes the largest and smallest Int" = expectAll [

@@ -1,8 +1,8 @@
 # META
-source_lines=32
+source_lines=36
 stages=DESUGAR,MARK
 # SOURCE
-import driver.diagnostic_value.{Diag}
+import driver.diagnostic_value.{Diag, FileDiags(..)}
 import driver.diag_text.{ppDiagCliLines, readFileSafe, srcLinesArr}
 import driver.symbol_diags.{llvmSymbolDefectDiags, symbolDefectDiags}
 import driver.emit_child.{emitDiagExitCode}
@@ -24,8 +24,12 @@ refusePhysical : List (String, Diag) -> <IO> Unit
 refusePhysical diags =
   let _ = match diagJsonPathOfEnv ()
     Some path =>
-      let triples = map ((at, diag) => (at, readFileSafe at, [diag])) diags
-      writeDiagJson path (CjParts "" triples)
+      let files =
+        map
+          ((at, diag) =>
+            FileDiags { path = at, source = readFileSafe at, diags = [diag] })
+          diags
+      writeDiagJson path (CjParts "" files)
     None =>
       let _ =
         map
@@ -35,7 +39,7 @@ refusePhysical diags =
       ()
   stageExit emitDiagExitCode
 # DESUGAR
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false) (mem "FileDiags" true))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "symbol_diags") ((mem "llvmSymbolDefectDiags" false) (mem "symbolDefectDiags" false))))
 (DUse false (UseGroup ("driver" "emit_child") ((mem "emitDiagExitCode" false))))
@@ -49,9 +53,9 @@ refusePhysical diags =
 (DTypeSig true "refuseLlvmSymbolDefects" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "LlvmSymbols.SymbolDefect")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "refuseLlvmSymbolDefects" ((PVar "file") (PVar "ds")) (EApp (EVar "refusePhysical") (EApp (EApp (EVar "llvmSymbolDefectDiags") (EVar "file")) (EVar "ds"))))
 (DTypeSig false "refusePhysical" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag"))) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "refusePhysical" ((PVar "diags")) (EBlock (DoLet false false PWild (EMatch (EApp (EVar "diagJsonPathOfEnv") (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "at") (PVar "diag"))) (ETuple (EVar "at") (EApp (EVar "readFileSafe") (EVar "at")) (EListLit (EVar "diag"))))) (EVar "diags"))) (DoExpr (EApp (EApp (EVar "writeDiagJson") (EVar "path")) (EApp (EApp (EVar "CjParts") (ELit (LString ""))) (EVar "triples")))))) (arm (PCon "None") () (EBlock (DoLet false false PWild (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "at") (PVar "diag"))) (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EApp (EVar "readFileSafe") (EVar "at")))) (EVar "at")) (EVar "diag"))))) (EVar "diags"))) (DoExpr (ELit LUnit)))))) (DoExpr (EApp (EVar "stageExit") (EVar "emitDiagExitCode")))))
+(DFunDef false "refusePhysical" ((PVar "diags")) (EBlock (DoLet false false PWild (EMatch (EApp (EVar "diagJsonPathOfEnv") (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "at") (PVar "diag"))) (ERecordCreate "FileDiags" ((fa "path" (EVar "at")) (fa "source" (EApp (EVar "readFileSafe") (EVar "at"))) (fa "diags" (EListLit (EVar "diag"))))))) (EVar "diags"))) (DoExpr (EApp (EApp (EVar "writeDiagJson") (EVar "path")) (EApp (EApp (EVar "CjParts") (ELit (LString ""))) (EVar "files")))))) (arm (PCon "None") () (EBlock (DoLet false false PWild (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "at") (PVar "diag"))) (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EApp (EVar "readFileSafe") (EVar "at")))) (EVar "at")) (EVar "diag"))))) (EVar "diags"))) (DoExpr (ELit LUnit)))))) (DoExpr (EApp (EVar "stageExit") (EVar "emitDiagExitCode")))))
 # MARK
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" false) (mem "FileDiags" true))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "symbol_diags") ((mem "llvmSymbolDefectDiags" false) (mem "symbolDefectDiags" false))))
 (DUse false (UseGroup ("driver" "emit_child") ((mem "emitDiagExitCode" false))))
@@ -65,4 +69,4 @@ refusePhysical diags =
 (DTypeSig true "refuseLlvmSymbolDefects" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "LlvmSymbols.SymbolDefect")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "refuseLlvmSymbolDefects" ((PVar "file") (PVar "ds")) (EApp (EVar "refusePhysical") (EApp (EApp (EVar "llvmSymbolDefectDiags") (EVar "file")) (EVar "ds"))))
 (DTypeSig false "refusePhysical" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Diag"))) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "refusePhysical" ((PVar "diags")) (EBlock (DoLet false false PWild (EMatch (EApp (EVar "diagJsonPathOfEnv") (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "triples") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "at") (PVar "diag"))) (ETuple (EVar "at") (EApp (EVar "readFileSafe") (EVar "at")) (EListLit (EVar "diag"))))) (EVar "diags"))) (DoExpr (EApp (EApp (EVar "writeDiagJson") (EVar "path")) (EApp (EApp (EVar "CjParts") (ELit (LString ""))) (EVar "triples")))))) (arm (PCon "None") () (EBlock (DoLet false false PWild (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "at") (PVar "diag"))) (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EApp (EVar "readFileSafe") (EVar "at")))) (EVar "at")) (EVar "diag"))))) (EVar "diags"))) (DoExpr (ELit LUnit)))))) (DoExpr (EApp (EVar "stageExit") (EVar "emitDiagExitCode")))))
+(DFunDef false "refusePhysical" ((PVar "diags")) (EBlock (DoLet false false PWild (EMatch (EApp (EVar "diagJsonPathOfEnv") (ELit LUnit)) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "at") (PVar "diag"))) (ERecordCreate "FileDiags" ((fa "path" (EVar "at")) (fa "source" (EApp (EVar "readFileSafe") (EVar "at"))) (fa "diags" (EListLit (EVar "diag"))))))) (EVar "diags"))) (DoExpr (EApp (EApp (EVar "writeDiagJson") (EVar "path")) (EApp (EApp (EVar "CjParts") (ELit (LString ""))) (EVar "files")))))) (arm (PCon "None") () (EBlock (DoLet false false PWild (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "at") (PVar "diag"))) (EApp (EVar "ePutStrLn") (EApp (EApp (EApp (EVar "ppDiagCliLines") (EApp (EVar "srcLinesArr") (EApp (EVar "readFileSafe") (EVar "at")))) (EVar "at")) (EVar "diag"))))) (EVar "diags"))) (DoExpr (ELit LUnit)))))) (DoExpr (EApp (EVar "stageExit") (EVar "emitDiagExitCode")))))

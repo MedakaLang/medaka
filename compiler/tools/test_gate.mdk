@@ -10,12 +10,14 @@ import tools.target_parse.{TestTarget}
 import frontend.resolve.{ResolvedProgram, resolvedErrorsByFile}
 import frontend.resolve_trust.{TrustClasses}
 import driver.loader.{
-  modIdToPath, LoadError, readSource, projectTrust, heldTrust, EntryTrust,
-  entryTrust, heldEntryTrust
+  LoadedDecls(..), idAndPath, LoadError, readSource, projectTrust, heldTrust,
+  EntryTrust, entryTrust, heldEntryTrust
 }
 import tools.probe_transcript.{testPolicyRef}
 import support.ordmap.{OrdMap, omLookup}
-import driver.diagnostics.{loadErrorDiags, Diag(..), diagIsError, diagIdKind}
+import driver.diagnostics.{
+  loadErrorDiags, FileDiags(..), Diag(..), diagIsError, diagIdKind
+}
 import driver.stdlib_exports.{hintResErrorPairs, stdlibExportsReader}
 import driver.stage_diags.{diagOfResError}
 import driver.diag_text.{ppDiagOrBare, ppDiagCliLines, srcLinesArr}
@@ -26,20 +28,20 @@ import support.util.{joinNl, isNonEmptyL}
 -- lint-disable-next-line rule-clone-type
 public export data TestReportError =
   | TestSetupError String
-  | TestDiagnosticError (List (String, String, List Diag))
+  | TestDiagnosticError (List FileDiags)
 
 export
 renderTestReportError : TestReportError -> String
 renderTestReportError (TestSetupError text) = text
-renderTestReportError (TestDiagnosticError triples) =
-  joinNl (flatMap renderFileErrors triples)
+renderTestReportError (TestDiagnosticError files) =
+  joinNl (flatMap renderFileErrors files)
 
-renderFileErrors : (String, String, List Diag) -> List String
-renderFileErrors (path, src, diags) =
+renderFileErrors : FileDiags -> List String
+renderFileErrors file =
   -- #2044: split the source ONCE, not once per diagnostic.
   map
-    (ppDiagOrBare (ppDiagCliLines (srcLinesArr src) path))
-    (filter diagIsError diags)
+    (ppDiagOrBare (ppDiagCliLines (srcLinesArr file.source) file.path))
+    (filter diagIsError file.diags)
 
 -- The trust judgement of a test target: `check`'s, and the held one when the
 -- run is held to a policy.
@@ -67,25 +69,25 @@ export
 loadFailure : String -> String -> LoadError -> <IO> TestReportError
 loadFailure stdlibDir target le =
   let tsrc = resultOr "" (readSource target)
-  let (file, src, ds) =
-    loadErrorDiags (judgeText stdlibDir) (Some stdlibDir) tsrc target le
-  TestDiagnosticError [(file, src, ds)]
+  TestDiagnosticError [
+    loadErrorDiags (judgeText stdlibDir) (Some stdlibDir) tsrc target le,
+  ]
 
 export
 diagnosticGate : OrdMap String ->
   List (String, List Diag) ->
   Option TestReportError
 diagnosticGate sources results =
-  let triples =
+  let files =
     map
-      ((path, ds) => (
-        path,
-        option "" identity (omLookup path sources),
-        ds,
-      ))
+      ((path, ds) => FileDiags {
+        path = path,
+        source = optionOr "" (omLookup path sources),
+        diags = ds,
+      })
       results
-  if isNonEmptyL (filter diagIsError (flatMap ((_, _, ds) => ds) triples)) then
-    Some (TestDiagnosticError triples)
+  if isNonEmptyL (filter diagIsError (flatMap (file => file.diags) files)) then
+    Some (TestDiagnosticError files)
   else
     None
 
@@ -97,7 +99,7 @@ diagnosticGate sources results =
 export
 resolveGate : List String ->
   OrdMap String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   ResolvedProgram ->
   <IO> Option TestReportError
 resolveGate roots sources mods written =
@@ -107,7 +109,7 @@ resolveGate roots sources mods written =
       ((file, errs) => (file, map diagOfResError errs))
       (hintResErrorPairs
         (stdlibExportsReader roots)
-        (resolvedErrorsByFile (map modIdToPath mods) written)))
+        (resolvedErrorsByFile (map idAndPath mods) written)))
 
 -- What a gate's refusal prints: [err]'s diagnostics under the line that says
 -- which kind of fault refused the file.
@@ -145,8 +147,8 @@ nameGateHead target =
 -- Is every error of [err] one of resolve's?
 namesAlone : TestReportError -> Bool
 namesAlone (TestSetupError _) = False
-namesAlone (TestDiagnosticError triples) =
-  match filter diagIsError (flatMap ((_, _, ds) => ds) triples)
+namesAlone (TestDiagnosticError files) =
+  match filter diagIsError (flatMap (file => file.diags) files)
     [] => False
     errors => all isNameDiag errors
 

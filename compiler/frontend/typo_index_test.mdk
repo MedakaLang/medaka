@@ -1,7 +1,7 @@
 -- Sibling test for frontend/typo_index.mdk: the search answers what scoring every
 -- name with `typoWithin` and keeping the nearest, first in order, would.
 
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectNone}
 import frontend.typo_index.{nearestName, typoIndexOf}
 import support.util.{typoWithin}
 
@@ -55,6 +55,4 @@ test "two neighbouring letters exchanged are one slip" = expectAll [
 ]
 
 test "a name of the other case, a made-up name and the name itself are no answer" =
-  expectEqual
-    None
-    (nearestName 2 "alue" (typoIndexOf ["Alue", "$alue", "alue", ""]))
+  expectNone (nearestName 2 "alue" (typoIndexOf ["Alue", "$alue", "alue", ""]))

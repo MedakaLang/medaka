@@ -1,5 +1,5 @@
 # META
-source_lines=280
+source_lines=282
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/diag_text.mdk — a diagnostic as the command line prints it: the header
@@ -13,7 +13,7 @@ import array.{sliceClamped}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Decl(..), Loc(..)}
 import support.display_text.{displaySource, displayText}
-import types.publish.{TcReport(..)}
+import types.publish.{ModDiags(..), TcReport(..)}
 import types.typecheck.{TcDiag(..)}
 import driver.loader.{loadedSourceOf, stdinEntry}
 import support.util.{joinNl, lookupAssoc, startsWith}
@@ -281,7 +281,9 @@ tcDiagText d =
 export
 reportErrorMessages : TcReport -> List String
 reportErrorMessages report =
-  flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics
+  flatMap
+    ((ModDiags { errors, ... }) => map tcDiagText errors)
+    report.trDiagnostics
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "diagOfTypeError" false))))
@@ -290,7 +292,7 @@ reportErrorMessages report =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displaySource" false) (mem "displayText" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcReport" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "TcReport" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceOf" false) (mem "stdinEntry" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "lookupAssoc" false) (mem "startsWith" false))))
@@ -358,7 +360,7 @@ reportErrorMessages report =
 (DTypeSig true "tcDiagText" (TyFun (TyCon "TcDiag") (TyCon "String")))
 (DFunDef false "tcDiagText" ((PVar "d")) (EBlock (DoLet false false (PCon "Diag" PWild PWild PWild PWild (PVar "help") PWild PWild) (EApp (EVar "diagOfTypeError") (EVar "d"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EApp (EVar "diagOfTypeError") (EVar "d"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
 (DTypeSig true "reportErrorMessages" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
+(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EVar "flatMap") (ELam ((PRec "ModDiags" ((rf "errors" None)) true)) (EApp (EApp (EVar "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "stage_diags") ((mem "diagOfTypeError" false))))
@@ -367,7 +369,7 @@ reportErrorMessages report =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
 (DUse false (UseGroup ("support" "display_text") ((mem "displaySource" false) (mem "displayText" false))))
-(DUse false (UseGroup ("types" "publish") ((mem "TcReport" true))))
+(DUse false (UseGroup ("types" "publish") ((mem "ModDiags" true) (mem "TcReport" true))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceOf" false) (mem "stdinEntry" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "lookupAssoc" false) (mem "startsWith" false))))
@@ -435,4 +437,4 @@ reportErrorMessages report =
 (DTypeSig true "tcDiagText" (TyFun (TyCon "TcDiag") (TyCon "String")))
 (DFunDef false "tcDiagText" ((PVar "d")) (EBlock (DoLet false false (PCon "Diag" PWild PWild PWild PWild (PVar "help") PWild PWild) (EApp (EVar "diagOfTypeError") (EVar "d"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "messageText") (EApp (EVar "diagOfTypeError") (EVar "d"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "helpLine") (EVar "help")))) (ELit (LString ""))))))
 (DTypeSig true "reportErrorMessages" (TyFun (TyCon "TcReport") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))
+(DFunDef false "reportErrorMessages" ((PVar "report")) (EApp (EApp (EDictApp "flatMap") (ELam ((PRec "ModDiags" ((rf "errors" None)) true)) (EApp (EApp (EMethodRef "map") (EVar "tcDiagText")) (EVar "errors")))) (EFieldAccess (EVar "report") "trDiagnostics")))

@@ -1134,7 +1134,11 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
       || any bindCallsMethod groups
   let roots = need emptyHelpers "ioRuntimeLines"
   let roots =
-    if refMode then sourceRoots source str clos hostKeys js roots else roots
+    if refMode then
+      (if clos then need roots "closApplyLines" else roots)
+        |> sourceRoots source str hostKeys js
+    else
+      roots
   let walk = HelperWalk { types = ctx, refMode = refMode, strings = str }
   let roots = fold (hBind walk envEmpty) roots groups
   let roots = fold (hImpl walk) roots impls
@@ -1170,7 +1174,10 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
     stringOps = str,
     representation = representation,
     representationTypes =
-      physicalTypes constructors cp refMode renderClos representation,
+      if refMode then
+        physicalTypes constructors cp renderClos representation
+      else
+        ["boxint", "float"],
     helpers = omKeys closed.helpers,
     intHelpers = omKeys closed.ints,
     censusHelpers = omKeys census.helpers,
@@ -1189,13 +1196,11 @@ hasUse demand u = any (== u) demand.uses
 
 sourceRoots : WasmDemand ->
   Bool ->
-  Bool ->
   List String ->
   List JsImport ->
   HelperAcc ->
   HelperAcc
-sourceRoots source str clos keys js acc =
-  let acc = if clos then need acc "closApplyLines" else acc
+sourceRoots source str keys js acc =
   let acc = if str then need acc "ioStrRuntimeLines" else acc
   let acc =
     fold
@@ -1840,11 +1845,9 @@ reservedTypeRootName name = "T_" ++ injectiveIdent name
 physicalTypes : ConstructorFacts ->
   CProgram ->
   Bool ->
-  Bool ->
   WasmDemand ->
   List String
-physicalTypes _ _ False _ _ = ["boxint", "float"]
-physicalTypes constructors (cp@(CProgram _ _ ctorTypes _ _ _)) True clos rep =
+physicalTypes constructors (cp@(CProgram _ _ ctorTypes _ _ _)) clos rep =
   omKeys
     (omFromNames
       ([
@@ -2433,13 +2436,13 @@ helperManifestWith _ _ _ "trapIntRuntimeLines" =
     [("mdk_write_err_digits", 1), ("mdk_write_err_int", 1)]
     ["mdk_write_err_byte"]
 helperManifestWith _ ints _ "intRuntimeLines" = intHelperManifest ints
-helperManifestWith _ _ nonexhaustive "siteRuntimeLines" = helperFunctions ((
-    "mdk_write_err_loc",
-    1,
-  )
-  :: (if nonexhaustive then [("mdk_trap_nonexh", 1)] else [])) [
-  "mdk_write_err_byte", "mdk_write_err_int", "mdk_write_err_word"
-]
+helperManifestWith _ _ nonexhaustive "siteRuntimeLines" = helperFunctions
+  ((
+      "mdk_write_err_loc",
+      1,
+    )
+    :: (if nonexhaustive then [("mdk_trap_nonexh", 1)] else []))
+  ["mdk_write_err_byte", "mdk_write_err_int", "mdk_write_err_word"]
 helperManifestWith _ _ _ "strSliceAtRuntimeLines" =
   helperFunctions
     [("mdk_str_slice_bytes_at", 4)]

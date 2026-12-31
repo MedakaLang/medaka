@@ -10,7 +10,7 @@ import async.{
 import async.scope.{Scope, scope}
 import async.task.{join}
 import time.duration.{millis}
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test.{expectAll, expectEqual, expectNone, expectFalse, expectTrue}
 
 -- A task that sleeps 50 milliseconds, sets `done`, and answers 9.
 slow : Ref Bool -> Async <Clock> Int
@@ -37,7 +37,7 @@ test "a join under a timeout answers None against a slower task, which still fin
     deferPure (result, !done))
   let (result, doneThen) = run prog
   expectAll [
-    expectEqual None result,
+    expectNone result,
     expectFalse doneThen,
     expectTrue !done,
   ]
@@ -90,7 +90,7 @@ test "a join cut when another task ends its region answers None, and the task st
     deferPure (result, !done))
   let (result, doneThen) = run prog
   expectAll [
-    expectEqual None result,
+    expectNone result,
     expectFalse doneThen,
     expectTrue !done,
   ]
@@ -106,10 +106,9 @@ idle n =
 
 -- A task that waits on an event nothing sets.
 parked : Unit -> Async e Int
-parked _ = deferThen (liftIO (_ => newEvent ())) (never => deferThen (awaitAny [
-  waitEvent never,
-]) (_ =>
-  deferPure 1))
+parked _ = deferThen
+  (liftIO (_ => newEvent ()))
+  (never => deferThen (awaitAny [waitEvent never]) (_ => deferPure 1))
 
 tells : Ref (List (Option Int)) -> Task Int -> Async e Unit
 tells log task =
@@ -148,9 +147,9 @@ test "a join by a task cancelled with the task it waits for ends there, and answ
 tellsAfterwards : Ref (List (Option (Option Int))) ->
   Task Int ->
   Async <Clock | e> Unit
-tellsAfterwards log task = deferThen (timeout
-  (millis 200)
-  (join task)) (seen => liftIO (_ => log := seen :: !log))
+tellsAfterwards log task = deferThen
+  (timeout (millis 200) (join task))
+  (seen => liftIO (_ => log := seen :: !log))
 
 test "a join under a timeout answers None inside Some for a task cancelled with its region, and does not wait its timeout out" =
   let log = Ref []

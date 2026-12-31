@@ -22,11 +22,11 @@ import driver.diagnostics.{
   analyzeProjectKeyedSources, analyzeProjectResolved, rootsOwnership,
   graphIdSame, graphCheckDrive, CheckDrive(..), CheckDump(..), analyzeFrom,
   frontEnd, checkFrontDrive, FrontInput(..), FrontPolicy(..), FrontProgram(..),
-  FrontOutput(..), Diag(..), Places(..), diagIdText, desugaredModPairs,
-  checkedGuardLines, ChainSteps(..), DiagId(..), Severity(..), Fix(..),
-  internalFrontWalk, guardedFrontWalk, rawPassRows, servedResolve,
-  LibraryTrees(..), noLibraryTrees, desugarGraphSkipping, desugarGraph,
-  moduleDesugarCacheRef, messageText
+  FrontOutput(..), FileDiags(..), Diag(..), Places(..), diagIdText,
+  desugaredModPairs, checkedGuardLines, ChainSteps(..), DiagId(..),
+  Severity(..), Fix(..), internalFrontWalk, guardedFrontWalk, rawPassRows,
+  servedResolve, LibraryTrees(..), noLibraryTrees, desugarGraphSkipping,
+  desugarGraph, moduleDesugarCacheRef, messageText
 }
 import driver.stdlib_exports.{noStdlibExports, stdlibExportsReader}
 import driver.stage_diags.{
@@ -57,7 +57,7 @@ import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..), Decl, injectIntoLast, SiblingPair(..)}
 import driver.loader.{
-  JudgedLoad(..), LoadError, heldSourceOverride,
+  LoadedDecls(..), JudgedLoad(..), LoadError, heldSourceOverride,
   loadProgramFilesLocatedCachedSourcesJudgedE
 }
 import support.source_index.{indexSource, offsetToUtf16Position}
@@ -76,8 +76,8 @@ import test.{
   expectAtLeast, expectTextContainsAll, fail
 }
 import types.publish.{
-  TcDiag(..), Behind(..), PubScheme(..), LiveCell(..), TcReport(..), graphCells,
-  pubSchemes
+  modSchemes, TcDiag(..), Behind(..), PubScheme(..), LiveCell(..), TcReport(..),
+  graphCells, pubSchemes
 }
 import types.repr.{ppSchemeCon}
 import test_process.{withScratchDir}
@@ -148,10 +148,7 @@ graphRows rsrc csrc read entry roots =
     analyzeProjectFull
       noStdlibExports
       (openQuery (freshLoad read entry roots rsrc csrc))
-  map
-    (m => match m
-      (mid, (schemes, _, _)) => (mid, schemes))
-    full
+  map modSchemes full
 
 onDisk : String -> Option String
 onDisk _ = None
@@ -370,18 +367,23 @@ diagText (Diag _ code msg _ _ _ _) = "\{diagIdText code}: \{msg}"
 
 -- One single-file front-end run of [src] under `check`'s drive.
 frontOfFile : String -> String -> String -> FrontOutput CheckDump
-frontOfFile rsrc csrc src = frontEnd noStdlibExports (checkFrontDrive
-  "main.mdk"
-  []) FrontInput {
-  fiInputs = defaultDriveInputs,
-  fiAllowInternal = False,
-  fiTrusted = [],
-  fiClasses = noClasses,
-  fiRuntimeSrc = rsrc,
-  fiCoreSrc = csrc,
-  fiPolicy = NeverDriveRejected,
-  fiProgram = FrontFile ("main", "main.mdk", parseLocated src),
-}
+frontOfFile rsrc csrc src = frontEnd
+  noStdlibExports
+  (checkFrontDrive "main.mdk" [])
+  FrontInput {
+    fiInputs = defaultDriveInputs,
+    fiAllowInternal = False,
+    fiTrusted = [],
+    fiClasses = noClasses,
+    fiRuntimeSrc = rsrc,
+    fiCoreSrc = csrc,
+    fiPolicy = NeverDriveRejected,
+    fiProgram = FrontFile LoadedDecls {
+      modId = "main",
+      path = "main.mdk",
+      decls = parseLocated src,
+    },
+  }
 
 test "a derive error outside the drive withholds the checked program" = match (
   readFile "stdlib/runtime.mdk",
@@ -970,7 +972,7 @@ loadWithSources : Ref (OrdMap (List Decl)) ->
   (String -> <FileRead> Option String) ->
   String ->
   List String ->
-  <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
+  <IO> (Result LoadError (List LoadedDecls), OrdMap String)
 loadWithSources cache read entry roots =
   let load =
     loadProgramFilesLocatedCachedSourcesJudgedE
@@ -1025,7 +1027,7 @@ main = 1
           "entry on failure",
           expectEqual (Some good) (omLookup entry missingSources),
         ),
-        ("no stale dependency", expectEqual None (omLookup dep missingSources)),
+        ("no stale dependency", expectNone (omLookup dep missingSources)),
         ("parse failure", expectTrue (isErr bad)),
         ("broken source", expectEqual (Some broken) (omLookup entry badSources)),
       ]
@@ -1108,7 +1110,7 @@ main = 1
         ),
         (
           "no previous dependency",
-          expectEqual None (omLookup dep failedLoad.saSources),
+          expectNone (omLookup dep failedLoad.saSources),
         ),
       ]
     _ => fail "could not write analysis snapshot fixture"
@@ -1783,18 +1785,19 @@ siblingFoldId rsrc csrc pairs =
   let roots = ["test/sibling_view_fixtures", "stdlib"]
   match loadWithSources (Ref omEmpty) (_ => None) target roots
     (Ok mods, _) =>
-      let front = frontEnd (stdlibExportsReader ["stdlib"]) (checkFrontDrive
-        "k"
-        []) FrontInput {
-        fiInputs = { defaultDriveInputs | diSibling = pairs },
-        fiAllowInternal = True,
-        fiTrusted = [],
-        fiClasses = noClasses,
-        fiRuntimeSrc = rsrc,
-        fiCoreSrc = csrc,
-        fiPolicy = DriveUnblocked "k" RecordSteps,
-        fiProgram = FrontGraph mods (desugaredModPairs mods),
-      }
+      let front = frontEnd
+        (stdlibExportsReader ["stdlib"])
+        (checkFrontDrive "k" [])
+        FrontInput {
+          fiInputs = { defaultDriveInputs | diSibling = pairs },
+          fiAllowInternal = True,
+          fiTrusted = [],
+          fiClasses = noClasses,
+          fiRuntimeSrc = rsrc,
+          fiCoreSrc = csrc,
+          fiPolicy = DriveUnblocked "k" RecordSteps,
+          fiProgram = FrontGraph mods (desugaredModPairs mods),
+        }
       let _ = front.foDiags
       foldCachedIdentity "bit_test"
     _ => None
@@ -2073,7 +2076,7 @@ bucketTexts buckets = map (b => (stem (fst b), map diagText (snd b))) buckets
 
 -- The program at [entry], loaded under [dir] and the stdlib through a fresh parse
 -- cache; `None` when it did not load.
-loadedGraph : String -> String -> <IO> Option (List (String, String, List Decl))
+loadedGraph : String -> String -> <IO> Option (List LoadedDecls)
 loadedGraph dir entry =
   let loaded = loadWithSources (Ref omEmpty) (_ => None) entry [dir, "stdlib"]
   match loaded
@@ -2083,7 +2086,7 @@ loadedGraph dir entry =
 -- [check] over the warm-cache pair written under [dir] and loaded, or the
 -- failure that says which of the two did not happen.
 withWarmGraph : String ->
-  (List (String, String, List Decl) -> <IO, FileWrite> Expectation) ->
+  (List LoadedDecls -> <IO, FileWrite> Expectation) ->
   <IO, FileWrite> Expectation
 withWarmGraph dir check = match writeWarmPair dir
   Ok _ => match loadedGraph dir "\{dir}/wcmain.mdk"
@@ -2096,7 +2099,7 @@ withWarmGraph dir check = match writeWarmPair dir
 gateTexts : String ->
   String ->
   FrontPolicy ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   List (String, List Decl) ->
   List (String, List String)
 gateTexts rsrc csrc policy mods pairs =
@@ -2118,10 +2121,7 @@ warmEntryCheck rsrc csrc dir = withWarmGraph dir (warmEntryExpect rsrc csrc)
 -- The loaded pair [mods] goes through the pass cache as written first, so the
 -- entry resolved again afterwards is read against a warm cache; then an example
 -- binding is appended to its entry.
-warmEntryExpect : String ->
-  String ->
-  List (String, String, List Decl) ->
-  <IO> Expectation
+warmEntryExpect : String -> String -> List LoadedDecls -> <IO> Expectation
 warmEntryExpect rsrc csrc mods =
   let pairs = desugaredModPairs mods
   let injectedPairs = injectIntoLast (desugar (parse "dt0 = nowhere\n")) pairs
@@ -2170,7 +2170,7 @@ test "an entry resolved again after its graph warmed the pass cache is the injec
 -- with [trees]: the same across passes that serve it, new whenever one resolves it.
 treeIdentity : String ->
   String ->
-  List (String, String, List Decl) ->
+  List LoadedDecls ->
   LibraryTrees ->
   Option Int
 treeIdentity rsrc csrc mods trees =
@@ -2182,10 +2182,7 @@ treeIdentity rsrc csrc mods trees =
 treeRowsCheck : String -> String -> String -> <IO, FileWrite> Expectation
 treeRowsCheck rsrc csrc dir = withWarmGraph dir (treeRowsExpect rsrc csrc)
 
-treeRowsExpect : String ->
-  String ->
-  List (String, String, List Decl) ->
-  <IO> Expectation
+treeRowsExpect : String -> String -> List LoadedDecls -> <IO> Expectation
 treeRowsExpect rsrc csrc mods =
   let checked = omFromNames ["wclib"] omEmpty
   let heads = LibraryTrees { ltChecked = checked, ltHeaded = True }
@@ -2226,22 +2223,21 @@ wclibView pairs =
 memoRowsCheck : String -> <IO, FileWrite> Expectation
 memoRowsCheck dir = withWarmGraph dir memoRowsExpect
 
-memoRowsExpect : List (String, String, List Decl) -> <IO> Expectation
+memoRowsExpect : List LoadedDecls -> <IO> Expectation
 memoRowsExpect mods =
   moduleDesugarCacheRef := omEmpty
   let given =
     map
-      ((mid, path, decls) => (
-        mid,
-        path,
-        if mid == "wclib" then declHeads (_ => False) decls else decls,
-      ))
+      (m =>
+        if m.modId == "wclib" then
+          { m | decls = declHeads (_ => False) m.decls }
+        else
+          m)
       mods
   let viaHeads = desugarGraphSkipping ["wclib"] given
   let recorded = omSize !moduleDesugarCacheRef
   let later = desugarGraph mods
-  let raw =
-    map ((_, _, decls) => decls) (filter ((m, _, _) => m == "wclib") mods)
+  let raw = map (m => m.decls) (filter (m => m.modId == "wclib") mods)
   expectEach [
     (
       "the module given as its heads is not recorded",
@@ -2595,11 +2591,13 @@ projectWarningCodes foreign =
   let (shown, hidden) =
     projectWarnings
       (_ => omFromNames foreign omEmpty)
-      [("lib.mdk", "", rawRows), ("main.mdk", "", rawRows)]
+      [FileDiags "lib.mdk" "" rawRows, FileDiags "main.mdk" "" rawRows]
   (
     map
-      ((path, _, ds) =>
-        (path, map ((Diag _ code _ _ _ _ _) => diagIdText code) ds))
+      (file => (
+        file.path,
+        map ((Diag _ code _ _ _ _ _) => diagIdText code) file.diags,
+      ))
       shown,
     hidden,
   )

@@ -1,0 +1,17 @@
+-- An application keeps its last argument on the opening line only where the
+-- arguments before it fit there whole; else each argument has a line of its own.
+startRace owner won first tasks = deferThen
+  (enter tasks)
+  (_ => deferThen
+    (awaitAny [waitEvent first])
+    (_ => deferThen (cancelScope owner) (_ => Suspend (u => Done !won))))
+other = deferThen
+  (scope
+    (owner => deferThen
+      (Scope.spawn owner (serveForever owner listener))
+      (token => CancelToken.new ())))
+  (_ => deferPure ())
+fits = withTemp "name" (dir => expectAll [
+  first dir "a rather long argument to fill it",
+  second dir "another one",
+])

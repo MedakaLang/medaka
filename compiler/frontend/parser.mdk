@@ -40,7 +40,7 @@ export import frontend.parse_positions.{
   positionsLastContentLine, positionsChainLines, declPosLine, declPosEndLine,
   declPosNameLoc, declPosChildLocs
 }
-import frontend.parse_positions.{positionsFromSpans}
+import frontend.parse_positions.{DeclTokens(..), positionsFromSpans}
 import frontend.lex_token.{isEofTok}
 import frontend.parse_decls.{parseDecl}
 
@@ -100,24 +100,23 @@ parseProgram = defer
 -- `Positions` (`parse_positions`) is built beside the parse from the token spans of
 -- its declarations, and the declarations themselves are the ones `parse` gives.
 
--- One declaration with the indexes of its first token and of the token after it.
-declWithSpan : Parser (Decl, Int, Int)
+declWithSpan : Parser DeclTokens
 declWithSpan = defer
   s <- getPos
   d <- parseDecl
   e <- getPos
-  deferPure (d, s, e)
+  deferPure (DeclTokens d s e)
 
 -- Program parse that records each decl's token span, mirroring parseProgram's
 -- skipNoise + many declThenNoise but threading spans.
-spanDeclThenNoise : Int -> Parser (Decl, Int, Int)
+spanDeclThenNoise : Int -> Parser DeclTokens
 spanDeclThenNoise first = defer
   inDeclColumn first
   ds <- declWithSpan
   skipNoise
   deferPure ds
 
-programWithSpans : Parser (List (Decl, Int, Int))
+programWithSpans : Parser (List DeclTokens)
 programWithSpans = defer
   skipNoise
   first <- getPos
@@ -179,11 +178,11 @@ parseSourceSyntaxPairs src tokList offPairList =
       Some (publishSource ctx spans)
     _ => None
 
-publishSource : ParseContext -> List (Decl, Int, Int) -> ParsedSource
+publishSource : ParseContext -> List DeclTokens -> ParsedSource
 publishSource ctx spans =
   let (commas, units) = contextCues ctx
   makeParsedSource
-    (map ((d, _s, _e) => d) spans)
+    (map (s => s.decl) spans)
     (positionsFromSpans
       (contextLineStarts ctx)
       (contextTokens ctx)

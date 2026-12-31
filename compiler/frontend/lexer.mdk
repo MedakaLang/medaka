@@ -14,8 +14,8 @@ import frontend.lex_literal.{copyCharRange}
 
 export import frontend.lex_layout.{BracketFrame(..)}
 import frontend.lex_layout.{
-  applyLayoutTokens, applyLayoutStarts, applyLayoutRanges, joinsLineAbove,
-  layoutRangesUnjoined
+  PlacedToken(..), applyLayoutTokens, applyLayoutStarts, applyLayoutRanges,
+  joinsLineAbove, layoutRangesUnjoined
 }
 
 layoutWithOffsets : Array Char -> Int -> List (Token, Int)
@@ -23,7 +23,7 @@ layoutWithOffsets src _len =
   stageBump "lex.offsets"
   applyLayoutStarts (scanRawChars src)
 
-layoutWithOffsetPairs : Array Char -> Int -> List (Token, Int, Int)
+layoutWithOffsetPairs : Array Char -> Int -> List PlacedToken
 layoutWithOffsetPairs src _len =
   stageBump "lex.pairs"
   applyLayoutRanges (scanRawChars src)
@@ -76,8 +76,8 @@ tokenizeWithOffsetPairs s =
   let src = stringToChars s
   let len = arrayLength src
   let triples = layoutWithOffsetPairs src len
-  let toks = map ((t, _s, _e) => t) triples
-  let pairs = map ((t, s, e) => (s, e)) triples
+  let toks = map (p => p.token) triples
+  let pairs = map (p => (p.start, p.end)) triples
   (toks, pairs)
 
 -- `tokenizeWithOffsetPairs` as arrays, beside the source's characters and each
@@ -110,12 +110,12 @@ lexSource s =
 fillLexed : Array Token ->
   Array Int ->
   Array (Int, Int) ->
-  List (Token, Int, Int) ->
+  List PlacedToken ->
   Unit
 fillLexed toks starts spans triples0 = go 0 triples0
   where
     go _ [] = ()
-    go i ((t, s, e) :: rest) =
+    go i ((PlacedToken t s e) :: rest) =
       if newlineJoined t rest then
         go i rest
       else
@@ -126,14 +126,14 @@ fillLexed toks starts spans triples0 = go 0 triples0
 
 -- Whether [t] is a newline the layout drops before what follows it in [rest]:
 -- the rule `applyLayoutRanges` applies to the list, read here in passing.
-newlineJoined : Token -> List (Token, Int, Int) -> Bool
-newlineJoined TNewline ((next, _, _) :: _) = joinsLineAbove next
+newlineJoined : Token -> List PlacedToken -> Bool
+newlineJoined TNewline ((PlacedToken next _ _) :: _) = joinsLineAbove next
 newlineJoined _ _ = False
 
 -- How many of [triples] `fillLexed` writes.
-keptCount : List (Token, Int, Int) -> Int -> Int
+keptCount : List PlacedToken -> Int -> Int
 keptCount [] n = n
-keptCount ((t, _, _) :: rest) n =
+keptCount ((PlacedToken t _ _) :: rest) n =
   if newlineJoined t rest then keptCount rest n else keptCount rest (n + 1)
 
 -- Convert a 0-based char offset into `s` to a (1-based line, 0-based column)

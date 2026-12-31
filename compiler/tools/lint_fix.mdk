@@ -3,12 +3,13 @@
 -- registry and nothing from `types/`: the caller passes the linter in as a
 -- function, so the driver sees only findings.
 
-import list.{sortBy, drop}
+import list.{sortBy, drop, zipWith}
 import frontend.ast.{Loc(..)}
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.lex_scan.{scanRawChars}
 import frontend.lex_token.{RawTok(..)}
 import frontend.syntax_source.{SourceSpan(..)}
+import tools.literal_spelling.{mayHaveRestorable, respell}
 import tools.lint_core.{
   Applicability(..), Finding(..), Fix(..), FixEdit(..), findingFixOf, memoMap
 }
@@ -93,12 +94,13 @@ resolveEdits _ [] = Some []
 resolveEdits (snap@(SourceSnapshot _ _ _ text index)) ((FixEdit (Loc _ sl sc el ec) repl) :: rest) =
   match (sourcePositionToOffset index sl sc, sourcePositionToOffset index el ec)
     (Some lo, Some hi) =>
+      let old = stringSlice lo hi text
       let edit =
         SourceEdit
           (snapshotId snap)
           (SourceSpan lo hi)
-          (stringSlice lo hi text)
-          repl
+          old
+          (optionOr repl (respell old repl))
       if lo <= hi then map (edit :: _) (resolveEdits snap rest) else None
     _ => None
 
@@ -138,10 +140,20 @@ editTouchesComment comments e =
 spanOverlaps : Int -> Int -> SourceSpan -> Bool
 spanOverlaps lo hi (SourceSpan s t) = s < hi && lo < t
 
--- A fix that would drop a comment is only suggested.
+-- Whether an edit puts the text of a literal that is kept as written, a `"""` block
+-- or a raw string, inside another literal, where it has to be escaped.
+editSwallowsLiteral : SourceEdit -> Bool
+editSwallowsLiteral (SourceEdit _ _ old new) = isNone (respell old new)
+
+withheld : List SourceSpan -> Resolved -> Bool
+withheld comments r =
+  any (editTouchesComment comments) r.rsEdits
+    || any editSwallowsLiteral r.rsEdits
+
+-- A fix that would drop a comment or a literal's spelling is only suggested.
 demote : List SourceSpan -> Resolved -> Resolved
 demote comments r =
-  if any (editTouchesComment comments) r.rsEdits then
+  if withheld comments r then
     Resolved {
       rsApplicability = Suggest,
       rsEdits = r.rsEdits,
@@ -152,14 +164,15 @@ demote comments r =
     r
 
 -- The findings of `src` with each fix carrying the applicability `--fix` would
--- act on: one whose edits overlap a comment is `Suggest`, as in `chooseFixes`.
+-- act on: one whose edits overlap a comment, or swallow a literal that is kept as
+-- written, is `Suggest`, as in `chooseFixes`.
 -- `--json` reports through this, so a consumer never applies what `--fix`
 -- withholds.
 export
 demoteOverComments : String -> String -> List Finding -> List Finding
 demoteOverComments path src findings =
   let comments = commentSpans src
-  if isEmpty comments then
+  if isEmpty comments && not (mayHaveRestorable src) then
     findings
   else
     let snap = makeSnapshot path None 0 src
@@ -172,11 +185,15 @@ demoteFinding snap comments f =
 demoteFix : SourceSnapshot -> List SourceSpan -> Fix -> Fix
 demoteFix snap comments fx = match resolveFix snap fx
   Some r =>
-    if any (editTouchesComment comments) r.rsEdits then
+    if withheld comments r then
       { fx | fixApplicability = Suggest }
     else
-      fx
+      { fx | fixEdits = zipWith spelledAs fx.fixEdits r.rsEdits }
   None => fx
+
+-- The edit a finding carries, with the text that `--fix` would write.
+spelledAs : FixEdit -> SourceEdit -> FixEdit
+spelledAs (FixEdit loc _) (SourceEdit _ _ _ new) = FixEdit loc new
 
 compareResolved : Resolved -> Resolved -> Ordering
 compareResolved a b =

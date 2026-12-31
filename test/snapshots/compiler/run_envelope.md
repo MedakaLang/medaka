@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 
 import json.{Json(..)}
 import driver.diag_json.{cjAllToJsonWith}
-import driver.diagnostic_value.{Diag(..)}
+import driver.diagnostic_value.{FileDiags(..), Diag(..)}
 import frontend.ast.{Decl(..)}
 import support.timer.{takePerfSink, peekPerfSink}
 import backend.llvm_symbols as LlvmSymbols
@@ -74,14 +74,14 @@ staleNoticeFields _ =
 -- is nothing to say (no diagnostics AND no notices), which keeps a clean run on
 -- a fresh binary byte-identical to before this convention landed.
 export
-flushRunEnvelope : List (String, String, List Diag) -> <Stderr | e> Unit
-flushRunEnvelope triples = match (triples, runEnvelopeFields ())
+flushRunEnvelope : List FileDiags -> <Stderr | e> Unit
+flushRunEnvelope files = match (files, runEnvelopeFields ())
   ([], []) => ()
   (ts, extra) => ePutStrLn (cjAllToJsonWith extra ts)
 # DESUGAR
 (DUse false (UseGroup ("json") ((mem "Json" true))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJsonWith" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "FileDiags" true) (mem "Diag" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("support" "timer") ((mem "takePerfSink" false) (mem "peekPerfSink" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
@@ -101,12 +101,12 @@ flushRunEnvelope triples = match (triples, runEnvelopeFields ())
 (DFunDef false "abortEnvelopeFields" (PWild) (EBinOp "++" (EApp (EVar "staleNoticeFields") (ELit LUnit)) (EUnOp "!" (EVar "pendingEnvelopeExtras"))))
 (DTypeSig false "staleNoticeFields" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "staleNoticeFields" (PWild) (EBlock (DoLet false false (PVar "staleF") (EMatch (EUnOp "!" (EVar "pendingStaleNotice")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "msg")) () (EListLit (ETuple (ELit (LString "staleBinary")) (EApp (EVar "JString") (EVar "msg"))))))) (DoExpr (EBinOp "++" (EVar "staleF") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "field") (PVar "msg"))) (ETuple (EVar "field") (EApp (EVar "JString") (EVar "msg"))))) (EUnOp "!" (EVar "pendingPreludeNotices")))))))
-(DTypeSig true "flushRunEnvelope" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("Stderr") (Some "e") (TyCon "Unit"))))
-(DFunDef false "flushRunEnvelope" ((PVar "triples")) (EMatch (ETuple (EVar "triples") (EApp (EVar "runEnvelopeFields") (ELit LUnit))) (arm (PTuple (PList) (PList)) () (ELit LUnit)) (arm (PTuple (PVar "ts") (PVar "extra")) () (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "cjAllToJsonWith") (EVar "extra")) (EVar "ts"))))))
+(DTypeSig true "flushRunEnvelope" (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyEffect ("Stderr") (Some "e") (TyCon "Unit"))))
+(DFunDef false "flushRunEnvelope" ((PVar "files")) (EMatch (ETuple (EVar "files") (EApp (EVar "runEnvelopeFields") (ELit LUnit))) (arm (PTuple (PList) (PList)) () (ELit LUnit)) (arm (PTuple (PVar "ts") (PVar "extra")) () (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "cjAllToJsonWith") (EVar "extra")) (EVar "ts"))))))
 # MARK
 (DUse false (UseGroup ("json") ((mem "Json" true))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJsonWith" false))))
-(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "FileDiags" true) (mem "Diag" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true))))
 (DUse false (UseGroup ("support" "timer") ((mem "takePerfSink" false) (mem "peekPerfSink" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
@@ -126,5 +126,5 @@ flushRunEnvelope triples = match (triples, runEnvelopeFields ())
 (DFunDef false "abortEnvelopeFields" (PWild) (EBinOp "++" (EApp (EVar "staleNoticeFields") (ELit LUnit)) (EUnOp "!" (EVar "pendingEnvelopeExtras"))))
 (DTypeSig false "staleNoticeFields" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
 (DFunDef false "staleNoticeFields" (PWild) (EBlock (DoLet false false (PVar "staleF") (EMatch (EUnOp "!" (EVar "pendingStaleNotice")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "msg")) () (EListLit (ETuple (ELit (LString "staleBinary")) (EApp (EVar "JString") (EVar "msg"))))))) (DoExpr (EBinOp "++" (EVar "staleF") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "field") (PVar "msg"))) (ETuple (EVar "field") (EApp (EVar "JString") (EVar "msg"))))) (EUnOp "!" (EVar "pendingPreludeNotices")))))))
-(DTypeSig true "flushRunEnvelope" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyEffect ("Stderr") (Some "e") (TyCon "Unit"))))
-(DFunDef false "flushRunEnvelope" ((PVar "triples")) (EMatch (ETuple (EVar "triples") (EApp (EVar "runEnvelopeFields") (ELit LUnit))) (arm (PTuple (PList) (PList)) () (ELit LUnit)) (arm (PTuple (PVar "ts") (PVar "extra")) () (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "cjAllToJsonWith") (EVar "extra")) (EVar "ts"))))))
+(DTypeSig true "flushRunEnvelope" (TyFun (TyApp (TyCon "List") (TyCon "FileDiags")) (TyEffect ("Stderr") (Some "e") (TyCon "Unit"))))
+(DFunDef false "flushRunEnvelope" ((PVar "files")) (EMatch (ETuple (EVar "files") (EApp (EVar "runEnvelopeFields") (ELit LUnit))) (arm (PTuple (PList) (PList)) () (ELit LUnit)) (arm (PTuple (PVar "ts") (PVar "extra")) () (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "cjAllToJsonWith") (EVar "extra")) (EVar "ts"))))))

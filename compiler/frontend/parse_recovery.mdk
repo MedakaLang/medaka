@@ -11,11 +11,13 @@ import frontend.parse_engine.{
 import frontend.parse_result.{
   ParsedSource, parsedDecls, parsedPositions, parseErrorDiagnostic
 }
-import frontend.parse_positions.{Positions(..), positionsFromSpans}
+import frontend.parse_positions.{
+  DeclTokens(..), Positions(..), positionsFromSpans
+}
 import frontend.parse_diagnostic.{
   ParseDiagnostic, ParseDiagnosticKind(..), makeParseDiagnostic
 }
-import frontend.ast.{Decl, Loc(..)}
+import frontend.ast.{Loc(..)}
 import support.source_index.{SourceIndex, offsetToLineColFast}
 import support.util.{isEmptyL, isNonEmptyL}
 
@@ -146,7 +148,7 @@ data RecoveryContext = {
 
 data RecoveryState = {
   position : Int,
-  spans : List (Decl, Int, Int),
+  spans : List DeclTokens,
   diagnostics : List ParseDiagnostic,
   regions : List (Int, Int, InvalidReason),
   attempts : Int,
@@ -157,7 +159,7 @@ publish run state stop =
   let ctx = run.parser
   let spans = reverse state.spans
   makeRecoveredSource
-    (map ((d, _s, _e) => d) spans)
+    (map (s => s.decl) spans)
     (positionsFromSpans
       (contextLineStarts ctx)
       (contextTokens ctx)
@@ -253,7 +255,7 @@ recoverLoop run state =
               run.index)
               None => recoverLoop run { state |
                 position = end,
-                spans = (d, p, q) :: state.spans,
+                spans = DeclTokens d p q :: state.spans,
                 attempts = state.attempts + 1,
               }
               Some err =>

@@ -15,7 +15,7 @@ import support.util.{
 import support.char.{containsWord}
 import list.{unique}
 import array
-import test.{expectAll, expectEqual, expectNotEqual}
+import test.{expectAll, expectEqual, expectNone, expectNotEqual}
 
 firstByKey : List (String, Int) -> List (String, Int)
 firstByKey [] = []
@@ -109,7 +109,7 @@ test "edit scripts and composite keys cover Unicode and embedded delimiters" = e
     expectEqual (Some 1) (typoWithin 2 "λ魚" "λ猫"),
     expectEqual (Some 2) (typoWithin 2 "" "λ魚"),
     expectEqual (Some 3) (typoWithin 3 "kitten" "sitting"),
-    expectEqual None (typoWithin 2 "kitten" "sitting"),
+    expectNone (typoWithin 2 "kitten" "sitting"),
     expectEqual (Some 1) (typoWithin 2 "srot" "sort"),
     expectEqual (Some 2) (typoWithin 2 "srto" "sort"),
     expectEqual (Some 1) (typoWithin 2 "sor" "sort"),
@@ -128,8 +128,8 @@ test "decimal parsing checks the tagged-Int boundary before accumulation" = expe
     expectEqual
       (Some 4611686018427387903)
       (parseDecChecked "4611686018427387903"),
-    expectEqual None (parseDecChecked "4611686018427387904"),
-    expectEqual None (parseDecChecked "9999999999999999999999999999999999999"),
+    expectNone (parseDecChecked "4611686018427387904"),
+    expectNone (parseDecChecked "9999999999999999999999999999999999999"),
     expectEqual (Some 7) (parseDecChecked "000_000_7"),
   ]
 
@@ -139,8 +139,8 @@ test "a generated extern name maps back to the spelling runtime.mdk declares it 
     expectEqual
       (Some "__fallthrough__")
       (generatedExternSpelling "$fallthrough"),
-    expectEqual None (generatedExternSpelling "setRef"),
-    expectEqual None (generatedExternSpelling "__setRef__"),
+    expectNone (generatedExternSpelling "setRef"),
+    expectNone (generatedExternSpelling "__setRef__"),
     expectEqual
       (Some "__setRef__")
       (generatedExternSpelling (sentinelExternName "__setRef__")),

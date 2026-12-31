@@ -6,8 +6,8 @@ import list.{drop}
 import string.{contains, join, unlines}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omFromPairs, omLookup}
 import test.{
-  expectAll, expectEach, expectEqual, expectFalse, expectTextContainsAll,
-  expectTrue, fail, labelFail
+  expectAll, expectEach, expectEqual, expectNone, expectFalse,
+  expectTextContainsAll, expectTrue, fail, labelFail
 }
 import tools.regions_cmd.{
   CensusRow(..),
@@ -83,8 +83,7 @@ test "the program's line" = expectEach [
   ),
   (
     "no line",
-    expectEqual
-      None
+    expectNone
       (programCounts
         "regions-census a.f: calls 1, bytes 2 (largest 2), outermost 2, deepest 1\n"),
   ),
@@ -149,11 +148,11 @@ test "the share a site's regions copied out is of what its regions held" = expec
     ),
     (
       "its regions held under the floor each",
-      expectEqual None (copiedShare limits 1000000 (exit 10 9000 0 10230)),
+      expectNone (copiedShare limits 1000000 (exit 10 9000 0 10230)),
     ),
     (
       "its regions held under the share together",
-      expectEqual None (copiedShare limits 1000000 (exit 2 4999 0 4999)),
+      expectNone (copiedShare limits 1000000 (exit 2 4999 0 4999)),
     ),
     (
       "at the floor and at the share",
@@ -161,7 +160,7 @@ test "the share a site's regions copied out is of what its regions held" = expec
     ),
     (
       "no region opened",
-      expectEqual None (copiedShare limits 1000000 (exit 0 0 0 0)),
+      expectNone (copiedShare limits 1000000 (exit 0 0 0 0)),
     ),
   ]
 
