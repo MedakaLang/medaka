@@ -35,13 +35,9 @@ import support.ordmap.{omEmpty, omFromNames, omFromPairs}
 import types.tc_env.{tabNameIndex, tyTabKey}
 import types.repr.{Mono, ppMono}
 import types.tc_solve.{uOblArgs}
-import types.tc_types.{
-  ClassEnv,
-  ImplEnv,
-  Kind(..),
-  ModuleCtx(..),
-  UObligation(..),
-}
+import types.tc_decl_envs.{ClassEnv, ImplEnv, Kind(..)}
+import types.tc_goals.{UObligation(..)}
+import types.tc_types.{ModuleCtx(..)}
 import types.tc_state.{probeGraphCtx, wPushAll}
 import types.publish.{tcCode}
 import types.tc_test_support_test.{

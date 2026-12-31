@@ -18,47 +18,27 @@ import types.tc_scheme.{
 import support.diag_codes.{DiagCode(..)}
 import types.tc_diag.{pushTypeError}
 import types.tc_diag_text.{unboundVarMsg}
+import types.tc_decl_envs.{BuiltinClass(..), MethodEntry(..)}
+import types.tc_slots.{
+  MethodPredicateTemplate(..), PredicateSlot(..), PredicateSlotArgs(..),
+  CDeclared, CSlot, MethodPredicateSlot, MethodSchemeRow
+}
+import types.tc_slot_tables.{PredicateSlotIndex, predicateSlotIndexLookup}
+import types.tc_goals.{
+  SiteKind(..), OblProjection(..), GoalPayload(..), EvDest(..), EvCell(..),
+  GoalKind(..), MethodReturnRequest(..), Obligation(..), PendingDictApp(..),
+  PendingMethodDict(..), Predicate(..), Provenance(..), SiteCell(..),
+  UObligation(..), MethodInstantiationSubst, MethodTrackedInstantiation,
+  PendingEntry(..), RecDictApp(..)
+}
+import types.tc_trace.{
+  NumericPredicateTraceStage(..), MethodReturnTraceStage(..)
+}
+import types.tc_bindings.{ValueScheme}
+import types.tc_held.{LitLocs(..)}
 import types.tc_types.{
-  DeclarationNote(..),
-  TraceSink(..),
-  DispatchTrace(..),
-  methodPredicateSlotsFor,
-  PredicateSlotIndex,
-  predicateSlotIndexLookup,
-  SiteKind(..),
-  OblProjection(..),
-  NumericPredicateTraceStage(..),
-  MethodReturnTraceStage(..),
-  GoalPayload(..),
-  EvDest(..),
-  BuiltinClass(..),
-  EvCell(..),
-  GoalKind(..),
-  GraphCtx(..),
-  LitLocs(..),
-  MethodPredicateTemplate(..),
-  MethodReturnRequest(..),
-  Obligation(..),
-  PendingDictApp(..),
-  PendingMethodDict(..),
-  Predicate(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  Provenance(..),
-  SiteCell(..),
-  UObligation(..),
-  CDeclared,
-  CSlot,
-  MethodInstantiationSubst,
-  MethodPredicateSlot,
-  MethodSchemeRow,
-  MethodTrackedInstantiation,
-  ModuleCtx,
-  PendingEntry(..),
-  RecDictApp(..),
-  TcEnv,
-  ValueScheme,
-  MethodEntry(..),
+  DeclarationNote(..), TraceSink(..), DispatchTrace(..),
+  methodPredicateSlotsFor, GraphCtx(..), ModuleCtx, TcEnv
 }
 import types.tc_mono.{
   locSpanKey,

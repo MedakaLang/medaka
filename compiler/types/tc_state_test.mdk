@@ -33,11 +33,8 @@ import types.tc_state.{
   wRest, wRestore, wSnapshot, wWindow
 }
 import types.publish.{TcDiag(..), Behind(..), tcMsg}
-import types.tc_types.{
-  CheckRunSeed(..),
-  ModuleCtx(..),
-  Windowed(..),
-}
+import types.tc_held.{Windowed(..)}
+import types.tc_types.{CheckRunSeed(..), ModuleCtx(..)}
 import types.scopes.{DefaultBodyIdentity(..)}
 import types.tc_state.{
   currentScopeStore, defaultReceiverOrdinal, renderEvidenceBinder

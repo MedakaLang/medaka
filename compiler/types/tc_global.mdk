@@ -16,45 +16,28 @@ import types.tc_decls_kinds.{
   recoveredScope
 }
 import support.diag_codes.{DiagCode(..)}
+import types.tc_decl_envs.{
+  SigVars(..), BuiltinClass(..), Kind(..), CeRow, ClassEnv, ImplEnv,
+  ImplRow(..), CeMethod(..), MethodTy(..)
+}
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_goals.{
+  MethodInstantiationSubst, Provenance(..), UObligation(..), PendingDictApp
+}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), WrittenContext(..), NumBoundary(..),
+  NumBoundaryDisposition(..), NumGuard(..)
+}
+import types.tc_grant_state.{GrantBinder(..)}
+import types.tc_bodies.{
+  ImplBodySite(..), MethodBodyCheck(..), MethodBodyInstance(..),
+  MethodBodyKind(..), ScopedImplMethod(..)
+}
+import types.tc_impl_match.{
+  CohSweep(..), HeadVarRoot(..), MStep(..), CohImpl(..), CohScan(..)
+}
 import types.tc_types.{
-  PinWatch(..),
-  SigVars(..),
-  BuiltinClass(..),
-  CohSweep(..),
-  DeclaringBinder(..),
-  DynCtx(..),
-  WrittenContext(..),
-  GrantBinder(..),
-  HeadVarRoot(..),
-  ImplBodySite(..),
-  Kind(..),
-  MethodBodyCheck(..),
-  MethodBodyInstance(..),
-  MethodBodyKind(..),
-  MStep(..),
-  NumBoundary(..),
-  NumBoundaryDisposition(..),
-  NumGuard(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  MethodInstantiationSubst,
-  Provenance(..),
-  ScopedImplMethod(..),
-  SiteCtx(..),
-  TcEnv(..),
-  UObligation(..),
-  CeRow,
-  ClassEnv,
-  CohImpl(..),
-  CohScan(..),
-  GraphCtx,
-  ImplEnv,
-  ImplRow(..),
-  ModuleCtx,
-  PendingDictApp,
-  siteFor,
-  CeMethod(..),
-  MethodTy(..),
+  PinWatch(..), DynCtx(..), SiteCtx(..), TcEnv(..), GraphCtx, ModuleCtx, siteFor
 }
 import types.tc_mono.{
   allArrowEffs,

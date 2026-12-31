@@ -34,11 +34,12 @@ import types.tc_solve_check.{
 import types.tc_test_support_test.{
   boolM, fresh, ifaceOf, intM, sigsOf, varM, ifaceRefBare
 }
-import types.tc_types.{
-  CSlot(..), FunSlotTable, ModuleCtx(..), PredicateSlot(..),
-  PredicateSlotArgs(..), PredicateSlotSeed(..), funSlotRows, funSlotTableOf,
+import types.tc_slots.{CSlot(..), PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_slot_tables.{
+  FunSlotTable, PredicateSlotSeed(..), funSlotRows, funSlotTableOf,
   predicateSlotIndexLookup, predicateSlotSeed, predicateSlotsWithoutArgs
 }
+import types.tc_types.{ModuleCtx(..)}
 import types.tc_unify.{freshVar, unify}
 import list.{drop, lookup}
 import string.{join}

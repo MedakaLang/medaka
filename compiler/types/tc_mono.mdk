@@ -76,12 +76,15 @@ import types.effect_rows.{
   rowFlat,
   isJoinCell,
 }
-import types.tc_types.{
-  LitLocs(..), AbsorptionEvent(..), GoalPayload(..), GraphCtx(..),
-  HeadVarRoot(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
-  MStep(..), MintMarks(..), Obligation(..), Predicate(..), QualifierDebt(..),
-  RecordInfo(..), SiteKind(..), Windowed(..)
+import types.tc_decl_envs.{RecordInfo(..)}
+import types.tc_goals.{
+  GoalPayload(..), MethodInstantiationSubst(..), MethodReturnRequest(..),
+  Obligation(..), Predicate(..), SiteKind(..)
 }
+import types.tc_walks.{MintMarks(..), QualifierDebt(..)}
+import types.tc_held.{LitLocs(..), AbsorptionEvent(..), Windowed(..)}
+import types.tc_impl_match.{HeadVarRoot(..), MStep(..)}
+import types.tc_types.{GraphCtx(..)}
 import map as IdMap
 import map.{Map}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, OrdMap}

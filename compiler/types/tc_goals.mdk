@@ -1,0 +1,372 @@
+-- tc_goals: what an occurrence asks of the solver: the obligation it records with its
+-- provenance, the goal its evidence site stores, the dictionary applications and method
+-- returns that wait for an answer, and the cells the answer is written to.  Data only: the
+-- goal store is `tc_solve`'s, the recording of an obligation unification's.
+--
+-- Closure rule: `tc_decl_envs` and `tc_slots` are the only `tc_*` modules this may import.
+
+import frontend.ast.{Ty(..), Route(..), EvId(..), Loc(..)}
+import types.repr.{AuthResidual(..), IfaceRef(..), Mono(..)}
+import types.effect_rows.{EffRow(..), Effvar(..)}
+import types.effect_authority.{Authority(..)}
+import types.evidence.{ScopeId(..)}
+import types.evidence_complete.{Inner(..)}
+import types.solver_contract.{ClassPredicate(..), SolverOutcome(..), Wanted(..)}
+import types.tc_decl_envs.{ImplRow(..)}
+import types.tc_slots.{MethodPredicateTemplate(..), PredicateSlot(..)}
+
+-- Where an obligation the scoped solver holds was recorded, for its report:
+-- the location, the body it judges when it is about what a whole body performs
+-- (`ModuleCtx.mcJudged`), the binding, and whether an authority obligation is an
+-- index row's coverage of an atom rather than one half of an index equality.
+public export data ObligationSite = ObligationSite {
+  osLoc : Option Loc,
+  osBody : Option Loc,
+  osFn : String,
+  osCovering : Bool,
+}
+
+-- ONE record for every pending dispatch-site shape.  The four historical
+-- tuple/record shapes (return-position sites, arg-position stamps, operator sites)
+-- collapse into `PendingEntry`; `kind` (a
+-- payload-carrying `SiteKind`) records which recorder built it and carries the
+-- fields unique to that shape.  The common fields are: the method/name, the route
+-- ref the resolver stamps and the primary discriminating mono.  The
+-- five pending lists stay SEPARATE (the drain schedule is unchanged — this is a
+-- pure data-representation change): each recorder builds a `PendingEntry` with its
+-- own `kind`, and each resolver reads the fields instead of destructuring a tuple.
+public export data SiteKind =
+  -- return-position site: the EMethodAt impl-dicts ref to fill + the method's full
+  -- (un-stripped) type.  The primary mono is the result mono.
+  | SKReturn (Ref (List Route)) Mono
+  -- an occurrence of a spelling with two or more admitted declarations (S2-DECL
+  -- (d)), whose obligation is the admitted set's (`pushAdmittedOccObl`): the
+  -- EMethodAt interface-word cell, which the commit writes, then SKReturn's fields.
+  | SKAdmittedReturn (Ref String) (Ref (List Route)) Mono
+  -- declaration-owned ordinary return: the same immutable request is carried by
+  -- the checker obligation and this stamping goal.  The PendingEntry's EvId is the
+  -- request's mrrGoalEv; the EMethodAt node's aggregate EvId remains separate.
+  | SKExactReturn (Ref (List Route)) MethodReturnRequest
+  -- numeric-literal return site: the fixed Num predicate and the full fromInt
+  -- occurrence mono.  The ENumLit's one route cell carries the selected word and
+  -- its prerequisite routes together until rewriting splits them.
+  | SKNumReturn ClassPredicate Mono
+  -- arg-position stamp: the EMethodAt impl-dicts ref + the method's full
+  -- (un-stripped) occurrence mono.  Primary mono = arg mono.  #609: the full mono is
+  -- what lets resolveArgStamp recover the interface's WHOLE param vector
+  -- (ifaceParamMonos) — the arg mono alone is only the receiver, and selecting on it
+  -- made a multi-param dispatch order-dependent.  Mirrors SKReturn, which has
+  -- carried the method's full type for the same reason since it was introduced.  The last
+  -- field is the occurrence's goal variable for each typaram its type never
+  -- mentions (`methodOmittedVars`), which the full mono cannot recover.
+  | SKArg (Ref (List Route)) Mono (List (String, Mono))
+  -- operator (EBinOp/EUnOp) site.  Primary mono = operand mono.
+  -- (binop vs unop is carried by WHICH list holds it / the resolveOpSites flag, not here.)
+  | SKOp
+  -- arithmetic operator site whose fixed prelude Num predicate is known at the
+  -- producer.  The predicate supplies the declaration identity and complete dispatch
+  -- vector.
+  | SKPredicateOp ClassPredicate
+
+public export data PendingEntry = PendingEntry {
+  peName : String,  -- the method, whose spelling an operator or a literal site shares
+  peRoute : Ref Route,  -- the cell the site's resolver stamps
+  peMono : Mono,  -- the primary discriminating mono
+  peKind : SiteKind,
+  -- #1155: the enclosing construct's span (`mcLoc`)
+  -- snapshotted at the RECORD site — during inference, while the construct is live —
+  -- exactly as `implObls`' 5th element is (see `pushPendingObl`).  The resolvers run
+  -- POST-HM, outside every construct, so only the snapshot can name this expression.
+  -- Each resolver loop hands this span down as the walk's `sxSite` so the min⊑ selector's
+  -- ambiguity reject can point at the goal it was actually posed by.
+  peLoc : Option Loc,
+  peScope : ScopeId,  -- the scope the site's goal is posed in, whose givens can answer it
+  -- This site's evidence id: the value-level name of the association [peRoute]
+  -- carries by pointer identity.  Minted where the carrier is built, which is the
+  -- one point at which the marked node and its cell are both in hand.
+  peEv : EvId,
+}
+
+-- ── #2547 unit 2 (ARCH M1): one deferred-goal channel ─────────────────────────
+-- The route-stamped site goals live on ONE list of `Obligation`, tagged by `GoalKind`;
+-- each stamper receives exactly its kind's entries, newest first (the cons order is
+-- preserved by filtering), so no route depends on the tagging.
+--
+-- `oDest` is ABSTRACT on purpose: today every goal's evidence destination is the
+-- `Ref Route` cell the stampers write (`EvRoute`); #2548 drains this channel once at
+-- quiescence into the same cells, and #2549 adds an evidence-id destination in its
+-- place.  With the abstraction here, that drain is written once.
+--
+-- The dictionary-application, method-dict and record-dict channels are on it too
+-- (`EvRoutes` destinations; the `let`/SCC brackets that windowed the dictionary-application list now mark
+-- this channel).  Not on it: the numeric-literal channel (#991 ask 3: defaulting
+-- machinery, stays bespoke) and the two obligation-CHECK channels `obls`/`implObls`
+-- (`UObligation`, windowed per group).  `PendingEntry` and the three dictionary
+-- carriers survive as the stampers' parameter shapes, projected back out of the bag.
+public export data GoalKind =
+  | GKReturnSite
+  | GKArgStamp
+  | GKBinopSite
+  | GKUnopSite
+  | GKArithSite
+  | GKDictApp
+  | GKMethodDict
+  | GKRecDictApp
+
+-- Where a goal's evidence lands once solved: today the `Ref Route` cell a site
+-- stamper writes, or the `Ref (List Route)` cell a dictionary-application carrier
+-- owns.  #2549 adds the evidence-id arm.
+-- lint-disable-next-line rule-clone-type
+public export data EvDest = EvRoute (Ref Route) | EvRoutes (Ref (List Route))
+
+-- What the kind's stamper needs beyond the destination.  The three dictionary
+-- carriers keep their shape (their stampers are unchanged); a site carries what
+-- `PendingEntry` carried minus the cell, which is on the obligation itself.
+public export data GoalPayload =
+  | GPSite String Mono SiteKind
+  | GPArith Mono
+  | GPDictApp PendingDictApp
+  | GPMethodDict PendingMethodDict
+  | GPRecDictApp RecDictApp
+
+public export data Obligation = Obligation {
+  oKind : GoalKind,
+  oDest : EvDest,
+  -- The identity this goal's solution is PUBLISHED under, alongside the
+  -- cell it is written through.  Carried in from the goal's carrier rather than
+  -- minted here, so the id names the site and not the moment the goal was queued.
+  oEv : EvId,
+  -- The tree node the goal answers for: a method occurrence, operator, literal or
+  -- constrained call.  Several goals share one node (a method occurrence's dispatch and
+  -- its method-level constraints), so it is not the id the solution is published under.
+  oNode : EvId,
+  oLoc : Option Loc,
+  oScope : ScopeId,
+  oPayload : GoalPayload,
+  -- What the stamper built below the destination's top level
+  -- (`types/evidence_complete.mdk`'s `Inner`).  A method-cell goal shares its cell's
+  -- `ecInner`, as `oDest` shares the cell's route, so a cell several goals write ORs
+  -- their notes.
+  oInner : Ref Inner,
+}
+
+public export data MethodInstantiationSubst = MethodInstantiationSubst {
+  misTypeSubst : List (Int, Mono),
+  misEffectSubst : List (Int, Ref Effvar),
+  misAuthSubst : List (Int, Authority),
+}
+
+public export data MethodTrackedInstantiation = MethodTrackedInstantiation {
+  mtiBody : Mono,
+  mtiForce : EffRow,
+  -- the scheme's residual obligations under this occurrence's substitution
+  mtiResidual : List AuthResidual,
+  mtiSubstitution : MethodInstantiationSubst,
+}
+
+-- One complete ordinary-return judgment, owned by the occurrence request.  The
+-- selected row is retained only as projection data for route lowering: every match
+-- decision is represented by [mrrOutcome], and no consumer may select again.
+public export data MethodReturnResolution = MethodReturnResolution {
+  mrrWanted : Wanted,
+  mrrOutcome : SolverOutcome,
+  mrrSelectedRow : Option ImplRow,
+}
+
+-- One ordinary method occurrence, tied to the declaration row that supplied its
+-- scheme.  The producer instantiates method-level slots immediately from that row and
+-- its tracked substitution, then retains only the declaration descriptor and live
+-- occurrence.  A marked return site adds the goal id minted at recordSite; the
+-- unmarked checker keeps None rather than minting an unconsumed evidence id.
+public export data MethodReturnRequest = MethodReturnRequest {
+  mrrIface : IfaceRef,
+  mrrName : String,
+  mrrTyparams : List String,
+  mrrType : Ty,
+  mrrOccurrence : Mono,
+  mrrEnclosing : String,
+  mrrLoc : Option Loc,
+  mrrScope : ScopeId,
+  mrrGoalEv : Option EvId,
+  mrrQualifiedBody : Mono,
+  mrrPredicateTemplate : MethodPredicateTemplate,
+  -- the occurrence's variable for each typaram the declared type never mentions
+  -- (`omittedParamVars`); it fills an absent template position only when no given
+  -- answers the template (`methodReturnPredicateFromTemplate`)
+  mrrOmitted : List (String, Mono),
+  mrrResolution : Ref (Option MethodReturnResolution),
+}
+
+public export data Predicate = Predicate { iface : IfaceRef, args : List Mono }
+
+-- The impl-`requires` adapter keeps the dict parameter name beside the carrier rather
+-- than pretending it is part of predicate identity.  Unlike a function CSlot, this
+-- producer already owns the predicate's complete ordered bound-id vector.
+-- #991: every arm below is now LIVE — stamped by the producer that records the
+-- obligation, on the ONE storage shape (`UObligation`).  The three arms that read
+-- "impl channel, not yet ported" until #991 were dead because that channel stored a
+-- bare 5-tuple with no provenance slot at all; it does not any more (see
+-- `OblProjection`).  `prov` is still documentary — no checker branches on it (§2.3(a));
+-- it is stamped so the I2 uniform-deferral work does not need a second migration.
+public export data Provenance =
+  -- +,-,*,/,%, ==,/=,<,>,<=,>=, ++, unary -  (recordIfaceObligation)
+  | POperator
+  -- a numeric literal's Num obligation  (inferNumLitBare)
+  | PNumLit
+  -- a registered interface-method occurrence  (recordImplObligation)
+  | PMethodOcc
+  -- a constrained-fn call's shattered dict slot / signature constraint occurrence
+  | PCallSlot
+  -- re-instantiation of a binding's deferred predicate (schemeObligationsRef)
+  | PSchemeReinst
+  -- a method-level `=>` constraint slot
+  | PMethodLevel
+
+-- ── #991: HOW an obligation's DISPATCH VECTOR is obtained ────────────────────────
+-- The call channel projects its vector at RECORD time (the producer already has the
+-- instantiated monos).  The impl channel CANNOT: `recordImplObligation` records a
+-- method OCCURRENCE mono against the method's DECLARED type, and the projection
+-- `dispatchMonosOf typarams mty occ` is only meaningful once inference has grounded
+-- the shared cells — improvement, determination and defaulting at each group's close
+-- unify through them after the occurrence is recorded.  Projecting at record time
+-- would therefore read a vector that is empty or under-determined.
+--
+-- this is the fact #991's body did not have.  It predicted "byte-identical target:
+-- checker semantics are already unified, this changes only the record shape" and
+-- proposed dropping the tuple onto `UObligation` outright.  A straight port would have
+-- moved a CHECK-time projection to RECORD time — a semantics change, not a shape
+-- change.  Carrying the deferral as an explicit arm keeps the projection where it was
+-- (`uOblArgs`, called by the checker) while still giving both channels ONE record.
+--
+-- `pred.args` IS EMPTY on an `OpMethodOcc` obligation, and reading it directly is
+-- the one way to get a wrong answer here.  `uOblArgs` is the ONLY legal reader of an
+-- obligation's dispatch vector; it is total over all arms.  (An empty vector is inert
+-- at the gate — `checkOneCallObligation` returns on `isEmptyL args` — so a stray direct
+-- read would be SILENT, which is why there is a single accessor rather than a rule.)
+public export data OblProjection =
+  | OpProjected
+  -- typarams, declared method type, occurrence, and the occurrence's variable for
+  -- each typaram the declared type never mentions (`methodOmittedVars`)
+  | OpMethodOcc (List String) Ty Mono (List (String, Mono))
+  | OpExactReturn MethodReturnRequest
+  | OpNumLit Mono
+
+public export data UObligation = UObligation {
+  pred : Predicate,
+  originId : Int,
+  prov : Provenance,
+  loc : Option Loc,
+  uoScope : ScopeId,
+  oblProj : OblProjection,
+}
+
+-- #1155: [pdaLoc] is the enclosing construct's span snapshotted at the RECORD
+-- site, the same reason and the same shape as `PendingEntry`'s [peLoc] and
+-- `implObls`' 5th element — `resolveDictApps` runs post-HM, outside every
+-- construct.  `resolveDictApps` hands it down as the walk's `sxSite`.
+public export data PendingDictApp = PendingDictApp {
+  -- The goal's OWN cell, minted with the goal.  It is not the
+  -- `EDictAt` node's cell: the node carries `pdaEv` and the reader looks that up in
+  -- the published table, so this cell is private to the solver — the stampers' write target, read back once
+  -- by `recordEvidence` and by nothing outside `compiler/types/typecheck.mdk`.
+  pdaRoutesRef : Ref (List Route),
+  -- This application's evidence id, the same field `PendingEntry` carries
+  -- as its 7th and for the same reason.  Taken from the node (`inferDictAt`), not
+  -- minted here, so the id names the occurrence rather than the moment the goal was
+  -- queued — that is what makes the node's lookup find this goal's answer.
+  pdaEv : EvId,
+  pdaMonos : List Mono,
+  pdaIfaces : List IfaceRef,
+  pdaArgVecs : List (List Mono),
+  pdaLoc : Option Loc,
+  -- the occurrence's own span.  A recursive use of a local is queued only when its
+  -- binder generalizes, so there [pdaLoc] is the span of the binding around it.
+  pdaAt : Option Loc,
+  pdaScope : ScopeId,
+  -- the callee as written, which the completeness judgment's diagnostic names
+  pdaCallee : String,
+  -- the type of this use, which the value restriction asks what is left to generalize
+  pdaOccurrence : Mono,
+}
+
+-- Method-level-constraint dict-passing.  `methodPredicateSlotsRef` is the sole
+-- per-run authority: each method constraint owns one complete PredicateSlot and the
+-- stable quantifier positions needed to instantiate it at an occurrence.  Positions
+-- survive the separate fresh-id scheme builds used by discovery and elaboration;
+-- dictionary cardinality is the number of MethodPredicateSlot records, never the
+-- number of bound ids inside a predicate.  The pending method-dict list carries the resulting
+-- instantiated PredicateSlots until `resolveMethodDicts` routes them after inference.
+--
+-- Every row is keyed by `methodSlotKey`: the declaring interface's identity plus the
+-- method's declared name, never the bare spelling.  An occurrence reads the row of
+-- the declaration its module admits for the spelling (`methodIfaceHere`), so a
+-- same-spelled method of another interface, in this module or any other, cannot
+-- lend it predicate slots or an arity.  Cross-run snapshots retain the same payload.
+public export data PendingMethodDict = PendingMethodDict {
+  pmdRoutesRef : Ref (List Route),
+  -- This application's evidence id — see `pdaEv`.
+  pmdEv : EvId,
+  pmdSlots : List PredicateSlot,
+  pmdScope : ScopeId,
+  -- the method cell's `ecInner`
+  pmdInner : Ref Inner,
+}
+
+-- self/mutually-recursive constrained-fn call sites.  At such a site the callee's
+-- own constraints are not yet registered (its letrec group is still inferring),
+-- so funPredicateSlotsRef can't map its routes inline.  Defer them: RecDictApp holds
+-- (routes ref to fill, callee name, the enclosing fn's name, whose span
+-- `groupCallGoals` reports the call at, and the live occurrence mono).  realizeRecDictApps fills the routes after inference, forwarding the
+-- enclosing fn's OWN dict parameter (RDict) for each constraint — the dict already
+-- in scope in its body — rather than rebuilding one (which it cannot, the type is
+-- still the constraint variable).  Mirrors the reference's recursive_promoted_usages
+-- / realize_recursive_dict_apps (Phase 115/136).
+-- The last field is this application's evidence id — see `pdaEv`.
+public export data RecDictApp =
+  RecDictApp (Ref (List Route)) String String Mono ScopeId EvId
+
+-- #2705 (M2 phase 2): the solver's working cells for ONE `EMethodAt` node, keyed by
+-- the node's `EvId`.  The node itself carries no cell any more — a reader outside
+-- `compiler/types/typecheck.mdk` gets the answer from the published table (`evMethodRoutesIn`) — but the
+-- stampers still write through `Ref`s (every goal destination is an `EvDest` over
+-- one), so the cells live here, minted with the node (`mintMethodCell`) and read
+-- back by `cellEntriesFrom` when the table is published.  It owns five cells:
+-- the interface identity the occurrence resolved to, the selected denotation's
+-- pre-use arrow arity, the dispatch route, the selected impl's `requires` dicts,
+-- and the method's own `=>` dicts.
+-- Two channels carry one fact: inside `compiler/types/typecheck.mdk` a reader dereferences the live
+-- cell, outside it reads the published snapshot, and "no cell is written after the
+-- last publish" is a discipline of the drain's schedule, not a type.  The mutable
+-- half is what the target's evidence-bindings step retires; until then it is the
+-- solver's working store and nothing else may write it.
+public export data EvCell = EvCell {
+  ecId : EvId,
+  -- the `ifaceWordOf` word of the interface whose method this occurrence denotes;
+  -- `""` while undecided and for an occurrence that denotes a standalone
+  ecIface : Ref String,
+  ecArity : Ref (Option Int),
+  ecTag : Ref Route,
+  ecImpl : Ref (List Route),
+  ecMeth : Ref (List Route),
+  -- the occurrence's span and spelling, written when it is inferred, for the
+  -- completeness judgment's diagnostic (`judgeEvidence`); `None` and `""` for a
+  -- node no inference reached
+  ecLoc : Ref (Option Loc),
+  ecName : Ref String,
+  -- what the stampers built below the top level of the three routes, noted by every
+  -- goal that writes them (`Obligation.oInner`)
+  ecInner : Ref Inner,
+}
+
+-- The solver's working cell for one site node, keyed by the `EvId` the mark pass
+-- minted into it (`mintOpSite`).  The writers obtain the same `Ref` the node
+-- carried before it carried an id; `cellEntriesFrom` reads each back into the
+-- published table, under the node's id, for the readers in `types/route_key.mdk`.
+public export data SiteCell =
+  -- an operator or wide literal: its dispatch route, and the operator's token as its
+  -- `OpPlace` has it, `noDeclLoc` for a literal
+  | OpSite (Ref Route) Loc
+  -- a numeric literal: its defaulted float and its `fromInt` route
+  | LitSite (Ref (Option Float)) (Ref Route)
+  -- a field access or record update: its resolved record head
+  | HeadSite (Ref String)

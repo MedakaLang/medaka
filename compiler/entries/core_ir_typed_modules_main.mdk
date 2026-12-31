@@ -22,7 +22,7 @@ import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{openWalk, resolveGraph}
 import ir.core_ir_eval.{cevalModulesOutputFacts}
 import types.program_facts.{factsOfElab}
-import types.tc_types.{DriveInputs}
+import types.tc_drive.{DriveInputs}
 import entries.entry_support.{
   elaborateAccepted, failWith, usageModules, loadModulesLocated, rootsOrDefault,
   desugarPair, loadedInputs

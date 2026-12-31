@@ -3,7 +3,7 @@
 -- and hides none.  The cases are whole programs, checked by the drive.
 
 import frontend.ast.{Loc(..)}
-import types.tc_types.{StepKeys(..)}
+import types.tc_drive.{StepKeys(..)}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail,
   expectLessThan

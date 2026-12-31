@@ -44,19 +44,36 @@ import frontend.ast.{
   UsePath(..), identModule, identityName, ifaceIdentity, orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
+import types.tc_decl_envs.{
+  BuiltinClasses(..), CeRow(..), ClassEnv(..), DeclEnvModule(..), DeclEnvs(..),
+  ImplEnv(..), RecordInfo(..)
+}
+import types.tc_slots.{
+  emptyMethodRowUniverse, MethodSchemeRow, MethodRowUniverse(..),
+  MethodPredicateSlot(..)
+}
+import types.tc_slot_tables.{qualPrepend, QualTable, funSlotTableWithout}
+import types.tc_goals.{GoalKind(..), ObligationSite(..), UObligation(..)}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), WrittenContext(..), GoalBoundary(..), HeldVerdict(..),
+  LiveGoal(..), NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..)
+}
+import types.tc_mark_sets.{
+  AliasKeyBinding(..), ScopeClass(..), ModuleMarking(..)
+}
+import types.tc_bodies.{
+  DeclaredIndices(..), ConstraintReg(..), ScopedMember(..)
+}
+import types.tc_bindings.{
+  EnvBinding(..), LocalBinder(..), ModuleBindings(..), ModuleSeed(..),
+  ScopedScheme(..)
+}
+import types.tc_held.{LiveMembers(..)}
+import types.tc_drive.{CheckedModule(..)}
 import types.tc_types.{
-  CheckedModule(..), DeclaredIndices(..), emptyMethodRowUniverse, qualPrepend,
-  QualTable, MethodSchemeRow, MethodRowUniverse(..), AliasKeyBinding(..),
-  funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
-  ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
-  DynCtx(..), DeclEnvs(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
-  GoalBoundary(..), GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..),
-  ImplEnv(..), LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..),
-  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
-  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
-  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
-  UObligation(..), dynFor
+  setFunConstraintDeclared, setMethodPredicateSlots, CheckRunSeed(..),
+  DynCtx(..), DrainFinding(..), GraphCtx(..), GraphMarks(..), GroupCtx(..),
+  ModuleCtx(..), StampCtx(..), TcEnv(..), dynFor
 }
 import types.repr.{
   IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), VecObl(..), normalize,

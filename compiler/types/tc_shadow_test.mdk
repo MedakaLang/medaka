@@ -26,10 +26,9 @@ import types.tc_test_support_test.{
   intM,
   varM,
 }
-import types.tc_types.{
-  CSlot(..),
-  EvCell(..),
-}
+import types.tc_slots.{CSlot(..)}
+import types.tc_goals.{EvCell(..)}
+import types.tc_types.{GraphRun(..)}
 import support.util.{
   joinNl,
 }

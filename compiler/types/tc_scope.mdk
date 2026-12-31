@@ -20,30 +20,17 @@
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  qualRowsAt,
-  qualModuleRows,
-  QualTable,
-  ScopeClass(..),
-  AbsorptionEvent(..),
-  MethodScope(..),
-  Predicate(..),
-  UObligation(..),
-  Windowed(..),
-  DeclEnvs,
-  GraphCtx,
-  MethodEntry,
-  MethodEnv,
-  MethodRow,
-  MethodSchemeRow,
-  ModuleCtx,
-  ModuleSeed(..),
-  ExportBinding(..),
-  RecordInfo,
-  TcEnv,
-  AliasKeyBinding(..),
-  MethodEntry(..),
+import types.tc_decl_envs.{
+  MethodScope(..), DeclEnvs, MethodEntry, MethodEnv, MethodRow, RecordInfo,
+  MethodEntry(..)
 }
+import types.tc_slots.{MethodSchemeRow}
+import types.tc_slot_tables.{qualRowsAt, qualModuleRows, QualTable}
+import types.tc_goals.{Predicate(..), UObligation(..)}
+import types.tc_mark_sets.{ScopeClass(..), AliasKeyBinding(..)}
+import types.tc_bindings.{ModuleSeed(..), ExportBinding(..)}
+import types.tc_held.{AbsorptionEvent(..), Windowed(..)}
+import types.tc_types.{GraphCtx, ModuleCtx, TcEnv}
 import types.tc_env.{
   addIfaceRows, declEnvVisibleAt, declTopFnNames, extendMethodRow,
   graphAmbigValues, ifaceMethodNames, ifaceMethodRows, importedBindings,

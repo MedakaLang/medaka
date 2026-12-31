@@ -75,13 +75,20 @@ import types.repr.{IfaceRef, Mono, VecObl}
 import types.route_key.{EvIndex, evidenceLookup, ifaceWordOf, replaceEntryIn}
 import types.runtime_types.{BinderRow, BinderTypeTable, addBinderRow}
 import types.stored_reads.{StoredRow, addStored, storedRowsOf}
+import types.tc_decl_envs.{RecordInfo, PublishedInvocationView(..)}
+import types.tc_slots.{PredicateSlot, MethodPredicateSlot, CDeclaredPrefix}
+import types.tc_slot_tables.{
+  qualRows, qualPrepend, funSlotRows, funSlotTablePrepend
+}
+import types.tc_goals.{EvCell(..), SiteCell(..)}
+import types.tc_grant_state.{
+  GrantState(..), MethodGrant, GrantBinder, GrantOcc, grantTopKey,
+  methodGrantKey, setGrantIds
+}
+import types.tc_bindings.{ExportBinding(..)}
 import types.tc_types.{
-  qualRows, qualPrepend, GraphCtx(..), CrossRun(..), GraphRun(..),
-  GrantState(..), ModuleCtx(..), ModuleCells(..), ExportBinding(..),
-  PredicateSlot, MethodPredicateSlot, CDeclaredPrefix, RecordInfo, MethodGrant,
-  PublishedInvocationView(..), EvCell(..), SiteCell(..), LocalAbs(..),
-  LocalAbsState(..), GrantBinder, GrantOcc, grantTopKey, methodGrantKey,
-  setGrantIds, funSlotRows, funSlotTablePrepend
+  GraphCtx(..), CrossRun(..), GraphRun(..), ModuleCtx(..), ModuleCells(..),
+  LocalAbs(..), LocalAbsState(..)
 }
 
 -- ── the key ─────────────────────────────────────────────────────────────────

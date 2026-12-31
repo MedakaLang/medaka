@@ -1,0 +1,177 @@
+-- tc_held: what inference holds until a type is known or a scope closes: field reads,
+-- literals and joins that wait for their type, file-bound candidates, and the effects and
+-- escapes of an open scope.  Data only: `tc_unify` settles them.
+--
+-- Closure rule: this module imports no other `tc_*` module.
+
+import frontend.ast.{BinderId(..), Arm(..), Expr(..), Loc(..), Pat(..)}
+import types.repr.{Mono(..), Tyvar(..)}
+import support.ordmap.{OrdMap, omEmpty}
+import types.effect_rows.{Atom(..), EffRow(..), Effvar(..)}
+import types.effect_authority.{Authvar(..)}
+import types.effect_domain.{PathRefusal(..)}
+import types.evidence.{ScopeId(..)}
+
+-- `Windowed a` — a list+counter pair, not kept in step "by
+-- convention" across module reset/push/error-rollback, per-channel, but ONE value whose
+-- ONLY mutators are its own five ops.  wPush/wRestore are the sole writers, so
+-- the invariant cannot drift; wMark/wWindow replace the `N0 = …N.value` snapshot +
+-- prefix-take bracket over the first `…N.value - N0` items that every channel repeats.
+-- The call-obligation lists are ported onto this — see
+-- `compiler/types/typecheck.mdk`'s `obls` field below.  #841 ported
+-- the impl-obligation list onto it too (the `implObls` field); the dictionary
+-- application channel lives on `GraphRun.goals` since #2547 unit 2.
+--
+-- [resting] are stretches of the channel whose settled entries `wLive` passes over, the
+-- newest first and none overlapping another.
+public export data Windowed a = Windowed {
+  items : Ref (List a),
+  n : Ref Int,
+  resting : Ref (List (Resting a)),
+}
+
+-- The entries a channel gained between the marks [rsFrom] and [rsTo]: [rsLive] are those
+-- a local boundary can still act on, and [rsOlder] is the channel below [rsFrom].  The
+-- others rest while each variable of [rsOn] is free and at a level deeper than the
+-- boundary that reads them.
+public export data Resting a = Resting {
+  rsFrom : Int,
+  rsTo : Int,
+  rsLive : List a,
+  rsOlder : List a,
+  rsOn : List (Ref Tyvar),
+}
+
+-- The legacy absorption trail records concrete bounds introduced into a tail.
+-- Store the cell, not only its stable identity: later links can move the live
+-- representative, and the boundary checks need its current residual leaves.
+-- Windows isolate bodies, matching the obligation channel's scope.
+public export data AbsorptionEvent = AbsorptionEvent {
+  atom : Atom,  -- the concrete atom absorbed into a shared tail
+  cell : Ref Effvar,  -- resolve the absorbing tail live at query time
+  loc : Option Loc,  -- the enclosing construct's span at the unify, for the diagnostic seam (None-safe)
+}
+
+-- The construct that demands a value join's alternatives agree.
+public export data JoinContext =
+  | JoinIf
+  | JoinElselessIf
+  | JoinList
+  | JoinCons
+  | JoinArray
+  | JoinMatch
+  | JoinArgument
+  | JoinClause
+  | JoinAppend
+
+-- One binder awaiting the drain: its id, source name, type cell, for a
+-- function binder the declared parameter count its return type is read after,
+-- and whether the binder's function has a declared type signature.
+public export data PendingBinder =
+  PendingBinder BinderId String Mono (Option Int) Bool
+
+-- The places of the literals of one type variable, joined in constant time as
+-- variables are.
+public export data LitLocs = LitAt Loc | LitJoin LitLocs LitLocs
+
+-- The cells of one module's state (`ModuleCtx.mcCells`).  This is a record OF Refs
+-- (fields stay `Ref …`), NOT a record of values: the hot accumulators (typeErrors,
+-- poisonedVars, localBindRefs, …) are pushed with `setRef x (v :: x.value)`, so the
+-- field must be a Ref for that to stay one Ref-write — a record of values would rebuild
+-- the whole record on every push.  (`obls` and `implObls` are the
+-- exceptions: each a small `Windowed a` VALUE whose own two fields are Refs — see
+-- `wPush` — so pushing through one is still one Ref-write, not a whole-record rebuild.)
+--
+-- The fields after `markingRef` are the module's inputs and tables.  `checkBodyImpl`
+-- writes each before any read, except `currentModuleRef`, `matchOracle` and
+-- `matchWarnings`, which the mint sets: the module id, and the `CheckRunSeed` (or, on a
+-- path that does not seed, the previous record's oracle and warnings).
+-- A field read `r.f`, or a record update `{ r | f = v }`, held for the type of
+-- `r`: the receiver's type, the types its resolution unifies through (a read's
+-- result variable; an update's assigned values), whether it is a `.value`
+-- read, and the action that resolves it against the receiver as it then is.
+-- A `.value` read has an answer for a receiver that never gets a type, the
+-- `Ref` read; anything else held is then ambiguous.
+public export data HeldFieldRead =
+  HeldFieldRead Mono (List Mono) Bool (Unit -> Unit)
+
+-- The members of a module's closed groups that hold a variable no scheme quantifies.
+-- `lmMonos` holds their types, newest first.  `lmIds` holds the ids of their variables
+-- that no scheme quantifies and no error explains, and `lmCells` the variables
+-- themselves, as `liveMemberIds` last read them: a variable bound since is still in
+-- both, and what it was bound to is in neither.
+public export data LiveMembers = LiveMembers {
+  lmMonos : List Mono,
+  lmCells : List (Ref Tyvar),
+  lmIds : OrdMap Unit,
+}
+
+export
+noLiveMembers : LiveMembers
+noLiveMembers = LiveMembers { lmMonos = [], lmCells = [], lmIds = omEmpty }
+
+-- One place a text authority still open was read as a whole path or program
+-- label: the binding, the order, where, and whether the binding has a written
+-- type, None until the scope the reading is in closes.  A place kept where
+-- two qualifiers were equated is a reading once [wrAwaited] has taken its
+-- domain's top (`readConfirmed`).  [wrWhy] is None for those; a text no
+-- pattern holds where a path is compared, passed where a pattern is taken,
+-- is kept the same way with the reason.
+public export data WholeLabelRead = WholeLabelRead {
+  wrFn : String,
+  wrOrder : String,
+  -- the label the variable's binder names, where it names one
+  wrLabel : String,
+  wrWhy : Option PathRefusal,
+  wrLoc : Option Loc,
+  wrDeclared : Option Bool,
+  wrAwaited : Option (Ref Authvar),
+}
+
+-- One finding of the escape walk: the member, where it is reported, the
+-- report, and the atoms its body performs beyond its signature's row.
+public export data PendingEscape = PendingEscape {
+  peMember : String,
+  peLoc : Option Loc,
+  peMessage : String,
+  peExtras : List Atom,
+}
+
+-- What the match checks judge: the arms a match writes, or the pattern of a `let` or a
+-- lambda parameter, whose warning has no match to add an arm to.  Two kinds of subject,
+-- not a success and a failure, so `Result` would misname both.
+-- lint-disable-next-line rule-clone-type
+public export data CheckedArms = MatchArms (List Arm) | BinderPat Pat
+
+-- An expression whose file bound waits for a row to be settled, with the scope
+-- it was met in.  [FunctionInSlot] is a function-valued expression, the type it is
+-- used at and its own; [CalledAtRow] is a callee, the row of the arrow it
+-- is applied at, and whether the call is made while a top-level value is forced
+-- (`dcForcing`); [FunctionBody] is the body of a function of so many parameters and
+-- the function's type; [ForcedBody] is the body of a top-level value and
+-- the row forcing it performs; [InstanceOf] is a name, its scheme's body and the
+-- type it is used at; [ComposedOf] is a composition, its two functions' types and
+-- its own.  [PackedFlow] is no expression's bound but a type flowing from [Mono] to
+-- [Mono], upper first, that may change the bound of a function inside a container.
+public export data FileBoundCandidate =
+  | FunctionInSlot Expr Mono Mono ScopeId
+  | InstanceOf Expr Mono Mono ScopeId
+  | ComposedOf Expr (List Mono) Mono ScopeId
+  | CalledAtRow Expr EffRow ScopeId Bool
+  | FunctionBody Expr Int Mono ScopeId
+  | ForcedBody Expr EffRow ScopeId
+  | PackedFlow (Option Loc) Mono Mono
+
+-- A call made inside a function's body: the callee, the row of the arrow it is
+-- applied at, the scope the call was met in, and the body.
+public export data OwnCall = OwnCall Expr EffRow ScopeId Expr
+
+-- One open effect scope: the file-value channel as it stood at the open, and
+-- the length of each obligation channel then and of the goals held for a written context,
+-- so the close reads the goals the scope recorded.
+public export data OpenEffectScope = OpenEffectScope {
+  oesFlows : (List (Option Loc, Mono, Mono), Int),
+  oesImplObls : Int,
+  oesObls : Int,
+  oesHeld : Int,
+}

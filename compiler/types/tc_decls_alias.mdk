@@ -23,7 +23,8 @@ import types.tc_diag_text.{
 }
 import types.tc_env.{aliasRow, tabNameLookup, tyTabKey}
 import types.tc_mono.{tyAppSpine}
-import types.tc_types.{AliasTable(..), Kind(..), ModuleCtx}
+import types.tc_decl_envs.{AliasTable(..), Kind(..)}
+import types.tc_types.{ModuleCtx}
 
 -- Make an alias-NAMED arrow structurally visible, at the `Ty` (pre-`Mono`) level.
 --

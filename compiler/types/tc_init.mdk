@@ -79,16 +79,11 @@ import types.tc_env.{
   ceRowIface, ceRowMethods, ceRowOrd, ceRowSupers, ieRowTriple, ieRowsRequiring,
   ieScopedFor, methodRowIface, originMethodName, reachesOrd
 }
-import types.tc_types.{
-  ClassEnv(..),
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  MethodEnv(..),
-  ModuleBindings(..),
-  ModuleCtx(..),
-  ModuleSeed(..),
-  CeMethod(..),
+import types.tc_decl_envs.{
+  ClassEnv(..), DeclEnvModule(..), DeclEnvs(..), MethodEnv(..), CeMethod(..)
 }
+import types.tc_bindings.{ModuleBindings(..), ModuleSeed(..)}
+import types.tc_types.{ModuleCtx(..)}
 
 -- What the graph is built from, projected from the module's check by `initInputsAt`.
 -- Interface keys are `ifaceIdentity` strings; `""` is an unknown interface, which reaches

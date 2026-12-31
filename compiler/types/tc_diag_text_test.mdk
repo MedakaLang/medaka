@@ -20,7 +20,7 @@ import types.tc_diag_text.{
 }
 import types.repr.{Mono(..)}
 import types.tc_mono.{tconBuiltin, tconFrom}
-import types.tc_types.{Kind(..)}
+import types.tc_decl_envs.{Kind(..)}
 import string.{contains}
 
 siteA : Option Loc

@@ -32,7 +32,7 @@ import entries.entry_support.{
   programOfRun,
 }
 import types.program_facts.{ProgramFacts}
-import types.tc_types.{DriveOutputs}
+import types.tc_drive.{DriveOutputs}
 
 main : <IO> Unit
 main =

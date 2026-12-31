@@ -104,49 +104,25 @@ import types.effect_rows.{
 }
 import types.effect_solver as EffectSolver
 import types.effect_invocation.{InvocationOps(..)}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), DeclEnvs(..), ImplRow(..), ImplEnv(..), ClassEnv(..),
+  InvocationView(..)
+}
+import types.tc_goals.{
+  SiteKind(..), Provenance(..), GoalPayload(..), Predicate(..)
+}
+import types.tc_boundary_goals.{NumBoundaryDisposition(..), DeclaringBinder(..)}
+import types.tc_mark_sets.{PreludeAnswer, MarkSets(..), PreludeMarkFacts(..)}
+import types.tc_bindings.{ModuleBindings(..), ExportBinding(..), ModuleSeed}
+import types.tc_drive.{
+  CheckedModule(..), Driven(..), ServeStep(..), Accumulate(..), ModulePlace(..),
+  FoldPlan(..), DriveInputs(..), DriveArgs(..), DriveOutputs(..),
+  withPublishedManifests, manifestDriverFor, drivePrelude, PreludePreamble(..),
+  GraphOut(..), ModuleServe(..), GraphDrive(..), GraphPreamble(..),
+  ElabResult(..), elabFactsOf
+}
 import types.tc_types.{
-  CheckedModule(..),
-  Driven(..),
-  SiteKind(..),
-  ServeStep(..),
-  Provenance(..),
-  NumBoundaryDisposition(..),
-  GoalPayload(..),
-  DeclaringBinder(..),
-  Accumulate(..),
-  ModulePlace(..),
-  FoldPlan(..),
-  siteFor,
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  ImplRow(..),
-  ImplEnv(..),
-  ClassEnv(..),
-  GraphCtx(..),
-  DriveInputs(..),
-  DriveArgs(..),
-  DriveOutputs(..),
-  withPublishedManifests,
-  manifestDriverFor,
-  drivePrelude,
-  PreludeAnswer,
-  Predicate(..),
-  GraphRun(..),
-  ModuleCtx(..),
-  InvocationView(..),
-  ModuleBindings(..),
-  ExportBinding(..),
-  ModuleSeed,
-  PreludePreamble(..),
-  GraphOut(..),
-  ModuleServe(..),
-  GraphDrive(..),
-  GraphPreamble(..),
-  ElabResult(..),
-  elabFactsOf,
-  DrainFinding(..),
-  MarkSets(..),
-  PreludeMarkFacts(..),
+  siteFor, GraphCtx(..), GraphRun(..), ModuleCtx(..), DrainFinding(..)
 }
 import map as IdMap
 

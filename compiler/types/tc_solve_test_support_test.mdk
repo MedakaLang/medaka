@@ -17,11 +17,13 @@ import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl, listLen, reverseL}
 import string.{join}
-import types.tc_types.{
-  AssumptionTraceEntry(..), DriveInputs(..), GraphCtx(..), TraceSink(..),
-  MethodReturnMemoView(..), ModuleCtx(..), NumericPredicateTraceEntry(..),
-  DriveOutputs(..), InvocationView(..), TcConfig(..), ElabFacts(..)
+import types.tc_decl_envs.{InvocationView(..)}
+import types.tc_trace.{
+  AssumptionTraceEntry(..), MethodReturnMemoView(..),
+  NumericPredicateTraceEntry(..)
 }
+import types.tc_drive.{DriveInputs(..), DriveOutputs(..), ElabFacts(..)}
+import types.tc_types.{GraphCtx(..), TraceSink(..), ModuleCtx(..), TcConfig(..)}
 import types.dispatch_evidence.{DispatchSite, ModuleDispatches(..)}
 import types.evidence.{ScopeId(..)}
 import types.scopes as Scopes

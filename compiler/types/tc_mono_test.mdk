@@ -71,7 +71,7 @@ import types.tc_mono.{
   anyContainsI,
 }
 import types.tc_state.{probeGraphCtx}
-import types.tc_types.{MethodInstantiationSubst(..)}
+import types.tc_goals.{MethodInstantiationSubst(..)}
 
 -- The model: a constructor leaf, a numbered variable leaf, an application, an arrow.
 -- A term with no `MVar` is closed.

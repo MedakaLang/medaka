@@ -15,7 +15,7 @@ import types.route_key.{EvIndex, evIndexOf}
 import types.disposition.{DispositionTable}
 import types.runtime_types.{BinderTypeTable}
 import types.publish.{CheckedProgram(..), EntryOutcome}
-import types.tc_types.{DriveOutputs(..), ElabResult(..), ElabFacts(..)}
+import types.tc_drive.{DriveOutputs(..), ElabResult(..), ElabFacts(..)}
 import types.capability_manifest.{CapabilityManifest}
 
 -- `Option` fields are `None` for a program that was never typechecked, so an

@@ -8,7 +8,7 @@ import frontend.desugar.{desugarIn}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{resolveGraph}
 import frontend.source_sites.{stampModulePaths}
-import types.tc_types.{Driven(..)}
+import types.tc_drive.{Driven(..)}
 import types.program_facts.{
   ProgramFacts(..), withSymbolOrigins, factsOfElab, withCheckedExternSources
 }

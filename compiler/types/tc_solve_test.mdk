@@ -19,13 +19,19 @@ import frontend.parser.{parse}
 import types.effect_rows.{EffRow(..), pureRow}
 import types.repr.{Mono(..), Tyvar(..), normalize, ppMono}
 import types.tc_env.{builtinClassOrigin}
-import types.tc_types.{
-  BuiltinClass(..), BuiltinClasses(..), CrossRun(..), GoalKind(..),
-  GoalWindow(..), GraphCtx(..), ImplRow(..), InstRef(..),
-  MethodPredicateSlot(..), MethodReturnMemoView(..), MethodReturnRequest,
-  MethodReturnTraceEntry(..), ModuleCtx(..), Obligation(..), PredicateSlot(..),
-  PredicateSlotArgs(..), TraceSink, GoalPayload(..), SiteKind(..)
+import types.tc_decl_envs.{
+  BuiltinClass(..), BuiltinClasses(..), ImplRow(..), InstRef(..)
 }
+import types.tc_slots.{
+  MethodPredicateSlot(..), PredicateSlot(..), PredicateSlotArgs(..)
+}
+import types.tc_goals.{
+  GoalKind(..), MethodReturnRequest, Obligation(..), GoalPayload(..),
+  SiteKind(..)
+}
+import types.tc_boundary_goals.{GoalWindow(..)}
+import types.tc_trace.{MethodReturnMemoView(..), MethodReturnTraceEntry(..)}
+import types.tc_types.{CrossRun(..), GraphCtx(..), ModuleCtx(..), TraceSink}
 import types.tc_unify.{freshEffvar, freshVar, unify}
 import types.tc_mono.{monoVecSameGiven, tyvarId}
 import map as IdMap

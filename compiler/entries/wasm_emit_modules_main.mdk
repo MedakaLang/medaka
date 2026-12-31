@@ -37,7 +37,7 @@ import types.typecheck.{
   preludeArgPosDictNames,
   preludeReturnPosDictNames,
 }
-import types.tc_types.{DriveOutputs}
+import types.tc_drive.{DriveOutputs}
 import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.dce.{dceFilter, valueRoots}
 import backend.wasm_emit.{

@@ -1,6 +1,6 @@
 -- Binding effects are observed through production group inference, not a
 -- synthetic row helper. No standard library is needed by these tiny programs.
-import types.tc_types.{StepKeys(..)}
+import types.tc_drive.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{expectAll, expectEach, expectEqual, expectNotEqual, expectTrue}
 import frontend.ast.{Loc(..)}

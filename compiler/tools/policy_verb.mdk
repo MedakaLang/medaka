@@ -47,7 +47,7 @@ import driver.diag_report.{
 import driver.main_shape.{mainEntryError, ppMainEntryError}
 import types.publish.{tcCode}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
+import types.tc_drive.{DriveInputs(..)}
 import driver.main_autoprint.{executedMainInputs, valueMainCandidate}
 import eval.eval.{modulePathMap}
 import eval.abort.{currentEvalFile}

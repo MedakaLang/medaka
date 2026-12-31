@@ -63,7 +63,7 @@ import driver.check_json.{
   ppCheckJson
 }
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
+import types.tc_drive.{DriveInputs(..)}
 import tools.test_options.{Report(..)}
 import tools.mcp_check.{checkChangedText}
 

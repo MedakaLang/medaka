@@ -9,7 +9,9 @@ import types.tc_mono.{monoUnboundIds, tconBuiltin}
 import types.tc_mono_test.{MTy(..), varsOf}
 import types.tc_scheme.{generalize, instantiate, qualPredicateSlots}
 import types.tc_test_support_test.{codesOf, fresh, placeholderMarkSets}
-import types.tc_types.{GraphCtx(..), MarkSets(..), ModuleCtx(..), qualTableOf}
+import types.tc_slot_tables.{qualTableOf}
+import types.tc_mark_sets.{MarkSets(..)}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
 import types.tc_unify.{enterLevel, exitLevel, unify}
 import types.tc_unify_test.{buildFresh, shapes}
 

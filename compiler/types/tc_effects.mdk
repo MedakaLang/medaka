@@ -13,30 +13,19 @@
 
 import types.tc_decls_alias.{expandAliasHeadTy}
 import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  PredicateSlot(..),
-  WholeLabelRead(..),
-  BindingRole(..),
-  AbsorptionEvent(..),
-  GrantBinder(..),
-  GrantCallee(..),
-  GrantOcc(..),
-  MethodGrant(..),
-  DeclaredIndices(..),
-  DynCtx,
-  GraphCtx,
-  GroupCtx,
-  PendingEscape(..),
-  Kind,
-  ModuleCtx,
-  NumBoundaryDisposition,
-  ObligationSite,
-  OpenEffectScope(..),
-  ScopedMember,
-  StatedContext(..),
-  TcEnv,
-  MethodEntry(..),
+import types.tc_decl_envs.{Kind, MethodEntry(..)}
+import types.tc_slots.{PredicateSlot(..)}
+import types.tc_goals.{ObligationSite}
+import types.tc_boundary_goals.{NumBoundaryDisposition, StatedContext(..)}
+import types.tc_grant_state.{
+  GrantBinder(..), GrantCallee(..), GrantOcc(..), MethodGrant(..)
 }
+import types.tc_bodies.{BindingRole(..), DeclaredIndices(..), ScopedMember}
+import types.tc_held.{
+  WholeLabelRead(..), AbsorptionEvent(..), PendingEscape(..),
+  OpenEffectScope(..)
+}
+import types.tc_types.{DynCtx, GraphCtx, GroupCtx, ModuleCtx, TcEnv}
 import types.tc_mono.{
   oncePerVars,
   authIdsIn,

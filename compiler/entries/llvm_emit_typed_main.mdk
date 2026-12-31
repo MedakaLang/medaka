@@ -1,4 +1,4 @@
-import types.tc_types.{Driven(..)}
+import types.tc_drive.{Driven(..)}
 import types.program_facts.{withSymbolOrigins}
 import types.capability_manifest.{ManifestRequirement(..)}
 import types.extern_source.{externSourceHeadRows}

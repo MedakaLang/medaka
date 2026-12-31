@@ -45,7 +45,8 @@ import types.module_tree_sexp.{decodeTreePayload}
 import types.interface_sexp_test.{withBadTyvarId}
 import types.publish.{PubScheme, TcDiag(..), Behind(..), ppPubScheme}
 import types.runtime_types.{BinderRow(..), RuntimeType}
-import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
+import types.tc_decl_envs.{PublishedInvocationView(..)}
+import types.tc_grant_state.{MethodGrant(..)}
 
 -- The key a file's header claims, read off that line alone: the version and the
 -- header's shape are checked, the digest and the sections are not.

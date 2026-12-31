@@ -13,7 +13,7 @@ import types.capability_manifest.{
 }
 import types.program_facts.{factsOfElabSources}
 import types.publish.{CheckedProgram, PubScheme, TcReport}
-import types.tc_types.{Driven(..), DriveInputs(..), DriveOutputs, ElabResult}
+import types.tc_drive.{Driven(..), DriveInputs(..), DriveOutputs, ElabResult}
 import types.typecheck.{
   elaborateModulesChainReport, checkedFfiExternTypeNamesModules
 }

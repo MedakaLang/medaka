@@ -13,34 +13,21 @@
 
 import types.tc_scheme.{lookupQualPayload}
 import frontend.route.{instanceRoute, foldRoutes}
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_slot_tables.{qualRows, qualModuleRows, QualTable}
+import types.tc_goals.{
+  PendingDictApp(..), SiteKind(..), MethodReturnRequest, PendingEntry(..),
+  PendingMethodDict, RecDictApp(..)
+}
+import types.tc_walks.{AdmittedAnswer(..), EntailKind(..)}
+import types.tc_grant_state.{
+  GrantBinder(..), GrantOcc, GrantState, grantTopKey, MethodGrant
+}
+import types.tc_trace.{MethodReturnTraceStage(..)}
+import types.tc_drive.{PassEvidence(..), PassMethod(..)}
 import types.tc_types.{
-  qualRows,
-  qualModuleRows,
-  QualTable,
-  setFunConstraintDeclared,
-  setMethodPredicateSlots,
-  AdmittedAnswer(..),
-  EntailKind(..),
-  GrantBinder(..),
-  MethodReturnTraceStage(..),
-  PendingDictApp(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  SiteCtx(..),
-  SiteKind(..),
-  GrantOcc,
-  GrantState,
-  grantTopKey,
-  GraphCtx,
-  LocalAbs,
-  MethodGrant,
-  MethodReturnRequest,
-  ModuleCtx,
-  PassEvidence(..),
-  PassMethod(..),
-  PendingEntry(..),
-  PendingMethodDict,
-  RecDictApp(..),
+  setFunConstraintDeclared, setMethodPredicateSlots, SiteCtx(..), GraphCtx,
+  LocalAbs, ModuleCtx
 }
 import types.tc_mono.{anyMember}
 import types.tc_state.{dictParamName, interners}

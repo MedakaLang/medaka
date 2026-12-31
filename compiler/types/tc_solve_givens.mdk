@@ -10,22 +10,16 @@
 -- `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
-import types.tc_types.{
-  PredicateSlotIndex,
-  predicateSlotIndexLookup,
-  AssumptionTraceEntry(..),
-  AssumptionTraceKind(..),
-  GivenEntry(..),
-  GivenProvenance(..),
-  ScopeGivens(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  GraphCtx,
-  MethodBodyInstance,
-  ModuleCtx,
-  SigVars,
-  StatedContext(..),
+import types.tc_decl_envs.{SigVars}
+import types.tc_slots.{
+  GivenEntry(..), GivenProvenance(..), ScopeGivens(..), PredicateSlot(..),
+  PredicateSlotArgs(..)
 }
+import types.tc_slot_tables.{PredicateSlotIndex, predicateSlotIndexLookup}
+import types.tc_boundary_goals.{StatedContext(..)}
+import types.tc_trace.{AssumptionTraceEntry(..), AssumptionTraceKind(..)}
+import types.tc_bodies.{MethodBodyInstance}
+import types.tc_types.{GraphCtx, ModuleCtx}
 import types.tc_mono.{
   dedupI,
   authIdsIn,

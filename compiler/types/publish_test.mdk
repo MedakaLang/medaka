@@ -1,7 +1,7 @@
 import support.diag_codes.{DiagCode(..), codeText}
-import types.tc_types.{
-  Driven(..), StepKeys(..), DriveOutputs(..), InvocationView(..),
-  DriveInputs(..), ElabFacts(..)
+import types.tc_decl_envs.{InvocationView(..)}
+import types.tc_drive.{
+  Driven(..), StepKeys(..), DriveOutputs(..), DriveInputs(..), ElabFacts(..)
 }
 import types.module_interface_test.{ownerAtoms}
 import list.{take, drop, zip, filter, takeWhile, dropWhile, sort}

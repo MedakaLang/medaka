@@ -99,7 +99,7 @@ import support.util.{
   anyList, contains, dedup, filterList, isEmptyL, preludeModuleId, splitLast,
   startsWith, joinNl
 }
-import types.tc_types.{
+import types.tc_drive.{
   Driven(..), ElabResult(..), DriveInputs(..), DriveOutputs(..), StepKeys(..)
 }
 import types.typecheck.{

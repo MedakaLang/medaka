@@ -58,22 +58,15 @@ import ir.sexp.{exprSexp, programToSexp}
 import types.repr.{IfaceRef(..), Mono(..)}
 import types.solver_contract.{ClassPredicate(..)}
 import types.tc_mono.{tconBuiltin}
-import types.tc_types.{
-  qualTableOf,
-  QualTable,
-  ElabResult(..),
-  LocalAbs(..),
-  BuiltinClasses(..),
-  ModuleCtx,
-  PendingDictApp(..),
-  PendingEntry(..),
-  PendingMethodDict(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  RecDictApp(..),
-  SiteKind(..),
-  siteFor,
+import types.tc_decl_envs.{BuiltinClasses(..)}
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..)}
+import types.tc_slot_tables.{qualTableOf, QualTable}
+import types.tc_goals.{
+  PendingDictApp(..), PendingEntry(..), PendingMethodDict(..), RecDictApp(..),
+  SiteKind(..)
 }
+import types.tc_drive.{ElabResult(..)}
+import types.tc_types.{LocalAbs(..), ModuleCtx, siteFor}
 import types.tc_occurrence.{mintMethodCellRaw}
 import types.scopes.{ScopeOwner(..), freshScope}
 import types.tc_state.{

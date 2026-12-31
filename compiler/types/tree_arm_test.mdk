@@ -7,7 +7,7 @@ import types.capability_manifest.{CapabilityManifest}
 -- them.  Its `where` locals are spelled like core's own (`go`, `concatRev`),
 -- `go` is a constrained local abstraction, and it dispatches `compare` at
 -- `Float`, which reaches the private `core.compareNaN` and `core.floatSignBit`.
-import types.tc_types.{Driven(..), StepKeys(..)}
+import types.tc_drive.{Driven(..), StepKeys(..)}
 import test.{
   Expectation, expectAll, expectEqual, expectNotEqual, expectTrue, fail,
   labelFail, pass
@@ -32,7 +32,7 @@ import types.prelude_elab.{PreludeElab(..), preludeElabFor, readElabKey}
 import types.program_facts.{factsOfChecked}
 import types.publish.{CheckedProgram(..), TcReport(..)}
 import types.runtime_types.{BinderRow(..), binderRowIn}
-import types.tc_types.{DriveInputs(..), DriveOutputs(..)}
+import types.tc_drive.{DriveInputs(..), DriveOutputs(..)}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
 import types.typecheck.{checkModulesChainReportFor}
 import frontend.resolve.{keyedWalk, openWalk, resolveGraph}

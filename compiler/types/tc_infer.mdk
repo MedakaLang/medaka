@@ -19,13 +19,18 @@ import types.tc_scheme.{
 import types.tc_decls_alias.{signatureSpine}
 import types.registry.{HeadKey(..), headKeyOfCon, spLookup}
 import support.diag_codes.{DiagCode(..)}
+import types.tc_decl_envs.{BuiltinClass(..), RecordInfo, RecordSubst, SigVars}
+import types.tc_slots.{CDeclared(..), CDeclaredPrefix(..), PredicateSlot}
+import types.tc_goals.{GoalKind(..), SiteKind(..), UObligation(..)}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), WrittenContext(..), NumBoundaryDisposition(..)
+}
+import types.tc_bodies.{ConstraintReg(..), ScopedMember}
+import types.tc_bindings.{EnvBinding(..), ValueScheme(..)}
+import types.tc_held.{HeldFieldRead(..), JoinContext(..), CheckedArms(..)}
 import types.tc_types.{
-  refBindingId, BuiltinClass(..), CDeclared(..), CDeclaredPrefix(..),
-  ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DoCtx(..),
-  ArgumentRead(..), DynCtx(..), EnvBinding(..), GoalKind(..), HeldFieldRead(..),
-  JoinContext(..), NumBoundaryDisposition(..), SiteKind(..), TcEnv(..),
-  UObligation(..), ValueScheme(..), dynFor, GraphCtx, ModuleCtx, RecordInfo,
-  RecordSubst, ScopedMember, SigVars, PredicateSlot, CheckedArms(..)
+  refBindingId, DoCtx(..), ArgumentRead(..), DynCtx(..), TcEnv(..), dynFor,
+  GraphCtx, ModuleCtx
 }
 import types.tc_mono.{
   oncePerVars,

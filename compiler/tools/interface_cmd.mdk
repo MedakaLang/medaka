@@ -86,7 +86,7 @@ import types.prelude_interface.{
 }
 import types.publish.{ppPubScheme}
 import types.target_profile.{TargetProfile, lookupProfile, selectedProfile}
-import types.tc_types.{StepKeys(..)}
+import types.tc_drive.{StepKeys(..)}
 import types.typecheck.{elaborateModulesChainReport}
 
 -- ── help ────────────────────────────────────────────────────────────────────

@@ -21,34 +21,22 @@
 -- `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
+import types.tc_decl_envs.{Kind(..), Polarity(..)}
+import types.tc_slots.{
+  CDeclared(..), CDeclaredPrefix(..), CSlot(..), PredicateSlotArgs(..)
+}
+import types.tc_goals.{
+  MethodInstantiationSubst(..), MethodTrackedInstantiation(..),
+  ObligationSite(..), OblProjection(..), Predicate(..), Provenance(..),
+  UObligation(..)
+}
+import types.tc_held.{
+  WholeLabelRead(..), AbsorptionEvent(..), HeldFieldRead(..), JoinContext(..),
+  LitLocs(..), Windowed(..)
+}
 import types.tc_types.{
-  WholeLabelRead(..),
-  AbsorptionEvent(..),
-  CDeclared(..),
-  CDeclaredPrefix(..),
-  CSlot(..),
-  ArgumentRead(..),
-  DynCtx(..),
-  HeldFieldRead(..),
-  JoinContext(..),
-  LitLocs(..),
-  Kind(..),
-  MethodInstantiationSubst(..),
-  MethodTrackedInstantiation(..),
-  ObligationSite(..),
-  OblProjection(..),
-  PendingJoin(..),
-  Polarity(..),
-  Predicate(..),
-  PredicateSlotArgs(..),
-  Provenance(..),
-  UObligation(..),
-  Windowed(..),
-  DoCtx,
-  dynFor,
-  GraphCtx,
-  PinWatch(..),
-  ModuleCtx,
+  ArgumentRead(..), DynCtx(..), PendingJoin(..), DoCtx, dynFor, GraphCtx,
+  PinWatch(..), ModuleCtx
 }
 import types.tc_mono.{
   monoClosed,

@@ -26,7 +26,8 @@ import types.module_interface_sexp.{
 import types.prelude_interface.{joinKey}
 import types.effect_rows.{Atom}
 import types.module_tree_ids.{treeIdProblem}
-import types.tc_types.{GrantBinder(..), GrantOcc(..), LocalAbs(..)}
+import types.tc_grant_state.{GrantBinder(..), GrantOcc(..)}
+import types.tc_types.{LocalAbs(..)}
 
 grantBinderNode : GrantBinder -> SExp
 grantBinderNode (TopGrantBinder mid n) = tagged "top" [SAtom mid, SAtom n]

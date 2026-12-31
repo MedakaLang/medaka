@@ -13,27 +13,15 @@ import types.capability_manifest.{
 import types.disposition.{emptyDispositionTable}
 import types.publish.{TcDiag(..), Behind(..), EntryOutcome(..), noEntryOutcome}
 import types.runtime_types.{emptyBinderTypes}
-import types.tc_types.{
-  CheckedModule(..),
-  qualTableOf,
-  qualRowsAt,
-  qualRows,
-  qualPrepend,
-  qualModuleRows,
-  Accumulate(..),
-  DriveInputs(..),
-  DriveOutputs(..),
-  ElabFacts(..),
-  ElabResult(..),
-  FoldPlan(..),
-  ModuleBindings(..),
-  ModulePlace(..),
-  emptyDriveOutputs,
-  grantTopKey,
-  manifestDriverFor,
-  methodGrantKey,
-  setGrantIds,
-  withPublishedManifests,
+import types.tc_slot_tables.{
+  qualTableOf, qualRowsAt, qualRows, qualPrepend, qualModuleRows
+}
+import types.tc_grant_state.{grantTopKey, methodGrantKey, setGrantIds}
+import types.tc_bindings.{ModuleBindings(..)}
+import types.tc_drive.{
+  CheckedModule(..), Accumulate(..), DriveInputs(..), DriveOutputs(..),
+  ElabFacts(..), ElabResult(..), FoldPlan(..), ModulePlace(..),
+  emptyDriveOutputs, manifestDriverFor, withPublishedManifests
 }
 
 sampleFacts : ElabFacts

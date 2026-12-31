@@ -87,7 +87,7 @@ import driver.emit_child.{siblingPairsAt}
 import driver.check_json.{withModulesHelp}
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
-import types.tc_types.{DriveInputs(..)}
+import types.tc_drive.{DriveInputs(..)}
 import eval.eval.{modulePathMap}
 import eval.abort.{pendingRunDiags}
 import eval.host_externs.{progArgsRef}

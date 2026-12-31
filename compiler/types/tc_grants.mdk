@@ -12,24 +12,14 @@
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  BindingRole(..),
-  grantTopKey,
-  refBindingId,
-  methodGrantKey,
-  setGrantIds,
-  AbsorptionEvent(..),
-  FileBoundCandidate(..),
-  GrantBinder(..),
-  GrantCallee(..),
-  GrantOcc(..),
-  MethodGrant(..),
-  GraphCtx,
-  MethodSchemeRow,
-  OwnCall(..),
-  ModuleCtx,
-  TcEnv,
+import types.tc_slots.{MethodSchemeRow}
+import types.tc_grant_state.{
+  grantTopKey, methodGrantKey, setGrantIds, GrantBinder(..), GrantCallee(..),
+  GrantOcc(..), MethodGrant(..)
 }
+import types.tc_bodies.{BindingRole(..)}
+import types.tc_held.{AbsorptionEvent(..), FileBoundCandidate(..), OwnCall(..)}
+import types.tc_types.{refBindingId, GraphCtx, ModuleCtx, TcEnv}
 import types.tc_mono.{
   tconBuiltin,
   arrowArity,

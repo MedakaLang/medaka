@@ -26,7 +26,7 @@ import string.{split}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omSize}
 import support.stage_count.{stageBump, stageExit}
 import support.util.{endsWith, initList, joinWith, listLen, reverseL}
-import types.tc_types.{DriveInputs(..)}
+import types.tc_drive.{DriveInputs(..)}
 
 -- Set by `checkEditedFirst` for the check it starts, to the ids of the modules
 -- to check with a comma between.

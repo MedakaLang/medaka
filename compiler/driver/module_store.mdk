@@ -74,7 +74,7 @@ import support.sexp_value.{SExp(..), renderSExp}
 import types.target_profile.{selectedProfile}
 import types.tc_state.{interfaceHighWater}
 import types.publish.{TcDiag}
-import types.tc_types.{StepKeys(..)}
+import types.tc_drive.{StepKeys(..)}
 import types.typecheck.{checkModulesDiagsChain, driveInputsFor}
 
 -- ── the store ────────────────────────────────────────────────────────────────

@@ -3,7 +3,7 @@
 -- the exported checker entry points only, and compares the verdict with its
 -- own model of the spec clause. Nothing here decides an expected verdict.
 
-import types.tc_types.{StepKeys(..)}
+import types.tc_drive.{StepKeys(..)}
 import support.char.{isIdentChar}
 import support.diag_codes.{codeText}
 import frontend.desugar.{desugar}

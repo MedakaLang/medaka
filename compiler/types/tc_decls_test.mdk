@@ -32,16 +32,11 @@ import frontend.ast.{
 }
 import support.ordmap.{omEmpty, omKeys, omLookup}
 import types.repr.{ppMono, ppScheme, ppTy}
-import types.tc_types.{
-  CeRow(..),
-  DataEnv(..),
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  RecordInfo(..),
-  ModuleCtx(..),
-  ModuleBindings(..),
-  ExportBinding(..),
+import types.tc_decl_envs.{
+  CeRow(..), DataEnv(..), DeclEnvModule(..), DeclEnvs(..), RecordInfo(..)
 }
+import types.tc_bindings.{ModuleBindings(..), ExportBinding(..)}
+import types.tc_types.{ModuleCtx(..)}
 import types.tc_env.{
   aliasTable, declEnvModule, emptyDeclEnvAcc, lookupCtor, lookupRecordByName,
   declKindEntriesIn
@@ -81,12 +76,9 @@ import frontend.ast.{
   TyConOrigin(..),
 }
 import frontend.name_scope_test.{declRef, refsOf}
-import types.tc_types.{
-  DeclEnvSeedAcc(..),
-  DriveInputs,
-  GraphCtx,
-  Kind(..),
-}
+import types.tc_decl_envs.{DeclEnvSeedAcc(..), Kind(..)}
+import types.tc_drive.{DriveInputs}
+import types.tc_types.{GraphCtx}
 import frontend.ast.{
   Field(..), Ident(..), TabKey(..), Variant(..), noBinderId, noDeclLoc,
   tyConBuiltin

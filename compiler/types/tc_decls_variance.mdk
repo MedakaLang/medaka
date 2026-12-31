@@ -15,10 +15,10 @@
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import types.tc_types.{
-  Polarity(..), Predicate(..), Windowed(..), DeclEnvModule, ModuleCtx,
-  PolarityTable
-}
+import types.tc_decl_envs.{Polarity(..), DeclEnvModule, PolarityTable}
+import types.tc_goals.{Predicate(..)}
+import types.tc_held.{Windowed(..)}
+import types.tc_types.{ModuleCtx}
 import types.tc_mono.{tyAppSpine}
 import types.tc_env.{declEnvVisibleTo, padAnns, tyTabKey}
 import types.tc_unify.{builtinPolarities, polarityAt}

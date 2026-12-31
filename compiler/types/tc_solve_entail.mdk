@@ -23,41 +23,25 @@
 -- `tc_module`.
 
 import frontend.route.{instanceRoute}
+import types.tc_decl_envs.{
+  DeclEnvModule(..), DeclEnvs(..), ImplUniverse(..), SigVars(..), ImplEnv,
+  ImplRow(..), MethodEntry(..)
+}
+import types.tc_slots.{PredicateSlot(..), PredicateSlotArgs(..), GivenEntry(..)}
+import types.tc_goals.{
+  GoalPayload(..), MethodReturnRequest(..), Obligation(..), PendingDictApp(..),
+  PendingMethodDict(..), SiteKind(..)
+}
+import types.tc_walks.{
+  EntailKind(..), GoalReach(..), HeadScope(..), HeadUse(..), QualifierDebt(..),
+  ReqStep(..), RouteWalkEntry(..), Undetermined(..), WalkMemo(..), ReqWalk(..)
+}
+import types.tc_trace.{
+  NumericPredicateTraceEntry(..), NumericPredicateTraceStage(..)
+}
 import types.tc_types.{
-  DispatchTrace(..),
-  SelectionNote(..),
-  TraceSink(..),
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  GoalPayload(..),
-  MethodReturnRequest(..),
-  Obligation(..),
-  PendingDictApp(..),
-  PendingMethodDict(..),
-  PredicateSlot(..),
-  SiteKind(..),
-  PredicateSlotArgs(..),
-  EntailKind(..),
-  GoalReach(..),
-  HeadScope(..),
-  HeadUse(..),
-  ImplUniverse(..),
-  NumericPredicateTraceEntry(..),
-  NumericPredicateTraceStage(..),
-  GivenEntry(..),
-  QualifierDebt(..),
-  ReqStep(..),
-  RouteWalkEntry(..),
-  SigVars(..),
-  SiteCtx(..),
-  Undetermined(..),
-  WalkMemo(..),
-  GraphCtx,
-  ImplEnv,
-  ImplRow(..),
-  ModuleCtx,
-  ReqWalk(..),
-  MethodEntry(..),
+  DispatchTrace(..), SelectionNote(..), TraceSink(..), SiteCtx(..), GraphCtx,
+  ModuleCtx
 }
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}

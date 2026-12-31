@@ -29,7 +29,7 @@ import support.ordmap.{
 import support.util.{dedup, initList}
 import types.publish.{TcDiag}
 import types.serve_policy.{ServedLibraries}
-import types.tc_types.{DriveInputs(..)}
+import types.tc_drive.{DriveInputs(..)}
 
 -- The front end of a planned check, which keeps what it finds of each module before
 -- the entry when it has a store.

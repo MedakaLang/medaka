@@ -15,7 +15,7 @@
 -- component is read when called (`guard`); a direct lambda argument of a `Deferred*` call in
 -- guarded position is delayed (`delay`).  An edge renders as `target kind position`.
 
-import types.tc_types.{emptyMethodRowUniverse}
+import types.tc_slots.{emptyMethodRowUniverse}
 import frontend.route.{instanceRoute}
 import frontend.ast.{
   Decl, EvId, Loc(..), Route(..), binopDispatchMethod, unopMethod
@@ -58,7 +58,8 @@ import types.tc_stamp.{drainStampQueue, solvedRoutesOf}
 import types.tc_scope.{seedFromBindings}
 import types.tc_mark.{constrainedSigNames}
 import types.tc_test_support_test.{fresh}
-import types.tc_types.{ExportBinding(..), GraphCtx, StampCtx(..)}
+import types.tc_bindings.{ExportBinding(..)}
+import types.tc_types.{GraphCtx, StampCtx(..)}
 
 -- ── the harness ──────────────────────────────────────────────────────────────
 

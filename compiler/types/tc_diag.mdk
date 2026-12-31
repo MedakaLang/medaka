@@ -51,11 +51,8 @@ import frontend.ast.{
 import types.repr.{
   IfaceRef(..), Mono(..), ifaceLabelAmong, normalize, ppMono, tupleSpine
 }
-import types.tc_types.{
-  CeRow,
-  GraphCtx(..),
-  ModuleCtx(..),
-}
+import types.tc_decl_envs.{CeRow}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
 import list.{findMap, lookup, reverse}
 import map as IdMap
 export import types.publish.{tcCode, TcDiag(..), tcLoc, tcMsg}

@@ -45,7 +45,7 @@ import frontend.desugar_cache.{
 import frontend.desugar.{reserveBinderOrdinals}
 import frontend.ast.{Decl, noBinderId, unminted}
 import frontend.parser.{ParseError, parseLocatedResult}
-import types.tc_types.{DriveInputs(..)}
+import types.tc_drive.{DriveInputs(..)}
 import types.invocation_basis.{captureModulesOf}
 import types.serve_policy.{
   fileServable, headedModules, symbolSharers, ServedLibraries(..)

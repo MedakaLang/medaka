@@ -23,7 +23,7 @@ import tools.target_check.{
   foldTargetDiags, ppTargetDiag, targetDiagFile, targetRefusal
 }
 import types.target_profile.{selectedProfile}
-import types.tc_types.{DriveOutputs(..)}
+import types.tc_drive.{DriveOutputs(..)}
 import list.{last}
 
 -- The selected profile's refusals of a typechecked program: the prelude

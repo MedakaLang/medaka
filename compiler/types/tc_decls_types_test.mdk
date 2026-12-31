@@ -36,7 +36,8 @@ import types.tc_test_support_test.{
   sigsOf,
   withFirstSig,
 }
-import types.tc_types.{Kind(..), ModuleCtx(..)}
+import types.tc_decl_envs.{Kind(..)}
+import types.tc_types.{ModuleCtx(..)}
 import types.tc_decls_types.{
   authorityBinderBound, binderDomainsIn, checkDeclAuthorityUses,
   checkDeclaredKinds, checkEffectParams, fromAstTypeE, emptySigVars,

@@ -32,7 +32,7 @@ import types.capability_manifest.{
   InvocationProtocol(..),
   CapabilityManifest,
 }
-import types.tc_types.{Driven(..), DriveInputs(..), DriveOutputs(..)}
+import types.tc_drive.{Driven(..), DriveInputs(..), DriveOutputs(..)}
 import driver.main_autoprint.{factsForExecutedTrees, asyncWrapModules}
 
 manifestIdentities : List CapabilityManifest ->

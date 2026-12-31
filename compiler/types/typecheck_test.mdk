@@ -2,7 +2,7 @@
 -- Every scope id is projected while its request graph is still live.  Tests
 -- compare immutable module/owner labels across requests, never raw ordinals.
 
-import types.tc_types.{StepKeys(..)}
+import types.tc_drive.{StepKeys(..)}
 import support.diag_codes.{codeText}
 import test.{
   Expectation,
@@ -63,21 +63,16 @@ import types.disposition.{
 import types.repr.{
   IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), ppMono, ppScheme
 }
-import types.tc_types.{
-  AssumptionTraceEntry(..),
-  ElabResult(..),
-  AssumptionTraceKind(..),
-  NumericPredicateTraceEntry(..),
-  NumericPredicateTraceStage(..),
-  DriveArgs(..),
-  DriveInputs(..),
-  DriveOutputs(..),
-  GraphCtx(..),
-  TraceSink(..),
-  MethodReturnMemoView(..),
-  MethodReturnTraceEntry(..),
-  MethodReturnTraceStage(..),
+import types.tc_trace.{
+  AssumptionTraceEntry(..), AssumptionTraceKind(..),
+  NumericPredicateTraceEntry(..), NumericPredicateTraceStage(..),
+  MethodReturnMemoView(..), MethodReturnTraceEntry(..),
+  MethodReturnTraceStage(..)
 }
+import types.tc_drive.{
+  ElabResult(..), DriveArgs(..), DriveInputs(..), DriveOutputs(..)
+}
+import types.tc_types.{GraphCtx(..), TraceSink(..)}
 import types.module_interface_test_support_test.{noValueMain}
 import types.tc_diag_text.{implGoalFixesHeadMsg, stickyDiagsInPushOrder}
 import types.tc_solve_test_support_test.{

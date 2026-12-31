@@ -97,7 +97,8 @@ import types.publish.{ModDiags(..), PubScheme, TcDiag(..), Behind(..)}
 import types.runtime_types.{
   BinderRow(..), RuntimeType, runtimeTypeFromName, runtimeTypeName
 }
-import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
+import types.tc_decl_envs.{PublishedInvocationView(..)}
+import types.tc_grant_state.{MethodGrant(..)}
 
 -- ── the value ───────────────────────────────────────────────────────────────
 

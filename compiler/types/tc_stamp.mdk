@@ -23,18 +23,30 @@ import types.runtime_types.{
   BinderRow(..), RuntimeType(..), addBinderRows, binderOrdinal, runtimeTypeOf
 }
 import types.scopes.{ScopeOwner(..)}
+import types.tc_decl_envs.{
+  BuiltinClasses(..), CeRow(..), ClassEnv(..), DeclEnvModule(..), ImplEnv(..),
+  RecordInfo(..)
+}
+import types.tc_slots.{MethodPredicateSlot(..), MethodSchemeRow(..)}
+import types.tc_goals.{
+  EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..), Obligation(..),
+  ObligationSite(..), PendingEntry(..), Predicate(..), RecDictApp(..),
+  SiteCell(..), SiteKind(..), UObligation(..)
+}
+import types.tc_boundary_goals.{
+  DeclaringBinder(..), HeldVerdict(..), LiveGoal(..), NumBoundary(..),
+  NumBoundaryDisposition(..), NumGuard(..)
+}
+import types.tc_mark_sets.{ModuleMarking(..)}
+import types.tc_bodies.{ConstraintReg(..), ScopedMember(..)}
+import types.tc_bindings.{
+  EnvBinding(..), ModuleBindings(..), ModuleSeed(..), ScopedScheme(..)
+}
+import types.tc_held.{PendingBinder(..)}
 import types.tc_types.{
-  BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DrainFinding(..),
-  EnvBinding(..), EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
-  GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
-  LiveGoal(..), MethodPredicateSlot(..), MethodSchemeRow(..),
-  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
-  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), Obligation(..),
-  ObligationSite(..), PendingBinder(..), PendingEntry(..), Predicate(..),
-  RecDictApp(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
-  SiteCell(..), SiteCtx(..), SiteKind(..), StampCtx(..), StampStep(..),
-  TcEnv(..), UObligation(..), siteFor
+  CheckRunSeed(..), DrainFinding(..), GraphCtx(..), GraphMarks(..),
+  GroupCtx(..), ModuleCtx(..), SiteCtx(..), StampCtx(..), StampStep(..),
+  TcEnv(..), siteFor
 }
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith

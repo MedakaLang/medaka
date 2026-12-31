@@ -6,7 +6,7 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarIn}
 import frontend.ast.{Decl}
 import frontend.resolve.{openWalk, resolveGraph}
-import types.tc_types.{Driven(..)}
+import types.tc_drive.{Driven(..)}
 import types.program_facts.{ProgramFacts, factsOfElabSources, factsWithEvidence}
 import types.typecheck.{
   checkedFfiExternTypeNamesModules, driveInputsFor, elaborateModulesWithReport

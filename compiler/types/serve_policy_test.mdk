@@ -29,10 +29,10 @@ import types.serve_policy.{
   ServeOps(..), ServeState(..), StepKeys(..), graphPart, serveStateOf,
   headedModules, stepSource, fileServed, servable
 }
-import types.tc_types.{
-  Driven(..), DriveInputs(..), DriveOutputs(..), ElabResult, GraphCtx(..),
-  GraphRun(..), TcConfig(..)
+import types.tc_drive.{
+  Driven(..), DriveInputs(..), DriveOutputs(..), ElabResult
 }
+import types.tc_types.{GraphCtx(..), GraphRun(..), TcConfig(..)}
 import types.typecheck.{
   checkModulesChainReportForGraph, defaultDriveInputs,
   elaborateModulesChainReport

@@ -1,9 +1,9 @@
 import types.invocation_basis.{publishInvocationView}
-import types.tc_types.{StepKeys(..)}
+import types.tc_drive.{StepKeys(..)}
 import types.interface_sexp.{invocationViewSExp}
 import support.sexp_value.{renderSExp}
 import types.invocation_basis.{readInvocationView}
-import types.tc_types.{InvocationView(..)}
+import types.tc_decl_envs.{InvocationView(..)}
 -- Tests for the prelude interface value: freeze and thaw over a hand-built
 -- core pass result, the key comparison, and the one-entry process cache.
 --
@@ -28,11 +28,11 @@ import types.publish.{PubScheme(..), liveCells, ppPubScheme, freezeRows}
 import types.registry.{spEmpty, spFloor, spInsert}
 import types.repr.{Mono(..), Tyvar(..), Scheme(..), VecObl(..), IfaceRef(..)}
 import frontend.ast.{TyConOrigin(..), Decl, externDecls}
-import types.tc_types.{
-  GraphCtx(..), CrossRun(..), GraphRun(..), BuiltinClasses(..),
-  PredicateSlot(..), MethodPredicateSlot(..), CDeclaredPrefix(..),
-  RecordInfo(..)
+import types.tc_decl_envs.{BuiltinClasses(..), RecordInfo(..)}
+import types.tc_slots.{
+  PredicateSlot(..), MethodPredicateSlot(..), CDeclaredPrefix(..)
 }
+import types.tc_types.{GraphCtx(..), CrossRun(..), GraphRun(..)}
 import frontend.resolve.{ResolveWalk(..), openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, checkModulesChainReportForGraph}
 import types.interface_sexp.{

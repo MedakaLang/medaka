@@ -41,25 +41,14 @@ import types.tc_env.{
 }
 import types.tc_mono.{monoScheme, tconBuiltin}
 import types.tc_state.{blankModuleCtx, emptyClassEnv, probeGraphCtx}
-import types.tc_types.{
-  ClassEnv,
-  DeclEnvAcc(..),
-  DeclEnvModule(..),
-  GraphCtx,
-  ImplEnv(..),
-  TcEnv,
-  BuiltinClass(..),
-  ModuleCtx(..),
-  ModuleCells(..),
-  CeMethod(..),
+import types.tc_decl_envs.{
+  ClassEnv, DeclEnvAcc(..), DeclEnvModule(..), ImplEnv(..), BuiltinClass(..),
+  CeMethod(..)
 }
+import types.tc_types.{GraphCtx, TcEnv, ModuleCtx(..), ModuleCells(..)}
 import support.ordmap.{omEmpty, omFromNames, omFromPairs, omInsert}
-import types.tc_types.{
-  CeRow(..),
-  ImplRow,
-  ImplScope(..),
-  ImplUniverse(..),
-  Kind(..),
+import types.tc_decl_envs.{
+  CeRow(..), ImplRow, ImplScope(..), ImplUniverse(..), Kind(..)
 }
 import types.registry.{HeadKey(..), MultiRegistry, mregLookupK, regKeyNTab}
 import types.tc_env.{
@@ -90,9 +79,7 @@ import list.{drop, take, zipWith}
 import support.ordmap.{omLookup}
 import support.util.{joinWith, lookupAssoc, reverseL}
 import types.tc_env.{ifaceNamedMethodRows, methodEnvGo, reexportedMethodNames}
-import types.tc_types.{
-  MethodEnv(..),
-}
+import types.tc_decl_envs.{MethodEnv(..)}
 
 -- The impl env of a bare declaration list, for a probe that has no envelope to hand
 -- `buildImplEnv`.  The list is one scope: every row takes ordinal 0 and [mid], and the

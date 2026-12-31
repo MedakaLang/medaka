@@ -37,9 +37,10 @@ import types.tc_test_support_test.{
 }
 import support.ordmap.{omEmpty, omInsert}
 import support.util.{joinWith}
+import types.tc_decl_envs.{Polarity(..)}
+import types.tc_mark_sets.{MarkSets(..)}
 import types.tc_types.{
-  ArgumentRead(..), DynCtx(..), GraphCtx(..), MarkSets(..), ModuleCtx(..),
-  Polarity(..), dynFor
+  ArgumentRead(..), DynCtx(..), GraphCtx(..), ModuleCtx(..), dynFor
 }
 import types.tc_unify.{
   bindFrom, builtinPolarities, enterLevel, exitLevel, freshVar, lowerToCurrent,

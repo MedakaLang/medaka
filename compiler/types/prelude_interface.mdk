@@ -31,13 +31,18 @@ import types.publish.{
 import types.registry.{SpellingPop, spMap}
 import types.repr.{Mono, Scheme, IfaceRef, VecObl}
 import types.stored_reads.{StoredRow, addStored, emptyStored, storedRowsOf}
-import types.tc_types.{
-  emptyMethodRowUniverse, qualTableOf, qualRows, qualEmpty, GraphCtx(..),
-  CrossRun(..), GraphRun(..), BuiltinClasses, PredicateSlot(..),
-  PredicateSlotArgs(..), MethodPredicateSlot(..), CDeclaredPrefix,
-  RecordInfo(..), ModuleBindings(..), InvocationView, PublishedInvocationView,
-  funSlotRows, funSlotTableOf
+import types.tc_decl_envs.{
+  BuiltinClasses, RecordInfo(..), InvocationView, PublishedInvocationView
 }
+import types.tc_slots.{
+  emptyMethodRowUniverse, PredicateSlot(..), PredicateSlotArgs(..),
+  MethodPredicateSlot(..), CDeclaredPrefix
+}
+import types.tc_slot_tables.{
+  qualTableOf, qualRows, qualEmpty, funSlotRows, funSlotTableOf
+}
+import types.tc_bindings.{ModuleBindings(..)}
+import types.tc_types.{GraphCtx(..), CrossRun(..), GraphRun(..)}
 
 -- ── the interface value ─────────────────────────────────────────────────────
 

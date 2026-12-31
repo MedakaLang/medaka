@@ -30,10 +30,11 @@ import types.tc_env.{
 import types.tc_infer_records.{recordFieldNames}
 import types.tc_mark.{preludeDictNamesIn}
 import types.tc_scope.{declCtorNamed, resolveMemberRows, schemeOblEntriesFor}
-import types.tc_types.{
-  DeclEnvModule(..), DeclEnvs(..), DynCtx(..), GraphCtx(..), ModuleCtx(..),
-  OverlayHit(..), QualTable, RecordInfo, TcEnv(..)
+import types.tc_decl_envs.{
+  DeclEnvModule(..), DeclEnvs(..), OverlayHit(..), RecordInfo
 }
+import types.tc_slot_tables.{QualTable}
+import types.tc_types.{DynCtx(..), GraphCtx(..), ModuleCtx(..), TcEnv(..)}
 
 -- ── import-scoped constructor overlay ─────────────────────────────────────────
 -- The `data`/`newtype` decls (from the surrounding universe pool) whose

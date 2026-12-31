@@ -54,7 +54,7 @@ import types.publish.{PartialAnalysis(..), PubScheme(..), TcReport(..)}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{profileName, selectedProfile}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..)}
+import types.tc_drive.{DriveInputs(..)}
 
 -- [ccEntries] are the programs and tests the checks loaded, [ccJoint] of them in one
 -- load, and [ccChecked] the project's files those checks read.  [ccUnchecked] are the

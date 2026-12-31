@@ -26,16 +26,20 @@ import types.tc_decls_kinds.{
 }
 import types.tc_decls_alias.{signatureSpine, aliasExpansion, atomUnplaced}
 import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  ClassEnv(..), AliasTable, methodPredicateSlotsFor, OverlayHit(..),
-  PredicateSlotArgs(..), AliasDecl(..), BuiltinClass(..), BuiltinClasses(..),
-  DataEnv(..), DataTypeDecl(..), DeclEnvAcc(..), DeclEnvs(..),
-  DeclEnvSeedAcc(..), Kind(..), Polarity(..), PolarityTable,
-  MethodPredicateSlot(..), MethodPredicateTemplate(..), MethodSchemeRow(..),
-  PredicateSlot(..), SigVars(..), DeclEnvModule, DriveInputs(..),
-  ExportBinding(..), GraphCtx, ModuleBindings(..), ModuleCtx, RecordInfo(..),
-  ScopeAnswers(..), TcEnv, driveScopeAnswers
+import types.tc_decl_envs.{
+  ClassEnv(..), AliasTable, OverlayHit(..), AliasDecl(..), BuiltinClass(..),
+  BuiltinClasses(..), DataEnv(..), DataTypeDecl(..), DeclEnvAcc(..),
+  DeclEnvs(..), DeclEnvSeedAcc(..), Kind(..), Polarity(..), PolarityTable,
+  SigVars(..), DeclEnvModule, RecordInfo(..)
 }
+import types.tc_slots.{
+  PredicateSlotArgs(..), MethodPredicateSlot(..), MethodPredicateTemplate(..),
+  MethodSchemeRow(..), PredicateSlot(..)
+}
+import types.tc_mark_sets.{ScopeAnswers(..), driveScopeAnswers}
+import types.tc_bindings.{ExportBinding(..), ModuleBindings(..)}
+import types.tc_drive.{DriveInputs(..)}
+import types.tc_types.{methodPredicateSlotsFor, GraphCtx, ModuleCtx, TcEnv}
 import types.tc_mono.{
   applyParams,
   authvarIdOf,

@@ -10,7 +10,8 @@ import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl}
 import types.publish.{ModDiags(..), TcDiag(..), TcReport(..), ppPubScheme}
-import types.tc_types.{DriveOutputs(..), GraphCtx, StepKeys(..)}
+import types.tc_drive.{DriveOutputs(..), StepKeys(..)}
+import types.tc_types.{GraphCtx}
 import frontend.resolve.{keyedWalk, openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, checkModulesChainReportForGraph}
 

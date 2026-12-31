@@ -85,18 +85,13 @@ import types.tc_state.{
 import types.tc_test_support_test.{
   noPreludeFacts, placeholderMarkSets, scoped, stampedUnder, envFor
 }
-import types.tc_types.{
-  ModuleCtx(..),
-  SiteCell(..),
-  GraphCtx(..),
-  MarkCtx(..),
-  MarkSets(..),
-  ModuleMarking(..),
-  ScopeClass(..),
-  ScopeAnswers(..),
-  AliasKeyBinding(..),
-  scopeAnswersIn,
+import types.tc_goals.{SiteCell(..)}
+import types.tc_mark_sets.{
+  MarkCtx(..), MarkSets(..), ModuleMarking(..), ScopeClass(..),
+  ScopeAnswers(..), AliasKeyBinding(..), scopeAnswersIn
 }
+import types.tc_decl_envs.{DeclEnvs(..), MethodEnv(..)}
+import types.tc_types.{ModuleCtx(..), GraphCtx(..)}
 import types.tc_grants.{clausesOf}
 import support.util.{
   joinNl,

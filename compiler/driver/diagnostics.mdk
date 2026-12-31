@@ -64,7 +64,7 @@ import types.typecheck.{
   checkModulesEntryFullReportK, checkModulesPartialK, driveInputsFor,
   dropModSchemes, entrySplit, ModDiags, tcMsg
 }
-import types.tc_types.{
+import types.tc_drive.{
   Driven(..), DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
 }
 import types.target_profile.{TargetProfile, selectedProfile}

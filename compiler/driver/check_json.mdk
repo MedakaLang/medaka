@@ -26,7 +26,8 @@ import frontend.parser.{
 }
 import list.{last}
 import types.typecheck.{driveInputsFor}
-import types.tc_types.{DriveInputs(..), TraceSink}
+import types.tc_drive.{DriveInputs(..)}
+import types.tc_types.{TraceSink}
 import types.target_profile.{selectedProfile}
 import driver.load_error.{LoadError(..)}
 import driver.load_records.{LoadedDecls(..), idAndDecls}

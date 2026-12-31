@@ -33,7 +33,8 @@ import types.tc_diag_text.{exportedIntHelp, performingLocalHelp}
 import types.tc_mono.{
   headTyconNameMono, monoUnboundIds, oblArgKeyNaming, tconBuiltin, tyvarId
 }
-import types.tc_types.{ModuleCtx, ModuleSeed}
+import types.tc_bindings.{ModuleSeed}
+import types.tc_types.{ModuleCtx}
 import list.{findMap, indexed, last, sort, sortOn, unique, uniqueOn, zipWith}
 import map as Map
 import set as Set

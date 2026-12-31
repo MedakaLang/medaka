@@ -18,16 +18,11 @@ import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
 }
+import types.tc_decl_envs.{RecordInfo(..)}
+import types.tc_bindings.{LocalBinder(..)}
+import types.tc_held.{PendingBinder(..)}
 import types.tc_types.{
-  DynCtx,
-  dynFor,
-  ExistentialScope(..),
-  GraphCtx,
-  LocalBinder(..),
-  ModuleCtx,
-  PendingBinder(..),
-  RecordInfo(..),
-  TcEnv,
+  DynCtx, dynFor, ExistentialScope(..), GraphCtx, ModuleCtx, TcEnv
 }
 import types.tc_mono.{
   authCellsIn,

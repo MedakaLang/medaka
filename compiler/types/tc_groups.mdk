@@ -17,36 +17,17 @@ import types.tc_scheme.{generalizeBindingDeclared, quantifiesNothing}
 import types.tc_decls_kinds.{writtenTypeRecovers}
 import support.diag_codes.{DiagCode(..)}
 import list.{findMap, indexed, mapWithIndex, sortBy, zip, lookup}
-import types.tc_types.{
-  dynFor,
-  OblProjection(..),
-  GoalReach(..),
-  BindingRole(..),
-  BuiltinClass(..),
-  Predicate(..),
-  Provenance(..),
-  RecDictApp(..),
-  UObligation(..),
-  ConstraintReg,
-  DeclEnvModule,
-  DynCtx,
-  GoalPayload(..),
-  GoalWindow,
-  GraphCtx,
-  HeldWrittenGoal(..),
-  ImplRow(..),
-  InstRef(..),
-  ModuleCtx,
-  Obligation,
-  ReqStep(..),
-  ReqWalk,
-  ScopedMember,
-  SigVars,
-  SiteKind(..),
-  siteFor,
-  TcEnv,
-  ReqStep(..),
+import types.tc_decl_envs.{
+  BuiltinClass(..), DeclEnvModule, ImplRow(..), InstRef(..), SigVars
 }
+import types.tc_goals.{
+  OblProjection(..), Predicate(..), Provenance(..), RecDictApp(..),
+  UObligation(..), GoalPayload(..), Obligation, SiteKind(..)
+}
+import types.tc_boundary_goals.{GoalWindow, HeldWrittenGoal(..)}
+import types.tc_walks.{GoalReach(..), ReqStep(..), ReqWalk, ReqStep(..)}
+import types.tc_bodies.{BindingRole(..), ConstraintReg, ScopedMember}
+import types.tc_types.{dynFor, DynCtx, GraphCtx, ModuleCtx, siteFor, TcEnv}
 import types.tc_mono.{
   authCellsIn,
   boundedCells,

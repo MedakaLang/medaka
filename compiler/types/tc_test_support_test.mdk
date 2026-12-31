@@ -49,13 +49,17 @@ import types.tc_state.{
   probeGraphCtx, wAll, builtinCtors
 }
 import types.evidence.{ScopeId(..)}
-import types.tc_types.{
-  AliasTable, CheckRunSeed(..), EvCell(..), Kind(..), MarkCtx(..),
-  ModuleCtx(..), AliasKeyBinding(..), ClassEnv, ImplEnv, MarkSets(..),
-  ModuleMarking(..), OblProjection(..), Predicate(..), PreludeMarkFacts(..),
-  Provenance(..), ScopeClass(..), TcEnv, UObligation(..), ValueScheme(..),
-  MethodPredicateSlot, PredicateSlotArgs(..)
+import types.tc_decl_envs.{AliasTable, Kind(..), ClassEnv, ImplEnv}
+import types.tc_slots.{MethodPredicateSlot, PredicateSlotArgs(..)}
+import types.tc_goals.{
+  EvCell(..), OblProjection(..), Predicate(..), Provenance(..), UObligation(..)
 }
+import types.tc_mark_sets.{
+  MarkCtx(..), AliasKeyBinding(..), MarkSets(..), ModuleMarking(..),
+  PreludeMarkFacts(..), ScopeClass(..)
+}
+import types.tc_bindings.{ValueScheme(..)}
+import types.tc_types.{CheckRunSeed(..), ModuleCtx(..), TcEnv}
 
 -- The environment before any declaration, in the module [mctx]: the builtin
 -- constructors and nothing else.

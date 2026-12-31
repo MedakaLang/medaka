@@ -42,39 +42,16 @@ import types.effect_param_decode.{domainTop}
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{EffLabel(..), labelKey}
 import types.effect_infer.{AlphaBinder(..)}
-import types.tc_types.{
-  AliasTable(..),
-  CeRow(..),
-  ClassEnv(..),
-  DeclEnvAcc(..),
-  DeclEnvModule(..),
-  DeclEnvs(..),
-  EnvBinding(..),
-  GraphCtx(..),
-  ImplAcc(..),
-  ImplEnv(..),
-  ImplRow(..),
-  ImplScope(..),
-  ImplUniverse(..),
-  InstRef(..),
-  Kind(..),
-  MethodEnv(..),
-  MethodPredicateSlot(..),
-  MethodRow(..),
-  MethodSchemeRow(..),
-  ModuleCtx(..),
-  RecordInfo(..),
-  TcEnv(..),
-  ValueScheme(..),
-  AliasDecl,
-  CDeclared,
-  BuiltinClass(..),
-  dynFor,
-  MethodEntry,
-  CeMethod(..),
-  MethodTy(..),
-  MethodEntry(..),
+import types.tc_decl_envs.{
+  AliasTable(..), CeRow(..), ClassEnv(..), DeclEnvAcc(..), DeclEnvModule(..),
+  DeclEnvs(..), ImplAcc(..), ImplEnv(..), ImplRow(..), ImplScope(..),
+  ImplUniverse(..), InstRef(..), Kind(..), MethodEnv(..), MethodRow(..),
+  RecordInfo(..), AliasDecl, BuiltinClass(..), MethodEntry, CeMethod(..),
+  MethodTy(..), MethodEntry(..)
 }
+import types.tc_slots.{MethodPredicateSlot(..), MethodSchemeRow(..), CDeclared}
+import types.tc_bindings.{EnvBinding(..), ValueScheme(..)}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..), TcEnv(..), dynFor}
 import frontend.visibility.{
   ExportView(..),
   carriedPaths,

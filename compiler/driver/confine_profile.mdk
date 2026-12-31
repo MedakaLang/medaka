@@ -18,7 +18,7 @@ import types.capability_manifest.{
   lookupManifest,
 }
 import types.effect_domain.{Param(..), canonParam}
-import types.tc_types.{DriveOutputs}
+import types.tc_drive.{DriveOutputs}
 import string.{byteLength, contains, join}
 
 -- The variable `medaka build` sets for its emitter child when the binary is

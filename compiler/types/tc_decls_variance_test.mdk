@@ -27,7 +27,8 @@ import types.invocation_basis.{
   setPolarityTable,
 }
 import types.tc_state.{blankModuleCtx, probeGraphCtx}
-import types.tc_types.{DeclEnvModule(..), ModuleCtx(..), Polarity(..)}
+import types.tc_decl_envs.{DeclEnvModule(..), Polarity(..)}
+import types.tc_types.{ModuleCtx(..)}
 
 polName : Polarity -> String
 polName PCo = "co"

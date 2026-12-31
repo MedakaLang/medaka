@@ -6,7 +6,7 @@ import frontend.ast.{Decl(..)}
 import frontend.resolve.{ResolvedModule}
 import frontend.visibility.{ModuleExports, useModuleIds}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys, omRestrict}
-import types.tc_types.{DriveOutputs(..)}
+import types.tc_drive.{DriveOutputs(..)}
 import driver.load_records.{LoadedDecls(..), loadedSourceOf}
 import support.util.{joinNl, anyList, allList, filterList, lenKey}
 import backend.llvm_symbols as LlvmSymbols

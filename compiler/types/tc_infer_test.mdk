@@ -86,10 +86,11 @@ import types.tc_test_support_test.{
 }
 
 import types.evidence.{ScopeId(..)}
-import types.tc_types.{
-  BuiltinClass(..), MarkCtx(..), ModuleCtx(..), ModuleMarking(..),
-  DeclaredIndices(..), ScopedMember(..), TcEnv, CheckedArms(..)
-}
+import types.tc_decl_envs.{BuiltinClass(..)}
+import types.tc_mark_sets.{MarkCtx(..), ModuleMarking(..)}
+import types.tc_bodies.{DeclaredIndices(..), ScopedMember(..)}
+import types.tc_held.{CheckedArms(..)}
+import types.tc_types.{ModuleCtx(..), TcEnv}
 import support.ordmap.{omEmpty, omInsert, omKeys, omLookup}
 import map as IdMap
 import types.scopes.{ScopeOwner(..), freshScope}

@@ -20,7 +20,7 @@ import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import frontend.ast.{BinderId(..)}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
-import types.tc_types.{ElabFacts(..), ElabResult(..)}
+import types.tc_drive.{ElabFacts(..), ElabResult(..)}
 import types.runtime_types.{
   BinderRow(..),
   RuntimeType(..),

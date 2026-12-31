@@ -75,12 +75,9 @@ import types.repr.{
   tupleHeadTagTc,
 }
 import types.registry.{HeadKey, headKeyOfCon}
-import types.tc_types.{
-  DeclaringBinder(..),
-  Kind(..),
-  MethodBodyKind(..),
-  RecordInfo,
-}
+import types.tc_decl_envs.{Kind(..), RecordInfo}
+import types.tc_boundary_goals.{DeclaringBinder(..)}
+import types.tc_bodies.{MethodBodyKind(..)}
 import list.{filterMap, findMap, last, take}
 import char.{isLowerAscii}
 import string as S

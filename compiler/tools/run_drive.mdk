@@ -18,7 +18,7 @@ import driver.main_autoprint.{
 import frontend.ast.{Decl}
 import frontend.resolve.{resolvedCore, resolvedModules}
 import tools.check_policy.{EntryAnalysis, analyzeKeyedReport}
-import types.tc_types.{Driven(..), DriveOutputs(..)}
+import types.tc_drive.{Driven(..), DriveOutputs(..)}
 import types.publish.{TcReport}
 import types.capability_manifest.{EntryKey(..)}
 

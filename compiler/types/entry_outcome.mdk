@@ -8,9 +8,9 @@ import frontend.ast.{
 }
 import frontend.ast_walk.{firstExprLoc}
 import types.repr.{Mono(..), Scheme(..), normalize, IfaceRef(..)}
-import types.tc_types.{
-  GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
-}
+import types.tc_decl_envs.{InvocationView(..)}
+import types.tc_drive.{DriveOutputs(..)}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
 import types.publish.{EntryOutcome(..), TcDiag(..), Behind(..)}
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{rowFileBounds}

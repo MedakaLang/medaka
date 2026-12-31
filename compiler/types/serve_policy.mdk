@@ -40,11 +40,11 @@ import types.publish.{
 }
 import types.repr.{Mono}
 import types.tc_mono.{unquantifiedRowIds}
-import types.tc_types.{
-  ExportBinding(..), GraphCtx(..), InvocationView, ModuleCtx(..),
-  ModuleServe(..), ServeStep(..)
-}
-export import types.tc_types.{StepKeys(..)}
+import types.tc_decl_envs.{InvocationView}
+import types.tc_bindings.{ExportBinding(..)}
+import types.tc_drive.{ModuleServe(..), ServeStep(..)}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
+export import types.tc_drive.{StepKeys(..)}
 import types.prelude_interface.{joinKey, thawScheme}
 import frontend.ast.{
   Decl, ExternBind(..), ExternDecl, SiblingPair, externBindings, externDecls

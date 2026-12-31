@@ -24,7 +24,7 @@ import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{openWalk, resolveGraph, resolvedErrorsByModule}
 import driver.loader.{loadProgram}
 import types.typecheck.{checkModules}
-import types.tc_types.{DriveInputs(..)}
+import types.tc_drive.{DriveInputs(..)}
 import support.timer.{
   perfEnabled,
   now,

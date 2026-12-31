@@ -21,19 +21,31 @@
 
 import types.tc_scheme.{predicateSlotArgs}
 import frontend.route.{instanceRoute}
+import types.tc_decl_envs.{
+  BuiltinClass(..), ImplEnv, ImplRow(..), MethodRow, MethodEntry(..)
+}
+import types.tc_slots.{
+  GivenProvenance(..), PredicateSlot(..), PredicateSlotArgs(..), GivenEntry,
+  MethodPredicateTemplate
+}
+import types.tc_goals.{
+  MethodInstantiationSubst(..), Provenance(..), OblProjection(..),
+  GoalPayload(..), EvDest(..), GoalKind(..), MethodReturnResolution(..),
+  Obligation(..), PendingDictApp(..), SiteKind(..), UObligation(..),
+  MethodReturnRequest, PendingEntry(..), PendingMethodDict, RecDictApp(..)
+}
+import types.tc_boundary_goals.{GoalWindow(..)}
+import types.tc_walks.{
+  GoalReach(..), HeadUse(..), AdmittedAnswer(..), MethodTemplateGivenResult(..),
+  SolvedGoalEntry(..), Undetermined(..), WalkMemo(..), ReqWalk
+}
+import types.tc_trace.{
+  MethodReturnMemoView(..), MethodReturnTraceEntry(..),
+  MethodReturnTraceStage(..)
+}
 import types.tc_types.{
-  methodPredicateSlotsFor, MethodInstantiationSubst(..), siteFor,
-  Provenance(..), OblProjection(..), GoalReach(..), GoalPayload(..),
-  HeadUse(..), GivenProvenance(..), AdmittedAnswer(..), BuiltinClass(..),
-  EvDest(..), GoalKind(..), GoalWindow(..), GraphMarks(..),
-  MethodReturnMemoView(..), MethodReturnResolution(..),
-  MethodReturnTraceEntry(..), MethodReturnTraceStage(..),
-  MethodTemplateGivenResult(..), Obligation(..), PendingDictApp(..),
-  PredicateSlot(..), PredicateSlotArgs(..), SiteCtx(..), SiteKind(..),
-  SolvedGoalEntry(..), Undetermined(..), UObligation(..), DynCtx, dynFor,
-  GivenEntry, GraphCtx, ImplEnv, ImplRow(..), LocalAbs, WalkMemo(..),
-  MethodPredicateTemplate, MethodReturnRequest, MethodRow, ModuleCtx,
-  PendingEntry(..), PendingMethodDict, RecDictApp(..), ReqWalk, MethodEntry(..)
+  methodPredicateSlotsFor, siteFor, GraphMarks(..), SiteCtx(..), DynCtx, dynFor,
+  GraphCtx, LocalAbs, ModuleCtx
 }
 import types.tc_mono.{
   allConcreteHeads,

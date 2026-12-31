@@ -50,16 +50,11 @@ import types.tc_state.{
   probeGraphCtx,
   wAll,
 }
-import types.tc_types.{
-  AliasKeyBinding(..),
-  DeclEnvModule,
-  DeclEnvs(..),
-  GraphCtx(..),
-  MarkSets(..),
-  MethodRow(..),
-  ModuleCtx(..),
-  MethodEntry(..),
+import types.tc_decl_envs.{
+  DeclEnvModule, DeclEnvs(..), MethodRow(..), MethodEntry(..)
 }
+import types.tc_mark_sets.{AliasKeyBinding(..), MarkSets(..)}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 

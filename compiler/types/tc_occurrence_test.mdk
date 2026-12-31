@@ -81,14 +81,20 @@ import types.tc_test_support_test.{
   methodSlotPositions, envFor
 }
 import types.tc_unify.{freshVar, noteNumlitCtx, unify, unifyIn, openScope}
+import types.tc_decl_envs.{BuiltinClass(..), MethodEntry(..)}
+import types.tc_slots.{PredicateSlot}
+import types.tc_goals.{
+  EvCell(..), EvDest(..), MethodReturnResolution(..), GoalKind(..),
+  Obligation(..), OblProjection(..), PendingEntry(..), Provenance(..),
+  SiteKind(..), MethodReturnRequest, UObligation, GoalPayload(..),
+  MethodTrackedInstantiation
+}
+import types.tc_mark_sets.{MarkCtx(..), ModuleMarking(..)}
+import types.tc_bindings.{ValueScheme(..)}
+import types.tc_held.{JoinContext(..)}
 import types.tc_types.{
-  setMethodPredicateSlots, BuiltinClass(..), EvCell(..), EvDest(..),
-  GraphCtx(..), JoinContext(..), MethodReturnResolution(..), MarkCtx(..),
-  ModuleCtx(..), ModuleMarking(..), GoalKind(..), Obligation(..),
-  OblProjection(..), PendingEntry(..), Provenance(..), SiteKind(..), TcEnv(..),
-  ValueScheme(..), siteFor, MethodReturnRequest, PredicateSlot, UObligation,
-  methodPredicateSlotsFor, GoalPayload(..), MethodTrackedInstantiation,
-  MethodEntry(..)
+  setMethodPredicateSlots, GraphCtx(..), ModuleCtx(..), TcEnv(..), siteFor,
+  methodPredicateSlotsFor
 }
 import types.tc_grants.{clausesOf}
 import support.ordmap.{
@@ -105,7 +111,7 @@ import types.effect_rows.{
   pureRow,
 }
 import map as IdMap
-import types.tc_types.{MethodSchemeRow}
+import types.tc_slots.{MethodSchemeRow}
 import types.tc_mono.{
   schemeMono, schemeIds, stripArrows, tconBuiltin, tupleMono
 }

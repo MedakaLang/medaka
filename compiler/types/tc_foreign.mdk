@@ -16,12 +16,8 @@
 import types.tc_decls_alias.{expandAliasHeadTy, expandAliasHeadTyWith}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_env.{aliasTable}
-import types.tc_types.{
-  AliasTable,
-  ForeignSymbol(..),
-  GraphCtx,
-  ModuleCtx,
-}
+import types.tc_decl_envs.{AliasTable}
+import types.tc_types.{ForeignSymbol(..), GraphCtx, ModuleCtx}
 import types.tc_diag.{pushTypeErrorAt}
 import frontend.ast.{
   Decl(..),

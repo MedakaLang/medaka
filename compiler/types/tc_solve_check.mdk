@@ -23,66 +23,42 @@
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
+import types.tc_decl_envs.{
+  SigVars, BuiltinClass(..), ClassEnv, ImplRow(..), ImplUniverse,
+  MethodEntry(..), MethodTy(..)
+}
+import types.tc_slots.{
+  PredicateSlotArgs(..), GivenProvenance(..), CDeclaredPrefix(..), CSlot(..),
+  PredicateSlot(..)
+}
+import types.tc_slot_tables.{
+  FunSlotTable, funSlotRowsNamed, funSlotTableAfterModule,
+  predicateSlotIndexInsert, predicateSlotIndexOf, predicateSlotIndexOwn,
+  predicateSlotIndexOwnRows, predicateSlotRowWithoutArgs, PredicateSlotSeed(..),
+  predicateSlotSeed
+}
+import types.tc_goals.{
+  MethodInstantiationSubst(..), Provenance(..), OblProjection(..),
+  Predicate(..), UObligation(..), MethodReturnRequest, MethodReturnResolution
+}
+import types.tc_boundary_goals.{
+  NumBoundaryDisposition(..), AnnotatedGoal(..), HeldWrittenGoal(..),
+  ArmedGuard(..), NumGuard(..), DeclaringBinder(..), WrittenContext(..),
+  GoalBoundary(..), GoalWindow, NumBoundary(..)
+}
+import types.tc_walks.{
+  HeadScope(..), HeadUse(..), GoalReach(..), ReqStep(..), SuperGoalEntry(..),
+  ReqWalk
+}
+import types.tc_trace.{
+  NumericPredicateTraceStage(..), MethodReturnTraceStage(..)
+}
+import types.tc_bodies.{ConstraintReg, ScopedImplMethod}
+import types.tc_bindings.{ScopedScheme}
+import types.tc_held.{JoinContext(..)}
 import types.tc_types.{
-  MethodInstantiationSubst(..),
-  addFunConstraintDeclared,
-  HeadScope(..),
-  HeadUse(..),
-  SigVars,
-  Provenance(..),
-  PredicateSlotArgs(..),
-  OblProjection(..),
-  NumericPredicateTraceStage(..),
-  NumBoundaryDisposition(..),
-  MethodReturnTraceStage(..),
-  GoalReach(..),
-  GivenProvenance(..),
-  AnnotatedGoal(..),
-  HeldWrittenGoal(..),
-  CDeclaredPrefix(..),
-  BuiltinClass(..),
-  ArmedGuard(..),
-  CSlot(..),
-  JoinContext(..),
-  LocalAbs(..),
-  NumGuard(..),
-  Predicate(..),
-  PredicateSlot(..),
-  ReqStep(..),
-  SiteCtx(..),
-  SuperGoalEntry(..),
-  UObligation(..),
-  ClassEnv,
-  FunSlotTable,
-  funSlotRowsNamed,
-  funSlotTableAfterModule,
-  predicateSlotIndexInsert,
-  predicateSlotIndexOf,
-  predicateSlotIndexOwn,
-  predicateSlotIndexOwnRows,
-  predicateSlotRowWithoutArgs,
-  PredicateSlotSeed(..),
-  predicateSlotSeed,
-  ConstraintReg,
-  DeclaringBinder(..),
-  WrittenContext(..),
-  DynCtx,
-  dynFor,
-  GoalBoundary(..),
-  GoalWindow,
-  GraphCtx,
-  ImplRow(..),
-  ImplUniverse,
-  MethodReturnRequest,
-  MethodReturnResolution,
-  ModuleCtx,
-  NumBoundary(..),
-  ReqWalk,
-  ScopedImplMethod,
-  ScopedScheme,
-  siteFor,
-  MethodEntry(..),
-  MethodTy(..),
+  addFunConstraintDeclared, LocalAbs(..), SiteCtx(..), DynCtx, dynFor, GraphCtx,
+  ModuleCtx, siteFor
 }
 import types.tc_mono.{
   headTyconNameMono,

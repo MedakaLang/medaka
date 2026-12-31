@@ -20,9 +20,10 @@ import types.tc_imports.{
 }
 import types.tc_scope.{aliasConstraintEntries}
 import types.tc_test_support_test.{declsOf, fresh, placeholderMarkSets}
-import types.tc_types.{
-  DeclEnvs(..), GraphCtx(..), MarkSets(..), ModuleCtx(..), qualTableOf
-}
+import types.tc_decl_envs.{DeclEnvs(..)}
+import types.tc_slot_tables.{qualTableOf}
+import types.tc_mark_sets.{MarkSets(..)}
+import types.tc_types.{GraphCtx(..), ModuleCtx(..)}
 
 -- A graph of the prelude's `clamp`, a hub re-exporting it, and [importer] as `main`.
 hubClampGraph : List Decl -> GraphCtx

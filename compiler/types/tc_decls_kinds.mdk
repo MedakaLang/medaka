@@ -31,7 +31,8 @@ import types.tc_env.{
   varKindsOf
 }
 import types.tc_mono.{tyAppSpine, tyVarNames}
-import types.tc_types.{Kind(..), ModuleCtx}
+import types.tc_decl_envs.{Kind(..)}
+import types.tc_types.{ModuleCtx}
 import types.tc_unify.{refusedTvMap}
 
 -- ── Written-type kinds (EFFECTS-SEMANTICS §6.2, §6.4) ───────────────────

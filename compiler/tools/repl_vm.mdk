@@ -33,7 +33,7 @@ import tools.repl_session.{
 import types.publish.{ModDiags(..), PubScheme(..), TcReport(..), ppPubScheme}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{selectedProfile}
-import types.tc_types.{DriveInputs}
+import types.tc_drive.{DriveInputs}
 import tools.doctest.{hasUseDecls}
 import tools.repl.{
   importRoots, importedModules, needsMore, printParseErr, replResultScheme

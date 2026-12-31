@@ -27,12 +27,16 @@ import types.tc_mono.{
   authCellsIn, authRowCells, dedupI, effectRoots, qualifierAuthIds, substAuth,
   substMono, substMonos, substOblArgs, substRow, xmodOblArgId
 }
-import types.tc_types.{
-  CDeclared(..), CDeclaredPrefix(..), CSlot(..), DynCtx, GraphCtx,
-  MethodInstantiationSubst(..), MethodTrackedInstantiation(..), ModuleCtx,
-  Predicate(..), PredicateSlot, PredicateSlotArgs(..), Provenance(..),
-  QualTable, qualRowsAt
+import types.tc_slots.{
+  CDeclared(..), CDeclaredPrefix(..), CSlot(..), PredicateSlot,
+  PredicateSlotArgs(..)
 }
+import types.tc_slot_tables.{QualTable, qualRowsAt}
+import types.tc_goals.{
+  MethodInstantiationSubst(..), MethodTrackedInstantiation(..), Predicate(..),
+  Provenance(..)
+}
+import types.tc_types.{DynCtx, GraphCtx, ModuleCtx}
 import types.tc_unify.{
   closeVariables, defaultDeferredPatLitsIn, freeEffvars, freeGenVars,
   freshAuthvar, freshAuthvarRanged, freshInferenceEffvar, freshVar, isPoisoned,

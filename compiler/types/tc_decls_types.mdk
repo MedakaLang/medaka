@@ -30,14 +30,8 @@ import types.tc_decls_kinds.{
   writtenTypeSpan
 }
 import support.diag_codes.{DiagCode(..)}
-import types.tc_types.{
-  AliasTable(..),
-  Kind(..),
-  SigVars(..),
-  AliasUse(..),
-  GraphCtx,
-  ModuleCtx,
-}
+import types.tc_decl_envs.{AliasTable(..), Kind(..), SigVars(..), AliasUse(..)}
+import types.tc_types.{GraphCtx, ModuleCtx}
 import types.tc_mono.{
   joinCellOf,
   newEffvarId,

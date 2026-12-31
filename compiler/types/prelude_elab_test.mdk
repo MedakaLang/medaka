@@ -22,7 +22,7 @@ import frontend.ast_codec.{declsSExp}
 import frontend.desugar_cache.{desugaredPrelude}
 import string as S
 import support.sexp_value.{SexpError(..), renderSExp}
-import types.tc_types.{Driven(..)}
+import types.tc_drive.{Driven(..)}
 import types.route_key.{setPreludeEvidence}
 import types.framed_test_support_test.{testKeyAt, withDigestOf}
 import types.interface_frame as Framing
