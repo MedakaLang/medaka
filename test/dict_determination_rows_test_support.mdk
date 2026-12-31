@@ -42,7 +42,7 @@ determinationRows = [
   Row {
     entry = "s6-drain-quiescence-inferred-scheme.mdk",
     label =
-      "§6.3 the sweep at quiescence, inferred-scheme half of #3031: the inferred scheme of `top` quantifies the `Sh a` receiver, so the sweep replays that goal with `a` still unbound. `routeUndeterminedTop` gives a goal every variable of which a scheme quantifies no route, and leaves the verdict to the boundary. `check` does not render the sweep's own diagnostics, so `compiler/types/typecheck_test.mdk` pins its verdict; this row pins the verdict and value of the verbs. The file holds no numeric literal, so it is not the undefaulted-`Num` class of #2646",
+      "§6.3 the sweep at quiescence, inferred-scheme half of #3031: the inferred scheme of `top` quantifies the `Sh a` receiver, so the sweep replays that goal with `a` still unbound. `routeUndeterminedTop` gives a goal every variable of which a scheme quantifies no route, and leaves the verdict to the boundary. `check` does not render the sweep's own diagnostics, so `compiler/types/typecheck_residual_test.mdk` pins its verdict; this row pins the verdict and value of the verbs. The file holds no numeric literal, so it is not the undefaulted-`Num` class of #2646",
     expect = PrintsWith "22\n" [Absent "T-AMBIGUOUS-INSTANCE"],
   },
   Row {
@@ -60,7 +60,7 @@ determinationRows = [
   Row {
     entry = "s6-drain-quiescence-projected-goal.mdk",
     label =
-      "§6.2 T3 in the sweep at quiescence: `relay`'s two call goals are on a scheme-quantified variable and each reaches exactly one instance, so `routeUndeterminedTop` chooses neither for them (its `ReachOne` `goalsClosed` guard) and nothing is reported ambiguous. `check` does not render the drain's own verdict; `compiler/types/typecheck_test.mdk` pins that no route is minted. Prints 2.5",
+      "§6.2 T3 in the sweep at quiescence: `relay`'s two call goals are on a scheme-quantified variable and each reaches exactly one instance, so `routeUndeterminedTop` chooses neither for them (its `ReachOne` `goalsClosed` guard) and nothing is reported ambiguous. `check` does not render the drain's own verdict; `compiler/types/typecheck_residual_test.mdk` pins that no route is minted. Prints 2.5",
     expect = PrintsWith "2.5\n" [Absent "T-AMBIGUOUS-INSTANCE"],
   },
   Row {

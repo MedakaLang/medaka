@@ -4,7 +4,7 @@
 -- the route a binder stamps.
 -- One property: adding a given never removes a goal a given already answered.  Each test
 -- mints its own graph record.  The rejections and acceptances a signature's givens
--- produce through one whole check are in `typecheck_test`.
+-- produce through one whole check are in `typecheck_instances_test`.
 
 import types.tc_mono.{tconBuiltin, tconFrom}
 import list.{reverse, sort}

@@ -481,17 +481,17 @@ if [ "$originun_actual" != "$originun_allowed" ]; then
 fi
 echo "  ok: $(printf '%s\n' "$originun_actual" | grep -c .) OriginUnresolved constructor site(s)"
 
-# The sibling test mints no unresolved sentinel and observes none.
-tctest_originun_actual=$(grep -w 'OriginUnresolved' "$ROOT/compiler/types/typecheck_test.mdk" \
+# The tests of the entry mint no unresolved sentinel and observe none.
+tctest_originun_actual=$(grep -hw 'OriginUnresolved' "$ROOT"/compiler/types/typecheck_*test.mdk \
   | sed 's/^[[:space:]]*//' \
   | grep -vE '^--' \
   | LC_ALL=C sort)
 if [ -n "$tctest_originun_actual" ]; then
-  echo "FAIL: compiler/types/typecheck_test.mdk names OriginUnresolved; no sentinel mint."
+  echo "FAIL: a compiler/types/typecheck_*test.mdk names OriginUnresolved; no sentinel mint."
   printf '%s\n' "$tctest_originun_actual" | sed 's/^/    /'
   exit 1
 fi
-echo "  ok: typecheck_test.mdk names no OriginUnresolved"
+echo "  ok: typecheck_*test.mdk name no OriginUnresolved"
 
 # The extracted scope service has its own total default-origin observer.
 scopetest_originun_allowed='OriginUnresolved =>'

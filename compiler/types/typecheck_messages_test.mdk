@@ -1,0 +1,228 @@
+-- The wording of a whole check's rejections: what a message names and which remedy it offers.
+
+import types.typecheck_test.{checkModulesEntryReport, entryStickyDiags}
+import types.typecheck_test_support_test.{flatMessages, moduleIoJoinErrorsAs}
+import types.tc_types.{StepKeys(..), DriveInputs(..)}
+import test.{expectAll, expectAtLeast, expectEach, expectEqual}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
+import types.tc_diag_text.{implGoalFixesHeadMsg}
+import frontend.resolve.{openWalk, resolveGraph}
+import types.typecheck.{
+  TcDiag(..), checkModulesDiagsChain, defaultDriveInputs, driveInputsFor,
+  ModDiags(..)
+}
+import support.util.{joinNl}
+
+test "an impl goal that fixes head variables names them and gives one remedy" = expectAll
+  [
+    expectEqual
+      "impl of `make` for `Make` requires `Show (List b)`, which fixes the instance-head type variable `b`; make the body parametric in `b`"
+      (implGoalFixesHeadMsg "impl of `make` for `Make`" "Show (List b)" ["b"]),
+    expectEqual
+      "impl of `make` for `Make` requires `Get (Box a) b`, which fixes the instance-head type variables `a`, `b`; make the body parametric in `a`, `b`"
+      (implGoalFixesHeadMsg "impl of `make` for `Make`" "Get (Box a) b" [
+        "a", "b"
+      ]),
+  ]
+
+-- A type from a stdlib-owned module takes neither `deriving` (not the caller's to edit)
+-- nor an orphan `impl` of a core interface, so the reject carries no hint.
+test "no-impl hint is dropped for a stdlib-owned type" =
+  let eqSource = joinNl [
+    "export interface Eq a where",
+    "  eq : a -> a -> Bool",
+    "export impl Eq Int where",
+    "  eq x y = x == y",
+  ]
+  let boxSource = "public export data Box = Box Int"
+  let useSource = joinNl [
+    "import eq",
+    "import boxes.*",
+    "main = (Box 1) == (Box 2)",
+  ]
+  let mods = [
+    ("eq", desugar (parse eqSource)),
+    ("boxes", desugar (parse boxSource)),
+    ("use", desugar (parse useSource)),
+  ]
+  let ownedReport =
+    checkModulesEntryReport
+      (driveInputsFor None False ["eq", "boxes"])
+      []
+      []
+      mods
+  let userReport =
+    checkModulesEntryReport (driveInputsFor None False ["eq"]) [] [] mods
+  let helpsOf inputs =
+    map
+      (entry => diagHelp (snd entry))
+      (entryStickyDiags inputs (resolveGraph (openWalk [] []) mods))
+  expectEqual
+    (
+      ("TYPE ERROR: no impl of Eq for Box", [None]),
+      (
+        "TYPE ERROR: no impl of Eq for Box",
+        [Some "add `deriving (Eq)` to `Box` or write `impl Eq Box` in `boxes`"],
+      ),
+    )
+    (
+      (ownedReport, helpsOf (driveInputsFor None False ["eq", "boxes"])),
+      (userReport, helpsOf (driveInputsFor None False ["eq"])),
+    )
+
+-- Two declarations of `Num`, the unary one under [attrs].
+unaryNum : List String
+unaryNum = ["interface Num a where", "  fromInt : Int -> a"]
+
+binaryNum : List String
+binaryNum = ["interface Num a b where", "  fromInt : String -> a"]
+
+unaryNumFirst : List String -> String
+unaryNumFirst attrs = joinNl (attrs ++ unaryNum ++ binaryNum ++ ["main = 1"])
+
+binaryNumFirst : List String -> String
+binaryNumFirst attrs = joinNl (binaryNum ++ attrs ++ unaryNum ++ ["main = 1"])
+
+test "an attributed Num declaration beside a direct one is rejected as the bare pair is" =
+  expectEach
+    (map
+      ((label, source) =>
+        let bare = flatMessages (source [])
+        (
+          label,
+          expectAll [
+            expectAtLeast 1 (length bare),
+            expectEqual bare (flatMessages (source ["@inline"])),
+          ],
+        ))
+      [("attributed first", unaryNumFirst), ("direct first", binaryNumFirst)])
+
+test "an else-less if names its missing branch and a written else does not" =
+  expectEqual
+    (
+      ["type mismatch: String vs Unit"],
+      ["type mismatch: String vs Bool"],
+    )
+    (
+      flatMessages "f n = if n > 0 then \"pos\"",
+      flatMessages "g n = if n > 0 then \"pos\" else True",
+    )
+
+-- Each error as (module, line, code, shown), the message then its help.
+ioJoinErrorsShown : List ModDiags -> List (String, Int, String, String)
+ioJoinErrorsShown results = flatMap (moduleIoJoinErrorsAs shownDiag) results
+
+-- A diagnostic as a reader sees it: the message, then its help on a line of its own.
+shownDiag : TcDiag -> String
+shownDiag (TcDiag _ _ _ msg (Some help) _ _) = "\{msg}\nhelp: \{help}"
+shownDiag (TcDiag _ _ _ msg None _ _) = msg
+
+diagHelp : TcDiag -> Option String
+diagHelp (TcDiag _ _ _ _ help _ _) = help
+
+-- A constrained function of one module that shares its name with an interface method, used at a
+-- type with no impl by a second module that imports it: the rejection names the missing impl at
+-- the call.
+test "an imported constrained function used at a type with no impl is rejected at the call, naming the impl" =
+  let core =
+    desugar
+      (parseLocated
+        """
+export interface Display a where
+  display : a -> String
+impl Display String where
+  display s = s
+export interface Addable a where
+  add : a -> a -> a
+""")
+  let lib = """
+export
+add : Display b => a -> b -> a
+add x y = x
+"""
+  let entry =
+    """
+import lib.{add}
+
+data NoDisp = NoDisp
+
+main = add "a" NoDisp
+"""
+  expectEqual
+    [
+      (
+        "entry",
+        5,
+        "T-NO-IMPL",
+        "no impl of Display for NoDisp\nhelp: add `deriving (Display)` to `NoDisp` or write `impl Display NoDisp`",
+      ),
+    ]
+    (ioJoinErrorsShown
+      (checkModulesDiagsChain
+        defaultDriveInputs
+        ""
+        (Recording [])
+        (resolveGraph (openWalk [] core) [
+          ("lib", desugar (parseLocated lib)),
+          ("entry", desugar (parseLocated entry)),
+        ])))
+
+-- A prelude that declares an interface and a type, a library module that
+-- declares a type, and an entry: the no-impl messages of the entry, for the
+-- pairs of owners a missing impl can have.
+ownerPrelude : String
+ownerPrelude = """
+export interface Addable a where
+  add : a -> a -> a
+"""
+
+noImplMessages : DriveInputs -> String -> List String
+noImplMessages inputs entry =
+  map
+    ((_, _, _, msg) => msg)
+    (ioJoinErrorsShown
+      (checkModulesDiagsChain
+        inputs
+        ""
+        (Recording [])
+        (resolveGraph (openWalk [] (desugar (parseLocated ownerPrelude))) [
+          ("lib", desugar (parseLocated "public export data LibT = LibT\n")),
+          ("entry", desugar (parseLocated entry)),
+        ])))
+
+libEntry : String
+libEntry = """
+  import lib.{LibT(..)}
+
+  main = add LibT LibT
+  """
+
+test "a missing impl of the prelude's interface for a stdlib module's type offers nothing to write" =
+  expectEqual
+    ["no impl of Addable for LibT"]
+    (noImplMessages (driveInputsFor None False ["lib"]) libEntry)
+
+test "a missing impl for a type of a module the stdlib does not own offers the impl" =
+  expectEqual
+    ["no impl of Addable for LibT\nhelp: write `impl Addable LibT` in `lib`"]
+    (noImplMessages (driveInputsFor None False []) libEntry)
+
+test "a body that merges and fixes several head variables names every one it narrowed" =
+  let msgs =
+    flatMessages
+      (joinNl [
+        "data Four a b c d = Four a b c d",
+        "interface Pick t where",
+        "  pick : t -> Bool",
+        "same : a -> a -> Bool",
+        "same _ _ = True",
+        "impl Pick (Four a b c d) where",
+        "  pick (Four x y z w) = same x w && z == 'q'",
+        "main = 1",
+      ])
+  expectEqual
+    [
+      "impl of `pick` for `Pick` fixes the instance-head type variables `a`, `c`, `d`, but the impl is declared for every type in their place; narrow the head to `impl Pick (Four a b Char a)`, or make the body parametric in `a`, `c`, `d`",
+    ]
+    msgs

@@ -8,7 +8,7 @@
 -- `calleeNumObls`).  Not driven here: the bodies of an impl with a requirement (they read marked sites, and
 -- inference stops on an unminted one), the dictionary-application half of `calleeNumObls`, and
 -- the remaining callers of each check.  What a whole check rejects is observed
--- through `types.typecheck` in `typecheck_test`.
+-- through `types.typecheck` in the `typecheck_*_test` files.
 
 import types.tc_decls_kinds.{kindScopeOf}
 import support.diag_codes.{codeText}

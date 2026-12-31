@@ -322,7 +322,7 @@ The interface value is `PreludeInterface` (`compiler/types/prelude_interface.mdk
 Settled readers of the state the interface restores (one sentence each; the rows are the test named in parentheses):
 - `cpEvidence` (`drivenEvidence`): a cold drive publishes the evidence a warm drive publishes, with no core rows in it (`publish_test.mdk`, "P -> Q -> P").
 - `cpBinders`: on the diagnostics arm it is the same on a miss and on a hit.
-- `GraphRun.scopeStore` (read by `scopeFrameStats`): core leaves no scope frame in the drive's run on either path, so the frame count is 4 on every run (`typecheck_test.mdk`, "every run leaves the same frame count").
+- `GraphRun.scopeStore` (read by `scopeFrameStats`): core leaves no scope frame in the drive's run on either path, so the frame count is 4 on every run (`typecheck_assumptions_test.mdk`, "every run leaves the same frame count").
 - The first module of `checkModules`: its seed is an empty oracle with no warnings; core's record no longer carries the spurious empty-oracle warnings (`typecheck_test.mdk`, "checkModulesK seeds its first module").
 
 The module interface owner basis adds detached declaration data to the existing cache, never a query closure, request or manifest. The capture set and invocation resolver are drive-local and are not retained; only requested owners are read on a serve hit.

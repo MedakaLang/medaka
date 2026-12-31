@@ -10,7 +10,7 @@
 -- whole module's overlay contributes are observed as the module's errors and as the drain's
 -- unrouted-dispatch findings, since an overlay that changes no verdict is not observable below
 -- the entry.  What a whole check elaborates is
--- observed through `types.typecheck` in `typecheck_test`.
+-- observed through `types.typecheck` in `typecheck_core_test`.
 
 import types.tc_occurrence_test.{
   firstMethodRow, methodReturnProbeRequest, methodReturnProbeCodes,

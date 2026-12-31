@@ -7,7 +7,7 @@
 -- now heads their goal (`refileDeterminedRows`).  Each test builds its
 -- inputs from the parsed signature, a fresh walk or a hand-built slot.  What a whole check
 -- resolves for a return-position method, the drain's live spans and the route stamps are
--- observed through `types.typecheck` in `typecheck_test`, which reads the method-return trace
+-- observed through `types.typecheck` in `typecheck_methods_test`, which reads the method-return trace
 -- and memo views through the two readers exported here.
 
 import frontend.route.{instanceRoute}

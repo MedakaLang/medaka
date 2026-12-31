@@ -1,0 +1,1216 @@
+-- `Num` goals from literals and operators: where each is produced, checked and routed, what a
+-- declared numeric result keeps in its scheme, and what defaults to `Int`.
+
+import types.typecheck_test.{
+  checkOneDiagsGraph, checkOneSchemesGraph, oneModuleArgs
+}
+import types.typecheck_test_support_test.{
+  arithmeticPreludeSource, chainDiagsGraph, localNumBlockRecSource, numeric,
+  numericErrorCodes, numericRouteView, schemesOver
+}
+import types.tc_types.{
+  NumericPredicateTraceEntry(..), NumericPredicateTraceStage(..), GraphCtx(..),
+  TraceSink(..)
+}
+import test.{
+  expectAll, expectEach, expectEqual, expectGreaterThan, expectTrue,
+  expectNotEqual
+}
+import frontend.ast.{Loc(..), Route(..), TyConOrigin(..)}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
+import types.evidence.{EvidenceBinderId(..)}
+import types.repr.{Scheme(..), ppMono, ppScheme}
+import types.tc_solve_test_support_test.{
+  beginAssumptionTrace, beginNumericPredicateTrace, finishAssumptionTrace,
+  finishNumericPredicateTrace, scopeTraceContext, modErrorCount,
+  numericPreludeSource, traced, checkDiagsOver, routeWordsOver
+}
+import frontend.resolve.{openWalk, resolveFile}
+import types.typecheck.{checkOneSchemeFullK, defaultDriveInputs, tcMsg}
+import support.util.{contains, joinNl, listLen}
+
+data AssumptionContext = AssumptionContext {
+  acGoalOwner : String,
+  acBinderOwner : String,
+  acBinderSlot : Int,
+} deriving (Eq, Debug)
+
+data NumericTraceView = NumericTraceView {
+  ntvStage : NumericPredicateTraceStage,
+  ntvInterface : String,
+  ntvArguments : List String,
+  ntvOwner : String,
+  ntvOrigin : (Int, Int, Int, Int),
+  ntvSelected : String,
+  ntvSelectedIdentity : String,
+  ntvRoute : String,
+  ntvGiven : Bool,
+  ntvForwarded : Bool,
+  ntvPrerequisites : List String,
+} deriving (Eq, Debug)
+
+numericTraceView : GraphCtx -> NumericPredicateTraceEntry -> NumericTraceView
+numericTraceView gctx entry =
+  let predicate = entry.nptPredicate
+  let iface = predicate.predicateInterface
+  let origin = match iface.irOrigin
+    OriginModule name => name
+    _ => "<non-module>"
+  let selected = match entry.nptSelectedInterface
+    Some identity => identity.irName
+    None => ""
+  let selectedIdentity = match entry.nptSelectedInterface
+    Some identity => match identity.irOrigin
+      OriginModule name => "\{name}::\{identity.irName}"
+      _ => "<non-module>::\{identity.irName}"
+    None => ""
+  let originSpan = match entry.nptOrigin
+    Some (Loc _ startLine startCol endLine endCol) =>
+      (startLine, startCol, endLine, endCol)
+    None => (0, 0, 0, 0)
+  let route = match entry.nptRoute
+    Some answer => numericRouteView answer
+    None => ""
+  NumericTraceView {
+    ntvStage = entry.nptStage,
+    ntvInterface = "\{origin}::\{iface.irName}",
+    ntvArguments = map ppMono predicate.predicateArguments,
+    ntvOwner = snd (scopeTraceContext gctx entry.nptScope),
+    ntvOrigin = originSpan,
+    ntvSelected = selected,
+    ntvSelectedIdentity = selectedIdentity,
+    ntvRoute = route,
+    ntvGiven = match entry.nptRoute
+      Some (RDict _) => True
+      Some (RDictFwd _) => True
+      _ => False,
+    ntvForwarded = match entry.nptRoute
+      Some (RDictFwd _) => True
+      _ => False,
+    ntvPrerequisites = map numericRouteView entry.nptPrerequisites,
+  }
+
+-- The numeric-predicate entries [sink] holds, projected while [gctx] is live.
+numericTraceNow : GraphCtx -> TraceSink -> List NumericTraceView
+numericTraceNow gctx sink =
+  map (numericTraceView gctx) (finishNumericPredicateTrace sink)
+
+-- The assumption entries [sink] holds, each as its goal owner, binder owner and binder slot.
+assumptionContextsNow : GraphCtx -> TraceSink -> List AssumptionContext
+assumptionContextsNow gctx sink =
+  map
+    (entry =>
+      let (EvidenceBinderId binderScope slot) = entry.atBinder
+      AssumptionContext {
+        acGoalOwner = snd (scopeTraceContext gctx entry.atGoalScope),
+        acBinderOwner = snd (scopeTraceContext gctx binderScope),
+        acBinderSlot = slot,
+      })
+    (finishAssumptionTrace sink)
+
+numericValueSource : Bool -> String
+numericValueSource collision = numericBodySource collision "N n"
+
+numericBodySource : Bool -> String -> String
+numericBodySource collision body =
+  joinNl
+    (["data N = N Int"]
+      ++ (if collision then
+        [
+          "interface Forge a where",
+          "  fromInt : Int -> a",
+          "impl Forge N where",
+          "  fromInt n = N n",
+        ]
+      else
+        [])
+      ++ [
+        "impl Num N where",
+        "  fromInt n = " ++ body,
+        "value : N",
+        "value = 1",
+      ])
+
+numericCheckObserved : String -> (List String, List NumericTraceView)
+numericCheckObserved source =
+  let sink = beginNumericPredicateTrace ()
+  let ((errors, _), gctx) =
+    checkOneDiagsGraph
+      (oneModuleArgs (traced sink) None numericPreludeSource (
+        "numeric_predicate",
+        source,
+      ))
+  let trace = numericTraceNow gctx sink
+  (map tcMsg errors, trace)
+
+numericStages : List NumericTraceView -> List NumericPredicateTraceStage
+numericStages views = map (view => view.ntvStage) views
+
+test "a fromInt collision cannot hide an invalid Num constructor argument" =
+  let collision = numericCheckObserved (numericBodySource True "N \"wrong\"")
+  let control = numericCheckObserved (numericBodySource False "N \"wrong\"")
+  expectEqual
+    (["type mismatch: Int vs String"], ["type mismatch: Int vs String"])
+    (fst collision, fst control)
+
+test "a fromInt collision cannot hide an invalid Num method result" =
+  let collision = numericCheckObserved (numericBodySource True "\"wrong\"")
+  let control = numericCheckObserved (numericBodySource False "\"wrong\"")
+  expectEqual
+    (["type mismatch: N vs String"], ["type mismatch: N vs String"])
+    (fst collision, fst control)
+
+numericNestedBodySource : String
+numericNestedBodySource = joinNl [
+  "data Box a = Box a",
+  "interface Forge a where",
+  "  fromInt : Int -> a",
+  "impl Num (Box a) requires Num a where",
+  "  fromInt _ = Box 1",
+  "value : Box Int",
+  "value = 1",
+]
+
+test "a nested numeric literal may use the declared impl prerequisite" =
+  let (errors, _) = numericCheckObserved numericNestedBodySource
+  expectEqual [] errors
+
+numericImplHeadSource : String -> String -> String
+numericImplHeadSource methodType methodBody = joinNl [
+  "data Acc b = MkAcc b",
+  "interface Make a where",
+  "  make : " ++ methodType,
+  "impl Make (Acc b) where",
+  "  " ++ methodBody,
+]
+
+test "numeric impl-head roots require an explicit prerequisite at nullary and return positions" =
+  let nullary =
+    fst (numericCheckObserved (numericImplHeadSource "a" "make = MkAcc 0"))
+  let returns =
+    fst
+      (numericCheckObserved
+        (numericImplHeadSource "Unit -> a" "make _ = MkAcc 0"))
+  let declared = joinNl [
+    "data Acc b = MkAcc b",
+    "interface Make a where",
+    "  make : a",
+    "impl Make (Acc b) requires Num b where",
+    "  make = MkAcc 0",
+  ]
+  expectAll [
+    expectEqual
+      [
+        "impl of `make` for `Make` requires `Num` on the instance-head type variable `b`, which the impl does not declare; add `requires Num b` to the impl",
+      ]
+      nullary,
+    expectEqual
+      [
+        "impl of `make` for `Make` requires `Num` on the instance-head type variable `b`, which the impl does not declare; add `requires Num b` to the impl",
+      ]
+      returns,
+    expectEqual [] (fst (numericCheckObserved declared)),
+  ]
+
+test "numeric return keeps the Num predicate through production checking and stamping" =
+  let (errors, trace) = numericCheckObserved (numericValueSource True)
+  expectAll [
+    expectEqual [] errors,
+    expectEqual [NPTProduced, NPTChecked, NPTReturn] (numericStages trace),
+    expectEqual
+      [
+        ("core::Num", ["N"], "binding:value"),
+        ("core::Num", ["N"], "binding:value"),
+        ("core::Num", ["N"], "binding:value"),
+      ]
+      (map
+        (view => (view.ntvInterface, view.ntvArguments, view.ntvOwner))
+        trace),
+    expectEqual
+      [("Num", "core::Num|numeric_predicate.N|[]", [])]
+      (map
+        (view => (view.ntvSelected, view.ntvRoute, view.ntvPrerequisites))
+        (filter (view => view.ntvStage == NPTReturn) trace)),
+  ]
+
+test "numeric return without a method collision stamps the same canonical key" =
+  let (errors, trace) = numericCheckObserved (numericValueSource False)
+  expectAll [
+    expectEqual [] errors,
+    expectEqual
+      ["core::Num|numeric_predicate.N|[]"]
+      (map
+        (view => view.ntvRoute)
+        (filter (view => view.ntvStage == NPTReturn) trace)),
+  ]
+
+test "a Forge instance cannot discharge the numeric Num obligation" =
+  let source = joinNl [
+    "data N = N Int",
+    "interface Forge a where",
+    "  fromInt : Int -> a",
+    "impl Forge N where",
+    "  fromInt n = N n",
+    "value : N",
+    "value = 1",
+  ]
+  let (errors, trace) = numericCheckObserved source
+  expectAll [
+    expectTrue (listLen errors > 0),
+    expectTrue
+      (any
+        (view =>
+          view.ntvStage == NPTChecked && view.ntvInterface == "core::Num")
+        trace),
+  ]
+
+test "numeric return forwards the in-scope Num dictionary" =
+  let source = joinNl [
+    "interface Forge a where",
+    "  fromInt : Int -> a",
+    "value : Num a => Unit -> a",
+    "value _ = 1",
+  ]
+  let (errors, trace) = numericCheckObserved source
+  expectAll [
+    expectEqual [] errors,
+    expectEqual
+      [("core::Num", "", True, [])]
+      (map
+        (view => (
+          view.ntvInterface,
+          view.ntvSelected,
+          view.ntvForwarded,
+          view.ntvPrerequisites,
+        ))
+        (filter (view => view.ntvStage == NPTReturn) trace)),
+  ]
+
+test "numeric return selects prerequisites from the Num instance row" =
+  let source = joinNl [
+    "data Box a = Box Int",
+    "interface Forge a where",
+    "  fromInt : Int -> a",
+    "impl Forge (Box a) where",
+    "  fromInt n = Box n",
+    "impl Num (Box a) requires Num a where",
+    "  fromInt n = Box n",
+    "value : Box Int",
+    "value = 1",
+  ]
+  let (errors, trace) = numericCheckObserved source
+  expectAll [
+    expectEqual [] errors,
+    expectEqual
+      [("core::Num", ["Box Int"], "Num", ["core::Num|Int|[]"])]
+      (map
+        (view => (
+          view.ntvInterface,
+          view.ntvArguments,
+          view.ntvSelected,
+          view.ntvPrerequisites,
+        ))
+        (filter (view => view.ntvStage == NPTReturn) trace)),
+  ]
+
+numericSchemeObserved : Option (Int, Int) ->
+  String ->
+  (List String, List NumericTraceView)
+numericSchemeObserved key source =
+  let sink = beginNumericPredicateTrace ()
+  let ((_, schemes), gctx) =
+    checkOneSchemesGraph
+      (oneModuleArgs (traced sink) key numericPreludeSource (
+        "numeric_scheme",
+        source,
+      ))
+  let values =
+    map
+      (entry => ppScheme (snd entry).psScheme)
+      (filter (entry => fst entry == "value") schemes)
+  let trace = numericTraceNow gctx sink
+  (values, trace)
+
+numericImportedObserved : Bool -> (Int, List NumericTraceView)
+numericImportedObserved reverseOrder =
+  let numeric = (
+    "numeric_impl",
+    joinNl [
+      "public export data N = N Int",
+      "impl Num N where",
+      "  fromInt n = N n",
+    ],
+  )
+  let forge = (
+    "numeric_forge",
+    joinNl [
+      "import numeric_impl.{N(..)}",
+      "export interface Forge a where",
+      "  fromInt : Int -> a",
+      "impl Forge N where",
+      "  fromInt n = N n",
+    ],
+  )
+  let imports =
+    if reverseOrder then
+      ["import numeric_forge.{Forge, fromInt}", "import numeric_impl.{N}"]
+    else
+      ["import numeric_impl.{N}", "import numeric_forge.{Forge, fromInt}"]
+  let entry = (
+    "numeric_entry",
+    joinNl (imports ++ ["value : N", "value = 1"]),
+  )
+  let sources = [numeric, forge, entry]
+  let sink = beginNumericPredicateTrace ()
+  let (results, gctx) =
+    chainDiagsGraph
+      (traced sink)
+      None
+      ""
+      []
+      []
+      (desugar (parse numericPreludeSource))
+      (map (item => (fst item, desugar (parseLocated (snd item)))) sources)
+  let trace = numericTraceNow gctx sink
+  (modErrorCount results, trace)
+
+test "numeric predicates survive module and import order permutations" =
+  let forward = numericImportedObserved False
+  let backward = numericImportedObserved True
+  expectAll [
+    expectEqual 0 (fst forward),
+    expectEqual forward backward,
+    expectEqual
+      [NPTProduced, NPTChecked, NPTReturn]
+      (numericStages (snd forward)),
+    expectEqual
+      [("core::Num", "Num", "core::Num|numeric_impl.N|[]")]
+      (map
+        (view => (view.ntvInterface, view.ntvSelected, view.ntvRoute))
+        (filter (view => view.ntvStage == NPTReturn) (snd forward))),
+  ]
+
+test "finalized scheme queries drain numeric predicates on cold and keyed calls" =
+  let source = numericValueSource True
+  let cold = numericSchemeObserved None source
+  let keyed = numericSchemeObserved (Some (977, 983)) source
+  let repeated = numericSchemeObserved (Some (977, 983)) source
+  let (failedErrors, _) =
+    numericCheckObserved """
+      value : Int
+      value = "wrong"
+      """
+  let afterFailure = numericSchemeObserved (Some (977, 983)) source
+  expectEach [
+    (
+      "a failing declaration produces at least one error",
+      expectGreaterThan 0 (listLen failedErrors),
+    ),
+    (
+      "each query keeps a distinct Num slot",
+      expectEqual (["N"], ["N"], ["N"]) (fst cold, fst keyed, fst repeated),
+    ),
+    (
+      "numeric stages agree across cold, keyed, and repeated",
+      expectEqual
+        [
+          [NPTProduced, NPTChecked, NPTReturn],
+          [NPTProduced, NPTChecked, NPTReturn],
+          [NPTProduced, NPTChecked, NPTReturn],
+        ]
+        [
+          numericStages (snd cold),
+          numericStages (snd keyed),
+          numericStages (snd repeated),
+        ],
+    ),
+    ("cold == keyed", expectEqual (snd cold) (snd keyed)),
+    ("keyed == repeated", expectEqual (snd keyed) (snd repeated)),
+    ("repeated == afterFailure", expectEqual repeated afterFailure),
+  ]
+
+arithmeticFunctionsSource : String
+arithmeticFunctionsSource = joinNl [
+  "signedAdd : Num a => a -> a -> a",
+  "signedAdd x y = x + y",
+  "signedSub : Num a => a -> a -> a",
+  "signedSub x y = x - y",
+  "signedMul : Num a => a -> a -> a",
+  "signedMul x y = x * y",
+  "signedDiv : Num a => a -> a -> a",
+  "signedDiv x y = x / y",
+  "signedRem : Num a => a -> a -> a",
+  "signedRem x y = x % y",
+  "inferredAdd x y = x + y",
+  "inferredSub x y = x - y",
+  "inferredMul x y = x * y",
+  "inferredDiv x y = x / y",
+  "inferredRem x y = x % y",
+]
+
+isArithmeticFunction : String -> Bool
+isArithmeticFunction name = contains name [
+  "signedAdd",
+  "signedSub",
+  "signedMul",
+  "signedDiv",
+  "signedRem",
+  "inferredAdd",
+  "inferredSub",
+  "inferredMul",
+  "inferredDiv",
+  "inferredRem",
+]
+
+arithmeticSchemeObserved : Option (Int, Int) ->
+  String ->
+  (List (String, Int, String), List AssumptionContext)
+arithmeticSchemeObserved key source =
+  let sink = beginAssumptionTrace ()
+  let ((_, schemes), gctx) =
+    checkOneSchemesGraph
+      (oneModuleArgs (traced sink) key arithmeticPreludeSource (
+        "arithmetic_scheme",
+        source,
+      ))
+  let values =
+    map
+      (entry => (
+        fst entry,
+        schemeVariableCount (snd entry).psScheme,
+        ppScheme (snd entry).psScheme,
+      ))
+      (filter (entry => isArithmeticFunction (fst entry)) schemes)
+  let assumptions = assumptionContextsNow gctx sink
+  (values, assumptions)
+
+arithmeticErrorCodes : String -> List String
+arithmeticErrorCodes source =
+  map fst (checkDiagsOver arithmeticPreludeSource source)
+
+test "declared and inferred arithmetic retain one Num slot at finalized queries" =
+  let cold = arithmeticSchemeObserved None arithmeticFunctionsSource
+  let keyed =
+    arithmeticSchemeObserved (Some (1009, 1013)) arithmeticFunctionsSource
+  let repeated =
+    arithmeticSchemeObserved (Some (1009, 1013)) arithmeticFunctionsSource
+  let failed = arithmeticErrorCodes """
+    bad : Int
+    bad = "wrong"
+    """
+  let afterFailure =
+    arithmeticSchemeObserved (Some (1009, 1013)) arithmeticFunctionsSource
+  expectEach [
+    (
+      "arities and schemes at the cold query",
+      expectEqual
+        [
+          ("signedAdd", 1, "a -> a -> a"),
+          ("signedSub", 1, "a -> a -> a"),
+          ("signedMul", 1, "a -> a -> a"),
+          ("signedDiv", 1, "a -> a -> a"),
+          ("signedRem", 1, "a -> a -> a"),
+          ("inferredAdd", 1, "a -> a -> a"),
+          ("inferredSub", 1, "a -> a -> a"),
+          ("inferredMul", 1, "a -> a -> a"),
+          ("inferredDiv", 1, "a -> a -> a"),
+          ("inferredRem", 1, "a -> a -> a"),
+        ]
+        (fst cold),
+    ),
+    ("cold == keyed", expectEqual cold keyed),
+    ("keyed == repeated", expectEqual keyed repeated),
+    ("repeated == afterFailure", expectEqual repeated afterFailure),
+    (
+      "a failing declaration produces at least one error code",
+      expectGreaterThan 0 (listLen failed),
+    ),
+    (
+      "arithmeticErrorCodes' bindings for the cold query",
+      expectEqual
+        [
+          AssumptionContext "binding:inferredRem" "binding:inferredRem" 0,
+          AssumptionContext "binding:inferredDiv" "binding:inferredDiv" 0,
+          AssumptionContext "binding:inferredMul" "binding:inferredMul" 0,
+          AssumptionContext "binding:inferredSub" "binding:inferredSub" 0,
+          AssumptionContext "binding:inferredAdd" "binding:inferredAdd" 0,
+          AssumptionContext "binding:signedRem" "binding:signedRem" 0,
+          AssumptionContext "binding:signedDiv" "binding:signedDiv" 0,
+          AssumptionContext "binding:signedMul" "binding:signedMul" 0,
+          AssumptionContext "binding:signedSub" "binding:signedSub" 0,
+          AssumptionContext "binding:signedAdd" "binding:signedAdd" 0,
+        ]
+        (snd cold),
+    ),
+  ]
+
+arithmeticTraceObserved : String ->
+  (List String, List NumericTraceView, List AssumptionContext)
+arithmeticTraceObserved source =
+  let sink = { beginNumericPredicateTrace () | tsAssumptionEnabled = True }
+  let ((errors, _), gctx) =
+    checkOneDiagsGraph
+      (oneModuleArgs (traced sink) None arithmeticPreludeSource (
+        "arithmetic_trace",
+        source,
+      ))
+  let trace = numericTraceNow gctx sink
+  let assumptions = assumptionContextsNow gctx sink
+  (map tcMsg errors, trace, assumptions)
+
+test "operator events correlate by whole span scope and exact prelude Num predicate" =
+  let (errors, trace, assumptions) =
+    arithmeticTraceObserved """
+      value : Num a => a -> a
+      value x = x + 0
+      """
+  let operator = filter (view => view.ntvOrigin == (2, 10, 2, 15)) trace
+  let literal = filter (view => view.ntvOrigin == (2, 14, 2, 15)) trace
+  expectAll [
+    expectEqual [] errors,
+    expectEqual
+      [NPTProduced, NPTChecked, NPTArithmetic]
+      (numericStages operator),
+    expectEqual [NPTProduced, NPTChecked, NPTReturn] (numericStages literal),
+    expectEqual
+      [
+        ("core::Num", ["a"], "binding:value"),
+        ("core::Num", ["a"], "binding:value"),
+        ("core::Num", ["a"], "binding:value"),
+      ]
+      (map
+        (view => (view.ntvInterface, view.ntvArguments, view.ntvOwner))
+        operator),
+    expectEqual
+      [("", True, [])]
+      (map
+        (view => (
+          view.ntvSelectedIdentity,
+          view.ntvGiven,
+          view.ntvPrerequisites,
+        ))
+        (filter (view => view.ntvStage == NPTArithmetic) operator)),
+    expectEqual
+      [
+        AssumptionContext "binding:value" "binding:value" 0,
+        AssumptionContext "binding:value" "binding:value" 0,
+      ]
+      assumptions,
+  ]
+
+test "generic remainder uses the same scoped Num evidence route" =
+  let (errors, trace, assumptions) =
+    arithmeticTraceObserved """
+      value : Num a => a -> a -> a
+      value x y = x % y
+      """
+  let operator = filter (view => view.ntvOrigin == (2, 12, 2, 17)) trace
+  expectAll [
+    expectEqual [] errors,
+    expectEqual
+      [NPTProduced, NPTChecked, NPTArithmetic]
+      (numericStages operator),
+    expectEqual
+      [
+        ("core::Num", ["a"], "binding:value"),
+        ("core::Num", ["a"], "binding:value"),
+        ("core::Num", ["a"], "binding:value"),
+      ]
+      (map
+        (view => (view.ntvInterface, view.ntvArguments, view.ntvOwner))
+        operator),
+    expectEqual
+      [("", True, [])]
+      (map
+        (view => (
+          view.ntvSelectedIdentity,
+          view.ntvGiven,
+          view.ntvPrerequisites,
+        ))
+        (filter (view => view.ntvStage == NPTArithmetic) operator)),
+    expectEqual
+      [AssumptionContext "binding:value" "binding:value" 0]
+      assumptions,
+  ]
+
+arithmeticImportedObserved : Bool -> (Int, List NumericTraceView)
+arithmeticImportedObserved reverseOrder =
+  let numeric = (
+    "arithmetic_numeric",
+    joinNl [
+      "public export data Box a = Box a",
+      "impl Num (Box a) requires Num a where",
+      "  add x _ = x",
+      "  sub x _ = x",
+      "  mul x _ = x",
+      "  div x _ = x",
+      "  negate x = x",
+      "  abs x = x",
+      "  signum x = x",
+      "  fromInt n = Box (fromInt n)",
+      "  rem x _ = x",
+    ],
+  )
+  let forge = (
+    "arithmetic_forge",
+    joinNl [
+      "import arithmetic_numeric.{Box}",
+      "export interface Forge a where",
+      "  add : a -> a -> a",
+      "  rem : a -> a -> a",
+      "impl Forge (Box a) where",
+      "  add x _ = x",
+      "  rem x _ = x",
+    ],
+  )
+  let imports =
+    if reverseOrder then
+      [
+        "import arithmetic_forge.{Forge, add, rem}",
+        "import arithmetic_numeric.{Box(..)}",
+      ]
+    else
+      [
+        "import arithmetic_numeric.{Box(..)}",
+        "import arithmetic_forge.{Forge, add, rem}",
+      ]
+  let entry = (
+    "arithmetic_entry",
+    joinNl
+      (imports
+        ++ [
+          "left : Box Int",
+          "left = Box 12",
+          "right : Box Int",
+          "right = Box 3",
+          "addValue : Box Int",
+          "addValue = left + right",
+          "subValue : Box Int",
+          "subValue = left - right",
+          "mulValue : Box Int",
+          "mulValue = left * right",
+          "divValue : Box Int",
+          "divValue = left / right",
+          "remValue : Box Int",
+          "remValue = left % right",
+        ]),
+  )
+  let sources = [numeric, forge, entry]
+  let sink = beginNumericPredicateTrace ()
+  let (results, gctx) =
+    chainDiagsGraph
+      (traced sink)
+      None
+      ""
+      []
+      []
+      (desugar (parse arithmeticPreludeSource))
+      (map (item => (fst item, desugar (parseLocated (snd item)))) sources)
+  let trace = numericTraceNow gctx sink
+  let arithmetic =
+    filter
+      (view =>
+        view.ntvStage == NPTArithmetic
+          && contains view.ntvOwner [
+            "binding:addValue",
+            "binding:subValue",
+            "binding:mulValue",
+            "binding:divValue",
+            "binding:remValue",
+          ])
+      trace
+  (modErrorCount results, arithmetic)
+
+test "arithmetic collision imports select the exact Num row and prerequisites" =
+  let forward = arithmeticImportedObserved False
+  let backward = arithmeticImportedObserved True
+  expectAll [
+    expectEqual 0 (fst forward),
+    expectEqual forward backward,
+    expectEqual
+      [
+        (
+          "binding:remValue",
+          "core::Num",
+          "core::Num",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
+          ["core::Num|Int|[]"],
+        ),
+        (
+          "binding:divValue",
+          "core::Num",
+          "core::Num",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
+          ["core::Num|Int|[]"],
+        ),
+        (
+          "binding:mulValue",
+          "core::Num",
+          "core::Num",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
+          ["core::Num|Int|[]"],
+        ),
+        (
+          "binding:subValue",
+          "core::Num",
+          "core::Num",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
+          ["core::Num|Int|[]"],
+        ),
+        (
+          "binding:addValue",
+          "core::Num",
+          "core::Num",
+          "core::Num|(arithmetic_numeric.Box a)|[]",
+          ["core::Num|Int|[]"],
+        ),
+      ]
+      (map
+        (view => (
+          view.ntvOwner,
+          view.ntvInterface,
+          view.ntvSelectedIdentity,
+          view.ntvRoute,
+          view.ntvPrerequisites,
+        ))
+        (snd forward)),
+  ]
+
+test "primitive arithmetic retains the Int and Float scalar routes" =
+  let (errors, trace, _) =
+    arithmeticTraceObserved
+      (joinNl [
+        "intValue : Int",
+        "intValue = 12 + 3",
+        "floatValue : Float",
+        "floatValue = 7.5 / 2.0",
+      ])
+  let arithmetic = filter (view => view.ntvStage == NPTArithmetic) trace
+  expectAll [
+    expectEqual [] errors,
+    expectEqual
+      [
+        ("binding:floatValue", ["Float"], "scalar:Float", "", []),
+        ("binding:intValue", ["Int"], "scalar:Int", "", []),
+      ]
+      (map
+        (view => (
+          view.ntvOwner,
+          view.ntvArguments,
+          view.ntvRoute,
+          view.ntvSelectedIdentity,
+          view.ntvPrerequisites,
+        ))
+        arithmetic),
+  ]
+
+test "arithmetic keeps missing Num and explicit result mismatches loud" = expectAll
+  [
+    expectEqual
+      ["T-MISSING-CONSTRAINT"]
+      (arithmeticErrorCodes """
+        bad : a -> a -> a
+        bad x y = x + y
+        """),
+    expectEqual
+      ["T-TYPE-TOO-GENERAL", "T-NO-IMPL"]
+      (arithmeticErrorCodes
+        """
+        bad : Num a => a -> a -> (a, Bool)
+        bad x y = (x + y, x)
+        """),
+  ]
+
+declaredNumHelperSource : String
+declaredNumHelperSource = """
+  value : Num a => Int -> a
+  value n = fromInt n
+  """
+
+schemeVariableCount : Scheme -> Int
+schemeVariableCount (Forall variables _ _ _ _ _) = listLen variables
+
+declaredNumSchemeObserved : Option (Int, Int) ->
+  String ->
+  (List (Int, String), List AssumptionContext)
+declaredNumSchemeObserved key source =
+  declaredNumMemberSchemeObserved key "value" source
+
+declaredNumMemberSchemeObserved : Option (Int, Int) ->
+  String ->
+  String ->
+  (List (Int, String), List AssumptionContext)
+declaredNumMemberSchemeObserved key member source =
+  let sink = beginAssumptionTrace ()
+  let ((_, schemes), gctx) =
+    checkOneSchemesGraph
+      (oneModuleArgs (traced sink) key numericPreludeSource (
+        "declared_numeric_scheme",
+        source,
+      ))
+  let values =
+    map
+      (entry => (
+        schemeVariableCount (snd entry).psScheme,
+        ppScheme (snd entry).psScheme,
+      ))
+      (filter (entry => fst entry == member) schemes)
+  let assumptions = assumptionContextsNow gctx sink
+  (values, assumptions)
+
+test "declared numeric result retains its quantifier and given at finalized queries" =
+  let cold = declaredNumSchemeObserved None declaredNumHelperSource
+  let keyed =
+    declaredNumSchemeObserved (Some (991, 997)) declaredNumHelperSource
+  let repeated =
+    declaredNumSchemeObserved (Some (991, 997)) declaredNumHelperSource
+  let failed = numericErrorCodes """
+    value : Int
+    value = "wrong"
+    """
+  let afterFailure =
+    declaredNumSchemeObserved (Some (991, 997)) declaredNumHelperSource
+  expectEach [
+    ("cold's arity/scheme", expectEqual [(1, "Int -> a")] (fst cold)),
+    (
+      "cold's binding trace",
+      expectEqual
+        [AssumptionContext "binding:value" "binding:value" 0]
+        (snd cold),
+    ),
+    ("cold == keyed", expectEqual cold keyed),
+    ("keyed == repeated", expectEqual keyed repeated),
+    ("repeated == afterFailure", expectEqual repeated afterFailure),
+    (
+      "a failing declaration produces at least one error",
+      expectGreaterThan 0 (listLen failed),
+    ),
+  ]
+
+test "declared numeric channels include nested results and independent quantifiers" =
+  let nested =
+    declaredNumSchemeObserved
+      None
+      (joinNl [
+        "value : Num a => b -> Int -> (b, a)",
+        "value b n = (b, fromInt n)",
+      ])
+  let returnedFunction =
+    declaredNumSchemeObserved
+      None
+      (joinNl [
+        "value : Num a => Int -> (Unit -> a)",
+        "value n = _ => fromInt n",
+      ])
+  let independent =
+    declaredNumSchemeObserved
+      None
+      (joinNl [
+        "value : (Num a, Num b) => Int -> (a, b)",
+        "value n = (fromInt n, fromInt n)",
+      ])
+  expectAll [
+    expectEqual [(2, "a -> Int -> (a, b)")] (fst nested),
+    expectEqual [(1, "Int -> Unit -> a")] (fst returnedFunction),
+    expectEqual [(2, "Int -> (a, b)")] (fst independent),
+  ]
+
+test "an unsigned recursive sibling cannot default a declared numeric root" =
+  let source = joinNl [
+    "value : Num a => Int -> a",
+    "value n = if n == 0 then fromInt n else relay (n - 1)",
+    "relay n = value n",
+  ]
+  expectAll [
+    expectEqual [(1, "Int -> a")] (fst (declaredNumSchemeObserved None source)),
+    expectEqual
+      [(1, "Int -> a")]
+      (fst (declaredNumMemberSchemeObserved None "relay" source)),
+  ]
+
+test "an erased sibling defaults its own contract copy; an expansive sibling fixes the universal" =
+  let floatInstance =
+    joinNl [
+        "data Fl = Fl Int",
+        "impl Num Fl where",
+        "  fromInt n = Fl n",
+      ]
+      ++ "\n"
+  let erased =
+    floatInstance
+      ++ joinNl [
+        "consume : a -> Int",
+        "consume _ = 1",
+        "signed : Num a => Int -> a",
+        "signed n = if ping n == 0 then fromInt n else fromInt n",
+        "ping n = if n == 0 then 1 else consume (signed (n - 1))",
+        "floating : Fl",
+        "floating = signed 2",
+      ]
+  let expansive =
+    floatInstance
+      ++ joinNl [
+        "signed : Num a => Int -> a",
+        "signed n = if n == 0 then ping else fromInt n",
+        "ping = signed 1",
+        "floating : Fl",
+        "floating = signed 0",
+      ]
+  expectAll
+    [
+      expectEqual
+        []
+        (numericErrorCodes
+          (floatInstance
+            ++ joinNl [
+              "signed : Num a => Int -> a",
+              "signed n = fromInt n",
+              "floating : Fl",
+              "floating = signed 2",
+            ])),
+      expectEqual [] (numericErrorCodes erased),
+      -- `ping` evaluates its group member `signed`, which the value-cycle rule
+      -- also rejects (language-design I3).
+      expectEqual
+        ["T-TYPE-TOO-GENERAL", "T-CYCLIC-VALUE"]
+        (numericErrorCodes expansive),
+    ]
+
+test "declared result protection preserves missing-context and value-restriction errors" = expectAll
+  [
+    expectEqual
+      ["T-MISSING-CONSTRAINT"]
+      (numericErrorCodes """
+        value : Int -> a
+        value n = fromInt n
+        """),
+    expectEqual
+      ["T-SIG-OVER-EXPANSIVE"]
+      (numericErrorCodes """
+        value : Num a => a
+        value = fromInt 0
+        """),
+    -- A literal is a syntactic value (DICT-SEMANTICS 4.1 G2), so its declared
+    -- type quantifies.
+    expectEqual [] (numericErrorCodes """
+      value : Num a => a
+      value = 0
+      """),
+  ]
+
+test "inferred numeric results still default without a declared caller channel" =
+  let literal = declaredNumSchemeObserved None "value = 1\n"
+  let helper = declaredNumSchemeObserved None "value n = fromInt n\n"
+  expectAll [
+    expectEqual [(0, "Int")] (fst literal),
+    expectEqual [(0, "Int -> Int")] (fst helper),
+  ]
+
+localNumBlockLetSource : String
+localNumBlockLetSource = joinNl [
+  "value : Num a => a -> a",
+  "value x =",
+  "  let local = x + 0",
+  "  local",
+]
+
+localNumInferRecSource : String
+localNumInferRecSource = joinNl [
+  "value : Num a => a -> a",
+  "value x = let local _ = x + 0 in local ()",
+]
+
+localNumInferLetSource : String
+localNumInferLetSource = joinNl [
+  "value : Num a => a -> a",
+  "value x = let local = x + 0 in local",
+]
+
+localNumGroupSource : String
+localNumGroupSource = joinNl [
+  "value : Num a => a -> a",
+  "value x = local ()",
+  "  where",
+  "    local _ = x + 0",
+]
+
+localNumFinalizedScheme : String -> List (Int, String)
+localNumFinalizedScheme source = fst (declaredNumSchemeObserved None source)
+
+test "block recursive let preserves an enclosing numeric root" =
+  expectEqual [(1, "a -> a")] (localNumFinalizedScheme localNumBlockRecSource)
+
+test "block let preserves an enclosing numeric root" =
+  expectEqual [(1, "a -> a")] (localNumFinalizedScheme localNumBlockLetSource)
+
+test "inline recursive let preserves an enclosing numeric root" =
+  expectEqual [(1, "a -> a")] (localNumFinalizedScheme localNumInferRecSource)
+
+test "inline let preserves an enclosing numeric root" =
+  expectEqual [(1, "a -> a")] (localNumFinalizedScheme localNumInferLetSource)
+
+test "where group preserves an enclosing numeric root" =
+  expectEqual [(1, "a -> a")] (localNumFinalizedScheme localNumGroupSource)
+
+localNumInferredBlockRecSource : String
+localNumInferredBlockRecSource = joinNl [
+  "value x =",
+  "  let local _ = x + 0",
+  "  local ()",
+]
+
+localNumInferredBlockLetSource : String
+localNumInferredBlockLetSource = joinNl [
+  "value x =",
+  "  let local = x + 0",
+  "  local",
+]
+
+localNumInferredInferRecSource : String
+localNumInferredInferRecSource = "value x = let local _ = x + 0 in local ()\n"
+
+localNumInferredInferLetSource : String
+localNumInferredInferLetSource = "value x = let local = x + 0 in local\n"
+
+localNumInferredGroupSource : String
+localNumInferredGroupSource = joinNl [
+  "value x = local ()",
+  "  where",
+  "    local _ = x + 0",
+]
+
+test "each local boundary retains an inferred outer numeric root" =
+  expectEqual
+    [
+      [(1, "a -> a")],
+      [(1, "a -> a")],
+      [(1, "a -> a")],
+      [(1, "a -> a")],
+      [(1, "a -> a")],
+    ]
+    [
+      localNumFinalizedScheme localNumInferredBlockRecSource,
+      localNumFinalizedScheme localNumInferredBlockLetSource,
+      localNumFinalizedScheme localNumInferredInferRecSource,
+      localNumFinalizedScheme localNumInferredInferLetSource,
+      localNumFinalizedScheme localNumInferredGroupSource,
+    ]
+
+test "block recursive arithmetic retains the outer predicate and route" =
+  let (errors, trace, assumptions) =
+    arithmeticTraceObserved localNumBlockRecSource
+  let arithmetic = filter (view => view.ntvStage == NPTArithmetic) trace
+  expectAll [
+    expectEqual [] errors,
+    expectEqual
+      [("core::Num", ["a"], "local:local", True, [])]
+      (map
+        (view => (
+          view.ntvInterface,
+          view.ntvArguments,
+          view.ntvOwner,
+          view.ntvGiven,
+          view.ntvPrerequisites,
+        ))
+        arithmetic),
+    expectEqual
+      [
+        AssumptionContext "local:local" "binding:value" 0,
+        AssumptionContext "local:local" "binding:value" 0,
+      ]
+      assumptions,
+  ]
+
+localNumOwnSource : String
+localNumOwnSource = joinNl [
+  "blockRec _ =",
+  "  let local _ = 1",
+  "  local ()",
+  "blockLet _ =",
+  "  let local = 1",
+  "  local",
+  "inferRec _ = let local _ = 1 in local ()",
+  "inferLet _ = let local = 1 in local",
+  "group _ = local ()",
+  "  where",
+  "    local _ = 1",
+]
+
+test "each local boundary defaults its own numeric root to Int" =
+  let (_, schemes) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        "local_numeric_own"
+        (desugar (parseLocated localNumOwnSource)))
+  let observed =
+    map (entry => (fst entry, ppScheme (snd entry).psScheme)) schemes
+  expectEqual
+    [
+      ("blockRec", "a -> Int"),
+      ("blockLet", "a -> Int"),
+      ("inferRec", "a -> Int"),
+      ("inferLet", "a -> Int"),
+      ("group", "a -> Int"),
+    ]
+    observed
+
+localNumMismatchCodes : String -> List String
+localNumMismatchCodes body =
+  numericErrorCodes
+    (joinNl [
+      "value : Num a => a -> (a, Bool)",
+      body,
+    ])
+
+test "local numeric ownership does not admit explicit result mismatches" =
+  expectEqual
+    [
+      ["T-TYPE-MISMATCH"],
+      ["T-TYPE-MISMATCH"],
+      ["T-TYPE-MISMATCH"],
+      ["T-TYPE-MISMATCH"],
+      ["T-TYPE-MISMATCH"],
+    ]
+    [
+      localNumMismatchCodes "value x =\n  let local _ = x + 0\n  (local (), 1)",
+      localNumMismatchCodes "value x =\n  let local = x + 0\n  (local, 1)",
+      localNumMismatchCodes "value x = let local _ = x + 0 in (local (), 1)",
+      localNumMismatchCodes "value x = let local = x + 0 in (local, 1)",
+      localNumMismatchCodes
+        "value x = (local (), 1)\n  where\n    local _ = x + 0",
+    ]
+
+-- The binding of [name] at type [ty] to the integer literal [value].
+literalAt : String -> String -> Int -> String
+literalAt name ty value =
+  joinNl ["\{name} : \{ty}", "\{name} = \{intToString value}"]
+
+test "an integer literal is routed to the Num instance of the type it is used at" = expectAll
+  [
+    expectEqual
+      (routeWordsOver numeric (literalAt "y" "N" 1))
+      (routeWordsOver numeric (literalAt "z" "N" 2)),
+    expectNotEqual
+      (routeWordsOver numeric (literalAt "y" "N" 1))
+      (routeWordsOver numeric (literalAt "y" "Int" 1)),
+  ]
+
+test "an integer literal at a type with no Num instance is a type mismatch" =
+  expectEqual
+    ["T-TYPE-MISMATCH"]
+    (map fst (checkDiagsOver numeric (literalAt "y" "Bool" 1)))
+
+-- A literal is `fromInt n` at the prelude's `Num`, its dictionary asked for where the
+-- literal stands, and an `Int` where there is no `Num`: with no operator beside it, its own
+-- gate is the only one that decides.
+test "a literal alone takes its Num from the prelude and is an Int without one" =
+  let (errors, trace, _) = arithmeticTraceObserved "g x = [1, x]\n"
+  let literal = filter (view => view.ntvOrigin == (1, 7, 1, 8)) trace
+  expectAll [
+    expectEqual [] errors,
+    expectEqual [NPTProduced, NPTChecked, NPTReturn] (numericStages literal),
+    expectEqual ([], ["nums : List Int"]) (schemesOver "" "nums = [1, 2]"),
+  ]

@@ -4,7 +4,7 @@
 -- and dispatch projections, the ids a checked binder's quantified variables give a
 -- predicate, and quiescence defaulting of live numeric roots (`defaultLiveNumRoots`).  One
 -- property: defaulting twice is defaulting once.  The obligation checks of one whole
--- check are in `typecheck_test`.
+-- check are in `typecheck_instances_test`.
 
 import types.tc_mono.{tconBuiltin}
 import test.{expectAll, expectEqual, expectNone}

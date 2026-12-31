@@ -17,7 +17,7 @@
 -- flows into the parameter at its position, and a field read after an update has the type its
 -- record was built at. Not driven here: the occurrences of an ordinary method or dictionary
 -- (`EMethodAt`, `EDictAt`), which read method scheme rows only a drive builds; and the
--- effect a standalone's arrow performs at its call. `typecheck_test` drives whole checks and
+-- effect a standalone's arrow performs at its call. The `typecheck_*_test` files drive whole checks and
 -- `drive_independence_test` the match-warning flag.
 
 import support.diag_codes.{codeText}
