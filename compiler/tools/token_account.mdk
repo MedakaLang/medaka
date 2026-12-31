@@ -16,9 +16,8 @@ import hash_map.{
 }
 import list.{partition, reverse, unique}
 import string.{split}
-import tools.refindex.{
-  Declared(..), LooseUse(..), RefIndex(..), nsField, nsInert
-}
+import tools.refindex_data.{Declared(..), LooseUse(..), RefIndex(..)}
+import tools.refindex_keys.{nsField, nsInert}
 import tools.source_tokens.{Tok(..)}
 
 -- # Places

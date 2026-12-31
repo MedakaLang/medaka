@@ -10,21 +10,12 @@ import frontend.parser.{parse}
 import hash_map.{new as hmNew, get as hmGet}
 import list.{sort}
 import tools.refindex.{
-  ImportScope(..),
-  addExport,
-  mkKey,
-  newCtx,
-  nsCtor,
-  nsEffect,
-  nsIface,
-  nsMethod,
-  nsTy,
-  nsVal,
-  processImports,
-  registerReExports,
-  scopeSlot,
-  sep,
+  ImportScope(..), addExport, processImports, registerReExports
 }
+import tools.refindex_keys.{
+  mkKey, nsCtor, nsEffect, nsIface, nsMethod, nsTy, nsVal, scopeSlot, sep
+}
+import tools.refindex_context.{newCtx}
 
 -- The origin key the value `foo` has in a scope built from [src]'s imports,
 -- where modules `a` and `b` each export their own `foo`.

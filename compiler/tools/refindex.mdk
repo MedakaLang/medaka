@@ -1,483 +1,64 @@
 -- compiler/tools/refindex.mdk — where each name of a project is declared and
--- used, for `tools/lsp.mdk` and `tools/agent_symbols.mdk`.
+-- used, for the language server and `tools/agent_symbols.mdk`: the builds of an index
+-- (`RefIndex`, `tools/refindex_data.mdk`) from a loaded program or from a project's files.
 --
 -- One walk over the loader's `(modId, path, decls)` list in dependency order fills
--- three hash maps:
+-- hash maps by a name's key (`tools/refindex_keys.mdk`).
 --
---   defs : binder key -> its declarations, as (uri, span)
---   refs : binder key -> its uses, as (uri, span)
---   occ  : uri -> the uses and declarations in that file, with their keys
---
--- A key has a list of declarations because each clause of a function is one: a
--- rename that knew only the last would leave the others under the old name.  The
--- list holds no declaration twice (`pushDef`).
---
--- ── binder keys ─────────────────────────────────────────────────────────────
--- A key comes from what a name resolves to, never from its spelling:
--- `"<module>\t<namespace>\t<name>"` for a top-level name, by the module that
--- declares it, and `"<module>\tlocal\t<name>\t<fresh id>"` for a local one.  So an
--- inner `g` is not the outer `g`, a name reached through `import m as A`, through
--- `import m.{f as g}` or through a re-export has the key of its declaration, and
--- equal names of two modules or two namespaces have two keys.
---
--- ── cost ────────────────────────────────────────────────────────────────────
 -- The build is linear in the project's size: every lookup is a hash probe and
 -- every append a push.  The one scan is of the scopes a local name is in
 -- (`lookupScope`), which is bounded by how deeply the source nests and is counted
--- by `bump`.  `defsOf` and `usesOf` cost what they answer, and the occurrences at
--- a place the size of the one file.  test/diff_compiler_references_scaling.sh grades `riOps` at N
--- and 2N.
+-- by `bump`.  test/diff_compiler_references_scaling.sh grades `riOps` at N and 2N.
 
+import driver.loader.{
+  LoadedDecls, siblingPairsAmong, siblingPairsOf,
+  loadProgramFilesLocatedCachedE, canonicalPathId
+}
 import frontend.ast.{
-  guardMissName,
-  implIfaceLoc,
-  patAnnotTys,
-  variantName,
-  Loc(..),
-  Ty(..),
-  Pat(..),
-  RecPatField(..),
-  Guard(..),
-  Arm(..),
-  DoStmt(..),
-  GuardArm(..),
-  FunClause(..),
-  LetBind(..),
-  Expr(..),
-  UseMember(..),
-  UsePath(..),
-  useMemberLoc,
-  useMemberOrigin,
-  useMemberLocal,
-  PropParam(..),
-  MethodDefault(..),
-  IfaceMethod(..),
-  ImplMethod(..),
-  DataVis(..),
-  Field(..),
-  ConPayload(..),
-  Variant(..),
-  Decl(..),
-  ExternDecl(..),
-  SiblingPair(..),
-  FieldAssign(..),
-  Constraint(..),
-  Require(..),
-  Super(..),
-  DeriveRef(..),
-  EffAtomTy(..),
-  EffParamTy(..),
-  KindAnn(..),
-  Attr(..),
-  ExternBind(..),
-  OpPlace(..),
-  Section(..),
+  implIfaceLoc, patAnnotTys, variantName, Loc(..), Ty(..), Pat(..),
+  RecPatField(..), Guard(..), Arm(..), DoStmt(..), GuardArm(..), FunClause(..),
+  LetBind(..), Expr(..), UseMember(..), UsePath(..), useMemberLoc,
+  useMemberOrigin, useMemberLocal, PropParam(..), MethodDefault(..),
+  IfaceMethod(..), ImplMethod(..), DataVis(..), Field(..), ConPayload(..),
+  Variant(..), Decl(..), ExternDecl(..), FieldAssign(..), Require,
+  DeriveRef(..), EffAtomTy(..), EffParamTy(..), KindAnn(..), Attr(..),
+  OpPlace(..), Section(..)
 }
 import frontend.ast_walk.{childExprs}
-import frontend.parser.{
-  parseWithPositionsOpt,
-  positionsDecls,
-  DeclPos,
-  Positions,
-  declPosNameLoc,
-  declPosChildLocs,
-  declPosLine,
-  declPosEndLine,
-}
-import driver.loader.{
-  LoadedDecls(..),
-  siblingPairsAmong,
-  siblingPairsOf,
-  loadProgramFilesLocatedCachedE,
-  canonicalPathId,
-}
 import frontend.import_qualifier.{qualifierAliases}
+import frontend.parser.{
+  parseWithPositionsOpt, positionsDecls, DeclPos, Positions, declPosLine,
+  declPosEndLine
+}
 import frontend.visibility.{
-  carriedRows,
-  explicitOverWild,
-  importPathOf,
-  useModId,
-  useModuleIds,
-  viewFor,
-  isSubjectIn,
-  ExportView(..),
+  carriedRows, explicitOverWild, importPathOf, useModId, useModuleIds, viewFor,
+  isSubjectIn, ExportView(..)
 }
-import support.util.{zipL, startsWith, endsWith, splitOnChar, splitLast}
-import support.path.{joinPath}
-import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import hash_map.{HashMap, new as hmNew, get as hmGet, insertInPlace as hmSet}
 import list.{drop, findMap, reverse, sort, take, unique}
-import support.char.{isUpper}
-import array.{get as arrayGet}
-import hash_map.{
-  HashMap,
-  new as hmNew,
-  get as hmGet,
-  insertInPlace as hmSet,
-  keys as hmKeys,
-}
 import string.{join}
-
--- ── namespaces + key formation ───────────────────────────────────────────────
--- separator: a TAB can appear in neither an identifier, a module id (dotted /
--- slashed path), nor a namespace tag, so `mkKey` is injective.
-sep : String
-sep = "\t"
-
-export
-nsVal : String
-nsVal = "val"
-
-export
-nsTy : String
-nsTy = "ty"
-
-export
-nsCtor : String
-nsCtor = "ctor"
-
-export
-nsField : String
-nsField = "field"
-
-export
-nsMethod : String
-nsMethod = "method"
-
--- The INTERFACE namespace (#1044).  Deliberately separate from `nsTy`, and it is
--- NOT a "rarer namespace we hope does not collide" — it is the namespace the
--- LANGUAGE keeps interfaces in.  `resolve.mdk` carries `expInterfaces` as its own
--- field of `ModuleExports`, built directly from `DInterface` decls
--- ONLY, and `checkImplIface` admits an impl header solely on
--- `omHasKey iface env.interfaces` — so `impl Foo P` where `Foo` is a `data` is
--- rejected outright ("Unknown interface: Foo"), verified on the binary.  A data
--- type therefore cannot be a legal impl header, and must not occupy this slot.
---
--- NO def site is ever recorded under this namespace: it exists only to carry an
--- interface's ORIGIN through useEnv/exports/re-exports.  An interface's own name
--- keeps its single `nsTy` def entry (that is the token `walkTy` occurrences and a
--- rename must edit); a second recorded binder at the same span would give
--- two answers for one click.
-nsIface : String
-nsIface = "iface"
-
-export
-nsEffect : String
-nsEffect = "effect"
-
--- What a name that is no binder's use is filed under: a type variable, a segment of a
--- module path, a parameter's label in a type.  Its tokens are accounted for, and no
--- symbol is answered for them.
-export
-nsInert : String
-nsInert = "inert"
-
-inertKey : String
-inertKey = mkKey "" nsInert ""
-
--- The scope slot of a name.  A value and an interface method are one kind of bare
--- name (docs/spec/SHADOW-SEMANTICS.md L1-L5), so they share a slot and the nearest
--- rung wins whichever of the two it declares.
-scopeSlot : String -> String -> String
-scopeSlot ns name = (if ns == nsMethod then nsVal else ns) ++ sep ++ name
-
--- a top-level / exported binder key.
-export
-mkKey : String -> String -> String -> String
-mkKey modId ns name = modId ++ sep ++ ns ++ sep ++ name
-
--- an EXTERNAL (prelude / out-of-project / unresolved) fallback key.  Still keyed
--- by (ns, name) so uses of the SAME external name group under one key; carries no
--- def site of its own, which is exactly right for F1 intra-project scope.
---
--- One deliberate exception (#1002): an `impl` whose INTERFACE NAME does not
--- resolve records its method clause heads under `mkKey "?ext" nsMethod n`, which
--- is byte-identical to `extKey nsMethod n`.  Those heads are inside the project,
--- so reporting them is F1-correct.  Note this is reached only when the interface
--- itself is unresolvable — a broken program — NOT merely because the method name
--- was not imported; `ifaceModId` keys off the interface name the impl header
--- spells, which an impl always has in scope.  Two unknown interfaces sharing a
--- method name do merge here; that is the degenerate case, not the ordinary one.
-extKey : String -> String -> String
-extKey ns name = "?ext\{sep}\{ns}\{sep}\{name}"
-
--- ── the index + the build context ───────────────────────────────────────────
---   defs, refs, occ : see the module header
---   looseIn  : uri -> the uses the parse gives no position for (`LooseUse`)
---   declared : every top-level declaration site, newest first (`Declared`)
---   impls    : every `impl` and derived instance, newest first (`ImplSite`)
---   imports  : key -> the import members that name it
---   modules  : module id -> the ids it imports
---   aliases  : a type alias's key -> the key of the type at its head
---   renames  : key -> the other names `import m.{f as g}` gives it
---   spans    : uri -> the first and last line of each declaration, last first
-public export data RefIndex = RefIndex {
-  defs : HashMap String (Ref (List (String, Loc))),
-  refs : HashMap String (Ref (List (String, Loc))),
-  occ : HashMap String (Ref (List (Loc, String))),
-  looseIn : HashMap String (Ref (List LooseUse)),
-  declared : List Declared,
-  impls : List ImplSite,
-  imports : HashMap String (Ref (List (String, Loc))),
-  modules : HashMap String (List String),
-  aliases : HashMap String String,
-  renames : HashMap String (List String),
-  spans : HashMap String (Ref (List (Int, Int))),
-  ops : Int,
+import support.ordmap.{omEmpty, omFromNames, omHasKey}
+import support.path.{joinPath}
+import support.util.{zipL, startsWith, endsWith, splitOnChar, splitLast}
+import tools.refindex_context.{
+  Ctx, ScopeWrite(..), scope, NameRow(..), ScopeRead(..), Answer, answerNow,
+  originTable, originIn, membersIn, labelsIn, typesIn, ctorsIn, methodsIn,
+  takesFields, applyScope, bump, hmGetC, hmSetC, nextFresh, originFor,
+  importRowKey, newCtx, ownRows, indexOf
 }
-
--- A use whose name token the parse does not locate: a constraint head, a field
--- label.  [luName] is the name as written, without a
--- qualifier; [luFirst] and [luLast] are the 1-based lines of its declaration.  [luAt]
--- is set for a field label beside a variable of its name: the variable's token, which is
--- the label's too in the pun `{ x }` and not in `{ x = x }`.  [luBinder]
--- marks the binding site of a local, which a pattern read from an expression (a
--- lambda's parameter) does not locate.
-public export data LooseUse = LooseUse {
-  luKey : String,
-  luName : String,
-  luUri : String,
-  luFirst : Int,
-  luLast : Int,
-  luAt : Option Loc,
-  luBinder : Bool,
+import tools.refindex_data.{
+  RefIndex, LooseUse(..), DeclForm(..), Declared(..), ImplSite(..)
 }
-
--- `FormSignature` is a value's type signature, apart from its clauses.
-public export data DeclForm =
-  | FormSignature
-  | FormInterface
-  | FormPlain
-  deriving (Eq)
-
--- One declaration site of a top-level binder.  [dcOwner] is the type or interface
--- a constructor, field or method belongs to.  [dcExact] says [dcLoc] is the name's
--- own token rather than its declaration's name.
-public export data Declared = Declared {
-  dcKey : String,
-  dcNs : String,
-  dcName : String,
-  dcModule : String,
-  dcOwner : Option String,
-  dcUri : String,
-  dcLoc : Loc,
-  dcExact : Bool,
-  dcPublic : Bool,
-  dcForm : DeclForm,
-  dcFirst : Int,
-  dcLast : Int,
+import tools.refindex_keys.{
+  sep, nsVal, nsTy, nsCtor, nsField, nsMethod, nsIface, nsEffect, inertKey,
+  scopeSlot, mkKey, extKey, keyModId, ifaceTyKey, namespaces, plainNamespaces,
+  joinDotL
 }
-
--- One instance of an interface: an `impl`, or a type's `deriving` entry.
--- [isTypes] holds the key of each head type that names one, and [isMethods] the
--- method clause heads the `impl` writes.
-public export data ImplSite = ImplSite {
-  isIface : String,
-  isTypes : List String,
-  isUri : String,
-  isLoc : Loc,
-  isMethods : List (String, Loc),
-  isDerived : Bool,
-  isFirst : Int,
-  isLast : Int,
+import tools.refindex_sites.{
+  withUri, headIsUpper, patBinders, letBindSite, endToken, headToken,
+  lastSegment, exprEnd, startLineOf, isTupleHead, ppNameLoc, ifName, bareDecl,
+  isInterface, nameLocOf, childLocsOf, childLocOr
 }
-
--- Mutable build state threaded through the whole walk.
---   originOf : "<mid>\t<ns>\t<name>" -> originKey   (EXPORTED names, for imports)
---   modExp   : mid -> its `NameRow`s  (for wildcard enumeration)
---   privOrigin / modPriv : the same two tables for the NON-exported own names of a
---              module some test sibling is the sibling of; only that sibling's
---              imports read them (`viewFor sibs`)
---   sibs     : the graph's test sibling pairs, from `siblingPairsOf`
---   tyCtors  : a type's origin key -> its constructor names (for `T(..)` imports)
---   tyOrigins : `<mid>\tty\t<name>` -> the origin keys of the types a module declares or
---              re-exports under that name; its own, whose key is the slot, settles it
---   ifaceMethods : an interface's origin key -> its methods' names and origin keys
---   defSeen  : the def sites already recorded (see `pushDef`) — the O(1) dedup set
---   prelude  : the scope slots every module starts with (`fillPrelude`)
---   modLabels : mid -> (name, originKey) of each effect label it exports
---   recordCtors : the keys of the constructors with named fields
---   span     : the first and last line of the declaration being walked
---   opCnt    : total hash/push op count (the perf-gate signal)
---   fresh    : monotonic local-binder id source
---   scopeLog : the scope writes of the module being indexed, newest first (`scope`)
---   scopeReads : what the module being indexed asked of other modules' scope tables,
---     and was answered, newest first; kept only where `reader` is set
---   reader : the start of every key the module being indexed declares, or ""
--- The rest are `RefIndex`'s fields under construction.
-data Ctx = Ctx {
-  defs : HashMap String (Ref (List (String, Loc))),
-  refs : HashMap String (Ref (List (String, Loc))),
-  occ : HashMap String (Ref (List (Loc, String))),
-  originOf : HashMap String String,
-  modExp : HashMap String (List NameRow),
-  privOrigin : HashMap String String,
-  modPriv : HashMap String (List NameRow),
-  sibs : List SiblingPair,
-  tyCtors : HashMap String (List String),
-  tyOrigins : HashMap String (List String),
-  ifaceMethods : HashMap String (List (String, String)),
-  defSeen : HashMap String Unit,
-  prelude : HashMap String String,
-  looseIn : HashMap String (Ref (List LooseUse)),
-  declared : Ref (List Declared),
-  impls : Ref (List ImplSite),
-  imports : HashMap String (Ref (List (String, Loc))),
-  modules : HashMap String (List String),
-  aliases : HashMap String String,
-  renames : HashMap String (List String),
-  spans : HashMap String (Ref (List (Int, Int))),
-  modLabels : HashMap String (List (String, String)),
-  recordCtors : HashMap String Unit,
-  span : Ref (Int, Int),
-  opCnt : Ref Int,
-  fresh : Ref Int,
-  scopeLog : Ref (List ScopeWrite),
-  scopeReads : Ref (List (ScopeRead, Answer)),
-  reader : String,
-}
-
--- One write to the tables a later module reads.  A module's writes, in order, are all
--- it gives the modules that import it: [Origin] and [Member] say whether the name is
--- one only its test sibling sees.
-public export data ScopeWrite =
-  | TypeCtors String (List String)
-  | InterfaceMethods String (List (String, String))
-  | RecordCtor String
-  | EffectLabel String String String
-  | TypeOrigin String String
-  | Origin Bool String String
-  | Member Bool String String String String
-
--- Make a scope write and keep it for the module being indexed.
-scope : Ctx -> ScopeWrite -> Unit
-scope ctx write =
-  ctx.scopeLog := write :: !ctx.scopeLog
-  applyScope ctx write
-
--- One name a module exports or an import binds: its namespace, its spelling there and
--- the key of the declaration it stands for.
-public export data NameRow = NameRow {
-  ns : String,
-  name : String,
-  key : String,
-} deriving (Eq)
-
--- One question a module asks of the scope tables of the modules before it.  What it
--- records is a function of its text, the prelude's, and the answers to these.
-public export data ScopeRead =
-  | ReadOrigin Bool String
-  | ReadMembers Bool String
-  | ReadLabels String
-  | ReadTypes String
-  | ReadCtors String
-  | ReadMethods String
-  | ReadRecord String
-
-public export data Answer =
-  | GotKey (Option String)
-  | GotRows (List NameRow)
-  | GotPairs (List (String, String))
-  | GotNames (List String)
-  | GotFlag Bool
-  deriving (Eq)
-
--- The answer the scope tables give [read] now.
-answerNow : Ctx -> ScopeRead -> Answer
-answerNow ctx (ReadOrigin hidden slot) =
-  GotKey (hmGet slot (originTable ctx hidden))
-answerNow ctx (ReadMembers hidden mid) =
-  GotRows (optionOr [] (hmGet mid (memberTable ctx hidden)))
-answerNow ctx (ReadLabels mid) =
-  GotPairs (optionOr [] (hmGet mid ctx.modLabels))
-answerNow ctx (ReadTypes slot) =
-  GotNames (optionOr [] (hmGet slot ctx.tyOrigins))
-answerNow ctx (ReadCtors key) = GotNames (optionOr [] (hmGet key ctx.tyCtors))
-answerNow ctx (ReadMethods key) =
-  GotPairs (optionOr [] (hmGet key ctx.ifaceMethods))
-answerNow ctx (ReadRecord key) = GotFlag (isSome (hmGet key ctx.recordCtors))
-
-originTable : Ctx -> Bool -> HashMap String String
-originTable ctx hidden = if hidden then ctx.privOrigin else ctx.originOf
-
-memberTable : Ctx -> Bool -> HashMap String (List NameRow)
-memberTable ctx hidden = if hidden then ctx.modPriv else ctx.modExp
-
--- Keep a question and its answer for the module being indexed.
-noteRead : Ctx -> ScopeRead -> Answer -> Unit
-noteRead ctx read answer = ctx.scopeReads := (read, answer) :: !ctx.scopeReads
-
--- A table filed by a declaration's key is the module's own when the key is, and what
--- it holds then follows from the module's text.
-elsewhere : Ctx -> String -> Bool
-elsewhere ctx key = ctx.reader /= "" && not (startsWith ctx.reader key)
-
--- The origin key [slot] names: among a module's exports, or with [hidden] among the
--- names it keeps to itself.
-originIn : Ctx -> Bool -> String -> Option String
-originIn ctx hidden slot =
-  let found = hmGetC ctx (originTable ctx hidden) slot
-  if ctx.reader /= "" then noteRead ctx (ReadOrigin hidden slot) (GotKey found)
-  found
-
--- Every name module [mid] exports, or with [hidden] keeps to itself.
-membersIn : Ctx -> Bool -> String -> List NameRow
-membersIn ctx hidden mid =
-  let rows = optionOr [] (hmGetC ctx (memberTable ctx hidden) mid)
-  if ctx.reader /= "" then noteRead ctx (ReadMembers hidden mid) (GotRows rows)
-  rows
-
-labelsIn : Ctx -> String -> List (String, String)
-labelsIn ctx mid =
-  let labels = optionOr [] (hmGetC ctx ctx.modLabels mid)
-  if ctx.reader /= "" then noteRead ctx (ReadLabels mid) (GotPairs labels)
-  labels
-
-typesIn : Ctx -> String -> List String
-typesIn ctx slot =
-  let keys = optionOr [] (hmGetC ctx ctx.tyOrigins slot)
-  if ctx.reader /= "" then noteRead ctx (ReadTypes slot) (GotNames keys)
-  keys
-
-ctorsIn : Ctx -> String -> List String
-ctorsIn ctx key =
-  let ctors = optionOr [] (hmGetC ctx ctx.tyCtors key)
-  if elsewhere ctx key then noteRead ctx (ReadCtors key) (GotNames ctors)
-  ctors
-
-methodsIn : Ctx -> String -> List (String, String)
-methodsIn ctx key =
-  let methods = optionOr [] (hmGetC ctx ctx.ifaceMethods key)
-  if elsewhere ctx key then noteRead ctx (ReadMethods key) (GotPairs methods)
-  methods
-
-takesFields : Ctx -> String -> Bool
-takesFields ctx key =
-  let named = isSome (hmGetC ctx ctx.recordCtors key)
-  if elsewhere ctx key then noteRead ctx (ReadRecord key) (GotFlag named)
-  named
-
-applyScope : Ctx -> ScopeWrite -> Unit
-applyScope ctx (TypeCtors key ctors) = hmSetC ctx ctx.tyCtors key ctors
-applyScope ctx (InterfaceMethods key methods) =
-  hmSetC ctx ctx.ifaceMethods key methods
-applyScope ctx (RecordCtor key) = hmSetC ctx ctx.recordCtors key ()
-applyScope ctx (EffectLabel mid name key) =
-  hmSetC
-    ctx
-    ctx.modLabels
-    mid
-    ((name, key) :: optionOr [] (hmGetC ctx ctx.modLabels mid))
-applyScope ctx (TypeOrigin slot key) =
-  hmSetC ctx ctx.tyOrigins slot (key :: optionOr [] (hmGet slot ctx.tyOrigins))
-applyScope ctx (Origin hidden slot key) =
-  hmSetC ctx (originTable ctx hidden) slot key
-applyScope ctx (Member hidden mid ns name key) =
-  let perMod = memberTable ctx hidden
-  hmSetC
-    ctx
-    perMod
-    mid
-    (NameRow ns name key :: optionOr [] (hmGetC ctx perMod mid))
 
 -- Per-module walk bundle: the shared Ctx plus this module's identity and env.
 --   useEnv : scope slot -> BinderKey  (names in scope: own + imports)
@@ -486,84 +67,6 @@ applyScope ctx (Member hidden mid ns name key) =
 --   clash  : scope slot -> the further keys two imports of one rung bind it to
 data W =
   W Ctx String String (HashMap String String) (HashMap String (List String)) (HashMap String (List String))
-
--- ── op-counting hash/ref primitives (NEVER a List-as-map; every op is O(1)) ──
-bump : Ctx -> Unit
-bump ctx = ctx.opCnt := !ctx.opCnt + 1
-
-hmGetC : Ctx -> HashMap String v -> String -> Option v
-hmGetC ctx m k =
-  bump ctx
-  hmGet k m
-
-hmSetC : Ctx -> HashMap String v -> String -> v -> Unit
-hmSetC ctx m k v =
-  bump ctx
-  hmSet k v m
-
-nextFresh : Ctx -> Int
-nextFresh ctx =
-  ctx.fresh := !ctx.fresh + 1
-  !ctx.fresh
-
--- ── small helpers ────────────────────────────────────────────────────────────
-withUri : String -> Loc -> Loc
-withUri uri (Loc _ a b c d) = Loc uri a b c d
-
-dummyLoc : String -> Loc
-dummyLoc uri = Loc uri 0 0 0 0
-
--- first char uppercase ⇒ a constructor / type name (Medaka lexical convention).
-headIsUpper : String -> Bool
-headIsUpper s = match arrayGet 0 (stringToChars s)
-  Some c => isUpper c
-  None => False
-
--- names bound by a pattern, each paired with its OWN name-token `Loc` (§9.4) so a
--- param/local binder records at its own token, not the enclosing decl's loc.
--- `PVar`/`PAs` carry a real binder token from the parser; a punned record field
--- (`RecPatField name l None`) now carries the field-name token `Loc` too (#913
--- Inc 2b), so the `fb` (fallback) Loc is used only for compiler-synthetic binders.
-patBinders : Loc -> Pat -> List (String, Loc)
-patBinders _ (PVar x l _) = if x == guardMissName then [] else [(x, l)]
-patBinders _ PWild = []
-patBinders _ (PLit _) = []
-patBinders fb (PCon _ _ ps) = flatMap (patBinders fb) ps
-patBinders fb (PCons a b) = patBinders fb a ++ patBinders fb b
-patBinders fb (PTuple ps) = flatMap (patBinders fb) ps
-patBinders fb (PList ps) = flatMap (patBinders fb) ps
-patBinders fb (PAs x l _ p) = (x, l) :: patBinders fb p
-patBinders fb (POr ps) = flatMap (patBinders fb) ps
-patBinders _ (PRng _ _ _) = []
-patBinders fb (PRec _ _ fields _) = flatMap (recFieldBinders fb) fields
-patBinders fb (PAnn p _ | PLoc _ p) = patBinders fb p
-
-recFieldBinders : Loc -> RecPatField -> List (String, Loc)
-recFieldBinders _ (RecPatField name l _ None) = [(name, l)]
-recFieldBinders fb (RecPatField _ _ _ (Some p)) = patBinders fb p
-
--- a `let` group's binder with its first clause's name token; [loc] stands in for a
--- binding a tool synthesised.
-letBindSite : Loc -> LetBind -> (String, Loc)
-letBindSite loc (LetBind n _ site _) = (n, realLocOr loc site)
-
-realLocOr : Loc -> Loc -> Loc
-realLocOr fb (l@(Loc _ line _ _ _)) = if line > 0 then l else fb
-
--- the token of [name], [len] codepoints long, that ends where [loc] does.
-endToken : String -> Loc -> Loc
-endToken name (Loc uri _ _ el ec) = Loc uri el (ec - stringLength name) el ec
-
--- the last segment of the possibly dotted [name] written at the start of [loc].
-headToken : String -> Loc -> Loc
-headToken name (Loc uri sl sc _ _) =
-  let end = sc + stringLength name
-  Loc uri sl (end - stringLength (lastSegment name)) sl end
-
-lastSegment : String -> String
-lastSegment name = match splitLast (splitOnChar '.' name)
-  Some (_, bare) => bare
-  None => name
 
 -- innermost-first scope lookup (shadowing: first frame wins).  Every frame hop
 -- and every element comparison is `bump`ed, so the frame-stack walk (an O(nesting
@@ -778,12 +281,6 @@ resolveIface w name = resolveIn w nsIface name
 ifaceModId : W -> String -> String
 ifaceModId w ifaceName = keyModId (resolveIface w ifaceName)
 
--- First component of a BinderKey (`<mid>\t<ns>\t<name>`).  `sep` is that TAB.
-keyModId : String -> String
-keyModId k = match splitOnChar '\t' k
-  mid :: _ => mid
-  [] => k
-
 -- ── the expression walk (mirrors resolve.mdk stampExpr's frame-stack shape) ──
 -- `curLoc` is the location of the nearest enclosing `ELoc` wrapper — the parser
 -- wraps every atom (incl. every `EVar`) in one, so a leaf `EVar`/`ECon` sees its
@@ -950,15 +447,6 @@ memberToken w f end =
     ((line, col) =>
       Loc (uriOf w) line (col + 1) line (col + 1 + stringLength f))
     end
-
--- where [e]'s source ends, when a span in it says so.
-exprEnd : Expr -> Option (Int, Int)
-exprEnd (ELoc (Loc _ _ _ el ec) _) = Some (el, ec)
-exprEnd (EFieldAccess e f _) =
-  map ((line, col) => (line, col + 1 + stringLength f)) (exprEnd e)
--- Bound: a record expression whose end no span states makes the field a loose use.
--- lint-disable-next-line rule-walker-wildcard
-exprEnd _ = None
 
 qualifierOf : W -> Expr -> Option String
 qualifierOf _ (EVar a) = if headIsUpper a then Some a else None
@@ -1160,9 +648,6 @@ walkFieldPat w (RecPatField f loc _ pat) =
         recordLoose w key f
       walkPatNames w p
 
-startLineOf : Loc -> Int
-startLineOf (Loc _ line _ _ _) = line
-
 -- ── type walk (TyCon carries its OWN Option Loc — no curLoc threading needed) ─
 walkTy : W -> Loc -> Ty -> Unit
 walkTy w curLoc x0 = go x0
@@ -1203,9 +688,6 @@ walkTy w curLoc x0 = go x0
       each (walkEffect w) atoms
       each (recordInert w) tails
     go (TyAuth terms _) = each (walkTerm w) terms
-
-isTupleHead : String -> Bool
-isTupleHead name = startsWith "__tuple" name
 
 walkEffect : W -> EffAtomTy -> Unit
 walkEffect w (EffAtomTy { eatLabel, eatLoc, eatParam, ... }) =
@@ -1305,14 +787,6 @@ uriOf (W _ _ uri _ _ _) = uri
 locWithUriOf : W -> Loc -> Loc
 locWithUriOf w l = withUri (uriOf w) l
 
--- a prop param paired with its OWN name-token `Loc` (#913 Inc 2b): renaming a
--- prop param must land on its token, not the prop's DProp decl loc.
-ppNameLoc : PropParam -> (String, Loc)
-ppNameLoc (PropParam n l _ _) = (n, l)
-
-ifName : IfaceMethod -> String
-ifName (IfaceMethod n _ _ _) = n
-
 -- ── def collection (top-level binders, with real #331 name Locs) ─────────────
 -- a def entry: (namespace, name, key, defLoc, isPub, whether defLoc is the name's own
 -- token rather than its declaration's).
@@ -1357,11 +831,6 @@ declareSignature ctx expSet site d = match bareDecl d
   }
   _ => ()
 
--- a declaration without its attributes.
-bareDecl : Decl -> Decl
-bareDecl (DAttrib _ inner) = bareDecl inner
-bareDecl d = d
-
 -- An interface's `nsIface` entry repeats its `nsTy` one, so it is no declaration.
 declareEntry : Ctx -> Declared -> Bool -> DefEntry -> Unit
 declareEntry ctx site iface (DefEntry ns name key loc pub exact) =
@@ -1381,11 +850,6 @@ declare : Ctx -> Declared -> Unit
 declare ctx row =
   bump ctx
   ctx.declared := row :: !ctx.declared
-
-isInterface : Decl -> Bool
-isInterface d = match bareDecl d
-  DInterface { ... } => True
-  _ => False
 
 isMember : String -> Bool
 isMember ns = ns == nsCtor || ns == nsField || ns == nsMethod
@@ -1451,11 +915,6 @@ collectLetNames ctx s xs0 = go xs0
     go ((LetBind n _ _ _) :: rest) =
       hmSetC ctx s n ()
       go rest
-
-nameLocOf : String -> DeclPos -> Loc
-nameLocOf uri p = match declPosNameLoc p
-  Some l => withUri uri l
-  None => dummyLoc uri
 
 -- Record every def entry for one decl into `defs`/`occ` and return them (for the
 -- module's own env + export tables).  A constructor, a short-form record's field and an
@@ -1730,20 +1189,6 @@ recordSigName w decl0 loc = go decl0
     go (DAttrib _ inner) = go inner
     go _ = ()
 
--- A decl's CHILD name-token `Loc`s (one per interface/impl method clause head,
--- per data variant, …), re-based onto this module's uri.  `None` where the
--- parser could not pin a token (`declChildSpansOf` is defensively partial).
--- Called ONLY from the `DImpl` arm below and `defsOfDecl`'s `DInterface` arm
--- (#1013): Medaka is strict, so computing it for every decl and discarding it for
--- all but those two would allocate a fresh list per `data`/`newtype` in the
--- project for nothing.
-childLocsOf : String -> DeclPos -> List (Option Loc)
-childLocsOf uri p = map (mapChildLoc uri) (declPosChildLocs p)
-
-mapChildLoc : String -> Option Loc -> Option Loc
-mapChildLoc _ None = None
-mapChildLoc uri (Some l) = Some (withUri uri l)
-
 -- ── impl-method clause heads (#1002) ────────────────────────────────────────
 -- An `impl`'s method heads are recorded as NEITHER a def nor a use by default — the
 -- def pass returns `[]` for `DImpl` and the body walk discards the method NAME —
@@ -1876,16 +1321,6 @@ recordImplIfaceUse w iface (Some l) =
     (ifaceTyKey (resolveIface w iface))
     (uriOf w)
     (endToken (lastSegment iface) (locWithUriOf w l))
-
--- `<mid>\tiface\t<name>` -> `<mid>\tty\t<name>`.
-ifaceTyKey : String -> String
-ifaceTyKey k = match splitOnChar '\t' k
-  mid :: _ :: name :: _ => mkKey mid nsTy name
-  _ => k
-
-childLocOr : Loc -> Option Loc -> Loc
-childLocOr fb None = fb
-childLocOr _ (Some l) = l
 
 recordImplHead : W -> String -> String -> Loc -> Unit
 recordImplHead w ifaceMid n loc =
@@ -2046,17 +1481,6 @@ whenPub ctx mid ns name key False =
 addPrivate : Ctx -> String -> String -> String -> String -> Unit
 addPrivate ctx mid ns name originKey = addEntry ctx True mid ns name originKey
 
--- the origin key of `o` in `srcMod` as seen by importer `me`: its exports, and
--- for the subject's own test sibling also its private names.
-originFor : Ctx -> String -> String -> String -> String -> Option String
-originFor ctx me srcMod ns o =
-  let slot = mkKey srcMod ns o
-  match originIn ctx False slot
-    Some k => Some k
-    None => match viewFor ctx.sibs me srcMod
-      FullView => originIn ctx True slot
-      ExportedView => None
-
 -- record `<mid> exports <name>@<ns>` with origin key, both in the flat originOf
 -- map (O(1) member lookup) and the per-module list (wildcard enumeration).
 addExport : Ctx -> String -> String -> String -> String -> Unit
@@ -2149,14 +1573,6 @@ exportedRows : Ctx -> String -> String -> List String -> List NameRow
 exportedRows ctx srcMod o =
   filterMap (ns => map (NameRow ns o) (originIn ctx False (mkKey srcMod ns o)))
 
-namespaces : List String
-namespaces = nsCtor :: plainNamespaces
-
--- The namespaces a plain member or a dotted name binds: it brings no constructor
--- (docs/spec/SYNTAX.md's import table).
-plainNamespaces : List String
-plainNamespaces = [nsVal, nsTy, nsIface, nsMethod, nsEffect]
-
 -- What a wildcard import of [mid] binds, from the rows it exports and, for its test
 -- sibling, the rows [hidden] it keeps to itself: its own declaration of a name settles
 -- the name in its namespace (docs/spec/SHADOW-SEMANTICS.md L10(a)).  Two methods both
@@ -2228,9 +1644,6 @@ importLabelRows sc d = match importPathOf d
 unboundRows : ImportScope -> List NameRow -> List NameRow
 unboundRows sc rows =
   filter (row => isNone (hmGetC sc.impCtx sc.impEnv (importRowKey row))) rows
-
-importRowKey : NameRow -> String
-importRowKey row = scopeSlot row.ns row.name
 
 importAliases : ImportScope -> List Decl -> Unit
 importAliases _ [] = ()
@@ -2587,80 +2000,8 @@ getSrc read path = match read path
     Ok s => Some s
     Err _ => None
 
-newCtx : List SiblingPair -> Ctx
-newCtx sibs = Ctx {
-  defs = hmNew (),
-  refs = hmNew (),
-  occ = hmNew (),
-  originOf = hmNew (),
-  modExp = hmNew (),
-  privOrigin = hmNew (),
-  modPriv = hmNew (),
-  sibs = sibs,
-  tyCtors = hmNew (),
-  tyOrigins = hmNew (),
-  ifaceMethods = hmNew (),
-  defSeen = hmNew (),
-  prelude = hmNew (),
-  looseIn = hmNew (),
-  declared = Ref [],
-  impls = Ref [],
-  imports = hmNew (),
-  modules = hmNew (),
-  aliases = hmNew (),
-  renames = hmNew (),
-  spans = hmNew (),
-  modLabels = hmNew (),
-  recordCtors = hmNew (),
-  span = Ref (0, 0),
-  opCnt = Ref 0,
-  fresh = Ref 0,
-  scopeLog = Ref [],
-  scopeReads = Ref [],
-  reader = "",
-}
-
--- [ctx] with tables of its own for what module [mid] records, and the scope of
--- [ctx].  A local's key names its module, so its number starts again here.
-ownRows : Ctx -> String -> Ctx
-ownRows ctx mid = { ctx |
-  defs = hmNew (),
-  refs = hmNew (),
-  occ = hmNew (),
-  defSeen = hmNew (),
-  looseIn = hmNew (),
-  declared = Ref [],
-  impls = Ref [],
-  imports = hmNew (),
-  modules = hmNew (),
-  aliases = hmNew (),
-  renames = hmNew (),
-  spans = hmNew (),
-  span = Ref (0, 0),
-  fresh = Ref 0,
-  scopeLog = Ref [],
-  scopeReads = Ref [],
-  reader = mid ++ sep,
-}
-
 emptyIndex : Unit -> RefIndex
 emptyIndex _ = indexOf (newCtx [])
-
-indexOf : Ctx -> RefIndex
-indexOf ctx = RefIndex {
-  defs = ctx.defs,
-  refs = ctx.refs,
-  occ = ctx.occ,
-  looseIn = ctx.looseIn,
-  declared = !ctx.declared,
-  impls = !ctx.impls,
-  imports = ctx.imports,
-  modules = ctx.modules,
-  aliases = ctx.aliases,
-  renames = ctx.renames,
-  spans = ctx.spans,
-  ops = !ctx.opCnt,
-}
 
 -- ── PUBLIC API (what the Stage-1 tools call) ─────────────────────────────────
 
@@ -3098,7 +2439,7 @@ importsOf plan path = match plan.plSources.siHeld path
   _ => map ((decls, _) => directImportIds decls) (parseOf plan path)
 
 -- A module of a plan: its id, its file and the ids of the modules it imports.
-data PlannedModule = PlannedModule {
+public export data PlannedModule = PlannedModule {
   modId : String,
   path : String,
   imports : List String,
@@ -3245,60 +2586,3 @@ export
 buildRefIndexProjectDisk : String -> String -> String -> <IO> RefIndex
 buildRefIndexProjectDisk projectRoot runtimeSrc coreSrc =
   buildRefIndexProject noOverride projectRoot runtimeSrc coreSrc
-
--- EVERY definition site of a binder; `[]` if it is not defined inside the
--- project.  Usually one, but a MULTI-CLAUSE top-level function has one per clause
--- head (#964) and an interface METHOD has one per impl clause head on top of its
--- declaration (#1002) — all under the same key (see the module header).
--- Duplicate-free by construction (`pushDef`).  O(#def sites for the key), never
--- project-sized.
---
--- ORDER is RECORD order, which is source order for the clause heads of one
--- function but interface-declaration-then-impl-heads for a method (the def pass
--- runs over a module before the body walk does, and modules are indexed
--- dependency-first).  It is deterministic, but a caller that needs positional
--- order must sort — `ordered` (compiler/tools/agent_symbols.mdk) sorts by
--- (path, line, col) before emitting, which is why the tool output is stable.
---
--- There is deliberately NO single-site `defOf` companion.  It had zero callers,
--- and the shorter, more obvious name returning ONE head is exactly the footgun
--- that produced #964 — a caller that genuinely wants one location should say so
--- at the call site rather than reach for the name that looks like the default.
-export
-defsOf : RefIndex -> String -> List (String, Loc)
-defsOf idx key = match hmGet key idx.defs
-  Some r => reverse !r
-  None => []
-
--- Every use site of a binder, in source order.  O(#uses).
-export
-usesOf : RefIndex -> String -> List (String, Loc)
-usesOf idx key = match hmGet key idx.refs
-  Some r => reverse !r
-  None => []
-
--- Total O(1) build-op count (hash gets/sets + list pushes) — the perf-gate
--- signal.  Linear build ⇒ this ~doubles when the project doubles.
-export
-riOps : RefIndex -> Int
-riOps idx = idx.ops
-
--- All indexed binder keys (defs).  For probes / Stage-1 enumeration.  O(#defs).
-export
-allDefKeys : RefIndex -> List String
-allDefKeys idx = hmKeys idx.defs
-
--- The number of occurrences a question about a place in `uri` scans (that file's own
--- occurrence-list length).  This is the exact work a query does — a per-query
--- re-walk would grow with the whole project; a correct index keeps it O(clicked
--- file).  The scaling gate holds this FLAT as project size grows.
-export
-occCountFor : RefIndex -> String -> Int
-occCountFor idx uri = match hmGet uri idx.occ
-  Some r => length !r
-  None => 0
-
-joinDotL : List String -> String
-joinDotL [] = ""
-joinDotL [x] = x
-joinDotL (x :: rest) = "\{x}.\{joinDotL rest}"

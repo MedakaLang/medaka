@@ -27,58 +27,20 @@ import tools.packed_index.{
 import tools.doc.{docsAbove}
 import tools.index_entry.{decodeEntry, encodeEntry}
 import tools.index_store.{checkoutOf, keptScopes, pruneStore, scopeOf, storeIn}
-import tools.refindex.{Held(..), ImplSite(..)}
+import tools.refindex.{Held(..)}
+import tools.refindex_data.{ImplSite(..)}
 import hash_map as HashMap
 import array.{get as textAt}
 import tools.agent_symbols.{
-  locLine,
-  Kept(..),
-  Source(..),
-  allSymbols,
-  implSites,
-  importsByModule,
-  packedIndexOf,
-  projectSources,
-  Answer(..),
-  Coverage(..),
-  Detail(..),
-  Filter(..),
-  HandleError(..),
-  Implementation(..),
-  References(..),
-  Scope(..),
-  Site(..),
-  Snapshot(..),
-  Symbol(..),
-  SymbolKind(..),
-  Target(..),
-  coverageOf,
-  declarationText,
-  definitionSite,
-  detailsOf,
-  handleOf,
-  identifierTokens,
-  implementations,
-  kindName,
-  leftOver,
-  lineAt,
-  named,
-  Session,
-  flushStores,
-  newSession,
-  openSnapshot,
-  rootOf,
-  snapshotWith,
-  pathInSnapshot,
-  references,
-  resolveHandle,
-  search,
-  siteOrder,
-  snapshotId,
-  sourceText,
-  targetAt,
-  tokenAt,
-  unaccounted,
+  locLine, Kept(..), Source(..), allSymbols, implSites, importsByModule,
+  packedIndexOf, projectSources, Answer(..), Coverage(..), Detail(..),
+  Filter(..), HandleError(..), Implementation(..), References(..), Scope(..),
+  Site(..), Snapshot(..), Symbol(..), SymbolKind(..), Target(..), coverageOf,
+  declarationText, definitionSite, detailsOf, handleOf, identifierTokens,
+  implementations, kindName, leftOver, lineAt, named, Session, flushStores,
+  newSession, openSnapshot, rootOf, snapshotWith, pathInSnapshot, references,
+  resolveHandle, search, siteOrder, snapshotId, sourceText, targetAt, tokenAt,
+  unaccounted
 }
 
 import tools.mcp_navigation.{

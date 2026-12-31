@@ -14,20 +14,10 @@ import hash_map as H
 import list.{reverse, unique}
 import string.{join, split}
 import tools.index_wire.{
-  Reader,
-  Writer,
-  failed,
-  getCount,
-  getInt,
-  getInts,
-  getNatural,
-  getTexts,
-  putInt,
-  putInts,
-  putNatural,
-  putTexts,
+  Reader, Writer, failed, getCount, getInt, getInts, getNatural, getTexts,
+  putInt, putInts, putNatural, putTexts
 }
-import tools.refindex.{LooseUse(..), RefIndex(..)}
+import tools.refindex_data.{LooseUse(..), RefIndex(..)}
 
 -- [pxTexts] are the binder keys and the names of loose uses, each a number.  [pxSites]
 -- holds the definitions, uses and import members of key `k` from row `pxSiteStart[k]`;

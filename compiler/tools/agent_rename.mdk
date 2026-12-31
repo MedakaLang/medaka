@@ -27,50 +27,21 @@ import support.source_index.{
   indexSource, offsetToSourcePosition, sourcePositionToOffset
 }
 import tools.agent_symbols.{
-  Coverage(..),
-  Implementation(..),
-  References(..),
-  Site(..),
-  Snapshot,
-  Source(..),
-  Symbol(..),
-  SymbolKind(..),
-  Target(..),
-  Tok(..),
-  allSymbols,
-  coverageOf,
-  declarationText,
-  definitionSite,
-  codeTokens,
-  implSites,
-  implementations,
-  isBuiltinName,
-  kindName,
-  followsDot,
-  leftOver,
-  ordered,
-  manifests,
-  packedIndexOf,
-  projectSources,
-  reachedWith,
-  refField,
-  readersOnce,
-  withTwin,
-  references,
-  snapshotRoot,
-  sourceText,
-  unaccounted,
-  unknownInExamples,
-  withTexts,
+  Coverage(..), Implementation(..), References(..), Site(..), Snapshot,
+  Source(..), Symbol(..), SymbolKind(..), Target(..), Tok(..), allSymbols,
+  coverageOf, declarationText, definitionSite, codeTokens, implSites,
+  implementations, isBuiltinName, kindName, followsDot, leftOver, ordered,
+  manifests, packedIndexOf, projectSources, reachedWith, refField, readersOnce,
+  withTwin, references, snapshotRoot, sourceText, unaccounted,
+  unknownInExamples, withTexts
 }
 import tools.field_uses.{FieldCheck(..), renamedAmong, settle, undecidedAll}
 import tools.diagnostic_delta.{Finding(..)}
 import tools.packed_index.{
   TokenRow(..), allLooseUses, looseUsesNamed, packedTexts, tokenRowsIn
 }
-import tools.refindex.{
-  ImplSite(..), LooseUse(..), nsCtor, nsEffect, nsField, nsTy
-}
+import tools.refindex_data.{ImplSite(..), LooseUse(..)}
+import tools.refindex_keys.{nsCtor, nsEffect, nsField, nsTy}
 import tools.source_edits.{Replacement(..)}
 import tools.text_edits.{FileEdit(..), TextEdit(..), editFile}
 

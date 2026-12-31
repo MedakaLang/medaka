@@ -18,39 +18,16 @@ import crypto.sha256_fast as Sha256Fast
 import frontend.ast.{Loc(..)}
 import hash_map.{HashMap, insertInPlace as hmSet, keys as hmKeys, new as hmNew}
 import tools.index_wire.{
-  Reader,
-  Writer,
-  failed,
-  finished,
-  getBool,
-  getInt,
-  getList,
-  getNatural,
-  getOption,
-  getText,
-  newReaderBelow,
-  newWriter,
-  putBool,
-  putInt,
-  putList,
-  putNatural,
-  putOption,
-  putText,
-  refuse,
-  writtenBelow,
+  Reader, Writer, failed, finished, getBool, getInt, getList, getNatural,
+  getOption, getText, newReaderBelow, newWriter, putBool, putInt, putList,
+  putNatural, putOption, putText, refuse, writtenBelow
 }
 import tools.packed_index.{FilePack, getPack, putPack}
-import tools.refindex.{
-  Answer(..),
-  DeclForm(..),
-  Declared(..),
-  Held(..),
-  ImplSite(..),
-  Indexed(..),
-  NameRow(..),
-  ScopeRead(..),
-  ScopeWrite(..),
+import tools.refindex_context.{
+  Answer(..), NameRow(..), ScopeRead(..), ScopeWrite(..)
 }
+import tools.refindex_data.{DeclForm(..), Declared(..), ImplSite(..)}
+import tools.refindex.{Held(..), Indexed(..)}
 import tools.source_tokens.{Tok(..)}
 
 -- A use in a file of a name that no source declares, by namespace and name.

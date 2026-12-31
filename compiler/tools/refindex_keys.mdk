@@ -1,0 +1,127 @@
+-- compiler/tools/refindex_keys.mdk — the keys a reference index files a name under, by what
+-- the name resolves to and never by its spelling.
+-- `"<module>\t<namespace>\t<name>"` is a top-level name, by the module that declares it,
+-- and `"<module>\tlocal\t<name>\t<fresh id>"` a local one.  So an inner `g` is not the outer
+-- `g`, a name reached through `import m as A`, through `import m.{f as g}` or through a
+-- re-export has the key of its declaration, and equal names of two modules or two
+-- namespaces have two keys.
+
+import support.util.{splitOnChar}
+
+-- ── namespaces + key formation ───────────────────────────────────────────────
+-- separator: a TAB can appear in neither an identifier, a module id (dotted /
+-- slashed path), nor a namespace tag, so `mkKey` is injective.
+export
+sep : String
+sep = "\t"
+
+export
+nsVal : String
+nsVal = "val"
+
+export
+nsTy : String
+nsTy = "ty"
+
+export
+nsCtor : String
+nsCtor = "ctor"
+
+export
+nsField : String
+nsField = "field"
+
+export
+nsMethod : String
+nsMethod = "method"
+
+-- The INTERFACE namespace (#1044).  Deliberately separate from `nsTy`, and it is
+-- NOT a "rarer namespace we hope does not collide" — it is the namespace the
+-- LANGUAGE keeps interfaces in.  `resolve.mdk` carries `expInterfaces` as its own
+-- field of `ModuleExports`, built directly from `DInterface` decls
+-- ONLY, and `checkImplIface` admits an impl header solely on
+-- `omHasKey iface env.interfaces` — so `impl Foo P` where `Foo` is a `data` is
+-- rejected outright ("Unknown interface: Foo"), verified on the binary.  A data
+-- type therefore cannot be a legal impl header, and must not occupy this slot.
+--
+-- NO def site is ever recorded under this namespace: it exists only to carry an
+-- interface's ORIGIN through useEnv/exports/re-exports.  An interface's own name
+-- keeps its single `nsTy` def entry (that is the token `walkTy` occurrences and a
+-- rename must edit); a second recorded binder at the same span would give
+-- two answers for one click.
+export
+nsIface : String
+nsIface = "iface"
+
+export
+nsEffect : String
+nsEffect = "effect"
+
+-- What a name that is no binder's use is filed under: a type variable, a segment of a
+-- module path, a parameter's label in a type.  Its tokens are accounted for, and no
+-- symbol is answered for them.
+export
+nsInert : String
+nsInert = "inert"
+
+export
+inertKey : String
+inertKey = mkKey "" nsInert ""
+
+-- The scope slot of a name.  A value and an interface method are one kind of bare
+-- name (docs/spec/SHADOW-SEMANTICS.md L1-L5), so they share a slot and the nearest
+-- rung wins whichever of the two it declares.
+export
+scopeSlot : String -> String -> String
+scopeSlot ns name = (if ns == nsMethod then nsVal else ns) ++ sep ++ name
+
+-- a top-level / exported binder key.
+export
+mkKey : String -> String -> String -> String
+mkKey modId ns name = modId ++ sep ++ ns ++ sep ++ name
+
+-- an EXTERNAL (prelude / out-of-project / unresolved) fallback key.  Still keyed
+-- by (ns, name) so uses of the SAME external name group under one key; carries no
+-- def site of its own, which is exactly right for F1 intra-project scope.
+--
+-- One deliberate exception (#1002): an `impl` whose INTERFACE NAME does not
+-- resolve records its method clause heads under `mkKey "?ext" nsMethod n`, which
+-- is byte-identical to `extKey nsMethod n`.  Those heads are inside the project,
+-- so reporting them is F1-correct.  Note this is reached only when the interface
+-- itself is unresolvable — a broken program — NOT merely because the method name
+-- was not imported; `ifaceModId` keys off the interface name the impl header
+-- spells, which an impl always has in scope.  Two unknown interfaces sharing a
+-- method name do merge here; that is the degenerate case, not the ordinary one.
+export
+extKey : String -> String -> String
+extKey ns name = "?ext\{sep}\{ns}\{sep}\{name}"
+
+-- First component of a BinderKey (`<mid>\t<ns>\t<name>`).  `sep` is that TAB.
+export
+keyModId : String -> String
+keyModId k = match splitOnChar '\t' k
+  mid :: _ => mid
+  [] => k
+
+-- `<mid>\tiface\t<name>` -> `<mid>\tty\t<name>`.
+export
+ifaceTyKey : String -> String
+ifaceTyKey k = match splitOnChar '\t' k
+  mid :: _ :: name :: _ => mkKey mid nsTy name
+  _ => k
+
+export
+namespaces : List String
+namespaces = nsCtor :: plainNamespaces
+
+-- The namespaces a plain member or a dotted name binds: it brings no constructor
+-- (docs/spec/SYNTAX.md's import table).
+export
+plainNamespaces : List String
+plainNamespaces = [nsVal, nsTy, nsIface, nsMethod, nsEffect]
+
+export
+joinDotL : List String -> String
+joinDotL [] = ""
+joinDotL [x] = x
+joinDotL (x :: rest) = "\{x}.\{joinDotL rest}"
