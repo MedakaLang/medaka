@@ -61,6 +61,7 @@ import backend.trmc_analysis.{
   TrmcVerdicts(..),
   SelfRef(..),
   DispGroup,
+  TrmcSubject(..),
   trmcEligible,
   FnHooks(..),
   detectDispatchGroups,
@@ -463,10 +464,7 @@ clausesTrmc ctors self clauses =
   arity > 0
     && dictUniformClauses clauses
     && trmcEligible
-      (isCtorIn ctors)
-      (ctorArityIn ctors)
-      self
-      arity
+      (TrmcSubject (isCtorIn ctors) (ctorArityIn ctors) self arity)
       (map clausePair clauses)
 
 selfTrmcBind : OrdMap Int -> CBind -> Bool

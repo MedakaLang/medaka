@@ -137,8 +137,8 @@ import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), emitterCall
 }
 import backend.trmc_analysis.{
-  flattenApp, freeVars, bindNames, isCtorTail, isSelfSatApp, selfFree,
-  consTailArgs, ctorTailName, ctorTailLeadFields, ctorTailSelfIdx,
+  flattenApp, freeVars, bindNames, TrmcSubject(..), isCtorTail, isSelfSatApp,
+  selfFree, consTailArgs, ctorTailName, ctorTailLeadFields, ctorTailSelfIdx,
   dispIsBaseLeaf, dispCallee, dispSaturates, lastStmtExpr
 }
 import frontend.ast.{
@@ -3167,7 +3167,7 @@ emitTrmcLeaf : Emit -> OrdMap (String, LTy) -> CExpr -> Unit
 emitTrmcLeaf e env ex = match !e.trmcCtx
   TrmcOff => emitValueRet e env ex
   TrmcOn self arity destSlot loopL exitL pslots =>
-    if isCtorTail (isCtor e) (ctorArity e) self arity ex then
+    if isCtorTail (TrmcSubject (isCtor e) (ctorArity e) self arity) ex then
       emitTrmcCtor
         e
         env

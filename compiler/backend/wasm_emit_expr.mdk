@@ -14,7 +14,7 @@ import backend.wasm_demand as WD
 import backend.trmc_analysis.{
   SelfRef(..), clauseArityOf, consTailArgs, ctorTailIsCons, ctorTailLeadFields,
   ctorTailName, dispCallee, dispIsBaseLeaf, dispSaturates, flattenApp, freeVars,
-  freeVarsClauses, isCtorTail, isSelfSatApp, selfFree
+  freeVarsClauses, TrmcSubject(..), isCtorTail, isSelfSatApp, selfFree
 }
 import ir.core_walk.{bindName, patBinders}
 import ir.let_group.{isValue}
@@ -1432,7 +1432,9 @@ emitWasmTrmcLeaf : Prog ->
   CExpr ->
   List String
 emitWasmTrmcLeaf prog env self arity pslots ctorSet loopLbl exitLbl e =
-  if isCtorTail (c => isCtor prog c) (c => ctorArity prog c) self arity e then
+  if isCtorTail
+    (TrmcSubject (c => isCtor prog c) (c => ctorArity prog c) self arity)
+    e then
     -- `h :: t` builds the list's cell, a constructor the program calls `Cons` its own;
     -- all the leaves of one function build one type
     emitWasmTrmcCtor

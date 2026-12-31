@@ -5,7 +5,7 @@ import backend.wasm_symbol_names as WN
 import backend.trmc_analysis.{
   DispGroup(..), SelfRef(..), armBody, clauseBodyOf, ctorTailIsCons,
   FnHooks(..), ctorTailName, ctorTailSelfIdx, dispRootOf, dispSpineParts,
-  isCtorTail, lastStmtExpr
+  TrmcSubject(..), isCtorTail, lastStmtExpr
 }
 import frontend.ast.{Pat(..), Route(..)}
 import ir.core_ir.{CClause(..), CExpr(..)}
@@ -235,10 +235,7 @@ wTrmcCtorTailExprs prog self arity ex0 = go ex0
     go (CDecision _ arms _) = flatMap (a => go (armBody a)) arms
     go ex =
       if isCtorTail
-        (c => isCtor prog c)
-        (c => ctorArity prog c)
-        self
-        arity
+        (TrmcSubject (c => isCtor prog c) (c => ctorArity prog c) self arity)
         ex then
         [ex]
       else
