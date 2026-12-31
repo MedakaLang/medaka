@@ -3213,7 +3213,7 @@ reportImplHeadResidual mctx subject roots givens loc (iface, args) =
       (implGoalFixesHeadMsg subject pred fixed)
   else if isEmptyL
     (goalCandidates mctx omEmpty args (goalRows mctx iface args)) then
-    reportUndeterminedNoImpl mctx iface args loc
+    reportUndeterminedNoImpl mctx (PredAt iface args loc)
 
 methodLevelConstraintMonos : List String ->
   Ty ->

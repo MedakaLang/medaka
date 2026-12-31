@@ -2550,7 +2550,7 @@ vecOblKey o =
 vecOblOfPred : ModuleCtx -> Bool -> List Int -> PredAt -> List VecObl
 vecOblOfPred mctx generalizing boundIds p = match boundTyvarIds boundIds p.args
   Some ids => [VecObl { voIface = p.iface, voIds = ids, voArgs = [] }]
-  None => residualVecObls mctx generalizing boundIds p.iface p.args p.loc
+  None => residualVecObls mctx generalizing boundIds p
 
 -- ── #1549: residual reduction at `gen` ──────────────────────────────────────
 -- DICT-SEMANTICS §4 `gen` makes a binding's principal context `P'` = "the predicates
@@ -2589,17 +2589,11 @@ vecOblOfPred mctx generalizing boundIds p = match boundTyvarIds boundIds p.args
 -- So hand the reduction a context whose `sxSite` is the obligation's OWN snapshotted span,
 -- as `checkNestedReqs` does; a walk outside a drain gets no site and the selector falls
 -- back rather than inheriting a stale span.
-residualVecObls : ModuleCtx ->
-  Bool ->
-  List Int ->
-  IfaceRef ->
-  List Mono ->
-  Option Loc ->
-  List VecObl
-residualVecObls mctx generalizing boundIds iface ds loc =
+residualVecObls : ModuleCtx -> Bool -> List Int -> PredAt -> List VecObl
+residualVecObls mctx generalizing boundIds goal =
   map
     keepBoundResidual
-    (residualBoundPreds (siteFor mctx) generalizing boundIds iface ds loc)
+    (residualBoundPreds (siteFor mctx) generalizing boundIds goal)
 
 -- `voArgs` is the ids-only `[]` for an all-bare residual and the whole vector for a
 -- mixed one: the same split `declaredOblOne` makes between its own arm and
