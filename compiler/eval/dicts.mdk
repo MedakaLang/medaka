@@ -1,0 +1,166 @@
+-- Runtime dictionaries: the one a route denotes, the super or `requires` dictionary
+-- inside another, and the method a route selects.
+
+import eval.dispatch.{narrowMethod}
+import eval.env.{lookupEnv}
+import eval.value.{Value(..), EvalEnv}
+import frontend.ast.{Route(..)}
+import frontend.route.{routeMemo, RouteMemo, routeOnce}
+import list.{drop, take}
+
+-- the concrete head tag an EMethodAt route narrows by: RKey is literal; RDict/
+-- RDictFwd forward the enclosing function's dict parameter; RNone leaves the
+-- VMulti for arg-tag fallback ("").
+export
+routeTag : EvalEnv (Value e) -> Route -> <e> String
+routeTag _ RNone = ""
+routeTag _ (RKey _ key _ _) = key
+routeTag env (RDict d) = match lookupEnv env d
+  VDict key _ _ => key
+  _ => ""
+routeTag env (RDictFwd d) = match lookupEnv env d
+  VDict key _ _ => key
+  _ => ""
+routeTag env (RProj r path) = match dictOfRoute env (RProj r path)
+  VDict key _ _ => key
+  _ => ""
+-- RScalar tags an EBinOp with its grounded scalar type (primitive arithmetic or
+-- an allowed comparison tag) for the backend; it is never a typeclass dispatch route, so eval
+-- never routes a method through it.
+routeTag _ (RScalar _) =
+  panic "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"
+
+-- build the runtime dictionary for one route: RKey builds a structured VDict
+-- carrying the impl's own requires dicts and its supers recursively (Phase 83/84
+-- #5); RDict/RDictFwd forward the enclosing dict param in full; RProj reads a
+-- super (or, past the supers, a `requires` dictionary) out of the dictionary its
+-- inner route denotes.  RNone is no dictionary.  The completeness judgment
+-- rejects such a slot in every program it reads (T-UNROUTED-DISPATCH, #3715), and
+-- a doctest example its injected elaboration rejects is reported without being
+-- forced (`renderOneExample`, tools/test_doctests.mdk).  A tree no judgment read (a
+-- check-rejected file's `test` blocks and props, which run untyped) can still
+-- reach here, and the slot stops evaluation rather than standing in.
+export
+dictOfRoute : EvalEnv (Value e) -> Route -> <e> Value e
+dictOfRoute env (route@(RKey _ _ _ _)) = builtDict env (routeMemo ()) route
+dictOfRoute env (RDict d) = match lookupEnv env d
+  VDict key reqs sups => VDict key reqs sups
+  _ => VDict "" [] []
+dictOfRoute env (RDictFwd d) = match lookupEnv env d
+  VDict key reqs sups => VDict key reqs sups
+  _ => VDict "" [] []
+dictOfRoute env (RProj r path) = projectDict (dictOfRoute env r) path
+dictOfRoute _ RNone =
+  panic
+    "an unrouted dictionary slot reached evaluation: the program does not type-check (T-UNROUTED-DISPATCH, #3715)"
+-- RScalar is a scalar-type binop tag (primitive arithmetic / comparison),
+-- never a dict route.
+dictOfRoute _ (RScalar _) =
+  panic "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"
+
+-- The dictionary [route] builds, one value for each node of the route.
+builtDict : EvalEnv (Value e) -> RouteMemo (Value e) -> Route -> <e> Value e
+builtDict env built (route@(RKey _ _ _ _)) = routeOnce built build route
+  where
+    build (RKey _ key reqs sups) =
+      VDict
+        key
+        (map (builtDict env built) reqs)
+        (map (builtDict env built) sups)
+    build other = dictOfRoute env other
+builtDict env _ route = dictOfRoute env route
+
+-- the super dictionary at [path] (direct-super indices, outermost first)
+projectDict : Value e -> List Int -> Value e
+projectDict d [] = d
+projectDict (VDict _ reqs sups) (i :: rest) = match drop i (sups ++ reqs)
+  s :: _ => projectDict s rest
+  [] => panic "dictionary projection past its fields"
+projectDict _ _ = panic "dictionary projection of a non-dictionary"
+
+-- narrow a method VMulti by a route, returning the narrowed value and any
+-- forwarded requires (non-empty only for RDictFwd return-position sites where the
+-- enclosing dict carries nested element dicts for the selected impl, Phase 83/84 #5).
+export
+methodAtNarrow : EvalEnv (Value e) ->
+  String ->
+  Value e ->
+  Route ->
+  <e> (Value e, List (Value e))
+-- RNone on an occurrence with no interface word leaves the value for arg-tag
+-- dispatch: that occurrence denotes a standalone.  An admitted-set occurrence check
+-- accepts carries its selecting declaration's word.  An occurrence that names its
+-- interface stops at `requireMethodRoute`.
+methodAtNarrow _ _ v RNone = (v, [])
+methodAtNarrow env method v (RKey _ key _ _) =
+  (narrowMethod env method v key, [])
+-- ARGSTAMP-UNIFY Phase 2+3 / genuine #21: under eval dict-threading an arg-position
+-- RDict site's narrowed impl method ALSO carries leading element-dict params
+-- (resolveArgStamps ran on eval too), so forward the dict's nested `reqs` exactly as
+-- RDictFwd does, as the emitters do from a dictionary's `requires` fields.  2-level nesting (`debug (List (List a))`) composes through this: the
+-- forwarded inner dict (`Debug (List Int)` = VDict "List" [VDict "Int"]) supplies the
+-- List impl method's leading `Debug Int` param.  Pre-unify RDict impl methods had NO
+-- dict slot (arg-tag), so reqs were discarded; now they need them.
+methodAtNarrow env method v (RDict d) = match lookupEnv env d
+  VDict key reqs _ => (narrowMethod env method v key, reqs)
+  _ => (v, [])
+methodAtNarrow env method v (RDictFwd d) = match lookupEnv env d
+  VDict key reqs _ => (narrowMethod env method v key, reqs)
+  _ => (v, [])
+-- A projected super dictionary narrows and forwards exactly as a dictionary
+-- parameter does.
+methodAtNarrow env method v (RProj r path) =
+  match dictOfRoute env (RProj r path)
+    VDict key reqs _ => (narrowMethod env method v key, reqs)
+    _ => (v, [])
+-- RScalar is a scalar-type binop tag (primitive arithmetic / comparison),
+-- never a dispatch route.
+methodAtNarrow _ _ _ (RScalar _) =
+  panic "unreachable: RScalar is a scalar-type binop tag, not a dispatch route"
+
+-- The route an interface-naming method occurrence carries is an instance or a
+-- given.  `RNone` there is a hole the checker rejects (T-UNROUTED-DISPATCH, #3715);
+-- it reaches evaluation only through a tree no verdict reads (see `dictOfRoute`),
+-- and the engine must not fill it by narrowing on the argument's tag.
+export
+requireMethodRoute : String -> String -> Route -> Route
+requireMethodRoute name iface RNone =
+  if iface == "" then
+    RNone
+  else
+    panic
+      "method `\{name}` of `\{iface}` reached evaluation with no route: the program is ill-typed, and check rejects it (T-UNROUTED-DISPATCH, #3715)"
+requireMethodRoute _ _ route = route
+
+-- The dictionary that selected an inherited default, which the default receives as
+-- its receiver: a dictionary route denotes it directly; a statically selected
+-- instance's is built from its word, its `requires` (the site's impl routes) and
+-- its supers.
+export
+receiverOf : EvalEnv (Value e) -> Route -> List Route -> <e> Value e
+receiverOf env (RKey _ key _ sups) implRoutes =
+  VDict key (map (dictOfRoute env) implRoutes) (map (dictOfRoute env) sups)
+receiverOf env route _ = dictOfRoute env route
+
+export
+narrowedWord : EvalEnv (Value e) -> Route -> Value e -> <e> String
+narrowedWord _ _ (VTypedImpl _ k _ _ _) = k
+narrowedWord env route _ = routeTag env route
+
+-- #413: a call site stamps the impl-`requires` dict routes UNCONDITIONALLY, but
+-- dict_pass only gives the impl method matching PARAMS when its body actually reads
+-- one (usesImplDict) — a terminal body like `impl S (List a) requires S a where
+-- s _ = 2` declares none.  Applying the route's dicts anyway feeds the DICT into the
+-- body's first value param (`s _ = 2` returns 2, then the real argument is applied to
+-- 2 → "applied non-function: 2").  The `awaitsArgs` guard above only rescues a
+-- NULLARY terminal body; one that still takes value params slips through.
+-- Emit never had this bug because it sizes the call from the DEFINITION (llvm_emit's
+-- dispatch chain loads only the matched impl's reqCount dicts).  Mirror that: keep
+-- only as many impl dicts as this impl method actually declared, i.e. [reqCount]
+-- (its leading dictionary parameters, the method-level ones not counted).  None
+-- (unknown callee — a default method has no ImplMethod entry) ⇒ unchanged.  Takes the already-looked-up count so the hot path scans the table
+-- once, not once per consumer.
+export
+implDictRoutes : Option Int -> List Route -> List Route
+implDictRoutes (Some reqCount) implRoutes = take reqCount implRoutes
+implDictRoutes None implRoutes = implRoutes
