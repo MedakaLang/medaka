@@ -621,6 +621,24 @@ test "arch_boundaries: types.tc_state closure matches its golden" =
 test "arch_boundaries: types.tc_env closure matches its golden" =
   closurePin "types.tc_env"
 
+test "arch_boundaries: types.tc_param_kinds closure matches its golden" =
+  closurePin "types.tc_param_kinds"
+
+test "arch_boundaries: types.tc_class_env closure matches its golden" =
+  closurePin "types.tc_class_env"
+
+test "arch_boundaries: types.tc_impl_env closure matches its golden" =
+  closurePin "types.tc_impl_env"
+
+test "arch_boundaries: types.tc_malformed_heads closure matches its golden" =
+  closurePin "types.tc_malformed_heads"
+
+test "arch_boundaries: types.tc_method_env closure matches its golden" =
+  closurePin "types.tc_method_env"
+
+test "arch_boundaries: types.tc_term_env closure matches its golden" =
+  closurePin "types.tc_term_env"
+
 test "arch_boundaries: types.tc_diag closure matches its golden" =
   closurePin "types.tc_diag"
 
@@ -859,6 +877,36 @@ test "arch_boundaries: types.tc_pat closure matches its golden" =
 
 test "arch_boundaries: types.tc_infer_records closure matches its golden" =
   closurePin "types.tc_infer_records"
+
+test "arch_boundaries: types.tc_expr_shape closure matches its golden" =
+  closurePin "types.tc_expr_shape"
+
+test "arch_boundaries: types.tc_match_checks closure matches its golden" =
+  closurePin "types.tc_match_checks"
+
+test "arch_boundaries: types.tc_literal_ranges closure matches its golden" =
+  closurePin "types.tc_literal_ranges"
+
+test "arch_boundaries: types.tc_discard closure matches its golden" =
+  closurePin "types.tc_discard"
+
+test "arch_boundaries: types.tc_slots closure matches its golden" =
+  closurePin "types.tc_slots"
+
+test "arch_boundaries: types.tc_application closure matches its golden" =
+  closurePin "types.tc_application"
+
+test "arch_boundaries: types.tc_operators closure matches its golden" =
+  closurePin "types.tc_operators"
+
+test "arch_boundaries: types.tc_infer_names closure matches its golden" =
+  closurePin "types.tc_infer_names"
+
+test "arch_boundaries: types.tc_signatures closure matches its golden" =
+  closurePin "types.tc_signatures"
+
+test "arch_boundaries: types.tc_local_binding closure matches its golden" =
+  closurePin "types.tc_local_binding"
 
 test "arch_boundaries: types.tc_infer closure matches its golden" =
   closurePin "types.tc_infer"
@@ -1707,6 +1755,12 @@ typecheckFamily = [
   "types.tc_mono",
   "types.tc_state",
   "types.tc_env",
+  "types.tc_param_kinds",
+  "types.tc_class_env",
+  "types.tc_impl_env",
+  "types.tc_malformed_heads",
+  "types.tc_method_env",
+  "types.tc_term_env",
   "types.tc_diag_text",
   "types.tc_diag",
   "types.tc_scope",
@@ -1731,6 +1785,16 @@ typecheckFamily = [
   "types.tc_groups",
   "types.tc_pat",
   "types.tc_infer_records",
+  "types.tc_expr_shape",
+  "types.tc_match_checks",
+  "types.tc_literal_ranges",
+  "types.tc_discard",
+  "types.tc_slots",
+  "types.tc_application",
+  "types.tc_operators",
+  "types.tc_infer_names",
+  "types.tc_signatures",
+  "types.tc_local_binding",
   "types.tc_infer",
   "types.tc_elab",
   "types.tc_global",

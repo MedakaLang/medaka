@@ -7,9 +7,9 @@
 -- Everything else the typechecker does is a `tc_*` module's: the per-module check is
 -- `types/tc_module.mdk`'s, interfaces, impls and coherence are `types/tc_global.mdk`'s, the
 -- dict-passing elaboration the backends consume is `types/tc_elab.mdk`'s, the expression
--- recursion and exhaustiveness are `types/tc_infer.mdk`'s and `types/tc_infer_records.mdk`'s,
+-- recursion is `types/tc_infer.mdk`'s, exhaustiveness is `types/tc_match_checks.mdk`'s,
 -- and the solver lives in the `tc_solve*` modules. `checkMatchExhaustive`
--- (`compiler/frontend/exhaust.mdk`) is called once per `EMatch` from `tc_infer`
+-- (`compiler/frontend/exhaust.mdk`) is called once per `EMatch` from `tc_match_checks`
 -- ([P-EXHAUST-IN-TYPECHECK]). Architecture doc: `compiler/types/ARCHITECTURE.md`.
 --
 -- Spec: TYPECHECK-CONTRACTS section 4, section 5; DICT section 7.1, section 8.
@@ -42,6 +42,12 @@
 -- is no second stamper order; `checkOne*` and `elaborateOneFacts`
 -- supply the one-module entry surface.
 
+import types.tc_method_env.{ifaceNamedMethodRows, importerMethodRows}
+import types.tc_impl_env.{
+  ieRowInst, ieRowMethodNames, ieRowOrd, ieRowsAll, ieRowTriple, instRefMid,
+  instRefSeq
+}
+import types.tc_class_env.{ceLookupAt, ceRowMethodNames, ceRowRequired}
 import types.tc_scheme.{
   instantiateTracked, recordSchemeCallObligations, lookupSchemeObls
 }
@@ -318,29 +324,11 @@ import types.tc_state.{
   noteInterners,
   raiseToHighWater,
   wMark,
+  emptyDeclEnvAcc,
 }
 import types.tc_env.{
-  aliasOwnAt,
-  aliasUniverseAt,
-  ceLookupAt,
-  ceRowMethodNames,
-  ceRowRequired,
-  declEnvModule,
-  emptyDeclEnvAcc,
-  funDefs,
-  ieRowInst,
-  ieRowMethodNames,
-  ieRowOrd,
-  ieRowsAll,
-  ieRowTriple,
-  ifaceNamedMethodRows,
-  ifaceTabKey,
-  instRefMid,
-  instRefSeq,
-  importerMethodRows,
-  namesToSet,
-  ordOfIndex,
-  publicDataDecls,
+  aliasOwnAt, aliasUniverseAt, funDefs, ifaceTabKey, namesToSet, ordOfIndex,
+  publicDataDecls
 }
 import types.tc_diag_text.{
   prependConflict,
@@ -364,18 +352,10 @@ import types.tc_decls_types.{
   populateEffectDomainsGraph,
 }
 import types.tc_decls.{
-  buildDeclEnvs,
-  dataEnvFromDeclsGo,
-  declEnvAccOf,
-  declEnvModulesFrom,
-  importerDefiners,
-  noExportsSeen,
-  privateModuleExports,
-  publicModuleExports,
-  siblingDepEnv,
-  stampGraphDecls,
-  tagModuleExports,
-  withDeclParamKinds,
+  buildDeclEnvs, dataEnvFromDeclsGo, declEnvAccOf, declEnvModulesFrom,
+  importerDefiners, noExportsSeen, privateModuleExports, publicModuleExports,
+  siblingDepEnv, stampGraphDecls, tagModuleExports, withDeclParamKinds,
+  declEnvModule
 }
 import types.tc_foreign.{externDecls, addExternNames, ffiExternTypeRowsWith}
 import types.tc_solve_entail.{

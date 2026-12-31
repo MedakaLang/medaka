@@ -16,8 +16,8 @@
 
 import test.{Expectation, expectAll, expectEqual}
 import frontend.ast.{Expr(..), FieldAssign(..), Lit(..), TyConOrigin(..)}
+import types.tc_term_env.{lookupRecordByName}
 import types.repr.{Mono(..), ppMono}
-import types.tc_env.{lookupRecordByName}
 import types.tc_infer_records.{
   assignedFieldNames,
   checkMissingFields,

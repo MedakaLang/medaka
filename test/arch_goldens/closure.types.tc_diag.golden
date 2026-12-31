@@ -39,9 +39,14 @@ types.runtime_types
 types.scopes
 types.solver_contract
 types.stored_reads
+types.tc_class_env
 types.tc_diag_text
 types.tc_env
+types.tc_impl_env
+types.tc_malformed_heads
+types.tc_method_env
 types.tc_mono
+types.tc_param_kinds
 types.tc_state
 types.tc_types
 types.type_spelling

@@ -1,0 +1,227 @@
+-- A value meets the slot it is stored in: an argument its parameter, a body its declared
+-- result, a member its container, a part of a new value the part the declared type names.  A
+-- slot that writes a bound holds the value to it.
+--
+-- Spec: EFFECTS section 2.3 and 4.1.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.tc_types.{ArgumentRead(..), TcEnv(..), ModuleCtx}
+import types.tc_mono.{
+  headTyconNameMono,
+  monoHasQualifier,
+  spineHeadsClash,
+  tyvarId,
+  monoHasArrowInSlot,
+  atSlots,
+  slotFor,
+}
+import types.tc_state.{
+  envAtIfSome,
+}
+import types.tc_diag.{erredDuring}
+import types.tc_unify.{
+  freshVar, unknownAtSlot, unifyIn, OperandOrder(..), unifyIntoOrd,
+  wantSlotAuthority
+}
+import types.tc_effects.{argumentAuthority}
+import types.tc_grants.{
+  recordValueFileBound,
+}
+import types.tc_groups.{exprLoc}
+import types.tc_infer_records.{
+  fieldTypeOf,
+}
+import frontend.ast.{Expr(..)}
+import types.repr.{Mono(..), normalize}
+import types.effect_authority.{
+  authDomainTop,
+}
+
+-- A composition passes its first function's result on with no expression of
+-- its own, so the first function is recorded as one whose result is stored at
+-- [slot] (EFFECTS-SEMANTICS §2.3).  Its own arrow is not a slot here.
+export
+resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
+resultStoredAt env first firstType slot = match normalize firstType
+  TFun dom row _ =>
+    recordValueFileBound env.teDyn.dcModule first (TFun dom row slot) firstType
+  _ => ()
+
+-- The head of a cons is stored at the element type of the list it makes.
+export
+storedAtHead : TcEnv -> Expr -> Mono -> Mono -> Unit
+storedAtHead env headExpr headType list = match normalize list
+  TApp _ elem => storedAt env [(headExpr, headType)] elem
+  _ => ()
+
+-- ── A new value meets a declared qualifier (EFFECTS-SEMANTICS §4.1) ───────
+-- A list, a tuple and an application build a value nothing else holds yet, so
+-- the declared type chooses the type each part is stored at
+-- before the parts are inferred, and each part then flows into its slot as an
+-- argument flows into a parameter: a literal under `List (String @"a/*")` is
+-- held to the bound by its own text.  Inferred parts first, the literal is a
+-- plain `String` by the time the declared type is met, and a plain `String`
+-- reaches the whole domain.
+--
+-- [built] is the type the new value has with its parts' types still open.  It
+-- takes [expected]'s arguments only when [expected] has a slot a part meets
+-- as a subtype (`givesSlots`) and the two have one head; any other pair keeps
+-- the plain order, and the caller's own check reports a mismatch as it always
+-- did.
+export
+builtAt : TcEnv -> Mono -> Mono -> Bool
+builtAt env built expected =
+  if givesSlots expected && meetsBuilt built expected then
+    unifyIn env.teDyn built expected
+    True
+  else
+    False
+
+-- Whether a declared type has a slot that a part meets as a subtype and not
+-- as the same type: one that writes a bound, or a function, whose row may
+-- hold more than the part performs.  Every other declared type is met by
+-- parts read first, with one answer either way.
+export
+givesSlots : Mono -> Bool
+givesSlots expected = monoHasQualifier expected || monoHasArrowInSlot expected
+
+-- A part that shows text and has no type for it (a literal, an append) is held
+-- to its slot as an argument is to a parameter, and is stored at the slot's
+-- type.  A part that has a type already, or none yet, keeps it, and the new
+-- value's type flows into the declared one as it does when the parts are read
+-- first.
+export
+partInto : TcEnv -> Expr -> Mono -> Mono -> Mono
+partInto env e slot actual = match normalize actual
+  TQual _ _ | TVar _ => actual
+  _ => checkedInto (inArgumentBuilt env) e slot actual
+
+-- [env] for holding a part to its slot: a mismatch there is inside the
+-- argument being built, if one is, and says which parameter that is.
+inArgumentBuilt : TcEnv -> TcEnv
+inArgumentBuilt env = match env.teDyn.dcBuilding
+  Some (callee, domain) => { env |
+    teDyn = { env.teDyn |
+      dcCallee = callee,
+      dcArgument = Some (PartOfArgument domain),
+    },
+  }
+  None => env
+
+-- Whether [res], the type an application builds, can be read against
+-- [expected]: the two have one head, [res] is still a parameter, or both are
+-- functions whose results can.
+export
+meetsBuilt : Mono -> Mono -> Bool
+meetsBuilt res expected = match (normalize res, normalize expected)
+  (TFun _ _ a, TFun _ _ b) => meetsBuilt a b
+  _ =>
+    (isSome (headTyconNameMono expected) || isApplied expected)
+      && not (spineHeadsClash res expected)
+
+-- A type applied to an argument, whatever its head: `f a` with `f` still open.
+isApplied : Mono -> Bool
+isApplied t = match normalize t
+  TApp _ _ => True
+  _ => False
+
+-- [dom], the type of a parameter that is a function, with the type it returns
+-- read at what [expected] gives each parameter of the type the application
+-- builds (`atSlots`): the lambda passed for it returns a value the application
+-- stores there.  A parameter that is itself one of those parameters stays
+-- open, so the lambda keeps parameters of its own and joins a named function
+-- stored beside it.
+export
+returningAtSlots : Option Mono -> Mono -> Mono -> Mono
+returningAtSlots None _ dom = dom
+returningAtSlots (Some res) expected dom = match normalize dom
+  TFun a row b => TFun a row (returning b)
+  _ => dom
+  where
+    returning t = match normalize t
+      TFun a row b => TFun a row (returning b)
+      other => atSlots res expected other
+
+-- The type [expected] gives a constructor's parameter [dom], when [dom] is
+-- still one of the parameters of the type the constructor builds.
+export
+parameterSlot : Mono -> Option Mono -> Mono -> Option Mono
+parameterSlot dom built expected = match (normalize dom, built)
+  (TVar cell, Some res) => slotFor (tyvarId cell) res expected
+  _ => None
+
+export
+isArrow : Mono -> Bool
+isArrow t = match normalize t
+  TFun _ _ _ => True
+  _ => False
+
+-- the function's first parameter type (the lambda's expected type), or a fresh
+-- var when `ft` is not yet a concrete arrow (then nothing is pushed; the trailing
+-- `unify ft (TFun xt …)` reconciles).
+export
+funDomain : ModuleCtx -> Mono -> Mono
+funDomain _mctx (TFun a _ _) = a
+funDomain mctx _ = freshVar mctx ()
+
+-- The argument flows into the callee's domain.  A qualified domain also
+-- receives the argument's abstraction as a lower bound of its authority: this
+-- is the one route by which an argument determines an effect's parameter,
+-- whatever the callee's name, position or implementation.
+export
+argumentInto : TcEnv -> Option Expr -> Mono -> Mono -> Unit
+argumentInto env arg dom xt = argumentIntoOrd SlotFirst env arg dom xt
+
+-- [order] is only the operand order a plain type mismatch names the two
+-- sides in: a call argument names the slot first, a supplied record field the
+-- value first, as their `unify`s did.
+export
+argumentIntoOrd : OperandOrder -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
+argumentIntoOrd order env arg dom xt =
+  match arg
+    Some e => recordValueFileBound env.teDyn.dcModule e dom xt
+    None => ()
+  match normalize dom
+    TQual d q =>
+      unknownAtSlot env.teDyn xt d q
+      -- A value of another type is reported as that, and has no authority to
+      -- hold to the slot's.
+      let (mistyped, _) = erredDuring env.teDyn.dcModule (_ =>
+        unifyIntoOrd env.teDyn order True d xt)
+      if not mistyped then
+        wantSlotAuthority
+          env.teDyn.dcModule
+          xt
+          (argumentAuthority
+            (fieldTypeOf env.teDyn)
+            env
+            (authDomainTop q)
+            arg
+            xt)
+          q
+    _ => unifyIntoOrd env.teDyn order True dom xt
+
+-- The same judgment for an expression that flows into a declared type rather
+-- than a parameter: a signed body into its result, a lambda or method body into
+-- the arrow it is checked against. A qualified declared type bounds the
+-- expression's abstraction, and the expression then has the declared type, so
+-- every use reads the declared qualifier. Any other declared type is left to
+-- the caller's own directed check, and [actual] is returned unchanged.
+export
+checkedInto : TcEnv -> Expr -> Mono -> Mono -> Mono
+checkedInto env e expected actual =
+  recordValueFileBound env.teDyn.dcModule e expected actual
+  match normalize expected
+    TQual _ _ =>
+      argumentInto (envAtIfSome (exprLoc e) env) (Some e) expected actual
+      expected
+    _ => actual
+
+-- Each of [members] is used at [elem], the type a container's members or a branch's
+-- values are joined at (EFFECTS-SEMANTICS §2.3).
+export
+storedAt : TcEnv -> List (Expr, Mono) -> Mono -> Unit
+storedAt env members elem =
+  each ((e, ty) => recordValueFileBound env.teDyn.dcModule e elem ty) members

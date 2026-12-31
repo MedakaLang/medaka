@@ -1,0 +1,450 @@
+-- The application rule over types already inferred: the callee's type is met, the argument
+-- flows into the parameter, the call's row is owed.  Also what is reported when the callee is
+-- not a function, takes a tuple, or is the `andThen` of a `do` block.
+--
+-- Spec: HM-CORE section 3; EFFECTS section 3.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.tc_term_env.{lookupVar}
+import support.diag_codes.{DiagCode(..)}
+import types.tc_types.{ArgumentRead(..), DynCtx(..), TcEnv(..), ModuleCtx}
+import types.tc_mono.{
+  containerParamScalarArg,
+  monoUnboundIds,
+  containsI,
+  domainIsTupleOfArity,
+  funArity,
+  headTyconNameMono,
+  schemeMono,
+}
+import types.tc_diag_text.{
+  appSpineName,
+  calleeSpelling,
+  containerArgHint,
+  containerArgMsg,
+  doBindArgHint,
+  doBindArgMsg,
+  thenableArgHint,
+  thenableArgMsg,
+  lambdaCallMeantHelp,
+  notAFunctionHint,
+  wordOperatorHint,
+  notAFunctionMsg,
+  notAFunctionMsgFor,
+  overAppliedMsg,
+  renderCallArgs,
+}
+import types.tc_state.{
+  callUOblsWindow,
+  envAtIfSome,
+  mctxAt,
+}
+import types.tc_diag.{
+  erredDuring, noteExprPart, noteTypeErrorDetected, pushTypeError,
+  pushTypeErrorHelpFixAt, ppTypeHere
+}
+import types.tc_unify.{
+  bindFrom, freshVar, openRow, performEffect, poisonMismatchVars, unifyIn
+}
+import types.tc_effects.{notePerformSite}
+import types.tc_grants.{
+  appSpineArgCount,
+  recordCallFileBound,
+  rowMayBoundCall,
+}
+import types.tc_groups.{exprLoc}
+import frontend.ast.{
+  stripLocE, Expr(..), Loc(..), Pat(..), isPreludeSpelling, orElseLoc
+}
+import types.effect_rows.{EffRow(..)}
+import types.repr.{Mono(..), Scheme(..), normalize}
+import support.util.{
+  anyList,
+  orElseOpt,
+  joinWith,
+  listLen,
+}
+import frontend.desugar.{exprSpanLoc}
+
+import types.tc_expr_shape.{calleeName, appArgExpr, appCalleeExpr}
+import types.tc_slots.{argumentInto}
+
+-- is this lowered do-chain a `defer` block?  Its head callee is the tagged
+-- `deferThen` (see `callAndThen` in desugar.mdk), seen unmarked or, once the
+-- mark pass has run, as the marked method occurrence.
+export
+doChainIsDeferred : Expr -> Bool
+doChainIsDeferred (EApp f _) = doChainIsDeferred f
+doChainIsDeferred (ELoc _ e) = doChainIsDeferred e
+doChainIsDeferred (EDoOrigin _ (EVar x)) = isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (ERef x _)) = isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (EMethodAt x _ _)) =
+  isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (EDictAt x _ _)) =
+  isPreludeSpelling "deferThen" x
+doChainIsDeferred _ = False
+
+-- The span of an application's outermost argument: peel any ELoc
+-- wrapper on the `EApp` head, then read the argument Expr's span (an unwrapped
+-- argument included).  Non-EApp shapes (never passed as `appExpr`) return None.
+appArgLoc : Expr -> Option Loc
+appArgLoc (ELoc _ e) = appArgLoc e
+appArgLoc (EApp _ x) = exprSpanLoc x
+appArgLoc _ = None
+
+-- The span of a check about the application [app] itself: its own span, head
+-- through last argument, or the [enclosing] construct's when that construct
+-- begins with the application (at its first column, or one before it: an
+-- opening bracket), so it does not start on unrelated code.
+appSpanLoc : Option Loc -> Expr -> Option Loc
+appSpanLoc enclosing app = match exprSpanLoc app
+  None => enclosing
+  Some own => if beginsWithSpan enclosing own then enclosing else Some own
+
+-- Does [outer] start where [inner] starts, or one column before it, and reach
+-- at least as far?
+beginsWithSpan : Option Loc -> Loc -> Bool
+beginsWithSpan (Some (Loc _ sl sc el ec)) (Loc _ isl isc iel iec) =
+  sl == isl
+    && isc - sc >= 0
+    && isc - sc <= 1
+    && (el > iel || el == iel && ec >= iec)
+beginsWithSpan None _ = False
+
+-- The names of [pats] when each of them is a plain name.
+export
+plainParameters : List Pat -> Option (List String)
+plainParameters [] = Some []
+plainParameters ((PVar x _ _) :: rest) = map (x :: _) (plainParameters rest)
+plainParameters _ = None
+
+-- A lambda whose first parameter is spelled as a function in scope, with more
+-- parameters after it, reads as a call of that function written without the
+-- parentheses its lambda argument needs.
+export
+callMeantHelp : TcEnv -> List Pat -> Option String
+callMeantHelp env ((PVar f _ _) :: rest) = match (
+  map functionScheme (lookupVar env f),
+  plainParameters rest,
+)
+  (Some True, Some (p :: ps)) => Some (lambdaCallMeantHelp f (p :: ps))
+  _ => None
+callMeantHelp _ _ = None
+
+functionScheme : Scheme -> Bool
+functionScheme s = match normalize (schemeMono s)
+  TFun _ _ _ => True
+  _ => False
+
+-- `f x`, where [x] may be the tuple of a call written `f(a, b)`.  A domain that is no
+-- tuple meets it here, and that mismatch carries the hint; the result is then
+-- explained.  A domain that takes any type accepts it, and the hint is kept for an
+-- error on the residual type.
+export
+inferCall : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
+inferCall env f x ft xt = match tupleCallShapeHint f x ft
+  None => inferApp env (EApp f x) ft xt
+  Some (help, fix) =>
+    let mctx = env.teDyn.dcModule
+    let hinted =
+      { env | teDyn = { env.teDyn | dcTupleCall = Some (help, fix) } }
+    let (erred, res) = erredDuring mctx (_ => inferApp hinted (EApp f x) ft xt)
+    if erred then
+      let explained = freshVar mctx ()
+      poisonMismatchVars mctx explained explained
+      explained
+    else
+      mctx.mcCells.tupleCallCandidates :=
+        (res, help, fix) :: mctx.mcCells.tupleCallCandidates.value
+      res
+
+-- #894: is `appExpr`'s own callee EXACTLY the synthesized `andThen` `lowerDo` builds
+-- for a `do`-bind (`callAndThen`, `compiler/frontend/desugar.mdk`)?  A STRUCTURAL
+-- check off the one node `inferApp` was called for, with no ambient/dynamic flag: a
+-- callee-name + do-origin-context test would also light up on a user's own explicit
+-- `andThen` call nested inside a do-bind's scrutinee (`x <- andThen b f`), which is
+-- neither `lowerDo`'s callee nor wants the `let`-instead-of-`<-` advice.
+-- `callAndThen` tags ONLY the callee it itself constructs, so no user-authored
+-- `andThen` occurrence can carry this wrapper.
+isDoLoweredAndThenCallee : Expr -> Bool
+isDoLoweredAndThenCallee (EApp callee _) = isDoLoweredAndThenCalleeExpr callee
+isDoLoweredAndThenCallee _ = False
+
+export
+isDoLoweredAndThenCalleeExpr : Expr -> Bool
+isDoLoweredAndThenCalleeExpr (ELoc _ e) = isDoLoweredAndThenCalleeExpr e
+-- `lowerDo` spells the callee through the prelude alias, which inference keeps
+-- until it is done.  `defer` blocks (#824) lower through the same `callAndThen`
+-- with `deferThen` as the bind method, so they get the same tailored reframing.
+isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EVar x)) = isDoBindMethod x
+-- A stamped callee is an `ERef`; one the stamp does not hold stays the `EVar`
+-- `lowerDo` spelled.  Both arms are live.
+isDoLoweredAndThenCalleeExpr (EDoOrigin _ (ERef x _)) = isDoBindMethod x
+-- #2705: the mark pass runs on every driver before inference, and `andThen` /
+-- `deferThen` are interface methods, so `lowerDo`'s callee reaches `inferApp` as
+-- the marked occurrence shape; the wrapper is the same.
+isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EMethodAt x _ _)) = isDoBindMethod x
+isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EDictAt x _ _)) = isDoBindMethod x
+isDoLoweredAndThenCalleeExpr _ = False
+
+isDoBindMethod : String -> Bool
+isDoBindMethod x =
+  isPreludeSpelling "andThen" x || isPreludeSpelling "deferThen" x
+
+-- the elements of a tuple-literal argument (through the transparent ELoc wrapper).
+tupleArgElems : Expr -> Option (List Expr)
+tupleArgElems (ELoc _ e) = tupleArgElems e
+tupleArgElems (ETuple es) = Some es
+tupleArgElems _ = None
+
+-- source span covering the whole `name(args)` call: callee start → tuple end.
+tupleCallSpanLoc : Expr -> Expr -> Option Loc
+tupleCallSpanLoc f x = match (exprLoc f, exprLoc x)
+  (Some (Loc file sl sc _ _), Some (Loc _ _ _ el ec)) =>
+    Some (Loc file sl sc el ec)
+  _ => None
+
+-- build the (help, optional fix) for a detected tuple-call.  The help names the
+-- rule (Medaka calls with spaces, `(…)` is a tuple) and gives the exact rewrite;
+-- when every element renders, a machine-applicable `fix` rewrites `add(1, 2)` →
+-- `add 1 2` verbatim.  ERROR-QUALITY: located (caller sets loc), names the issue,
+-- actionable fix, carries a code (T-NO-IMPL / T-TYPE-MISMATCH at the surface site).
+buildTupleCallHint : String ->
+  List Expr ->
+  Expr ->
+  Expr ->
+  (String, Option (Loc, String))
+buildTupleCallHint name es f x = match renderCallArgs es
+  Some parts =>
+    let argsCsv = joinWith ", " parts
+    let argsSpaced = joinWith " " parts
+    let spread = "\{name} \{argsSpaced}"
+    let help =
+      "Medaka calls functions with spaces, not parentheses: `\{name}(\{argsCsv})` passes the single tuple `(\{argsCsv})`; did you mean `\{spread}`?"
+    let fix = map (span => (span, spread)) (tupleCallSpanLoc f x)
+    (help, fix)
+  None =>
+    let n = listLen es
+    let help =
+      "Medaka calls functions with spaces, not parentheses: `\{name}(...)` passes one \{intToString n}-tuple, not \{intToString n} arguments; separate them with spaces, as in `\{name} x y`"
+    (help, None)
+
+-- detect the tuple-call shape on the PRISTINE ft (before inferApp) and return the
+-- (help, fix) to record against the residual result type, else None.  Fires only
+-- when the argument is a tuple literal of arity N ≥ 2, the callee takes N arguments,
+-- or more and its first param is of a known type (one that takes any type accepts the
+-- tuple), and its first param is not itself an N-tuple (the genuine tuple-arg case),
+-- and the callee is a named spine.
+tupleCallShapeHint : Expr ->
+  Expr ->
+  Mono ->
+  Option (String, Option (Loc, String))
+tupleCallShapeHint f x ft = do
+  es <- tupleArgElems x
+  let n = listLen es
+  let arity = funArity ft
+  if n < 2 || arity < n then
+    None
+  else if arity > n && isNone (domainHeadName ft) then
+    None
+  else if domainIsTupleOfArity ft n then
+    None
+  else
+    map (name => buildTupleCallHint name es f x) (appSpineName f)
+
+-- The type constructor of [ft]'s first parameter, when it is known.
+domainHeadName : Mono -> Option String
+domainHeadName ft = match normalize ft
+  TFun dom _ _ => headTyconNameMono dom
+  _ => None
+
+-- True iff the head variable of [ft]'s next parameter (`m` in `m a`) is
+-- constrained by a recorded `Thenable` obligation, read off the module's call
+-- obligation channel.  Only the diagnostic path asks, so the whole-channel read
+-- is paid once per rejected application.
+containerParamIsThenable : TcEnv -> Mono -> Bool
+containerParamIsThenable env ft = match normalize ft
+  TFun dom _ _ => match normalize dom
+    TApp h _ =>
+      let ids = monoUnboundIds h
+      let thenableIds =
+        flatMap
+          (o =>
+            if o.pred.iface.irName == "Thenable" then
+              flatMap monoUnboundIds o.pred.args
+            else
+              [])
+          (callUOblsWindow env.teDyn.dcModule 0)
+      anyList (i => containsI i thenableIds) ids
+    _ => False
+  _ => False
+
+export
+inferApp : TcEnv -> Expr -> Mono -> Mono -> Mono
+inferApp env appExpr ft xt =
+  let r = freshVar env.teDyn.dcModule ()
+  -- If the callee normalizes to a concrete NON-arrow head (a known type
+  -- constructor like `Int`/`List Int`, never a tyvar or an arrow), applying it
+  -- is genuinely impossible.  Emit a context-aware `T-NOT-A-FUNCTION` instead of
+  -- letting `unify ft (TFun …)` render a leaked `Int vs a -> b` mismatch, and
+  -- poison the fresh result var so no secondary obligation cascade fires (reuses
+  -- the poisoned-var set).  Fires ONLY on a ground non-arrow head: a real
+  -- function (`TFun`) or an as-yet-unresolved var (`TVar`) is unaffected.
+  match headTyconNameMono ft
+    Some _ => inferAppNotFunction env.teDyn.dcModule appExpr ft xt r
+    None => match containerParamScalarArg ft xt
+      Some scalarTy =>
+        refuseScalarArgument env appExpr ft xt scalarTy
+        poisonMismatchVars env.teDyn.dcModule r r
+        r
+      None =>
+        -- A mismatch is located at the argument, not the callee: `len 5`, for
+        -- `len : String -> Int`, underlines the `5`.
+        let at = envAtIfSome (appArgLoc appExpr) env
+        -- The argument flows INTO the callee's domain, so a closed~closed row
+        -- pair there is checked directionally (`unifyInto`): a purer argument in
+        -- an effect-allowing slot is accepted, the reverse is not.  A callee whose
+        -- type is still a variable has no domain to direct against yet.
+        let eff = applicationRow at appExpr ft xt r
+        performEffect at.teDyn.dcModule at.teDyn.dcModule.mcCells.curEffect eff
+        notePerformSite env eff
+        r
+
+-- [appExpr] passes a value of the scalar type [scalarTy] where the parameter of its callee
+-- [ft] is `m a`.  Refused here, where the callee's name and the argument's span are known,
+-- and without the unification, which would report `a b vs String` beside it.  The variables
+-- of both types are poisoned as that unification would, so an obligation on them is silent.
+--
+-- The `andThen` a `do` statement lowers to is told from one the program wrote by its
+-- callee node (`isDoLoweredAndThenCallee`): the program's own may stand inside a bind.
+refuseScalarArgument : TcEnv -> Expr -> Mono -> Mono -> String -> Unit
+refuseScalarArgument env appExpr ft xt scalarTy =
+  let mctx = env.teDyn.dcModule
+  let isDoBind = isDoLoweredAndThenCallee appExpr
+  let isUnitDo = isDoBind && scalarTy == "Unit"
+  let callee = appSpineName appExpr
+  let (msg, hint) =
+    if isDoBind then
+      let isDeferred = doChainIsDeferred appExpr
+      (doBindArgMsg isDeferred scalarTy, doBindArgHint isDeferred scalarTy)
+    else if containerParamIsThenable env ft then
+      (thenableArgMsg callee scalarTy, thenableArgHint scalarTy)
+    else
+      (containerArgMsg callee scalarTy, containerArgHint callee scalarTy)
+  if isUnitDo && doUnitAlready env.teDyn then
+    noteTypeErrorDetected mctx ()
+  else
+    pushTypeErrorHelpFixAt
+      mctx
+      TTypeMismatch
+      (orElseLoc (appArgLoc appExpr) mctx.mcLoc)
+      msg
+      hint
+      None
+  if isUnitDo then each (doCtx => doCtx.doUnitReported := True) env.teDyn.dcDo
+  poisonMismatchVars mctx ft xt
+
+-- [dyn] is at the bind a `do` statement lowers to, whose span its goals are posed at.
+export
+noteDoStatement : DynCtx -> Unit
+noteDoStatement dyn = match (dyn.dcModule.mcLoc, dyn.dcDo)
+  (Some at, Some block) => noteExprPart dyn.dcModule at block.doLoc
+  _ => ()
+
+-- A `do` block of `Unit` statements is one mistake, the `do`, however many it holds.
+doUnitAlready : DynCtx -> Bool
+doUnitAlready dyn = match dyn.dcDo
+  Some doCtx => !doCtx.doUnitReported
+  None => False
+
+-- All callable eliminations recover the selected arrow's row unchanged.
+-- Inference introduces a new row only while the callee's shape is unknown.
+-- The caller decides whether invocation happens now or in a composed closure.
+export
+applicationRow : TcEnv -> Expr -> Mono -> Mono -> Mono -> EffRow
+applicationRow env appExpr ft xt result = match normalize ft
+  TFun dom row res =>
+    let calleeDyn = { env.teDyn | dcCallee = calleeName env appExpr }
+    let argEnv = { env |
+      teDyn = { calleeDyn | dcArgument = Some (WholeArgument appExpr dom xt) },
+    }
+    argumentInto argEnv (appArgExpr appExpr) dom xt
+    bindFrom calleeDyn result res
+    recordCalleeBound env appExpr row
+    row
+  _ =>
+    let unknown = openRow env.teDyn.dcModule ()
+    unifyIn env.teDyn ft (TFun xt unknown result)
+    recordCalleeBound env appExpr unknown
+    unknown
+
+recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
+recordCalleeBound env appExpr row
+  | not (rowMayBoundCall row) = ()
+  | otherwise =
+    each
+      (callee =>
+        recordCallFileBound
+          env.teDyn.dcModule
+          env.teDyn.dcForcing
+          env.teDyn.dcBody
+          callee
+          row)
+      (appCalleeExpr appExpr)
+
+-- The context of a function's body [body].  A body with no parameters is
+-- evaluated where it stands.
+export
+inBodyOf : List Pat -> Expr -> TcEnv -> TcEnv
+inBodyOf [] _ env = env
+inBodyOf _ body env =
+  let dyn = env.teDyn
+  { env | teDyn = { dyn | dcForcing = False, dcBody = Some body } }
+
+-- The applied head is a ground non-function.  If the spine over-applies
+-- a named function (callee name known AND at least one arg was consumed before
+-- the type went non-arrow) use the arity-aware wording; otherwise fall back to
+-- naming the non-function type.  No parameter will ever say what the argument's open
+-- variables are, and no result what `r` is, so the error explains both.
+inferAppNotFunction : ModuleCtx -> Expr -> Mono -> Mono -> Mono -> Mono
+inferAppNotFunction mctx appExpr ft xt r =
+  let applied = appSpineArgCount appExpr
+  let takes = applied - 1
+  -- Reported at the application, not at a construct around it.
+  let loc = appSpanLoc mctx.mcLoc appExpr
+  match map calleeSpelling (appSpineName appExpr)
+    Some name =>
+      if takes >= 1 then
+        pushTypeError
+          (mctxAt loc mctx)
+          TNotAFunction
+          (overAppliedMsg name takes applied)
+      else
+        pushTypeErrorHelpFixAt
+          mctx
+          TNotAFunction
+          loc
+          (notAFunctionMsgFor (Some name) (ppTypeHere mctx ft))
+          (wordOperatorOf appExpr
+            |> optionOrElse (_ => notAFunctionHint (Some name)))
+          None
+    None =>
+      pushTypeErrorHelpFixAt
+        mctx
+        TNotAFunction
+        loc
+        (notAFunctionMsg (ppTypeHere mctx ft))
+        (wordOperatorOf appExpr |> optionOrElse (_ => notAFunctionHint None))
+        None
+  poisonMismatchVars mctx r xt
+  r
+
+-- The help for `a and b`, which is `a` applied to the function `and`.
+wordOperatorOf : Expr -> Option String
+wordOperatorOf app = match stripLocE app
+  EApp f x => match stripLocE x
+    EVar name => orElseOpt (wordOperatorHint name) (wordOperatorOf f)
+    _ => wordOperatorOf f
+  _ => None

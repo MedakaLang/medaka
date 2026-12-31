@@ -33,10 +33,10 @@ import frontend.parser.{parse}
 import map.{entries}
 import support.name_index.{niFromPairs}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys, omLookup}
+import types.tc_method_env.{methodEnvGo}
 import types.publish.{tcCode}
 import types.repr.{IfaceRef(..)}
-import types.tc_decls.{declEnvModulesFrom}
-import types.tc_env.{declEnvModule, methodEnvGo}
+import types.tc_decls.{declEnvModulesFrom, declEnvModule}
 import types.tc_scope.{
   AliasMethodRow(..), aliasMethodSpellings, aliasQualifiedMethodEntries,
   ifaceSortKey, importFormRows, memberAliasCands, methodAdmissionHere,

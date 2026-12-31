@@ -1,0 +1,265 @@
+-- What a written type declares: the rigid variables of a signature or an annotation, the
+-- goals its predicates may answer, and the contract a signed binding is checked against.
+--
+-- Closure rule: this module may not import `types.typecheck`, nor `tc_infer` or any `tc_*`
+-- module after it in the family list of `test/arch_boundaries_test.mdk`.
+
+import types.tc_scheme.{predicateSlotCSlots, predicateSlotArgs}
+import types.tc_decls_alias.{signatureSpine}
+import support.diag_codes.{DiagCode(..)}
+import types.tc_types.{
+  CDeclared(..), CDeclaredPrefix(..), ConstraintReg(..), DeclaringBinder(..),
+  WrittenContext(..), EnvBinding(..), TcEnv(..), ValueScheme(..), dynFor,
+  ModuleCtx, ScopedMember, SigVars, PredicateSlot
+}
+import types.tc_mono.{
+  monoUnboundIds,
+}
+import types.tc_diag_text.{
+  annotationRowMsg,
+}
+import types.tc_state.{
+  callUOblsWindow,
+  currentScopeStore,
+  wWindow,
+}
+import types.tc_diag.{pushTypeError}
+import types.tc_unify.{
+  openScope, bindFrom, captureScope, unify, monoUnboundVarLevels
+}
+import types.tc_decls.{
+  declaredVarMonos, sigVarsIn, instantiateSigTracked, sigToSchemeTvs,
+  SigScheme(..)
+}
+import types.tc_solve.{
+  equateGoalIndices,
+  improveAnnotatedGoals,
+  uOblArgs,
+}
+import types.tc_solve_check.{
+  checkWrittenContext,
+  gateRefutesSigned,
+  declaredPredicateSlots,
+  withKnownSupers,
+}
+import types.tc_effects.{
+  DeclaredBy(..),
+  DeclaredContract(..),
+  declareContract,
+  instantiatedIndices,
+}
+import types.tc_occurrence.{noteDeclaration}
+import types.tc_groups.{
+  constraintVarArgMonos, constraintVarIfaceMonos, sccProtectedSignatureIds,
+  sigConstraintArgTys, sigConstraints
+}
+import frontend.ast.{Ty(..)}
+import types.effect_rows.{EffRow(..), pureRow}
+import types.repr.{Mono(..), Scheme(..)}
+import types.scopes.{ScopeOwner(..)}
+import support.ordmap.{
+  omFromNames,
+  omHasKey,
+  omLookup,
+  omSize,
+}
+import types.evidence.{ScopeId(..)}
+import support.util.{
+  allList,
+  anyList,
+  listLen,
+  filterList,
+}
+import types.scopes as Scopes
+
+-- The scope of the goals of an expression annotated with [annot] in the context [given]:
+-- one of its own when there is a context.
+export
+openAnnotationScope : ModuleCtx -> Mono -> List PredicateSlot -> ScopeId
+openAnnotationScope mctx _ [] = captureScope mctx ()
+openAnnotationScope mctx annot given =
+  let parent = captureScope mctx ()
+  let store = currentScopeStore mctx.mcGraph ()
+  let scope =
+    Scopes.freshScope
+      store
+      (Some parent)
+      mctx.mcCells.currentLevel.value
+      (Scopes.scopeFrame store parent).sfModuleId
+      AnnotationOwner
+  let _ = declareContract mctx DeclaredContract {
+    dclBy = ByAnnotation,
+    dclScope = scope,
+    dclHeads = [],
+    dclType = annot,
+    dclForce = pureRow,
+    dclContext = given,
+  }
+  openScope mctx scope
+  scope
+
+-- Holds the goals recorded since the marks to an annotation: its type, its own variables
+-- and the predicates its context states, in [scope].
+export
+checkAnnotatedGoals : TcEnv ->
+  (Ty, List (String, Mono), List PredicateSlot) ->
+  ScopeId ->
+  Int ->
+  Int ->
+  Unit
+checkAnnotatedGoals env (ty, own, given) scope oblN0 callN0 =
+  let mctx = env.teDyn.dcModule
+  let annotation = [("", ty, own)]
+  let declared = sccProtectedSignatureIds annotation
+  if omSize declared == 0 then
+    ()
+  else
+    let goals =
+      wWindow mctx.mcCells.implObls oblN0 ++ callUOblsWindow mctx callN0
+    let givens = withKnownSupers mctx given
+    improveAnnotatedGoals env.teDyn declared goals
+    let mentionsOwn args =
+      anyList
+        (id => omHasKey (intToString id) declared)
+        (flatMap monoUnboundIds args)
+    equateGoalIndices
+      env.teDyn
+      declared
+      (filterList (uOblArgs mctx.mcGraph >> mentionsOwn) goals)
+    checkWrittenContext
+      mctx
+      WrittenContext {
+        wcBinder = DeclaredByAnnotation scope,
+        wcVarMaps = annotation,
+        wcVars = declared,
+        wcRigid = declared,
+        wcGivens = givens,
+        wcReported = gateRefutesSigned mctx,
+      }
+      goals
+
+-- The predicates the context of [ty] states.
+export
+writtenPredicates : ModuleCtx ->
+  Ty ->
+  List (String, Mono) ->
+  SigVars ->
+  List PredicateSlot
+writtenPredicates mctx ty tvs sigVars =
+  declaredPredicateSlots
+    (constraintVarIfaceMonos (sigConstraints ty) tvs)
+    (constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs)
+
+export
+standsAtLevel : Int -> Mono -> Bool
+standsAtLevel level t = allList (snd >> (>= level)) (monoUnboundVarLevels t)
+
+-- An annotated expression is evaluated where it stands, by no call, so a row its
+-- type leads with would be a bound that holds nothing.
+export
+checkAnnotationRow : ModuleCtx -> Ty -> Unit
+checkAnnotationRow mctx ty = match signatureSpine mctx ty
+  TyEffect _ _ _ | TyConstrained _ (TyEffect _ _ _) =>
+    pushTypeError mctx TEffectKindMismatch (annotationRowMsg ty)
+  _ => ()
+
+-- A binder's declared variables join the set every instance-head matcher holds
+-- rigid (`declaredSigVarIds`), from the binder's close on.
+export
+declareRigidVars : ModuleCtx -> List String -> Unit
+declareRigidVars _mctx [] = ()
+declareRigidVars mctx keys =
+  mctx.mcCells.declaredSigVarIds :=
+    omFromNames keys mctx.mcCells.declaredSigVarIds.value
+
+-- Pass A: unifies each signed member's signature into its placeholder and returns the
+-- constraint registrations with the tyvar maps (for the signature-too-general check after body inference).  Returns a pair:
+-- (constraintRegs, sigTvMaps) where sigTvMaps is [(name, sig_ast, tvs)] for
+-- each signed member.
+-- #1161: each reg is a TRIPLE — (name, slot-parallel (iface, mono) pairs,
+-- slot-parallel predicate argument VECTORS).  The third is carried alongside the first
+-- two, never instead of them, so nothing downstream that sizes or orders dict slots can
+-- move.
+export
+preunifySigsEx : ModuleCtx ->
+  List ScopedMember ->
+  (List ConstraintReg, List (String, Ty, List (String, Mono)))
+preunifySigsEx mctx xs0 = go xs0
+  where
+    go [] = ([], [])
+    go (member :: rest) =
+      let m = member.smName
+      let v = member.smMono
+      let (restRegs, restTvs) = go rest
+      match omLookup m mctx.mcCells.sigTyMapRef.value
+        Some ty =>
+          member.smSigned := True
+          let (signedMono, tvs, sigVars, forceBound) =
+            instantiateSigTracked mctx ty
+          noteDeclaration mctx member.smScope tvs None
+          let contextArgs =
+            constraintVarArgMonos mctx (sigConstraintArgTys ty) sigVars tvs
+          let ifaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs
+          let contract = DeclaredContract {
+            dclBy = ByDeclaration,
+            dclScope = member.smScope,
+            dclHeads = [],
+            dclType = signedMono,
+            dclForce = optionOr pureRow forceBound,
+            dclContext = declaredPredicateSlots ifaceMonos contextArgs,
+          }
+          let named = instantiatedIndices contract
+          member.smDeclaredVars :=
+            declaredVarMonos tvs (sigVarsIn named.dxRows named.dxAuths sigVars)
+          member.smDeclared := declareContract mctx contract
+          member.smForceBound := forceBound
+          member.smRecursive :=
+            Some
+              (contractBinding mctx ty (if isSome forceBound then
+                None
+              else
+                member.smForce))
+          bindFrom (dynFor mctx) v signedMono
+          let reg = ConstraintReg {
+            crName = m,
+            crScope = member.smScope,
+            crSigVars = sigVars,
+            crIfaceMonos = ifaceMonos,
+            crArgVecs = contextArgs,
+          }
+          (reg :: restRegs, (m, ty, tvs) :: restTvs)
+        None =>
+          unify mctx v member.smOwned.bsValue
+          (restRegs, restTvs)
+
+-- The environment entry a signature [ty] alone determines, before its binding's
+-- body is inferred: the scheme it declares and the predicates of its context.
+-- Forcing the binding performs the row the signature leads with, or
+-- [inferredForce] where it writes none.
+export
+contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
+contractBinding mctx ty inferredForce =
+  let SigScheme { ssScheme = declared, ssVars = tvs, ssSigVars = sigVars } =
+    sigToSchemeTvs mctx ty
+  let slots = writtenPredicates mctx ty tvs sigVars
+  let (Forall ids eids aids sources declaredForce declaredValue) = declared
+  EnvBinding {
+    ebValue = ValueScheme {
+      vsScheme =
+        Forall
+          ids
+          eids
+          aids
+          sources
+          (optionOr declaredForce inferredForce)
+          declaredValue,
+      vsDeclared = Some CDeclared {
+        cdSlots = predicateSlotCSlots slots,
+        cdPrefix = CDPLen (listLen slots),
+        cdArgs = predicateSlotArgs slots,
+      },
+    },
+    ebMethodRow = None,
+    ebStandalone = None,
+    ebBuiltBy = None,
+  }

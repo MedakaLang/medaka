@@ -66,6 +66,9 @@ import support.util.{
   lastSegment,
   reverseL,
 }
+import types.tc_method_env.{methodRowIface, originMethodName}
+import types.tc_impl_env.{ieRowTriple, ieRowsRequiring, ieScopedFor, reachesOrd}
+import types.tc_class_env.{ceRowIface, ceRowMethods, ceRowOrd, ceRowSupers}
 import types.effect_rows.{renderAtoms, rowFlat}
 import types.evidence_complete.{isInstanceKey}
 import types.repr.{IfaceRef(..), Scheme(..), VecObl(..), ppTyAtom}
@@ -74,10 +77,6 @@ import types.stored_reads.{
   StoredDef(..), StoredRead(..), StoredRow(..), StoredTable, StoredUse(..),
   DictReads(..), defaultOwner, defaultRowsOf, readsThrough, storeModule,
   storedMethodReads, storedRowOf, valueOwner
-}
-import types.tc_env.{
-  ceRowIface, ceRowMethods, ceRowOrd, ceRowSupers, ieRowTriple, ieRowsRequiring,
-  ieScopedFor, methodRowIface, originMethodName, reachesOrd
 }
 import types.tc_types.{
   ClassEnv(..),

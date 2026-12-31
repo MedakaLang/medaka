@@ -12,6 +12,25 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`.
 
+import types.tc_signatures.{contractBinding, declareRigidVars, preunifySigsEx}
+import types.tc_match_checks.{checkDeferredMatches}
+import types.tc_literal_ranges.{checkFixedWidthLiterals, checkWideLiterals}
+import types.tc_expr_shape.{valueSpanLoc}
+import types.tc_discard.{settleIndexDiscards}
+import types.tc_term_env.{
+  ordinaryEnvBinding, bindingWithStandalone, extendBindings, extendLocalVar,
+  extendMethodRows, extendTermBindings, extendVars, legacyMethodSchemes,
+  withCtors
+}
+import types.tc_method_env.{
+  emptyMethodModulePredicateSlots, ifaceMethodNames, methodRowsByIdentity,
+  methodSlotKey
+}
+import types.tc_impl_env.{ieUniverse, ieScopedFor}
+import types.tc_class_env.{
+  ceLookupAt, ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd,
+  ceRowSupers, ceRowsVisibleAt
+}
 import types.tc_imports.{
   definerRowsOf, importDefinersOf, importedCtorTypeDecls,
   importedSchemeOblEntries, originRowsOf, registerImportOverlay
@@ -76,14 +95,9 @@ import types.publish.{
   freezePub, freezeRows, noEntryTables, publishBindings
 }
 import types.tc_env.{
-  aliasTable, ordinaryEnvBinding, bindingWithStandalone, ceLookupAt,
-  ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers,
-  ceRowsVisibleAt, aliasOwnAt, aliasUniverseAt, declEnvsOrdOf, declTopFnNames,
-  emptyMethodModulePredicateSlots, extendBindings, extendLocalVar,
-  extendMethodRows, extendTermBindings, extendVars, funDefs, ieUniverse,
-  ieScopedFor, ifaceMethodNames, ifaceTabKey, importLocFor, legacyMethodSchemes,
-  methodRowsByIdentity, methodSlotKey, namesToSet, publicDataDecl,
-  publicDataDecls, withCtors
+  aliasTable, aliasOwnAt, aliasUniverseAt, declEnvsOrdOf, declTopFnNames,
+  funDefs, ifaceTabKey, importLocFor, namesToSet, publicDataDecl,
+  publicDataDecls
 }
 import types.tc_decls.{
   astTypeFreshTbl, builtinClassesGo, builtinClassesOf, declEnvSeedDataUniverse,
@@ -193,19 +207,16 @@ import types.tc_decls_types.{
   checkDeclaredKinds, checkDeclAuthorityUses, checkEffectParams,
   checkExternAliases, refuseBinderRow
 }
-import types.tc_infer.{
-  checkDeferredMatches, checkFixedWidthLiterals, settleIndexDiscards,
-  checkWideLiterals, contractBinding, declareRigidVars, inferExpected,
-  inferMemberClauses, preunifySigsEx, valueSpanLoc
-}
+import types.tc_infer.{inferExpected, inferMemberClauses}
 import types.tc_groups.{
-  GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
-  checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
-  publishContracts, standingSignatures, declRefNames, depGraphMap,
-  groupCallGoals, groupClauses, groupNames, isLetrecGroup, isSyntacticLambda,
-  memberForce, memberVerdicts, determineGoals, nestedRequireGoals,
-  contextualMembers, quantifiableAuthorities, registerSchemeObligations,
-  quantifyGoalVars, sccProtectedSignatureIds, sccSchemes
+  GoalMarks(..), goalMarks, checkLetRecDecls, checkRecursiveValue,
+  checkSigsEscaped, checkSigsFixedByExpansive, checkSigsOverExpansive,
+  checkSigsTooGeneral, publishContracts, standingSignatures, declRefNames,
+  depGraphMap, groupCallGoals, groupClauses, groupNames, isLetrecGroup,
+  isSyntacticLambda, memberForce, memberVerdicts, determineGoals,
+  nestedRequireGoals, contextualMembers, quantifiableAuthorities,
+  registerSchemeObligations, quantifyGoalVars, sccProtectedSignatureIds,
+  sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueHelp, cyclicValueMsg, openExportHelp,
@@ -2168,13 +2179,6 @@ processSCCs outer sigs deps grouped0 sccs = go outer grouped0 sccs
 -- One letrec group.  [bgAwaited]: signed members of its SCC use it and are inferred
 -- after it, so a use can still determine what its members' types leave open.
 data BindingGroup = BindingGroup { bgMembers : List String, bgAwaited : Bool }
-
-goalMarks : ModuleCtx -> GoalMarks
-goalMarks mctx = GoalMarks {
-  gmGoals = goalsMark mctx.mcGraph (),
-  gmObls = wMark mctx.mcCells.implObls,
-  gmCalls = wMark mctx.mcCells.obls,
-}
 
 awaitedTypes : List BindingGroup -> List (String, Scheme) -> List Mono
 awaitedTypes groups schemes =

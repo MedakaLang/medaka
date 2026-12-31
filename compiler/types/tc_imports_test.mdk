@@ -7,10 +7,12 @@ import frontend.ast.{
 import support.ordmap.{omEmpty, omFromNames}
 import support.util.{joinWith, lookupAssoc}
 import test.{expectAll, expectEach, expectEqual}
+import types.tc_state.{emptyDeclEnvAcc}
 import types.tc_decls.{
-  buildDeclEnvs, declEnvAccOf, declEnvModulesFrom, importerDefiners
+  buildDeclEnvs, declEnvAccOf, declEnvModulesFrom, importerDefiners,
+  declEnvModule
 }
-import types.tc_env.{declEnvModule, declEnvRowVisible, emptyDeclEnvAcc}
+import types.tc_env.{declEnvRowVisible}
 import types.tc_imports.{
   findOverlayDecl,
   importDefinersOf,

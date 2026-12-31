@@ -10,6 +10,7 @@
 -- `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
+import types.tc_class_env.{superLookup}
 import types.tc_types.{
   PredicateSlotIndex,
   predicateSlotIndexLookup,
@@ -39,7 +40,7 @@ import types.tc_mono.{
   typeArgKey,
 }
 import types.tc_state.{currentScopeStore, renderEvidenceBinder}
-import types.tc_env.{oblIfaceKey, sameIfaceDecl, superLookup}
+import types.tc_env.{oblIfaceKey, sameIfaceDecl}
 import types.tc_decls_types.{fromAstTypeE}
 import types.tc_decls.{constraintIface}
 import frontend.ast.{

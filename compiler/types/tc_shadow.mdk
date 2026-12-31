@@ -10,6 +10,8 @@
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import list.{lookup}
+import types.tc_term_env.{hasImportDefiner, lookupStandaloneValue}
+import types.tc_method_env.{lookupIdxById, methodRowIface}
 import types.tc_scheme.{
   qualConstraintDecl, clampPrefix, predicateSlotCSlots, predicateSlotArgs
 }
@@ -32,12 +34,6 @@ import types.tc_types.{
 }
 import types.tc_mono.{nthFunDomain, substMono}
 import types.tc_diag_text.{ambiguousShadowHelp, shadowIfaceLabel}
-import types.tc_env.{
-  hasImportDefiner,
-  lookupIdxById,
-  lookupStandaloneValue,
-  methodRowIface,
-}
 import types.publish.{Behind(..), Clash(..), TcDiag(..), frozenClash}
 import types.tc_diag.{pushTypeErrorHelpFixAt, recordOncePerBinding}
 import types.tc_scope.{

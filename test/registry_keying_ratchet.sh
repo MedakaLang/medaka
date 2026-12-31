@@ -101,9 +101,9 @@ else
 fi
 TC="$ROOT/compiler/types/typecheck.mdk"
 # The IE and CE registry blocks, and the driver-state publishers, sit in the layer modules beside
-# typecheck.mdk: tc_env holds both blocks (the CE block ends in tc_state), tc_*.mdk hold the publishers.
-TCENV="$ROOT/compiler/types/tc_env.mdk"
-TCSTATE="$ROOT/compiler/types/tc_state.mdk"
+# typecheck.mdk: tc_impl_env holds the IE block and tc_class_env the CE block, tc_*.mdk hold the publishers.
+TCIE="$ROOT/compiler/types/tc_impl_env.mdk"
+TCCE="$ROOT/compiler/types/tc_class_env.mdk"
 TCT="$ROOT/compiler/types/tc_types.mdk"
 EV="$ROOT/compiler/eval/eval.mdk"
 CIE="$ROOT/compiler/ir/core_ir_eval.mdk"
@@ -782,12 +782,12 @@ echo "  ok: ctorFieldOrdersRef has one writer per driver family (justified above
 #         that pattern copied.
 echo "checking #1112 A-3.4 IE namespace ratchet ..."
 
-ie_block=$(cat "$TCENV" "$TCSTATE" | sed -n '/IE-BLOCK-BEGIN/,/IE-BLOCK-END/p' | strip_comments)
+ie_block=$(sed -n '/IE-BLOCK-BEGIN/,/IE-BLOCK-END/p' "$TCIE" | strip_comments)
 ie_n=$(printf '%s\n' "$ie_block" | grep -c . || true)
 if [ "$ie_n" -eq 0 ]; then
   echo "FAIL: check 4 extracted ZERO lines for the IE block. Either the"
   echo "  'IE-BLOCK-BEGIN' / 'IE-BLOCK-END' banner comments in"
-  echo "  compiler/types/tc_env.mdk were moved, reworded or deleted, or this"
+  echo "  compiler/types/tc_impl_env.mdk were moved, reworded or deleted, or this"
   echo "  check just validated nothing. A zero-length IE block is a BROKEN"
   echo "  DELIMITER, never an empty answer. Restore the banners (or update this"
   echo "  range) -- do NOT treat a zero extraction as a pass."
@@ -852,12 +852,12 @@ echo "  ok: IE block is $ie_n line(s), no non-IE namespace mint, no default-arm 
 #      EMPTY                                                          -> FAIL
 echo "checking #1519 A-3.3 CE construction ratchet ..."
 
-ce_block=$(cat "$TCENV" "$TCSTATE" | sed -n '/CE-BLOCK-BEGIN/,/CE-BLOCK-END/p' | strip_comments)
+ce_block=$(sed -n '/CE-BLOCK-BEGIN/,/CE-BLOCK-END/p' "$TCCE" | strip_comments)
 ce_n=$(printf '%s\n' "$ce_block" | grep -c . || true)
 if [ "$ce_n" -eq 0 ]; then
   echo "FAIL: check 5 extracted ZERO lines for the CE block. Either the"
   echo "  'CE-BLOCK-BEGIN' / 'CE-BLOCK-END' banner comments in"
-  echo "  compiler/types/tc_env.mdk and tc_state.mdk were moved, reworded or deleted, or this"
+  echo "  compiler/types/tc_class_env.mdk were moved, reworded or deleted, or this"
   echo "  check just validated nothing. A zero-length CE block is a BROKEN"
   echo "  DELIMITER, never an empty answer. Restore the banners (or update this"
   echo "  range) -- do NOT treat a zero extraction as a pass."

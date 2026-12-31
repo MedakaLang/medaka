@@ -1,0 +1,47 @@
+-- Tests of `types.tc_application`: the span of an argument, and when a `do` chain waits for its
+-- container.
+
+import test.{expectAll, expectEqual}
+import frontend.ast.{
+  NameRef(..), noBinderId, EvId(..), Expr(..), Lit(..), Loc(..)
+}
+import types.tc_application.{appArgLoc, doChainIsDeferred}
+import types.tc_test_support_test.{at}
+
+import types.tc_infer_test.{arg, spanIs}
+
+test "appArgLoc reads the span of the outermost argument through a located head" = expectAll
+  [
+    spanIs (Some arg) (appArgLoc (EApp (EVar "f") (ELoc arg (EVar "x")))),
+    spanIs
+      (Some arg)
+      (appArgLoc (ELoc at (EApp (EVar "f") (ELoc arg (EVar "x"))))),
+    spanIs
+      (Some arg)
+      (appArgLoc
+        (EApp (EApp (EVar "f") (ELoc at (EVar "y"))) (ELoc arg (EVar "x")))),
+    spanIs None (appArgLoc (EVar "f")),
+  ]
+
+-- ── which herald a lowered do-chain carries ──
+
+-- The head of a lowered chain: the herald's callee inside `EDoOrigin`, applied to a statement.
+loweredChain : Expr -> Expr
+loweredChain callee = EApp (EDoOrigin (Loc "m.mdk" 1 1 1 1) callee) (ELit LUnit)
+
+test "a chain is deferred exactly when its callee is deferThen, unmarked or marked" =
+  let ev = EvId "m" 0
+  expectEqual
+    [True, True, True, True, False, False, False]
+    [
+      doChainIsDeferred (loweredChain (EVar "deferThen")),
+      doChainIsDeferred (loweredChain (ERef "deferThen" (Local noBinderId))),
+      doChainIsDeferred
+        (loweredChain (EMethodAt "deferThen" (Local noBinderId) ev)),
+      doChainIsDeferred
+        (loweredChain (EDictAt "deferThen" (Local noBinderId) ev)),
+      doChainIsDeferred (loweredChain (EVar "andThen")),
+      doChainIsDeferred
+        (loweredChain (EMethodAt "andThen" (Local noBinderId) ev)),
+      doChainIsDeferred (loweredChain (EDictAt "andThen" (Local noBinderId) ev)),
+    ]

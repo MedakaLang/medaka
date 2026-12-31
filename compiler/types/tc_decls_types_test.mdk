@@ -40,8 +40,8 @@ import types.tc_types.{Kind(..), ModuleCtx(..)}
 import types.tc_decls_types.{
   authorityBinderBound, binderDomainsIn, checkDeclAuthorityUses,
   checkDeclaredKinds, checkEffectParams, fromAstTypeE, emptySigVars,
-  reqTyToMono, kindsEq, namedArgTypes, patternSlotNamesIn,
-  populateEffectDomainsGraph, rowArgNames, sigConstraintsOf
+  reqTyToMono, namedArgTypes, patternSlotNamesIn, populateEffectDomainsGraph,
+  rowArgNames, sigConstraintsOf
 }
 
 fromAstType : ModuleCtx -> List (String, Mono) -> Ty -> Mono
@@ -547,13 +547,6 @@ test "patternSlotNamesIn and rowArgNames find nothing in a signature without suc
     expectEqual [] (patternSlotNamesIn m [] t),
     expectEqual [] (rowArgNames m t),
   ])
-
-test "kindsEq compares kind lists position by position" = expectAll [
-  expectTrue (kindsEq [KType, KRow] [KType, KRow]),
-  expectFalse (kindsEq [KType, KRow] [KRow, KType]),
-  expectFalse (kindsEq [KType] [KType, KType]),
-  expectTrue (kindsEq [] []),
-]
 
 -- ── the conversion of a closed written type ───────────────────────────────
 

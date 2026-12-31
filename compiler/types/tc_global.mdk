@@ -9,6 +9,22 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_stamp`, `tc_module`.
 
+import types.tc_signatures.{declareRigidVars}
+import types.tc_expr_shape.{valueSpanLoc}
+import types.tc_term_env.{extendVars}
+import types.tc_param_kinds.{
+  appliedKinds, kindOfParams, declGradedScope, kindIsIndex, kindsEq
+}
+import types.tc_method_env.{methodLevelConstraintVarNames}
+import types.tc_malformed_heads.{openedHead}
+import types.tc_impl_env.{
+  ieRowIface, ieRowInst, ieRowLoc, ieRowOrd, ieRowsAll, ieRowsOwnedBy,
+  ieRowTriple, ieScopedFor, instRefMid, ieRowIfaceMatches
+}
+import types.tc_class_env.{
+  ceLookupAt, ceMethodTyAt, ceRequiredAt, ceRowIfaceName, ceRowLoc,
+  ceRowMethods, ceRowsOwnedBy, ceRowSupers, ceRowTyparams, ceSlotKindsAt
+}
 import types.tc_scheme.{instantiateMethodTracked}
 import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import types.tc_decls_kinds.{
@@ -113,41 +129,8 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
-  aliasRow,
-  moduleReaches,
-  appliedKinds,
-  tabNameLookup,
-  builtinIfaceRef,
-  ceLookupAt,
-  ceMethodTyAt,
-  ceRequiredAt,
-  ceRowIfaceName,
-  ceRowLoc,
-  ceRowMethods,
-  ceRowsOwnedBy,
-  ceRowSupers,
-  ceRowTyparams,
-  ceSlotKindsAt,
-  kindOfParams,
-  declGradedScope,
-  kindIsIndex,
-  extendVars,
-  ieRowIface,
-  sameIfaceDecl,
-  ieRowInst,
-  ieRowLoc,
-  ieRowOrd,
-  ieRowsAll,
-  ieRowsOwnedBy,
-  ieRowTriple,
-  ieScopedFor,
-  ifaceTabKey,
-  instRefMid,
-  methodLevelConstraintVarNames,
-  openedHead,
-  removeAllS,
-  tyTabKey,
-  ieRowIfaceMatches,
+  aliasRow, moduleReaches, tabNameLookup, builtinIfaceRef, sameIfaceDecl,
+  ifaceTabKey, removeAllS, tyTabKey
 }
 import types.tc_diag.{
   erredDuring,
@@ -164,8 +147,8 @@ import types.tc_unify.{
   rowInto, settlePatLitsDeclared, unifyInto
 }
 import types.tc_decls_types.{
-  bindingForceFromAst, fromAstTypeE, kindsEq, refuseImplHeadRows,
-  reportMixedVariables, rowArgNamesIn, sigConstraintsOf
+  bindingForceFromAst, fromAstTypeE, refuseImplHeadRows, reportMixedVariables,
+  rowArgNamesIn, sigConstraintsOf
 }
 import types.tc_decls.{
   declaredVarMonos,
@@ -250,7 +233,7 @@ import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
 import types.tc_groups.{
   determineGoals, nestedRequireGoals, sccProtectedSignatureIds
 }
-import types.tc_infer.{declareRigidVars, inferBindingChecked, valueSpanLoc}
+import types.tc_infer.{inferBindingChecked}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
   implIfaceLoc,

@@ -12,6 +12,7 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_term_env.{lookupBuiltBy, lookupRecordByName}
 import types.tc_scheme.{freshSubst, freshRecordRows, freshInferenceAuthvar}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
@@ -58,7 +59,7 @@ import types.tc_diag_text.{
   variantUpdateBaseMsg,
   variantUpdateOtherCtorMsg,
 }
-import types.tc_env.{lookupBuiltBy, lookupRecordByName, recordCandInfo}
+import types.tc_env.{recordCandInfo}
 import types.tc_diag.{
   ppTypeHere, pushTypeError, pushTypeErrorAt, pushTypeErrorHelp,
   pushTypeErrorHelpFixAt

@@ -410,7 +410,7 @@ public export data DeclEnvAcc = DeclEnvAcc {
 -- constructor name off the same `Decl` node.  `DNewtype` contributes nothing (its
 -- payload is always a synthesised `ConPos`), which is why there is no arm for it,
 -- and `DAttrib` unwraps and recurses, mirroring `registerData` (#1228/#1586 — see
--- `tc_env.kindHeadOf`, which unwraps it for the kinds).
+-- `tc_param_kinds.kindHeadOf`, which unwraps it for the kinds).
 -- ── #2158: The bare-name accumulator, a third one in *THIS* FOLD ─────────
 -- nacc/nm is kacc/km's membership-set shadow: the `tabKeyName` of every
 -- key kacc holds, as an `OrdMap Unit`, stamped under the same module id at the
@@ -524,7 +524,7 @@ public export data ImplRow =
   ImplRow Int InstRef IfaceRef (List Ty) (List Require) (List String) ImplSource
 
 -- The registry.  `ieRows` is the POPULATION in build order (ordinal order across
--- modules, `tc_env.implDeclFacts` order within one); the rest are INDEXES over it.
+-- modules, `tc_impl_env.implDeclFacts` order within one); the rest are INDEXES over it.
 -- `ieConcrete`/`ieHeadless` are the obligation channel's own two,
 -- with the SAME keys, minted through the SAME `oblIfaceKeys`/`dispHeadTab` calls
 -- (see `ieFileRow`), so `IE` mints no parallel keying scheme; `ieByHead` is

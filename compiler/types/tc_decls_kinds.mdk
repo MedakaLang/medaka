@@ -19,17 +19,18 @@ import support.util.{
   anyList, contains, dedup, filterList, isEmptyL, isNonEmptyL, listLen,
   lookupAssoc, reverseL, zipL
 }
+import types.tc_param_kinds.{
+  KindReads(..), headKindsIn, kindClashes, kindEq, kindOfParams, kindParams,
+  kindTypeOnly, varKindsOf
+}
+import types.tc_class_env.{ceParamKindsAt}
 import types.repr.{Mono, ppConName, ppTy}
 import types.tc_decls_variance.{payloadAstTypes, variantPayload}
 import types.tc_diag.{pushTypeErrorOncePerSite, typeErrorsArmed}
 import types.tc_diag_text.{
   aliasArityMsg, typeInRowSlotMsg, writtenKindArityMsg, writtenKindMismatchMsg
 }
-import types.tc_env.{
-  KindReads(..), aliasRow, ceParamKindsAt, declEnvsOrdOf, headKindsIn,
-  kindClashes, kindEq, kindOfParams, kindParams, kindTypeOnly, tyTabKey,
-  varKindsOf
-}
+import types.tc_env.{aliasRow, declEnvsOrdOf, tyTabKey}
 import types.tc_mono.{tyAppSpine, tyVarNames}
 import types.tc_types.{Kind(..), ModuleCtx}
 import types.tc_unify.{refusedTvMap}

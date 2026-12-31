@@ -20,6 +20,15 @@
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
+import types.tc_term_env.{
+  extendMethodRow, lookupBinding, lookupCtor, lookupHeadRecord
+}
+import types.tc_method_env.{
+  addIfaceRows, ifaceMethodNames, ifaceMethodRows, lookupIdxById,
+  lookupMethodRowById, importerMethodRows, importerIfaceIndex, methodPreludeRow,
+  methodRowById, methodRowCanCarry, methodRowCand, methodRowIface,
+  carriedMethodNames, originMethodName, reexportedMethodNames, selectIfaceRows
+}
 import types.tc_types.{
   qualRowsAt,
   qualModuleRows,
@@ -45,13 +54,8 @@ import types.tc_types.{
   MethodEntry(..),
 }
 import types.tc_env.{
-  addIfaceRows, declEnvVisibleAt, declTopFnNames, extendMethodRow,
-  graphAmbigValues, ifaceMethodNames, ifaceMethodRows, importedBindings,
-  lookupBinding, lookupCtor, lookupIdxById, lookupMethodRowById,
-  importerMethodRows, importerIfaceIndex, methodPreludeRow, methodRowById,
-  methodRowCanCarry, methodRowCand, methodRowIface, namesToSet,
-  carriedMethodNames, originMethodName, reexportedMethodNames, variantNamed,
-  selectIfaceRows, lookupHeadRecord
+  declEnvVisibleAt, declTopFnNames, graphAmbigValues, importedBindings,
+  namesToSet, variantNamed
 }
 import types.tc_diag.{pushTypeErrorHelpFixAt, pushTypeErrorOnceAt}
 import types.tc_diag_text.{

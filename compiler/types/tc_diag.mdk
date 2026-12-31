@@ -14,24 +14,17 @@
 
 import support.diag_codes.{DiagCode(..), codeText}
 import support.stage_count.{noteTypeError}
+import types.tc_method_env.{importerMethodRows}
+import types.tc_malformed_heads.{
+  goalIsIllKinded, malformedHeadReaches, wrongCountReaches
+}
+import types.tc_impl_env.{ieRowIface, ieRowOfIface, ieRowsAll, ieRowTys}
+import types.tc_class_env.{ceRowIface, ceRowMethods, ceRowOrd}
 import types.tc_mono.{
   headTyconMono, headTyconNameMono, matchTyMonos, monoUnboundIds
 }
 import types.type_spelling.{TypeScope, anyScope, qualifyTypes, typeScopeOf}
 import types.tc_state.{wMark, wPush, wWindow}
-import types.tc_env.{
-  ceRowIface,
-  ceRowMethods,
-  ceRowOrd,
-  goalIsIllKinded,
-  ieRowIface,
-  ieRowOfIface,
-  ieRowsAll,
-  ieRowTys,
-  importerMethodRows,
-  malformedHeadReaches,
-  wrongCountReaches,
-}
 import types.iface_spelling.{
   ifaceHome, IfaceView(..), WrittenIface(..), writtenIface
 }

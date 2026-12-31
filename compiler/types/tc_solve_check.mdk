@@ -23,6 +23,9 @@
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
 import support.diag_codes.{DiagCode(..)}
+import types.tc_method_env.{dispatchTyparams, methodSlotKey}
+import types.tc_impl_env.{ieHeadCandidateExists, ieRowTys}
+import types.tc_class_env.{ceMethodTyAt, superLookup}
 import types.tc_types.{
   MethodInstantiationSubst(..),
   addFunConstraintDeclared,
@@ -146,17 +149,7 @@ import types.tc_state.{
   wRestore,
   wWindow,
 }
-import types.tc_env.{
-  builtinIfaceRef,
-  ceMethodTyAt,
-  dispatchTyparams,
-  ieHeadCandidateExists,
-  ieRowTys,
-  methodSlotKey,
-  oblIfaceKey,
-  sameIfaceDecl,
-  superLookup,
-}
+import types.tc_env.{builtinIfaceRef, oblIfaceKey, sameIfaceDecl}
 import types.publish.{Behind(..), Clash(..), TcDiag(..), frozenClash}
 import types.tc_diag.{
   unimportedImplHint,

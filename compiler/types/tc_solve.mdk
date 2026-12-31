@@ -19,6 +19,14 @@
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_method_env.{
+  anyArgMentions, dispatchTyparams, methodArgs, methodRowIface, methodSlotKey,
+  originMethodName
+}
+import types.tc_impl_env.{
+  ieRowInst, ieRowOfIface, ieRowsAll, instRefMid, instRefSeq, ieIfaceHeadRows,
+  ieRowIfaceMatches, ieRowOfIface, ieRowsAll, ieRowTys, instRefSeq
+}
 import types.tc_scheme.{predicateSlotArgs}
 import frontend.route.{instanceRoute}
 import types.tc_types.{
@@ -82,12 +90,7 @@ import types.tc_state.{
 }
 import types.publish.{GraphFacts(..)}
 import types.effect_authority.{authTop, authvarDomain, linkAuthvar}
-import types.tc_env.{
-  ifaceTabKey, tyTabKey, ieRowInst, ieRowOfIface, ieRowsAll, instRefMid,
-  instRefSeq, anyArgMentions, dispatchTyparams, ieIfaceHeadRows,
-  ieRowIfaceMatches, ieRowOfIface, ieRowsAll, ieRowTys, instRefSeq, methodArgs,
-  methodRowIface, methodSlotKey, originMethodName, sameIfaceDecl
-}
+import types.tc_env.{ifaceTabKey, tyTabKey, sameIfaceDecl}
 import types.tc_scope.{methodAdmittedHere, methodVisibleHere}
 import types.tc_unify.{
   atDepthOf, enterLevel, equateIndices, equateHead, exitLevel, freshVar,
