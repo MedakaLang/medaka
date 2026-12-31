@@ -326,40 +326,60 @@ predicateSlotView s = match s.psBoundIds
     predicateSlotKnownArgs s.psArgs,
   )
 
--- Project a `UObligation` to the tuple `(iface, argument vector, loc)` that the many
+-- A predicate a goal poses: the interface at its whole argument vector, and where the
+-- goal was recorded.
+public export data PredAt = PredAt {
+  iface : IfaceRef,
+  args : List Mono,
+  loc : Option Loc,
+}
+
+-- A predicate a binder's context keeps: [args] is the whole argument vector, and [ids]
+-- are the binder's quantified variables in it, in order.  The first leads it: it is the
+-- receiver id its dictionary slot is opened for.
+public export data ResidualPred = ResidualPred {
+  iface : IfaceRef,
+  ids : List Int,
+  args : List Mono,
+}
+
+-- Project a `UObligation` to the predicate that the many
 -- downstream consumers (registerLocalScheme/registerSchemeObligations/
 -- checkWrittenContext/numCallObls/…) read (#838 §5.2).
 -- The interface keeps its identity: every consumer feeds `schemeObligationsRef` or the
 -- slot table, which are identity-keyed, and `inferredContext` — an UNSIGNED
 -- constrained forwarder's whole scheme context — reaches `schemeObligationsRef`
--- through exactly this tuple, so a bare projection would mint bare goals inside a
+-- through exactly this projection, so a bare projection would mint bare goals inside a
 -- channel the rest of which carries identity.  Consumers that ask a SPELLING question
 -- (`numCallObls`'s `"Num"` test, the survivor-obligation diagnostics) read `.irName`
 -- at their own site.
-oblAsTuple : GraphCtx -> UObligation -> (IfaceRef, List Mono, Option Loc)
-oblAsTuple gctx o = (o.pred.iface, uOblArgs gctx o, o.loc)
+export
+oblPredAt : GraphCtx -> UObligation -> PredAt
+oblPredAt gctx o = PredAt {
+  iface = o.pred.iface,
+  args = uOblArgs gctx o,
+  loc = o.loc,
+}
 
--- the call channel's window, in the `oblAsTuple` shape, less its projections: the
+-- the call channel's window, each goal by `oblPredAt`, less its projections: the
 -- receiver position of a method occurrence's goal, or a slot recorded without its
 -- vector.  The whole goal is recorded beside each one, and a context that listed the
 -- projection too would ask every use for a dictionary no goal needs, one that several
 -- instances can answer.
 export
-callOblsWindow : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
+callOblsWindow : ModuleCtx -> Int -> List PredAt
 callOblsWindow mctx mark = wholeGoals mctx (wWindow mctx.mcCells.obls mark)
 
 -- `callOblsWindow` less the goals that rest (`goalRestsOn`).
 export
-liveCallObls : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
+liveCallObls : ModuleCtx -> Int -> List PredAt
 liveCallObls mctx mark = wholeGoals mctx (wLive mctx mctx.mcCells.obls mark)
 
-wholeGoals : ModuleCtx ->
-  List UObligation ->
-  List (IfaceRef, List Mono, Option Loc)
+wholeGoals : ModuleCtx -> List UObligation -> List PredAt
 wholeGoals mctx goals =
   goals
-    |> map (oblAsTuple mctx.mcGraph)
-    |> filterList ((iface, args, _) => isWholeVector mctx.mcGraph iface args)
+    |> map (oblPredAt mctx.mcGraph)
+    |> filterList (p => isWholeVector mctx.mcGraph p.iface p.args)
 
 isWholeVector : GraphCtx -> IfaceRef -> List Mono -> Bool
 isWholeVector gctx iface args = match superLookup gctx iface
@@ -442,11 +462,7 @@ localAbsSlots mctx oblN0 callN0 boundIds =
 -- unsolved: the context an unsigned binder quantifying those variables abstracts, one
 -- dictionary parameter each.
 export
-predsLeftOver : ModuleCtx ->
-  List Int ->
-  Int ->
-  Int ->
-  List (IfaceRef, Int, List Mono)
+predsLeftOver : ModuleCtx -> List Int -> Int -> Int -> List ResidualPred
 predsLeftOver mctx boundIds oblN0 callN0 =
   let addedObls = wLive mctx mctx.mcCells.implObls oblN0
   let callObls = liveCallObls mctx callN0
@@ -3390,11 +3406,10 @@ requirePredicateSlot mctx headSig implTvMap (Require { requireHead = name, requi
 -- carries.  An entry whose interface name is unrecoverable contributes nothing: the
 -- name is what a VecObl is keyed and displayed by.
 export
-callPredOf : (IfaceRef, List Mono, Option Loc) ->
-  List (IfaceRef, List Mono, Option Loc)
-callPredOf (iface, monos, loc)
-  | iface.irName == "" = []
-  | otherwise = [(iface, monos, loc)]
+callPredOf : PredAt -> List PredAt
+callPredOf p
+  | p.iface.irName == "" = []
+  | otherwise = [p]
 
 -- After body inference, register each member's constraint variables by their
 -- *surviving* (normalized) tyvar id: as givens of the member's scope (for in-body RDict
@@ -3524,7 +3539,7 @@ writtenPredicateSlots ((iface, monos) :: rest) argVecs =
 -- program's binary would still read an unpassed dict word (issue 1549's second cell).
 export
 registerInferredConstraints : ModuleCtx ->
-  List (IfaceRef, List Mono, Option Loc) ->
+  List PredAt ->
   List UObligation ->
   List ScopedScheme ->
   Unit
@@ -3566,10 +3581,10 @@ maybeInferConstraint mctx slotsOver m scope sch
 -- variable costs more than reading them for a few askers, so it waits for many.
 export
 goalPredsOver : ModuleCtx ->
-  List (IfaceRef, List Mono, Option Loc) ->
+  List PredAt ->
   List UObligation ->
   List Int ->
-  List (IfaceRef, List Mono, Option Loc)
+  List PredAt
 goalPredsOver mctx callObls addedObls =
   let preds =
     flatMap (oblPredOf mctx.mcGraph) addedObls ++ flatMap callPredOf callObls
@@ -3592,9 +3607,7 @@ goalPredsOver mctx callObls addedObls =
 wholeReads : Int
 wholeReads = 8
 
-predsAbout : Map Int (Map Int (IfaceRef, List Mono, Option Loc)) ->
-  List Int ->
-  List (IfaceRef, List Mono, Option Loc)
+predsAbout : Map Int (Map Int PredAt) -> List Int -> List PredAt
 predsAbout byVar ids =
   IdMap.values
     (fold
@@ -3610,16 +3623,15 @@ predsAbout byVar ids =
 -- first of two alike (`cslotVecKey`, `dedupVecObls`).
 -- PERF: every member of a recursive group is asked for the predicates on a variable they
 -- all share, on which each of them can pose the same one.
-distinctVarPreds : List (IfaceRef, List Mono, Option Loc) ->
-  List (IfaceRef, List Mono, Option Loc)
+distinctVarPreds : List PredAt -> List PredAt
 distinctVarPreds preds = go IdMap.empty preds
   where
     go _ [] = []
-    go seen ((p@(iface, args, _)) :: rest) = match bareVarIds args
+    go seen (p :: rest) = match bareVarIds p.args
       None => p :: go seen rest
       Some [] => p :: go seen rest
       Some (ids@(lead :: _)) =>
-        let key = oblIfaceKey iface
+        let key = oblIfaceKey p.iface
         let known = optionOr IdMap.empty (IdMap.get lead seen)
         let same = optionOr [] (Map.get ids known)
         if anyList (tabKeyEq key) same then
@@ -3642,13 +3654,12 @@ noVarKey : Int
 noVarKey = -1
 
 -- Each variable's predicates, by the place each is posed at.
-predsByVar : List (IfaceRef, List Mono, Option Loc) ->
-  Map Int (Map Int (IfaceRef, List Mono, Option Loc))
+predsByVar : List PredAt -> Map Int (Map Int PredAt)
 predsByVar preds = fold filed IdMap.empty (indexed preds)
   where
-    filed byVar (place, p@(_, args, _)) =
+    filed byVar (place, p) =
       let ids =
-        if isEmptyL args then [noVarKey] else flatMap monoUnboundIds args
+        if isEmptyL p.args then [noVarKey] else flatMap monoUnboundIds p.args
       fold
         (m id =>
           let known = optionOr IdMap.empty (IdMap.get id m)
@@ -3665,21 +3676,21 @@ predsByVar preds = fold filed IdMap.empty (indexed preds)
 -- reduction poses a goal to the min⊑ selector and must attribute it to the recording
 -- site rather than to the construct around the group's close.
 export
-oblPredOf : GraphCtx -> UObligation -> List (IfaceRef, List Mono, Option Loc)
+oblPredOf : GraphCtx -> UObligation -> List PredAt
 oblPredOf gctx o = match o.oblProj
   OpMethodOcc typarams mty occ omitted =>
     match occurrenceDispatchMonos typarams mty occ omitted
       [] => []
-      ds => [(o.pred.iface, ds, o.loc)]
+      ds => [PredAt o.pred.iface ds o.loc]
   OpExactReturn request => match methodReturnArgs gctx request
     Some ds => match ds
       [] => []
-      _ => [(request.mrrIface, ds, request.mrrLoc)]
+      _ => [PredAt request.mrrIface ds request.mrrLoc]
     None => []
   OpProjected => []
   OpNumLit _ => match o.pred.args
     [] => []
-    ds => [(o.pred.iface, ds, o.loc)]
+    ds => [PredAt o.pred.iface ds o.loc]
 
 -- The reduction itself, factored out of `residualVecObls` so
 -- the DICT-ABSTRACTION channel can read the residual predicate's ARGUMENT MONOS and not
@@ -3687,8 +3698,7 @@ oblPredOf gctx o = match o.oblProj
 -- its slot ids are both projections of this one call (see `maybeInferConstraint`), so the
 -- §3 entailment — and the `sxSite`-scoped diagnostics it can emit — fire exactly as
 -- often as they did before this slice, not twice.
--- Each entry is (interface, the residual's bare-tyvar ids IN ORDER, the residual's whole
--- argument vector); a residual not entirely over this scheme's own quantified vars is
+-- A residual not entirely over this scheme's own quantified vars is
 -- dropped, exactly as `keepBoundResidual` always dropped it.
 export
 residualBoundPreds : SiteCtx ->
@@ -3697,7 +3707,7 @@ residualBoundPreds : SiteCtx ->
   IfaceRef ->
   List Mono ->
   Option Loc ->
-  List (IfaceRef, List Int, List Mono)
+  List ResidualPred
 residualBoundPreds sx generalizing boundIds iface ds loc
   | isSome (boundTyvarIds boundIds ds) = []
   | not (any (i => elem i boundIds) (flatMap monoUnboundIds ds)) = []
@@ -3716,10 +3726,10 @@ residualBoundPreds sx generalizing boundIds iface ds loc
 keepBoundResidualPred : ModuleCtx ->
   List Int ->
   (IfaceRef, List Mono) ->
-  List (IfaceRef, List Int, List Mono)
+  List ResidualPred
 keepBoundResidualPred mctx boundIds (iface, args) =
   match boundTyvarIds boundIds args
-    Some ids => [(iface, ids, args)]
+    Some ids => [ResidualPred iface ids args]
     None => residualMixedPred mctx boundIds iface args
 
 -- ── #1905: the INFERRED twin of `declaredOblMixed` (#1161 SYMPTOM 2) ─────────────
@@ -3763,7 +3773,7 @@ residualMixedPred : ModuleCtx ->
   List Int ->
   IfaceRef ->
   List Mono ->
-  List (IfaceRef, List Int, List Mono)
+  List ResidualPred
 residualMixedPred mctx boundIds iface args =
   let ids = flatMap (declaredOblArgId boundIds) args
   let declared = mctx.mcCells.declaredSigVarIds.value
@@ -3772,7 +3782,7 @@ residualMixedPred mctx boundIds iface args =
   if isEmptyL ids || anyList foreign (flatMap monoUnboundIds args) then
     []
   else
-    [(iface, ids, args)]
+    [ResidualPred iface ids args]
 
 -- §3 inst, run for its residual rather than for a verdict (§4.2 OD2).  A goal with no
 -- concrete-headed argument is its own residual and is not entered.  Any other goal,
@@ -3985,48 +3995,37 @@ requiringImplLabel mctx iface args =
 -- the residual predicates a group's recorded deltas leave over [boundIds], for the
 -- DICT-ABSTRACTION channel (`registerInferredFor`). Reads the same two deltas through
 -- the same two projections, so the scheme and evidence channels cannot see different
--- predicates. Each triple carries one COMPLETE predicate: its exact interface, its
--- lead id and its full argument vector. The producer below deduplicates and opens one
--- slot per such predicate; the lead is ordering/indexing information, not slot identity.
+-- predicates. The producer below deduplicates and opens one slot per predicate; the
+-- lead is ordering/indexing information, not slot identity.
 residualInferredPreds : ModuleCtx ->
   List Int ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  List (IfaceRef, Int, List Mono)
+  List PredAt ->
+  List ResidualPred
 residualInferredPreds mctx boundIds preds =
   flatMap (residualInferredPredOf mctx boundIds) preds
 
-residualInferredPredOf : ModuleCtx ->
-  List Int ->
-  (IfaceRef, List Mono, Option Loc) ->
-  List (IfaceRef, Int, List Mono)
-residualInferredPredOf mctx boundIds (iface, ds, loc) =
-  flatMap
-    leadInferredPred
-    (residualBoundPreds (siteFor mctx) True boundIds iface ds loc)
+residualInferredPredOf : ModuleCtx -> List Int -> PredAt -> List ResidualPred
+residualInferredPredOf mctx boundIds p =
+  filterList
+    hasLead
+    (residualBoundPreds (siteFor mctx) True boundIds p.iface p.args p.loc)
 
 -- the DIRECT arm's twin: a predicate every one of whose arguments is already a bound
 -- tyvar IS its own residual (`residualVecObls` returns [] for it by design), so its own
 -- monos supply the vector and its lead opens the slot. A recursive sibling can
 -- inherit this predicate without an occurrence of its own.
-directInferredPreds : List Int ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  List (IfaceRef, Int, List Mono)
+directInferredPreds : List Int -> List PredAt -> List ResidualPred
 directInferredPreds boundIds preds =
   flatMap (directInferredPredOf boundIds) preds
 
-directInferredPredOf : List Int ->
-  (IfaceRef, List Mono, Option Loc) ->
-  List (IfaceRef, Int, List Mono)
-directInferredPredOf boundIds (iface, ds, _) = match boundTyvarIds boundIds ds
-  Some ids => leadInferredPred (iface, ids, ds)
+directInferredPredOf : List Int -> PredAt -> List ResidualPred
+directInferredPredOf boundIds p = match boundTyvarIds boundIds p.args
+  Some ids => filterList hasLead [ResidualPred p.iface ids p.args]
   None => []
 
--- the receiver id of a deferred predicate — the one this scheme opens a dict slot for.
-leadInferredPred : (IfaceRef, List Int, List Mono) ->
-  List (IfaceRef, Int, List Mono)
-leadInferredPred (iface, ids, args) = match ids
-  id :: _ => [(iface, id, args)]
-  [] => []
+-- Whether a deferred predicate has a receiver id for this scheme to open a dict slot for.
+hasLead : ResidualPred -> Bool
+hasLead p = isNonEmptyL p.ids
 
 -- [slots] carries every complete deferred predicate this binding recovered, each a
 -- dictionary parameter of it.  Predicate identity is `cslotVecKey` (interface and lead
@@ -4044,13 +4043,14 @@ registerInferredFor mctx m scope slots =
     registerSlotPredGivens mctx.mcGraph scope 0 slots
     mctx.mcCells.promotedRef := m :: mctx.mcCells.promotedRef.value
 
-inferredPredicateSlots : List (IfaceRef, Int, List Mono) -> List PredicateSlot
+inferredPredicateSlots : List ResidualPred -> List PredicateSlot
 inferredPredicateSlots vecs =
   map
     (predicateSlotFromExpanded omEmpty)
     (dedupSlotVecs (flatMap inferredPredicatePair vecs))
 
-inferredPredicatePair : (IfaceRef, Int, List Mono) -> List (CSlot, List Mono)
-inferredPredicatePair (iface, id, args)
-  | iface.irName == "" = []
-  | otherwise = [(CSlot { csIface = iface, csId = id }, args)]
+inferredPredicatePair : ResidualPred -> List (CSlot, List Mono)
+inferredPredicatePair p = match p.ids
+  lead :: _ if p.iface.irName /= "" =>
+    [(CSlot { csIface = p.iface, csId = lead }, p.args)]
+  _ => []

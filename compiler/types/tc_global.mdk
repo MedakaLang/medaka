@@ -210,6 +210,7 @@ import types.tc_solve.{
 import types.tc_solve_check.{
   callOblsWindow,
   callPredOf,
+  PredAt(..),
   checkWrittenContext,
   finalizeNumBoundary,
   gateRefutes,
@@ -3058,7 +3059,7 @@ checkImplHeadPrerequisites : ModuleCtx ->
   MethodBodyInstance ->
   Ty ->
   List UObligation ->
-  List (IfaceRef, List Mono, Option Loc) ->
+  List PredAt ->
   Unit
 checkImplHeadPrerequisites mctx subject iface site inst mty addedObls addedCallObls =
   match implHeadTypeVarRoots site.ibImplTvMap
@@ -3080,9 +3081,9 @@ checkImplHeadGoal : SiteCtx ->
   List (String, Int) ->
   OrdMap Unit ->
   List PredicateSlot ->
-  (IfaceRef, List Mono, Option Loc) ->
+  PredAt ->
   Unit
-checkImplHeadGoal sx subject roots methodIds givens (iface, ds, loc) =
+checkImplHeadGoal sx subject roots methodIds givens (PredAt { iface, args = ds, loc }) =
   let args = map normalize ds
   let rootIds = map snd roots
   if any (i => elem i rootIds) (flatMap monoUnboundIds args) then

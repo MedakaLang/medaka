@@ -167,6 +167,9 @@ import types.tc_solve_check.{
   handOffPartialVars,
   joinedVars,
   predsLeftOver,
+  oblPredAt,
+  PredAt(..),
+  ResidualPred(..),
   residualBoundPreds,
   uncarriedVars,
   undeterminedGoalExempt,
@@ -2279,7 +2282,7 @@ registerSchemeObligations : ModuleCtx ->
   OrdMap Int ->
   List ConstraintReg ->
   List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, List Mono, Option Loc) ->
+  List PredAt ->
   List UObligation ->
   List (String, Scheme) ->
   Unit
@@ -2298,7 +2301,7 @@ registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls schemes 
 -- The goal is refused where it was posed.
 export
 refuseOpenedContext : ModuleCtx ->
-  List (IfaceRef, List Mono, Option Loc) ->
+  List PredAt ->
   List UObligation ->
   List VecObl ->
   Unit
@@ -2313,16 +2316,17 @@ refuseOpenedContext mctx callObls addedObls context =
         (IdMap.values (namedBy (flatMap (o => o.voArgs) context)))
     let goals =
       callObls
-        ++ map
-          (o => (o.pred.iface, uOblArgs mctx.mcGraph o, o.loc))
-          (if isEmptyL opened then [] else addedObls)
+        ++ map (oblPredAt mctx.mcGraph) (if isEmptyL opened then
+          []
+        else
+          addedObls)
     each
       (cell =>
         let posed =
           findMap
-            ((_, args, loc) =>
-              if IdMap.has (authvarId cell) (namedBy args) then
-                Some loc
+            (p =>
+              if IdMap.has (authvarId cell) (namedBy p.args) then
+                Some p.loc
               else
                 None)
             goals
@@ -2391,14 +2395,14 @@ schemeContext mctx regs sigTvMaps contextOver m sch =
 -- error is reported, and an importer that posed it would report it again.
 export
 inferredContext : ModuleCtx ->
-  List (IfaceRef, List Mono, Option Loc) ->
+  List PredAt ->
   List UObligation ->
   List Int ->
   List VecObl
 inferredContext mctx callObls addedObls =
   let predsOver = goalPredsOver mctx callObls addedObls
-  let isRefused (_, args, _) =
-    anyList (isPoisoned mctx) (flatMap monoUnboundIds args)
+  let isRefused p =
+    anyList (isPoisoned mctx) (flatMap monoUnboundIds (p : PredAt).args)
   boundIds =>
     dedupVecObls
       (flatMap
@@ -2543,15 +2547,10 @@ vecOblKey o =
 -- by §3 entailment (`residualVecObls`), and the residual that reduction leaves over this
 -- scheme's own quantified vars is deferred here.  Dropping it outright would sever
 -- `nest x = tagOf (Wrap x)` from its `Tag a` (DICT-SEMANTICS §4 `gen` / §4.2 OD2).
-vecOblOfPred : ModuleCtx ->
-  Bool ->
-  List Int ->
-  (IfaceRef, List Mono, Option Loc) ->
-  List VecObl
-vecOblOfPred mctx generalizing boundIds (iface, ds, loc) =
-  match boundTyvarIds boundIds ds
-    Some ids => [VecObl { voIface = iface, voIds = ids, voArgs = [] }]
-    None => residualVecObls mctx generalizing boundIds iface ds loc
+vecOblOfPred : ModuleCtx -> Bool -> List Int -> PredAt -> List VecObl
+vecOblOfPred mctx generalizing boundIds p = match boundTyvarIds boundIds p.args
+  Some ids => [VecObl { voIface = p.iface, voIds = ids, voArgs = [] }]
+  None => residualVecObls mctx generalizing boundIds p.iface p.args p.loc
 
 -- ── #1549: residual reduction at `gen` ──────────────────────────────────────
 -- DICT-SEMANTICS §4 `gen` makes a binding's principal context `P'` = "the predicates
@@ -2609,11 +2608,14 @@ residualVecObls mctx generalizing boundIds iface ds loc =
 -- have always seen from the declared channel.  Every residual that reached a `VecObl`
 -- before this change is all-bare by construction (it came through `boundTyvarIds`), so
 -- its entry is byte-identical; the mixed entries are the ones #1905 adds.
--- The argument vector the DICT channel consumes (the constraint-args table) is the third
--- component of the triple and is unaffected by this projection.
-keepBoundResidual : (IfaceRef, List Int, List Mono) -> VecObl
-keepBoundResidual (iface, ids, args) =
-  VecObl { voIface = iface, voIds = ids, voArgs = residualOblArgs ids args }
+-- The argument vector the DICT channel consumes (the constraint-args table) is the
+-- predicate's own [args] and is unaffected by this projection.
+keepBoundResidual : ResidualPred -> VecObl
+keepBoundResidual p = VecObl {
+  voIface = p.iface,
+  voIds = p.ids,
+  voArgs = residualOblArgs p.ids p.args,
+}
 
 -- #1937: the test is not `listLen ids == listLen args`.  `declaredOblArgId` contributes
 -- one id per bound leaf, so a STRUCTURED argument makes equal lengths not mean
