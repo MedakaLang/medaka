@@ -25,8 +25,6 @@ import driver.module_path.{underDir}
 import driver.project_manifest.{readDeps, manifestAllowsInternal}
 import driver.search_roots.{findProjectRoot}
 
--- ── which modules may name an internal extern ───────────────────────────────
---
 -- The ids of the [mods] trusted to refer to internal externs (arrayGetUnsafe, …),
 -- and the class of each of the others, by which its error names the remedy
 -- (`TrustClass`).
@@ -55,7 +53,7 @@ projectTrust entry roots stdlibRoot mods = match entryProjectRoot roots entry
       internalTrustedRoots (manifestAllowsInternal projectRoot) roots stdlibRoot
     trustAndClasses
       TrustOwnProject
-      (judgedModsGo
+      (judgedMods
         (readDeps projectRoot)
         roots
         stdlibRoot
@@ -69,8 +67,8 @@ projectTrust entry roots stdlibRoot mods = match entryProjectRoot roots entry
         Some _ => TrustNoProject)
       (stdlibJudged [] roots stdlibRoot mods)
 
--- `projectTrust` for a program read for the claim its rows make: a run held
--- to a policy, `manifest`, `check-policy`.  An internal primitive performs
+-- `projectTrust` for a program read for the claim its rows make (a run held to a
+-- policy, `manifest`, `check-policy`).  An internal primitive performs
 -- what no row records, and `allow-internal` is the program's own word, so the
 -- key is not read: the stdlib's modules alone are trusted.
 export
@@ -80,10 +78,9 @@ heldTrust : String ->
   List (String, List Decl) ->
   <IO> (List String, TrustClasses)
 heldTrust entry roots stdlibRoot mods =
-  let deps = match entryProjectRoot roots entry
-    Some projectRoot => readDeps projectRoot
-    None => []
-  trustAndClasses TrustHeld (stdlibJudged deps roots stdlibRoot mods)
+  trustAndClasses
+    TrustHeld
+    (stdlibJudged (entryDeps roots entry) roots stdlibRoot mods)
 
 -- The project root of the entry [entry] of a load over [roots], found from its
 -- file (`entryFileOf`); none for an entry with no directory.
@@ -91,6 +88,11 @@ entryProjectRoot : List String -> String -> <IO> Option String
 entryProjectRoot roots entry = do
   _ <- entryDirectory entry
   findProjectRoot (dirOf (entryFileOf roots entry))
+
+-- What the manifest of the entry's project declares, or nothing for an entry of
+-- no project.
+entryDeps : List String -> String -> <IO> List (String, String)
+entryDeps roots entry = option [] readDeps (entryProjectRoot roots entry)
 
 trustAndClasses : TrustClass ->
   List ModuleJudgement ->
@@ -110,8 +112,8 @@ trustedNames judged = map (j => j.mjMod) (filter (j => j.mjTrusted) judged)
 
 -- The roots whose modules may reference internal-only externs: `stdlibRoot`
 -- always, and the entry's own search `roots` when its project granted
--- `allow-internal` ([granted]).  Realpath-canonicalized, as `judgedModsGo`
--- compares them.
+-- `allow-internal` ([granted]).  They are real paths, as `judgedMods` compares
+-- them.
 internalTrustedRoots : Bool -> List String -> String -> <IO> List String
 internalTrustedRoots granted roots stdlibRoot =
   if granted then
@@ -164,61 +166,31 @@ heldEntryTrust file stdlibRoot = EntryTrust {
   etClass = TrustHeld,
 }
 
--- Which of `mods` does the loader own to `stdlibRoot`?
---
--- This is not `projectTrust` and must not be merged with it, even though both
--- walk the same home-root judgement.  They answer different questions and have
--- different opt-out surfaces:
---   `projectTrust` — "may module M REFERENCE an internal-only extern?"
---     Trusts `stdlibRoot` AND, when the entry project's manifest says
---     `allow-internal = true`, the entry project's own roots (#1713/#42).
---   `stdlibOwnedMods`    — "did the STDLIB write this module's `extern`
---     DECLARATIONS?"  `stdlibRoot` ONLY.  There is deliberately no project-level
---     opt-out: routing this through the manifest key would let a user exempt their
---     own externs from typecheck's `FFI` stamp by writing one line in their own
---     `medaka.toml`, i.e. an effect-system escape hatch reachable from a manifest.
---
--- The #42 pressure that forced the entry-project arm for CALL SITES does not exist
--- here: `compiler/` declares ZERO externs (derived: `grep -rn '^extern ' --include=*.mdk
--- compiler/ | wc -l` → 0), so stdlib-root-only trust puts no error in front of anyone
--- checking, building, or opening the compiler.
---
--- Same re-resolution and both-sides realpath canonicalization as
--- `projectTrust` above, for the same "two spellings, one physical dir" reason.
+-- The [mods] whose `extern` declarations the stdlib wrote.  `projectTrust` answers
+-- another question, whether a module may refer to an internal extern, and takes the
+-- manifest's `allow-internal` for an answer.  This one reads no such key: a project
+-- that could claim its externs for the stdlib would exempt them from the `FFI` label
+-- typecheck puts on every other extern.
 stdlibOwnedMods : String ->
   List String ->
   String ->
   List (String, List Decl) ->
   <IO> List String
-stdlibOwnedMods entry roots stdlibRoot mods = match entryProjectRoot roots entry
-  Some projectRoot =>
-    stdlibTrustedMods (readDeps projectRoot) roots stdlibRoot mods
-  None => stdlibTrustedMods [] roots stdlibRoot mods
+stdlibOwnedMods entry roots stdlibRoot mods =
+  trustedNames (stdlibJudged (entryDeps roots entry) roots stdlibRoot mods)
 
--- The names `stdlibJudged` trusts.
-stdlibTrustedMods : List (String, String) ->
-  List String ->
-  String ->
-  List (String, List Decl) ->
-  <IO> List String
-stdlibTrustedMods deps roots stdlibRoot mods =
-  trustedNames (stdlibJudged deps roots stdlibRoot mods)
-
--- The `judgedModsGo` walk trusting `stdlibRoot` alone.
+-- `judgedMods` trusting `stdlibRoot` alone.
 stdlibJudged : List (String, String) ->
   List String ->
   String ->
   List (String, List Decl) ->
   <IO> List ModuleJudgement
 stdlibJudged deps roots stdlibRoot mods =
-  judgedModsGo deps roots stdlibRoot [canonicalOrSelf stdlibRoot] (map fst mods)
+  judgedMods deps roots stdlibRoot [canonicalOrSelf stdlibRoot] (map fst mods)
 
--- The pair every typecheck driver needs from `stdlibOwnedMods`, in one call:
--- (is the ENTRY module stdlib-owned?, the stdlib-owned modIds).  The first
--- component exists because typecheck's FLAT arm carries no module id at all, so
--- the entry's ownership has to travel separately from the per-module list — see
--- `driveInputsFor` (`types/typecheck.mdk`).  `mods` is dependency-first with
--- the ENTRY LAST, the order every `loadProgram*` returns.
+-- Whether the stdlib owns the entry, the last of [mods], and the ids of the modules
+-- it owns (`stdlibOwnedMods`).  The entry's answer stands apart because a program of
+-- one module is checked with no module id (`driveInputsFor`, `types/typecheck.mdk`).
 export
 stdlibOwnership : String ->
   List String ->
@@ -260,10 +232,12 @@ foreignFiles : String ->
   <IO> OrdMap Unit
 foreignFiles entry roots stdlibRoot mods =
   let imported = reverseL (drop 1 (reverseL mods))
-  let deps = match entryProjectRoot roots entry
-    Some projectRoot => readDeps projectRoot
-    None => []
-  let judged = stdlibJudged deps roots stdlibRoot (map idAndDecls imported)
+  let judged =
+    stdlibJudged
+      (entryDeps roots entry)
+      roots
+      stdlibRoot
+      (map idAndDecls imported)
   let outside =
     omFromNames
       (map (j => j.mjMod) (filter (j => j.mjTrusted || j.mjForeign) judged))
@@ -315,7 +289,7 @@ entryModIdOf [] = ""
 entryModIdOf [(m, _)] = m
 entryModIdOf (_ :: rest) = entryModIdOf rest
 
--- One module's verdict from `judgedModsGo`: whether it is trusted, and whether
+-- One module's verdict from `judgedMods`: whether it is trusted, and whether
 -- its home is a root of neither the entry nor the stdlib (a dependency's).
 data ModuleJudgement = ModuleJudgement {
   mjMod : String,
@@ -332,13 +306,13 @@ data ModuleJudgement = ModuleJudgement {
 -- filters the result.  A module whose home is none of `roots`,
 -- `stdlibRoot` or under it belongs to another package, unless it is an entry
 -- with no directory, which belongs to none.
-judgedModsGo : List (String, String) ->
+judgedMods : List (String, String) ->
   List String ->
   String ->
   List String ->
   List String ->
   <IO> List ModuleJudgement
-judgedModsGo deps roots stdlibRoot trustedRoots xs0 = go xs0
+judgedMods deps roots stdlibRoot trustedRoots xs0 = go xs0
   where
     ownRoots = map canonicalOrSelf (stdlibRoot :: roots)
     go [] = []

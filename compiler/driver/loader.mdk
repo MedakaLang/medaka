@@ -1,6 +1,14 @@
 -- The program an entry file reaches through its imports, its modules in dependency
--- order with the entry last.  A dotted module id `a.b` is the file `a/b.mdk` below
--- a search root.  An import cycle is an error.
+-- order with the entry last.  An import cycle is an error.
+--
+-- One walk (`visitModF`) serves every load, which differ in the parser they give it
+-- and in what they hand back.  A load judges the package graph first
+-- (`driver.load_graph`), fixes what ids are minted against (`driver.module_mint`), and
+-- then follows each import to its file (`driver.import_edges`).  What it read is
+-- recorded in `driver.load_records`, and why it failed is a `driver.load_error`.
+--
+-- Every load takes `read`, which gives the text that stands for a file on disk: an
+-- editor's unsaved buffer, or a text the verb has read already.  `None` reads the file.
 
 import support.stage_count.{stageBump}
 import support.region.{RegionSite(..), withRegion}
@@ -45,16 +53,11 @@ import driver.project_manifest.{readDeps}
 import driver.search_roots.{findProjectRootOrSelf}
 import driver.source_read.{readTargetE, sourceNotUtf8Message}
 
--- The path selects a parser or a saved tree. Both must describe the supplied
--- bytes, including when the source comes from an unsaved buffer.
+-- Parses the text given second, of the file given first.  The path only selects a
+-- parser or a saved tree: the text may be an unsaved buffer's.
 export type ModuleParser = String -> String -> <IO> Result ParseError (List Decl)
 
--- The decls of the module at [path], consulting the override callback first (so
--- an unsaved buffer wins), then disk.  `read` is the path-keyed override;
--- `parseFn` is the non-panicking parser to apply (so the located variant can carry
--- real ELoc spans via parseLocatedResult while the plain variant uses
--- placeholder-loc parseResult).  A parse failure becomes a `LoadParseFailed`
--- tagged with this module's path and the exact source `parseFn` saw.
+-- The declarations of the module at [path], from the text `read` gives or from disk.
 readModuleAt : ModuleParser ->
   (String -> <FileRead> Option String) ->
   String ->
@@ -66,9 +69,7 @@ readModuleAt parseFn read path = match read path
     Err (Some e) => Err (LoadMsg "\{path}: \{e}")
     Ok src => parsedModule parseFn path src
 
--- Parse one module's source, tagging a failure with the module it came from.
--- The single place a `ParseError` is promoted to a `LoadError`, so both the
--- buffer-override and the on-disk arm attribute identically.
+-- Records the text of the module at [path] and parses it.
 parsedModule : ModuleParser ->
   String ->
   String ->
@@ -78,21 +79,15 @@ parsedModule parseFn path src =
   withRegion ParseModule (_ =>
     mapErr (LoadParseFailed path src) (parseFn path src))
 
--- Load a root file + transitive deps, dependency-first, WITHOUT the file paths.
--- A projection of `loadProgramFilesE` (disk-only read, paths dropped) rather than a
--- second DFS: a separate DFS would be a twin of the walk below, which is
--- exactly the parallel-driver shape that lets a fix land in one copy and
--- silently miss the other.  Same order, same cycle detection — there is
--- only one implementation of either.
+-- The program of [entry] read from disk, its modules without their paths, with the
+-- failure as text.
 export
 loadProgram : String ->
   List String ->
   <IO> Result String (List (String, List Decl))
 loadProgram entry roots = mapErr loadErrorMessage (loadProgramE entry roots)
 
--- `loadProgram` with the structured error retained.  The check/--json drivers use
--- this so a `LoadParseFailed` can be attributed to the module that owns it; the
--- string-only callers keep the flattened `loadProgram` above.
+-- `loadProgram` with the failure as data.
 loadProgramE : String ->
   List String ->
   <IO> Result LoadError (List (String, List Decl))
@@ -298,11 +293,7 @@ withoutNotes : Result LoadError (List LoadedDecls, List OverrideNote) ->
   Result LoadError (List LoadedDecls)
 withoutNotes = map fst
 
--- Load a root file + transitive deps, dependency-first, with an unsaved-buffer
--- override and FILE PATHS in the result, returning `(mod_id, file_path, prog)`
--- triples.
--- A `read` of `(_ => None)` is exactly `loadProgram` (disk-only) plus paths.
--- Uses placeholder-loc `parseResult`.
+-- The program of [entry], whose expressions carry no locations.
 export
 loadProgramFilesE : (String -> <FileRead> Option String) ->
   String ->
@@ -314,10 +305,8 @@ loadProgramFilesE read entry roots =
     |> finishLoad
     |> withoutNotes
 
--- Like loadProgramFilesE but parses every module with `parseLocatedResult`, so the
--- resulting decls carry REAL ELoc spans (B.10.2b) — the LSP project path uses
--- this so type-error diagnostics get expr-level ranges, mirroring the single-doc
--- `analyzeFrom` over `parseLocated`.
+-- `loadProgramFilesE` whose expressions carry their locations, for a caller that
+-- renders diagnostics.
 export
 loadProgramFilesLocatedE : (String -> <FileRead> Option String) ->
   String ->
@@ -336,6 +325,7 @@ loadProgramFilesLocatedNotesE : (String -> <FileRead> Option String) ->
 loadProgramFilesLocatedNotesE read entry roots =
   loadProgramFilesUsing (_ src => parseLocatedResult src) read entry roots
 
+-- `loadProgramFilesLocatedNotesE` with the parser given.
 export
 loadProgramFilesUsing : ModuleParser ->
   (String -> <FileRead> Option String) ->
@@ -356,6 +346,8 @@ finishCachedLoad parseCacheRef (Ok (acc, notes)) =
   Ok (acc, notes)
 finishCachedLoad _ (Err e) = Err e
 
+-- `loadProgramFilesLocatedE` parsing through the memo a session keeps
+-- (`driver.parse_memo`).
 export
 loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
   (String -> <FileRead> Option String) ->

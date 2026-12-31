@@ -24,9 +24,9 @@ readSourceE path =
       if errCode e == "EILSEQ" then Err None else Err (Some (hostTextAt path e))
 
 -- Why [path] cannot be the file of a load, or of a verb that reads its target
--- again or writes it back, or `None`.  A pipe or another special file gives its text once and is
--- empty after that, and where opening a descriptor's name shares its offset
--- (macOS) so does a regular file under `/dev/stdin` or `/dev/fd/`: the second
+-- again or writes it back, or `None`.  A pipe or another special file gives its text
+-- once and is empty after that, and where opening a descriptor's name shares its
+-- offset (macOS) so does a regular file under `/dev/stdin` or `/dev/fd/`: the second
 -- reader would judge an empty program.
 export
 readOnceFault : String -> <FileRead> Option String

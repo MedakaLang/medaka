@@ -12,25 +12,21 @@ import support.ordmap.{
 }
 import frontend.ast.{Decl(..)}
 
--- ── loaded-source side table ───────────────────────────────────────────────
--- What the loader recorded for its most recent loads, in one cell:
---   * path -> the EXACT source the loader parsed for it most recently.  Read by
---     the typechecker's module-chain memo (driver/diagnostics.mdk
---     `moduleStepKey`), which keys a module's memoized check on the content the
---     loader actually parsed, and by `readDiagSrc`, which renders from it —
---     re-reading the file after the load could race an edit and key or render
---     the wrong content.
---   * module key -> (file, home root) of the module a load gave that key, so
---     the trust predicates (`judgedModsGo`) judge the file a module was read
---     from and the package the mint put it in, rather than whatever its key
---     resolves to.  Keys are injective over a load, so each key has one row.
---   * `names` holds, per module key, the name the project calls the module by
---     (`projectName`), which is what a capability policy writes in front of a
---     label the module declares.
--- A load that returns narrows both to that graph (`settleLoad`), so they are
--- bounded by the graph and no graph size evicts a module mid-load.
+-- The text a load parsed, and its digest once a reader has asked for it.
 data LoadedText = { source : String, digest : Ref (Option String) }
 
+-- What the latest loads recorded:
+--   * `sources`, by path, the text the loader last parsed.  A reader that keys a
+--     memo on a module's text or renders a diagnostic from it asks here: the file
+--     may have been edited since the load.
+--   * `homes`, by module key, the file a load read the module from and the root of
+--     its home, which the trust of a module judges.  Keys are injective over a load,
+--     so each has one row.
+--   * `names`, by module key, the name the project calls the module by
+--     (`driver.module_mint.projectName`), which is what a capability policy writes
+--     in front of a label the module declares.
+-- A load that returns narrows all three to its graph (`settleLoad`), so they are
+-- bounded by the graph and no graph size evicts a module during a load.
 data LoadRecords = {
   sources : OrdMap LoadedText,
   homes : OrdMap (String, String),

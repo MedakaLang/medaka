@@ -4,24 +4,15 @@
 import support.path.{canonicalOrSelf}
 import driver.package_graph.{entryDirOf, findManifestDir}
 
--- Walk up from `startDir` to the nearest directory containing `medaka.toml` (the
--- project / module root).  This
--- is what lets tooling (LSP, run) resolve nested modules whose IDs are rooted at
--- the PROJECT dir, not the edited file's immediate directory — e.g. a file
--- `compiler/frontend/parser.mdk` importing `frontend.ast` resolves only when the
--- root is `compiler/` (where `medaka.toml` lives), not `compiler/frontend/`.
--- `None` when no `medaka.toml` is found walking up to the top — distinct from
--- "found a root", so a caller cannot mistake "gave up" for "found" (#220).
+-- The project root of [startDir]: the nearest directory at or above it that holds a
+-- `medaka.toml`, or `None` when there is none up to the top.
 export
 findProjectRoot : String -> <IO> Option String
 findProjectRoot startDir = findManifestDir startDir
 
--- Convenience wrapper for the (common) callers that want the old
--- fallback-to-`startDir` behaviour outright — module-resolution roots, where
--- "no project" and "resolve against the start dir" are the same thing.  Callers
--- that need to tell "found" from "gave up" (e.g. the internal-extern trust
--- boundary, or a `medaka lint` with no target args) must match on
--- `findProjectRoot` directly instead of reaching for this.
+-- `findProjectRoot`, or [startDir] itself for a directory of no project.  It is for
+-- resolving imports, where the two are the same thing; a caller that grants or
+-- refuses something by there being a project asks `findProjectRoot`.
 export
 findProjectRootOrSelf : String -> <IO> String
 findProjectRootOrSelf startDir = optionOr startDir (findProjectRoot startDir)
@@ -38,19 +29,12 @@ projectRootOfPath stdlibDir path =
 -- then the project root found by walking up from there (`findProjectRoot`).
 -- Two roots, not one, because they answer different questions and neither
 -- subsumes the other:
---   * the entry's dir resolves a BARE sibling import (`import helper`) next to
---     the entry file, regardless of where (or whether) a `medaka.toml` lives;
---   * the project root resolves a DOTTED cross-package import rooted at the
---     project dir (`import frontend.ast` from `compiler/frontend/parser.mdk`,
---     where the root is `compiler/`, not `compiler/frontend/`).
--- Before this exported publicly, callers used just `findProjectRoot entryDir`
--- as the sole non-stdlib root — correct for the dotted case, but it silently
--- swallows a sibling import once a `medaka.toml` sits above the entry's own
--- dir (P0-13: `medaka run src/main.mdk` from a project root with
--- `src/helper.mdk` failed with `unknown module: helper`, because helper
--- resolved against the project root, not `src/`).  De-duplicated to a single
--- root when the entry already sits AT the project root (or no `medaka.toml`
--- was found, in which case `findProjectRoot` falls back to `entryDir` itself).
+--   * the entry's directory resolves a sibling import (`import helper`) next to the
+--     entry file, wherever a `medaka.toml` lies;
+--   * the project root resolves a dotted import from the top of the project
+--     (`import frontend.ast` in `compiler/frontend/parser.mdk`, whose root is
+--     `compiler/`).
+-- They are one root when the entry lies at the project root, or in no project.
 export
 entrySearchRoots : String -> <IO> List String
 entrySearchRoots entryDir =

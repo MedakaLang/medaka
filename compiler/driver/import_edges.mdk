@@ -30,12 +30,11 @@ import driver.module_path.{moduleIdOfPath, splitDot}
 -- root contains it.
 --
 -- Last, because `roots` is ordered narrowest-project-scope-first with the
--- stdlib last: the entry's directory, the project root and the stdlib on check and run,
--- `inputRoots ++ [compilerDir, stdlibDir]` on build (`driver/build_cmd.mdk`).
--- Taking the last containing root picks the project over the directory for a file
--- under both, so `src/util.mdk` resolves its imports in one context whether it
--- was imported as `util` or as `src.util`; and it picks the stdlib over
--- the project when the stdlib lies inside the project tree, so a stdlib module
+-- stdlib last (`targetSearchRoots`; a build adds the compiler's directory before the
+-- stdlib).  Taking the last containing root picks the project root over the entry's
+-- directory for a file under both, so `src/util.mdk` resolves its imports in one
+-- context whether it was imported as `util` or as `src.util`; and it picks the stdlib
+-- over the project when the stdlib lies inside the project tree, so a stdlib module
 -- resolves its imports in the stdlib.
 canonRootFor : RealPaths -> List String -> String -> <IO> Option String
 canonRootFor real roots cPath = go roots None
@@ -121,13 +120,10 @@ contextRootOf graph roots path found homeRoot =
           else
             found
 
--- rewrite a UsePath so its `useModId` yields the canonical id `c`, preserving
--- the imported member list / wildcard / alias / single name.  (For UseName the
--- imported NAME is the last segment; the module path is the prefix — so appending
--- the original last segment onto `splitDot c` makes `useModId` recover `c`.)
--- A one-segment `UseName` is the module itself and names no member, so it
--- becomes the one segment `c`, dots included: `useModId` reads a single
--- segment whole.
+-- An import path of the module [c] that brings in what the path given brought in, so
+-- that `useModId` answers [c].  The last segment of a `UseName` is the name it
+-- imports, and stays.  A one-segment `UseName` is the module itself, so it becomes
+-- the one segment [c], dots included: `useModId` reads a single segment whole.
 rewriteUsePath : String -> UsePath -> UsePath
 rewriteUsePath c (UseName [_]) = UseName [c]
 rewriteUsePath c (UseName ns) = UseName (splitDot c ++ [optionOr "" (last ns)])
@@ -135,8 +131,8 @@ rewriteUsePath c (UseGroup _ ms) = UseGroup (splitDot c) ms
 rewriteUsePath c (UseWild _) = UseWild (splitDot c)
 rewriteUsePath c (UseAlias _ a) = UseAlias (splitDot c) a
 
--- "core" is the implicit prelude — its names are already in scope, so an
--- `import core.{…}` is a no-op the loader must skip (else it duplicates).
+-- What each import may read, in order.  The names of the prelude are in scope
+-- already, so an import of `core` reads nothing.
 directImports : List Decl -> List ImportSpelling
 directImports [] = []
 directImports ((DUse _ path _) :: rest) =

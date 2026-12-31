@@ -22,10 +22,10 @@ readDeps root = map (l => (l.dlName, l.dlRoot)) (readDepLines root)
 manifestLinesAt : String -> <IO> List ManifestLine
 manifestLinesAt root = optionOr [] (readManifestAt root)
 
--- Does the project rooted at `root` OPT IN to internal-only externs
+-- Does the project rooted at `root` ask for internal-only externs
 -- (`allowsInternalOf`)?  False when the manifest is missing or unreadable, or
 -- its `allow-internal` is a fault the package graph reports, so each of those
--- fails CLOSED.
+-- refuses them.
 export
 manifestAllowsInternal : String -> <IO> Bool
 manifestAllowsInternal root =

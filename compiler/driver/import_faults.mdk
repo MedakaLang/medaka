@@ -50,10 +50,9 @@ findImportLoc mid ((DUse _ path loc) :: rest) =
 findImportLoc mid ((DAttrib _ d) :: rest) = findImportLoc mid (d :: rest)
 findImportLoc mid (_ :: rest) = findImportLoc mid rest
 
--- R2: build the full cycle chain from the in-progress stack when a back-edge to
--- `modId` is detected.  stack is most-recent-first (e.g. ["b","a"] when a→b→a).
--- We extract everything up to and including `modId`, reverse it, then append
--- `modId` again: ["b","a"] → take ["b","a"] → reverse ["a","b"] → + "a" = ["a","b","a"]
+-- The cycle an import of [modId] closes: [stack] is the modules being visited, newest
+-- first, so for `a` importing `b` importing `a` it is ["b", "a"] and the cycle
+-- ["a", "b", "a"].
 export
 cycleChain : String -> List String -> List String
 cycleChain modId stack = reverseL (takeTo modId stack) ++ [modId]
@@ -187,9 +186,10 @@ export data ForeignReach = ForeignReach {
   name : String,
 }
 
--- What the reader does about an import that reaches another package's file.  The first of: the file is [dir]'s own; [dir] declares the package;
--- [dir] is a fetched copy; the package lies in a fetched copy; [dir]'s line is
--- replaced by the root manifest's; the name is [dir]'s own; the name is no key.
+-- What the reader does about an import that reaches another package's file.  The first
+-- of: the file is [dir]'s own; [dir] declares the package; [dir] is a fetched copy; the
+-- package lies in a fetched copy; [dir]'s line is replaced by the root manifest's; the
+-- name is [dir]'s own; the name is no key.
 otherRemedy : ForeignReach -> <IO> OtherRemedy
 otherRemedy reach =
   let ForeignReach { graph, root, dir, boundary, name, ... } = reach

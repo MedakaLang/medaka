@@ -240,7 +240,7 @@ entryHome scope roots0 entry = go roots0
         go rs
 
 -- `id` when its dotted spelling can name this module alone, else the file's
--- own path (see the section comment).
+-- own path.
 spelledOrFile : MintScope -> String -> ModuleId -> <IO> ModuleId
 spelledOrFile scope cPath id =
   if spellingTaken scope cPath id then ModuleFile cPath else id

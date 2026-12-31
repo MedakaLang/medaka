@@ -96,8 +96,9 @@ mdkBaseName hidden name =
     None
 
 -- What to say of [written], an import nothing answers, in a file of the project
--- at [projectRoot], `None` for a text of no project: the module it is likely to mean, else, for a dotted name
--- under no directory of the standard library, where that module was looked for.
+-- at [projectRoot], `None` for a text of no project: the module it is likely to mean,
+-- else, for a dotted name under no directory of the standard library, where that module
+-- was looked for.
 -- `None` leaves the list of the standard library's modules to say.
 export
 missingModuleHelp : Option String ->
@@ -145,19 +146,15 @@ nearName names written =
 plainName : String -> String
 plainName name = Str.toLower (Str.replaceAll "_" "" name)
 
--- Plain "available modules: array, list, map, string" text (no leading
--- separator) — this is what feeds the structured JSON "help" field.  `[]` (no
--- stdlib dir readable) yields "".
+-- The stdlib's modules as the help of a diagnostic lists them, "available modules:
+-- array, list, map"; "" when the stdlib directory cannot be read.
 export
 availableModulesText : String -> <IO> String
 availableModulesText stdlibDir = match availableModuleIds stdlibDir
   [] => ""
   ids => stringConcat ["available modules: ", joinWith ", " ids]
 
--- Render the hint SUFFIX appended to an `unknown module: <id>` CLI-text
--- message, e.g. "; available modules: array, list, map, string".  `[]` (no
--- stdlib dir readable) yields "" so callers can unconditionally append without
--- a conditional.
+-- `availableModulesText` as what follows "unknown module: <id>" on one line.
 export
 availableModulesHint : String -> <IO> String
 availableModulesHint stdlibDir = match availableModulesText stdlibDir

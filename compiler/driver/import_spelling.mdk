@@ -14,8 +14,8 @@ import driver.module_path.{
 
 -- The file an `import` spelled `spelling` reads in a load with `deps` and the
 -- search `roots`: a declared dependency's module when its first segment is a
--- declared name, else the first root holding it (`resolveImport`).  This is how a module outside the loader turns a module name
--- into a file.
+-- declared name, else the first root holding it (`resolveImport`).  This is how a
+-- module outside the loader turns a module name into a file.
 export
 moduleFileOf : List (String, String) ->
   List String ->

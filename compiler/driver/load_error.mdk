@@ -18,20 +18,14 @@ import support.util.{
 import driver.import_fault_text.{ImportNotes(..), importErrorText}
 import driver.package_fault_text.{PackageNotes(..), packageErrorText}
 
--- ── the loader's error channel (issue #100) ─────────────────────────────────
+-- Why a load failed.
 --
--- A load failure is DATA, not a panic.  `LoadMsg` is a failure that names no
--- import (an unreadable file, an entry with no module name).  `loadErrorMessage` is
--- every failure as text.  `LoadParseFailed path src err` is the structured half: a
--- parse or lex error inside a MODULE of the graph, carrying the owning module's
--- FILE PATH and the exact SOURCE that was parsed, plus the located `ParseError`.
+-- `LoadMsg` is a failure that names no import: an unreadable file, an entry with no
+-- module name.
 --
--- Both extra fields are load-bearing.  The path is the whole point: before this,
--- the parser panicked and the failure lost the module it belonged to, so the
--- driver could only ever attribute it to the ENTRY file.  The source must travel
--- WITH the error rather than be re-read by the caller, because under the LSP's
--- unsaved-buffer `read` override the on-disk bytes are NOT what was parsed —
--- re-reading would render the caret against stale text.
+-- `LoadParseFailed path src err` is a parse or lex error of the module at [path].  It
+-- carries the text that was parsed, because an unsaved buffer may stand for the file:
+-- the bytes on disk are then not the ones the error's place counts in.
 --
 -- `LoadUnknownModule written importer site` is an import of the entry's own package
 -- that names no module, with the text of the importing file and the import's span.
@@ -40,9 +34,9 @@ import driver.package_fault_text.{PackageNotes(..), packageErrorText}
 -- `LoadPackages` carries every fault of the load's packages
 -- (`driver/package_graph.mdk`); `LoadImport written importer target site` an
 -- import that names a package but does not resolve in it, names a package the
--- importing one does not declare, or finds nothing from a module of a dependency.  Each also carries what its wording reads from
--- the disk, read where the fault is raised so that the message stays a pure
--- function of the error.
+-- importing one does not declare, or finds nothing from a module of a dependency.
+-- Each also carries what its wording reads from the disk, read where the fault is
+-- raised so that the message stays a pure function of the error.
 public export data LoadError =
   | LoadMsg String
   | LoadUnknownModule String String (Option (String, Loc))
@@ -53,10 +47,8 @@ public export data LoadError =
   | LoadPackages (List PackageError) PackageNotes
   | LoadImport String String ImportTarget (Option (String, Loc)) ImportNotes
 
--- Flatten a LoadError to the free-text message the pre-#100 `Result String` API
--- returned.  Keeps the ~15 callers that only report a string a one-line change,
--- and upgrades them for free: a module parse error now prints
--- `path:line:col: message` instead of a bare unlocated `parse error` panic.
+-- A load failure as text, for a caller that renders no span: a parse error says its
+-- place itself.
 export
 loadErrorMessage : LoadError -> String
 loadErrorMessage (LoadMsg m) = m
@@ -74,56 +66,34 @@ loadErrorMessage (LoadImport written importer target _ notes) =
 -- The diagnostic a load error that names an import stands for: its code, its message,
 -- the file it belongs to (the importing module, else [target]), the source the loader
 -- parsed for that file when it kept one, and the span of the import.  A package
--- fault belongs to [target], with no span.  `None` for `LoadMsg` and
+-- fault belongs to the manifest at fault, with no span.  `None` for `LoadMsg` and
 -- `LoadParseFailed`, which every surface renders on its own.  Every surface that
 -- renders the other failures reads this, so they cannot drift apart.
 export
 loadErrorSite : String ->
   LoadError ->
   Option (DiagCode, String, String, Option String, Option Loc)
-loadErrorSite target (err@(LoadUnknownModule _ path site)) = Some (
-  RModuleLoad,
-  loadErrorMessage err,
-  siteFile target path site,
-  map fst site,
-  map snd site,
-)
-loadErrorSite target (LoadCycle m path site) = Some (
-  RModuleLoad,
-  m,
-  siteFile target path site,
-  map fst site,
-  map snd site,
-)
-loadErrorSite target (LoadTestImport m path site) = Some (
-  RTestModuleImport,
-  m,
-  siteFile target path site,
-  map fst site,
-  map snd site,
-)
-loadErrorSite target (LoadNotImportable m path site) = Some (
-  RModuleLoad,
-  m,
-  siteFile target path site,
-  map fst site,
-  map snd site,
-)
-loadErrorSite target (LoadImport written path target2 site notes) = Some (
-  RModuleLoad,
-  importErrorText written path target2 notes,
-  siteFile target path site,
-  map fst site,
-  map snd site,
-)
-loadErrorSite target (LoadPackages errs notes) = Some (
-  RPackageManifest,
-  loadErrorMessage (LoadPackages errs notes),
-  optionOr target (faultManifest errs),
-  None,
-  None,
-)
-loadErrorSite _ _ = None
+loadErrorSite target err = match err
+  LoadUnknownModule _ path site =>
+    atImport path site RModuleLoad (loadErrorMessage err)
+  LoadCycle m path site => atImport path site RModuleLoad m
+  LoadTestImport m path site => atImport path site RTestModuleImport m
+  LoadNotImportable m path site => atImport path site RModuleLoad m
+  LoadImport written path reached site notes =>
+    atImport path site RModuleLoad (importErrorText written path reached notes)
+  LoadPackages errs _ => Some (
+    RPackageManifest,
+    loadErrorMessage err,
+    optionOr target (faultManifest errs),
+    None,
+    None,
+  )
+  LoadMsg _ | LoadParseFailed _ _ _ => None
+  where
+    -- An import of the module at [path]; one with no site belongs to [target].
+    atImport path (Some (source, loc)) code message =
+      Some (code, message, path, Some source, Some loc)
+    atImport _ None code message = Some (code, message, target, None, None)
 
 -- The manifest a list of package faults belongs to: the first fault's.  Its line is
 -- in the message, and no span is given because the source of the manifest is not
@@ -132,7 +102,3 @@ faultManifest : List PackageError -> Option String
 faultManifest errs = do
   err <- head errs
   head (faultManifests err)
-
-siteFile : String -> String -> Option (String, Loc) -> String
-siteFile _ path (Some _) = path
-siteFile target _ None = target
