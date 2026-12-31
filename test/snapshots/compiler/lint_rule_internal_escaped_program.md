@@ -1,5 +1,5 @@
 # META
-source_lines=162
+source_lines=169
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-escaped-program: a program of several lines that a test file writes as one line with `\n` escapes. Write a `"""` block.
@@ -17,7 +17,7 @@ import string.{
 import tools.lint_core.{
   Applicability(..), Category(..), FileFacts(..), Finding(..), Fix(..),
   FixEdit(..), Fixability(..), Ratchet(..), Rule, RuleMeta(..), Scope(..),
-  StdlibIndex, memoNew, mkRule
+  StdlibIndex, factLines, memoNew, mkRule
 }
 import tools.lint_shared.{ruleNameEscapedProgram}
 import tools.printer.{exprToString}
@@ -49,8 +49,15 @@ ruleEscapedProgram : StdlibIndex ->
   List Decl ->
   List Finding
 ruleEscapedProgram _ _ facts _ decls
-  | any isTest decls = findingsIn facts.ffSrc
+  | any mayHoldProgram (factLines facts) && any isTest decls =
+    findingsIn facts.ffSrc
   | otherwise = []
+
+-- Whether a literal on [line] can be one the rule reports: two line breaks at the
+-- least, the last of them at its end.  Few files have such a line, and only those
+-- are read as tokens.
+mayHoldProgram : String -> Bool
+mayHoldProgram line = contains "\\n\"" line && length (split "\\n" line) > 2
 
 isTest : Decl -> Bool
 isTest decl = match bareDecl decl
@@ -172,13 +179,15 @@ readsAs text block =
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" false) (mem "parseResult" false))))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "join" false) (mem "repeat" false) (mem "replaceAll" false) (mem "split" false) (mem "startsWith" false) (mem "stripSuffix" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "memoNew" false) (mem "mkRule" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factLines" false) (mem "memoNew" false) (mem "mkRule" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameEscapedProgram" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameEscapedProgram")) (fa "summary" (ELit (LString "a program of several lines that a test file writes as one line with `\\n` escapes. Prefer a `\"\"\"` block"))) (fa "doc" (ELit (LString "A program in a test is read by people, and its layout is part of its meaning. Written as one line with `\\n` escapes neither its lines nor their indentation can be seen. A `\"\"\"` block drops the line break after its opening quotes and the indentation its lines share, so it can stand at the depth of the code around it.\n\nThe rule reads files that hold a `test`. It reports a string without interpolation whose text is two lines or more, each of them ended, and parses as Medaka. A text that starts or ends with a blank line, starts indented or leaves its last line open, is taken for a piece of a program and is not reported, nor is one with a carriage return. `--fix` writes the block where the block has the same text.\n\nBefore:\n  check \"f x = x\\n\\nmain = f 1\\n\"\nAfter:\n  check \"\"\"\n    f x = x\n\n    main = f 1\n    \"\"\""))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit))))) (EVar "ruleEscapedProgram")) (EVar "None")))
 (DTypeSig false "ruleEscapedProgram" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleEscapedProgram" (PWild PWild (PVar "facts") PWild (PVar "decls")) (EIf (EApp (EApp (EVar "any") (EVar "isTest")) (EVar "decls")) (EApp (EVar "findingsIn") (EFieldAccess (EVar "facts") "ffSrc")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "ruleEscapedProgram" (PWild PWild (PVar "facts") PWild (PVar "decls")) (EIf (EBinOp "&&" (EApp (EApp (EVar "any") (EVar "mayHoldProgram")) (EApp (EVar "factLines") (EVar "facts"))) (EApp (EApp (EVar "any") (EVar "isTest")) (EVar "decls"))) (EApp (EVar "findingsIn") (EFieldAccess (EVar "facts") "ffSrc")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mayHoldProgram" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "mayHoldProgram" ((PVar "line")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "\\n\""))) (EVar "line")) (EBinOp ">" (EApp (EVar "length") (EApp (EApp (EVar "split") (ELit (LString "\\n"))) (EVar "line"))) (ELit (LInt 2)))))
 (DTypeSig false "isTest" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isTest" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTest" PWild PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "findingsIn" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Finding"))))
@@ -211,13 +220,15 @@ readsAs text block =
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" false) (mem "parseResult" false))))
 (DUse false (UseGroup ("list") ((mem "head" false) (mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "join" false) (mem "repeat" false) (mem "replaceAll" false) (mem "split" false) (mem "startsWith" false) (mem "stripSuffix" false))))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "memoNew" false) (mem "mkRule" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Applicability" true) (mem "Category" true) (mem "FileFacts" true) (mem "Finding" true) (mem "Fix" true) (mem "FixEdit" true) (mem "Fixability" true) (mem "Ratchet" true) (mem "Rule" false) (mem "RuleMeta" true) (mem "Scope" true) (mem "StdlibIndex" false) (mem "factLines" false) (mem "memoNew" false) (mem "mkRule" false))))
 (DUse false (UseGroup ("tools" "lint_shared") ((mem "ruleNameEscapedProgram" false))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
 (DTypeSig true "rule" (TyCon "Rule"))
 (DFunDef false "rule" () (EApp (EApp (EApp (EVar "mkRule") (ERecordCreate "RuleMeta" ((fa "name" (EVar "ruleNameEscapedProgram")) (fa "summary" (ELit (LString "a program of several lines that a test file writes as one line with `\\n` escapes. Prefer a `\"\"\"` block"))) (fa "doc" (ELit (LString "A program in a test is read by people, and its layout is part of its meaning. Written as one line with `\\n` escapes neither its lines nor their indentation can be seen. A `\"\"\"` block drops the line break after its opening quotes and the indentation its lines share, so it can stand at the depth of the code around it.\n\nThe rule reads files that hold a `test`. It reports a string without interpolation whose text is two lines or more, each of them ended, and parses as Medaka. A text that starts or ends with a blank line, starts indented or leaves its last line open, is taken for a piece of a program and is not reported, nor is one with a carriage return. `--fix` writes the block where the block has the same text.\n\nBefore:\n  check \"f x = x\\n\\nmain = f 1\\n\"\nAfter:\n  check \"\"\"\n    f x = x\n\n    main = f 1\n    \"\"\""))) (fa "category" (EVar "Style")) (fa "scope" (EVar "Internal")) (fa "ratchet" (EVar "Gated")) (fa "defaultSeverity" (EVar "SevWarning")) (fa "fixability" (EVar "Fixable")) (fa "needs" (EListLit))))) (EVar "ruleEscapedProgram")) (EVar "None")))
 (DTypeSig false "ruleEscapedProgram" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
-(DFunDef false "ruleEscapedProgram" (PWild PWild (PVar "facts") PWild (PVar "decls")) (EIf (EApp (EApp (EDictApp "any") (EVar "isTest")) (EVar "decls")) (EApp (EVar "findingsIn") (EFieldAccess (EVar "facts") "ffSrc")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "ruleEscapedProgram" (PWild PWild (PVar "facts") PWild (PVar "decls")) (EIf (EBinOp "&&" (EApp (EApp (EDictApp "any") (EVar "mayHoldProgram")) (EApp (EVar "factLines") (EVar "facts"))) (EApp (EApp (EDictApp "any") (EVar "isTest")) (EVar "decls"))) (EApp (EVar "findingsIn") (EFieldAccess (EVar "facts") "ffSrc")) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "mayHoldProgram" (TyFun (TyCon "String") (TyCon "Bool")))
+(DFunDef false "mayHoldProgram" ((PVar "line")) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "\\n\""))) (EVar "line")) (EBinOp ">" (EApp (EMethodRef "length") (EApp (EApp (EVar "split") (ELit (LString "\\n"))) (EVar "line"))) (ELit (LInt 2)))))
 (DTypeSig false "isTest" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isTest" ((PVar "decl")) (EMatch (EApp (EVar "bareDecl") (EVar "decl")) (arm (PCon "DTest" PWild PWild PWild PWild) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "findingsIn" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Finding"))))

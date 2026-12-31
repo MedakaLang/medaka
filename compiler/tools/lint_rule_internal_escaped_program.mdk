@@ -13,7 +13,7 @@ import string.{
 import tools.lint_core.{
   Applicability(..), Category(..), FileFacts(..), Finding(..), Fix(..),
   FixEdit(..), Fixability(..), Ratchet(..), Rule, RuleMeta(..), Scope(..),
-  StdlibIndex, memoNew, mkRule
+  StdlibIndex, factLines, memoNew, mkRule
 }
 import tools.lint_shared.{ruleNameEscapedProgram}
 import tools.printer.{exprToString}
@@ -45,8 +45,15 @@ ruleEscapedProgram : StdlibIndex ->
   List Decl ->
   List Finding
 ruleEscapedProgram _ _ facts _ decls
-  | any isTest decls = findingsIn facts.ffSrc
+  | any mayHoldProgram (factLines facts) && any isTest decls =
+    findingsIn facts.ffSrc
   | otherwise = []
+
+-- Whether a literal on [line] can be one the rule reports: two line breaks at the
+-- least, the last of them at its end.  Few files have such a line, and only those
+-- are read as tokens.
+mayHoldProgram : String -> Bool
+mayHoldProgram line = contains "\\n\"" line && length (split "\\n" line) > 2
 
 isTest : Decl -> Bool
 isTest decl = match bareDecl decl

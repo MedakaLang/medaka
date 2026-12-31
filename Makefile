@@ -694,8 +694,7 @@ inlang-frontend-name-scope-alloc-test:
 ## about a program of several modules, which parse errors a source has, and which other
 ## errors stand beside them.
 inlang-driver-loader-test:
-	./medaka test compiler/driver/import_edges_test.mdk compiler/driver/import_faults_test.mdk compiler/driver/import_fault_text_test.mdk compiler/driver/load_records_test.mdk compiler/driver/module_mint_test.mdk compiler/driver/package_faults_test.mdk compiler/driver/test_siblings_test.mdk
-	./medaka test compiler/driver/loader_test.mdk compiler/driver/cli_diagnostics_test.mdk compiler/driver/parse_failures_test.mdk compiler/driver/errors_beside_test.mdk
+	./medaka test compiler/driver/import_edges_test.mdk compiler/driver/import_faults_test.mdk compiler/driver/import_fault_text_test.mdk compiler/driver/load_records_test.mdk compiler/driver/module_mint_test.mdk compiler/driver/package_faults_test.mdk compiler/driver/test_siblings_test.mdk compiler/driver/loader_test.mdk compiler/driver/cli_diagnostics_test.mdk compiler/driver/parse_failures_test.mdk compiler/driver/errors_beside_test.mdk
 
 ## compiler/driver/package_graph_test.mdk is a `*_test.mdk` sibling, outside
 ## every entry's import closure ([W-MODULE-BLIND]): it pins the dependency
