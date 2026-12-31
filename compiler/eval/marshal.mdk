@@ -1,0 +1,111 @@
+-- Between a host value and a `Value`: the curried forms that make a host function a
+-- primitive, and the conversions the extern modules share.
+
+import eval.value.{Value(..)}
+import support.util.{mapOption}
+
+-- ── extern primitives (the stdlib kernel) ─────────────────────────────────
+-- Each primitive wraps the native extern, doing the Value-boundary
+-- marshalling (e.g. VChar holds a one-codepoint String).  Curried multi-arg
+-- externs nest VPrims.  Every wrapped function carries the OPEN row
+-- `<Mut | e>` — a closed row here (even a pure one) would pin `Value`'s row
+-- parameter at unification and leak at the shared-table joins.  This table
+-- holds only the effect-free-observable prims (the differential oracle
+-- installs exactly these); real-I/O prims live in `ioExternBindings` below
+-- and are installed only by `medaka run`'s driver.
+export
+prim1 : (Value e -> <e> Value e) -> Value e
+prim1 f = VPrim f
+
+export
+prim2 : (Value e -> Value e -> <e> Value e) -> Value e
+prim2 f = VPrim (a => VPrim (b => f a b))
+
+export
+prim3 : (Value e -> Value e -> Value e -> <e> Value e) -> Value e
+prim3 f = VPrim (a => VPrim (b => VPrim (c => f a b c)))
+
+export
+prim2M : (Value e -> Value e -> <e> Value e) -> Value e
+prim2M f = VPrim (a => VPrim (b => f a b))
+
+export
+prim3M : (Value e -> Value e -> Value e -> <e> Value e) -> Value e
+prim3M f = prim3 f
+
+export
+prim5M : (Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e) ->
+  Value e
+prim5M f =
+  VPrim (a => VPrim (b => VPrim (c => VPrim (d => VPrim (x => f a b c d x)))))
+
+export
+prim1M : (Value e -> <e> Value e) -> Value e
+prim1M f = VPrim f
+
+-- An `Err` whose text begins with its token, as the native runtime builds it.
+export
+tokenErr : String -> String -> Value e
+tokenErr token msg = VCon "Err" [VString "\{token}: \{msg}"]
+
+export
+unString : Value e -> String
+unString (VString s) = s
+unString _ = panic "expected a String"
+
+export
+unChar : Value e -> Char
+unChar (VChar s) = arrayGetUnsafe 0 (stringToChars s)
+unChar _ = panic "expected a Char"
+
+export
+orderingToValue : Ordering -> Value e
+orderingToValue Lt = VCon "Lt" []
+orderingToValue Eq = VCon "Eq" []
+orderingToValue Gt = VCon "Gt" []
+
+export
+optionToValue : Option (Value e) -> Value e
+optionToValue None = VCon "None" []
+optionToValue (Some v) = VCon "Some" [v]
+
+export
+charToVChar : Char -> Value e
+charToVChar c = VChar (charToStr c)
+
+export
+unInt : Value e -> Int
+unInt (VInt n) = n
+unInt _ = panic "unInt: not an Int"
+
+-- ── Value marshalling for the I/O prims ───────────────────────────────────
+export
+resultToValue : Result String (Value e) -> Value e
+resultToValue (Ok v) = VCon "Ok" [v]
+resultToValue (Err m) = VCon "Err" [VString m]
+
+export
+unitResultToValue : Result String Unit -> Value e
+unitResultToValue r = resultToValue (mapResultOk (_ => VUnit) r)
+
+export
+mapResultOk : (a -> b) -> Result String a -> Result String b
+mapResultOk f (Ok v) = Ok (f v)
+mapResultOk _ (Err m) = Err m
+
+export
+vStringList : List String -> Value e
+vStringList xs = VList (map VString xs)
+
+export
+vIntArray : Array Int -> Value e
+vIntArray bs = VArray (arrayFromList (map VInt (toList bs)))
+
+export
+unIntArray : Value e -> Array Int
+unIntArray (VArray vs) = arrayFromList (map unInt (toList vs))
+unIntArray _ = panic "expected an Array of Int"
+
+export
+vOptionString : Option String -> Value e
+vOptionString o = optionToValue (mapOption VString o)

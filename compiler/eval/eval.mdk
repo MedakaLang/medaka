@@ -22,6 +22,12 @@ import eval.file_place.{
   Leaf(..), Held, Said(..), Authority(..), Judged(..), Spelt(..), endsInName,
   heldElement, pointedOf, judge, spelt, pathComponents, appendComponent, pathMax
 }
+import eval.marshal.{
+  prim1, prim2, prim3, prim2M, prim3M, prim5M, prim1M, tokenErr, unString,
+  unChar, orderingToValue, optionToValue, charToVChar, unInt, resultToValue,
+  unitResultToValue, mapResultOk, vStringList, vIntArray, unIntArray,
+  vOptionString
+}
 import eval.render.{ppValue}
 import eval.u64_halves as H
 import eval.value.{
@@ -2408,38 +2414,6 @@ export
 cellResult : (String, Ref (Value e)) -> (String, Value e)
 cellResult (n, cell) = (n, !cell)
 
--- ── extern primitives (the stdlib kernel) ─────────────────────────────────
--- Each primitive wraps the native extern, doing the Value-boundary
--- marshalling (e.g. VChar holds a one-codepoint String).  Curried multi-arg
--- externs nest VPrims.  Every wrapped function carries the OPEN row
--- `<Mut | e>` — a closed row here (even a pure one) would pin `Value`'s row
--- parameter at unification and leak at the shared-table joins.  This table
--- holds only the effect-free-observable prims (the differential oracle
--- installs exactly these); real-I/O prims live in `ioExternBindings` below
--- and are installed only by `medaka run`'s driver.
-prim1 : (Value e -> <e> Value e) -> Value e
-prim1 f = VPrim f
-
-prim2 : (Value e -> Value e -> <e> Value e) -> Value e
-prim2 f = VPrim (a => VPrim (b => f a b))
-
-prim3 : (Value e -> Value e -> Value e -> <e> Value e) -> Value e
-prim3 f = VPrim (a => VPrim (b => VPrim (c => f a b c)))
-
-prim2M : (Value e -> Value e -> <e> Value e) -> Value e
-prim2M f = VPrim (a => VPrim (b => f a b))
-
-prim3M : (Value e -> Value e -> Value e -> <e> Value e) -> Value e
-prim3M f = prim3 f
-
-prim5M : (Value e -> Value e -> Value e -> Value e -> Value e -> <e> Value e) ->
-  Value e
-prim5M f =
-  VPrim (a => VPrim (b => VPrim (c => VPrim (d => VPrim (x => f a b c d x)))))
-
-prim1M : (Value e -> <e> Value e) -> Value e
-prim1M f = VPrim f
-
 -- A file extern whose path is an authority takes, after its value arguments,
 -- the authority granted for each path (EFFECTS-SEMANTICS §8), and refuses a
 -- path that authority does not admit before it touches the file system.
@@ -2484,10 +2458,6 @@ grantedCopy f = VPrim
             FailsWith token said =>
               refusedCopy src (tokenErr token "\{unString dst}: \{said}")
         _ => panic "file extern: the granted authority is not a List")))))
-
--- An `Err` whose text begins with its token, as the native runtime builds it.
-tokenErr : String -> String -> Value e
-tokenErr token msg = VCon "Err" [VString "\{token}: \{msg}"]
 
 -- A copy whose destination is not written answers [answer], unless the
 -- source cannot be read: the runtime opens the source first.
@@ -3228,23 +3198,6 @@ doSetRef cell v =
   cell := v
   VUnit
 
-unString : Value e -> String
-unString (VString s) = s
-unString _ = panic "expected a String"
-
-unChar : Value e -> Char
-unChar (VChar s) = arrayGetUnsafe 0 (stringToChars s)
-unChar _ = panic "expected a Char"
-
-orderingToValue : Ordering -> Value e
-orderingToValue Lt = VCon "Lt" []
-orderingToValue Eq = VCon "Eq" []
-orderingToValue Gt = VCon "Gt" []
-
-optionToValue : Option (Value e) -> Value e
-optionToValue None = VCon "None" []
-optionToValue (Some v) = VCon "Some" [v]
-
 -- ── SplitMix64 and FNV-1a on U64 ──────────────────────────────────────────
 -- The SplitMix64 RNG and the SplitMix64/FNV-1a hashers in runtime/medaka_rt.c
 -- are pure uint64 arithmetic, and run here on the builtin `U64`, whose `+` and
@@ -3861,9 +3814,6 @@ pCharFromCode : Value e -> <e> Value e
 pCharFromCode (VInt n) = optionToValue (mapOption charToVChar (charFromCode n))
 pCharFromCode _ = panic "charFromCode: not an Int"
 
-charToVChar : Char -> Value e
-charToVChar c = VChar (charToStr c)
-
 pCharToUpper : Value e -> <e> Value e
 pCharToUpper (VChar s) = VChar (charToStr (charToUpper (unChar (VChar s))))
 pCharToUpper _ = panic "charToUpper: not a Char"
@@ -3893,10 +3843,6 @@ pStringFromChars : Value e -> <e> Value e
 pStringFromChars (VArray vs) =
   VString (stringFromChars (arrayFromList (map unChar (toList vs))))
 pStringFromChars _ = panic "stringFromChars: not an Array"
-
-unInt : Value e -> Int
-unInt (VInt n) = n
-unInt _ = panic "unInt: not an Int"
 
 pStringToUtf8Bytes : Value e -> <e> Value e
 pStringToUtf8Bytes (VString s) =
@@ -5173,31 +5119,6 @@ pHashFile (VString path) = match hashFile path
   Ok s => VCon "Ok" [VString s]
   Err m => VCon "Err" [VString m]
 pHashFile _ = panic "hashFile: not a String"
-
--- ── Value marshalling for the I/O prims ───────────────────────────────────
-resultToValue : Result String (Value e) -> Value e
-resultToValue (Ok v) = VCon "Ok" [v]
-resultToValue (Err m) = VCon "Err" [VString m]
-
-unitResultToValue : Result String Unit -> Value e
-unitResultToValue r = resultToValue (mapResultOk (_ => VUnit) r)
-
-mapResultOk : (a -> b) -> Result String a -> Result String b
-mapResultOk f (Ok v) = Ok (f v)
-mapResultOk _ (Err m) = Err m
-
-vStringList : List String -> Value e
-vStringList xs = VList (map VString xs)
-
-vIntArray : Array Int -> Value e
-vIntArray bs = VArray (arrayFromList (map VInt (toList bs)))
-
-unIntArray : Value e -> Array Int
-unIntArray (VArray vs) = arrayFromList (map unInt (toList vs))
-unIntArray _ = panic "expected an Array of Int"
-
-vOptionString : Option String -> Value e
-vOptionString o = optionToValue (mapOption VString o)
 
 -- ── Clock / GC (was: frozen constants) ────────────────────────────────────
 pWallTimeSecIO : Value e -> <Clock | e> Value e
