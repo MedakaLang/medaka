@@ -61,11 +61,11 @@ import tools.package_build.{buildPackageAt}
 import tools.part_plan.{
   PartPlan, nothingChanged, partEntryText, partWithout, partPlanOf
 }
-import tools.emit_again.{againUnserved, standsIn}
+import tools.emit_again.{againUnserved}
 import tools.part_emit.{attemptPart, emitPart, emitRecorded, partUnserved}
 import tools.unit_bodies.{bodiesWanted}
 import tools.emit_units.{emitUnits}
-import tools.unit_store.{loadedDigests, unitStoreOfEnv}
+import tools.unit_store.{loadedDigests, standsIn, unitStoreOfEnv}
 import support.stage_count.{stageCountInit, stageDump}
 import types.program_facts.{ProgramFacts(..)}
 import driver.confine_profile.{confineEmitEnv, programProfile}

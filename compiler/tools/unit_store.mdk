@@ -51,9 +51,7 @@ unitStoreOfEnv prelude mods =
     (Some dir, Some texts) if startsWith "/" dir && compiler /= "" =>
       let (runtimeText, coreText) = texts
       let scratch =
-        if isSome (getEnv siblingTargetEnv)
-          || optionOr "" (getEnv siblingStandInsEnv)
-            /= "" then match reverse mods
+        if standsIn () then match reverse mods
           entry :: _ => Some (dirname entry.path ++ "/")
           [] => None
         else
@@ -79,6 +77,14 @@ unitStoreOfEnv prelude mods =
         storePaths = fold (acc m => omInsert m.modId m.path acc) omEmpty mods,
       }
     _ => None
+
+-- Whether this emission is of a `medaka test` scratch program, one of whose
+-- modules stands for a test file under another id.
+export
+standsIn : Unit -> <IO> Bool
+standsIn () =
+  isSome (getEnv siblingTargetEnv)
+    || optionOr "" (getEnv siblingStandInsEnv) /= ""
 
 -- The digest of the extern declarations of [runtimeText].  Any unit may call an extern,
 -- by its declared type, and no unit's interface names them.  A line that is only a

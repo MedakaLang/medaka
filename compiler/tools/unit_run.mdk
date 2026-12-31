@@ -18,6 +18,7 @@ import support.ordmap.{
   omInsert,
   omKeys,
   omLookup,
+  omSize,
 }
 import support.stage_count.{stageExit}
 import support.util.{joinNl}
@@ -55,9 +56,8 @@ importClosures entry units =
 
 -- The most nodes an exposed body has: the inliner's budget
 -- (`ir.core_opt_inline.inlineBudget`).  A body a unit does not expose can change
--- without the units that see it being lowered again, and the compiler built
--- from units ran no slower with this limit than with none: 62.78 G instructions
--- for a `check` of the CLI both ways (2026-12-23).
+-- without the units that see it being lowered again, so one too large for the
+-- inliner is kept back.
 -- `MEDAKA_UNIT_BODY_LIMIT` names another, and no limit when it is not a number.
 exposedBodyLimit : Int
 exposedBodyLimit = inlineBudget
@@ -229,6 +229,33 @@ visibleTo run mid =
     filter ((other, _) => other == "core" && mid /= "core") run.runSorted
       ++ sortOn fst others
       ++ filter ((other, _) => other == mid) run.runSorted
+
+-- Where a run stands before its first unit, over the program's [facts].
+export
+startState : ProgramFacts -> UnitState
+startState facts = UnitState {
+  stOuts = omEmpty,
+  stKept = omEmpty,
+  stStored = omEmpty,
+  stIfaces = omEmpty,
+  stBodies = omEmpty,
+  stShared = omEmpty,
+  stBodyUnits = omEmpty,
+  stFacts = facts,
+  stFiles = [],
+  stEntry = "",
+  stEntryReads = [],
+}
+
+-- [units] in the order of `UnitRun.runSorted`.
+export
+sortedByClosure : OrdMap (OrdMap Unit) ->
+  List (String, List Decl) ->
+  List (String, List Decl)
+sortedByClosure closures units =
+  sortOn
+    ((mid, _) => (omSize (optionOr omEmpty (omLookup mid closures)), mid))
+    units
 
 -- [state] with the unit [mid] handing on [out], whose binders the program's
 -- facts did not hold.

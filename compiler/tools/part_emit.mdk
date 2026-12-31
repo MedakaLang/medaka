@@ -25,7 +25,7 @@ import backend.package_identity.{planNamedIdentity}
 import frontend.ast.{Decl(..)}
 import frontend.observed_decls.{broughtNames}
 import ir.core_pass.{LintWhen(..), PassConfig}
-import list.{reverse, sortOn}
+import list.{reverse}
 import string.{join}
 import support.ordmap.{
   OrdMap,
@@ -52,8 +52,8 @@ import tools.unit_keys.{
   weakKey, heldKey, storedUnit, withStored, withBodiesOf, readFor
 }
 import tools.unit_run.{
-  importClosures, bodyLimitOfEnv, privyTo, subjectsOf, UnitRun(..),
-  UnitState(..), refuse, visibleTo
+  importClosures, bodyLimitOfEnv, privyTo, subjectsOf, UnitRun(..), startState,
+  sortedByClosure, UnitState(..), refuse, visibleTo
 }
 import tools.unit_store.{
   readSealed, readsPath, fileLines, storedFiles, attempted
@@ -233,18 +233,10 @@ emitPart dir plan config domain facts sources files units =
         runEntry = "",
         runIdentity = identity,
         runClosures = closures,
-        runSorted =
-          sortOn
-            ((mid, _) =>
-              (omSize (optionOr omEmpty (omLookup mid closures)), mid))
-            part,
+        runSorted = sortedByClosure closures part,
         runStore = Some plan.ppStore,
         runKeyConfig = plan.ppKeyConfig,
-        runFiles =
-          fold
-            (acc (mid, file) => omInsert mid file acc)
-            omEmpty
-            record.prFiles,
+        runFiles = omFromPairs record.prFiles omEmpty,
         runBodyLimit = bodyLimitOfEnv (),
         runTypeNames = typeNames,
         runFileList = record.prFiles,
@@ -258,9 +250,7 @@ emitPart dir plan config domain facts sources files units =
         filter
           ((u : UnitRecord) => not (any (== u.recMid) plan.ppChanged))
           record.prUnits
-      let start = UnitState {
-        stOuts = omEmpty,
-        stKept = omEmpty,
+      let start = { startState facts |
         stStored =
           fold
             (acc (u : UnitRecord) => omInsert u.recMid u.recKey acc)
@@ -271,12 +261,6 @@ emitPart dir plan config domain facts sources files units =
             (acc (u : UnitRecord) => omInsert u.recMid u.recIface acc)
             omEmpty
             kept,
-        stBodies = omEmpty,
-        stShared = omEmpty,
-        stBodyUnits = omEmpty,
-        stFacts = facts,
-        stFiles = [],
-        stEntry = "",
         stEntryReads = record.prEntryReads,
       }
       partFrom

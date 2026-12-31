@@ -28,12 +28,10 @@ import backend.package_identity.{planNamedIdentity}
 import frontend.ast.{Decl(..)}
 import frontend.observed_decls.{broughtNames}
 import ir.core_pass.{LintWhen(..), PassConfig}
-import list.{reverse, sortOn}
+import list.{reverse}
 import support.ordmap.{
   omEmpty,
-  omInsert,
-  omLookup,
-  omSize,
+  omFromPairs,
 }
 import support.util.{joinNl}
 import types.capability_manifest.{ManifestRequirement(..)}
@@ -47,7 +45,7 @@ import tools.unit_emit.{lowerOne}
 import tools.unit_keys.{weakKey, heldKey, storedUnit, withStored, readFor}
 import tools.unit_run.{
   importClosures, bodyLimitOfEnv, configOf, privyTo, subjectsOf, UnitRun(..),
-  UnitState(..), refuse, visibleTo, isRoundTrip
+  startState, sortedByClosure, UnitState(..), refuse, visibleTo, isRoundTrip
 }
 import tools.unit_store.{UnitStore(..)}
 import tools.unit_workers.{unitJobs, fillStore}
@@ -97,15 +95,10 @@ emitUnits dir store requirement profile config domain facts srcName files parsed
         runEntry = entry,
         runIdentity = identity,
         runClosures = closures,
-        runSorted =
-          sortOn
-            ((mid, _) =>
-              (omSize (optionOr omEmpty (omLookup mid closures)), mid))
-            units,
+        runSorted = sortedByClosure closures units,
         runStore = store,
         runKeyConfig = keyConfig,
-        runFiles =
-          fold (acc (mid, file) => omInsert mid file acc) omEmpty files,
+        runFiles = omFromPairs files omEmpty,
         runBodyLimit = bodyLimit,
         runTypeNames = typeNames,
         runFileList = files,
@@ -115,19 +108,7 @@ emitUnits dir store requirement profile config domain facts srcName files parsed
         runBrought = broughtNames units,
         runBroughtParsed = broughtNames parsed,
       }
-      let start = UnitState {
-        stOuts = omEmpty,
-        stKept = omEmpty,
-        stStored = omEmpty,
-        stIfaces = omEmpty,
-        stBodies = omEmpty,
-        stShared = omEmpty,
-        stBodyUnits = omEmpty,
-        stFacts = facts,
-        stFiles = [],
-        stEntry = "",
-        stEntryReads = [],
-      }
+      let start = startState facts
       let jobs = unitJobs ()
       let filled =
         if jobs > 1 && isSome store && not (isRoundTrip ()) then
