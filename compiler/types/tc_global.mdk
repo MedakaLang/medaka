@@ -1826,7 +1826,7 @@ inferUserImplBodies : TcEnv -> ClassEnv -> Int -> List Decl -> Unit
 inferUserImplBodies env ce cur decls =
   -- GROUND heads (#760/#777): infer their bodies and KEEP the obligations they record
   -- — a ground impl only calls methods on CONCRETE field types, so every obligation is
-  -- concrete and checkImplObligations either finds the impl or emits a genuine
+  -- concrete and `checkCallObligationsU` either finds the impl or emits a genuine
   -- `No impl of <iface> for <field>` reject.
   let impls = locatedImpls None decls
   inferImplBodies env ce cur (filterList (i => implHeadGround (snd i)) impls)
@@ -2440,8 +2440,7 @@ instantiateMethodBody : ModuleCtx ->
   List (String, List Kind) ->
   MethodBodyInstance
 -- An impl body: the interface params are the head monos, every other signature
--- variable is fresh.  The tv map is built explicitly (instead of
--- expectedMethodType, which hides it) so the method's OWN method-level constraint
+-- variable is fresh.  The tv map is built explicitly so the method's OWN method-level constraint
 -- vars (`Thenable m => …`) can be registered after the body.
 instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
   let baseMap = zip ifaceParams site.ibHeadMonos
@@ -3191,12 +3190,12 @@ calleeNumObls mctx callN0 dictN0 =
     ++ numDictObls mctx.mcGraph (dictAppsSince mctx.mcGraph dictN0)
 
 -- #23 support: synthesize impl-obligation-shaped Num entries from a group's
--- pendingCallObligations / pendingDictApps deltas.  The Num constraint of an
+-- call obligations (`obls`) and dict applications.  The Num constraint of an
 -- ambiguous var reaching a group ONLY through a constrained-callee instantiation
--- (`main = println (app2 (==))`) is recorded on those refs, never on
--- pendingImplObligations, so group-level Num defaulting (defaultGroupNumWith /
+-- (`main = println (app2 (==))`) is recorded on those, never on
+-- `implObls`, so without these entries group-level Num defaulting (defaultGroupNumWith /
 -- groundNumVarsWith, which both reads candidate ids AND finds the live var to ground
--- from impl-shaped entries) never saw it — leaving an ungrounded var whose Num dict
+-- from impl-shaped entries) never sees it — leaving an ungrounded var whose Num dict
 -- route resolves RNone → a NULL dict word → build-time SIGTRAP (run is correct).
 -- Only field 0 (iface) and field 3 (the live operand mono) are read downstream;
 -- the rest mirror inferNumLitBare's placeholder shape.

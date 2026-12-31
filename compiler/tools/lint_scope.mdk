@@ -217,7 +217,7 @@ importUses fs =
 
 -- A name the walk meets where no expression variable stands counts as a use of
 -- the binder it resolves to, without becoming a `Use` (the position tables and
--- `allUses` keep describing expression variables only).
+-- `FileScopes`' list of uses keep describing expression variables only).
 noteMentions : W -> Scope -> List String -> Unit
 noteMentions w scope names = each (noteMention w scope) names
 

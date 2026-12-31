@@ -1016,9 +1016,11 @@ After:
 
 ## rule-comment-stale-backtick
 
-a backticked identifier in a comment names nothing the file's own project, its declared dependencies or the stdlib declares, and occurs in no code line or doctest of the file (#4319)
+a backticked identifier in a comment names nothing the file's own project, its declared dependencies or the stdlib declares, or a `module.name` names a module that does not declare it, and it occurs in no code line or doctest of the file (#4319)
 
 A comment that names a function or value in backticks goes stale when the name is renamed or deleted, and no other gate notices. The rule reads each backticked lowercase identifier in a prose comment and accepts it when it is a declaration of the file's own project (the nearest `medaka.toml` above it, or its own directory), of a project that manifest declares under `[dependencies]` (and theirs in turn), or of the stdlib, a record field or a module-name segment there, a Medaka keyword, or a whole word on some code line or doctest input of the same file. A name only an undeclared project declares is a finding, whatever else the run lints, so a file gets one verdict however it is invoked. A name spelled like no Medaka declaration is skipped: three characters or fewer, a mangled `__` name, a C-runtime, C-library or gate-name prefix, a hex hash, or a word of SQL, LLVM IR, WebAssembly, C or the shell. Anything else names a thing that is gone, or a local of another file: point the comment at the live top-level name, restate the constraint without it, or delete the comment.
+
+Two more kinds of name are findings. A camelCase name that only `_test` modules declare is one in a comment of any file that is not itself a test, since no other module can import it. So is a qualified `module.name`, where the module part is a module id of the project or its last segments, and that module declares no such name: write the module that declares it, not one that exports it again. A qualified name is skipped when the index cannot vouch for it: a stdlib module, a path that is itself a module, a name declared nowhere under a qualifier of one plain word, a span that stands on a code line of the file, or a file that lies directly in its project's root directory.
 
 ```
 Before:

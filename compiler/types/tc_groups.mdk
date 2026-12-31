@@ -1126,8 +1126,7 @@ judgeLetBind env marks (evaluated, (bind@(LetBind name clauses _ bid), (_, sch))
     localIsValue env marks name bid mono [evaluated] (zeroParamBodies clauses),
   )
 
--- WS-2: α scope-seed — single-clause zero-param bindings only (mirror α's
--- alphaCollectBinds rule); a multi-clause / parameterized binding is not a
+-- WS-2: α scope-seed — single-clause zero-param bindings only; a multi-clause / parameterized binding is not a
 -- known prefix.
 bindGeneralized : TcEnv -> LetBind -> Scheme -> TcEnv
 bindGeneralized env (LetBind name clauses _ _) sch =
@@ -1726,10 +1725,8 @@ depGraphMap names grouped =
   buildAdj names (namesToSet names omEmpty) grouped omEmpty
 
 -- defs grouped by name ONCE (name -> its clauses, in defs order), so `depsOf`
--- does an O(log n) lookup instead of re-scanning all defs per name (was
--- O(names·defs)). Built by prepend (O(1)); `clausesOf` reverses on read to
--- restore defs order — so the per-name clause list is identical to the old
--- `clausesFor name defs`, keeping dep lists / SCC order / output byte-identical.
+-- does an O(log n) lookup instead of re-scanning all defs per name. Built by
+-- prepend (O(1)); `clausesOf` reverses on read to restore defs order.
 export
 groupClauses : List (String, (List Pat, Expr)) -> OrdMap (List (List Pat, Expr))
 groupClauses defs = groupClausesGo defs omEmpty
@@ -1859,7 +1856,7 @@ constraintVarArgMonos mctx argLists sigVars tvMap =
   map (tys => map (fromAstTypeE mctx sigVars tvMap) tys) argLists
 
 -- generalize each member's (sig-and-body-unified) placeholder.  A signature was
--- already unified into the placeholder by preunifySigs, so generalizing the
+-- already unified into the placeholder by `preunifySigsEx`, so generalizing the
 -- result respects it AND any further specialization the body forces (e.g.
 -- sum : t a -> a with body `fold (+) 0` reports a Int -> Int, not the raw sig).
 -- Value restriction (DICT-SEMANTICS §4.1 G2): generalize a member only if it is
@@ -2250,7 +2247,7 @@ sigVarFixedBy fixed ((vname, mono) :: rest) = match normalize mono
 -- #11 soundness (ALWAYS-ON): for each generalized member, record the deferred impl
 -- obligations it quantifies over — an addedObls entry whose discriminating mono is a
 -- TVar among the member's scheme ids becomes (iface, that id).  A signed member's
--- declared `=>` constraints come from its sig instead (registered via funConstraints);
+-- declared `=>` constraints come from its sig instead (registered in funPredicateSlotsRef);
 -- but recording the inferred obligation list here too is harmless (a satisfiable
 -- concrete instantiation passes; an unsatisfiable one SHOULD error).  Runs on every
 -- path (NOT gated on dictEligibleSetRef), so the plain check path catches the hole.
@@ -2496,7 +2493,6 @@ declaredOblMixed mctx boundIds ifref sigVars tvMap args =
 -- the monos a predicate's arguments resolve to under a tyvar-name -> mono map, in
 -- declaration order; None if ANY argument is not a plain tyvar or is absent from the
 -- map (a partial vector is a DIFFERENT predicate, so the whole thing is dropped).
--- Shared by the declared-context sourcing and recordSigConstraintArgs.
 constraintArgMonos : List Ty -> List (String, Mono) -> Option (List Mono)
 constraintArgMonos [] _ = Some []
 constraintArgMonos (a :: rest) tvMap = do

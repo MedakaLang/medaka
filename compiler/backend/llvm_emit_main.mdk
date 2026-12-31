@@ -267,7 +267,7 @@ emitSrcWhere : Emit -> String
 emitSrcWhere e = if e.input.srcName == "" then "" else " in " ++ e.input.srcName
 
 -- Is `main` Unit-returning (→ suppress the auto-print of its result)?  Three checks:
--- 1. The typecheck-inferred-Unit hint (installMainIsUnitHint) — catches unannotated
+-- 1. The typecheck-inferred-Unit hint (`planEntryMainIsUnit`) — catches unannotated
 --    mains whose return type resolved to Unit through a polymorphic HOF.
 -- 2. `main`'s own stamp (RTUnit), annotated or inferred.
 -- 3. The body's emit-time LTy (LTUnit) — catches an untyped `main = putStrLn …`.
@@ -336,7 +336,7 @@ emitPrint _ _ LTClosure =
     "llvm: cannot print a closure value (`main` must reduce to a scalar Int/Bool/Float)"
 
 -- the body of the `main` binding (must be a nullary clause).  Both diagnostics name
--- the file (when a driver installed it via installEmitSrcName) and state the fix — the
+-- the file (when the input carries one, `emitSrcWhere`) and state the fix — the
 -- zero-arg-value shape is a documented beginner footgun.
 export
 mainBody : Emit -> List CBind -> CExpr

@@ -940,10 +940,9 @@ moduleLoadHint (e@(LoadUnknownModule _ _ _)) = stringConcat [
 moduleLoadHint e = loadErrorMessage e
 
 -- ── shared composite-main emit glue (parameterized by the backend's emitTail) ──
--- The LLVM and WasmGC multi-module emit drivers had byte-identical runEmit +
--- emitModules bodies (composite-main auto-print wrap glue); their ONLY difference
--- is the backend-specific `emitTail`.  These two helpers host that shared glue
--- once, taking `emitTail` as a function parameter, so each driver keeps only its
+-- The LLVM and WasmGC multi-module emit drivers differ only in the backend-specific
+-- `emitTail`.  These two helpers host the glue they share (the composite-main
+-- auto-print wrap), taking `emitTail` as a function parameter, so each driver keeps only its
 -- backend `emitTail` and calls `driveModules (runEmitWith emitTail)`.
 --
 -- COMPOSITE-MAIN AUTO-PRINT (design §10): the elaboration that judges the program
@@ -1718,7 +1717,7 @@ passConfigFor ownPasses =
 
 -- `MEDAKA_EMIT_AUDIT` (`1` on, `0` off; unset is on): whether the LLVM emitter
 -- validates the Core it is given and audits the calls and symbols of the text it
--- prints (`backend.llvm_emit.withSelfChecks`).  The emitter entry reads it once
+-- prints (`backend.llvm_emit_input.withSelfChecks`).  The emitter entry reads it once
 -- per process.  A value outside those is a usage error naming the valid ones.
 export
 emitAuditOfEnv : Unit -> <IO> Bool

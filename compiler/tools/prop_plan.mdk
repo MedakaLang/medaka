@@ -140,7 +140,7 @@ public export data PlanVisibility = PlanLocal | PlanPublicCtors | PlanAbstract
 
 public export data PlanField = PlanField (Option String) Ty
 
--- planCtorSource is what native source needs, while planCtorRuntime is the
+-- A `PlanCtor`'s first name is what native source needs, its second the
 -- collision-mangled tag an evaluator value carries.  The current one-graph
 -- builder sets both equal; paired raw/elaborated callers can preserve both.
 public export data PlanCtor = PlanCtor String String (List PlanField)

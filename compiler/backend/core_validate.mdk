@@ -18,7 +18,7 @@ import backend.wasm_demand.{validateWasmDemand}
 -- refused: the emitters keep no field-order table to fall back on.
 --
 -- The call check: every application carries the mode its head's defined arity
--- gives it (`core_ir_lower.definedArityOf`, the helper the lowering's stamp
+-- gives it (`call_modes.definedArityOf`, the helper the lowering's stamp
 -- reads).  A known head's defined arity is the pattern count of the clause it
 -- names (a top-level or let-group binding, the entry an `RKey` route selects,
 -- the binding a `CDict` names, less the dictionaries the
@@ -291,7 +291,7 @@ validatePlanImplGroups (CProgram _ _ _ impls _ _) plan =
 -- a slot.  It is off for wasm: the wasm plan is built over a reach-filtered
 -- program that drops every impl of a method no reachable body names, so an
 -- instance's table there has empty fills, which the wasm emitter fills with a
--- trap (`wasm_emit.slotFunctionW`).
+-- trap (`wasm_emit_dicts.slotFunctionW`).
 validateMethodTables : Backend -> EmitPlan -> CProgram -> List String
 validateMethodTables WasmBackend _ _ = []
 validateMethodTables _ plan _ =
@@ -666,7 +666,7 @@ leadingMethodDicts method k ((PVar x _ _) :: rest) =
 leadingMethodDicts _ k _ = k
 
 -- The impl-symbol check: every impl entry carries the symbol words
--- `core_ir_lower.stampImplSymbols` wrote, and a supplied method's interface word
+-- `instance_symbols.stampImplSymbols` wrote, and a supplied method's interface word
 -- is the qualified word its canonical key opens with.  The emitters only prefix
 -- and join the stamp, so an entry with none would define a symbol named after
 -- nothing.
@@ -1472,7 +1472,7 @@ walkStmts ctx scope ((CSAssign _ e) :: rest) w =
 
 -- ── the tail check ───────────────────────────────────────────────────────────
 -- One line per application whose tail flag disagrees with its position, in
--- program order; empty for a program `core_ir_lower.markTailSites` flagged.
+-- program order; empty for a program `call_modes.markTailSites` flagged.
 -- The walk states the position rules itself rather than calling the pass that
 -- applies them, so the two can disagree.  Tail position starts at the body of a
 -- clause with a parameter and of a lambda, and passes through the branches of

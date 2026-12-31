@@ -69,8 +69,7 @@ import support.cli_targets.{lintTargetExists}
 --   no file arg             → find medaka.toml project root, lint every .mdk under it
 --     (note: recursive — subdirectories are walked; dot-entries are skipped)
 -- Exit 0 unless a SevError finding exists (only via --deny in v1 report mode).
--- Declaration order is the roster order, reproducing the old
--- `lintBoolFlags ++ lintValueFlags` rendering.
+-- Declaration order is the roster order.
 -- `withStrictDash`: an undeclared `-x` would otherwise fall through as a target
 -- path ("these targets do not exist"); it is rejected as an unknown flag.
 lintArgSpec : ArgSpec

@@ -7,7 +7,7 @@
    An out-of-range `arr.[lo..hi]` is well typed, since the bounds are runtime
    values, so `check` accepts it and this does not fit the three-verb
    agreement gate. The invariant is purely runtime: `medaka run` raises
-   `[E-SLICE-OOB]` (`sliceArray`, `compiler/eval/eval.mdk`), while `medaka
+   `[E-SLICE-OOB]` (`sliceError`, `compiler/eval/abort.mdk`), while `medaka
    build` plus exec, if it allocates `hi - lo` slots and copies `a[lo + i]`
    with no bounds check, prints ninety-seven elements of
    `[|1,2,3,4,5|].[2..99]` read off the end of the heap — raw heap words, live

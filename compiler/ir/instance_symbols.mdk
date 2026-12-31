@@ -39,7 +39,7 @@ public export data ImplHead = ImplHead {
 -- The head tag and key are computed exactly as `lowerImplMethod` computes an entry's
 -- (`optionOr noneHeadTag (headTyconHead tys)`, `implRouteKeyWord implOrigin iface tys
 -- None`), matched arm-for-arm with `lowerDeclImpl`, `DAttrib` unwrapping included
--- (#1037).  Its reader is `llvm_emit.preludeImplSymbols`, which needs the prelude's
+-- (#1037).  Its reader is `llvm_emit_impls.preludeImplSymbols`, which needs the prelude's
 -- own instances by key.
 export
 ifaceImplHeadTable : List Decl -> List ImplHead

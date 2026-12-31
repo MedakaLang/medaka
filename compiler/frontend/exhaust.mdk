@@ -1596,7 +1596,7 @@ interpBinds (InterpExpr e) = collectLetBinds e
 --
 -- This pass runs before resolve, so a pattern has a spelling and no declaring
 -- module.  `oracleDecls` therefore spells an alias import's constructors `A.C` and
--- names each decl's module (`resolve.importedCtorDeclsStep`): `withSpellings` reads
+-- names each decl's module (`resolve_imports.importedCtorDeclsStep`): `withSpellings` reads
 -- a pattern's key from them.  `checkDecls` comes first because a module's own
 -- declaration of a spelling answers over an imported one.
 export

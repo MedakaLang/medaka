@@ -2092,7 +2092,7 @@ test "the modules a store may hold are those with no error at or below them" =
 
 -- A hub that twelve modules import, and an entry that imports those: enough
 -- importers for a check to check an edited hub first
--- (`medaka_cli.checkEditedFirst`).
+-- (`edited_first.checkEditedFirst`).
 stageFan : String -> String -> <IO> Result String Unit
 stageFan root hub =
   let leaf n =

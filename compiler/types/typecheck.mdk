@@ -1487,7 +1487,7 @@ checkModulesPartialK inputs resolved =
   fst (checkModulesPartialLast inputs resolved)
 
 -- `checkModulesPartialK` beside the record its drive ends in, for the callers that
--- read what the drive left (`matchWarningsNow`).
+-- read what the drive left in its cells.
 export
 checkModulesPartialLast : DriveInputs ->
   ResolvedProgram ->
@@ -2415,9 +2415,8 @@ autoPrintEvidence mctx mid scope iface tau =
 -- module reference resolves rather than falling through to `UnknownModule`.  The
 -- entry is last in dependency-first order.
 --
--- A no-import (1-module) file reaches here too, via the 1-module wrappers
--- `checkOneScheme` / `checkOneDiags` / `checkOneToLinesWithRuntime`, each of which
--- calls this function with a SINGLETON module list.  So every clause below must be correct on a 1-module graph, not
+-- A no-import (1-module) file reaches here too, via `checkOneScheme`, with a SINGLETON
+-- module list.  So every clause below must be correct on a 1-module graph, not
 -- merely defensible on one. A single-file check exercises the singleton clause
 -- of `foldModules` and the whole-graph coherence prepend.
 checkModulesEntryFull : DriveInputs -> ResolvedProgram -> ModDiags
@@ -2506,7 +2505,8 @@ checkModulesEntryFullReportKGraph (DriveArgs inputs valueMain executes preludeKe
         modules0)
   ((g.gdReport, g.gdOutputs), g.gdGraph)
 
--- `checkModulesEntryReport` beside the outputs of its drive.
+-- The entry module's report as text, beside the outputs of its drive: the type errors
+-- when there are any, else its `name : scheme` lines and its warnings.
 checkModulesEntryReportOut : DriveInputs ->
   ResolvedProgram ->
   (String, DriveOutputs)
@@ -2605,7 +2605,7 @@ checkOneReportKGraph args =
 
 -- Thin ONE-MODULE String/Bool wrappers over a single-file value, called by
 -- `compiler/tools/snapshot.mdk` and `compiler/tools/check.mdk`.  They delegate to the
--- entry-report/-hasErrors functions above rather than duplicating the rendering
+-- entry-report functions above rather than duplicating the rendering
 -- (`joinNl (schemeLines ++ warns)` on success, `typeErrorLines` on error).  The file
 -- is named `"__user__"` by the caller, as `elaborateOneFacts`'s own rootId convention for
 -- a bare/no-import file does (`entry_support.mdk`).
@@ -2618,7 +2618,7 @@ checkOneToLinesWithRuntime inputs resolved =
 
 -- `checkOneToLinesWithRuntime` under the `ResolvedProgram`'s prelude key for the prelude interface
 -- (see `checkCoreMemoized`): same contract as `checkOneSchemeFullK`.  Same render as
--- `checkModulesEntryReport`, over the keyed driver.
+-- `checkModulesEntryReportOut`, over the keyed driver.
 export
 checkOneToLinesWithRuntimeK : DriveInputs -> ResolvedProgram -> String
 checkOneToLinesWithRuntimeK inputs resolved =
@@ -2683,9 +2683,7 @@ allModuleLines ((mid, ss) :: rest) =
 -- like checkModules), and STAMPS each module's route refs from its now-resolved
 -- result types.  Returns the SAME trees (refs filled) so evalModulesWith can route
 -- return-position dispatch (`pure`/`andThen` — the Parser monad) by RKey instead
--- of the untyped arg-tag fallback.  RKey-only (dictNames = []): the bootstrap
--- source uses no `=>`-constrained user polymorphism, so no EDictAt / dict params
--- and no pendingDictApps / pendingRecDictApps to resolve.  Return shape: `ElabResult`.
+-- of the untyped arg-tag fallback.
 export
 elaborateModules : DriveInputs -> ResolvedProgram -> ElabResult
 -- E4: D3b's ARG-position dict-passing per module runs inside the drive

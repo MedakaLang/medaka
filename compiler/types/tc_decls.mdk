@@ -422,7 +422,7 @@ declEnvRowKindEntries gctx cur m known
 -- right after the seed is loaded (`registerAllData`), so seeding them here as well
 -- would put a doubled owner key in the raw field-owner multimap.  `fieldOwnerNames`
 -- dedupes it on read, so the answer would not change, but the shape and the work
--- would.  The `deSeedChainProbe` doctests in this file pin the exclusion.
+-- would.  Tests in `tc_decls_test.mdk` pin the exclusion.
 --
 -- Do not hand every row the final accumulator.  It includes the reader's own row, and
 -- the name and data scoping tables keep the ordinal prefix rule of `declEnvVisibleAt`:
@@ -523,8 +523,8 @@ isEffectKind : Option KindAnn -> Bool
 isEffectKind (Some KindEffect) = True
 isEffectKind _ = False
 
--- The population half, mirroring `declEnvKindEntries` arm for arm — including
--- its `DAttrib` unwrap and its lack of a `DTypeAlias` arm.  That last omission
+-- The population half, with the `DAttrib` unwrap and the arms of the kinds
+-- (`tc_env.kindHeadOf`) save the one for a `DTypeAlias`.  That omission
 -- is deliberate and matches the WRITER: `recordParamRowAtoms` is reached only
 -- through `registerVariants`, which `registerData` calls from its `DData` and
 -- `DNewtype` arms only (its alias arm writes `aliasTableRef` instead), so an
@@ -765,13 +765,10 @@ addCtorIdentRaw tyName o cn payload env = match mkIdent NsCtor o cn
       ConNamed fields _ => addRecordIdentRaw tyName cn ident fields env2
       ConPos _ => env2
 
--- ✅ FIXED (#2147): both `deRecordIdents` and `deFieldOwnerIdents` buckets used
--- to be `++ [x]` per insert — O(bucket²) over the build. Now conses onto each
--- key's bucket (reversing that bucket's visible order immediately, since these
--- are keyed `OrdMap (List ...)` buckets read-modify-written throughout the
--- whole fold, not one flat list reversed once at the end); `buildDataEnv`
--- restores order with one `omMapValues reverseL` pass over each map, once,
--- when the fold finishes. Values are byte-identical, only the fold is linear.
+-- Each insert conses onto its key's bucket, so a bucket of `deRecordIdents` or
+-- `deFieldOwnerIdents` is in reverse order while the fold runs: appending would be
+-- quadratic in the bucket (#2147).  `dataEnvFinish` restores the order, once, with
+-- one `omMapValues reverseL` pass over each map.
 addRecordIdentRaw : String ->
   String ->
   Ident ->
@@ -842,7 +839,7 @@ paramRowAtomsOf mctx key =
 -- `intToString: not an Int` / a null build dict.  Including these names (deduped
 -- against tyVarNames, so a constraint var ALSO in the value type is unaffected) lets
 -- the constraint var be freshened + quantified like any other, so the undetermined
--- call routes through the normal pendingDictApps path (routeUndeterminedTop).
+-- call routes through the normal dict-application path (`pushDictApp`, then `routeUndeterminedTop`).
 constraintVarNamesTy : Ty -> List String
 constraintVarNamesTy (TyConstrained cs t) =
   flatMap constraintArgVarNames cs ++ constraintVarNamesTy t
@@ -1029,7 +1026,7 @@ aliasesNamingAliases table =
   let linked = omFromNames (map nameOf naming) omEmpty
   filterList (entry => omHasKey (nameOf entry) linked) table
 
--- like astTypeFresh but also returns the name→fresh-tyvar map (the same fresh
+-- [ty] converted with fresh variables, and the name→fresh-tyvar map (the same fresh
 -- vars used in the Mono), so a caller can check post-unify whether each
 -- annotation tyvar stayed a distinct unbound var (C3 AnnotationTooGeneral).
 -- An annotation is a written type (EFFECTS-SEMANTICS §6.2), judged where it
@@ -2454,8 +2451,8 @@ sigVarsIn rows auths vars = SigVars {
   svAlias = None,
 }
 
--- like astTypeFresh but also returns the variables of the instance, as
--- `sigToSchemeTvs` does
+-- [ty] converted with fresh variables, and the variables of the instance, as
+-- `sigToSchemeTvs` returns them
 export
 instantiateSigTracked : ModuleCtx ->
   Ty ->
@@ -2741,10 +2738,7 @@ declEnvReachGo edges modules acc =
 -- — `deModules` is the loader's dependency-first order (see `DeclEnvModule.demOrd`), the
 -- same premise `deKindsBefore`/`deOwnersBefore`/`declEnvSeedChain` are built on.  So the
 -- transitive answer falls out of a single linear pass with no recursion, and therefore no
--- fuel: `importDefinerFuel = 64` existed only to keep termination from resting on the
--- loader's cycle rejection, and a fold over a finite list terminates outright.  (Its side
--- effect — silently truncating a re-export chain deeper than 64 to a partial row set, i.e.
--- a dropped dict on a well-typed program — goes with it.)
+-- fuel: a fold over a finite list terminates outright, whatever the loader rejects.
 --
 -- UNGATED: nothing in this fold checks that [deModules] really is dependency-first — it's
 -- enforced upstream by the loader's topo-sort, not verified locally. A violation fails

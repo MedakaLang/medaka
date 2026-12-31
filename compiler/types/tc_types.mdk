@@ -410,7 +410,7 @@ public export data DeclEnvAcc = DeclEnvAcc {
 -- constructor name off the same `Decl` node.  `DNewtype` contributes nothing (its
 -- payload is always a synthesised `ConPos`), which is why there is no arm for it,
 -- and `DAttrib` unwraps and recurses, mirroring `registerData` (#1228/#1586 — see
--- the note on `declEnvKindEntries`, including which reader actually reaches it).
+-- `tc_env.kindHeadOf`, which unwraps it for the kinds).
 -- ── #2158: The bare-name accumulator, a third one in *THIS* FOLD ─────────
 -- nacc/nm is kacc/km's membership-set shadow: the `tabKeyName` of every
 -- key kacc holds, as an `OrdMap Unit`, stamped under the same module id at the
@@ -599,8 +599,8 @@ public export data ImplAcc = ImplAcc { iaEnv : ImplEnv, iaSeq : Int }
 -- the rows (an interface cycle, a phantom method) has no construct around it, so
 -- it is located at the interface's name.
 --
--- The SCOPE component of each `ceMethods` triple is `declGradedScope typarams
--- methods`, shared across every method of one interface. `ceMethodTyAt` consumes it
+-- The kinds a `CeMethod` carries are `declGradedScope typarams methods`, shared
+-- across every method of one interface. `ceMethodTyAt` consumes it
 -- beside the raw Ty when checking an impl body; separating those lookups would let
 -- same-named interfaces disagree on which graded scope elaborates the method.
 public export data CeRow =
@@ -859,7 +859,7 @@ public export data ScopeAnswers = ScopeAnswers {
 }
 
 -- What the prelude rung binds a spelling to in a namespace.  The same alias as
--- `frontend.resolve.ScopeAnswer`: `frontend` may not import `types`, so each side
+-- `frontend.resolve_origins.ScopeAnswer`: `frontend` may not import `types`, so each side
 -- declares its own.
 export type PreludeAnswer = Ns -> String -> Option NameRef
 
@@ -1706,7 +1706,7 @@ public export data CrossRun = CrossRun {
 
 -- self/mutually-recursive constrained-fn call sites.  At such a site the callee's
 -- own constraints are not yet registered (its letrec group is still inferring),
--- so funConstraintsRef can't map its routes inline.  Defer them: RecDictApp holds
+-- so funPredicateSlotsRef can't map its routes inline.  Defer them: RecDictApp holds
 -- (routes ref to fill, callee name, the enclosing fn's name, whose span
 -- `groupCallGoals` reports the call at, and the live occurrence mono).  realizeRecDictApps fills the routes after inference, forwarding the
 -- enclosing fn's OWN dict parameter (RDict) for each constraint — the dict already
@@ -2187,7 +2187,7 @@ public export data ModuleCells = ModuleCells {
   methodScopeCtxRef : Ref (Option (List Decl, List UsePath, Int)),  -- #2563: this module's decls, its imports and its ordinal, the inputs `methodScopeHere` reads at
   methodScopeMemoRef : Ref (Option (String, MethodScope), HM.HashMap String MethodScope),  -- #2563: `methodScopeAt`'s answers for the spellings this module has read  The first half is the last spelling read and its answer: one occurrence asks about its name several times in a row.
   aliasMethodOriginsRef : Ref (NameIndex String),  -- The alias-qualified method spellings this module's imports bring into scope (`import m as A` ⇒ `A.mth`, `import m.{mth as loc}` ⇒ `loc`), each mapped to the ORIGIN method name.  A projection of the same candidate rows that supply `methodAliasEntriesRef`, before the supply's per-key decision (which drops ambiguous and unresolvable keys; see `aliasMethodSpellings`), so this table is a superset of the supply's key set; read through `originMethodName`.
-  implObls : Windowed UObligation,  -- #841: pendingImplObligations/N, ported onto Windowed; #991: onto UObligation
+  implObls : Windowed UObligation,  -- the impl channel: `checkCallObligationsU` defers a goal of it that is not ground
   poisonedVars : Ref (Map Int Unit),  -- read through `isPoisoned`, written through `poisonVars`
   deferrableVarIds : Ref (Map Int Unit),  -- #838 I2: QUANTIFIED (forwarded) var ids of every generalized scheme — `undeterminedGoalExempt` defers a goal on these into the scheme
   liveMembersRef : Ref LiveMembers,  -- the types of the module's closed top-level members that generalization left a variable open in: a later group can still ground it (DICT-SEMANTICS §6.2 T2), so no boundary judges a goal on it (`liveMemberIds`)
@@ -2224,7 +2224,7 @@ public export data ModuleCells = ModuleCells {
   currentImportDefinersRef : Ref (OrdMap String),
   currentImportOriginsRef : Ref (OrdMap String),
   importedSchemeOblsRef : Ref (OrdMap (List VecObl)),  -- #1114/#845: this module's imported bindings' scheme contexts, keyed by LOCAL spelling (see importedSchemeOblEntries)
-  obls : Windowed UObligation,  -- #838 I1: the call channel (pendingCallObligations/N), ported onto Windowed
+  obls : Windowed UObligation,  -- the call channel: a constrained callee's instantiated obligations (`recordCallObligations`)
   absorptions : Windowed AbsorptionEvent,  -- #839 2a: row-unifier atom-discard trail (write-only in 2a); windowed per body by the existing obls brackets
   -- #837: keyed by (binding-name, binding-id) — the id from resolve's
   -- stampTopScope, so a where-helper `g`'s obligations can no longer leak onto
@@ -2634,7 +2634,7 @@ siteFor mctx = SiteCtx { sxSite = None, sxInner = None, sxModule = mctx }
 -- a constrained-function occurrence (`f` where `f : C a => …`): instantiate f's
 -- scheme (the call's type), and record the routes ref + the instantiated
 -- constraint monos so resolveDictApps can pick a dict route once the call's args
--- pin those monos.  funConstraintsRef[f] gives f's constraint tyvar ids, mapped
+-- pin those monos.  funPredicateSlotsRef[f] gives f's constraint tyvar ids, mapped
 -- through the instantiation subst to this call's fresh vars.
 -- ── dictionary-abstracted local bindings ─────────────────────────────────────
 -- A generalized local whose scheme keeps class predicates takes one dictionary

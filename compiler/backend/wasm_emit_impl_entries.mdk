@@ -104,7 +104,7 @@ ownValuesW slot callee (g@(ImplG _ _ _ total _ _)) =
   maxI 0 (total - leadingDictsW slot callee g)
 
 -- The function symbol of one exact entry, composed from its stamp
--- (`core_ir_lower.stampImplSymbols`): a supplied method's `mdk_impl_<symTag>_<method>`,
+-- (`instance_symbols.stampImplSymbols`): a supplied method's `mdk_impl_<symTag>_<method>`,
 -- or an inherited default's per-instance `mdk_default_<iface>_<method>_<key>`.
 export
 implEntrySymW : String -> CImplEntry -> String
