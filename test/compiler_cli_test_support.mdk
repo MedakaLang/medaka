@@ -643,7 +643,9 @@ inFreshScratch body = match runVerb "mktemp" ["-d"]
   Ok (0, out, _) =>
     let scratch = trim out
     let result = body scratch
-    let _ = runVerb "rm" ["-rf", scratch]
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (runVerb "rm" ["-rf", scratch])
     result
   Ok (code, _, err) =>
     fail
@@ -662,7 +664,9 @@ inFreshDirOf body fromMsg = match runVerb "mktemp" ["-d"]
   Ok (0, out, _) =>
     let scratch = trim out
     let result = body scratch
-    let _ = runVerb "rm" ["-rf", scratch]
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (runVerb "rm" ["-rf", scratch])
     result
   Ok (code, _, err) =>
     fromMsg

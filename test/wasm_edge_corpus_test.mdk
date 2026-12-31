@@ -502,12 +502,13 @@ sweepIn programs natives scratch =
       (p => { p | native = elem p.key natives })
       (filter (p => p.edgeCode == 0) swept)
   let refused = filter (p => p.edgeCode > 0) swept
-  let _ =
-    boundedVerbSeconds
+  bestEffort
+    "a directory that was not made fails the build that writes into it"
+    (boundedVerbSeconds
       60
       "mkdir"
       (["-p"]
-        ++ map (p => dirname (baseOf scratch p ++ ".x")) (admitted ++ refused))
+        ++ map (p => dirname (baseOf scratch p ++ ".x")) (admitted ++ refused)))
   let built =
     stageRun
       (spawnEach 300 (buildSpawns env scratch))

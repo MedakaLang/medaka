@@ -414,7 +414,9 @@ gradeAll what grade names = match freshDir ()
   Err e => fail "could not make a scratch directory: \{e}"
   Ok scratch =>
     let failures = filterMap (grade scratch) names
-    let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rm" ["-rf", scratch])
     match failures
       [] => pass
       _ =>
@@ -602,7 +604,9 @@ test "diff_async: MEDAKA_ASYNC_STALL_MS names the blocking extern, and unset rep
             labelFail "set" (expectStallReport bin),
             labelFail "unset" (expectNoStallReport bin),
           ]
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 -- # The JSPI arm
@@ -705,7 +709,9 @@ test "diff_async: overlap_sleeps without JSPI prints the same stdout through Ato
           Ok _ => match gradeNoJspi want (runNoJspiTraced () wasmPath)
             Some e => fail e
             None => pass
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 test "diff_async: overlap_sleeps under JSPI prints the same stdout through a Suspending sleep" =
@@ -724,7 +730,9 @@ test "diff_async: overlap_sleeps under JSPI prints the same stdout through a Sus
           Ok _ => match gradeJspi want (runJspiTraced wasmPath)
             Some e => fail e
             None => pass
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 -- # The wasm progress detector
@@ -820,9 +828,13 @@ test "diff_async: overlap_sleeps on wasm really sleeps without burning CPU" =
   match freshDir ()
     Err e => fail "could not make a scratch directory: \{e}"
     Ok scratch =>
-      let _ = writeFile "\{scratch}/baseline.mdk" "main = putStrLn \"x\"\n"
-      let verdict = detectOverlap scratch
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      let verdict =
+        match writeFile "\{scratch}/baseline.mdk" "main = putStrLn \"x\"\n"
+          Err e => fail "could not write baseline.mdk: \{e}"
+          Ok _ => detectOverlap scratch
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 -- # The deadlock fixture
@@ -893,7 +905,9 @@ test "diff_async: async_deadlock built native exits 1 with the coded line" =
     Err e => fail "could not make a scratch directory: \{e}"
     Ok scratch =>
       let verdict = gradeDeadlock "native" (buildAndRun scratch deadlockFixture)
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 test "diff_async: async_deadlock built for wasm exits 1 with the coded line" =
@@ -902,7 +916,9 @@ test "diff_async: async_deadlock built for wasm exits 1 with the coded line" =
     Ok scratch =>
       let verdict =
         gradeDeadlock "wasm" (buildAndRunWasm scratch deadlockFixture 1)
-      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (boundedVerbSeconds 10 "rm" ["-rf", scratch])
       verdict
 
 -- # ioPoll on wasm
@@ -922,7 +938,9 @@ gradeIoPollTrap name = match freshDir ()
   Ok scratch =>
     let verdict =
       gradeCoded ioPollLine name "wasm" (buildAndRunWasm scratch name 1)
-    let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rm" ["-rf", scratch])
     verdict
 
 test "diff_async: wasm_poll_order evaluates ioPoll's arguments left to right on wasm, then exits 1 with the coded line" =

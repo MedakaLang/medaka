@@ -203,7 +203,9 @@ test "run and build+exec print text and writeStdout in program order on every ex
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let result = expectEach (orderExpectations dir)
-      let _ = runVerb "rm" ["-rf", dir]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (runVerb "rm" ["-rf", dir])
       result
 
 -- # Order against the other streams
@@ -452,7 +454,9 @@ test "run and build+exec hand standard output over before another stream, a read
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let result = expectEach (streamExpectations dir)
-      let _ = runVerb "rm" ["-rf", dir]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (runVerb "rm" ["-rf", dir])
       result
 
 -- # A standard stream that is closed from the start
@@ -568,5 +572,7 @@ test "run and build+exec write writeStderr' bytes unchanged and after the text p
     Err e => fail "no scratch directory: \{e}"
     Ok dir =>
       let result = expectEach (map (stderrBytesExpectation dir) stderrBytesRows)
-      let _ = runVerb "rm" ["-rf", dir]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (runVerb "rm" ["-rf", dir])
       result

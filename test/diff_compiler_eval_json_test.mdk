@@ -480,10 +480,16 @@ inScratch tag grade = match scratchDir ()
   Err e => fail "could not make a scratch directory: \{e}"
   Ok scratch =>
     let dir = "\{scratch}/\{tag}"
-    let _ = boundedVerbSeconds 10 "mkdir" ["-p", dir]
-    let graded = grade dir
-    let _ = boundedVerbSeconds 10 "rm" ["-rf", dir]
-    let _ = boundedVerbSeconds 10 "rmdir" [scratch]
+    let graded = match boundedVerbSeconds 10 "mkdir" ["-p", dir]
+      Ok (0, _, _) => grade dir
+      Ok (code, _, err) => fail "mkdir -p \{dir} exited \{code}: \{err}"
+      Err e => fail "mkdir -p \{dir}: \{e}"
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rm" ["-rf", dir])
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (boundedVerbSeconds 10 "rmdir" [scratch])
     graded
 
 locatedRows : List (String, String, String, String)

@@ -737,7 +737,9 @@ ffiEngineWall () = match ffiScratch ()
             ["\{medakaRoot ()}/\{coreMod}", reached, scratch],
           expectStateReset scratch,
         ]
-        let _ = runVerb "rm" ["-rf", scratch]
+        bestEffort
+          "scratch cleanup, after the verdict is computed"
+          (runVerb "rm" ["-rf", scratch])
         match findings
           [] => pass
           fs =>

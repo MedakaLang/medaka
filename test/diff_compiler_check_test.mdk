@@ -683,7 +683,9 @@ cycleChainReported () = match cycleScratch ()
     Err e => fail "could not write the cycle modules: \{e}"
     Ok () =>
       let finding = cycleVerdict dir
-      let _ = runVerb "rm" ["-rf", dir]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (runVerb "rm" ["-rf", dir])
       match finding
         None => pass
         Some m => fail m
@@ -1062,7 +1064,9 @@ validModulesRun () = match validModulesScratch ()
     Err e => fail "could not write the probe modules: \{e}"
     Ok () =>
       let finding = validModulesVerdict dir
-      let _ = runVerb "rm" ["-rf", dir]
+      bestEffort
+        "scratch cleanup, after the verdict is computed"
+        (runVerb "rm" ["-rf", dir])
       match finding
         None => pass
         Some m => fail m
@@ -1374,7 +1378,9 @@ parseResultValidProgramRun () = match parseResultValidProgramScratch ()
       Err e => fail "could not write the probe file: \{e}"
       Ok () =>
         let finding = parseResultValidProgramVerdict path
-        let _ = runVerb "rm" ["-rf", dir]
+        bestEffort
+          "scratch cleanup, after the verdict is computed"
+          (runVerb "rm" ["-rf", dir])
         match finding
           None => pass
           Some m => fail m
@@ -1426,7 +1432,9 @@ expectRunInDir name files target code ok why = match runScratch name files
         else
           fail
             "run \{target}: expected \{why}, got exit \{intToString c}, stdout \{debug out}, stderr \{debug err}"
-    let _ = runVerb "rm" ["-rf", dir]
+    bestEffort
+      "scratch cleanup, after the verdict is computed"
+      (runVerb "rm" ["-rf", dir])
     result
 
 okSrc : List (String, String)
@@ -1564,7 +1572,9 @@ after = 2
 
 cleanupScratchBestEffort : String -> <Exec, IO> Unit
 cleanupScratchBestEffort dir =
-  let _ = runVerb "rm" ["-rf", dir]
+  bestEffort
+    "scratch cleanup, after the verdict is computed"
+    (runVerb "rm" ["-rf", dir])
   ()
 
 stringEofRun : Unit -> <Exec, FileWrite, IO> Expectation
@@ -1596,7 +1606,9 @@ recoveryStrictRun : Unit -> <Exec, FileWrite, IO> Expectation
 recoveryStrictRun () = match scratchDir ()
   Err e => fail "could not make scratch directory: \{e}"
   Ok dir =>
-    let _ = runVerb "mkdir" ["-p", dir]
+    bestEffort
+      "the scratch directory exists, and writeAll reports one that does not"
+      (runVerb "mkdir" ["-p", dir])
     match writeAll dir [("broken.mdk", """
 before = 1
 broken = )
