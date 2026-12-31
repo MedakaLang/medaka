@@ -159,119 +159,18 @@ pFloatToSignificant : Value e -> Value e -> <e> Value e
 pFloatToSignificant (VInt n) (VFloat f) = VString (floatToSignificant n f)
 pFloatToSignificant _ _ = panic "floatToSignificant: not an Int and a Float"
 
+-- The extern [name], a function of one `Float`.
 export
-pFloatRem : Value e -> Value e -> <e> Value e
-pFloatRem (VFloat a) (VFloat b) = VFloat (floatRem a b)
-pFloatRem _ _ = panic "floatRem: bad operands"
+floatPrim : String -> (Float -> Float) -> Value e -> <e> Value e
+floatPrim _ f (VFloat a) = VFloat (f a)
+floatPrim name _ _ = panic "\{name}: not a Float"
 
--- libm math prims — each calls the runtime.mdk extern of the same name, which
--- lowers to the C math.h shim (mirrors pFloatRem calling floatRem).  Native only.
+-- The extern [name], a function of two `Float`s.
 export
-pSqrt : Value e -> <e> Value e
-pSqrt (VFloat a) = VFloat (sqrt a)
-pSqrt _ = panic "sqrt: not a Float"
-
-export
-pCbrt : Value e -> <e> Value e
-pCbrt (VFloat a) = VFloat (cbrt a)
-pCbrt _ = panic "cbrt: not a Float"
-
-export
-pExp : Value e -> <e> Value e
-pExp (VFloat a) = VFloat (exp a)
-pExp _ = panic "exp: not a Float"
-
-export
-pLog : Value e -> <e> Value e
-pLog (VFloat a) = VFloat (log a)
-pLog _ = panic "log: not a Float"
-
-export
-pLog2 : Value e -> <e> Value e
-pLog2 (VFloat a) = VFloat (log2 a)
-pLog2 _ = panic "log2: not a Float"
-
-export
-pLog10 : Value e -> <e> Value e
-pLog10 (VFloat a) = VFloat (log10 a)
-pLog10 _ = panic "log10: not a Float"
-
-export
-pSin : Value e -> <e> Value e
-pSin (VFloat a) = VFloat (sin a)
-pSin _ = panic "sin: not a Float"
-
-export
-pCos : Value e -> <e> Value e
-pCos (VFloat a) = VFloat (cos a)
-pCos _ = panic "cos: not a Float"
-
-export
-pTan : Value e -> <e> Value e
-pTan (VFloat a) = VFloat (tan a)
-pTan _ = panic "tan: not a Float"
-
-export
-pAsin : Value e -> <e> Value e
-pAsin (VFloat a) = VFloat (asin a)
-pAsin _ = panic "asin: not a Float"
-
-export
-pAcos : Value e -> <e> Value e
-pAcos (VFloat a) = VFloat (acos a)
-pAcos _ = panic "acos: not a Float"
-
-export
-pAtan : Value e -> <e> Value e
-pAtan (VFloat a) = VFloat (atan a)
-pAtan _ = panic "atan: not a Float"
-
-export
-pSinh : Value e -> <e> Value e
-pSinh (VFloat a) = VFloat (sinh a)
-pSinh _ = panic "sinh: not a Float"
-
-export
-pCosh : Value e -> <e> Value e
-pCosh (VFloat a) = VFloat (cosh a)
-pCosh _ = panic "cosh: not a Float"
-
-export
-pTanh : Value e -> <e> Value e
-pTanh (VFloat a) = VFloat (tanh a)
-pTanh _ = panic "tanh: not a Float"
-
-export
-pFloor : Value e -> <e> Value e
-pFloor (VFloat a) = VFloat (floor a)
-pFloor _ = panic "floor: not a Float"
-
-export
-pCeil : Value e -> <e> Value e
-pCeil (VFloat a) = VFloat (ceil a)
-pCeil _ = panic "ceil: not a Float"
-
-export
-pRound : Value e -> <e> Value e
-pRound (VFloat a) = VFloat (round a)
-pRound _ = panic "round: not a Float"
-
-export
-pTrunc : Value e -> <e> Value e
-pTrunc (VFloat a) = VFloat (trunc a)
-pTrunc _ = panic "trunc: not a Float"
-
-export
-pPow : Value e -> Value e -> <e> Value e
-pPow (VFloat a) (VFloat b) = VFloat (pow a b)
-pPow _ _ = panic "pow: bad operands"
-
-export
-pAtan2 : Value e -> Value e -> <e> Value e
-pAtan2 (VFloat a) (VFloat b) = VFloat (atan2 a b)
-pAtan2 _ _ = panic "atan2: bad operands"
-
-export
-pHypot : Value e -> Value e -> <e> Value e
-pHypot (VFloat a) (VFloat b) = VFloat (hypot a b)
-pHypot _ _ = panic "hypot: bad operands"
+floatPrim2 : String ->
+  (Float -> Float -> Float) ->
+  Value e ->
+  Value e ->
+  <e> Value e
+floatPrim2 _ f (VFloat a) (VFloat b) = VFloat (f a b)
+floatPrim2 name _ _ _ = panic "\{name}: bad operands"

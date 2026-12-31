@@ -1,9 +1,7 @@
 -- What a program asks of the process around it: the clock, its arguments and
 -- environment, the terminal, standard input and entropy.
 
-import eval.marshal.{
-  resultToValue, mapResultOk, vStringList, vIntArray, vOptionString
-}
+import eval.marshal.{resultToValue, vStringList, vIntArray, vOptionString}
 import eval.value.{Value(..)}
 
 -- ORACLE-ONLY frozen constants for the clock/GC externs.  These are the
@@ -88,7 +86,7 @@ pExecutablePath _ = VString (executablePath ())
 
 export
 pCurrentDir : Value e -> <Env | e> Value e
-pCurrentDir _ = resultToValue (mapResultOk VString (currentDir ()))
+pCurrentDir _ = resultToValue (map VString (currentDir ()))
 
 export
 pEnvironment : Value e -> <Env | e> Value e

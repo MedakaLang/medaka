@@ -43,16 +43,14 @@ import eval.host_externs.{
   pReadLineOpt, pReadAll, pReadAllBytes, pReadExactly, pOsEntropyBytes
 }
 import eval.marshal.{
-  prim1, prim2, prim3, prim2M, prim3M, prim5M, prim1M, tokenErr, unString
+  prim1, prim2, prim3, prim2, prim3, prim5, prim1, tokenErr, unString
 }
 import eval.number_externs.{
   pIntToString, pBitAnd, pBitOr, pBitXor, pShiftLeft, pShiftRight, pBitNot,
   pTruncateBits, pU64Truncate, pU64TruncateToInt, pU64Bin, pU64Shift,
   pFixedToInt, pI32Truncate, pI64FromBits, pI64ToBits, pIntToFloat, pFloatToInt,
   pIntBitsToFloat, pBytesToFloat64, pFloatToBytes64, pFloatToString,
-  pFloatToFixed, pFloatToSignificant, pFloatRem, pSqrt, pCbrt, pExp, pLog,
-  pLog2, pLog10, pSin, pCos, pTan, pAsin, pAcos, pAtan, pSinh, pCosh, pTanh,
-  pFloor, pCeil, pRound, pTrunc, pPow, pAtan2, pHypot
+  pFloatToFixed, pFloatToSignificant, floatPrim, floatPrim2
 }
 import eval.output.{
   pPutStr, pPutStrLn, pStashRunStdout, pSetAbortReport, pEnableRunStdoutFlush,
@@ -79,10 +77,12 @@ import eval.value.{Value(..)}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{fallthroughName, setRefName}
 
--- B2: a FUNCTION (not a top-level value) so every consumer instantiates a
--- fresh row `e` — a top-level Value-typed value would fall to the value
--- restriction (function applications are not generalized) and pin one global
--- row across the oracle and run paths.
+-- The oracle's externs, which touch nothing outside the evaluator: the clock stands
+-- still, standard error goes nowhere and no file can be opened, so an oracle's output
+-- is the same on every run.  A driver installs a table after this one, and the last
+-- entry of a name is the one a program calls.
+--
+-- A function, so that each driver has its own row `e`: a top-level value has one.
 export
 externBindings : Unit -> List (String, Value e)
 externBindings _ = [
@@ -96,17 +96,17 @@ externBindings _ = [
   -- This engine starts no program and opens no socket, so these hold nothing.
   ("$withExecBound", prim2 (_ thunk => apply thunk VUnit)),
   ("$withNetBound", prim2 (_ thunk => apply thunk VUnit)),
-  ("randomInt", prim2M (pRandomInt rngDraw)),
-  ("randomBool", prim1M (pRandomBool rngDraw)),
-  ("randomFloat", prim1M (pRandomFloat rngDraw)),
-  ("randomChar", prim1M (pRandomChar rngDraw)),
-  ("setSeed", prim1M (pSetSeed rngU64Ref)),
-  ("randomState", prim1M (pRandomState rngU64Ref)),
-  ("restoreRandomState", prim1M (pRestoreRandomState rngU64Ref)),
-  ("wallTimeSec", prim1M pWallTimeSec),
-  ("monotonicSec", prim1M pMonotonicSec),
-  ("sleepMs", prim1M pSleepMs),
-  ("allocBytes", prim1M pAllocBytes),
+  ("randomInt", prim2 (pRandomInt rngDraw)),
+  ("randomBool", prim1 (pRandomBool rngDraw)),
+  ("randomFloat", prim1 (pRandomFloat rngDraw)),
+  ("randomChar", prim1 (pRandomChar rngDraw)),
+  ("setSeed", prim1 (pSetSeed rngU64Ref)),
+  ("randomState", prim1 (pRandomState rngU64Ref)),
+  ("restoreRandomState", prim1 (pRestoreRandomState rngU64Ref)),
+  ("wallTimeSec", prim1 pWallTimeSec),
+  ("monotonicSec", prim1 pMonotonicSec),
+  ("sleepMs", prim1 pSleepMs),
+  ("allocBytes", prim1 pAllocBytes),
   ("regionEnter", prim1 pRegionEnter),
   ("readFileStartRaw", prim2 (_ _ => tokenErr "ENOSYS" "file I/O unavailable")),
   (
@@ -118,14 +118,14 @@ externBindings _ = [
   ("readJobWaitRaw", prim1 (_ => VInt 0)),
   ("poolRoomWaitRaw", prim1 (_ => VInt 0)),
   ("regionLeave", prim2 pRegionLeave),
-  ("flushStdout", prim1M pFlushStdout),
-  ("buildTarget", prim1M pBuildTarget),
-  ("processIdRaw", prim1M (_ => VInt 1)),
-  ("hostNameRaw", prim1M (_ => VString "localhost")),
-  ("cpuCountRaw", prim1M (_ => VInt 1)),
-  ("isTerminalFd", prim1M (_ => VBool False)),
-  ("terminalWidthFd", prim1M (_ => VInt 0)),
-  ("terminalHeightFd", prim1M (_ => VInt 0)),
+  ("flushStdout", prim1 pFlushStdout),
+  ("buildTarget", prim1 pBuildTarget),
+  ("processIdRaw", prim1 (_ => VInt 1)),
+  ("hostNameRaw", prim1 (_ => VString "localhost")),
+  ("cpuCountRaw", prim1 (_ => VInt 1)),
+  ("isTerminalFd", prim1 (_ => VBool False)),
+  ("terminalWidthFd", prim1 (_ => VInt 0)),
+  ("terminalHeightFd", prim1 (_ => VInt 0)),
   ("intToString", prim1 pIntToString),
   ("bitAnd", prim2 pBitAnd),
   ("bitOr", prim2 pBitOr),
@@ -174,29 +174,29 @@ externBindings _ = [
   ("stringFromChars", prim1 pStringFromChars),
   ("stringToUtf8Bytes", prim1 pStringToUtf8Bytes),
   ("stringFromUtf8Bytes", prim1 pStringFromUtf8Bytes),
-  ("floatRem", prim2 pFloatRem),
-  ("sqrt", prim1 pSqrt),
-  ("cbrt", prim1 pCbrt),
-  ("exp", prim1 pExp),
-  ("log", prim1 pLog),
-  ("log2", prim1 pLog2),
-  ("log10", prim1 pLog10),
-  ("sin", prim1 pSin),
-  ("cos", prim1 pCos),
-  ("tan", prim1 pTan),
-  ("asin", prim1 pAsin),
-  ("acos", prim1 pAcos),
-  ("atan", prim1 pAtan),
-  ("sinh", prim1 pSinh),
-  ("cosh", prim1 pCosh),
-  ("tanh", prim1 pTanh),
-  ("floor", prim1 pFloor),
-  ("ceil", prim1 pCeil),
-  ("round", prim1 pRound),
-  ("trunc", prim1 pTrunc),
-  ("pow", prim2 pPow),
-  ("atan2", prim2 pAtan2),
-  ("hypot", prim2 pHypot),
+  ("floatRem", prim2 (floatPrim2 "floatRem" floatRem)),
+  ("sqrt", prim1 (floatPrim "sqrt" sqrt)),
+  ("cbrt", prim1 (floatPrim "cbrt" cbrt)),
+  ("exp", prim1 (floatPrim "exp" exp)),
+  ("log", prim1 (floatPrim "log" log)),
+  ("log2", prim1 (floatPrim "log2" log2)),
+  ("log10", prim1 (floatPrim "log10" log10)),
+  ("sin", prim1 (floatPrim "sin" sin)),
+  ("cos", prim1 (floatPrim "cos" cos)),
+  ("tan", prim1 (floatPrim "tan" tan)),
+  ("asin", prim1 (floatPrim "asin" asin)),
+  ("acos", prim1 (floatPrim "acos" acos)),
+  ("atan", prim1 (floatPrim "atan" atan)),
+  ("sinh", prim1 (floatPrim "sinh" sinh)),
+  ("cosh", prim1 (floatPrim "cosh" cosh)),
+  ("tanh", prim1 (floatPrim "tanh" tanh)),
+  ("floor", prim1 (floatPrim "floor" floor)),
+  ("ceil", prim1 (floatPrim "ceil" ceil)),
+  ("round", prim1 (floatPrim "round" round)),
+  ("trunc", prim1 (floatPrim "trunc" trunc)),
+  ("pow", prim2 (floatPrim2 "pow" pow)),
+  ("atan2", prim2 (floatPrim2 "atan2" atan2)),
+  ("hypot", prim2 (floatPrim2 "hypot" hypot)),
   ("stringToUpper", prim1 pStringToUpper),
   ("hashStringHex", prim1 pHashStringHex),
   ("stringToLower", prim1 pStringToLower),
@@ -217,34 +217,34 @@ externBindings _ = [
   ("arrayFromList", prim1 pArrayFromList),
   ("arrayGetUnsafe", prim2 pArrayGetUnsafe),
   ("arrayMake", prim2 pArrayMake),
-  ("arrayMakeWith", prim2M pArrayMakeWith),
+  ("arrayMakeWith", prim2 pArrayMakeWith),
   ("arrayCopy", prim1 pArrayCopy),
-  ("arraySetUnsafe", prim3M pArraySetUnsafe),
-  ("arrayBlit", prim5M pArrayBlit),
-  ("arrayFill", prim2M pArrayFill),
+  ("arraySetUnsafe", prim3 pArraySetUnsafe),
+  ("arrayBlit", prim5 pArrayBlit),
+  ("arrayFill", prim2 pArrayFill),
   ("byteBlockMake", prim1 pByteBlockMake),
   ("byteBlockLength", prim1 pByteBlockLength),
   ("byteBlockGetUnsafe", prim2 pByteBlockGetUnsafe),
-  ("byteBlockSetUnsafe", prim3M pByteBlockSetUnsafe),
+  ("byteBlockSetUnsafe", prim3 pByteBlockSetUnsafe),
   ("byteBlockCopyUnsafe", prim2 pByteBlockCopyUnsafe),
-  ("byteBlockBlit", prim5M pByteBlockBlit),
+  ("byteBlockBlit", prim5 pByteBlockBlit),
   ("byteBlockFromIntArray", prim1 pByteBlockFromIntArray),
   ("byteBlockToIntArray", prim1 pByteBlockToIntArray),
   ("byteBlockFromString", prim1 pByteBlockFromString),
   ("sha256Native", prim1 pSha256Native),
   ("byteBlockToString", prim1 pByteBlockToString),
-  ("byteBlockWriteStdout", prim1M pByteBlockWriteStdout),
+  ("byteBlockWriteStdout", prim1 pByteBlockWriteStdout),
   ("Ref", prim1 pRef),
-  ("setRef", prim2M pSetRef),
-  (setRefName, prim2M pSetRef),
-  ("putStr", prim1M pPutStr),
-  ("putStrLn", prim1M pPutStrLn),
-  ("ePutStr", prim1M pDiscard),
-  ("ePutStrLn", prim1M pDiscard),
-  ("byteBlockWriteStderr", prim1M pDiscard),
-  ("stashRunStdout", prim1M pStashRunStdout),
-  ("setAbortReport", prim2M pSetAbortReport),
-  ("enableRunStdoutFlush", prim1M pEnableRunStdoutFlush),
+  ("setRef", prim2 pSetRef),
+  (setRefName, prim2 pSetRef),
+  ("putStr", prim1 pPutStr),
+  ("putStrLn", prim1 pPutStrLn),
+  ("ePutStr", prim1 pDiscard),
+  ("ePutStrLn", prim1 pDiscard),
+  ("byteBlockWriteStderr", prim1 pDiscard),
+  ("stashRunStdout", prim1 pStashRunStdout),
+  ("setAbortReport", prim2 pSetAbortReport),
+  ("enableRunStdoutFlush", prim1 pEnableRunStdoutFlush),
   ("panic", prim1 pPanic),
   ("indexError", prim1 (s => runtimePanic EIndexOob (unString s))),
   ("indexErrorAt", prim1 pIndexErrorAt),
@@ -281,35 +281,23 @@ externBindings _ = [
 export
 buildStampExterns : Unit -> List (String, Value e)
 buildStampExterns _ = [
-  ("buildFingerprint", prim1M pBuildFingerprint),
-  ("buildCommit", prim1M pBuildCommit),
-  ("buildDate", prim1M pBuildDate),
+  ("buildFingerprint", prim1 pBuildFingerprint),
+  ("buildCommit", prim1 pBuildCommit),
+  ("buildDate", prim1 pBuildDate),
 ]
 
 export
 ioExternBindings : Unit -> List (String, Value <IO>)
-ioExternBindings _ = buildStampExterns () ++ ioHostExterns ()
+ioExternBindings _ =
+  buildStampExterns () ++ testCapableExterns () ++ ioHostExterns ()
 
+-- What a running program has beyond `testCapableExterns`.
 ioHostExterns : Unit -> List (String, Value <IO>)
 ioHostExterns _ = [
   ("$withFileReadBound", scopedFileBound False),
   ("$withFileWriteBound", scopedFileBound True),
-  -- Clock / GC / stderr — these OVERRIDE the frozen constants in externBindings
-  ("wallTimeSec", prim1M pWallTimeSecIO),
-  ("monotonicSec", prim1M pMonotonicSecIO),
-  ("sleepMs", prim1M pSleepMsIO),
-  ("allocBytes", prim1M pAllocBytesIO),
-  ("ePutStr", prim1M pEPutStr),
-  ("ePutStrLn", prim1M pEPutStrLn),
-  ("byteBlockWriteStderr", prim1M pByteBlockWriteStderr),
-  -- Random: the run's own entropy-seeded stream (see runRngRef)
-  ("randomInt", prim2M (pRandomInt runRngDraw)),
-  ("randomBool", prim1M (pRandomBool runRngDraw)),
-  ("randomFloat", prim1M (pRandomFloat runRngDraw)),
-  ("randomChar", prim1M (pRandomChar runRngDraw)),
-  ("setSeed", prim1M (runSeeds (pSetSeed runRngRef))),
-  ("randomState", prim1M runRandomState),
-  ("restoreRandomState", prim1M (runSeeds (pRestoreRandomState runRngRef))),
+  -- Clock
+  ("sleepMs", prim1 pSleepMsIO),
   -- File
   ("fileOpenReadRaw", grantedOpen False pFileOpenRead),
   ("fileOpenWriteRaw", grantedOpen True pFileOpenWrite),
@@ -354,56 +342,50 @@ ioHostExterns _ = [
   ("renameLink", grantedPair pRenameLink),
   ("fsync", granted1 True Follow pFsync),
   -- Env
-  ("args", prim1M pArgs),
+  ("args", prim1 pArgs),
   ("getEnv", prim1 pGetEnv),
-  ("executablePath", prim1M pExecutablePath),
-  ("currentDir", prim1M pCurrentDir),
-  ("environment", prim1M pEnvironment),
-  ("processIdRaw", prim1M pProcessId),
-  ("hostNameRaw", prim1M pHostName),
-  ("cpuCountRaw", prim1M pCpuCount),
-  ("isTerminalFd", prim1M pIsTerminalFd),
-  ("terminalWidthFd", prim1M pTerminalWidthFd),
-  ("terminalHeightFd", prim1M pTerminalHeightFd),
+  ("executablePath", prim1 pExecutablePath),
+  ("currentDir", prim1 pCurrentDir),
+  ("environment", prim1 pEnvironment),
+  ("processIdRaw", prim1 pProcessId),
+  ("hostNameRaw", prim1 pHostName),
+  ("cpuCountRaw", prim1 pCpuCount),
+  ("isTerminalFd", prim1 pIsTerminalFd),
+  ("terminalWidthFd", prim1 pTerminalWidthFd),
+  ("terminalHeightFd", prim1 pTerminalHeightFd),
   -- Stdin
-  ("readLine", prim1M pReadLine),
-  ("readLineOpt", prim1M pReadLineOpt),
-  ("readAll", prim1M pReadAll),
-  ("readAllBytes", prim1M pReadAllBytes),
+  ("readLine", prim1 pReadLine),
+  ("readLineOpt", prim1 pReadLineOpt),
+  ("readAll", prim1 pReadAll),
+  ("readAllBytes", prim1 pReadAllBytes),
   ("readExactly", prim1 pReadExactly),
   -- Stdout
-  ("byteBlockWriteStdout", prim1M pByteBlockWriteStdoutIO),
+  ("byteBlockWriteStdout", prim1 pByteBlockWriteStdoutIO),
   -- Entropy
-  ("osEntropyBytes", prim1M pOsEntropyBytes),
+  ("osEntropyBytes", prim1 pOsEntropyBytes),
   -- Process
   ("exit", prim1 pExit),
 ]
 
--- Capability policy for `medaka test` (all three phases) and `medaka repl`: the
--- SAFE subset of ioExternBindings.  The random* externs draw from the seeded
--- program stream (MEDAKA_SEED when set, else OS entropy), not the oracle's
--- state-0 stream.  Real clock/GC reads (wallTimeSec /
--- monotonicSec / allocBytes) and stderr writes (ePutStr / ePutStrLn) so a
--- doctest / prop / repl session sees the SAME clock and stderr as `medaka run`
--- (issue #85: the frozen constants in externBindings made `medaka test` diverge
--- from `medaka run`).  DELIBERATELY EXCLUDES: sleepMs (blocks the shared batch
--- process), exit (a single doctest's `exit 0` would terminate the whole
--- long-lived test process and falsely report SUCCESS — THE hazard), and every
--- file / env / stdin / net extern (no sandbox / capability flag in test/repl).
+-- The part of a running program's externs that `medaka test` and `medaka repl` also
+-- allow: the clock, the allocation count, standard error and the program's random
+-- stream.  Both run many programs in one process, so `exit` is not among them (an
+-- `exit 0` in one doctest would end the run as a success), nor is `sleepMs`, nor any
+-- extern that reaches a file, the environment or standard input.
 export
 testCapableExterns : Unit -> List (String, Value <IO>)
 testCapableExterns _ = [
-  ("wallTimeSec", prim1M pWallTimeSecIO),
-  ("monotonicSec", prim1M pMonotonicSecIO),
-  ("allocBytes", prim1M pAllocBytesIO),
-  ("ePutStr", prim1M pEPutStr),
-  ("ePutStrLn", prim1M pEPutStrLn),
-  ("byteBlockWriteStderr", prim1M pByteBlockWriteStderr),
-  ("randomInt", prim2M (pRandomInt runRngDraw)),
-  ("randomBool", prim1M (pRandomBool runRngDraw)),
-  ("randomFloat", prim1M (pRandomFloat runRngDraw)),
-  ("randomChar", prim1M (pRandomChar runRngDraw)),
-  ("setSeed", prim1M (runSeeds (pSetSeed runRngRef))),
-  ("randomState", prim1M runRandomState),
-  ("restoreRandomState", prim1M (runSeeds (pRestoreRandomState runRngRef))),
+  ("wallTimeSec", prim1 pWallTimeSecIO),
+  ("monotonicSec", prim1 pMonotonicSecIO),
+  ("allocBytes", prim1 pAllocBytesIO),
+  ("ePutStr", prim1 pEPutStr),
+  ("ePutStrLn", prim1 pEPutStrLn),
+  ("byteBlockWriteStderr", prim1 pByteBlockWriteStderr),
+  ("randomInt", prim2 (pRandomInt runRngDraw)),
+  ("randomBool", prim1 (pRandomBool runRngDraw)),
+  ("randomFloat", prim1 (pRandomFloat runRngDraw)),
+  ("randomChar", prim1 (pRandomChar runRngDraw)),
+  ("setSeed", prim1 (runSeeds (pSetSeed runRngRef))),
+  ("randomState", prim1 runRandomState),
+  ("restoreRandomState", prim1 (runSeeds (pRestoreRandomState runRngRef))),
 ]

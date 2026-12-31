@@ -2,8 +2,7 @@
 
 import eval.array_externs.{doSetRef}
 import eval.marshal.{
-  tokenErr, resultToValue, unitResultToValue, mapResultOk, vStringList,
-  vIntArray, unIntArray
+  tokenErr, resultToValue, unitResultToValue, vStringList, vIntArray, unIntArray
 }
 import eval.value.{Value(..)}
 
@@ -53,7 +52,7 @@ pReadFileStart path = startedRead (pReadFile path)
 export
 pReadFileBlockStart : Value e -> <FileRead | e> Value e
 pReadFileBlockStart (VString path) =
-  startedRead (resultToValue (mapResultOk VByteBlock (readFileBytes path)))
+  startedRead (resultToValue (map VByteBlock (readFileBytes path)))
 pReadFileBlockStart _ = panic "readFileBlockStartRaw: not a String"
 
 -- A job's cell holds the result not yet taken, or one of these two.
@@ -100,7 +99,7 @@ pCopyFile _ _ = panic "copyFileRaw: expected String String"
 export
 pReadFileBytes : Value e -> <FileRead | e> Value e
 pReadFileBytes (VString path) =
-  resultToValue (mapResultOk vIntArray (readFileBytes path))
+  resultToValue (map vIntArray (readFileBytes path))
 pReadFileBytes _ = panic "readFileBytes: not a String"
 
 export
@@ -115,12 +114,12 @@ pPathEntryExists _ = panic "pathEntryExists: not a String"
 
 export
 pFileMode : Value e -> <FileRead | e> Value e
-pFileMode (VString path) = resultToValue (mapResultOk VInt (fileMode path))
+pFileMode (VString path) = resultToValue (map VInt (fileMode path))
 pFileMode _ = panic "fileMode: not a String"
 
 export
 pIsSymlink : Value e -> <FileRead | e> Value e
-pIsSymlink (VString path) = resultToValue (mapResultOk VBool (isSymlink path))
+pIsSymlink (VString path) = resultToValue (map VBool (isSymlink path))
 pIsSymlink _ = panic "isSymlink: not a String"
 
 export
@@ -131,13 +130,12 @@ pSetFileMode _ _ = panic "setFileMode: expected String Int"
 
 export
 pMakeTempDir : Value e -> <FileWrite | e> Value e
-pMakeTempDir (VString prefix) =
-  resultToValue (mapResultOk VString (makeTempDir prefix))
+pMakeTempDir (VString prefix) = resultToValue (map VString (makeTempDir prefix))
 pMakeTempDir _ = panic "makeTempDir: not a String"
 
 export
 pReadLink : Value e -> <FileRead | e> Value e
-pReadLink (VString path) = resultToValue (mapResultOk VString (readLink path))
+pReadLink (VString path) = resultToValue (map VString (readLink path))
 pReadLink _ = panic "readLink: not a String"
 
 export
@@ -155,18 +153,18 @@ pSetModifiedTime _ _ = panic "setModifiedTime: expected String Float"
 export
 pCanonicalizePath : Value e -> <FileRead | e> Value e
 pCanonicalizePath (VString path) =
-  resultToValue (mapResultOk VString (canonicalizePath path))
+  resultToValue (map VString (canonicalizePath path))
 pCanonicalizePath _ = panic "canonicalizePath: not a String"
 
 export
 pListDir : Value e -> <FileRead | e> Value e
-pListDir (VString path) = resultToValue (mapResultOk vStringList (listDir path))
+pListDir (VString path) = resultToValue (map vStringList (listDir path))
 pListDir _ = panic "listDir: not a String"
 
 -- statFile : String -> Result String (Int, Bool, Bool, Float)  (size, isDir, isFile, mtime)
 export
 pStatFile : Value e -> <FileRead | e> Value e
-pStatFile (VString path) = resultToValue (mapResultOk statTuple (statFile path))
+pStatFile (VString path) = resultToValue (map statTuple (statFile path))
 pStatFile _ = panic "statFile: not a String"
 
 statTuple : (Int, Bool, Bool, Float) -> Value e
