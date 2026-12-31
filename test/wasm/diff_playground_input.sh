@@ -80,7 +80,7 @@ const pgObserve = `let observed = match plan.wasmPhysical
           None => panic "missing demand"
         let _ = putStr observed
         putStr text`;
-patch('playground_main.mdk', '        emitWatMarker warnTriples\n        putStr text', '        emitWatMarker warnTriples\n        ' + pgObserve);
+patch('playground_main.mdk', '        emitWatMarker warned\n        putStr text', '        emitWatMarker warned\n        ' + pgObserve);
 JS
 # The observation binary only emits Wasm for a handful of small inputs and is
 # compared by its output, so it links unoptimised and without LTO: the same
