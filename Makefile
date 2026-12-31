@@ -868,9 +868,9 @@ comment-census: medaka
 	@rules="$$(./medaka lint --list-rules --names | grep '^rule-comment-' | paste -sd, -)"; \
 	[ -n "$$rules" ] || { echo "comment-census: ./medaka lists no rule-comment-* rule" >&2; exit 1; }; \
 	out="$$(mktemp)"; \
-	./medaka lint --internal --only="$$rules" $(COMMENT_CENSUS_ROOTS) >"$$out" || { cat "$$out"; rm -f "$$out"; exit 1; }; \
+	./medaka lint --internal --exempt=/dev/null --baseline=/dev/null --only="$$rules" $(COMMENT_CENSUS_ROOTS) >"$$out" 2>/dev/null || [ $$? = 1 ] || { cat "$$out"; rm -f "$$out"; exit 1; }; \
 	awk -v rules="$$rules" ' \
-	  /^warning: / { split($$2, loc, ":"); r = $$3; gsub(/\[|\]/, "", r); n[r]++; \
+	  /^(warning|error): / { split($$2, loc, ":"); r = $$3; gsub(/\[|\]/, "", r); n[r]++; \
 	    if (!((r, loc[1]) in seen)) { seen[r, loc[1]] = 1; files[r]++ } } \
 	  END { printf "%-24s %7s %6s\n", "rule", "lines", "files"; \
 	    k = split(rules, rs, ","); \
