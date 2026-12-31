@@ -184,17 +184,16 @@ wasmBuild scratch name fixture =
 -- Runs a built module under node; an exit other than `want` is an error
 -- carrying the code and stderr, so a crash is never a result.
 wasmRun : Int -> String -> <Exec, IO> Result String (Int, String, String)
-wasmRun want binPath = match boundedVerbSeconds 60 "node" [
-  "\{medakaRoot ()}/test/wasm/run.js",
-  binPath,
-]
-  Err e => Err e
-  Ok (code, out, err) =>
-    if code /= want then
-      Err
-        "node exited \{intToString code}, want \{intToString want}: stdout=\{debug out} stderr=\{debug err}"
-    else
-      Ok (code, out, err)
+wasmRun want binPath = do
+  (code, out, err) <- boundedVerbSeconds 60 "node" [
+    "\{medakaRoot ()}/test/wasm/run.js",
+    binPath,
+  ]
+  if code /= want then
+    Err
+      "node exited \{intToString code}, want \{intToString want}: stdout=\{debug out} stderr=\{debug err}"
+  else
+    Ok (code, out, err)
 
 -- A clean wasm run writes nothing to stderr, as native does.
 wasmClean : String -> (Int, String, String) -> Expectation

@@ -310,13 +310,12 @@ entriesOf r =
    `test/run_check_agreement_fixtures/accept_higher_order_list_defaults.mdk`
    holds its value on the typed engines. -}
 flatEntries : Row -> String -> <FileRead> Result String (List String)
-flatEntries r dir = match fixtureFiles dir
-  Err e => Err e
-  Ok paths =>
-    let own = p => endsWith ".mdk" p && dirname p == dir && isGraded r p
-    match sort (filter own paths)
-      [] => Err "no top-level .mdk fixtures"
-      fixtures => Ok fixtures
+flatEntries r dir = do
+  paths <- fixtureFiles dir
+  let own = p => endsWith ".mdk" p && dirname p == dir && isGraded r p
+  match sort (filter own paths)
+    [] => Err "no top-level .mdk fixtures"
+    fixtures => Ok fixtures
 
 isGraded : Row -> String -> Bool
 isGraded r p = match r.shape
@@ -330,23 +329,23 @@ isGraded r p = match r.shape
    skip: the retired scripts printed `skip <name>` and went on, so a fixture
    whose entry was renamed away stopped being graded and nothing said so. -}
 dirEntries : String -> String -> <FileRead> Result String (List String)
-dirEntries dir spec = match fixtureDirs dir
-  Err e => Err e
-  Ok dirs => entriesIn spec (sort dirs) []
+dirEntries dir spec = do
+  dirs <- fixtureDirs dir
+  entriesIn spec (sort dirs) []
 
 entriesIn : String ->
   List String ->
   List String ->
   <FileRead> Result String (List String)
 entriesIn _ [] acc = Ok (reverse acc)
-entriesIn spec (d :: rest) acc = match entryIn spec d
-  Err e => Err e
-  Ok p => entriesIn spec rest (p :: acc)
+entriesIn spec (d :: rest) acc = do
+  p <- entryIn spec d
+  entriesIn spec rest (p :: acc)
 
 entryIn : String -> String -> <FileRead> Result String String
-entryIn spec d = match listDir d
-  Err e => Err e
-  Ok names => match sort (filter (matchesSpec spec) names)
+entryIn spec d = do
+  names <- listDir d
+  match sort (filter (matchesSpec spec) names)
     [] => Err "\{basename d}: no entry file matching \{debug spec}"
     n :: _ => Ok "\{d}/\{n}"
 
@@ -705,11 +704,10 @@ ffiScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
 ffiScratch () = match !ffiScratchCell
   Some v => v
   None =>
-    let v = match scratchDir ()
-      Err e => Err e
-      Ok root =>
-        let dir = "\{root}/ffi"
-        map (() => dir) (mapErr display (makeDirAll dir))
+    let v = do
+      root <- scratchDir ()
+      let dir = "\{root}/ffi"
+      map (() => dir) (mapErr display (makeDirAll dir))
     ffiScratchCell := Some v
     v
 

@@ -193,9 +193,9 @@ sweep entries =
    recurse, and `lib/` holds imported modules rather than entry points, so
    only the root's own files are fixtures. -}
 mdkFixtures : Unit -> <FileRead, IO> Result String (List String)
-mdkFixtures () = match fixtureFilesIn (corpus ())
-  Err e => Err e
-  Ok paths => match sort (filter (endsWith ".mdk") paths)
+mdkFixtures () = do
+  paths <- fixtureFilesIn (corpus ())
+  match sort (filter (endsWith ".mdk") paths)
     [] => Err "no top-level .mdk fixtures"
     fixtures => Ok fixtures
 

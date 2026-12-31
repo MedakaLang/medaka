@@ -89,13 +89,12 @@ partials err =
 
 -- Whether this link offers the mode at all, from the counters of one run.
 offered : String -> List String -> <Exec, IO, FileRead> Result String Bool
-offered bin argv = match boundedVerbSeconds 300 "env" (modeEnv ++ [bin] ++ argv)
-  Err e => Err e
-  Ok (code, _, err) =>
-    if code == 127 then
-      Err "env found no \{bin}"
-    else
-      Ok (contains "gen-stats:" err)
+offered bin argv = do
+  (code, _, err) <- boundedVerbSeconds 300 "env" (modeEnv ++ [bin] ++ argv)
+  if code == 127 then
+    Err "env found no \{bin}"
+  else
+    Ok (contains "gen-stats:" err)
 
 -- The exit status of a run in the mode against the same run without it.
 sameExit : Int -> Int -> String -> Expectation

@@ -51,9 +51,7 @@ family = ["keys", "values", "elems", "entries", "toList", "items"]
 
 -- Read one string field of a JSON object.
 field : String -> Json -> Option String
-field key j = match get key j
-  Some v => asString v
-  None => None
+field key j = flatMap asString (get key j)
 
 -- One inventory row as (module, name, signature), or None if malformed.
 entryOf : Json -> Option (String, String, String)
@@ -66,9 +64,9 @@ entryOf j = do
 -- All rows, or None if any row is malformed.
 entriesOf : List Json -> Option (List (String, String, String))
 entriesOf [] = Some []
-entriesOf (j :: rest) = match entryOf j
-  None => None
-  Some e => map (e :: _) (entriesOf rest)
+entriesOf (j :: rest) = do
+  e <- entryOf j
+  map (e :: _) (entriesOf rest)
 
 -- Parse the inventory text into rows.
 inventory : String -> Result String (List (String, String, String))

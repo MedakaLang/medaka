@@ -549,14 +549,12 @@ world : Unit -> <Exec, FileRead, IO> Result String Sweep
 world () = match !worldCell
   Some v => v
   None =>
-    let v = match corpus ()
-      Err e => Err e
-      Ok programs => match nativeKeys ()
-        Err e => Err e
-        Ok natives =>
-          inFreshDirOf
-            (scratch => Ok (sweepIn programs natives scratch))
-            (m => Err m)
+    let v = do
+      programs <- corpus ()
+      natives <- nativeKeys ()
+      inFreshDirOf
+        (scratch => Ok (sweepIn programs natives scratch))
+        (m => Err m)
     worldCell := Some v
     v
 

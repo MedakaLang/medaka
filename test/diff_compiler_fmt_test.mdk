@@ -1063,15 +1063,14 @@ startFailure : String ->
   List ProjectDiag ->
   ProjectDiag ->
   Option String
-startFailure name f want d = match d.start
-  None => None
-  Some at =>
-    let starts = filterMap (w => if w.key == d.key then w.start else None) want
-    if elem at starts then
-      None
-    else
-      Some
-        "\{name}/\{f}: START mismatch for \{debug d.key}: self=\{debug at} oracle_starts=\{debug starts}"
+startFailure name f want d = do
+  at <- d.start
+  let starts = filterMap (w => if w.key == d.key then w.start else None) want
+  if elem at starts then
+    None
+  else
+    Some
+      "\{name}/\{f}: START mismatch for \{debug d.key}: self=\{debug at} oracle_starts=\{debug starts}"
 
 {- | Everything wrong with one `analyze_project_fixtures/<name>/` project:
    the probe's per-file diagnostic buckets against the committed

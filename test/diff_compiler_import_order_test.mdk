@@ -598,9 +598,9 @@ prepWork : String ->
   <Exec, FileRead, FileWrite, IO> Result String Work
 prepWork caseScratch dir entry src k order =
   let work = "\{caseScratch}/p\{intToString k}"
-  match stageCase dir work
-    Err e => Err e
-    Ok _ => match writeFile "\{work}/\{entry}" (permutedText src order)
+  do
+    _ <- stageCase dir work
+    match writeFile "\{work}/\{entry}" (permutedText src order)
       Err e => Err "could not write the permuted entry: \{e}"
       Ok _ => Ok (freshWork work entry)
 
@@ -716,9 +716,9 @@ issueDigitsRe = compileOrPanic "^#([0-9]+)$"
    > issueDigits "#12ab"
    None -}
 issueDigits : String -> Option String
-issueDigits tag = match reFind issueDigitsRe tag
-  None => None
-  Some m => match m.groups
+issueDigits tag = do
+  m <- reFind issueDigitsRe tag
+  match m.groups
     (Some g) :: _ => Some g.text
     _ => None
 

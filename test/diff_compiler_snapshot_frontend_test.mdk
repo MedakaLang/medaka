@@ -312,13 +312,12 @@ filesOf f = match f.corpus
    a directory that reads cleanly but holds nothing is an `Err` rather than a
    green run over zero files; only the top level is corpus. -}
 flatMdk : String -> <FileRead> Result String (List String)
-flatMdk dir = match fixtureFiles dir
-  Err e => Err e
-  Ok paths =>
-    let own = p => endsWith ".mdk" p && dirname p == dir
-    match sort (filter own paths)
-      [] => Err "no top-level .mdk files under \{dir}"
-      fs => Ok fs
+flatMdk dir = do
+  paths <- fixtureFiles dir
+  let own = p => endsWith ".mdk" p && dirname p == dir
+  match sort (filter own paths)
+    [] => Err "no top-level .mdk files under \{dir}"
+    fs => Ok fs
 
 {- | The compiler's own sources, eight directories deep-first, `*_test.mdk`
    subtracted — the same set `test/snapshot_bless.sh`'s compiler_sources

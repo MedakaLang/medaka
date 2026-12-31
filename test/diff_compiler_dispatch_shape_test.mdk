@@ -238,9 +238,9 @@ irOf dir name =
       readFile (underRoot "test/engine_fixtures/dictionary_specialize.mdk")
     else
       Ok (probeText name)
-  match source
-    Err e => Err e
-    Ok text => irFromText dir name text
+  do
+    text <- source
+    irFromText dir name text
 
 irFromText : String ->
   String ->

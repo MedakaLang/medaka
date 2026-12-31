@@ -58,21 +58,17 @@ import test.{
 -- needs no FileRead or FileWrite effect.
 export
 readText : String -> <Exec> Result String String
-readText path = match boundedVerb "cat" [path]
-  Err e => Err e
-  Ok (code, out, _) =>
-    if code /= 0 then Err "cat \{path} exited \{intToString code}" else Ok out
+readText path = do
+  (code, out, _) <- boundedVerb "cat" [path]
+  if code /= 0 then Err "cat \{path} exited \{intToString code}" else Ok out
 
 export
 writeText : String -> String -> <Exec> Result String String
-writeText path text =
-  match boundedVerb "sh" ["-c", "printf '%s' \"$2\" > \"$1\"", "sh", path, text]
-    Err e => Err e
-    Ok (code, _, _) =>
-      if code /= 0 then
-        Err "write \{path} exited \{intToString code}"
-      else
-        Ok path
+writeText path text = do
+  (code, _, _) <- boundedVerb "sh" [
+    "-c", "printf '%s' \"$2\" > \"$1\"", "sh", path, text
+  ]
+  if code /= 0 then Err "write \{path} exited \{intToString code}" else Ok path
 
 -- Writes each (path, text) pair in order and stops at the first failure.
 export
@@ -983,14 +979,13 @@ deathFailure : String ->
   String ->
   String ->
   Option String
-deathFailure engine want wantOut exitCode out err = match deathMarker want
-  None => None
-  Some marker =>
-    if exitCode == 0 || out /= wantOut || not (contains marker err) then
-      Some
-        "\{observed engine exitCode out err}; want nonzero exit, stdout \{debug wantOut}, stderr carrying \{debug marker}"
-    else
-      None
+deathFailure engine want wantOut exitCode out err = do
+  marker <- deathMarker want
+  if exitCode == 0 || out /= wantOut || not (contains marker err) then
+    Some
+      "\{observed engine exitCode out err}; want nonzero exit, stdout \{debug wantOut}, stderr carrying \{debug marker}"
+  else
+    None
 
 diesFailure : EngineDeath -> EngineDeath -> String -> Agreement -> Option String
 diesFailure wantRun wantBuilt out a =
@@ -1041,11 +1036,10 @@ runtimeOutcomeFailure want a =
 -- and pin no outcome of their own.
 export
 fixtureStems : String -> <FileRead, IO> Result String (List String)
-fixtureStems corpus = match fixtureFiles corpus
-  Err e => Err e
-  Ok paths =>
-    let own = filter (p => endsWith ".mdk" p && dirname p == corpus) paths
-    Ok (sort (map stem own))
+fixtureStems corpus = do
+  paths <- fixtureFiles corpus
+  let own = filter (p => endsWith ".mdk" p && dirname p == corpus) paths
+  Ok (sort (map stem own))
 
 unmatchedNames : String -> List String -> List String -> List String
 unmatchedNames what haves wants =
@@ -1322,9 +1316,7 @@ replyTo idn objs = match filter (o => get "id" o == Some (JInt idn)) objs
    identifier is specified to produce the first. -}
 export
 resultTo : Int -> List Json -> Option Json
-resultTo idn objs = match replyTo idn objs
-  None => None
-  Some o => get "result" o
+resultTo idn objs = flatMap (get "result") (replyTo idn objs)
 
 export
 publishes : List Json -> List Json
@@ -1417,12 +1409,10 @@ expectNoFailures fs = fail (join "\n" fs)
    run over nothing. -}
 export
 corpusUnits : String -> <FileRead, IO> Result String (List String)
-corpusUnits dir = match fixtureDirs dir
-  Err e => Err e
-  Ok dirs =>
-    map
-      (names => sort (map basename dirs ++ filter (endsWith ".mdk") names))
-      (listDir dir)
+corpusUnits dir = do
+  dirs <- fixtureDirs dir
+  names <- listDir dir
+  Ok (sort (map basename dirs ++ filter (endsWith ".mdk") names))
 
 -- A row may name a secondary entry point inside a fixture directory
 -- (`<dir>/control.mdk`), which grades that directory a second way; only

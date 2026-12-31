@@ -349,9 +349,9 @@ abiProbeSetup : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 abiProbeSetup dir =
   let emitter =
     "#!/bin/sh\nif [ -n \"${MEDAKA_FRONT_GATE_ACK:-}\" ]; then : > \"$MEDAKA_FRONT_GATE_ACK\"; fi\nprintf '%s\\n' \"$TEST_IR_MARKER\"\nprintf 'define i64 @main() { ret i64 0 }\\n'\n"
-  match writeFile "\{dir}/emitter" emitter
-    Err e => Err e
-    Ok _ => match runCommand "chmod" ["+x", "\{dir}/emitter"]
+  do
+    _ <- writeFile "\{dir}/emitter" emitter
+    match runCommand "chmod" ["+x", "\{dir}/emitter"]
       Ok (0, _, _) => Ok ()
       Ok (code, _, err) => Err "chmod exited \{intToString code}: \{err}"
       Err e => Err e

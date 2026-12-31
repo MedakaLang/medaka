@@ -29,15 +29,13 @@ expectProbe = "42\nFalse\nb\n6.0\n6\nround-trip!\n10\n7\n5.5\n11.390625"
 medakaEnv : List String ->
   List String ->
   <Exec, IO> Result String (Int, String, String)
-medakaEnv envs args =
-  match boundedInTree 600 "env" (envs ++ [medakaBin ()] ++ args)
-    Err e => Err e
-    Ok (code, out, err) =>
-      if code == 127 then
-        Err
-          "`env` could not run \{medakaBin ()} (exit 127): a missing binary would read as a failed build\n\{err}"
-      else
-        Ok (code, out, err)
+medakaEnv envs args = do
+  (code, out, err) <- boundedInTree 600 "env" (envs ++ [medakaBin ()] ++ args)
+  if code == 127 then
+    Err
+      "`env` could not run \{medakaBin ()} (exit 127): a missing binary would read as a failed build\n\{err}"
+  else
+    Ok (code, out, err)
 
 -- A spawn that must exit 0; its stdout and stderr joined on success.
 okOutput : String -> Result String (Int, String, String) -> Result String String

@@ -226,22 +226,20 @@ nativeTwoHost scratch obj entry out = do
 -- The wasmgc/node build of the same program, run by run.js with the bindings
 -- module.
 wasmTwoHost : String -> String -> String -> <Exec, IO> Result String String
-wasmTwoHost scratch entry out =
-  match (mustRun
+wasmTwoHost scratch entry out = do
+  _ <- mustRun
     "build wasm \{entry}"
     (boundedVerbSeconds
       120
       "env"
-      (wasmBuildArgv "\{twoHostDir ()}/\{entry}.mdk" "\{scratch}/\{out}.wasm")))
-    Err e => Err e
-    Ok _ =>
-      mustRun
-        "run wasm \{entry}"
-        (boundedVerbSeconds 60 "node" [
-          "\{medakaRoot ()}/test/wasm/run.js",
-          "\{scratch}/\{out}.wasm",
-          "\{twoHostDir ()}/bindings.mjs",
-        ])
+      (wasmBuildArgv "\{twoHostDir ()}/\{entry}.mdk" "\{scratch}/\{out}.wasm"))
+  mustRun
+    "run wasm \{entry}"
+    (boundedVerbSeconds 60 "node" [
+      "\{medakaRoot ()}/test/wasm/run.js",
+      "\{scratch}/\{out}.wasm",
+      "\{twoHostDir ()}/bindings.mjs",
+    ])
 
 -- `entry` prints `want` built native and built for wasmgc/node.
 printsOnBothHosts : String ->

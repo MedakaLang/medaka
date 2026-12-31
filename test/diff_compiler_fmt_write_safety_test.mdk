@@ -20,9 +20,9 @@ import string.{contains}
 -- strictly stronger than a checksum for "byte-identical" and needs no shim.
 readAll : List String -> <Exec> Result String (List String)
 readAll [] = Ok []
-readAll (p :: rest) = match readText p
-  Err e => Err e
-  Ok t => map (t :: _) (readAll rest)
+readAll (p :: rest) = do
+  t <- readText p
+  map (t :: _) (readAll rest)
 
 fmtRun : List String -> <Exec, IO, FileRead> Result String (Int, String, String)
 fmtRun args = boundedVerb (medakaBin ()) (["fmt"] ++ args)
@@ -250,17 +250,16 @@ test "fmt write safety: directory arm matches the file arm (checks 7a-7e)" =
 -- A scratch repo whose `test/pinned_paths.txt` lists pinned.mdk (would change)
 -- and clean.mdk (already formatted); free.mdk is unlisted.
 pinSetup : String -> <Exec, IO, FileRead> Result String PinFiles
-pinSetup dir = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
-  Err e => Err e
-  Ok _ =>
-    map
-      (_ => pinFilesIn dir)
-      (writeEach [
-        ("\{dir}/test/pinned_paths.txt", "pinned.mdk\nclean.mdk\n"),
-        ("\{dir}/pinned.mdk", unformatted),
-        ("\{dir}/clean.mdk", "main = println 1\n"),
-        ("\{dir}/free.mdk", unformatted),
-      ])
+pinSetup dir = do
+  _ <- boundedVerb "mkdir" ["-p", "\{dir}/test"]
+  map
+    (_ => pinFilesIn dir)
+    (writeEach [
+      ("\{dir}/test/pinned_paths.txt", "pinned.mdk\nclean.mdk\n"),
+      ("\{dir}/pinned.mdk", unformatted),
+      ("\{dir}/clean.mdk", "main = println 1\n"),
+      ("\{dir}/free.mdk", unformatted),
+    ])
 
 -- C1..C3, directory run: pinned.mdk is refused (bytes kept, stderr names it
 -- and test/pinned_paths.sh, exit 1), clean.mdk needs no change, free.mdk is

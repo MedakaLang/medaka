@@ -52,9 +52,9 @@ isBad b = b < 32 && b /= 9 && b /= 10
 
 -- The first bad byte of a file, as (1-based line, byte value).
 firstBad : Array Int -> Option (Int, Int)
-firstBad bs = match A.findIndex isBad bs
-  None => None
-  Some i => map (b => (1 + count (== 10) (A.take i bs), b)) (A.get i bs)
+firstBad bs = do
+  i <- A.findIndex isBad bs
+  map (b => (1 + count (== 10) (A.take i bs), b)) (A.get i bs)
 
 -- Prepend a report line for one file when it holds a bad byte.
 addBad : String -> Array Int -> List String -> List String
@@ -78,9 +78,7 @@ scanAll root (f :: rest) n bad = match readFileBytes "\{root}/\{f}"
 -- not print raw. Its inner text, for the extension test, is the line minus
 -- its surrounding quotes. Plain lines give None.
 quotedInner : String -> Option String
-quotedInner l = match stripPrefix "\"" l
-  Some rest => stripSuffix "\"" rest
-  None => None
+quotedInner l = flatMap (stripSuffix "\"") (stripPrefix "\"" l)
 
 -- A quoted source path becomes a finding: its bytes were never read.
 addQuoted : String -> List String -> List String

@@ -153,9 +153,9 @@ splitOutcome : String ->
   <Exec, IO, FileRead, FileWrite> Result String SplitResult
 splitOutcome name =
   let dir = "\{fixtureRoot ()}/\{name}"
-  match libraryModules dir
-    Err reason => Err reason
-    Ok libs => match (
+  do
+    libs <- libraryModules dir
+    match (
       splitOutput "prelude-free" "\{dir}/entry.mdk" libs [],
       readFile "\{dir}/entry.eval.golden",
     )

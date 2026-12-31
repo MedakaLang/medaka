@@ -176,9 +176,9 @@ assignedValue l = match split "\"" l
   _ => None
 
 gradedOf : String -> Option (List String)
-gradedOf perf = match assignedWords "TIME_STAGES" (lines perf)
-  None => None
-  Some t => map (o => unique (t ++ o)) (assignedWords "OP_STAGES" (lines perf))
+gradedOf perf = do
+  t <- assignedWords "TIME_STAGES" (lines perf)
+  map (o => unique (t ++ o)) (assignedWords "OP_STAGES" (lines perf))
 
 unmeasured : List String -> List String -> List (String, String) -> List String
 unmeasured _ _ [] = []

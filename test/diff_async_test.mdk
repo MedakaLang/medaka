@@ -308,10 +308,9 @@ buildAndRunWith : Int ->
   String ->
   String ->
   <Exec, IO> Result String (Int, String, String)
-buildAndRunWith secs flags env argv scratch name =
-  match buildFixture flags scratch name
-    Err e => Err e
-    Ok _ => runBuilt secs env argv "\{scratch}/\{name}"
+buildAndRunWith secs flags env argv scratch name = do
+  _ <- buildFixture flags scratch name
+  runBuilt secs env argv "\{scratch}/\{name}"
 
 -- Preload that deletes WebAssembly.Suspending and WebAssembly.promising.
 noJspiPreload : Unit -> <IO> String
@@ -339,19 +338,18 @@ buildWasmFileWith flags entry out =
 -- other than `want` is an error carrying the code and stderr, so a crash is
 -- never a result.
 runWasmFile : String -> Int -> <Exec, IO> Result String (Int, String, String)
-runWasmFile wasmPath want = match boundedVerbSeconds 30 "node" [
-  "--import",
-  noJspiPreload (),
-  "\{medakaRoot ()}/test/wasm/run.js",
-  wasmPath,
-]
-  Err e => Err e
-  Ok (code, out, err) =>
-    if code /= want then
-      Err
-        "node exited \{intToString code}, want \{intToString want}: stdout=\{debug out} stderr=\{debug err}"
-    else
-      Ok (code, out, err)
+runWasmFile wasmPath want = do
+  (code, out, err) <- boundedVerbSeconds 30 "node" [
+    "--import",
+    noJspiPreload (),
+    "\{medakaRoot ()}/test/wasm/run.js",
+    wasmPath,
+  ]
+  if code /= want then
+    Err
+      "node exited \{intToString code}, want \{intToString want}: stdout=\{debug out} stderr=\{debug err}"
+  else
+    Ok (code, out, err)
 
 -- Builds fixture `name` for wasm and runs it, requiring exit `want`.
 buildAndRunWasm : String ->
@@ -636,28 +634,27 @@ nodeHasJspi () = match boundedVerbSeconds 20 "node" [
 runTraced : List String ->
   String ->
   <Exec, IO> Result String (Int, String, String)
-runTraced flags wasmPath = match (boundedVerbSeconds
-  30
-  "node"
-  (flags
-    ++ [
-      "--import",
-      jspiTracer (),
-      "\{medakaRoot ()}/test/wasm/run.js",
-      wasmPath,
-    ]))
-  Err e => Err e
-  Ok (code, out, err) =>
-    if code /= 0 then
-      Err
-        "node exited \{intToString code}, want 0: stdout=\{debug out} stderr=\{debug err}"
-    else match lines (trim err)
-      [line] =>
-        if contains "TRACE suspending-imports=" line then
-          Ok (code, out, err)
-        else
-          Err "stderr is not the tracer line: \{debug err}"
-      _ => Err "stderr is not exactly the tracer line: \{debug err}"
+runTraced flags wasmPath = do
+  (code, out, err) <- boundedVerbSeconds
+    30
+    "node"
+    (flags
+      ++ [
+        "--import",
+        jspiTracer (),
+        "\{medakaRoot ()}/test/wasm/run.js",
+        wasmPath,
+      ])
+  if code /= 0 then
+    Err
+      "node exited \{intToString code}, want 0: stdout=\{debug out} stderr=\{debug err}"
+  else match lines (trim err)
+    [line] =>
+      if contains "TRACE suspending-imports=" line then
+        Ok (code, out, err)
+      else
+        Err "stderr is not the tracer line: \{debug err}"
+    _ => Err "stderr is not exactly the tracer line: \{debug err}"
 
 runJspiTraced : String -> <Exec, IO> Result String (Int, String, String)
 runJspiTraced = runTraced ["--experimental-wasm-jspi"]
@@ -755,9 +752,9 @@ maxExtraCpuMs = 50.0
 
 -- "0m0.040s" (the POSIX `times` token) as milliseconds.
 timesToken : String -> Option Float
-timesToken tok = match stripSuffix "s" tok
-  None => None
-  Some body => match split "m" body
+timesToken tok = do
+  body <- stripSuffix "s" tok
+  match split "m" body
     [m, s] => match (Float.parse m, Float.parse s)
       (Some mins, Some secs) => Some ((mins * 60.0 + secs) * 1000.0)
       _ => None

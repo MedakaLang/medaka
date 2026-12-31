@@ -795,9 +795,9 @@ cellMarker : String
 cellMarker = "  -- cells\n"
 
 cheatParts : String -> <FileRead, IO> Result String (String, List String)
-cheatParts name = match readFile (fixture "\{name}.mdk")
-  Err e => Err e
-  Ok text => match split cellMarker text
+cheatParts name = do
+  text <- readFile (fixture "\{name}.mdk")
+  match split cellMarker text
     [setup, cells] => Ok (setup, filter (l => trim l /= "") (lines cells))
     _ => Err "\{name}.mdk: expected exactly one `-- cells` marker"
 

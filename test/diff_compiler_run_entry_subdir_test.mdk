@@ -695,9 +695,9 @@ writeAll ((p, s) :: rest) = match writeFile p s
   Ok _ => writeAll rest
 
 fixtures : String -> <FileWrite, IO> Result String Unit
-fixtures t = match makeAll (fixtureDirs t)
-  Err e => Err e
-  Ok _ => writeAll (fixtureFiles t ++ dependencyFixtureFiles t)
+fixtures t = do
+  _ <- makeAll (fixtureDirs t)
+  writeAll (fixtureFiles t ++ dependencyFixtureFiles t)
 
 -- Build the fixture tree in a fresh directory, then hand its root to `body`.
 onFixtures : (String -> <Exec, IO> Expectation) ->

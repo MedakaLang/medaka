@@ -92,9 +92,9 @@ buildWasm need =
     Ok (0, "", "")
 
 buildAll : List String -> <Exec, IO> Result String Unit
-buildAll need = match exitOk "llvm_emit_typed_main build" (buildLlvm need)
-  Err e => Err e
-  Ok _ => exitOk "wasm probe build" (buildWasm need)
+buildAll need = do
+  _ <- exitOk "llvm_emit_typed_main build" (buildLlvm need)
+  exitOk "wasm probe build" (buildWasm need)
 
 -- The last 20 lines of the census output, as the old script's `tail -20 census.log`.
 tailLines : Int -> List String -> List String

@@ -116,9 +116,9 @@ importOf l =
     None
   else
     let body = dropExport l
-    match stripPrefix "import" body
-      None => None
-      Some rest => match toList (toChars rest)
+    do
+      rest <- stripPrefix "import" body
+      match toList (toChars rest)
         c :: _ if isSpace c => Some (dottedPath (trimLeft rest))
         _ => None
 
@@ -700,14 +700,13 @@ topSigs (l :: rest) = match sigHead l
       :: topSigs (dropWhile startsWithSpace rest)
 
 sigHead : String -> Option (String, String)
-sigHead l = match indexOf " : " l
-  None => None
-  Some i =>
-    let name = fromChars (take i (toList (toChars l)))
-    if name /= "" && all identChar (toList (toChars name)) then
-      Some (name, fromChars (drop (i + 3) (toList (toChars l))))
-    else
-      None
+sigHead l = do
+  i <- indexOf " : " l
+  let name = fromChars (take i (toList (toChars l)))
+  if name /= "" && all identChar (toList (toChars name)) then
+    Some (name, fromChars (drop (i + 3) (toList (toChars l))))
+  else
+    None
 
 -- The segments of a signature split at each `->` outside parentheses.
 splitAtArrows : String -> List String
@@ -1106,9 +1105,9 @@ firstSome ((Some x) :: _) = Some x
 firstSome (None :: rest) = firstSome rest
 
 kindAfter : String -> List String -> String -> Option String
-kindAfter kw prefix l = match dropWords prefix l
-  None => None
-  Some r => match stripPrefix kw r
+kindAfter kw prefix l = do
+  r <- dropWords prefix l
+  match stripPrefix kw r
     Some rest if startsWithSpace rest => match toList (toChars (trimLeft rest))
       c :: more if c >= 'A' && c <= 'Z' =>
         Some "\{kw} \{fromChars (c :: takeWhile identChar more)}"
@@ -1787,9 +1786,7 @@ partitionRows ls (record, header) =
 -- Some (field, class) for a `field = … class.field,` line.
 partitionRow : String -> Option (String, String)
 partitionRow l = match split " = " (trim l)
-  [field, rhs] => match last (words rhs)
-    Some w => classOf field w
-    None => None
+  [field, rhs] => flatMap (classOf field) (last (words rhs))
   _ => None
 
 -- Some (field, class) when [w] is `class.field` (its trailing comma dropped).

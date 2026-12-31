@@ -1823,9 +1823,10 @@ initReply s = optionOr JNull (replyTo 1 s.objs)
 advertised : Json -> (String, Option Json) -> Option String
 advertised caps (key, want) = match get key caps
   None => Some "the capabilities do not advertise \{key}"
-  Some got => match want
-    None => None
-    Some v => unless (got == v) "\{key} is \{render got}, expected \{render v}"
+  Some got =>
+    flatMap
+      (v => unless (got == v) "\{key} is \{render got}, expected \{render v}")
+      want
 
 gradeClean : Seen -> List String
 gradeClean s = match publishes s.objs
@@ -2101,9 +2102,7 @@ hoverKind idn objs = match replyTo idn objs
    comparison — the reply would grow a field the golden never recorded and
    every assertion would still hold. -}
 hoverContents : Int -> List Json -> Option Json
-hoverContents idn objs = match replyTo idn objs
-  None => None
-  Some o => dig ["result", "contents"] o
+hoverContents idn objs = flatMap (dig ["result", "contents"]) (replyTo idn objs)
 
 gradeHover : Seen -> List String
 gradeHover s = somes [
@@ -3043,9 +3042,9 @@ test "an import fault in another module of the entry's own package is published 
 
 -- A project whose manifest names a directory that does not exist.
 packageFaultProject : String -> <FileWrite, IO> Result String Unit
-packageFaultProject dir = match mapErr display (makeDirAll (dir ++ "/app"))
-  Err e => Err e
-  Ok _ => layOut dir [
+packageFaultProject dir = do
+  _ <- mapErr display (makeDirAll (dir ++ "/app"))
+  layOut dir [
     (
       "app/medaka.toml",
       """
@@ -5100,9 +5099,9 @@ decodeAndGrade p out = match decodeFrames out
 readOracle : Oracle -> <FileRead, IO> Result String (List Json, String)
 readOracle NoOracle = Ok ([], "")
 readOracle (Text name) = map (text => ([], text)) (goldenText name)
-readOracle (Frames name) = match goldenText name
-  Err e => Err e
-  Ok text => match parseLines (filter (l => trim l /= "") (lines text))
+readOracle (Frames name) = do
+  text <- goldenText name
+  match parseLines (filter (l => trim l /= "") (lines text))
     Err e => Err "test/lsp_goldens/\{name}: \{e}"
     Ok objs => Ok (objs, text)
 
@@ -5288,15 +5287,17 @@ test "parse quick fix uses the published snapshot and UTF-16 range" =
         ("process", expectEqual [] errors),
         (
           "capability",
-          expectEqual (Some
-            (jObject [
-              (
-                "codeActionKinds",
-                jArray [JString "quickfix", JString "source.fixAll.medaka"],
-              ),
-            ])) (match replyTo 1 objs
-            Some o => dig ["result", "capabilities", "codeActionProvider"] o
-            None => None),
+          expectEqual
+            (Some
+              (jObject [
+                (
+                  "codeActionKinds",
+                  jArray [JString "quickfix", JString "source.fixAll.medaka"],
+                ),
+              ]))
+            (flatMap
+              (dig ["result", "capabilities", "codeActionProvider"])
+              (replyTo 1 objs)),
         ),
         ("kind", expectEqual (Some (JString "quickfix")) (get "kind" action)),
         (

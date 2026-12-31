@@ -176,9 +176,9 @@ silentLink : String ->
 silentLink work mode =
   let cc = "\{work}/silentcc"
   let out = "\{work}/out.\{mode}"
-  match silentSetup work cc
-    Err e => Err e
-    Ok _ => match boundedInTree 600 "env" [
+  do
+    _ <- silentSetup work cc
+    match boundedInTree 600 "env" [
       "CC=\{cc}",
       "FAKECC_LINK=\{mode}",
       "MEDAKA_NO_OBJ_CACHE=1",

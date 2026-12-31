@@ -359,13 +359,12 @@ entriesOf leg =
    corpus that reads cleanly but holds nothing is an `Err` rather than a
    green run over zero fixtures. Only the corpus root holds fixtures. -}
 fileEntries : Leg -> String -> <FileRead> Result String (List String)
-fileEntries leg dir = match fixtureFiles dir
-  Err e => Err e
-  Ok paths =>
-    let own = p => endsWith ".mdk" p && dirname p == dir && isGraded leg paths p
-    match sort (filter own paths)
-      [] => Err "no top-level .mdk fixtures"
-      fixtures => Ok fixtures
+fileEntries leg dir = do
+  paths <- fixtureFiles dir
+  let own = p => endsWith ".mdk" p && dirname p == dir && isGraded leg paths p
+  match sort (filter own paths)
+    [] => Err "no top-level .mdk fixtures"
+    fixtures => Ok fixtures
 
 isGraded : Leg -> List String -> String -> Bool
 isGraded leg paths p = match leg.pairedWith
@@ -380,9 +379,9 @@ isGraded leg paths p = match leg.pairedWith
    so a fixture whose entry was renamed away could not stop being graded in
    silence. -}
 dirEntries : String -> <FileRead> Result String (List String)
-dirEntries dir = match fixtureDirs dir
-  Err e => Err e
-  Ok dirs => entriesIn (sort dirs) []
+dirEntries dir = do
+  dirs <- fixtureDirs dir
+  entriesIn (sort dirs) []
 
 entriesIn : List String -> List String -> <FileRead> Result String (List String)
 entriesIn [] acc = Ok (reverse acc)
@@ -400,9 +399,9 @@ entriesIn (d :: rest) acc = match readFile "\{d}/entry"
    A directory whose `order` file cannot be read is an `Err` naming it, not a
    skip — the same reasoning as `entriesIn`'s `entry` file. -}
 orderedEntries : String -> <FileRead> Result String (List String)
-orderedEntries dir = match fixtureDirs dir
-  Err e => Err e
-  Ok dirs => orderedIn (sort dirs) []
+orderedEntries dir = do
+  dirs <- fixtureDirs dir
+  orderedIn (sort dirs) []
 
 orderedIn : List String -> List String -> <FileRead> Result String (List String)
 orderedIn [] acc = Ok (reverse acc)
@@ -649,11 +648,10 @@ cycleScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
 cycleScratch () = match !cycleScratchCell
   Some v => v
   None =>
-    let v = match scratchDir ()
-      Err e => Err e
-      Ok root =>
-        let dir = "\{root}/cycle"
-        map (() => dir) (mapErr display (makeDirAll dir))
+    let v = do
+      root <- scratchDir ()
+      let dir = "\{root}/cycle"
+      map (() => dir) (mapErr display (makeDirAll dir))
     cycleScratchCell := Some v
     v
 
@@ -697,11 +695,10 @@ test "a two-module import cycle is reported as the whole chain" =
    closes it, in the module holding that import (`b.mdk`, not the entry), with
    the caret line under it (#2473). -}
 cycleSiteScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
-cycleSiteScratch () = match scratchDir ()
-  Err e => Err e
-  Ok root =>
-    let dir = "\{root}/cycle_site"
-    map (() => dir) (mapErr display (makeDirAll dir))
+cycleSiteScratch () = do
+  root <- scratchDir ()
+  let dir = "\{root}/cycle_site"
+  map (() => dir) (mapErr display (makeDirAll dir))
 
 cycleSiteRun : Unit -> <Exec, FileWrite, IO> Expectation
 cycleSiteRun () = match cycleSiteScratch ()
@@ -1031,11 +1028,10 @@ area (Square s) = s * s
 ]
 
 validModulesScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
-validModulesScratch () = match scratchDir ()
-  Err e => Err e
-  Ok root =>
-    let dir = "\{root}/resolve_modules_valid"
-    map (() => dir) (mapErr display (makeDirAll dir))
+validModulesScratch () = do
+  root <- scratchDir ()
+  let dir = "\{root}/resolve_modules_valid"
+  map (() => dir) (mapErr display (makeDirAll dir))
 
 validModulesVerdict : String -> <Exec, IO> Option String
 validModulesVerdict dir =
@@ -1097,11 +1093,10 @@ build x = NT x
 ]
 
 selfNamedScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
-selfNamedScratch () = match scratchDir ()
-  Err e => Err e
-  Ok root =>
-    let dir = "\{root}/newtype_self_named_ctor"
-    map (() => dir) (mapErr display (makeDirAll dir))
+selfNamedScratch () = do
+  root <- scratchDir ()
+  let dir = "\{root}/newtype_self_named_ctor"
+  map (() => dir) (mapErr display (makeDirAll dir))
 
 selfNamedRun : Unit -> <Exec, FileWrite, IO> Expectation
 selfNamedRun () = match selfNamedScratch ()
@@ -1133,12 +1128,11 @@ test "a self-named newtype imports as a type and its ctor spelling stays an unkn
 parseErrorFixtures : Unit -> <FileRead, IO> Result String (List String)
 parseErrorFixtures () =
   let dir = "\{medakaRoot ()}/test/parse_error_fixtures"
-  match fixtureFiles dir
-    Err e => Err e
-    Ok paths =>
-      match sort (filter (p => endsWith ".mdk" p && dirname p == dir) paths)
-        [] => Err "no top-level .mdk fixtures"
-        fixtures => Ok fixtures
+  do
+    paths <- fixtureFiles dir
+    match sort (filter (p => endsWith ".mdk" p && dirname p == dir) paths)
+      [] => Err "no top-level .mdk fixtures"
+      fixtures => Ok fixtures
 
 {- | The first non-empty line of `err`, with any `…panic: ` prefix (up to and
    including the LAST such occurrence) and the `runtime error [E-PANIC]: `
@@ -1223,9 +1217,9 @@ test "parse_main rejects every malformed fixture with the expected message" =
    Derived, not hand-listed (#595: a hand-maintained list silently drifted).
    An empty result is an `Err`, never a silent pass over nothing. -}
 parseResultFixtures : Unit -> <FileRead, IO> Result String (List String)
-parseResultFixtures () = match parseErrorFixtures ()
-  Err e => Err e
-  Ok paths => derivedParseResultFixtures paths []
+parseResultFixtures () = do
+  paths <- parseErrorFixtures ()
+  derivedParseResultFixtures paths []
 
 derivedParseResultFixtures : List String ->
   List String ->
@@ -1264,9 +1258,9 @@ firstSrcLineOf path = match readFile path
 
 -- | `Some (line, col)` when `said` is exactly `"parse error L:C"`.
 parseLocation : String -> Option (Int, Int)
-parseLocation said = match stripPrefix "parse error " said
-  None => None
-  Some rest => match split ":" rest
+parseLocation said = do
+  rest <- stripPrefix "parse error " said
+  match split ":" rest
     [l, c] => match (Int.parse l, Int.parse c)
       (Some line, Some col) => Some (line, col)
       _ => None
@@ -1363,11 +1357,10 @@ parseResultValidProgramVerdict path =
 
 parseResultValidProgramScratch : Unit ->
   <Exec, FileRead, FileWrite> Result String String
-parseResultValidProgramScratch () = match scratchDir ()
-  Err e => Err e
-  Ok root =>
-    let dir = "\{root}/parse_result_valid"
-    map (() => dir) (mapErr display (makeDirAll dir))
+parseResultValidProgramScratch () = do
+  root <- scratchDir ()
+  let dir = "\{root}/parse_result_valid"
+  map (() => dir) (mapErr display (makeDirAll dir))
 
 parseResultValidProgramRun : Unit -> <Exec, FileWrite, IO> Expectation
 parseResultValidProgramRun () = match parseResultValidProgramScratch ()
@@ -1403,16 +1396,16 @@ runInDir dir target = runVerb "sh" [
 runScratch : String ->
   List (String, String) ->
   <Exec, FileRead, FileWrite> Result String String
-runScratch name files = match scratchDir ()
-  Err e => Err e
-  Ok root => populate "\{root}/\{name}" files
+runScratch name files = do
+  root <- scratchDir ()
+  populate "\{root}/\{name}" files
 
 populate : String ->
   List (String, String) ->
   <FileRead, FileWrite> Result String String
-populate dir files = match mapErr display (makeDirAll dir)
-  Err e => Err e
-  Ok () => map (() => dir) (writeAll dir files)
+populate dir files = do
+  _ <- mapErr display (makeDirAll dir)
+  map (() => dir) (writeAll dir files)
 
 expectRunInDir : String ->
   List (String, String) ->

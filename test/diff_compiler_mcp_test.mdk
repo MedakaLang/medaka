@@ -194,17 +194,14 @@ memoRequest dir =
   "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n\{memoCall dir "2"}\n\{memoCall dir "3"}\n{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"shutdown\",\"params\":{}}\n"
 
 memoSetup : String -> <Exec, IO, FileRead> Result String String
-memoSetup dir =
-  match (writeOk
+memoSetup dir = do
+  _ <- writeOk
     "\{dir}/lib_a.mdk"
-    "export double : Int -> Int\ndouble x = x + x\n")
-    Err e => Err e
-    Ok _ =>
-      match (writeOk
-        "\{dir}/lib_b.mdk"
-        "import lib_a.{double}\n\nexport quad : Int -> Int\nquad x = double (double x)\n")
-        Err e => Err e
-        Ok _ => writeOk "\{dir}/memo.jsonl" (memoRequest dir)
+    "export double : Int -> Int\ndouble x = x + x\n"
+  _ <- writeOk
+    "\{dir}/lib_b.mdk"
+    "import lib_a.{double}\n\nexport quad : Int -> Int\nquad x = double (double x)\n"
+  writeOk "\{dir}/memo.jsonl" (memoRequest dir)
 
 countDisplay : String -> Int
 countDisplay out = length (split "no impl of Display for H" out) - 1
