@@ -129,6 +129,9 @@ public export data Doc =
   -- text below while `a` can be whole there, and keeps it on its own line, as
   -- `b`, when moving would not help.
   | AltBelow Int Doc Doc
+  -- Whole d: `d` on one line, broken group around it or not.  A `d` with a forced
+  -- newline never fits, so an `Alt` that needs it whole takes its other form.
+  | Whole Doc
   -- Hang sep body: `sep body` on one line when that fits; else `sep` then the
   -- body one indent step below when the body then fits on ONE line; else
   -- `sep body` inline with the body breaking its own interior (so a list or
@@ -208,6 +211,7 @@ flatDoc Softline = Nil
 flatDoc (FlatAlt _ b) = flatDoc b
 flatDoc (Alt a _) = flatDoc a
 flatDoc (AltBelow _ a _) = flatDoc a
+flatDoc (Whole d) = flatDoc d
 flatDoc (Hang sep d) = flatDoc (hangInline sep d)
 flatDoc (Fill sf ds) = flatDoc (fillFlatDoc sf ds)
 flatDoc Nil = Nil
@@ -247,6 +251,7 @@ fits w ((Item i m (AltBelow n a b)) :: z) =
     fits w (Item i m a :: z)
   else
     fits w (Item i m b :: z)
+fits w ((Item i _ (Whole d)) :: z) = fits w (Item i Flat d :: z)
 fits w ((Item i m (Hang sep d)) :: z) =
   fits w (Item i m (hangInline sep d) :: z)
 -- A line comment ENDS the line.  A flat candidate that would put anything
@@ -278,6 +283,7 @@ restEndsLine ((Item i m (Group d)) :: z) = restEndsLine (Item i m d :: z)
 restEndsLine ((Item i m (FlatAlt _ b)) :: z) = restEndsLine (Item i m b :: z)
 restEndsLine ((Item i m (Alt a _)) :: z) = restEndsLine (Item i m a :: z)
 restEndsLine ((Item i m (AltBelow _ a _)) :: z) = restEndsLine (Item i m a :: z)
+restEndsLine ((Item i _ (Whole d)) :: z) = restEndsLine (Item i Flat d :: z)
 restEndsLine ((Item i m (Hang sep d)) :: z) =
   restEndsLine (Item i m (hangInline sep d) :: z)
 restEndsLine ((Item _ _ (LineComment _)) :: _) = False
@@ -333,6 +339,7 @@ go col ((Item i Broken (Alt a b)) :: z) =
   else
     go col (Item i Broken b :: z)
 go col ((Item i m (AltBelow _ a b)) :: z) = go col (Item i m (Alt a b) :: z)
+go col ((Item i _ (Whole d)) :: z) = go col (Item i Flat d :: z)
 go col ((Item i Flat (Hang sep d)) :: z) =
   go col (Item i Flat (hangInline sep d) :: z)
 go col ((Item i Broken (Hang sep d)) :: z) =
@@ -386,6 +393,7 @@ goFlat ((Group d) :: z) = goFlat (d :: z)
 goFlat ((FlatAlt _ b) :: z) = goFlat (b :: z)
 goFlat ((Alt a _) :: z) = goFlat (a :: z)
 goFlat ((AltBelow _ a _) :: z) = goFlat (a :: z)
+goFlat ((Whole d) :: z) = goFlat (d :: z)
 goFlat ((Hang sep d) :: z) = goFlat (hangInline sep d :: z)
 goFlat ((LineComment s) :: z) = "  " ++ s :: goFlat z
 goFlat ((Fill sf ds) :: z) = goFlat (fillFlatDoc sf ds :: z)
@@ -2201,6 +2209,7 @@ docHasHardline (Nest _ d) = docHasHardline d
 docHasHardline (Group d) = docHasHardline d
 docHasHardline (FlatAlt _ b) = docHasHardline b
 docHasHardline (Alt a _) = docHasHardline a
+docHasHardline (Whole d) = docHasHardline d
 docHasHardline (AltBelow _ a _) = docHasHardline a
 docHasHardline (Hang _ d) = docHasHardline d
 docHasHardline (Fill _ ds) = any docHasHardline ds
@@ -2448,8 +2457,9 @@ rightSpine prec opBefore e = match stripLocE e
 -- ── Application ───────────────────────────────────
 
 -- `head arg … arg`: one line when it fits; else, when the last argument is
--- self-indenting (a lambda, a block, a literal), hug it — `head a (x =>` and
--- break inside; else one argument per line, one step in.
+-- self-indenting (a lambda, a block, a literal) and the others fit whole ahead of
+-- it, hug it — `head a (x =>` and break inside; else one argument per line, one
+-- step in.
 printAppSpine : Expr -> Doc
 printAppSpine e = match collectApp [] e
   (head, []) => printExpr precApp head
@@ -2472,7 +2482,7 @@ printAppSpine e = match collectApp [] e
               Cat
                 headD
                 (Cat
-                  (concatD (map (d => Cat (text " ") d) initDocs))
+                  (concatD (map (d => Cat (text " ") (Whole d)) initDocs))
                   (Cat (text " ") openD))
             group (Alt hug explode)
         None => headD
