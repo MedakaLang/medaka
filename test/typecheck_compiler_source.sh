@@ -1064,7 +1064,7 @@ gctx.crossRun.crossModuleMethodPredicateSlotsQualRef
 methodDictArityOf : ModuleCtx -> String -> Int
 resolveMethodDicts : SiteCtx -> List PendingMethodDict -> Unit
 pending.pmdRoutesRef :=
-slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
+slotRoute : SiteCtx -> ScopeId -> PredicateSlot -> Route
 realizeRecDictApps : SiteCtx -> List RecDictApp -> Unit'
 
 printf '%s\n' "$predicate_slot_required" | while IFS= read -r required; do
@@ -1092,7 +1092,7 @@ require_signature_scope() {
     exit 1
   fi
 }
-require_signature_flat 'registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int -> List Require -> Unit'
+require_signature_flat 'registerReqSlots : ModuleCtx -> ScopeId -> ImplHeadVars -> Int -> List Require -> Unit'
 require_signature_flat 'recordCallObligations : ModuleCtx -> List CSlot -> List Mono -> List (List Mono) -> Unit'
 require_signature_flat 'dedupPredicateSlots : List PredicateSlot -> List PredicateSlot'
 require_signature_flat 'pushGiven : GraphCtx -> GivenProvenance -> PredicateSlot -> EvidenceBinderId -> Unit'
@@ -1236,15 +1236,15 @@ done || exit 1
 # part of the contract.
 predicate_slot_flat="$(tr '\n' ' ' < "$predicate_slot_rows_src" | tr -s ' ')"
 # Full signatures of the route producers; fmt wraps them, so they are matched flattened.
-route_producer_sigs='slotRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
-stampOpRouteVal : SiteCtx -> Bool -> String -> ScopeId -> String -> Mono -> String -> Route'
+route_producer_sigs='slotRoutes : SiteCtx -> ScopeId -> List PredicateSlot -> List Route
+stampOpRouteVal : SiteCtx -> Bool -> ScopeId -> String -> Mono -> String -> Route'
 printf '%s\n' "$route_producer_sigs" | while IFS= read -r required; do
   if ! printf '%s\n' "$predicate_slot_flat" | grep -Fq "$required"; then
     echo "FAIL: #1318 predicate-slot producer authority is missing required source: $required"
     exit 1
   fi
 done || exit 1
-numeric_predicate_expr_required='_ => tagRef := numericReturnRoute route routes
+numeric_predicate_expr_required='stampRoute site (numericReturnRoute route routes)
 let split = binopRouteSplit route'
 printf '%s\n' "$numeric_predicate_expr_required" | while IFS= read -r required; do
   if ! printf '%s\n' "$predicate_slot_flat" | grep -Fq "$required"; then
@@ -1267,7 +1267,7 @@ numeric_return_inst_body="$(sed -n '/^entailInst .*EKNumReturn/,/^entailInst .*E
 numeric_return_inst_required='  let goals = predicate.predicateArguments
   match ieSelectRowByIface sx env predicate.predicateInterface goals
       let route = instanceRoute (rowRouteKey row) []
-      let routes = implDictRoutesForRow sx encl useScope goals row'
+      let routes = implDictRoutesForRow sx useScope goals row'
 printf '%s\n' "$numeric_return_inst_required" | while IFS= read -r required; do
   if ! printf '%s\n' "$numeric_return_inst_body" | grep -Fq "$required"; then
     echo "FAIL: numeric return instance arm is missing required source: $required"
@@ -1380,7 +1380,7 @@ require_typecheck_arm uOblArgs callOblsWindow 'OpExactReturn request => optionOr
 require_typecheck_arm checkCallObligationsU noteNumericObligationChecked 'let occs = uOblArgs mctx.mcGraph o'
 require_typecheck_arm recordSite recordNumLitSite 'Some request => SKExactReturn implRef request'
 require_typecheck_arm recordSite recordNumLitSite 'Some request => optionOr ev request.mrrGoalEv'
-require_typecheck_arm recordSite recordNumLitSite '      siteEv)'
+require_typecheck_arm recordSite recordNumLitSite '      peEv = siteEv,'
 require_typecheck_arm_flat recordSite recordNumLitSite 'recordMethodDictsFromSlots env.teDyn.dcModule node row.msrMethodSlots methodRef innerRef subst _ =>'
 require_typecheck_arm recordMethodLevelSlotsOwned recordInstantiatedMethodLevelSlots 'instantiateMethodPredicateSlots mctx.mcGraph row.msrMethodSlots subst'
 
@@ -1421,9 +1421,10 @@ fi
 
 ordinary_return_stamp_body="$(slice_rows resolveExactReturnSite resolveNumLitSite; slice_rows exactReturnRoutes numericReturnRoute)"
 ordinary_return_stamp_required='      let resolution = solveExactReturnOnce sx request
-        exactReturnRoutes sx name encl scope (omHasKey name rpNames) resolution
-exactReturnRoutes sx name encl scope isReturnPosition resolution = match (
-    methodReturnEvidenceRoutes sx encl scope prerequisites,'
+        exactReturnRoutes
+          resolution
+exactReturnRoutes sx name scope isReturnPosition resolution = match (
+    methodReturnEvidenceRoutes sx scope prerequisites,'
 printf '%s\n' "$ordinary_return_stamp_required" | while IFS= read -r required; do
   if ! printf '%s\n' "$ordinary_return_stamp_body" | grep -Fq "$required"; then
     echo "FAIL: ordinary return route adapter is missing required source: $required"
@@ -1454,10 +1455,11 @@ fi
 # Arithmetic with a prelude Num declaration carries that exact predicate through
 # its single route goal. The scalar-only recorder remains only as the fallback
 # inside recordBinopGoals for prelude-free arithmetic.
-numeric_operator_required='  recordBinopGoals at.teDyn.dcModule ev op dref lt
+numeric_operator_required='  recordBinopGoals
+    opOperand = lt,
 goalOfKind _mctx _ _ (EKPredicateOp _ predicate) = Some predicate
-entailInst sx name m encl useScope _ (EKPredicateOp _ predicate) =
-  (stampPredicateOpRouteVal sx encl useScope name m predicate, [])'
+entailInst sx name m useScope _ (EKPredicateOp _ predicate) =
+  (stampPredicateOpRouteVal sx useScope name m predicate, [])'
 printf '%s\n' "$numeric_operator_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$predicate_slot_rows_src"; then
     echo "FAIL: exact numeric operator predicate transport is missing: $required"
@@ -1660,12 +1662,12 @@ done || exit 1
 
 # An operator's goal is its class at its operand, answered as any other goal is, so its
 # route keeps the scope the site was recorded in.
-operator_owner_required='argImplDictRoutesForEncl sx encl useScope dictName tag subject goals
-entailInst sx name m encl useScope tag (EKOp isBinop) =
-(stampOpRouteVal sx isBinop encl useScope name m tag, [])'
+operator_owner_required='argImplDictRoutes sx useScope dictName subject goals
+entailInst sx name m useScope tag (EKOp isBinop) =
+(stampOpRouteVal sx isBinop useScope name m tag, [])'
 printf '%s\n' "$operator_owner_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$predicate_slot_rows_src"; then
-    echo "FAIL: operator route dropped its evidence owner: $required"
+    echo "FAIL: operator route dropped its scope: $required"
     exit 1
   fi
 done || exit 1

@@ -533,7 +533,7 @@ plan alone. One PR, one commit per step; every step's gate list is in its commit
    deliberately left in `typecheck.mdk` until a second half needs them importable.
 
 8. **Step 5 unit 2 done for the route channels** (#2547): `GraphRun.goals`, one list of
-   `Obligation { oKind, oDest : EvDest, oEncl, oLoc, oPayload }` carrying the return-site,
+   `Obligation { oKind, oDest : EvDest, oLoc, oPayload }` carrying the return-site,
    arg-stamp, RLocal, binop/unop, arithmetic, dictionary-application, method-dict and
    record-dict goals; `EvDest` is `EvRoute (Ref Route) | EvRoutes (Ref (List Route))`.
    Every stamper keeps its parameter shape, projected back out of the bag, in its old
