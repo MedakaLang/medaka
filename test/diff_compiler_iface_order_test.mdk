@@ -165,7 +165,7 @@ import test.{
 import fs.{fixtureFiles, fixtureDirs, isDir, isFile, makeDirAll}
 import regex.{Regex, isMatch, compileOrPanic}
 import string as S
-import list.{head, sort, take, drop, reverse, removeAt}
+import list.{head, last, sort, take, drop, reverse, removeAt}
 
 corpus : Unit -> <IO> String
 corpus () = underRoot "test/iface_order_fixtures"
@@ -188,7 +188,7 @@ nthOf : Int -> List a -> a
 nthOf i xs = optionOrPanic "nthOf: index out of range" (head (drop i xs))
 
 lastOf : List a -> a
-lastOf xs = optionOrPanic "lastOf: empty list" (head (reverse xs))
+lastOf xs = optionOrPanic "lastOf: empty list" (last xs)
 
 firstOr : a -> List a -> a
 firstOr d xs = optionOr d (head xs)

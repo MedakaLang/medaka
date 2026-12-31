@@ -129,7 +129,7 @@ sampleRow w opt src =
 cacheFilled : String -> String -> <IO, FileRead> Expectation
 cacheFilled opt cdir = match fixtureFiles cdir
   Err e => fail "cache arm \{opt}: could not list \{cdir}: \{e}"
-  Ok paths => expectAtLeast 1 (length (filter (isMatch rtObjRe) paths))
+  Ok paths => expectAtLeast 1 (count (isMatch rtObjRe) paths)
 
 optArm : String -> String -> <Exec, IO, FileRead> Expectation
 optArm w opt =
@@ -153,7 +153,7 @@ definesMain victim = match boundedVerb "nm" [victim]
     if code /= 0 then
       Err "nm exited \{intToString code} on \{victim}"
     else
-      Ok (not (isEmpty (filter (isMatch mainRe) (lines out))))
+      Ok (any (isMatch mainRe) (lines out))
 
 noMainCheck : String -> <Exec, IO, FileRead> Expectation
 noMainCheck victim = match definesMain victim

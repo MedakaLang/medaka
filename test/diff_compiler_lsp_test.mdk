@@ -721,13 +721,12 @@ gradePlaces s =
     map
       (i => (strField "label" i, intField "kind" i))
       (itemsOf (resultTo n s.objs))
-  somes
-    (map
-      ((n, written, want) =>
-        unless
-          (sort (offered n) == want)
-          "`\{written}` offered \{debug (sort (offered n))}, expected \{debug want}")
-      placeAsks)
+  filterMap
+    ((n, written, want) =>
+      unless
+        (sort (offered n) == want)
+        "`\{written}` offered \{debug (sort (offered n))}, expected \{debug want}")
+    placeAsks
 
 -- # A constructor's scheme
 
@@ -837,13 +836,12 @@ gradeHighlights s =
         Some p => (intField "line" p, intField "character" p)
         None => (0 - 1, 0 - 1))
       (elems (resultTo n s.objs))
-  somes
-    (map
-      ((n, at, want) =>
-        unless
-          (starts n == want)
-          "highlight at \{debug at} is \{debug (starts n)}, expected \{debug want}")
-      highlightAsks)
+  filterMap
+    ((n, at, want) =>
+      unless
+        (starts n == want)
+        "highlight at \{debug at} is \{debug (starts n)}, expected \{debug want}")
+    highlightAsks
 
 bindingUserSrc : String
 bindingUserSrc =
@@ -1833,10 +1831,10 @@ gradeClean s = match publishes s.objs
   [] => ["the server published no diagnostics for the opened buffer"]
   pub :: _ => somes [
     unless
-      (diagsOf pub == [])
+      (isEmpty (diagsOf pub))
       "a clean buffer published \{intToString (length (diagsOf pub))} diagnostics",
     unless
-      (oracleDiags s == [])
+      (isEmpty (oracleDiags s))
       "medaka check --json reports diagnostics on the same source, so the fixture is not clean",
   ]
 
@@ -1875,7 +1873,7 @@ gradeDidChange : Seen -> List String
 gradeDidChange s = match publishes s.objs
   [first, second] => somes [
     unless
-      (diagsOf first == [])
+      (isEmpty (diagsOf first))
       "the didOpen of a clean buffer published a diagnostic",
     unless
       (length (diagsOf second) == 1)
@@ -2018,7 +2016,7 @@ gradeDocumentSymbol s =
   let mine = map symbolSkeleton (elems (resultTo 2 s.objs))
   let theirs = map symbolSkeleton (elems (resultTo 2 s.gold))
   somes [
-    unless (mine /= []) "documentSymbol returned no symbols at all",
+    unless (not (isEmpty mine)) "documentSymbol returned no symbols at all",
     unless
       (mine == theirs)
       "the outline differs from the golden\n  got:  \{join " " mine}\n  want: \{join " " theirs}",
@@ -2203,9 +2201,11 @@ gradeInlay s =
       (sort (map hintKey mine)
         == sort (map hintKey (elems (resultTo 4 s.gold))))
       "the hints differ from the golden\n  got:  \{debug (sort (map hintKey mine))}\n  want: \{debug (sort (map hintKey (elems (resultTo 4 s.gold))))}",
-    unless (onLine 0 /= []) "the unsignatured `double` earned no hint",
-    unless (onLine 1 == []) "the signature line of `triple` earned a hint",
-    unless (onLine 2 == []) "the already-signatured `triple` earned a hint",
+    unless
+      (not (isEmpty (onLine 0)))
+      "the unsignatured `double` earned no hint",
+    unless (isEmpty (onLine 1)) "the signature line of `triple` earned a hint",
+    unless (isEmpty (onLine 2)) "the already-signatured `triple` earned a hint",
     unless
       (map hintChar (onLine 4) == [11])
       "the `export quad` hint sits at column \{debug (map hintChar (onLine 4))}, not 11 — the end of the NAME, not the end of the `export` keyword",
@@ -2225,12 +2225,10 @@ localIsInt s (idn, which) =
       "\{which} of the local `count` hovers as \{debug v}, expected the local's own `count : Int`"
 
 gradeNoLocalControl : Seen -> List String
-gradeNoLocalControl s =
-  somes
-    (map (preludeScheme s) [
-      (9, "with no local anywhere"),
-      (10, "with a local in another decl"),
-    ])
+gradeNoLocalControl s = filterMap (preludeScheme s) [
+  (9, "with no local anywhere"),
+  (10, "with a local in another decl"),
+]
 
 preludeScheme : Seen -> (Int, String) -> Option String
 preludeScheme s (idn, which) =
@@ -2276,7 +2274,7 @@ gradeCold s =
     unless
       (hintLabels 4 3 s == [": Int"])
       "the unsignatured `bad` earned \{debug (hintLabels 4 3 s)}, expected [\": Int\"]",
-    unless (hintLabels 4 1 s == []) "the signatured `level6` earned a hint",
+    unless (isEmpty (hintLabels 4 1 s)) "the signatured `level6` earned a hint",
   ]
 
 gradeInlayProject : Seen -> List String
@@ -7959,7 +7957,7 @@ cursorIn marked = match splitOnce "¦" marked
     (
       before ++ after,
       length rows - 1,
-      units (optionOr "" (head (reverse rows))),
+      units (optionOr "" (last rows)),
     )
   None => (marked, 0, 0)
 
@@ -8165,7 +8163,7 @@ test "of several changes to a document in one read, what is published last is of
       ("process", expectEqual [] errors),
       (
         "diagnostics",
-        expectEqual (Some []) (head (reverse (codesOn objs uri))),
+        expectEqual (Some []) (last (codesOn objs uri)),
       ),
       ("not all were analysed", expectTrue (length (codesOn objs uri) < 32)),
       (

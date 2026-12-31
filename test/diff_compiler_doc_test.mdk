@@ -12,7 +12,7 @@
 import list as L
 import fs.{walkDir, makeDirAll}
 import compiler_cli_test_support.{fixtureStems}
-import string.{contains, lines, startsWith, endsWith, replaceAll, split, join}
+import string.{contains, lines, startsWith, endsWith, replaceAll, join}
 import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import test.{
   Expectation, expectAll, expectEach, expectGolden, expectAtLeast, expectFalse,

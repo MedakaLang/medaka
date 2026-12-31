@@ -1581,7 +1581,7 @@ derivedField s = match stripPrefix "derived(" s
 
 fieldList : List String -> Bool
 fieldList parts =
-  parts /= [] && filter (p => not (elem p sourceFields)) parts == []
+  not (isEmpty parts) && not (any (p => not (elem p sourceFields)) parts)
 
 badSource : List String -> Option String
 badSource cells =

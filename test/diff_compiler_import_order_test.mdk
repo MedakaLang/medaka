@@ -823,7 +823,7 @@ upToColon s = match split ":" s
 
 gradeEmit : List Row -> Case -> Option String
 gradeEmit rows c =
-  if c.broken /= "" || c.emitSigs == [] then
+  if c.broken /= "" || isEmpty c.emitSigs then
     None
   else
     let observed = emitClass c.emitSigs
@@ -902,7 +902,7 @@ census : List Case -> String
 census cases =
   let orderings = sum (map (c => c.orderingCount) cases)
   let partials = map (c => c.unit) (filter (c => c.partial) cases)
-  let partialNote = if partials == [] then "none" else join ", " partials
+  let partialNote = if isEmpty partials then "none" else join ", " partials
   "\{intToString orderings} ordering(s) over \{intToString (length cases)} case(s); PARTIAL: \{partialNote}"
 
 section : String -> List String -> List String

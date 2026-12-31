@@ -99,7 +99,7 @@ ledgerRows (raw :: rest) =
     Err "malformed row (expected 'file : name,name,...'): \{raw}"
   else match split " : " line
     f :: names :: extra =>
-      if extra /= [] then
+      if not (isEmpty extra) then
         Err "malformed row (more than one ' : '): \{raw}"
       else do
         more <- ledgerRows rest
@@ -108,7 +108,7 @@ ledgerRows (raw :: rest) =
 
 -- Ledger files that carry more than one row (the script's dict kept only one).
 dupFiles : List String -> List String
-dupFiles fs = filter (f => length (filter (== f) fs) > 1) (unique fs)
+dupFiles fs = filter (f => count (== f) fs > 1) (unique fs)
 
 -- Repo-relative path of a file under the repo root.
 relPath : String -> <IO> String
@@ -156,13 +156,13 @@ fileProblems derived ledger f =
         "FAIL: STALE ledger row (no longer a caller): \{f} : \{joinComma l}  -> remove this row from test/CHECK-WRAPPER-CALLERS.txt",
       ]
       Some _ =>
-        (if added == [] then
+        (if isEmpty added then
             []
           else
             [
               "FAIL: \{f}: gained wrapper name(s) not in ledger: \{joinComma added}",
             ])
-          ++ (if removed == [] then
+          ++ (if isEmpty removed then
             []
           else
             [
@@ -182,7 +182,7 @@ check () = match walkDir (underRoot "compiler")
     match scanAll mdk
       Err e => fail e
       Ok scanned =>
-        let derived = filter (e => snd e /= []) scanned
+        let derived = filter (e => not (isEmpty (snd e))) scanned
         match readFile (underRoot "test/CHECK-WRAPPER-CALLERS.txt")
           Err e =>
             fail

@@ -9,7 +9,6 @@ import test_process.{medakaBin, underRoot, boundedVerb, withScratchDir}
 import compiler_cli_test_support.{boundedInTree, writeTree}
 import fs.{makeDirAll, fixtureFiles}
 import string.{contains, endsWith, lines, trimRight, words}
-import list.{filter}
 import test.{
   Expectation, expectAll, expectEach, expectEqualText, expectTextContainsAll,
   expectAtLeast, expectFalse, expectEqual, fail, pass
@@ -236,7 +235,7 @@ test "diff_compiler_llvm_ffi cells 1-4: crossable shapes, builtin-name exemption
 test "diff_compiler_llvm_ffi fixture corpus: the ffi_fixtures directory is still enumerated" =
   match fixtureFiles (fixDir ())
     Err e => fail "could not list the fixture directory: \{e}"
-    Ok files => expectAtLeast 1 (length (filter (endsWith ".mdk") files))
+    Ok files => expectAtLeast 1 (count (endsWith ".mdk") files)
 
 -- # Cell 5: one C symbol, one signature. Two modules declaring `cDouble` with
 -- different signatures must be refused at build time, naming the symbol and both
@@ -689,9 +688,7 @@ main = println (bitOr (bitAnd 255 240) 512)
 
 ffiDeclares : String -> String -> Bool
 ffiDeclares ir sym =
-  length
-      (filter (l => contains "declare " l && contains "@\{sym}(" l) (lines ir))
-    > 0
+  any (l => contains "declare " l && contains "@\{sym}(" l) (lines ir)
 
 catalogIrExpect : String -> String -> Expectation
 catalogIrExpect got ir =
@@ -1062,7 +1059,7 @@ bindBuildIr dir name src obj = do
   readFile "\{dir}/\{name}.bin.ll"
 
 bindCountLines : String -> String -> Int
-bindCountLines ir part = length (filter (l => contains part l) (lines ir))
+bindCountLines ir part = count (contains part) (lines ir)
 
 bindSrc : String
 bindSrc =

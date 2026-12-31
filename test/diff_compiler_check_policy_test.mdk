@@ -11,7 +11,7 @@ import test_process.{
 }
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectGolden,
-  expectEqualText, expectTextContainsAll, expectTrue, fail, pass
+  expectEqualText, expectTextContainsAll, fail, pass
 }
 import string.{contains, join, lines, replaceAll, trim}
 

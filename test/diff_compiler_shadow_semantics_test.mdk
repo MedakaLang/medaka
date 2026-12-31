@@ -2283,7 +2283,7 @@ rowEntry : Row -> String
 rowEntry r = r.entry
 
 roster : List String
-roster = map unitOf (map rowEntry table)
+roster = map (rowEntry >> unitOf) table
 
 test "every fixture in the corpus is wired into the table" =
   match corpusUnits (corpus ())

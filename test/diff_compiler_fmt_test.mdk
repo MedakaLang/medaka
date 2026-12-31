@@ -352,7 +352,7 @@ effectTypesSuperset snapshotRel host rt core fix =
             None =>
               let got = lines (chompNewlines (stripUnitAutoPrint out))
               let missing = missingLines want got
-              if missing == [] then
+              if isEmpty missing then
                 None
               else
                 let body = unlines (map (l => "  missing: \{l}") missing)
@@ -1027,10 +1027,9 @@ bucketFailures name want got =
       "\{name}: FILE SET mismatch: oracle=\{debug wantFiles} self=\{debug gotFiles}",
     ]
   else
-    somes
-      (map
-        (f => fileDiagFailure name f (bucketOf f want) (bucketOf f got))
-        wantFiles)
+    filterMap
+      (f => fileDiagFailure name f (bucketOf f want) (bucketOf f got))
+      wantFiles
 
 bucketOf : String -> List (String, List ProjectDiag) -> List ProjectDiag
 bucketOf f buckets = match lookup f buckets
@@ -1279,9 +1278,9 @@ testContentResult label wantZero wanted unwanted (Ok (code, out, err)) =
   let present = filter (n => contains n text) unwanted
   if code == 0 /= wantZero then
     Some "\{label}: exited \{intToString code}, expected \{wantedExit wantZero}"
-  else if missing /= [] then
+  else if not (isEmpty missing) then
     Some "\{label}: report is missing \{debug missing}"
-  else if present /= [] then
+  else if not (isEmpty present) then
     Some "\{label}: report contains \{debug present}"
   else
     None

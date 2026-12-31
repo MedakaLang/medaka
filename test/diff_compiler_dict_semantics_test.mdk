@@ -8610,7 +8610,7 @@ gradeOne outs r (entrypath, binPath) (Ok a) =
             && runV == r.expRun
             && buildV == r.expBuild
             && gradePasses grade
-            && codeNotes == [],
+            && isEmpty codeNotes,
         note = match codeNotes
           [] => ""
           _ => " codes=\{unwords codeNotes}",
@@ -8644,7 +8644,7 @@ rowEntry : Row -> String
 rowEntry r = r.entry
 
 roster : List String
-roster = map unitOf (map rowEntry table)
+roster = map (rowEntry >> unitOf) table
 
 -- An `AllExact` row whose stdout agrees everywhere must still go red when the
 -- built binary exited nonzero or panicked on stderr (#3334).
