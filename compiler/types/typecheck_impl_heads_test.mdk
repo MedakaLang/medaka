@@ -1110,16 +1110,23 @@ test "super-goal judgment matrix: generalized scheme" =
     (s => "g : Sub (Wrap Bool) \{superShapeGoalType s} => a -> String")
     (s => superGoalScheme "g" (superShapeOverlap s []))
 
--- Pins the scheme only: the variable shape's program builds the wrong super
--- dictionary and crashes on run, a separate open defect.
+-- `g`'s caller owes the shape's `Sup` its `Show2 (List a)`, and the use at `Bool` hands
+-- over the more specific `Show2 (List Bool)`.
 test "super-goal judgment matrix: carry" =
   superShapeVerdicts
     (s =>
-      if s == "variable" then
-        "g : (Show2 (List a), Show2 a) => a -> String"
-      else
-        "g : Show2 (List a) => a -> String")
-    (s => superGoalScheme "g" (superShapeCarry s))
+      let context =
+        if s == "variable" then
+          "(Show2 (List a), Show2 a)"
+        else
+          "Show2 (List a)"
+      ("g : \{context} => a -> String", ([], "LBsub")))
+    (s =>
+      let program = superShapeCarry s
+      (
+        superGoalScheme "g" program,
+        superShapeRun (program ++ ["main = g True"]),
+      ))
 
 -- A stable super selection is reduced: with only the blanket `Sup`, `g` keeps no
 -- goal, and its use builds the blanket super.
