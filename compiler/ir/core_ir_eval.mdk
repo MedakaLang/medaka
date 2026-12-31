@@ -147,7 +147,7 @@ ceval env (CRangeArray lo hi incl) =
 ceval env (CMethod name (MethodEvidence iface _ route implRoutes methRoutes)) =
   let routed = requireMethodRoute name iface route
   let (narrowed, fwdReqs) =
-    methodAtNarrow env name (narrowToIface iface (lookupEnv env name)) routed
+    methodAtNarrow env (narrowToIface iface (lookupEnv env name)) routed
   applyMethodDicts env name routed narrowed fwdReqs implRoutes methRoutes
 ceval env (CDict name routes) = applyDicts env (lookupEnv env name) routes
 ceval env (CStatic e) = ceval env e

@@ -54,7 +54,7 @@ test "selecting an instance keeps its partial method clauses together" =
     entry "other" PWild 99,
     entry "selected" (PLit (LInt 2)) 12,
   ]
-  let partial key = applyValue (narrowMethod env "name" methods key) (VInt 0)
+  let partial key = applyValue (narrowMethod methods key) (VInt 0)
   let selected = partial "selected"
   expectAll [
     expectEqual "11" (ppValue (applyValue selected (VInt 1))),

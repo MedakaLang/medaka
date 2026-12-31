@@ -2,6 +2,7 @@
 -- name, and the positions a method may dispatch at.
 
 import eval.dict_params.{leadingImplDictPats}
+import eval.dispatch.{oneOrMulti}
 import eval.expr.{eval}
 import eval.value.{Value(..), EvalEnv}
 import frontend.ast.{
@@ -10,7 +11,7 @@ import frontend.ast.{
   ifaceIdentity, ifaceIdMatches, defaultReceiverDict, paramCandidates
 }
 import list.{drop, take}
-import support.util.{dedup, noneHeadTag, dedup}
+import support.util.{dedup, noneHeadTag}
 import types.dispatch_keys.{headTyconHead, tyvarsInArgs}
 import types.disposition.{DispositionTable, inheritorsOf}
 import types.expr_loc.{noTrapLoc}
@@ -28,7 +29,6 @@ import types.route_key.{implRouteKeyWord, ifaceWordOf}
 -- has an identity must carry it.
 --
 -- With no row of either kind the answer is `[0]`.
-export
 lookupPositions : String ->
   String ->
   String ->
@@ -194,10 +194,6 @@ coalesceImpls scored =
 coalesceOne : String -> List (String, (Int, Value e)) -> Value e
 coalesceOne name scored =
   oneOrMulti (map snd (sortByScore (selectByName name scored)))
-
-oneOrMulti : List (Value e) -> Value e
-oneOrMulti [v] = v
-oneOrMulti many = VMulti many
 
 selectByName : String -> List (String, (Int, Value e)) -> List (Int, Value e)
 selectByName name scored = map snd (filter (e => fst e == name) scored)

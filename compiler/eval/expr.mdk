@@ -18,7 +18,7 @@ import eval.dicts.{
 }
 import eval.dispatch.{
   isClauseGroup, reTag, filterByTag, checkArgTagDecidable, awaitsArgs,
-  isLastParamClause, isPartial, narrowToIface
+  isLastParamClause, narrowToIface
 }
 import eval.env.{
   startsWithAt, lookupEnv, lookupEnvOpt, lookupMethod, readCell,
@@ -244,7 +244,7 @@ collectPartials many [] _ = Some (VMulti (reverseL many))
 collectPartials acc (v :: rest) arg = match applyOpt v arg
   None => collectPartials acc rest arg
   Some r =>
-    if isPartial r && not (isLastParamClause v) then
+    if awaitsArgs r && not (isLastParamClause v) then
       collectPartials (r :: acc) rest arg
     else
       Some r
@@ -454,7 +454,7 @@ evalMethodAt : EvalEnv (Value e) ->
 evalMethodAt env name iface route implRoutes methodRoutes =
   let lm = narrowToIface iface (lookupMethod env name)
   let routed = requireMethodRoute name iface route
-  let (narrowed, fwdReqs0) = methodAtNarrow env name lm routed
+  let (narrowed, fwdReqs0) = methodAtNarrow env lm routed
   applyMethodDicts env name routed narrowed fwdReqs0 implRoutes methodRoutes
 
 -- SHARED by eval.mdk's EMethodAt arm and core_ir_eval.mdk's CMethod arm.  The two

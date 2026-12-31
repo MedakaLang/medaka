@@ -4,7 +4,7 @@
 
 import eval.abort.{runtimePanic}
 import eval.constructors.{ctorToTypeRef}
-import eval.value.{Value(..), EvalEnv}
+import eval.value.{Value(..)}
 import support.diag_codes.{DiagCode(..)}
 import support.util.{
   listLen, anyList, allList, lookupAssoc, filterList, splitOnChar, startsWith
@@ -49,7 +49,7 @@ isClosureClause _ = False
 export
 reTag : String -> String -> List Int -> Int -> Value e -> Value e
 reTag t key pos seen r
-  | isPartial r = VTypedImpl t key pos seen r
+  | awaitsArgs r = VTypedImpl t key pos seen r
   | otherwise = r
 
 -- filter VMulti candidates by the arg's runtime tag, but only those candidates
@@ -148,24 +148,16 @@ candIface v = match splitOnChar '|' (candKey v)
   [] => ""
   w :: _ => w
 
--- return-position dispatch (RKey): narrow a method's VMulti to the impl filed under
--- the instance key the typechecker selected (no runtime arg).  An empty key (an
--- unresolved route, or a dict whose key is blank) leaves the VMulti for arg-tag
--- fallback.
+-- A method narrowed to the impl filed under the instance key its route selected.  An
+-- empty key (an occurrence with no route, a dictionary with no word) leaves it as it
+-- is, to be dispatched by its argument's tag.  A method with one impl is a bare
+-- `VTypedImpl`, not a `VMulti`, and that impl is the selected one.
 export
-narrowMethod : EvalEnv (Value e) -> String -> Value e -> String -> <e> Value e
-narrowMethod _ _ (VMulti vs) "" = VMulti vs
-narrowMethod _ _ (VMulti vs) key = stripResolved (pickByKey vs key)
--- A single-impl interface method binds to a BARE VTypedImpl (never coalesced into
--- a VMulti).  A resolved route (non-empty tag) still has to strip its dispatch
--- wrapper for a nullary return-position body — there's only one impl, so it IS the
--- chosen one — the Phase-96 strip, which fires for any
--- VTypedImpl after routing.  An empty tag (RNone / unresolved) leaves it for
--- arg-tag fallback.
-narrowMethod _ _ (VTypedImpl t k p s inner) "" = VTypedImpl t k p s inner
-narrowMethod _ _ (VTypedImpl t k p s inner) _ =
-  stripResolved (VTypedImpl t k p s inner)
-narrowMethod _ _ v _ = v
+narrowMethod : Value e -> String -> <e> Value e
+narrowMethod v "" = v
+narrowMethod (VMulti vs) key = stripResolved (pickByKey vs key)
+narrowMethod (v@(VTypedImpl _ _ _ _ _)) _ = stripResolved v
+narrowMethod v _ = v
 
 -- A route key picks the impl filed under it -- a general instance's too, whose
 -- entries carry its own canonical key.  An inherited default is one of those
@@ -181,7 +173,7 @@ pickByKey vs key = match filterList (hasKey key) vs
       positions
       seen
       (VMulti (body :: map selectedImplBody rest))
-  matched => oneOrMultiV matched vs
+  matched => oneOrMulti matched
 
 -- A selected instance owns the dispatch key across partial applications. Its
 -- clauses need only match their parameters after that choice.
@@ -193,10 +185,9 @@ selectedImplBody other = other
 -- is a terminal value (a nullary return-position method like `empty`/`minBound`
 -- that is never applied — its wrapper must not leak into the program).  A body
 -- still awaiting application (a closure / partial impl, e.g. `pure`) keeps the
--- wrapper so `apply` strips the tag on application.  (Phase 96.)
+-- wrapper so `apply` strips the tag on application.
 stripResolved : Value e -> <e> Value e
-stripResolved (VTypedImpl t k p s inner) =
-  stripBody (VTypedImpl t k p s inner) inner
+stripResolved (v@(VTypedImpl _ _ _ _ inner)) = stripBody v inner
 stripResolved v = v
 
 stripBody : Value e -> Value e -> <e> Value e
@@ -211,6 +202,7 @@ forceThunks : Value e -> <e> Value e
 forceThunks (VThunk f) = forceThunks (f ())
 forceThunks v = v
 
+-- Whether a value can be applied.
 export
 awaitsArgs : Value e -> Bool
 awaitsArgs (VClosure _ _ _ _) = True
@@ -220,16 +212,15 @@ awaitsArgs (VMulti _) = True
 awaitsArgs (VTypedImpl _ _ _ _ _) = True
 awaitsArgs _ = False
 
-oneOrMultiV : List (Value e) -> List (Value e) -> Value e
-oneOrMultiV [v] _ = v
-oneOrMultiV [] original = VMulti original
-oneOrMultiV many _ = VMulti many
+export
+oneOrMulti : List (Value e) -> Value e
+oneOrMulti [v] = v
+oneOrMulti many = VMulti many
 
 -- A candidate matches a route string only when the string is its canonical impl
 -- key, the ground route the typechecker stamps.  A bare head tycon names no
 -- instance, so it matches nothing.  That keeps two same-head non-overlapping impls
 -- (Pair Int Bool vs Pair Bool Int) distinct.
-export
 hasKey : String -> Value e -> Bool
 hasKey key (VTypedImpl _ k _ _ _) = k == key
 hasKey _ _ = False
@@ -246,15 +237,6 @@ isLastParamClause (VClosure _ [_] _ _) = True
 isLastParamClause (VClosureF _ [_] _) = True
 isLastParamClause _ = False
 
-export
-isPartial : Value e -> Bool
-isPartial (VClosure _ _ _ _) = True
-isPartial (VClosureF _ _ _) = True
-isPartial (VPrim _) = True
-isPartial (VMulti _) = True
-isPartial (VTypedImpl _ _ _ _ _) = True
-isPartial _ = False
-
 -- The candidates of the interface an occurrence resolved to.  Every interface whose
 -- method is spelled [name] installs under that one name, so the coalesced `VMulti`
 -- holds them all; a candidate's interface is the first field of its canonical key
@@ -268,7 +250,7 @@ narrowToIface "" v = v
 narrowToIface iface (VMulti vs) =
   let ofIface =
     candOfIface (isNone (stringIndexOf "|" iface)) iface (iface ++ "|")
-  oneOrMultiV (filterList ofIface vs) []
+  oneOrMulti (filterList ofIface vs)
 narrowToIface _ v = v
 
 -- `candIface v == iface` without splitting every candidate's key on every method
