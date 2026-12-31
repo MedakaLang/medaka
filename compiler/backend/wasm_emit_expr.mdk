@@ -106,7 +106,8 @@ import backend.wasm_emit_switch.{
   branchOrdMapW, conSwitchBodies, conSwitchOpen, conSwitchSlots, switchFieldOccs
 }
 import backend.wasm_emit_pattern.{
-  bindParamAliases, bindPatRef, clausePatCodeEnv, envBind, patTestBind
+  PatCode(..), bindParamAliases, bindPatRef, clausePatCodeEnv, envBind,
+  patTestBind
 }
 import backend.wasm_emit_extern_call.{ExternCallW(..), OperandW(..)}
 import backend.wasm_emit_extern_strings.{stringExternW}
@@ -268,7 +269,8 @@ emitClausesW prog base params clauses = go clauses 0
     go [] _ = wasmNonexhTrap (progEmit prog) (progFnCtx prog).site
     go ((CClause pats body) :: rest) i =
       let label = labelName WN.WClause i
-      let (tests, binds, env) = clausePatCodeEnv prog base pats params label
+      let (PatCode tests binds env) =
+        clausePatCodeEnv prog base pats params label
       -- the fall-through names its block in the tree, so what it lowers to does not
       -- depend on when it is lowered
       let labelled = labelFallthrough body label
@@ -1763,7 +1765,7 @@ emitLamDefine outer lamName pats captured capEnv body =
   let synthPs = synthWParams arity
   let capPrologue = flatMap (capLoadAt arity) (indexed captured)
   let missLabel = labelName WN.WClause 0
-  let (paramTests, paramBinds, bodyEnv) =
+  let (PatCode paramTests paramBinds bodyEnv) =
     clausePatCodeEnv prog capEnv pats synthPs missLabel
   let patBoundVars = flatMap patBinders pats
   let bodyLocals =
@@ -2379,7 +2381,7 @@ emitGuardArmW m d occs i fail = match leafArm m.prog m.arms i
       Some _ => WN.WGuardValue
       None => WN.WGuardTail
     let label = labelName family d
-    let (tests, binds, patEnv) = patTestBind m.prog pat m.root label m.env
+    let (PatCode tests binds patEnv) = patTestBind m.prog pat m.root label m.env
     let (guardCode, env) = emitGuardChainRef m.prog patEnv d label guards
     let armCode =
       ["block " ++ label]
@@ -2410,7 +2412,7 @@ emitGuardChainRef prog env0 d label = go env0
     go env ((CGBind p ex) :: rest) =
       let sv = scratchLocal prog WN.WGuard 0
       let rhs = emitRefExpr prog env d ex ++ ["local.set " ++ sv]
-      let (tests, binds, env2) =
+      let (PatCode tests binds env2) =
         patTestBind prog p ["local.get " ++ sv] label env
       let (more, env3) = go env2 rest
       (rhs ++ tests ++ binds ++ more, env3)

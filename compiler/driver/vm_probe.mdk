@@ -1,6 +1,6 @@
 import tools.vm_run.{
-  compilePreparedVm, VmCompileInput(..), runScalarObject, lowerPreparedVm,
-  entryIndex, prepareExternalVm, RunProgram(..), LinkCounts
+  ScalarProgram(..), compilePreparedVm, VmCompileInput(..), runScalarObject,
+  lowerPreparedVm, entryIndex, prepareExternalVm, RunProgram(..), LinkCounts
 }
 import backend.package_interface.{decodeInterfaceWithDigest}
 import tools.stdlib_fingerprint.{stdlibFingerprint}
@@ -108,14 +108,14 @@ compileVmInt : List Decl ->
   List (String, List Decl) ->
   Result String (BytecodeObject, Int)
 compileVmInt runtime core modules = do
-  (object, entry, _) <- compileVm (Some 0) [] runtime core modules
+  (ScalarProgram object entry _) <- compileVm (Some 0) [] runtime core modules
   Ok (object, entry)
 
 export
 compileVmScalar : List Decl ->
   List Decl ->
   List (String, List Decl) ->
-  Result String (BytecodeObject, Int, Int)
+  Result String ScalarProgram
 compileVmScalar = compileVm None []
 
 -- [owned] names the modules of the program that are the stdlib's.
@@ -124,7 +124,7 @@ compileVm : Option Int ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
-  Result String (BytecodeObject, Int, Int)
+  Result String ScalarProgram
 compileVm expected owned runtime core modules = do
   (elab, owner, entryKey, kind) <- checkVm
     expected
@@ -141,7 +141,7 @@ compileVm expected owned runtime core modules = do
     inputCore = elab.erCore,
     inputModules = elab.erModules,
   }
-  Ok (object, entry, kind)
+  Ok (ScalarProgram object entry kind)
 
 checkVm : Option Int ->
   Bool ->
@@ -204,7 +204,7 @@ prepareVmSource : Option Int ->
   String ->
   String ->
   String ->
-  <IO> Result String (BytecodeObject, Int, Int)
+  <IO> Result String ScalarProgram
 prepareVmSource expected runtimePath corePath sourcePath = do
   runtime <- readFile runtimePath
   core <- readFile corePath
@@ -221,7 +221,11 @@ writeVmIntObject : String ->
   String ->
   <IO> Result String Int
 writeVmIntObject runtimePath corePath sourcePath output = do
-  (object, entry, _) <- prepareVmSource (Some 0) runtimePath corePath sourcePath
+  (ScalarProgram object entry _) <- prepareVmSource
+    (Some 0)
+    runtimePath
+    corePath
+    sourcePath
   bytes <- mapErr display (encodeObject object)
   _ <- writeFileBytes output (B.toArray bytes)
   Ok entry

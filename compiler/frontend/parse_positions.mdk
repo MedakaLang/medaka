@@ -45,6 +45,13 @@ import frontend.lex_token.{
 }
 import support.source_index.{lineStartIndex, offsetToLineColFast}
 
+-- A declaration with the indexes of its first token and of the token after it.
+public export data DeclTokens = DeclTokens {
+  decl : Decl,
+  first : Int,
+  after : Int,
+}
+
 public export data DeclPos = DeclPos Int Int (Option Loc) (List (Option Loc))
 public export data Positions =
   Positions (List DeclPos) (List Int) Int (List (List Int))
@@ -238,17 +245,17 @@ declNameTokIdx toks d i = declNameTokIdxAt toks d (skipLeadingModifiers toks i)
 declNameSpanOf : Array Token ->
   Array (Int, Int) ->
   Array Int ->
-  (Decl, Int, Int) ->
+  DeclTokens ->
   Option Loc
-declNameSpanOf toks offs lineStarts (d, s, _e) =
+declNameSpanOf toks offs lineStarts (DeclTokens d s _) =
   map
     (nameIdx => locOfSpanWith offs lineStarts nameIdx (nameIdx + 1))
     (declNameTokIdx toks d s)
 innerDeclOf : Decl -> Decl
 innerDeclOf (DAttrib _ d) = innerDeclOf d
 innerDeclOf d = d
-declChildNameIdxs : Array Token -> (Decl, Int, Int) -> List (Option Int)
-declChildNameIdxs toks (d, s, e) = match innerDeclOf d
+declChildNameIdxs : Array Token -> DeclTokens -> List (Option Int)
+declChildNameIdxs toks (DeclTokens d s e) = match innerDeclOf d
   DData { dataCtors = variants } => dataChildIdxs toks s e variants
   DNewtype { ... } => [head (variantBoundaryIdxs toks s e)]
   DInterface { ... } => methodNameIdxs toks s e
@@ -370,7 +377,7 @@ methodNameStep toks i e depth atStart _
 declChildSpansOf : Array Token ->
   Array (Int, Int) ->
   Array Int ->
-  (Decl, Int, Int) ->
+  DeclTokens ->
   List (Option Loc)
 declChildSpansOf toks offs lineStarts span =
   map
@@ -389,14 +396,14 @@ declPosOf : Array Token ->
   Array Int ->
   Array (Int, Int) ->
   Array Int ->
-  (Decl, Int, Int) ->
+  DeclTokens ->
   DeclPos
-declPosOf toks lines offs lineStarts (d, s, e) =
+declPosOf toks lines offs lineStarts (span@(DeclTokens _ s e)) =
   DeclPos
     (lineAt lines s)
     (tokenEndLine lineStarts offs (lastContentIdx toks s (e - 1)))
-    (declNameSpanOf toks offs lineStarts (d, s, e))
-    (declChildSpansOf toks offs lineStarts (d, s, e))
+    (declNameSpanOf toks offs lineStarts span)
+    (declChildSpansOf toks offs lineStarts span)
 variantStartsIn : Array Token -> Array Int -> Int -> Int -> List Int
 variantStartsIn toks lines i e = variantStartsGo toks lines i e 0 False
 -- Threaded: the scan state is what the two mutually recursive scanners step, so
@@ -443,11 +450,11 @@ isDataDecl : Decl -> Bool
 isDataDecl d = match innerDeclOf d
   DData { dataOrigin = _ } => True
   _ => False
-allVariantLines : Array Token -> Array Int -> List (Decl, Int, Int) -> List Int
+allVariantLines : Array Token -> Array Int -> List DeclTokens -> List Int
 allVariantLines toks lines xs0 = go xs0
   where
     go [] = []
-    go ((d, s, e) :: rest)
+    go ((DeclTokens d s e) :: rest)
       | isDataDecl d = variantStartsIn toks lines s e ++ go rest
       | otherwise = go rest
 isContinuationOpStr : String -> Bool
@@ -575,33 +582,26 @@ declChainLines toks lines d s e = match declChainTopOp d
       blockStmtLines toks lines (rhsStartIdx toks s e 0) e
     else
       []
-allChainLines : Array Token ->
-  Array Int ->
-  List (Decl, Int, Int) ->
-  List (List Int)
+allChainLines : Array Token -> Array Int -> List DeclTokens -> List (List Int)
 allChainLines toks lines xs0 = go xs0
   where
     go [] = []
-    go ((d, s, e) :: rest) = declChainLines toks lines d s e :: go rest
-lastContentLineOf : Array Token -> Array Int -> List (Decl, Int, Int) -> Int
+    go ((DeclTokens d s e) :: rest) = declChainLines toks lines d s e :: go rest
+lastContentLineOf : Array Token -> Array Int -> List DeclTokens -> Int
 lastContentLineOf toks lines spans = lastContentLineGo toks lines spans 0
 
-lastContentLineGo : Array Token ->
-  Array Int ->
-  List (Decl, Int, Int) ->
-  Int ->
-  Int
+lastContentLineGo : Array Token -> Array Int -> List DeclTokens -> Int -> Int
 lastContentLineGo toks lines xs0 acc0 = go xs0 acc0
   where
     go [] acc = acc
-    go ((_, s, e) :: rest) _acc =
+    go ((DeclTokens _ s e) :: rest) _acc =
       go rest (lineAt lines (lastContentIdx toks s (e - 1)))
 
 export
 positionsFromSpans : Array Int ->
   Array Token ->
   Array (Int, Int) ->
-  List (Decl, Int, Int) ->
+  List DeclTokens ->
   Positions
 positionsFromSpans lineStarts toks offs spans =
   let lines = map (off => fst (offsetToLineColFast lineStarts (fst off))) offs
